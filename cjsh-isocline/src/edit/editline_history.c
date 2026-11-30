@@ -136,9 +136,9 @@ static bool history_search_has_valid_metadata_tag(const char* query) {
     return false;
 }
 
-static const char* k_history_search_timestamp_key = "timestamp";
-static const char* k_history_search_exit_code_key = "code";
-static const char* k_history_search_exit_code_legacy_key = "exit_code";
+static const char k_history_search_timestamp_key[] = "timestamp";
+static const char k_history_search_exit_code_key[] = "code";
+static const char k_history_search_exit_code_legacy_key[] = "exit_code";
 
 static const char* history_search_entry_exit_code(const history_entry_t* entry) {
     if (entry == NULL) {
@@ -182,24 +182,19 @@ static bool history_search_format_relative_time(time_t timestamp, char* formatte
     unsigned long long amount = delta_seconds;
     const char* unit = "s";
 
-    if (delta_seconds >= 31557600ULL) {
-        amount = delta_seconds / 31557600ULL;
-        unit = "y";
-    } else if (delta_seconds >= 2629800ULL) {
-        amount = delta_seconds / 2629800ULL;
-        unit = "mo";
-    } else if (delta_seconds >= 604800ULL) {
-        amount = delta_seconds / 604800ULL;
-        unit = "w";
-    } else if (delta_seconds >= 86400ULL) {
-        amount = delta_seconds / 86400ULL;
-        unit = "d";
-    } else if (delta_seconds >= 3600ULL) {
-        amount = delta_seconds / 3600ULL;
-        unit = "h";
-    } else if (delta_seconds >= 60ULL) {
-        amount = delta_seconds / 60ULL;
-        unit = "m";
+    static const struct {
+        unsigned long long seconds;
+        const char* unit;
+    } units[] = {
+        {31557600ULL, "y"}, {2629800ULL, "mo"}, {604800ULL, "w"},
+        {86400ULL, "d"},    {3600ULL, "h"},     {60ULL, "m"},
+    };
+    for (size_t i = 0; i < sizeof(units) / sizeof(units[0]); ++i) {
+        if (delta_seconds >= units[i].seconds) {
+            amount = delta_seconds / units[i].seconds;
+            unit = units[i].unit;
+            break;
+        }
     }
 
     int n = snprintf(formatted_buf, formatted_buf_size, in_future ? "in %llu%s" : "%llu%s ago",
@@ -300,18 +295,20 @@ static void history_search_append_metadata_label(stringbuf_t* sb, const char* ke
     if (sb == NULL || key == NULL || key[0] == '\0') {
         return;
     }
-    if (ic_stricmp(key, k_history_search_timestamp_key) == 0) {
-        (void)sbuf_append(sb, "Time");
-        return;
-    }
-    if (ic_stricmp(key, k_history_search_exit_code_key) == 0 ||
-        ic_stricmp(key, k_history_search_exit_code_legacy_key) == 0) {
-        (void)sbuf_append(sb, "Exit code");
-        return;
-    }
-    if (ic_stricmp(key, "frequency") == 0) {
-        (void)sbuf_append(sb, "Frequency");
-        return;
+    static const struct {
+        const char* key;
+        const char* label;
+    } labels[] = {
+        {k_history_search_timestamp_key, "Time"},
+        {k_history_search_exit_code_key, "Exit code"},
+        {k_history_search_exit_code_legacy_key, "Exit code"},
+        {"frequency", "Frequency"},
+    };
+    for (size_t i = 0; i < sizeof(labels) / sizeof(labels[0]); ++i) {
+        if (ic_stricmp(key, labels[i].key) == 0) {
+            (void)sbuf_append(sb, labels[i].label);
+            return;
+        }
     }
 
     bool capitalize = true;
