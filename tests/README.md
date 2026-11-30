@@ -44,7 +44,8 @@ repository root after configuring and building a preset. See
 | `highlighter/` | Syntax-highlighting tests |
 | `build_system/` | CMake configuration, build metadata, and preset behavior |
 | `runner/` | Test process isolation and combined-result reporting |
-| `fuzz/` | Lexical parser libFuzzer driver and seed corpus; no command execution |
+| `conformance/` | Oils and yash conformance ratchets, corpus check, crash matrix, and their pass lists |
+| `fuzz/` | Lexical parser and syntax-validation libFuzzer drivers and seed corpus; no command execution |
 | `tooling/` | Lint-driver behavior and release/archive/install license-notice checks |
 | `test_history_expansion.cpp` | Focused history-expansion tests |
 
@@ -110,6 +111,57 @@ CTest reports registered suites, and the custom summary additionally combines in
 case counts where suites provide them. Check both failures and skipped counts; neither a
 large total nor a passing summary is a substitute for relevant regression coverage.
 
+## Conformance, corpus, and crash-matrix tests
+
+These tests measure how closely cjsh follows the POSIX and bash behavior that other shells
+implement. Each test runs only the `cjsh` of the build under test.
+
+| Test | Label | What it checks |
+| --- | --- | --- |
+| `conformance.oils.native`, `conformance.oils.posix` | `conformance` | Cases from the Oils spec files in `conformance/oils-spec/specs.txt` |
+| `conformance.yash.native`, `conformance.yash.posix` | `conformance-slow` | The yash `*-p.tst` POSIX tests (about 10 minutes each) |
+| `conformance.corpus` | `corpus` | `cjsh -n` on real and generated scripts, 2 seconds for each script |
+| `conformance.crash_matrix` | `corpus`, `crash-matrix` | A redirection prefix, a compound command, and an ending, in `-c`, file, and standard-input modes |
+
+The Oils and yash suites stay outside this repository because of their licenses (Apache-2.0 and
+GPL-2.0-or-later). Check out each suite at the commit in `conformance/PINS`. A test fails with a
+message when the checkout is at another commit. Then configure with the checkout directories:
+
+```sh
+cmake --preset release \
+  -DCJSH_OILS_SPEC_DIR=$HOME/src/oils -DCJSH_YASH_SRC_DIR=$HOME/src/yash
+ctest --preset release -L conformance          # Oils suites
+ctest --preset release -L conformance-slow     # yash suites
+ctest --preset release -L corpus               # corpus check and crash matrix
+```
+
+The yash tests need a yash binary to run their driver script, and another shell gives other results.
+Build the pinned checkout (`./configure --disable-nls && make yash`), or set `CJSH_YASH_HARNESS` to a
+yash binary. The runner uses `yash` in the checkout first, then `yash` in `PATH`.
+
+`CJSH_OILS_SPEC_DIR` and `CJSH_YASH_SRC_DIR` also read the environment variables of the same name.
+When a variable is empty, CMake prints one message and marks the tests that need it as disabled.
+`CJSH_CONFORMANCE_LOCALE` sets `LC_ALL` for the Oils runs (default `en_US.UTF-8`; use `C.UTF-8`
+where `en_US.UTF-8` is not installed). The pass lists in `conformance/baseline/` come from macOS,
+so CI runs the ratchet on macOS.
+
+A pass list is a ratchet. A case on the list must keep passing, and the list only grows. A case that
+fails prints a `REGRESSION` line and the test fails. A case that passes and is not on the list prints
+`NEW_PASS`. The crash matrix reads `conformance/baseline/known-crashes.txt`. A case on that list that
+no longer crashes prints `NEW_PASS`. Remove it from the list. A crash that is not on the list fails the test.
+
+The Oils and yash pass lists come from the audit of commit `535b97aa` and hold only cases that pass on
+every run. A run on another machine can pass a few more cases that depend on the file system or on the
+user ID (for example `test -g`, `cd -L` with symlinks, and `[ -O ]`). Do not add such a case to a list
+unless it passes on CI.
+
+To raise the ratchet after a fix:
+
+1. Build the preset and check out both suites at the pinned commits.
+2. Run `tests/conformance/update_baseline.sh <build-dir> <oils-dir> <yash-dir>`. It stops on a regression.
+3. Check `git diff tests/conformance/baseline/`. It must contain only added lines.
+4. Commit the new lists with the change that made the cases pass.
+
 ## Sanitizers and fuzzing
 
 CI runs the full suite with the `ci-linux-clang-debug` preset, which enables
@@ -120,11 +172,12 @@ CTest marks sanitizer builds with `CJSH_TEST_SANITIZERS=1` for the resource-usag
 suite. That suite reports its release RSS budget as skipped under instrumentation;
 its other checks still run. The 50 MB limit remains enforced in release builds.
 
-The separate parser fuzzing job uses [LLVM libFuzzer](https://llvm.org/docs/LibFuzzer.html)
+The separate fuzzing job runs two targets, `parser_fuzzer` and `validation_fuzzer`. It uses [LLVM libFuzzer](https://llvm.org/docs/LibFuzzer.html)
 with both sanitizers and a bounded 120-second run. It exercises lexical splitting,
 line preprocessing, and tokenization with arbitrary bytes, plus generated nested
 arithmetic that must preserve subsequent logical operators. It never executes
-commands or expands fuzzed words. Crashing inputs are retained as CI artifacts.
+commands or expands fuzzed words. `validation_fuzzer` runs the syntax validation that `cjsh -n`
+uses, in both dialects. Crashing inputs are retained as CI artifacts.
 
 The seeds in `fuzz/corpus/` use the project’s MIT license. Each seed contains the
 exact bytes that the fuzzer reads. See [LICENSE](../LICENSE).
@@ -133,7 +186,7 @@ To build and run it locally with Clang on Linux:
 
 ```sh
 cmake --preset ci-linux-clang-debug -DCJSH_BUILD_FUZZERS=ON
-cmake --build --preset ci-linux-clang-debug --target parser_fuzzer --parallel 4
+cmake --build --preset ci-linux-clang-debug --target parser_fuzzer validation_fuzzer --parallel 4
 mkdir -p build/fuzz-corpus build/fuzz-artifacts
 cp tests/fuzz/corpus/* build/fuzz-corpus/
 build/ci-linux-clang-debug/tests/parser_fuzzer build/fuzz-corpus \
@@ -141,7 +194,9 @@ build/ci-linux-clang-debug/tests/parser_fuzzer build/fuzz-corpus \
   -rss_limit_mb=2048 -artifact_prefix=build/fuzz-artifacts/
 ```
 
-The driver is compiled as an object in ordinary test builds so it remains covered
+Run `validation_fuzzer` the same way, with its own corpus directory.
+
+The drivers are compiled as objects in ordinary test builds so it remains covered
 by static analysis. The libFuzzer executable requires `CJSH_BUILD_FUZZERS=ON` and
 a Debug build. Keep generated corpus entries under the build directory; reduce
 failures and add useful reproductions to `fuzz/corpus/` and the regression suites.
