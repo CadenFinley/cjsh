@@ -92,6 +92,7 @@ using shell_script_interpreter::detail::contains_token;
 using shell_script_interpreter::detail::control_flow_pending;
 using shell_script_interpreter::detail::is_readable_file;
 using shell_script_interpreter::detail::process_line_for_validation;
+using shell_script_interpreter::detail::is_terminating_signal_exit_code;
 using shell_script_interpreter::detail::should_skip_line;
 using shell_script_interpreter::detail::strip_inline_comment;
 using shell_script_interpreter::detail::trim;
@@ -124,14 +125,6 @@ std::optional<int> collect_pending_signal_exit_code() {
         return std::nullopt;
     }
     return exit_code;
-}
-
-bool is_terminating_signal_exit_code(int exit_code) {
-#ifdef SIGINT
-    return exit_code == 128 + SIGINT;
-#else
-    return false;
-#endif
 }
 
 // string-returning expansion paths use an internal exception to unwind on signal

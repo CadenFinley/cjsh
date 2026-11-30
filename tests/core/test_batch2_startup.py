@@ -101,6 +101,22 @@ class StartupTests(unittest.TestCase):
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertEqual(result.stdout, "requested-file\n")
 
+    def test_stdin_scripts_share_input_with_commands(self):
+        for flags in ((), ("-s",), ("--posix",), ("--posix", "-s")):
+            with self.subTest(flags=flags):
+                result = self.run_shell("--no-config", *flags, input=(
+                    'read -r first\ndata for read\nprintf "%s\\n" "$first"\n'
+                    'cat\ndata for cat\n'
+                ))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, "data for read\ndata for cat\n")
+
+    def test_stdin_preserves_status_at_end_of_input(self):
+        for flags in ((), ("-s",), ("--posix",)):
+            with self.subTest(flags=flags):
+                result = self.run_shell("--no-config", *flags, input="true\nfalse\n# Comment\n\n")
+                self.assertEqual(result.returncode, 1, result.stderr)
+
     def test_cd_does_not_guess_a_directory(self):
         (self.home / "alfa").mkdir()
         for flags in ((), ("-i",), ("-i", "--no-smart-cd"), ("--posix",)):

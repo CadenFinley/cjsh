@@ -47,6 +47,7 @@ bool is_readable_file(const std::string& path);
 
 bool control_flow_pending();
 int pending_signal_exit_code(const SignalProcessingResult& result);
+bool is_terminating_signal_exit_code(int exit_code);
 bool should_skip_line(const std::string& line);
 bool contains_token(const std::string& text, const std::string& token);
 

@@ -86,7 +86,6 @@ bool login_mode = false;
 bool interactive_mode = true;
 bool force_interactive = false;
 bool execute_command = false;
-bool read_stdin = false;
 std::string cmd_to_execute;
 bool no_exec = false;
 bool no_config = false;
@@ -940,7 +939,7 @@ int handle_non_interactive_mode(const std::string& script_file) {
         }
 
         script_content = read_result.value();
-    } else if ((config::is_posix_mode() || config::read_stdin) && shell) {
+    } else if (shell) {
         // do not buffer past a complete command: read and external commands
         // must be able to consume subsequent bytes from this same descriptor.
         int status = 0;
@@ -986,6 +985,9 @@ int handle_non_interactive_mode(const std::string& script_file) {
                 continue;
             }
             status = shell->execute(script_content);
+            if (shell_script_interpreter::detail::is_terminating_signal_exit_code(status)) {
+                return read_exit_code_or(status);
+            }
             script_content.clear();
         }
         // submit a final unterminated line at EOF too. the interpreter owns any
@@ -994,31 +996,9 @@ int handle_non_interactive_mode(const std::string& script_file) {
             status = shell->execute(script_content);
         }
         return read_exit_code_or(status);
-    } else {
-        // native stdin without -s retains whole-input evaluation. retry interrupted
-        // reads, but dispatch pending signals between reads so exit can stop loading.
-        char buffer[4096];
-        for (;;) {
-            if (shell) {
-                (void)shell->process_pending_signals();
-            }
-            if (cjsh_env::exit_requested()) {
-                return read_exit_code_or(128 + SignalHandler::termination_signal());
-            }
-            const ssize_t count = read(STDIN_FILENO, buffer, sizeof(buffer));
-            if (count > 0) {
-                script_content.append(buffer, static_cast<size_t>(count));
-            } else if (count == 0) {
-                break;
-            } else if (errno != EINTR) {
-                print_error_errno({ErrorType::RUNTIME_ERROR, "read", "standard input", {}});
-                return 1;
-            }
-        }
     }
 
-    // loaded files and buffered stdin share evaluation. an explicit exit override
-    // takes precedence over the interpreter's ordinary result.
+    // An explicit exit in a script file takes precedence over the last command status.
     if (!script_content.empty()) {
         int code = shell ? shell->execute(script_content) : 1;
         return read_exit_code_or(code);

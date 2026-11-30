@@ -477,7 +477,6 @@ ParseResult parse_arguments(int argc, char* argv[]) {
     // -s makes remaining operands positional parameters, not a script filename.
     // -c takes precedence: its first remaining operand supplies $0 through the
     // same script_file field that ordinary script invocation uses for its path.
-    config::read_stdin = read_stdin;
     if (read_stdin && !config::execute_command) {
         for (int i = optind; i < argc; ++i) {
             result.script_args.emplace_back(argv[i]);

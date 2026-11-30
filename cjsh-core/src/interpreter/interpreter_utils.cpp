@@ -255,6 +255,10 @@ int pending_signal_exit_code(const SignalProcessingResult& result) {
     return -1;
 }
 
+bool is_terminating_signal_exit_code(int exit_code) {
+    return exit_code == 128 + SIGINT;
+}
+
 bool should_skip_line(const std::string& line) {
     return line == "fi" || line == "then" || line == "else" || line == "done" || line == "esac" ||
            line == "}" || line == ";;";
