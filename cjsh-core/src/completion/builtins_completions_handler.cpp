@@ -290,6 +290,7 @@ const std::unordered_map<std::string, CommandDoc>& builtin_command_docs() {
              make_option("-O", "Enable a shopt option"),
              make_option("--no-completions", "Disable tab completions"),
              make_option("--no-completion-learning", "Disable on-demand completion learning"),
+             make_option("--script-extension-interpreter", "Enable extension-based script runners"),
              make_option("--no-script-extension-interpreter",
                          "Disable extension-based script runners"),
              make_option("--no-smart-cd", "Disable interactive cd suggestions"),

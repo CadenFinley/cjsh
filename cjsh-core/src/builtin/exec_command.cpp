@@ -44,6 +44,7 @@
 
 #include "cjsh_filesystem.h"
 #include "error_out.h"
+#include "script_dispatch.h"
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
@@ -148,15 +149,17 @@ FdOpOutcome try_apply_fd_operation(const std::vector<std::string>& args, size_t&
 }
 
 int exec_replacing_shell(const std::vector<std::string>& exec_args) {
-    auto c_args = cjsh_env::build_exec_argv(exec_args);
+    const auto interpreter_args = script_dispatch::build_extension_interpreter_args(exec_args);
+    const auto& launch_args = interpreter_args ? *interpreter_args : exec_args;
+    auto c_args = cjsh_env::build_exec_argv(launch_args);
     int saved_errno;
     {
         cjsh_env::ReplacementShellLevel level;
         ExecSignalGuard signals;
-        (void)execvp(exec_args[0].c_str(), c_args.data());
+        (void)execvp(launch_args[0].c_str(), c_args.data());
         saved_errno = errno;
     }
-    print_exec_runtime_error(exec_args[0] + ": " + std::strerror(saved_errno));
+    print_exec_runtime_error(launch_args[0] + ": " + std::strerror(saved_errno));
     if (config::is_posix_mode() && !config::interactive_mode) {
         cjsh_env::request_exit();
         (void)cjsh_env::set_shell_variable_value(

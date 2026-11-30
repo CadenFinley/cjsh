@@ -36,7 +36,7 @@
 namespace script_dispatch {
 
 std::optional<std::vector<std::string>> build_extension_interpreter_args(
-    const std::vector<std::string>& args, const char* cached_path);
+    const std::vector<std::string>& args, const char* cached_path = nullptr);
 
 }  // namespace script_dispatch
 

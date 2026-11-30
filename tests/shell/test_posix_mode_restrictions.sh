@@ -233,32 +233,35 @@ else
 fi
 
 tmp_extension_script="$tmpdir/extension_probe.bash"
-printf 'printf "extension-dispatch-ran\\n"\n' > "$tmp_extension_script"
+printf 'printf "script ran\\n"\n' > "$tmp_extension_script"
 chmod +x "$tmp_extension_script"
-mkdir -p "$tmpdir/home"
+mkdir -p "$tmpdir/home" "$tmpdir/bin"
+cat > "$tmpdir/bin/bash" <<'EOF'
+#!/bin/sh
+printf 'extension interpreter ran\n'
+exec /bin/sh "$@"
+EOF
+chmod +x "$tmpdir/bin/bash"
 
-log_test "extension-based script dispatch disabled"
-extension_output=$(HOME="$tmpdir/home" CJSH_ENV= \
-    "$SHELL_TO_TEST" --posix -c "$tmp_extension_script" 2>&1)
+log_test "POSIX mode ignores extension-based dispatch"
+extension_output=$(HOME="$tmpdir/home" PATH="$tmpdir/bin:$PATH" "$SHELL_TO_TEST" \
+    --no-config --no-system-paths --posix --script-extension-interpreter -c "$tmp_extension_script")
 extension_status=$?
-if [ "$extension_status" -ne 0 ] &&
-   ! printf "%s" "$extension_output" | grep -Fq -- "extension-dispatch-ran"; then
+if [ "$extension_status" -eq 0 ] && [ "$extension_output" = "script ran" ]; then
     pass
 else
-    clean_output=$(printf "%s" "$extension_output" | tr '\n' ' ')
-    fail "Expected extension dispatch to be disabled (status=$extension_status, output=$clean_output)"
+    fail "Expected the standard script fallback in POSIX mode"
 fi
 
-log_test "extension-based script dispatch enabled without --posix"
-extension_non_posix_output=$(HOME="$tmpdir/home" CJSH_ENV= \
-    "$SHELL_TO_TEST" -c "$tmp_extension_script" 2>&1)
-extension_non_posix_status=$?
-if [ "$extension_non_posix_status" -eq 0 ] &&
-   [ "$extension_non_posix_output" = "extension-dispatch-ran" ]; then
+log_test "native mode can opt in to extension-based dispatch"
+extension_output=$(HOME="$tmpdir/home" PATH="$tmpdir/bin:$PATH" "$SHELL_TO_TEST" \
+    --no-config --no-system-paths --script-extension-interpreter -c "$tmp_extension_script")
+extension_status=$?
+if [ "$extension_status" -eq 0 ] &&
+   [ "$extension_output" = "$(printf 'extension interpreter ran\nscript ran')" ]; then
     pass
 else
-    clean_output=$(printf "%s" "$extension_non_posix_output" | tr '\n' ' ')
-    fail "Expected extension dispatch in default mode (status=$extension_non_posix_status, output=$clean_output)"
+    fail "Expected the extension interpreter in native mode"
 fi
 
 tmp_home="$tmpdir/strict-posix-home"

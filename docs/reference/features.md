@@ -186,7 +186,8 @@ Other switches:
 - `-U, --show-startup-time`
 - `-N, --no-source`
 - `--no-completions`
-- `--no-script-extension-interpreter`
+- `--script-extension-interpreter` – enable extension-based script dispatch
+- `--no-script-extension-interpreter` – disable extension-based script dispatch
 - `--no-smart-cd`
 - `--no-completion-learning` – keep completions enabled but skip on-demand man-page scraping
 - `-S, --no-syntax-highlighting`

@@ -156,9 +156,10 @@ Consult the [Completion Authoring Guide](completions.md) for cache format and cu
 - **Auto-background on suspend** – Append `&^` to a command to resume it in the background when
   you press `Ctrl+Z`. Append `&^!` to resume it and discard stdout/stderr after the suspend so the
   prompt stays clean.
-- **Extension-based script dispatch** – When executing a script file without a shebang, CJSH can
-  infer the interpreter from the file extension (for example, `.sh` uses `sh`, `.bash` uses `bash`).
-  Disable with `--no-script-extension-interpreter` or `cjshopt script-extension-interpreter off`.
+- **Extension-based script dispatch** – Disabled by default. Enable it with
+  `--script-extension-interpreter` or `cjshopt script-extension-interpreter on`. When enabled,
+  CJSH can infer the interpreter from the extension of an executable script without a shebang. Disable it
+  with `--no-script-extension-interpreter` or `cjshopt script-extension-interpreter off`.
 - **Consistent error output** – Interpreter failures now use the same compact `cjsh:` error_out
   format as other builtins for predictable logs.
 

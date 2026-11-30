@@ -51,7 +51,7 @@ cat <<'EOF' > "$SCRIPT_SH_NOEXEC"
 echo "sh extension noexec ok"
 EOF
 
-OUT=$("$CJSH_PATH" -c "\"$SCRIPT_SH\"")
+OUT=$("$CJSH_PATH" --no-config --script-extension-interpreter -c "\"$SCRIPT_SH\"")
 if [ "$OUT" != "sh extension ok" ]; then
     echo "FAIL: .sh without shebang uses sh (got '$OUT')"
     exit 1
@@ -59,13 +59,13 @@ else
     echo "PASS: .sh without shebang uses sh"
 fi
 
-SCRIPT_SH_UPPER="$TMP_DIR/test_no_shebang.SH"
+SCRIPT_SH_UPPER="$TMP_DIR/test_upper_no_shebang.SH"
 cat <<'EOF' > "$SCRIPT_SH_UPPER"
 echo "upper sh extension ok"
 EOF
 chmod +x "$SCRIPT_SH_UPPER"
 
-OUT=$("$CJSH_PATH" -c "\"$SCRIPT_SH_UPPER\"")
+OUT=$("$CJSH_PATH" --no-config --script-extension-interpreter -c "\"$SCRIPT_SH_UPPER\"")
 if [ "$OUT" != "upper sh extension ok" ]; then
     echo "FAIL: uppercase .SH without shebang uses sh (got '$OUT')"
     exit 1
@@ -73,14 +73,18 @@ else
     echo "PASS: uppercase .SH without shebang uses sh"
 fi
 
-OUT=$("$CJSH_PATH" --no-script-extension-interpreter -c "\"$SCRIPT_SH_NOEXEC\"" 2>&1)
-EXIT_CODE=$?
-if [ $EXIT_CODE -ne 126 ]; then
-    echo "FAIL: extension dispatch disabled should fail (exit $EXIT_CODE)"
-    exit 1
-else
-    echo "PASS: extension dispatch can be disabled"
-fi
+for OPTIONS in "" "--script-extension-interpreter" "--no-script-extension-interpreter"; do
+    for EXEC in "" "exec "; do
+        # shellcheck disable=SC2086
+        OUT=$("$CJSH_PATH" --no-config $OPTIONS -c "${EXEC}\"$SCRIPT_SH_NOEXEC\"" 2>&1)
+        EXIT_CODE=$?
+        if [ "$EXIT_CODE" -ne 126 ]; then
+            echo "FAIL: expected status 126 without execute permission (got $EXIT_CODE)"
+            exit 1
+        fi
+    done
+done
+echo "PASS: script dispatch requires execute permission"
 
 PATH_BIN="$TMP_DIR/pathbin"
 PATH_HOME="$TMP_DIR/path_home"
@@ -91,13 +95,49 @@ echo "path dispatch ok"
 EOF
 chmod +x "$PATH_SCRIPT"
 
-OUT=$(HOME="$PATH_HOME" CJSH_ENV= PATH="$PATH_BIN:$PATH" "$CJSH_PATH" -c "path_dispatch.SH")
+OUT=$(HOME="$PATH_HOME" CJSH_ENV= PATH="$PATH_BIN:$PATH" "$CJSH_PATH" --no-config --script-extension-interpreter -c "path_dispatch.SH")
 if [ "$OUT" != "path dispatch ok" ]; then
     echo "FAIL: PATH lookup uses extension dispatch (got '$OUT')"
     exit 1
 else
     echo "PASS: PATH lookup uses extension dispatch"
 fi
+
+cat > "$PATH_BIN/sh" <<'EOF'
+#!/bin/sh
+printf 'extension runner\n'
+exec /bin/sh "$@"
+EOF
+chmod +x "$PATH_BIN/sh"
+for EXEC in "" "exec "; do
+    OUT=$(PATH="$PATH_BIN:$PATH" "$CJSH_PATH" --no-config -c "${EXEC}\"$SCRIPT_SH\"")
+    if [ "$OUT" != "sh extension ok" ]; then
+        echo "FAIL: extension runner ran by default (got '$OUT')"
+        exit 1
+    fi
+    OUT=$(PATH="$PATH_BIN:$PATH" "$CJSH_PATH" --no-config --script-extension-interpreter -c "${EXEC}path_dispatch.SH")
+    if [ "$OUT" != "$(printf 'extension runner\npath dispatch ok')" ]; then
+        echo "FAIL: opt-in extension runner did not run (got '$OUT')"
+        exit 1
+    fi
+done
+echo "PASS: extension dispatch is opt-in for normal commands and exec"
+
+TOGGLE_COMMAND='cjshopt script-extension-interpreter on >/dev/null
+path_dispatch.SH
+cjshopt script-extension-interpreter off >/dev/null
+path_dispatch.SH'
+OUT=$(PATH="$PATH_BIN:$PATH" "$CJSH_PATH" --no-config -c "$TOGGLE_COMMAND")
+if [ "$OUT" != "$(printf 'extension runner\npath dispatch ok\npath dispatch ok')" ]; then
+    echo "FAIL: the runtime option did not change script dispatch (got '$OUT')"
+    exit 1
+fi
+OUT=$(PATH="$PATH_BIN:$PATH" "$CJSH_PATH" --no-config --posix --script-extension-interpreter -c "path_dispatch.SH")
+if [ "$OUT" != "path dispatch ok" ]; then
+    echo "FAIL: POSIX mode inferred an interpreter (got '$OUT')"
+    exit 1
+fi
+echo "PASS: runtime configuration and POSIX mode control extension dispatch"
 
 if command -v bash >/dev/null 2>&1; then
     SCRIPT_BASH="$TMP_DIR/test_no_shebang.bash"
@@ -108,7 +148,7 @@ fi
 EOF
     chmod +x "$SCRIPT_BASH"
 
-    OUT=$("$CJSH_PATH" -c "\"$SCRIPT_BASH\"")
+    OUT=$("$CJSH_PATH" --no-config --script-extension-interpreter -c "\"$SCRIPT_BASH\"")
     if [ "$OUT" != "bash extension ok" ]; then
         echo "FAIL: .bash without shebang uses bash (got '$OUT')"
         exit 1
@@ -125,7 +165,7 @@ fi
 EOF
     chmod +x "$SCRIPT_SHEBANG"
 
-    OUT=$("$CJSH_PATH" -c "\"$SCRIPT_SHEBANG\"")
+    OUT=$("$CJSH_PATH" --no-config --script-extension-interpreter -c "\"$SCRIPT_SHEBANG\"")
     if [ "$OUT" != "shebang ok" ]; then
         echo "FAIL: shebang takes precedence (got '$OUT')"
         exit 1
@@ -133,7 +173,7 @@ EOF
         echo "PASS: shebang takes precedence"
     fi
 
-    OUT=$("$CJSH_PATH" -c "exec \"$SCRIPT_SHEBANG\"")
+    OUT=$("$CJSH_PATH" --no-config --script-extension-interpreter -c "exec \"$SCRIPT_SHEBANG\"")
     if [ "$OUT" != "shebang ok" ]; then
         echo "FAIL: exec uses the shebang interpreter (got '$OUT')"
         exit 1
@@ -141,7 +181,7 @@ EOF
         echo "PASS: exec uses the shebang interpreter"
     fi
 
-    OUT=$("$CJSH_PATH" -c "\"$SCRIPT_SHEBANG\" | cat")
+    OUT=$("$CJSH_PATH" --no-config --script-extension-interpreter -c "\"$SCRIPT_SHEBANG\" | cat")
     if [ "$OUT" != "shebang ok" ]; then
         echo "FAIL: pipeline uses the shebang interpreter (got '$OUT')"
         exit 1
@@ -159,7 +199,7 @@ print -r -- "zsh extension ok"
 EOF
     chmod +x "$SCRIPT_ZSH"
 
-    OUT=$("$CJSH_PATH" -c "\"$SCRIPT_ZSH\"")
+    OUT=$("$CJSH_PATH" --no-config --script-extension-interpreter -c "\"$SCRIPT_ZSH\"")
     if [ "$OUT" != "zsh extension ok" ]; then
         echo "FAIL: .zsh without shebang uses zsh (got '$OUT')"
         exit 1
@@ -179,7 +219,7 @@ fi
 EOF
     chmod +x "$SCRIPT_KSH"
 
-    OUT=$("$CJSH_PATH" -c "\"$SCRIPT_KSH\"")
+    OUT=$("$CJSH_PATH" --no-config --script-extension-interpreter -c "\"$SCRIPT_KSH\"")
     if [ "$OUT" != "ksh extension ok" ]; then
         echo "FAIL: .ksh without shebang uses ksh (got '$OUT')"
         exit 1

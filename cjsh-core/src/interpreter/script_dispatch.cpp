@@ -28,13 +28,19 @@
 
 #include "script_dispatch.h"
 
+#include <unistd.h>
+
 #include <filesystem>
 #include <fstream>
 #include <optional>
 #include <string>
 #include <system_error>
+#include <utility>
 #include <vector>
 
+#include "cjsh_filesystem.h"
+#include "shell_dialect.h"
+#include "shell_env.h"
 #include "string_utils.h"
 
 namespace script_dispatch {
@@ -68,46 +74,44 @@ bool file_has_shebang(const std::filesystem::path& path) {
     return file.gcount() == 2 && prefix[0] == '#' && prefix[1] == '!';
 }
 
-std::optional<std::string> resolve_script_path(const std::vector<std::string>& args,
-                                               const char* cached_path) {
-    if (args.empty()) {
-        return std::nullopt;
+std::string resolve_script_path(const std::string& command, const char* cached_path) {
+    if (command.find('/') != std::string::npos) {
+        return command;
     }
     if (cached_path != nullptr && cached_path[0] != '\0') {
         return std::string(cached_path);
     }
-    if (args[0].find('/') != std::string::npos) {
-        return args[0];
-    }
-    return std::nullopt;
+    return cjsh_filesystem::resolve_executable_for_execution(command);
 }
 
 }  // namespace
 
 std::optional<std::vector<std::string>> build_extension_interpreter_args(
     const std::vector<std::string>& args, const char* cached_path) {
-    auto script_path = resolve_script_path(args, cached_path);
-    if (!script_path) {
+    if (args.empty() || !config::script_extension_interpreter_enabled || config::is_posix_mode()) {
         return std::nullopt;
     }
 
-    std::filesystem::path script_fs(*script_path);
-    std::error_code ec;
-    bool is_regular = std::filesystem::exists(script_fs, ec) && !ec &&
-                      std::filesystem::is_regular_file(script_fs, ec) && !ec;
-    if (!is_regular) {
+    auto script_path = resolve_script_path(args.front(), cached_path);
+    if (script_path.empty()) {
         return std::nullopt;
     }
 
+    const std::filesystem::path script_fs(script_path);
     auto interpreter = interpreter_for_script_extension(script_fs);
-    if (!interpreter || file_has_shebang(script_fs)) {
+    std::error_code ec;
+    if (!interpreter || !std::filesystem::is_regular_file(script_fs, ec) ||
+        access(script_path.c_str(), X_OK) != 0 || file_has_shebang(script_fs)) {
         return std::nullopt;
     }
 
+    if (script_path.front() == '-') {
+        script_path.insert(0, "./");
+    }
     std::vector<std::string> interpreter_args;
     interpreter_args.reserve(args.size() + 1);
     interpreter_args.push_back(*interpreter);
-    interpreter_args.push_back(*script_path);
+    interpreter_args.push_back(std::move(script_path));
     if (args.size() > 1) {
         (void)interpreter_args.insert(interpreter_args.end(), args.begin() + 1, args.end());
     }

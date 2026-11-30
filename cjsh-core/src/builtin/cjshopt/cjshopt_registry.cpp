@@ -160,7 +160,7 @@ const std::vector<CjshoptSubcommandDescriptor>& cjshopt_subcommands() {
          script_extension_interpreter_command,
          "Shell behavior and agent mode:",
          46,
-         {{"<on|off|status>", {"Infer script runners from file extensions (default: on)."}}},
+         {{"<on|off|status>", {"Infer script runners from file extensions (default: off)."}}},
          "Toggle extension-based script runners",
          "",
          toggle_values("Enable extension-based script runners",

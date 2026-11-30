@@ -833,19 +833,16 @@ bool apply_ordered_redirections(const Command& cmd, ErrorHandler&& on_error) {
 // any failed attempt reports and exits rather than returning to the shell caller.
 [[noreturn]] void exec_external_child(const std::vector<std::string>& args,
                                       const char* cached_path) {
-    if (config::script_extension_interpreter_enabled && !config::is_posix_mode()) {
-        auto interpreter_args =
-            script_dispatch::build_extension_interpreter_args(args, cached_path);
-        if (interpreter_args) {
-            auto c_interp_args = cjsh_env::build_exec_argv(*interpreter_args);
-            (void)execvp((*interpreter_args)[0].c_str(), c_interp_args.data());
-            int saved_errno = errno;
-            report_exec_failure(*interpreter_args, saved_errno);
-        }
+    if (auto interpreter_args =
+            script_dispatch::build_extension_interpreter_args(args, cached_path)) {
+        auto c_interp_args = cjsh_env::build_exec_argv(*interpreter_args);
+        (void)execvp((*interpreter_args)[0].c_str(), c_interp_args.data());
+        int saved_errno = errno;
+        report_exec_failure(*interpreter_args, saved_errno);
     }
     auto c_args = cjsh_env::build_exec_argv(args);
     if (cached_path != nullptr && cached_path[0] != '\0') {
-        (void)execv(cached_path, c_args.data());
+        (void)execvp(cached_path, c_args.data());
         int saved_errno = errno;
         report_exec_failure(args, saved_errno);
     }

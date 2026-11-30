@@ -199,9 +199,10 @@ source filename
 . filename
 ```
 
-When you execute a script file directly (for example, `./script.sh`) CJSH can infer an interpreter
-from the file extension if the file has no shebang. Toggle this with
-`cjshopt script-extension-interpreter` or `--no-script-extension-interpreter`.
+When you run an executable script without a shebang, cjsh can infer its interpreter from the
+file extension. This feature is disabled by default. Enable it
+with `cjshopt script-extension-interpreter on` or `--script-extension-interpreter`. Disable it with
+`cjshopt script-extension-interpreter off` or `--no-script-extension-interpreter`.
 
 Executable scripts with a shebang run through their specified interpreter. Files read directly
 by cjsh or sourced with `source` or `.` use the current cjsh dialect; shebangs do not change it.
@@ -1050,9 +1051,10 @@ Add the command to `~/.cjshrc` to persist the preference.
 
 #### script-extension-interpreter
 
-Enable, disable, or inspect extension-based script runners. When enabled, cjsh can infer the
-interpreter from a script's file extension when there is no shebang (for example, `.sh` → `sh`,
-`.bash` → `bash`, `.zsh` → `zsh`, `.ksh` → `ksh`). Synonyms such as `enable`, `disable`, `true`,
+Enable, disable, or inspect extension-based script runners. This feature is disabled by default.
+When enabled, cjsh can infer the interpreter for an executable script without a shebang.
+Supported extensions include `.sh`, `.bash`, `.zsh`, and `.ksh`.
+Synonyms such as `enable`, `disable`, `true`,
 `false`, and `--status` are supported.
 
 ```bash

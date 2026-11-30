@@ -72,6 +72,7 @@ std::string get_usage() {
         << "      --no-completions       Disable tab completions\n"
         << "      --no-completion-learning Disable on-demand completion learning\n"
         << "      --no-smart-cd          Disable interactive cd suggestions\n"
+        << "      --script-extension-interpreter Enable extension-based script runners\n"
         << "      --no-script-extension-interpreter Disable extension-based script runners\n"
         << "  -S, --no-syntax-highlighting Disable syntax highlighting\n"
         << "      --no-error-suggestions Disable error suggestions\n"

@@ -74,6 +74,7 @@ constexpr int kOptNoCompletions = 273;
 constexpr int kOptMinimal = 274;
 constexpr int kOptSecure = 275;
 constexpr int kOptNoHistoryExpansion = 276;
+constexpr int kOptScriptExtensionInterpreter = 277;
 // $1 onward live here; $0 is managed through the shell variable environment.
 std::vector<std::string> positional_parameters;
 // retain the launcher's leading-dash identity separately from mutable login mode.
@@ -189,6 +190,7 @@ ParseResult parse_arguments(int argc, char* argv[]) {
         {"no-completions", no_argument, nullptr, kOptNoCompletions},
         {"no-completion-learning", no_argument, nullptr, kOptNoCompletionLearning},
         {"no-smart-cd", no_argument, nullptr, kOptNoSmartCd},
+        {"script-extension-interpreter", no_argument, nullptr, kOptScriptExtensionInterpreter},
         {"no-script-extension-interpreter", no_argument, nullptr, kOptNoScriptExtensionInterpreter},
         {"no-syntax-highlighting", no_argument, nullptr, 'S'},
         {"no-error-suggestions", no_argument, nullptr, kOptNoErrorSuggestions},
@@ -414,6 +416,9 @@ ParseResult parse_arguments(int argc, char* argv[]) {
                 break;
             case kOptNoScriptExtensionInterpreter:
                 config::script_extension_interpreter_enabled = false;
+                break;
+            case kOptScriptExtensionInterpreter:
+                config::script_extension_interpreter_enabled = true;
                 break;
             case 'S':
                 config::syntax_highlighting_enabled = false;
