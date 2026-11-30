@@ -122,7 +122,7 @@ void append_available_signal_entries(std::vector<CompletionEntry>& entries,
     }
 }
 
-void append_kill_signal_entries(std::vector<CompletionEntry>& entries) {
+void append_signal_entries(std::vector<CompletionEntry>& entries, bool for_kill) {
     const auto& signals = SignalHandler::available_signals();
     if (signals.empty()) {
         return;
@@ -130,26 +130,17 @@ void append_kill_signal_entries(std::vector<CompletionEntry>& entries) {
 
     std::unordered_set<std::string> seen_tokens;
     seen_tokens.reserve(signals.size() * 3 + 2);
+    append_available_signal_entries(entries, seen_tokens, [for_kill](const std::string& token) {
+        return for_kill ? "-" + token : token;
+    });
 
-    append_available_signal_entries(entries, seen_tokens,
-                                    [](const std::string& token) { return "-" + token; });
-    append_unique_signal_entry(entries, seen_tokens, "-0",
-                               "Test for process existence without delivering a signal");
-}
-
-void append_trap_signal_entries(std::vector<CompletionEntry>& entries) {
-    const auto& signals = SignalHandler::available_signals();
-    if (signals.empty()) {
-        return;
+    if (for_kill) {
+        append_unique_signal_entry(entries, seen_tokens, "-0",
+                                   "Test for process existence without delivering a signal");
+    } else {
+        append_unique_signal_entry(entries, seen_tokens, "EXIT", "Run when the shell exits");
+        append_unique_signal_entry(entries, seen_tokens, "0", "Run when the shell exits");
     }
-
-    std::unordered_set<std::string> seen_tokens;
-    seen_tokens.reserve(signals.size() * 3 + 4);
-
-    append_available_signal_entries(entries, seen_tokens,
-                                    [](const std::string& token) { return token; });
-    append_unique_signal_entry(entries, seen_tokens, "EXIT", "Run when the shell exits");
-    append_unique_signal_entry(entries, seen_tokens, "0", "Run when the shell exits");
 }
 
 std::string format_job_description(const JobControlJob& job) {
@@ -204,7 +195,7 @@ CommandDoc make_kill_command_doc() {
                    make_option("-s", "Specify signal by name"),
                    make_option("-n", "Specify signal by number")};
 
-    append_kill_signal_entries(doc.entries);
+    append_signal_entries(doc.entries, true);
     append_kill_job_pid_entries(doc.entries);
     return doc;
 }
@@ -216,7 +207,7 @@ CommandDoc make_trap_command_doc() {
     doc.entries = {make_option("-l", "List available signals"),
                    make_option("-p", "Show current traps")};
 
-    append_trap_signal_entries(doc.entries);
+    append_signal_entries(doc.entries, false);
     return doc;
 }
 

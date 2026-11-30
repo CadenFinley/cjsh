@@ -37,6 +37,7 @@
 #include <optional>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -473,25 +474,21 @@ std::optional<CommandDoc> parse_command_doc(const std::string& command,
             }
             continue;
         }
-        if (line.rfind(kSummaryPrefix, 0) == 0) {
-            std::string raw = line.substr(std::char_traits<char>::length(kSummaryPrefix));
+        const bool is_summary = line.rfind(kSummaryPrefix, 0) == 0;
+        if (is_summary || line.rfind(kPathPrefix, 0) == 0) {
+            const std::string_view prefix = is_summary ? kSummaryPrefix : kPathPrefix;
+            std::string raw = line.substr(prefix.size());
             auto value = format_version >= 2 ? decode_field(raw)
                                              : std::optional<std::string>(std::move(raw));
             if (!value.has_value()) {
                 return std::nullopt;
             }
-            doc.summary = std::move(*value);
-            doc.summary_present = true;
-            continue;
-        }
-        if (line.rfind(kPathPrefix, 0) == 0) {
-            std::string raw = line.substr(std::char_traits<char>::length(kPathPrefix));
-            auto value = format_version >= 2 ? decode_field(raw)
-                                             : std::optional<std::string>(std::move(raw));
-            if (!value.has_value()) {
-                return std::nullopt;
+            if (is_summary) {
+                doc.summary = std::move(*value);
+                doc.summary_present = true;
+            } else {
+                doc.executable_path = std::move(*value);
             }
-            doc.executable_path = std::move(*value);
             continue;
         }
 
