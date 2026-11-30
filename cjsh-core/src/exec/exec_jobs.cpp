@@ -267,6 +267,7 @@ void Exec::wait_for_job(int job_id) {
         }
         job = it->second;
     }
+    last_foreground_sigint = false;
 
     while (!job->remaining_pids.empty()) {
         // This waiter owns these reports. Process traps without a second child reaper.
@@ -338,6 +339,8 @@ void Exec::wait_for_job(int job_id) {
         }
     } else if (job->completed()) {
         last_exit_code = extract_exit_code(job->last_status);
+        last_foreground_sigint =
+            WIFSIGNALED(job->last_status) && WTERMSIG(job->last_status) == SIGINT;
         set_error_from_wait_status(job->command_name, job->last_status);
     }
 }

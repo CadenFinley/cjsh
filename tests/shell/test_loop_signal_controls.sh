@@ -140,7 +140,7 @@ run_sigint_abort_multicommand_loop_body_test() {
 
     script_text='i=0
 while [ $i -lt 5 ]; do
-  sh -c '\''kill -INT $$'\''
+  sh -c '\''kill -INT $PPID'\''
   echo body-$i
   i=$((i+1))
 done

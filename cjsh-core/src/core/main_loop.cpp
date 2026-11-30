@@ -68,6 +68,7 @@
 #include "exec.h"
 #include "exit_command.h"
 #include "interpreter.h"
+#include "interpreter_utils.h"
 #include "job_control.h"
 #include "keycodes.h"
 #include "parser.h"
@@ -176,6 +177,8 @@ CommandProcessResult process_command_line(const std::string& command) {
     // capture the starting directory because the command itself may change it.
     const std::string command_directory = history_working_directory();
     const auto command_start_time = std::chrono::steady_clock::now();
+    // a SIGINT that ended the previous command line does not stop this one.
+    shell_script_interpreter::detail::clear_shell_interrupt();
     int exit_code = shell->execute(expanded_command);
     const auto command_end_time = std::chrono::steady_clock::now();
     const auto elapsed_ms =

@@ -51,6 +51,7 @@ bool control_flow_pending();
 bool errexit_applies(int exit_code);
 int pending_signal_exit_code(const SignalProcessingResult& result);
 bool is_terminating_signal_exit_code(int exit_code);
+void clear_shell_interrupt();
 bool should_skip_line(const std::string& line);
 size_t compound_pipeline_stage_end(const std::string& text);
 std::optional<int> run_piped_compound(const std::vector<std::string>& lines, size_t& idx,
