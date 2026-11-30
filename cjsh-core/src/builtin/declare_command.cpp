@@ -307,7 +307,6 @@ std::vector<std::string> collect_printable_variable_names(ShellScriptInterpreter
                        [](const std::string& name) { return !is_valid_identifier(name); }),
         names.end());
     std::sort(names.begin(), names.end());
-    (void)names.erase(std::unique(names.begin(), names.end()), names.end());
     return names;
 }
 

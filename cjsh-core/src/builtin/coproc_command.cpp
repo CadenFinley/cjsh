@@ -190,6 +190,21 @@ int launch_coprocess(const std::string& variable_name, const std::string& comman
     return 0;
 }
 
+bool check_coprocess_support(Shell* shell) {
+    if (config::is_posix_mode()) {
+        print_error({ErrorType::INVALID_ARGUMENT,
+                     "coproc",
+                     "'coproc' is not available in POSIX mode",
+                     {"Run without --posix to use coprocesses"}});
+        return false;
+    }
+    if (shell == nullptr || shell->get_interpreter() == nullptr) {
+        print_error({ErrorType::RUNTIME_ERROR, "coproc", "shell interpreter not available", {}});
+        return false;
+    }
+    return true;
+}
+
 }  // namespace
 
 int coproc_command(const std::vector<std::string>& args, Shell* shell) {
@@ -200,15 +215,7 @@ int coproc_command(const std::vector<std::string>& args, Shell* shell) {
                    "The default NAME is COPROC."})) {
         return 0;
     }
-    if (config::is_posix_mode()) {
-        print_error({ErrorType::INVALID_ARGUMENT,
-                     "coproc",
-                     "'coproc' is not available in POSIX mode",
-                     {"Run without --posix to use coprocesses"}});
-        return 1;
-    }
-    if (shell == nullptr || shell->get_interpreter() == nullptr) {
-        print_error({ErrorType::RUNTIME_ERROR, "coproc", "shell interpreter not available", {}});
+    if (!check_coprocess_support(shell)) {
         return 1;
     }
     if (args.size() < 2) {
@@ -222,15 +229,7 @@ int coproc_command(const std::vector<std::string>& args, Shell* shell) {
 }
 
 int coproc_script_command(const std::string& command_text, Shell* shell) {
-    if (config::is_posix_mode()) {
-        print_error({ErrorType::INVALID_ARGUMENT,
-                     "coproc",
-                     "'coproc' is not available in POSIX mode",
-                     {"Run without --posix to use coprocesses"}});
-        return 1;
-    }
-    if (shell == nullptr || shell->get_interpreter() == nullptr) {
-        print_error({ErrorType::RUNTIME_ERROR, "coproc", "shell interpreter not available", {}});
+    if (!check_coprocess_support(shell)) {
         return 1;
     }
 

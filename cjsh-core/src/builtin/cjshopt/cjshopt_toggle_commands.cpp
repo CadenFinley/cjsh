@@ -65,11 +65,6 @@ enum class ToggleRequest : std::uint8_t {
     Status
 };
 
-enum class StatusQuery : std::uint8_t {
-    Status,
-    Value
-};
-
 struct ToggleCommandConfig {
     std::string command_name;
     std::vector<std::string> usage_lines;
@@ -113,9 +108,24 @@ bool matches_token(const std::string& value, std::initializer_list<const char*> 
                        [&](const char* token) { return value == token; });
 }
 
+bool is_status_query(const std::string& option) {
+    return option == "status" || option == "--status";
+}
+
+template <typename PrintStatus>
+bool handle_status_query(const std::string& option, PrintStatus print_status) {
+    if (!is_status_query(option)) {
+        return false;
+    }
+    if (!cjsh_env::startup_active()) {
+        print_status();
+    }
+    return true;
+}
+
 std::optional<ToggleRequest> parse_toggle_request(const ToggleCommandConfig& config,
                                                   const std::string& normalized) {
-    if (matches_token(normalized, {"status", "--status"})) {
+    if (is_status_query(normalized)) {
         return ToggleRequest::Status;
     }
     if (matches_token(normalized, {"on", "enable", "enabled", "true", "1", "--enable"})) {
@@ -135,13 +145,6 @@ std::optional<ToggleRequest> parse_toggle_request(const ToggleCommandConfig& con
     }
 
     return std::nullopt;
-}
-
-StatusQuery parse_status_query(const std::string& normalized) {
-    if (matches_token(normalized, {"status", "--status"})) {
-        return StatusQuery::Status;
-    }
-    return StatusQuery::Value;
 }
 
 std::string format_persist_message(const ToggleCommandConfig& config, bool enable) {
@@ -542,12 +545,11 @@ int exit_confirmation_command(const std::vector<std::string>& args) {
 
     const std::string& option = args[1];
     const std::string normalized = normalize_option(option);
-    if (matches_token(normalized, {"status", "--status"})) {
-        if (!cjsh_env::startup_active()) {
+    if (handle_status_query(normalized, [&] {
             const auto mode = config::exit_confirmation_mode;
             std::cout << "Exit confirmation mode is currently " << canonical_mode_token(mode)
                       << " (" << describe_mode(mode) << ").\n";
-        }
+        })) {
         return 0;
     }
 
@@ -797,10 +799,9 @@ int hint_delay_command(const std::vector<std::string>& args) {
     const std::string& option = args[1];
     std::string normalized = normalize_option(option);
 
-    if (parse_status_query(normalized) == StatusQuery::Status) {
-        if (!cjsh_env::startup_active()) {
+    if (handle_status_query(normalized, [&] {
             std::cout << "Hint delay is currently " << ic_get_hint_delay() << " milliseconds.\n";
-        }
+        })) {
         return 0;
     }
 
@@ -844,8 +845,7 @@ int idle_timeout_command(const std::vector<std::string>& args) {
     }
 
     const std::string normalized = normalize_option(args[1]);
-    if (parse_status_query(normalized) == StatusQuery::Status) {
-        if (!cjsh_env::startup_active()) {
+    if (handle_status_query(normalized, [&] {
             if (config::idle_timeout_seconds <= 0) {
                 std::cout << "Idle hooks are disabled.\n";
             } else {
@@ -853,7 +853,7 @@ int idle_timeout_command(const std::vector<std::string>& args) {
                           << (config::idle_timeout_seconds == 1 ? " second" : " seconds")
                           << " without terminal input.\n";
             }
-        }
+        })) {
         return 0;
     }
 
@@ -902,12 +902,11 @@ int multiline_start_lines_command(const std::vector<std::string>& args) {
     const std::string& option = args[1];
     std::string normalized = normalize_option(option);
 
-    if (parse_status_query(normalized) == StatusQuery::Status) {
-        if (!cjsh_env::startup_active()) {
+    if (handle_status_query(normalized, [&] {
             const size_t current = ic_get_multiline_start_line_count();
             std::cout << "Multiline prompts currently start with " << current << " line"
                       << (current == 1 ? "" : "s") << ".\n";
-        }
+        })) {
         return 0;
     }
 
@@ -942,6 +941,19 @@ int multiline_start_lines_command(const std::vector<std::string>& args) {
 }
 
 namespace {
+std::optional<size_t> parse_line_count(const std::string& option) {
+    if (option.empty() || !std::all_of(option.begin(), option.end(),
+                                       [](unsigned char c) { return std::isdigit(c) != 0; })) {
+        return std::nullopt;
+    }
+
+    try {
+        return static_cast<size_t>(std::stoul(option));
+    } catch (...) {
+        return std::nullopt;
+    }
+}
+
 int max_lines_command(const std::vector<std::string>& args, const std::string& command,
                       const std::string& label, size_t (*get_line_count)(),
                       size_t (*set_line_count)(size_t),
@@ -954,32 +966,22 @@ int max_lines_command(const std::vector<std::string>& args, const std::string& c
     const std::string& option = args[1];
     const std::string normalized = normalize_option(option);
 
-    if (parse_status_query(normalized) == StatusQuery::Status) {
-        if (!cjsh_env::startup_active()) {
+    if (handle_status_query(normalized, [&] {
             const size_t current = get_line_count();
             std::cout << label << " currently shows up to " << current << " line"
                       << (current == 1 ? "" : "s") << ".\n";
-        }
+        })) {
         return 0;
     }
 
-    if (option.empty() || !std::all_of(option.begin(), option.end(),
-                                       [](unsigned char c) { return std::isdigit(c) != 0; })) {
+    const auto count = parse_line_count(option);
+    if (!count.has_value()) {
         print_error({ErrorType::INVALID_ARGUMENT, command,
                      "Invalid line count '" + option + "' (expected a positive integer)",
                      usage_lines});
         return 1;
     }
-
-    size_t requested = 0;
-    try {
-        requested = static_cast<size_t>(std::stoul(option));
-    } catch (...) {
-        print_error({ErrorType::INVALID_ARGUMENT, command,
-                     "Invalid line count '" + option + "' (expected a positive integer)",
-                     usage_lines});
-        return 1;
-    }
+    const size_t requested = *count;
 
     if (requested == 0) {
         print_error(
@@ -1079,32 +1081,22 @@ int multiline_bottom_lines_command(const std::vector<std::string>& args) {
     const std::string& option = args[1];
     const std::string normalized = normalize_option(option);
 
-    if (parse_status_query(normalized) == StatusQuery::Status) {
-        if (!cjsh_env::startup_active()) {
+    if (handle_status_query(normalized, [&] {
             const size_t current = ic_get_multiline_bottom_line_count();
             std::cout << "Multiline input currently uses a cursor margin of up to " << current
                       << " content line" << (current == 1 ? "" : "s") << ".\n";
-        }
+        })) {
         return 0;
     }
 
-    if (option.empty() || !std::all_of(option.begin(), option.end(),
-                                       [](unsigned char c) { return std::isdigit(c) != 0; })) {
+    const auto count = parse_line_count(option);
+    if (!count.has_value()) {
         print_error({ErrorType::INVALID_ARGUMENT, "multiline-bottom-lines",
                      "Invalid line count '" + option + "' (expected a non-negative integer)",
                      usage_lines});
         return 1;
     }
-
-    size_t requested = 0;
-    try {
-        requested = static_cast<size_t>(std::stoul(option));
-    } catch (...) {
-        print_error({ErrorType::INVALID_ARGUMENT, "multiline-bottom-lines",
-                     "Invalid line count '" + option + "' (expected a non-negative integer)",
-                     usage_lines});
-        return 1;
-    }
+    const size_t requested = *count;
 
     (void)ic_set_multiline_bottom_line_count(requested);
     const size_t applied = ic_get_multiline_bottom_line_count();
@@ -1210,11 +1202,10 @@ int menu_highlighting_command(const std::vector<std::string>& args) {
 
     const std::string& option = args[1];
     const std::string normalized = normalize_option(option);
-    if (matches_token(normalized, {"status", "--status"})) {
-        if (!cjsh_env::startup_active()) {
+    if (handle_status_query(normalized, [&] {
             std::cout << "Menu highlighting mode is currently "
                       << describe_menu_highlight_mode(ic_get_menu_highlight_mode()) << ".\n";
-        }
+        })) {
         return 0;
     }
 
@@ -1294,7 +1285,7 @@ int line_wrap_marker_command(const std::vector<std::string>& args) {
         return *result;
     }
 
-    const bool status = matches_token(normalize_option(args[1]), {"status", "--status"});
+    const bool status = is_status_query(normalize_option(args[1]));
     if (!status && !ic_set_line_wrap_marker(args[1].c_str())) {
         print_error({ErrorType::INVALID_ARGUMENT, "line-wrap-marker",
                      "Marker must be empty or one printable Unicode character with positive "
@@ -1595,10 +1586,7 @@ int status_line_callback_command(const std::vector<std::string>& args) {
     const std::string& option = args[1];
     const std::string normalized = normalize_option(option);
 
-    if (matches_token(normalized, {"status", "--status"})) {
-        if (!cjsh_env::startup_active()) {
-            print_current_state();
-        }
+    if (handle_status_query(normalized, [&] { print_current_state(); })) {
         return 0;
     }
 
@@ -1725,12 +1713,11 @@ int mouse_clicking_command(const std::vector<std::string>& args) {
     const std::string& option = args[1];
     const std::string normalized = normalize_option(option);
 
-    if (matches_token(normalized, {"status", "--status"})) {
-        if (!cjsh_env::startup_active()) {
+    if (handle_status_query(normalized, [&] {
             ic_mouse_clicking_mode_t mode = ic_get_mouse_clicking_mode();
             std::cout << "Mouse clicking mode is currently " << canonical_mode_token(mode) << " ("
                       << describe_mode(mode) << ").\n";
-        }
+        })) {
         return 0;
     }
 

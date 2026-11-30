@@ -114,7 +114,14 @@ const std::vector<std::string>& keybind_usage_lines() {
     return kUsage;
 }
 
-std::optional<ic_key_action_t> parse_key_action_or_report(const std::string& action_name) {
+std::optional<ic_key_action_t> parse_key_action_or_report(const std::vector<std::string>& args,
+                                                          bool valid_count,
+                                                          const char* count_error) {
+    if (!valid_count) {
+        print_error({ErrorType::INVALID_ARGUMENT, "keybind", count_error, keybind_usage_lines()});
+        return std::nullopt;
+    }
+    const auto& action_name = args[2];
     ic_key_action_t action = ic_key_action_from_name(action_name.c_str());
     if (action == IC_KEY_ACTION__MAX) {
         print_error({ErrorType::INVALID_ARGUMENT, "keybind", "Unknown action '" + action_name + "'",
@@ -504,16 +511,10 @@ int keybind_profile_set_command(const std::vector<std::string>& args) {
 }
 
 int keybind_set_or_add_command(const std::vector<std::string>& args, bool replace_existing) {
-    if (args.size() < 4) {
-        print_error({ErrorType::INVALID_ARGUMENT, "keybind",
-                     std::string(replace_existing ? "set" : "add") +
-                         " requires an action and at least one key specification",
-                     keybind_usage_lines()});
-        return 1;
-    }
-
-    const std::string& action_arg = args[2];
-    auto parsed_action = parse_key_action_or_report(action_arg);
+    auto parsed_action = parse_key_action_or_report(
+        args, args.size() >= 4,
+        replace_existing ? "set requires an action and at least one key specification"
+                         : "add requires an action and at least one key specification");
     if (!parsed_action.has_value()) {
         return 1;
     }
@@ -675,14 +676,8 @@ int keybind_clear_keys_command(const std::vector<std::string>& args) {
 }
 
 int keybind_clear_action_command(const std::vector<std::string>& args) {
-    if (args.size() != 3) {
-        print_error({ErrorType::INVALID_ARGUMENT, "keybind", "clear-action requires an action name",
-                     keybind_usage_lines()});
-        return 1;
-    }
-
-    const std::string& action_arg = args[2];
-    auto parsed_action = parse_key_action_or_report(action_arg);
+    auto parsed_action =
+        parse_key_action_or_report(args, args.size() == 3, "clear-action requires an action name");
     if (!parsed_action.has_value()) {
         return 1;
     }
