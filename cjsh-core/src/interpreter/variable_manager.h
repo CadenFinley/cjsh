@@ -157,6 +157,8 @@ class VariableManager {
 
     bool assign_scalar_value(const std::string& name, const std::string& value, bool append,
                              bool local_scope);
+    IndexedArray& prepare_indexed_array(const std::string& name, bool local_scope,
+                                        bool keep_existing_values);
     bool assign_array_element_value(const std::string& name, const std::string& index_expr,
                                     const std::string& value, bool append, bool local_scope);
     bool assign_array_words(IndexedArray& target_array, const std::vector<std::string>& words,

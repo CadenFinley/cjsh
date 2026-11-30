@@ -204,48 +204,12 @@ bool VariableManager::assign_array_literal_impl(const std::string& name,
         return assign_associative_literal_impl(name, words, append, force_global);
     }
 
-    bool local_scope = !force_global && should_assign_to_local_scope(name);
-    IndexedArray* target_array = nullptr;
-
-    if (local_scope) {
-        if (local_array_stack.empty()) {
-            return false;
-        }
-
-        auto& arrays = local_array_stack.back();
-        auto& scalars = local_variable_stack.back();
-        auto scalar_it = scalars.find(name);
-
-        auto [array_it, inserted] = arrays.emplace(name, IndexedArray{});
-        target_array = &array_it->second;
-
-        if (append) {
-            if (inserted && scalar_it != scalars.end()) {
-                (void)target_array->emplace(0, scalar_it->second);
-                (void)scalars.erase(scalar_it);
-            }
-        } else {
-            target_array->clear();
-            if (scalar_it != scalars.end()) {
-                (void)scalars.erase(scalar_it);
-            }
-        }
-    } else {
-        auto [array_it, inserted] = global_array_variables.emplace(name, IndexedArray{});
-        target_array = &array_it->second;
-
-        if (append) {
-            if (inserted && has_global_scalar_binding(name)) {
-                (void)target_array->emplace(0, get_global_scalar_value(name));
-                remove_global_scalar_binding(name);
-            }
-        } else {
-            target_array->clear();
-            remove_global_scalar_binding(name);
-        }
+    const bool local_scope = !force_global && should_assign_to_local_scope(name);
+    if (local_scope && local_array_stack.empty()) {
+        return false;
     }
 
-    return target_array != nullptr && assign_array_words(*target_array, words, append);
+    return assign_array_words(prepare_indexed_array(name, local_scope, append), words, append);
 }
 
 bool VariableManager::assign_associative_literal(const std::string& name,
@@ -427,14 +391,11 @@ std::vector<std::pair<std::string, std::string>> VariableManager::get_array_entr
     const std::string& array_name = resolved.empty() ? name : resolved;
 
     std::vector<std::pair<std::string, std::string>> entries;
-    if (const IndexedArray* indexed = get_local_array(array_name); indexed != nullptr) {
-        entries.reserve(indexed->size());
-        for (const auto& [index, value] : *indexed) {
-            entries.emplace_back(std::to_string(index), value);
-        }
-        return entries;
+    const IndexedArray* indexed = get_local_array(array_name);
+    if (indexed == nullptr) {
+        indexed = get_global_array(array_name);
     }
-    if (const IndexedArray* indexed = get_global_array(array_name); indexed != nullptr) {
+    if (indexed != nullptr) {
         entries.reserve(indexed->size());
         for (const auto& [index, value] : *indexed) {
             entries.emplace_back(std::to_string(index), value);
@@ -1071,74 +1032,54 @@ bool VariableManager::should_assign_to_local_scope(const std::string& name) cons
     return has_local_binding(name);
 }
 
+namespace {
+template <typename Map>
+auto find_array_binding(Map& arrays, const std::string& name) {
+    const auto it = arrays.find(name);
+    return it == arrays.end() ? nullptr : &it->second;
+}
+}  // namespace
+
 VariableManager::IndexedArray* VariableManager::get_local_array(const std::string& name) {
-    if (local_array_stack.empty()) {
-        return nullptr;
-    }
-    auto it = local_array_stack.back().find(name);
-    if (it == local_array_stack.back().end()) {
-        return nullptr;
-    }
-    return &it->second;
+    return local_array_stack.empty() ? nullptr : find_array_binding(local_array_stack.back(), name);
 }
 
 const VariableManager::IndexedArray* VariableManager::get_local_array(
     const std::string& name) const {
-    if (local_array_stack.empty()) {
-        return nullptr;
-    }
-    auto it = local_array_stack.back().find(name);
-    if (it == local_array_stack.back().end()) {
-        return nullptr;
-    }
-    return &it->second;
+    return local_array_stack.empty() ? nullptr : find_array_binding(local_array_stack.back(), name);
 }
 
 VariableManager::IndexedArray* VariableManager::get_global_array(const std::string& name) {
-    auto it = global_array_variables.find(name);
-    if (it == global_array_variables.end()) {
-        return nullptr;
-    }
-    return &it->second;
+    return find_array_binding(global_array_variables, name);
 }
 
 const VariableManager::IndexedArray* VariableManager::get_global_array(
     const std::string& name) const {
-    auto it = global_array_variables.find(name);
-    if (it == global_array_variables.end()) {
-        return nullptr;
-    }
-    return &it->second;
+    return find_array_binding(global_array_variables, name);
 }
 
 VariableManager::AssociativeArray* VariableManager::get_local_associative_array(
     const std::string& name) {
-    if (local_associative_array_stack.empty()) {
-        return nullptr;
-    }
-    auto it = local_associative_array_stack.back().find(name);
-    return it == local_associative_array_stack.back().end() ? nullptr : &it->second;
+    return local_associative_array_stack.empty()
+               ? nullptr
+               : find_array_binding(local_associative_array_stack.back(), name);
 }
 
 const VariableManager::AssociativeArray* VariableManager::get_local_associative_array(
     const std::string& name) const {
-    if (local_associative_array_stack.empty()) {
-        return nullptr;
-    }
-    auto it = local_associative_array_stack.back().find(name);
-    return it == local_associative_array_stack.back().end() ? nullptr : &it->second;
+    return local_associative_array_stack.empty()
+               ? nullptr
+               : find_array_binding(local_associative_array_stack.back(), name);
 }
 
 VariableManager::AssociativeArray* VariableManager::get_global_associative_array(
     const std::string& name) {
-    auto it = global_associative_array_variables.find(name);
-    return it == global_associative_array_variables.end() ? nullptr : &it->second;
+    return find_array_binding(global_associative_array_variables, name);
 }
 
 const VariableManager::AssociativeArray* VariableManager::get_global_associative_array(
     const std::string& name) const {
-    auto it = global_associative_array_variables.find(name);
-    return it == global_associative_array_variables.end() ? nullptr : &it->second;
+    return find_array_binding(global_associative_array_variables, name);
 }
 
 bool VariableManager::assign_scalar_value(const std::string& name, const std::string& value,
@@ -1187,50 +1128,47 @@ bool VariableManager::assign_scalar_value(const std::string& name, const std::st
     return true;
 }
 
+VariableManager::IndexedArray& VariableManager::prepare_indexed_array(const std::string& name,
+                                                                      bool local_scope,
+                                                                      bool keep_existing_values) {
+    auto& arrays = local_scope ? local_array_stack.back() : global_array_variables;
+    auto [array_it, inserted] = arrays.try_emplace(name);
+    auto& target = array_it->second;
+
+    if (!keep_existing_values) {
+        target.clear();
+    } else if (!inserted) {
+        return target;
+    }
+
+    if (local_scope) {
+        auto& scalars = local_variable_stack.back();
+        const auto scalar = scalars.find(name);
+        if (scalar != scalars.end()) {
+            if (keep_existing_values) {
+                target.emplace(0, scalar->second);
+            }
+            scalars.erase(scalar);
+        }
+    } else if (!keep_existing_values || has_global_scalar_binding(name)) {
+        if (keep_existing_values) {
+            target.emplace(0, get_global_scalar_value(name));
+        }
+        remove_global_scalar_binding(name);
+    }
+    return target;
+}
+
 bool VariableManager::assign_array_element_value(const std::string& name,
                                                  const std::string& index_expr,
                                                  const std::string& value, bool append,
                                                  bool local_scope) {
-    if (is_array_join_index(index_expr)) {
+    if (is_array_join_index(index_expr) || (local_scope && local_array_stack.empty())) {
         return false;
     }
 
-    if (local_scope) {
-        if (local_array_stack.empty()) {
-            return false;
-        }
-
-        AssociativeArray* associative = get_local_associative_array(name);
-        if (associative != nullptr) {
-            std::string key = normalize_associative_key(index_expr);
-            if (key.empty()) {
-                return false;
-            }
-            assign_string_value((*associative)[key], value, append);
-            return true;
-        }
-
-        auto index = evaluate_array_index_expression(index_expr);
-        if (!index.has_value()) {
-            return false;
-        }
-
-        auto& arrays = local_array_stack.back();
-        auto& scalars = local_variable_stack.back();
-        auto scalar_it = scalars.find(name);
-
-        auto [array_it, inserted] = arrays.emplace(name, IndexedArray{});
-        IndexedArray& target = array_it->second;
-        if (inserted && scalar_it != scalars.end()) {
-            (void)target.emplace(0, scalar_it->second);
-            (void)scalars.erase(scalar_it);
-        }
-
-        assign_string_value(target[*index], value, append);
-        return true;
-    }
-
-    AssociativeArray* associative = get_global_associative_array(name);
+    AssociativeArray* associative =
+        local_scope ? get_local_associative_array(name) : get_global_associative_array(name);
     if (associative != nullptr) {
         std::string key = normalize_associative_key(index_expr);
         if (key.empty()) {
@@ -1245,16 +1183,8 @@ bool VariableManager::assign_array_element_value(const std::string& name,
         return false;
     }
 
-    auto [array_it, inserted] = global_array_variables.emplace(name, IndexedArray{});
-    IndexedArray& target = array_it->second;
-
-    if (inserted && has_global_scalar_binding(name)) {
-        (void)target.emplace(0, get_global_scalar_value(name));
-        remove_global_scalar_binding(name);
-    }
-
+    auto& target = prepare_indexed_array(name, local_scope, true);
     assign_string_value(target[*index], value, append);
-
     return true;
 }
 
