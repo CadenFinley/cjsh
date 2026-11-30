@@ -422,16 +422,8 @@ std::optional<UnknownCommandInfo> analyze_command_range(
 }
 
 std::optional<UnknownCommandInfo> detect_unknown_command(Shell* shell,
-                                                         const std::string& original_input) {
-    if (shell == nullptr || original_input.empty()) {
-        return std::nullopt;
-    }
-
-    std::string analysis = command_analysis::sanitize_input_for_analysis(original_input);
-    if (analysis.empty()) {
-        return std::nullopt;
-    }
-
+                                                         const std::string& original_input,
+                                                         const std::string& analysis) {
     std::unordered_set<std::string> available_commands = shell->get_available_commands();
 
     std::optional<UnknownCommandInfo> result;
@@ -458,16 +450,8 @@ std::string resolve_auto_cd_target(const std::string& token, Shell* shell) {
     return cjsh_filesystem::resolve_existing_shell_directory_token(token, cwd, previous_directory);
 }
 
-std::optional<AutoCdInfo> detect_auto_cd_command(Shell* shell, const std::string& original_input) {
-    if (shell == nullptr || original_input.empty()) {
-        return std::nullopt;
-    }
-
-    std::string analysis = command_analysis::sanitize_input_for_analysis(original_input);
-    if (analysis.empty()) {
-        return std::nullopt;
-    }
-
+std::optional<AutoCdInfo> detect_auto_cd_command(Shell* shell, const std::string& original_input,
+                                                 const std::string& analysis) {
     std::optional<AutoCdInfo> result;
     (void)command_analysis::visit_command_ranges(analysis, [&](size_t command_start,
                                                                size_t command_end) {
@@ -792,8 +776,13 @@ std::string build_cjsh_status_reporting_message(Shell* shell, const std::string&
         return "Validation failed: unknown error.";
     }
 
-    std::optional<AutoCdInfo> auto_cd_info = detect_auto_cd_command(shell, current_input);
-    std::optional<UnknownCommandInfo> unknown_info = detect_unknown_command(shell, current_input);
+    const std::string analysis = command_analysis::sanitize_input_for_analysis(current_input);
+    std::optional<AutoCdInfo> auto_cd_info;
+    std::optional<UnknownCommandInfo> unknown_info;
+    if (!analysis.empty()) {
+        auto_cd_info = detect_auto_cd_command(shell, current_input, analysis);
+        unknown_info = detect_unknown_command(shell, current_input, analysis);
+    }
     std::string validation_message = build_validation_status_message(errors);
 
     std::string combined_message;

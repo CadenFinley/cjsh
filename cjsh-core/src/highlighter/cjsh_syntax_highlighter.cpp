@@ -515,18 +515,6 @@ void highlight_command_range(ic_highlight_env_t* henv, const char* input,
             } else if (is_glob_pattern(arg)) {
                 ic_highlight(henv, static_cast<long>(absolute_arg_start),
                              static_cast<long>(arg_length), "cjsh-glob-pattern");
-            } else if (is_cd_command || command_analysis::token_has_explicit_path_hint(arg)) {
-                const ExistingPathType path_type = classify_existing_path_argument(arg, paths);
-                if (path_type == ExistingPathType::RegularFile) {
-                    ic_highlight(henv, static_cast<long>(absolute_arg_start),
-                                 static_cast<long>(arg_length), "cjsh-file-argument");
-                } else if (path_type == ExistingPathType::Other) {
-                    ic_highlight(henv, static_cast<long>(absolute_arg_start),
-                                 static_cast<long>(arg_length), "cjsh-path-exists");
-                } else {
-                    ic_highlight(henv, static_cast<long>(absolute_arg_start),
-                                 static_cast<long>(arg_length), "cjsh-path-not-exists");
-                }
             } else {
                 const ExistingPathType path_type = classify_existing_path_argument(arg, paths);
                 if (path_type == ExistingPathType::RegularFile) {
@@ -535,6 +523,9 @@ void highlight_command_range(ic_highlight_env_t* henv, const char* input,
                 } else if (path_type == ExistingPathType::Other) {
                     ic_highlight(henv, static_cast<long>(absolute_arg_start),
                                  static_cast<long>(arg_length), "cjsh-path-exists");
+                } else if (is_cd_command || command_analysis::token_has_explicit_path_hint(arg)) {
+                    ic_highlight(henv, static_cast<long>(absolute_arg_start),
+                                 static_cast<long>(arg_length), "cjsh-path-not-exists");
                 }
             }
         }

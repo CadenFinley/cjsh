@@ -163,6 +163,109 @@ static bool expect_not_style_range(attrbuf_t* attrs, bbcode_t* bbcode, size_t st
     return true;
 }
 
+static bool expect_input_style(const char* test_name, const std::string& input, const char* token,
+                               const char* style, const char* locate_message,
+                               const char* expect_message) {
+    attrbuf_t* attrs = highlight_input(input, test_name);
+    if (attrs == nullptr) {
+        return false;
+    }
+    ic_env_t* env = ensure_env(test_name);
+    if (env == nullptr) {
+        attrbuf_free(attrs);
+        return false;
+    }
+    const size_t start = input.find(token);
+    if (start == std::string::npos) {
+        log_failure(test_name, locate_message);
+        attrbuf_free(attrs);
+        return false;
+    }
+    const bool ok = expect_style_range(attrs, env->bbcode, start, std::string(token).size(), style,
+                                       test_name, expect_message);
+    attrbuf_free(attrs);
+    return ok;
+}
+
+static bool expect_split_unknown_command(const char* test_name, const std::string& input,
+                                         const char* first, const char* second,
+                                         const char* locate_message, const char* second_message) {
+    attrbuf_t* attrs = highlight_input(input, test_name);
+    if (attrs == nullptr) {
+        return false;
+    }
+    ic_env_t* env = ensure_env(test_name);
+    if (env == nullptr) {
+        attrbuf_free(attrs);
+        return false;
+    }
+    const size_t first_pos = input.find(first);
+    const size_t second_pos = input.find(second);
+    if (first_pos == std::string::npos || second_pos == std::string::npos) {
+        log_failure(test_name, locate_message);
+        attrbuf_free(attrs);
+        return false;
+    }
+    const bool ok =
+        expect_style_range(attrs, env->bbcode, first_pos, std::string(first).size(),
+                           "cjsh-unknown-command", test_name,
+                           "first split command fragment should be highlighted as unknown") &&
+        expect_style_range(attrs, env->bbcode, second_pos, std::string(second).size(),
+                           "cjsh-unknown-command", test_name, second_message);
+    attrbuf_free(attrs);
+    return ok;
+}
+
+static bool expect_delimited_input_style(const char* test_name, const std::string& input,
+                                         char delimiter, const char* style,
+                                         const char* locate_message, const char* expect_message) {
+    attrbuf_t* attrs = highlight_input(input, test_name);
+    if (attrs == nullptr) {
+        return false;
+    }
+    ic_env_t* env = ensure_env(test_name);
+    if (env == nullptr) {
+        attrbuf_free(attrs);
+        return false;
+    }
+    const size_t start = input.find(delimiter);
+    const size_t end = input.rfind(delimiter);
+    if (start == std::string::npos || end == std::string::npos || end <= start) {
+        log_failure(test_name, locate_message);
+        attrbuf_free(attrs);
+        return false;
+    }
+    const bool ok = expect_style_range(attrs, env->bbcode, start, end - start + 1, style, test_name,
+                                       expect_message);
+    attrbuf_free(attrs);
+    return ok;
+}
+
+static bool expect_command_substitution_style(const char* test_name, const std::string& input,
+                                              const char* locate_message,
+                                              const char* expect_message) {
+    attrbuf_t* attrs = highlight_input(input, test_name);
+    if (attrs == nullptr) {
+        return false;
+    }
+    ic_env_t* env = ensure_env(test_name);
+    if (env == nullptr) {
+        attrbuf_free(attrs);
+        return false;
+    }
+    const size_t start = input.find("$(");
+    const size_t end = input.rfind(')');
+    if (start == std::string::npos || end == std::string::npos || end < start) {
+        log_failure(test_name, locate_message);
+        attrbuf_free(attrs);
+        return false;
+    }
+    const bool ok = expect_style_range(attrs, env->bbcode, start, end - start + 1,
+                                       "cjsh-command-substitution", test_name, expect_message);
+    attrbuf_free(attrs);
+    return ok;
+}
+
 static bool test_variable_assignment_highlighting() {
     const char* test_name = "variable_assignment_highlighting";
     const std::string input = "FOO=42";
@@ -438,57 +541,17 @@ static bool test_operator_separator_highlighting() {
 static bool test_append_redirection_operator_highlighting() {
     const char* test_name = "append_redirection_operator_highlighting";
     const std::string input = "echo hi >> out.txt";
-    attrbuf_t* attrs = highlight_input(input, test_name);
-    if (attrs == nullptr) {
-        return false;
-    }
-
-    ic_env_t* env = ensure_env(test_name);
-    if (env == nullptr) {
-        attrbuf_free(attrs);
-        return false;
-    }
-
-    size_t redir_pos = input.find(">>");
-    if (redir_pos == std::string::npos) {
-        log_failure(test_name, "failed to locate append redirection operator");
-        attrbuf_free(attrs);
-        return false;
-    }
-
-    bool ok = expect_style_range(attrs, env->bbcode, redir_pos, 2, "cjsh-operator", test_name,
-                                 ">> should be highlighted as operator");
-
-    attrbuf_free(attrs);
-    return ok;
+    return expect_input_style(test_name, input, ">>", "cjsh-operator",
+                              "failed to locate append redirection operator",
+                              ">> should be highlighted as operator");
 }
 
 static bool test_here_string_operator_highlighting() {
     const char* test_name = "here_string_operator_highlighting";
     const std::string input = "cat <<< EOF";
-    attrbuf_t* attrs = highlight_input(input, test_name);
-    if (attrs == nullptr) {
-        return false;
-    }
-
-    ic_env_t* env = ensure_env(test_name);
-    if (env == nullptr) {
-        attrbuf_free(attrs);
-        return false;
-    }
-
-    size_t redir_pos = input.find("<<<");
-    if (redir_pos == std::string::npos) {
-        log_failure(test_name, "failed to locate here-string operator");
-        attrbuf_free(attrs);
-        return false;
-    }
-
-    bool ok = expect_style_range(attrs, env->bbcode, redir_pos, 3, "cjsh-operator", test_name,
-                                 "<<< should be highlighted as operator");
-
-    attrbuf_free(attrs);
-    return ok;
+    return expect_input_style(test_name, input, "<<<", "cjsh-operator",
+                              "failed to locate here-string operator",
+                              "<<< should be highlighted as operator");
 }
 
 static bool test_background_operator_highlighting() {
@@ -592,65 +655,17 @@ static bool test_keyword_argument_highlighting() {
 static bool test_split_unknown_command_fragment_highlighting() {
     const char* test_name = "split_unknown_command_fragment_highlighting";
     const std::string input = "e cho";
-    attrbuf_t* attrs = highlight_input(input, test_name);
-    if (attrs == nullptr) {
-        return false;
-    }
-
-    ic_env_t* env = ensure_env(test_name);
-    if (env == nullptr) {
-        attrbuf_free(attrs);
-        return false;
-    }
-
-    size_t first_pos = input.find('e');
-    size_t second_pos = input.find("cho");
-    if (first_pos == std::string::npos || second_pos == std::string::npos) {
-        log_failure(test_name, "failed to locate split command fragments");
-        attrbuf_free(attrs);
-        return false;
-    }
-
-    bool ok =
-        expect_style_range(attrs, env->bbcode, first_pos, 1, "cjsh-unknown-command", test_name,
-                           "first split command fragment should be highlighted as unknown") &&
-        expect_style_range(attrs, env->bbcode, second_pos, 3, "cjsh-unknown-command", test_name,
-                           "second split command fragment should be highlighted as unknown");
-
-    attrbuf_free(attrs);
-    return ok;
+    return expect_split_unknown_command(
+        test_name, input, "e", "cho", "failed to locate split command fragments",
+        "second split command fragment should be highlighted as unknown");
 }
 
 static bool test_split_unknown_command_fragment_highlighting_with_gap() {
     const char* test_name = "split_unknown_command_fragment_highlighting_with_gap";
     const std::string input = "pri tf";
-    attrbuf_t* attrs = highlight_input(input, test_name);
-    if (attrs == nullptr) {
-        return false;
-    }
-
-    ic_env_t* env = ensure_env(test_name);
-    if (env == nullptr) {
-        attrbuf_free(attrs);
-        return false;
-    }
-
-    size_t first_pos = input.find("pri");
-    size_t second_pos = input.find("tf");
-    if (first_pos == std::string::npos || second_pos == std::string::npos) {
-        log_failure(test_name, "failed to locate split command fragments with gap");
-        attrbuf_free(attrs);
-        return false;
-    }
-
-    bool ok =
-        expect_style_range(attrs, env->bbcode, first_pos, 3, "cjsh-unknown-command", test_name,
-                           "first split command fragment should be highlighted as unknown") &&
-        expect_style_range(attrs, env->bbcode, second_pos, 2, "cjsh-unknown-command", test_name,
-                           "second split command fragment should be highlighted as unknown");
-
-    attrbuf_free(attrs);
-    return ok;
+    return expect_split_unknown_command(
+        test_name, input, "pri", "tf", "failed to locate split command fragments with gap",
+        "second split command fragment should be highlighted as unknown");
 }
 
 static bool test_split_unknown_command_fragment_highlighting_with_known_second_token() {
@@ -954,115 +969,33 @@ static bool test_redirection_target_not_marked_as_unknown_command() {
 static bool test_braced_variable_highlighting() {
     const char* test_name = "braced_variable_highlighting";
     const std::string input = "echo ${HOME}";
-    attrbuf_t* attrs = highlight_input(input, test_name);
-    if (attrs == nullptr) {
-        return false;
-    }
-
-    ic_env_t* env = ensure_env(test_name);
-    if (env == nullptr) {
-        attrbuf_free(attrs);
-        return false;
-    }
-
-    size_t var_pos = input.find("${HOME}");
-    if (var_pos == std::string::npos) {
-        log_failure(test_name, "failed to locate braced variable");
-        attrbuf_free(attrs);
-        return false;
-    }
-
-    bool ok = expect_style_range(attrs, env->bbcode, var_pos, 7, "cjsh-variable", test_name,
-                                 "${HOME} should be highlighted as variable");
-
-    attrbuf_free(attrs);
-    return ok;
+    return expect_input_style(test_name, input, "${HOME}", "cjsh-variable",
+                              "failed to locate braced variable",
+                              "${HOME} should be highlighted as variable");
 }
 
 static bool test_braced_variable_default_highlighting() {
     const char* test_name = "braced_variable_default_highlighting";
     const std::string input = "echo ${VAR:-default}";
-    attrbuf_t* attrs = highlight_input(input, test_name);
-    if (attrs == nullptr) {
-        return false;
-    }
-
-    ic_env_t* env = ensure_env(test_name);
-    if (env == nullptr) {
-        attrbuf_free(attrs);
-        return false;
-    }
-
-    size_t var_pos = input.find("${VAR:-default}");
-    if (var_pos == std::string::npos) {
-        log_failure(test_name, "failed to locate braced default variable");
-        attrbuf_free(attrs);
-        return false;
-    }
-
-    bool ok = expect_style_range(attrs, env->bbcode, var_pos, 16, "cjsh-variable", test_name,
-                                 "${VAR:-default} should be highlighted as variable");
-
-    attrbuf_free(attrs);
-    return ok;
+    return expect_input_style(test_name, input, "${VAR:-default}", "cjsh-variable",
+                              "failed to locate braced default variable",
+                              "${VAR:-default} should be highlighted as variable");
 }
 
 static bool test_nested_command_substitution_highlighting() {
     const char* test_name = "nested_command_substitution_highlighting";
     const std::string input = "echo $(echo $(date))";
-    attrbuf_t* attrs = highlight_input(input, test_name);
-    if (attrs == nullptr) {
-        return false;
-    }
-
-    ic_env_t* env = ensure_env(test_name);
-    if (env == nullptr) {
-        attrbuf_free(attrs);
-        return false;
-    }
-
-    size_t start = input.find("$(");
-    size_t end = input.rfind(')');
-    if (start == std::string::npos || end == std::string::npos || end < start) {
-        log_failure(test_name, "failed to locate nested command substitution range");
-        attrbuf_free(attrs);
-        return false;
-    }
-    size_t length = end - start + 1;
-
-    bool ok = expect_style_range(attrs, env->bbcode, start, length, "cjsh-command-substitution",
-                                 test_name, "nested command substitution should be highlighted");
-
-    attrbuf_free(attrs);
-    return ok;
+    return expect_command_substitution_style(test_name, input,
+                                             "failed to locate nested command substitution range",
+                                             "nested command substitution should be highlighted");
 }
 
 static bool test_history_expansion_modifier_highlighting() {
     const char* test_name = "history_expansion_modifier_highlighting";
     const std::string input = "echo !!:p";
-    attrbuf_t* attrs = highlight_input(input, test_name);
-    if (attrs == nullptr) {
-        return false;
-    }
-
-    ic_env_t* env = ensure_env(test_name);
-    if (env == nullptr) {
-        attrbuf_free(attrs);
-        return false;
-    }
-
-    size_t start = input.find("!!:p");
-    if (start == std::string::npos) {
-        log_failure(test_name, "failed to locate history expansion with modifier");
-        attrbuf_free(attrs);
-        return false;
-    }
-
-    bool ok = expect_style_range(attrs, env->bbcode, start, 4, "cjsh-history-expansion", test_name,
-                                 "!!:p should be highlighted as history expansion");
-
-    attrbuf_free(attrs);
-    return ok;
+    return expect_input_style(test_name, input, "!!:p", "cjsh-history-expansion",
+                              "failed to locate history expansion with modifier",
+                              "!!:p should be highlighted as history expansion");
 }
 
 static bool test_history_expansion_caret_highlighting() {
@@ -1103,29 +1036,9 @@ static bool test_history_expansion_caret_highlighting() {
 static bool test_compound_redirection_operator_highlighting() {
     const char* test_name = "compound_redirection_operator_highlighting";
     const std::string input = "echo hi 2>&1";
-    attrbuf_t* attrs = highlight_input(input, test_name);
-    if (attrs == nullptr) {
-        return false;
-    }
-
-    ic_env_t* env = ensure_env(test_name);
-    if (env == nullptr) {
-        attrbuf_free(attrs);
-        return false;
-    }
-
-    size_t redir_pos = input.find("2>&1");
-    if (redir_pos == std::string::npos) {
-        log_failure(test_name, "failed to locate compound redirection operator");
-        attrbuf_free(attrs);
-        return false;
-    }
-
-    bool ok = expect_style_range(attrs, env->bbcode, redir_pos, 4, "cjsh-operator", test_name,
-                                 "2>&1 should be highlighted as operator");
-
-    attrbuf_free(attrs);
-    return ok;
+    return expect_input_style(test_name, input, "2>&1", "cjsh-operator",
+                              "failed to locate compound redirection operator",
+                              "2>&1 should be highlighted as operator");
 }
 
 static bool test_comparison_operator_highlighting() {
@@ -1187,175 +1100,49 @@ static bool test_escaped_quote_string_highlighting() {
 static bool test_double_quoted_string_highlighting() {
     const char* test_name = "double_quoted_string_highlighting";
     const std::string input = "echo \"hello world\"";
-    attrbuf_t* attrs = highlight_input(input, test_name);
-    if (attrs == nullptr) {
-        return false;
-    }
-
-    ic_env_t* env = ensure_env(test_name);
-    if (env == nullptr) {
-        attrbuf_free(attrs);
-        return false;
-    }
-
-    size_t start = input.find('"');
-    size_t end = input.rfind('"');
-    if (start == std::string::npos || end == std::string::npos || end <= start) {
-        log_failure(test_name, "failed to locate double-quoted string");
-        attrbuf_free(attrs);
-        return false;
-    }
-    size_t length = end - start + 1;
-
-    bool ok = expect_style_range(attrs, env->bbcode, start, length, "cjsh-string", test_name,
-                                 "double-quoted string should be highlighted");
-
-    attrbuf_free(attrs);
-    return ok;
+    return expect_delimited_input_style(test_name, input, '"', "cjsh-string",
+                                        "failed to locate double-quoted string",
+                                        "double-quoted string should be highlighted");
 }
 
 static bool test_single_quoted_string_highlighting() {
     const char* test_name = "single_quoted_string_highlighting";
     const std::string input = "echo 'literal $HOME'";
-    attrbuf_t* attrs = highlight_input(input, test_name);
-    if (attrs == nullptr) {
-        return false;
-    }
-
-    ic_env_t* env = ensure_env(test_name);
-    if (env == nullptr) {
-        attrbuf_free(attrs);
-        return false;
-    }
-
-    size_t start = input.find('\'');
-    size_t end = input.rfind('\'');
-    if (start == std::string::npos || end == std::string::npos || end <= start) {
-        log_failure(test_name, "failed to locate single-quoted string");
-        attrbuf_free(attrs);
-        return false;
-    }
-    size_t length = end - start + 1;
-
-    bool ok = expect_style_range(attrs, env->bbcode, start, length, "cjsh-string", test_name,
-                                 "single-quoted string should be highlighted");
-
-    attrbuf_free(attrs);
-    return ok;
+    return expect_delimited_input_style(test_name, input, '\'', "cjsh-string",
+                                        "failed to locate single-quoted string",
+                                        "single-quoted string should be highlighted");
 }
 
 static bool test_nested_quote_string_highlighting() {
     const char* test_name = "nested_quote_string_highlighting";
     const std::string input = "echo \"she said 'hi'\"";
-    attrbuf_t* attrs = highlight_input(input, test_name);
-    if (attrs == nullptr) {
-        return false;
-    }
-
-    ic_env_t* env = ensure_env(test_name);
-    if (env == nullptr) {
-        attrbuf_free(attrs);
-        return false;
-    }
-
-    size_t start = input.find('"');
-    size_t end = input.rfind('"');
-    if (start == std::string::npos || end == std::string::npos || end <= start) {
-        log_failure(test_name, "failed to locate nested-quote string");
-        attrbuf_free(attrs);
-        return false;
-    }
-    size_t length = end - start + 1;
-
-    bool ok = expect_style_range(attrs, env->bbcode, start, length, "cjsh-string", test_name,
-                                 "nested-quote string should be highlighted");
-
-    attrbuf_free(attrs);
-    return ok;
+    return expect_delimited_input_style(test_name, input, '"', "cjsh-string",
+                                        "failed to locate nested-quote string",
+                                        "nested-quote string should be highlighted");
 }
 
 static bool test_bracket_glob_highlighting() {
     const char* test_name = "bracket_glob_highlighting";
     const std::string input = "echo file[0-9].txt";
-    attrbuf_t* attrs = highlight_input(input, test_name);
-    if (attrs == nullptr) {
-        return false;
-    }
-
-    ic_env_t* env = ensure_env(test_name);
-    if (env == nullptr) {
-        attrbuf_free(attrs);
-        return false;
-    }
-
-    size_t glob_pos = input.find("file[0-9].txt");
-    if (glob_pos == std::string::npos) {
-        log_failure(test_name, "failed to locate bracket glob token");
-        attrbuf_free(attrs);
-        return false;
-    }
-
-    bool ok = expect_style_range(attrs, env->bbcode, glob_pos, 13, "cjsh-glob-pattern", test_name,
-                                 "bracket glob should be highlighted as glob pattern");
-
-    attrbuf_free(attrs);
-    return ok;
+    return expect_input_style(test_name, input, "file[0-9].txt", "cjsh-glob-pattern",
+                              "failed to locate bracket glob token",
+                              "bracket glob should be highlighted as glob pattern");
 }
 
 static bool test_brace_glob_highlighting() {
     const char* test_name = "brace_glob_highlighting";
     const std::string input = "echo {foo,bar}.txt";
-    attrbuf_t* attrs = highlight_input(input, test_name);
-    if (attrs == nullptr) {
-        return false;
-    }
-
-    ic_env_t* env = ensure_env(test_name);
-    if (env == nullptr) {
-        attrbuf_free(attrs);
-        return false;
-    }
-
-    size_t glob_pos = input.find("{foo,bar}.txt");
-    if (glob_pos == std::string::npos) {
-        log_failure(test_name, "failed to locate brace glob token");
-        attrbuf_free(attrs);
-        return false;
-    }
-
-    bool ok = expect_style_range(attrs, env->bbcode, glob_pos, 13, "cjsh-glob-pattern", test_name,
-                                 "brace glob should be highlighted as glob pattern");
-
-    attrbuf_free(attrs);
-    return ok;
+    return expect_input_style(test_name, input, "{foo,bar}.txt", "cjsh-glob-pattern",
+                              "failed to locate brace glob token",
+                              "brace glob should be highlighted as glob pattern");
 }
 
 static bool test_heredoc_operator_highlighting() {
     const char* test_name = "heredoc_operator_highlighting";
     const std::string input = "cat << EOF";
-    attrbuf_t* attrs = highlight_input(input, test_name);
-    if (attrs == nullptr) {
-        return false;
-    }
-
-    ic_env_t* env = ensure_env(test_name);
-    if (env == nullptr) {
-        attrbuf_free(attrs);
-        return false;
-    }
-
-    size_t redir_pos = input.find("<<");
-    if (redir_pos == std::string::npos) {
-        log_failure(test_name, "failed to locate heredoc operator");
-        attrbuf_free(attrs);
-        return false;
-    }
-
-    bool ok = expect_style_range(attrs, env->bbcode, redir_pos, 2, "cjsh-operator", test_name,
-                                 "<< should be highlighted as operator");
-
-    attrbuf_free(attrs);
-    return ok;
+    return expect_input_style(test_name, input, "<<", "cjsh-operator",
+                              "failed to locate heredoc operator",
+                              "<< should be highlighted as operator");
 }
 
 static bool test_heredoc_delimiter_highlighting() {
@@ -1541,60 +1328,17 @@ static bool test_nested_arithmetic_substitution_highlighting() {
 static bool test_command_substitution_with_quotes_highlighting() {
     const char* test_name = "command_substitution_with_quotes_highlighting";
     const std::string input = "echo $(printf \"(x)\")";
-    attrbuf_t* attrs = highlight_input(input, test_name);
-    if (attrs == nullptr) {
-        return false;
-    }
-
-    ic_env_t* env = ensure_env(test_name);
-    if (env == nullptr) {
-        attrbuf_free(attrs);
-        return false;
-    }
-
-    size_t start = input.find("$(");
-    size_t end = input.rfind(')');
-    if (start == std::string::npos || end == std::string::npos || end < start) {
-        log_failure(test_name, "failed to locate command substitution with quotes");
-        attrbuf_free(attrs);
-        return false;
-    }
-    size_t length = end - start + 1;
-
-    bool ok =
-        expect_style_range(attrs, env->bbcode, start, length, "cjsh-command-substitution",
-                           test_name, "command substitution with quotes should be highlighted");
-
-    attrbuf_free(attrs);
-    return ok;
+    return expect_command_substitution_style(
+        test_name, input, "failed to locate command substitution with quotes",
+        "command substitution with quotes should be highlighted");
 }
 
 static bool test_braced_variable_index_highlighting() {
     const char* test_name = "braced_variable_index_highlighting";
     const std::string input = "echo ${arr[0]}";
-    attrbuf_t* attrs = highlight_input(input, test_name);
-    if (attrs == nullptr) {
-        return false;
-    }
-
-    ic_env_t* env = ensure_env(test_name);
-    if (env == nullptr) {
-        attrbuf_free(attrs);
-        return false;
-    }
-
-    size_t var_pos = input.find("${arr[0]}");
-    if (var_pos == std::string::npos) {
-        log_failure(test_name, "failed to locate braced variable index");
-        attrbuf_free(attrs);
-        return false;
-    }
-
-    bool ok = expect_style_range(attrs, env->bbcode, var_pos, 9, "cjsh-variable", test_name,
-                                 "${arr[0]} should be highlighted as variable");
-
-    attrbuf_free(attrs);
-    return ok;
+    return expect_input_style(test_name, input, "${arr[0]}", "cjsh-variable",
+                              "failed to locate braced variable index",
+                              "${arr[0]} should be highlighted as variable");
 }
 
 static bool test_assignment_value_quoted_string_highlighting() {
@@ -1625,57 +1369,17 @@ static bool test_assignment_value_quoted_string_highlighting() {
 static bool test_parameter_expansion_operator_highlighting() {
     const char* test_name = "parameter_expansion_operator_highlighting";
     const std::string input = "echo ${VAR:=42}";
-    attrbuf_t* attrs = highlight_input(input, test_name);
-    if (attrs == nullptr) {
-        return false;
-    }
-
-    ic_env_t* env = ensure_env(test_name);
-    if (env == nullptr) {
-        attrbuf_free(attrs);
-        return false;
-    }
-
-    size_t var_pos = input.find("${VAR:=42}");
-    if (var_pos == std::string::npos) {
-        log_failure(test_name, "failed to locate parameter expansion");
-        attrbuf_free(attrs);
-        return false;
-    }
-
-    bool ok = expect_style_range(attrs, env->bbcode, var_pos, 10, "cjsh-variable", test_name,
-                                 "${VAR:=42} should be highlighted as variable");
-
-    attrbuf_free(attrs);
-    return ok;
+    return expect_input_style(test_name, input, "${VAR:=42}", "cjsh-variable",
+                              "failed to locate parameter expansion",
+                              "${VAR:=42} should be highlighted as variable");
 }
 
 static bool test_compound_redirection_close_highlighting() {
     const char* test_name = "compound_redirection_close_highlighting";
     const std::string input = "echo hi 2>&-";
-    attrbuf_t* attrs = highlight_input(input, test_name);
-    if (attrs == nullptr) {
-        return false;
-    }
-
-    ic_env_t* env = ensure_env(test_name);
-    if (env == nullptr) {
-        attrbuf_free(attrs);
-        return false;
-    }
-
-    size_t redir_pos = input.find("2>&-");
-    if (redir_pos == std::string::npos) {
-        log_failure(test_name, "failed to locate compound redirection close");
-        attrbuf_free(attrs);
-        return false;
-    }
-
-    bool ok = expect_style_range(attrs, env->bbcode, redir_pos, 4, "cjsh-operator", test_name,
-                                 "2>&- should be highlighted as operator");
-
-    attrbuf_free(attrs);
-    return ok;
+    return expect_input_style(test_name, input, "2>&-", "cjsh-operator",
+                              "failed to locate compound redirection close",
+                              "2>&- should be highlighted as operator");
 }
 
 static bool test_arithmetic_parens_highlighting() {
