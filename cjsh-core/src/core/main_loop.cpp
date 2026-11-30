@@ -177,7 +177,6 @@ CommandProcessResult process_command_line(const std::string& command) {
     const std::string command_directory = history_working_directory();
     const auto command_start_time = std::chrono::steady_clock::now();
     int exit_code = shell->execute(expanded_command);
-    shell->set_last_interactive_command(expanded_command);
     const auto command_end_time = std::chrono::steady_clock::now();
     const auto elapsed_ms =
         std::chrono::duration_cast<std::chrono::milliseconds>(command_end_time - command_start_time)

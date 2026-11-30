@@ -664,10 +664,9 @@ History search results are sorted newest-first by default. Press `Alt+S` inside 
 CJSH can pass the current editor buffer to any command-line AI executor and present the returned
 commands in an isocline selection menu, or print an informational answer to a general question
 directly to stdout. CJSH does not choose a provider or store API keys. Press
-`Tab` to place the chosen command in a fresh editor buffer for inspection, or `Enter` to submit it
-immediately. In either case, the original natural-language request remains visible on the preceding
-prompt line. If `PS1_FINAL` or `RPS1_FINAL` is configured, those final-prompt values restyle the
-preserved request; the generated command still uses the normal active `PS1` and `RPS1`.
+`Tab` or `Enter` loads the chosen command into the editor for review. The original request remains
+visible on the preceding prompt line. If `PS1_FINAL` or `RPS1_FINAL` is configured, those values
+restyle the preserved request. The generated command uses the normal active `PS1` and `RPS1`.
 
 Configure an executor in `~/.cjshrc`:
 
@@ -690,20 +689,16 @@ while it runs. A soft, left-to-right text shimmer animates the entire status lin
 configured command. With colors disabled (including `NO_COLOR`), only the once-per-second
 timer updates remain. The timer and shimmer restart for each request, and the status clears before
 results or an error are displayed (or when the request is canceled).
-Use `Up`/`Down` to select a suggestion, `Tab` to insert it for review, `Enter` to submit it, or `Esc`
-to keep the original buffer.
+Use `Up`/`Down` to select a suggestion. Press `Tab` or `Enter` to load it into the editor for review.
+Press `Esc` to keep the original buffer.
 
 Invoking the agent activation key with an empty or whitespace-only buffer, or pressing `Enter`
 after typing only a configured prefix and optional whitespace, does not start the executor. It
 submits an empty editor buffer and immediately advances to a fresh prompt.
 
-The executor command is parsed into an executable and arguments; shell operators are not evaluated.
-CJSH appends one final argument containing its embedded protocol and safety prompt, runtime context,
-the optional user-configured system prompt as additional instructions, and the current input as the
-user request. Runtime context is generated for each request and includes local and UTC time,
-working directory, hostname, operating system and kernel, architecture, CJSH version and mode, and
-the previous command's exit status. CJSH does not copy arbitrary environment variables or credentials
-into the prompt. The embedded prompt always takes precedence and requires one JSON response.
+CJSH parses the executor command as an executable and arguments.
+CJSH appends the protocol, configured instructions, and current request as a single argument.
+The embedded prompt takes precedence and requires one JSON response.
 For command requests, the executor prints an array of one to three suggestions. The parser tolerates
 surrounding explanatory text or a Markdown fence:
 

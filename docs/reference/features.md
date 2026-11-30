@@ -76,7 +76,8 @@ Powered by the embedded [isocline](https://github.com/cadenfinley/isocline) edit
     command-driven bindings through `cjsh-widget`). The `vim` profile is not a modal Vi/Vim mode.
 - **Agent assistance** – Route editor text to user-configured AI executors through
     `cjshopt agent-mode`, select their JSON command suggestions in an isocline menu, and review the
-    result before execution. General questions receive text answers on stdout; errors use CJSH's
+    result before execution. `Enter` and `Tab` both load the selected suggestion for review in the
+    editor. General questions receive text answers on stdout; errors use CJSH's
     standard error reporting on stderr. CJSH does not manage provider credentials.
 - **Browser shortcut** – Press `Alt+O` to search the current buffer on the web or open its URL,
     using `$BROWSER` or the system launcher, then continue at a fresh, empty prompt.
