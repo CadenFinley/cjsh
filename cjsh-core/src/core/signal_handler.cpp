@@ -797,17 +797,17 @@ void SignalHandler::signal_handler(int signum) {
     }
 }
 
+static struct sigaction ignore_signal_action() {
+    struct sigaction action{};
+    action.sa_handler = SIG_IGN;
+    sigfillset(&action.sa_mask);
+    return action;
+}
+
 // install shell process policy after its foreground startup handshake. ignored
 // tty signals allow terminal handoff; child setup later restores child policy.
 void SignalHandler::setup_signal_handlers() {
-    struct sigaction sa{};
-    sigemptyset(&sa.sa_mask);
-    sigset_t block_mask{};
-    sigfillset(&block_mask);
-
-    sa.sa_handler = SIG_IGN;
-    sa.sa_flags = 0;
-    sa.sa_mask = block_mask;
+    const struct sigaction sa = ignore_signal_action();
     (void)sigaction(SIGPIPE, &sa, nullptr);
 
     s_signal_states[SIGPIPE].disposition = SignalDisposition::SYSTEM;
@@ -837,14 +837,7 @@ void SignalHandler::setup_signal_handlers() {
 // interactive shells survive terminal quit/stop keys themselves; foreground jobs
 // receive those keys under their own dispositions after terminal handoff.
 void SignalHandler::setup_interactive_handlers() {
-    struct sigaction sa{};
-    sigemptyset(&sa.sa_mask);
-    sigset_t block_mask{};
-    sigfillset(&block_mask);
-
-    sa.sa_handler = SIG_IGN;
-    sa.sa_flags = 0;
-    sa.sa_mask = block_mask;
+    const struct sigaction sa = ignore_signal_action();
 
     (void)sigaction(SIGQUIT, &sa, nullptr);
     (void)sigaction(SIGTSTP, &sa, nullptr);

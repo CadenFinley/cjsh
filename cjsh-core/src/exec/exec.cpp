@@ -404,6 +404,59 @@ ErrorType classify_filesystem_error(int err) {
     _exit(EXIT_FAILURE);
 }
 
+std::array<int, 2> make_launch_barrier(bool foreground_job_control, int shell_terminal) {
+    std::array<int, 2> barrier{-1, -1};
+    if (foreground_job_control && isatty(shell_terminal) != 0) {
+        (void)pipe(barrier.data());
+    }
+    return barrier;
+}
+
+void wait_for_launch_and_reset_signals(const std::array<int, 2>& barrier) {
+    if (barrier[0] >= 0) {
+        (void)close(barrier[1]);
+        char ready = 0;
+        while (read(barrier[0], &ready, 1) < 0 && errno == EINTR) {
+        }
+        (void)close(barrier[0]);
+    }
+    reset_child_signals();
+}
+
+void close_output_pty(const std::optional<PtyPair>& output_pty) {
+    if (output_pty.has_value()) {
+        cjsh_filesystem::safe_close(output_pty->master_fd);
+        cjsh_filesystem::safe_close(output_pty->slave_fd);
+    }
+}
+
+void prepare_single_command_child(bool monitor_mode, const std::array<int, 2>& launch_barrier,
+                                  const std::optional<PtyPair>& output_pty,
+                                  std::string_view command_name) {
+    const pid_t child_pid = getpid();
+    if (monitor_mode && set_process_group(child_pid, child_pid) < 0) {
+        child_exit_with_error(
+            ErrorType::RUNTIME_ERROR, std::string(command_name),
+            std::string("setpgid: failed to set process group ID in child: ") + strerror(errno));
+    }
+
+    wait_for_launch_and_reset_signals(launch_barrier);
+
+    if (output_pty.has_value()) {
+        if (dup2(output_pty->slave_fd, STDOUT_FILENO) == -1) {
+            child_exit_with_error(
+                ErrorType::RUNTIME_ERROR, std::string(command_name),
+                std::string("dup2: failed to attach output relay stdout: ") + strerror(errno));
+        }
+        if (dup2(output_pty->slave_fd, STDERR_FILENO) == -1) {
+            child_exit_with_error(
+                ErrorType::RUNTIME_ERROR, std::string(command_name),
+                std::string("dup2: failed to attach output relay stderr: ") + strerror(errno));
+        }
+        close_output_pty(output_pty);
+    }
+}
+
 bool replace_first_instance(std::string& target, const std::string& from, const std::string& to) {
     size_t pos = target.find(from);
     if (pos == std::string::npos) {
@@ -1074,9 +1127,8 @@ int Exec::execute_prepared_command_sync(cjsh_env::PreparedCommand command,
         }
     }
 
-    auto exec_plan = resolve_command_exec_plan(cmd_args_value, command.is_builtin);
-    bool is_builtin = exec_plan.is_builtin;
-    std::string cached_exec_path = std::move(exec_plan.cached_exec_path);
+    auto [is_builtin, cached_exec_path] =
+        resolve_command_exec_plan(cmd_args_value, command.is_builtin);
 
     if (auto handler_exit_code = run_command_not_found_handler(cmd_args_value, env_assignments,
                                                                is_builtin, cached_exec_path)) {
@@ -1093,20 +1145,14 @@ int Exec::execute_prepared_command_sync(cjsh_env::PreparedCommand command,
         output_pty = create_output_pty(shell_terminal);
     }
 
-    int launch_barrier[2] = {-1, -1};
-    if (monitor_mode && shell_is_interactive && isatty(shell_terminal) != 0) {
-        (void)pipe(launch_barrier);
-    }
+    auto launch_barrier = make_launch_barrier(monitor_mode && shell_is_interactive, shell_terminal);
 
     pid_t pid = fork_command_child();
 
     if (pid == -1) {
         set_error(ErrorType::RUNTIME_ERROR, cmd_args_value.empty() ? "unknown" : cmd_args_value[0],
                   "failed to fork process: " + std::string(strerror(errno)), {});
-        if (output_pty.has_value()) {
-            cjsh_filesystem::safe_close(output_pty->master_fd);
-            cjsh_filesystem::safe_close(output_pty->slave_fd);
-        }
+        close_output_pty(output_pty);
         cjsh_filesystem::safe_close(launch_barrier[0]);
         cjsh_filesystem::safe_close(launch_barrier[1]);
         last_exit_code = EX_OSERR;
@@ -1118,40 +1164,9 @@ int Exec::execute_prepared_command_sync(cjsh_env::PreparedCommand command,
     if (pid == 0) {
         cjsh_env::apply_env_assignments(env_assignments);
 
-        pid_t child_pid = getpid();
-        if (monitor_mode && set_process_group(child_pid, child_pid) < 0) {
-            child_exit_with_error(
-                ErrorType::RUNTIME_ERROR, cmd_args_value.empty() ? "command" : cmd_args_value[0],
-                std::string("setpgid: failed to set process group ID in child: ") +
-                    strerror(errno));
-        }
-
-        if (launch_barrier[0] >= 0) {
-            (void)close(launch_barrier[1]);
-            char ready = 0;
-            while (read(launch_barrier[0], &ready, 1) < 0 && errno == EINTR) {
-            }
-            (void)close(launch_barrier[0]);
-        }
-
-        reset_child_signals();
-
-        if (output_pty.has_value()) {
-            if (dup2(output_pty->slave_fd, STDOUT_FILENO) == -1) {
-                child_exit_with_error(
-                    ErrorType::RUNTIME_ERROR,
-                    cmd_args_value.empty() ? "command" : cmd_args_value[0],
-                    std::string("dup2: failed to attach output relay stdout: ") + strerror(errno));
-            }
-            if (dup2(output_pty->slave_fd, STDERR_FILENO) == -1) {
-                child_exit_with_error(
-                    ErrorType::RUNTIME_ERROR,
-                    cmd_args_value.empty() ? "command" : cmd_args_value[0],
-                    std::string("dup2: failed to attach output relay stderr: ") + strerror(errno));
-            }
-            cjsh_filesystem::safe_close(output_pty->master_fd);
-            cjsh_filesystem::safe_close(output_pty->slave_fd);
-        }
+        prepare_single_command_child(
+            monitor_mode, launch_barrier, output_pty,
+            cmd_args_value.empty() ? "command" : std::string_view(cmd_args_value[0]));
 
         exec_builtin_or_external_child(cmd_args_value, is_builtin, cached_exec_path);
     }
@@ -1229,9 +1244,8 @@ int Exec::execute_prepared_command_async(cjsh_env::PreparedCommand command) {
     const auto& env_assignments = command.assignments;
     auto& cmd_args_value = command.args;
 
-    auto exec_plan = resolve_command_exec_plan(cmd_args_value, command.is_builtin);
-    bool is_builtin = exec_plan.is_builtin;
-    std::string cached_exec_path = std::move(exec_plan.cached_exec_path);
+    auto [is_builtin, cached_exec_path] =
+        resolve_command_exec_plan(cmd_args_value, command.is_builtin);
 
     if (auto handler_exit_code = run_command_not_found_handler(cmd_args_value, env_assignments,
                                                                is_builtin, cached_exec_path)) {
@@ -1471,10 +1485,8 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
             output_pty = create_output_pty(shell_terminal);
         }
 
-        int launch_barrier[2] = {-1, -1};
-        if (monitor_mode && shell_is_interactive && isatty(shell_terminal) != 0) {
-            (void)pipe(launch_barrier);
-        }
+        auto launch_barrier =
+            make_launch_barrier(monitor_mode && shell_is_interactive, shell_terminal);
 
         pid_t pid = fork_command_child();
 
@@ -1482,10 +1494,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
             cleanup_process_substitutions(proc_resources, true);
             set_error(ErrorType::RUNTIME_ERROR, cmd.args.empty() ? "unknown" : cmd.args[0],
                       "failed to fork process: " + std::string(strerror(errno)));
-            if (output_pty.has_value()) {
-                cjsh_filesystem::safe_close(output_pty->master_fd);
-                cjsh_filesystem::safe_close(output_pty->slave_fd);
-            }
+            close_output_pty(output_pty);
             cjsh_filesystem::safe_close(launch_barrier[0]);
             cjsh_filesystem::safe_close(launch_barrier[1]);
             set_last_pipeline_statuses({EX_OSERR});
@@ -1498,40 +1507,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
             if (has_temporary_env) {
                 cjsh_env::apply_env_assignments(env_assignments);
             }
-            pid_t child_pid = getpid();
-            if (monitor_mode && set_process_group(child_pid, child_pid) < 0) {
-                child_exit_with_error(
-                    ErrorType::RUNTIME_ERROR, command_name,
-                    std::string("setpgid: failed to set process group ID in child: ") +
-                        strerror(errno));
-            }
-
-            if (launch_barrier[0] >= 0) {
-                (void)close(launch_barrier[1]);
-                char ready = 0;
-                while (read(launch_barrier[0], &ready, 1) < 0 && errno == EINTR) {
-                }
-                (void)close(launch_barrier[0]);
-            }
-
-            reset_child_signals();
-
-            if (output_pty.has_value()) {
-                if (dup2(output_pty->slave_fd, STDOUT_FILENO) == -1) {
-                    child_exit_with_error(
-                        ErrorType::RUNTIME_ERROR, command_name,
-                        std::string("dup2: failed to attach output relay stdout: ") +
-                            strerror(errno));
-                }
-                if (dup2(output_pty->slave_fd, STDERR_FILENO) == -1) {
-                    child_exit_with_error(
-                        ErrorType::RUNTIME_ERROR, command_name,
-                        std::string("dup2: failed to attach output relay stderr: ") +
-                            strerror(errno));
-                }
-                cjsh_filesystem::safe_close(output_pty->master_fd);
-                cjsh_filesystem::safe_close(output_pty->slave_fd);
-            }
+            prepare_single_command_child(monitor_mode, launch_barrier, output_pty, command_name);
 
             auto ordered_error = [&](ErrorType type, const std::string& message) {
                 child_exit_with_error(type, command_name, message);
@@ -1678,12 +1654,6 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
 
     std::optional<PtyPair> output_pty;
     std::shared_ptr<OutputRelayState> output_relay;
-    auto close_output_pty = [&] {
-        if (output_pty.has_value()) {
-            cjsh_filesystem::safe_close(output_pty->master_fd);
-            cjsh_filesystem::safe_close(output_pty->slave_fd);
-        }
-    };
     const bool wants_output_relay =
         shell_is_interactive && commands.back().auto_background_on_stop_silent;
     if (wants_output_relay) {
@@ -1701,11 +1671,8 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
         }
     }
 
-    int launch_barrier[2] = {-1, -1};
-    if (monitor_mode && !commands.back().background && shell_is_interactive &&
-        isatty(shell_terminal) != 0) {
-        (void)pipe(launch_barrier);
-    }
+    auto launch_barrier = make_launch_barrier(
+        monitor_mode && !commands.back().background && shell_is_interactive, shell_terminal);
 
     try {
         for (size_t i = 0; i < commands.size() - 1; i++) {
@@ -1714,7 +1681,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                           "failed to create pipe " + std::to_string(i + 1) +
                               " for pipeline: " + std::string(strerror(errno)));
                 set_last_pipeline_statuses({EX_OSERR});
-                close_output_pty();
+                close_output_pty(output_pty);
                 cjsh_filesystem::safe_close(launch_barrier[0]);
                 cjsh_filesystem::safe_close(launch_barrier[1]);
                 return finalize_exit(EX_OSERR);
@@ -1745,7 +1712,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                 }
 
                 set_last_pipeline_statuses({1});
-                close_output_pty();
+                close_output_pty(output_pty);
                 cjsh_filesystem::safe_close(launch_barrier[0]);
                 cjsh_filesystem::safe_close(launch_barrier[1]);
                 for (pid_t child : pids) {
@@ -1762,7 +1729,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                           "failed to create process (command " + std::to_string(i + 1) +
                               " in pipeline): " + std::string(strerror(errno)));
                 set_last_pipeline_statuses({EX_OSERR});
-                close_output_pty();
+                close_output_pty(output_pty);
                 cjsh_filesystem::safe_close(launch_barrier[0]);
                 cjsh_filesystem::safe_close(launch_barrier[1]);
                 for (pid_t child : pids) {
@@ -1787,15 +1754,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                                                               std::string(strerror(saved_errno)));
                 }
 
-                if (launch_barrier[0] >= 0) {
-                    (void)close(launch_barrier[1]);
-                    char ready = 0;
-                    while (read(launch_barrier[0], &ready, 1) < 0 && errno == EINTR) {
-                    }
-                    (void)close(launch_barrier[0]);
-                }
-
-                reset_child_signals();
+                wait_for_launch_and_reset_signals(launch_barrier);
                 if (has_temporary_env) {
                     cjsh_env::apply_env_assignments(env_assignments);
                 }
@@ -1843,10 +1802,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                                 "failed to apply ordered redirections for pipeline child");
                 }
 
-                if (output_pty.has_value()) {
-                    cjsh_filesystem::safe_close(output_pty->master_fd);
-                    cjsh_filesystem::safe_close(output_pty->slave_fd);
-                }
+                close_output_pty(output_pty);
 
                 // inherited unused writers would keep downstream readers from
                 // seeing EOF even after the actual producing stage exits.
@@ -1920,7 +1876,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
             (void)kill(pid, SIGTERM);
         }
         set_last_pipeline_statuses({1});
-        close_output_pty();
+        close_output_pty(output_pty);
         cjsh_filesystem::safe_close(launch_barrier[0]);
         cjsh_filesystem::safe_close(launch_barrier[1]);
         return finalize_exit(1);
