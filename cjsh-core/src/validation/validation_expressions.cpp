@@ -127,13 +127,7 @@ ShellScriptInterpreter::validate_arithmetic_expressions(const std::vector<std::s
 std::vector<ShellScriptInterpreter::SyntaxError>
 ShellScriptInterpreter::validate_parameter_expansions(const std::vector<std::string>& lines) {
     return validate_char_iteration_ignore_single_quotes(lines, [](CharIterationContext& ctx) {
-        auto& line_errors = ctx.line_errors;
-        const std::string& line = ctx.line;
-        size_t display_line = ctx.display_line;
-        size_t i = ctx.index;
-        char c = ctx.character;
-        const QuoteState& state = ctx.state;
-        size_t& next_index = ctx.next_index;
+        const auto& [line_errors, line, display_line, i, c, state, next_index] = ctx;
 
         if (config::is_posix_mode() && c == '$' && i + 1 < line.size() && line[i + 1] == '{') {
             const size_t end = find_matching_brace(line, i + 1);
@@ -289,13 +283,7 @@ ShellScriptInterpreter::validate_parameter_expansions(const std::vector<std::str
 std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validate_array_syntax(
     const std::vector<std::string>& lines) {
     return validate_default_char_iteration_with_context(lines, [](CharIterationContext& ctx) {
-        auto& line_errors = ctx.line_errors;
-        const std::string& line = ctx.line;
-        size_t display_line = ctx.display_line;
-        size_t i = ctx.index;
-        char c = ctx.character;
-        const QuoteState& state = ctx.state;
-        size_t& next_index = ctx.next_index;
+        const auto& [line_errors, line, display_line, i, c, state, next_index] = ctx;
 
         if (!state.in_quotes && c == '(' && i > 0) {
             size_t var_end = i;

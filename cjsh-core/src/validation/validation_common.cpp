@@ -93,13 +93,12 @@ bool find_matching_command_substitution_end_for_validation_impl(const std::strin
 }
 
 size_t find_marker(const std::string& text, size_t start_pos,
-                   const std::string& marker_with_control, size_t marker_with_control_len,
-                   const std::string& marker_plain, size_t marker_plain_len,
+                   const std::string& marker_with_control, const std::string& marker_plain,
                    size_t& matched_length) {
-    size_t pos_with = (marker_with_control_len > 0) ? text.find(marker_with_control, start_pos)
-                                                    : std::string::npos;
-    size_t pos_plain =
-        (marker_plain_len > 0) ? text.find(marker_plain, start_pos) : std::string::npos;
+    const size_t pos_with =
+        marker_with_control.empty() ? std::string::npos : text.find(marker_with_control, start_pos);
+    const size_t pos_plain =
+        marker_plain.empty() ? std::string::npos : text.find(marker_plain, start_pos);
 
     if (pos_with == std::string::npos && pos_plain == std::string::npos) {
         matched_length = 0;
@@ -107,11 +106,11 @@ size_t find_marker(const std::string& text, size_t start_pos,
     }
 
     if (pos_plain != std::string::npos && (pos_with == std::string::npos || pos_plain < pos_with)) {
-        matched_length = marker_plain_len;
+        matched_length = marker_plain.size();
         return pos_plain;
     }
 
-    matched_length = marker_with_control_len;
+    matched_length = marker_with_control.size();
     return pos_with;
 }
 
@@ -232,91 +231,48 @@ std::string sanitize_command_substitutions_for_validation(const std::string& inp
 std::vector<std::string> sanitize_lines_for_validation(const std::vector<std::string>& lines) {
     std::vector<std::string> sanitized = lines;
 
-    bool inside_subst_literal = false;
-    bool inside_noenv_literal = false;
+    enum class Literal {
+        None,
+        Substitution,
+        NoEnv
+    };
+    Literal literal = Literal::None;
 
     for (std::string& line : sanitized) {
         size_t pos = 0;
 
         while (pos <= line.size()) {
-            if (inside_subst_literal) {
-                size_t matched_len = 0;
-                size_t end_pos = find_marker(line, pos, subst_literal_end(),
-                                             subst_literal_end().size(), subst_literal_end_plain(),
-                                             subst_literal_end_plain().size(), matched_len);
-                if (end_pos == std::string::npos) {
-                    (void)line.erase(pos);
+            if (literal == Literal::None) {
+                size_t subst_len = 0;
+                const size_t subst_pos = find_marker(line, pos, subst_literal_start(),
+                                                     subst_literal_start_plain(), subst_len);
+                size_t noenv_len = 0;
+                const size_t noenv_pos =
+                    find_marker(line, pos, noenv_start(), noenv_start_plain(), noenv_len);
+                if (subst_pos == std::string::npos && noenv_pos == std::string::npos) {
                     break;
                 }
 
-                (void)line.erase(pos, (end_pos + matched_len) - pos);
-                inside_subst_literal = false;
-                continue;
+                const bool is_substitution = subst_pos <= noenv_pos;
+                const size_t start = is_substitution ? subst_pos : noenv_pos;
+                const size_t length = is_substitution ? subst_len : noenv_len;
+                (void)line.replace(start, length, substitution_placeholder());
+                pos = start + substitution_placeholder().size();
+                literal = is_substitution ? Literal::Substitution : Literal::NoEnv;
             }
 
-            if (inside_noenv_literal) {
-                size_t matched_len = 0;
-                size_t end_pos =
-                    find_marker(line, pos, noenv_end(), noenv_end().size(), noenv_end_plain(),
-                                noenv_end_plain().size(), matched_len);
-                if (end_pos == std::string::npos) {
-                    (void)line.erase(pos);
-                    break;
-                }
-
-                (void)line.erase(pos, (end_pos + matched_len) - pos);
-                inside_noenv_literal = false;
-                continue;
-            }
-
-            size_t subst_len = 0;
-            size_t subst_pos = find_marker(
-                line, pos, subst_literal_start(), subst_literal_start().size(),
-                subst_literal_start_plain(), subst_literal_start_plain().size(), subst_len);
-
-            size_t noenv_len = 0;
-            size_t noenv_pos =
-                find_marker(line, pos, noenv_start(), noenv_start().size(), noenv_start_plain(),
-                            noenv_start_plain().size(), noenv_len);
-
-            if (subst_pos == std::string::npos && noenv_pos == std::string::npos) {
+            const bool is_substitution = literal == Literal::Substitution;
+            size_t matched_len = 0;
+            const size_t end = find_marker(
+                line, pos, is_substitution ? subst_literal_end() : noenv_end(),
+                is_substitution ? subst_literal_end_plain() : noenv_end_plain(), matched_len);
+            if (end == std::string::npos) {
+                (void)line.erase(pos);
                 break;
             }
 
-            bool handle_subst = (noenv_pos == std::string::npos) ||
-                                (subst_pos != std::string::npos && subst_pos <= noenv_pos);
-
-            if (handle_subst) {
-                (void)line.replace(subst_pos, subst_len, substitution_placeholder());
-                pos = subst_pos + substitution_placeholder().size();
-
-                size_t matched_len = 0;
-                size_t end_pos = find_marker(line, pos, subst_literal_end(),
-                                             subst_literal_end().size(), subst_literal_end_plain(),
-                                             subst_literal_end_plain().size(), matched_len);
-                if (end_pos == std::string::npos) {
-                    (void)line.erase(pos);
-                    inside_subst_literal = true;
-                    break;
-                }
-
-                (void)line.erase(pos, (end_pos + matched_len) - pos);
-            } else {
-                (void)line.replace(noenv_pos, noenv_len, substitution_placeholder());
-                pos = noenv_pos + substitution_placeholder().size();
-
-                size_t matched_len = 0;
-                size_t end_pos =
-                    find_marker(line, pos, noenv_end(), noenv_end().size(), noenv_end_plain(),
-                                noenv_end_plain().size(), matched_len);
-                if (end_pos == std::string::npos) {
-                    (void)line.erase(pos);
-                    inside_noenv_literal = true;
-                    break;
-                }
-
-                (void)line.erase(pos, (end_pos + matched_len) - pos);
-            }
+            (void)line.erase(pos, end + matched_len - pos);
+            literal = Literal::None;
         }
     }
 

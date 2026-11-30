@@ -36,6 +36,7 @@
 
 #include "error_out.h"
 #include "interpreter.h"
+#include "parser_utils.h"
 #include "shell.h"
 #include "shell_env.h"
 #include "validation_common.h"
@@ -301,11 +302,24 @@ bool test_control_validator_filter() {
 
 bool test_literal_control_keywords() {
     auto* interpreter = shell->get_interpreter();
+    const std::vector<std::string> lines = {
+        "prefix " + subst_literal_start() + "hidden",
+        "still hidden",
+        subst_literal_end() + " after " + noenv_start_plain() + "hidden",
+        noenv_end_plain() + " tail",
+    };
+    const std::vector<std::string> expected = {
+        "prefix " + substitution_placeholder(),
+        "",
+        " after " + substitution_placeholder(),
+        " tail",
+    };
+    bool ok = expect(shell_validation::internal::sanitize_lines_for_validation(lines) == expected,
+                     "validation preserves text outside multiline literals");
     const std::vector<std::pair<std::string, std::string>> blocks = {
         {"if true; then", "fi"},      {"while false; do", "done"}, {"until true; do", "done"},
         {"for i in one; do", "done"}, {"case x in x)", "esac"},
     };
-    bool ok = true;
     for (const auto& [header, closer] : blocks) {
         for (const auto& argument :
              {closer, std::string("'").append(closer).append("'"),

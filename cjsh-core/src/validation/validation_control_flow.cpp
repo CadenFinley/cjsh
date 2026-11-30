@@ -109,19 +109,15 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
 std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validate_loop_syntax(
     const std::vector<std::string>& lines) {
     auto validate_header = [](TokenizedLineContext& ctx) {
-        auto& line_errors = ctx.line_errors;
-        const std::string& line = ctx.line;
-        const std::string& trimmed_line = ctx.trimmed_line;
-        size_t display_line = ctx.display_line;
-        const auto& tokens = ctx.tokens;
-        const std::string& first_token = ctx.first_token;
+        const auto& [line_errors, line, trimmed_line, display_line, tokens, first_token, all_lines,
+                     line_index] = ctx;
 
         if (first_token == "for" || first_token == "for;") {
             auto loop_check = analyze_for_loop_syntax(tokens, trimmed_line);
             bool missing_do_effective =
                 loop_check.missing_do_keyword &&
-                !next_effective_line_starts_with_keyword(ctx.all_lines, ctx.line_index, "do") &&
-                !next_effective_line_starts_with_keyword(ctx.all_lines, ctx.line_index, "in");
+                !next_effective_line_starts_with_keyword(all_lines, line_index, "do") &&
+                !next_effective_line_starts_with_keyword(all_lines, line_index, "in");
             if (!loop_check.header_error.empty()) {
                 line_errors.push_back(SyntaxError(
                     {display_line, 0, 0}, ErrorSeverity::CRITICAL, ErrorCategory::CONTROL_FLOW,
@@ -137,8 +133,7 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
                                                   ErrorCategory::CONTROL_FLOW, "SYN002",
                                                   "'for' statement missing 'do' keyword", line,
                                                   "Add 'do' keyword: for var in list; do"));
-            } else if (loop_check.inline_body_without_done &&
-                       ctx.line_index + 1 == ctx.all_lines.size()) {
+            } else if (loop_check.inline_body_without_done && line_index + 1 == all_lines.size()) {
                 line_errors.push_back(SyntaxError(
                     {display_line, 0, 0}, ErrorSeverity::ERROR, ErrorCategory::CONTROL_FLOW,
                     "SYN002", "'for' loop missing closing 'done' after inline body", line,
@@ -161,9 +156,8 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
 
             bool has_do = check_for_loop_keywords(tokens, trimmed_line, false);
             bool missing_do_effective =
-                !has_do &&
-                !next_effective_line_starts_with_keyword(ctx.all_lines, ctx.line_index, "do") &&
-                !next_effective_line_starts_with_keyword(ctx.all_lines, ctx.line_index, "in");
+                !has_do && !next_effective_line_starts_with_keyword(all_lines, line_index, "do") &&
+                !next_effective_line_starts_with_keyword(all_lines, line_index, "in");
 
             if (missing_iteration_list) {
                 line_errors.push_back(SyntaxError(
@@ -176,7 +170,7 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
                                                   "'select' statement missing 'do' keyword", line,
                                                   "Add 'do' keyword: select var in list; do"));
             } else if (has_do && inline_loop_body_missing_done(trimmed_line) &&
-                       ctx.line_index + 1 == ctx.all_lines.size()) {
+                       line_index + 1 == all_lines.size()) {
                 line_errors.push_back(SyntaxError(
                     {display_line, 0, 0}, ErrorSeverity::ERROR, ErrorCategory::CONTROL_FLOW,
                     "SYN002", "'select' loop missing closing 'done' after inline body", line,
@@ -188,7 +182,7 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
             const bool missing_condition = loop_check.missing_condition;
             const bool missing_do =
                 loop_check.missing_do_keyword &&
-                !next_effective_line_starts_with_keyword(ctx.all_lines, ctx.line_index, "do");
+                !next_effective_line_starts_with_keyword(all_lines, line_index, "do");
 
             if (missing_condition && missing_do) {
                 line_errors.push_back(SyntaxError(
@@ -209,8 +203,8 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
                         line, "Close the '[' with ']' or use '[[ ... ]]'"));
                 }
 
-                if (missing_do || (loop_check.inline_body_without_done &&
-                                   ctx.line_index + 1 == ctx.all_lines.size())) {
+                if (missing_do ||
+                    (loop_check.inline_body_without_done && line_index + 1 == all_lines.size())) {
                     std::string msg = "'" + first_token + "' statement missing 'do' keyword";
                     if (loop_check.inline_body_without_done && !missing_do) {
                         msg = "'" + first_token + "' loop missing 'done' after inline body";
@@ -233,12 +227,8 @@ std::vector<ShellScriptInterpreter::SyntaxError>
 ShellScriptInterpreter::validate_conditional_syntax(const std::vector<std::string>& lines) {
     // conditional validator feeds both syntax reporting and interactive continuation checks
     auto validate_header = [](TokenizedLineContext& ctx) {
-        auto& line_errors = ctx.line_errors;
-        const std::string& line = ctx.line;
-        const std::string& trimmed_line = ctx.trimmed_line;
-        size_t display_line = ctx.display_line;
-        const auto& tokens = ctx.tokens;
-        const std::string& first_token = ctx.first_token;
+        const auto& [line_errors, line, trimmed_line, display_line, tokens, first_token, all_lines,
+                     line_index] = ctx;
 
         if (first_token == "if") {
             // validate if headers so incomplete if statements are detected before execution
@@ -247,7 +237,7 @@ ShellScriptInterpreter::validate_conditional_syntax(const std::vector<std::strin
             const bool missing_condition = if_check.missing_condition;
             const bool missing_then_effective =
                 missing_then &&
-                !next_effective_line_starts_with_keyword(ctx.all_lines, ctx.line_index, "then");
+                !next_effective_line_starts_with_keyword(all_lines, line_index, "then");
 
             if (missing_then_effective && missing_condition) {
                 line_errors.push_back(SyntaxError(
@@ -273,7 +263,7 @@ ShellScriptInterpreter::validate_conditional_syntax(const std::vector<std::strin
             auto case_check = analyze_case_syntax(tokens);
             bool missing_in_effective =
                 case_check.missing_in_keyword &&
-                !next_effective_line_starts_with_keyword(ctx.all_lines, ctx.line_index, "in");
+                !next_effective_line_starts_with_keyword(all_lines, line_index, "in");
             if (missing_in_effective) {
                 line_errors.push_back(SyntaxError({display_line, 0, 0}, ErrorSeverity::ERROR,
                                                   ErrorCategory::CONTROL_FLOW, "SYN008",

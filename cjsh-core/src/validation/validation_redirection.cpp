@@ -67,13 +67,7 @@ ShellScriptInterpreter::SyntaxError create_pipe_error(size_t display_line, size_
 std::vector<ShellScriptInterpreter::SyntaxError>
 ShellScriptInterpreter::validate_redirection_syntax(const std::vector<std::string>& lines) {
     return validate_default_char_iteration_with_context(lines, [](CharIterationContext& ctx) {
-        auto& line_errors = ctx.line_errors;
-        const std::string& line = ctx.line;
-        size_t display_line = ctx.display_line;
-        size_t i = ctx.index;
-        char c = ctx.character;
-        const QuoteState& state = ctx.state;
-        size_t& next_index = ctx.next_index;
+        const auto& [line_errors, line, display_line, i, c, state, next_index] = ctx;
 
         if (state.in_quotes) {
             return;
