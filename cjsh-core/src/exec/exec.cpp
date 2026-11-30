@@ -45,7 +45,6 @@
 #include <cerrno>
 #include <chrono>
 #include <csignal>
-#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -893,13 +892,7 @@ bool apply_ordered_redirections(const Command& cmd, ErrorHandler&& on_error) {
         int saved_errno = errno;
         report_exec_failure(*interpreter_args, saved_errno);
     }
-    auto c_args = cjsh_env::build_exec_argv(args);
-    if (cached_path != nullptr && cached_path[0] != '\0') {
-        (void)execvp(cached_path, c_args.data());
-        int saved_errno = errno;
-        report_exec_failure(args, saved_errno);
-    }
-    (void)execvp(args[0].c_str(), c_args.data());
+    script_dispatch::exec_command_file(args, cached_path);
     int saved_errno = errno;
     report_exec_failure(args, saved_errno);
 }

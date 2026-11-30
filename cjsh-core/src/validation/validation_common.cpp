@@ -39,6 +39,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstddef>
+#include <cstdint>
 #include <iterator>
 #include <locale>
 #include <string>
@@ -231,7 +232,7 @@ std::string sanitize_command_substitutions_for_validation(const std::string& inp
 std::vector<std::string> sanitize_lines_for_validation(const std::vector<std::string>& lines) {
     std::vector<std::string> sanitized = lines;
 
-    enum class Literal {
+    enum class Literal : std::uint8_t {
         None,
         Substitution,
         NoEnv

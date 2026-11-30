@@ -30,6 +30,7 @@
 
 #include <unistd.h>
 
+#include <cerrno>
 #include <filesystem>
 #include <fstream>
 #include <optional>
@@ -85,6 +86,29 @@ std::string resolve_script_path(const std::string& command, const char* cached_p
 }
 
 }  // namespace
+
+void exec_command_file(const std::vector<std::string>& args, const char* cached_path) {
+    const bool use_cached_path = cached_path != nullptr && cached_path[0] != '\0';
+    auto c_args = cjsh_env::build_exec_argv(args);
+    (void)execvp(use_cached_path ? cached_path : args.front().c_str(), c_args.data());
+    if (errno != ENOEXEC) {
+        return;
+    }
+
+    auto script_path = resolve_script_path(args.front(), cached_path);
+    if (script_path.empty()) {
+        errno = ENOEXEC;
+        return;
+    }
+    if (script_path.front() == '-') {
+        script_path.insert(0, "./");
+    }
+    std::vector<std::string> shell_args{"sh", std::move(script_path)};
+    (void)shell_args.insert(shell_args.end(), args.begin() + 1, args.end());
+    auto c_shell_args = cjsh_env::build_exec_argv(shell_args);
+    (void)execv("/bin/sh", c_shell_args.data());
+    errno = ENOEXEC;
+}
 
 std::optional<std::vector<std::string>> build_extension_interpreter_args(
     const std::vector<std::string>& args, const char* cached_path) {

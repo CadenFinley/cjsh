@@ -1,0 +1,12 @@
+configure
+Python-2.7.13/configure
+Python-2.7.13/config.guess
+benchmarks/testdata/configure
+benchmarks/testdata/Build.sh
+benchmarks/testdata/t9300-fast-import.sh
+benchmarks/testdata/t4014-format-patch.sh
+Python-2.7.13/Modules/zlib/configure
+Python-2.7.13/Modules/_ctypes/libffi/install-sh
+Python-2.7.13/Modules/_ctypes/libffi/ltmain.sh
+Python-2.7.13/Modules/_ctypes/libffi/configure
+Python-2.7.13/Modules/_ctypes/libffi/config.guess

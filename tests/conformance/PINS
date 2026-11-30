@@ -1,0 +1,6 @@
+# External suites that the conformance tests run. Each test fails when the checkout is at a different commit.
+# Oils: Apache-2.0, https://github.com/oils-for-unix/oils
+# yash: GPL-2.0-or-later, https://github.com/magicant/yash (mirror of https://sourceforge.net/p/yash/code)
+# Do not copy these files into this repository.
+oils 60bc056a620445702fcec9ed86e00fd4e9bfd7ab
+yash 46389f6f6cf9ce18d318f7af1c65f0a157ca1ed4

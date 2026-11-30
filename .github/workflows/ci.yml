@@ -119,7 +119,7 @@ jobs:
           path: build/ci-linux-clang-debug/Testing/Temporary/
 
   fuzz-parser:
-    name: Parser fuzzing
+    name: Parser and validation fuzzing
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -137,8 +137,10 @@ jobs:
       - name: Configure fuzzing
         run: cmake --preset ci-linux-clang-debug -DCJSH_BUILD_FUZZERS=ON
 
-      - name: Build parser fuzzer
-        run: cmake --build --preset ci-linux-clang-debug --target parser_fuzzer --parallel 4
+      - name: Build fuzzers
+        run: |
+          cmake --build --preset ci-linux-clang-debug \
+            --target parser_fuzzer validation_fuzzer --parallel 4
 
       - name: Fuzz parser with seeded inputs
         run: |
@@ -148,13 +150,69 @@ jobs:
             build/fuzz-corpus -max_total_time=120 -timeout=5 -max_len=4096 \
             -rss_limit_mb=2048 -artifact_prefix=build/fuzz-artifacts/
 
+      - name: Fuzz syntax validation with seeded inputs
+        run: |
+          mkdir -p build/fuzz-corpus-validation
+          cp tests/fuzz/corpus/* build/fuzz-corpus-validation/
+          build/ci-linux-clang-debug/tests/validation_fuzzer \
+            build/fuzz-corpus-validation -max_total_time=120 -timeout=5 -max_len=4096 \
+            -rss_limit_mb=2048 -artifact_prefix=build/fuzz-artifacts/
+
       - name: Preserve fuzzing failures
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: parser-fuzz-artifacts
+          name: fuzz-artifacts
           path: build/fuzz-artifacts/
           if-no-files-found: ignore
+
+  conformance:
+    name: Conformance ratchet
+    runs-on: macos-15
+    timeout-minutes: 120
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+
+      - name: Check out Oils and yash at the pinned commits
+        run: |
+          set -euo pipefail
+          for name in oils yash; do
+            commit=$(awk -v n="$name" '$1 == n { print $2 }' tests/conformance/PINS)
+            case "$name" in
+              oils) url=https://github.com/oils-for-unix/oils.git ;;
+              yash) url=https://github.com/magicant/yash.git ;;
+            esac
+            git init -q "$RUNNER_TEMP/$name"
+            git -C "$RUNNER_TEMP/$name" fetch -q --depth 1 "$url" "$commit"
+            git -C "$RUNNER_TEMP/$name" checkout -q --detach FETCH_HEAD
+            test "$(git -C "$RUNNER_TEMP/$name" rev-parse HEAD)" = "$commit"
+          done
+
+      - name: Build yash to run the yash tests
+        run: |
+          cd "$RUNNER_TEMP/yash"
+          ./configure --disable-nls
+          make -j4 yash
+
+      - name: Configure
+        run: |
+          cmake --preset release \
+            -DCJSH_OILS_SPEC_DIR="$RUNNER_TEMP/oils" \
+            -DCJSH_YASH_SRC_DIR="$RUNNER_TEMP/yash"
+
+      - name: Build
+        run: cmake --build --preset release --parallel
+
+      - name: Run the conformance, corpus, and crash-matrix tests
+        run: ctest --preset release -L 'conformance|corpus' --output-on-failure
 
   build-macos:
     name: Test ${{ matrix.target }}

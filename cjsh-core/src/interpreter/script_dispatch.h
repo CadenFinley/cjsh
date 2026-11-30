@@ -38,6 +38,11 @@ namespace script_dispatch {
 std::optional<std::vector<std::string>> build_extension_interpreter_args(
     const std::vector<std::string>& args, const char* cached_path = nullptr);
 
+// Replace the process with the command in `args`. Use `cached_path` as the file when it is not
+// empty. A file that the kernel cannot execute (ENOEXEC) runs as a script of /bin/sh. glibc and
+// macOS execvp do this already, but musl does not. Return only on failure, with errno set.
+void exec_command_file(const std::vector<std::string>& args, const char* cached_path = nullptr);
+
 }  // namespace script_dispatch
 
 #endif  // CJSH_CORE_SRC_INTERPRETER_SCRIPT_DISPATCH_H

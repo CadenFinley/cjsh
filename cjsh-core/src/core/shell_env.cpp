@@ -73,7 +73,6 @@ extern "C" char** environ;
 #include "pipeline_status_utils.h"
 #include "prompt.h"
 #include "shell.h"
-#include "signal_handler.h"
 #include "string_utils.h"
 #include "version_command.h"
 
