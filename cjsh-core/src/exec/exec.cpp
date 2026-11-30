@@ -120,19 +120,23 @@ pid_t fork_command_child() {
 }
 
 int set_process_group(pid_t pid, pid_t pgid) {
-    if (setpgid(pid, pgid) == 0) {
-        return 0;
-    }
-
-    const int saved_errno = errno;
     // parent and child both establish the job's group. on macOS their concurrent
-    // calls can report EPERM even though the requested group is already in place.
+    // calls can report EPERM before or after the requested group is in place, so
+    // check the group and try once more before reporting the failure.
     const pid_t target_pgid = pgid == 0 ? (pid == 0 ? getpid() : pid) : pgid;
-    if (saved_errno == EPERM && getpgid(pid) == target_pgid) {
-        return 0;
+    for (int attempt = 0;; ++attempt) {
+        if (setpgid(pid, pgid) == 0) {
+            return 0;
+        }
+        const int saved_errno = errno;
+        if (saved_errno == EPERM && getpgid(pid) == target_pgid) {
+            return 0;
+        }
+        if (saved_errno != EPERM || attempt > 0) {
+            errno = saved_errno;
+            return -1;
+        }
     }
-    errno = saved_errno;
-    return -1;
 }
 
 std::string join_arguments(const std::vector<std::string>& args) {
@@ -318,6 +322,14 @@ std::shared_ptr<Job> make_single_process_job(pid_t pid, const std::string& comma
     job->auto_background_on_stop = auto_background_on_stop;
     job->auto_background_on_stop_silent = auto_background_on_stop_silent;
     return job;
+}
+
+// a background command word runs as a one-stage job on the general fork path. that
+// path applies redirections in the child and also runs functions and builtins there.
+bool is_background_command_job(const Command& cmd) {
+    std::vector<std::pair<std::string, std::string>> assignments;
+    return cmd.background &&
+           cjsh_env::collect_env_assignments(cmd.args, assignments) < cmd.args.size();
 }
 
 bool is_shell_control_structure(const Command& cmd) {
@@ -1219,10 +1231,6 @@ int Exec::execute_prepared_command_sync(cjsh_env::PreparedCommand command,
     return exit_code;
 }
 
-int Exec::execute_command_async(const std::vector<std::string>& args) {
-    return execute_prepared_command_async(cjsh_env::prepare_command(args));
-}
-
 // launch without foreground waiting or terminal handoff. publish background job
 // state for later reapers; the immediate success status is not the child's result.
 int Exec::execute_prepared_command_async(cjsh_env::PreparedCommand command) {
@@ -1363,7 +1371,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
 
     // preserve parent-shell effects for assignment-only commands and eligible
     // builtins/functions before choosing the external-child path.
-    if (commands.size() == 1) {
+    if (commands.size() == 1 && !is_background_command_job(commands[0])) {
         Command cmd = commands[0];
         std::vector<std::pair<std::string, std::string>> env_assignments;
         size_t cmd_start_idx = cjsh_env::collect_env_assignments(cmd.args, env_assignments);
@@ -1407,14 +1415,6 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
             }
             set_last_pipeline_statuses({exit_code});
             return finalize_exit(exit_code);
-        }
-
-        if (cmd.background) {
-            int async_result = execute_command_async(commands[0].args);
-            if (async_result != 0) {
-                set_last_pipeline_statuses({async_result});
-            }
-            return finalize_exit(async_result);
         }
 
         ShellScriptInterpreter* interpreter = shell ? shell->get_interpreter() : nullptr;
@@ -1875,8 +1875,11 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
         return finalize_exit(1);
     }
 
-    auto job = std::make_shared<Job>(0, pgid, pids, commands[0].args[0] + " | ...",
+    auto job = std::make_shared<Job>(0, pgid, pids,
+                                     commands[0].args[0] + (commands.size() > 1 ? " | ..." : ""),
                                      commands.back().background, false, monitor_mode);
+    job->suppress_notifications =
+        g_command_not_found_handler_depth.load(std::memory_order_relaxed) > 0;
     job->auto_background_on_stop = commands.back().auto_background_on_stop;
     job->auto_background_on_stop_silent = commands.back().auto_background_on_stop_silent;
     job->output_relay = output_relay;
@@ -1908,7 +1911,8 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
 
     if (job->background) {
         put_job_in_background(job_id, false);
-        if (!config::is_posix_mode() || config::interactive_mode || config::force_interactive) {
+        if (!job->suppress_notifications &&
+            (!config::is_posix_mode() || config::interactive_mode || config::force_interactive)) {
             std::cerr << "[" << job_id << "] " << pgid << " " << job->command_name << '\n';
         }
         raw_exit = 0;

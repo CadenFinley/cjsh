@@ -1,0 +1,105 @@
+#!/usr/bin/env python3
+
+# test_execution_jobs_signals.py
+#
+# This file is part of cjsh, CJ's Shell
+#
+# MIT License
+#
+# Copyright (c) 2026 Caden Finley
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
+"""Regression tests for background redirections, signals, wait, and the job table."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+import re
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+DIALECTS = ([], ["--posix"])
+
+
+class ExecutionJobsSignalsTests(unittest.TestCase):
+    binary: str
+
+    def setUp(self) -> None:
+        self.directory = tempfile.TemporaryDirectory(prefix="cjsh-exec-jobs-")
+        self.addCleanup(self.directory.cleanup)
+        self.root = Path(self.directory.name)
+
+    def run_shell(self, script: str, dialect: list[str],
+                  timeout: float = 10) -> tuple[subprocess.CompletedProcess[str], float]:
+        env = os.environ.copy()
+        env["HOME"] = str(self.root)
+        env["XDG_CONFIG_HOME"] = str(self.root / ".config")
+        start = time.monotonic()
+        process = subprocess.Popen(
+            [self.binary, *dialect, "-c", script],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            cwd=self.root, env=env, text=True, start_new_session=True,
+        )
+        try:
+            stdout, stderr = process.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGKILL)
+            process.communicate()
+            self.fail(f"cjsh did not finish: {script!r}")
+        elapsed = time.monotonic() - start
+        return subprocess.CompletedProcess(process.args, process.returncode, stdout,
+                                           stderr), elapsed
+
+    def assert_result(self, script: str, stdout: str, stderr: str = "", status: int = 0) -> None:
+        for dialect in DIALECTS:
+            with self.subTest(script=script, dialect=dialect):
+                result, _ = self.run_shell(script, dialect)
+                # shortcut: task 8.6 removes job notices from non-interactive shells.
+                errors = re.sub(r"(?m)^(\[\d+\] \d+ .*|\[\d+\][ +-] *Done.*|)\n", "",
+                                result.stderr)
+                self.assertEqual((result.stdout, errors, result.returncode),
+                                 (stdout, stderr, status))
+
+    def test_background_command_keeps_redirections(self) -> None:
+        self.assert_result("/bin/echo ext > h & wait; cat h", "ext\n")
+        self.assert_result("echo in > in; cat < in > out & wait; cat out", "in\n")
+
+    def test_background_function_runs(self) -> None:
+        self.assert_result("f() { echo func; }; f > g & wait; cat g", "func\n")
+        self.assert_result("f() { echo func; }; f & wait", "func\n")
+
+    def test_background_subshell_keeps_redirections(self) -> None:
+        self.assert_result("(echo sub) > log 2>&1 & wait; cat log", "sub\n")
+
+    def test_background_pid_is_job_pid(self) -> None:
+        self.assert_result('sh -c \'echo $$ > p\' & pid=$!; wait; [ "$(cat p)" = "$pid" ] && echo same',
+                           "same\n")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 2:
+        sys.exit("Usage: test_execution_jobs_signals.py <cjsh-binary>")
+    ExecutionJobsSignalsTests.binary = str(Path(sys.argv.pop(1)).resolve())
+    unittest.main()

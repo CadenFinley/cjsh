@@ -66,7 +66,12 @@ arith-p.tst:91: equality operators
 arith-p.tst:99: bitwise operators
 arith-p.tst:9: single constant
 async-p.tst:18: asynchronous lists separated by ampersands
+async-p.tst:27: asynchronous commands run asynchronously
+async-p.tst:38: asynchronous command runs in subshell
+async-p.tst:48: stdin of asynchronous list is null without job control
 async-p.tst:5: synchronous lists separated by semicolons
+async-p.tst:65: stdin of asynchronous list is null for first command only
+async-p.tst:72: exit status of asynchronous list
 bg-p.tst:13: bg cannot be used when job control is disabled
 bg-p.tst:20: default operand chooses most recently suspended job
 break-p.tst:117: breaking one while loop, nested in until loop
@@ -529,7 +534,15 @@ getopts-p.tst:94: operand variable is set to "?" on unknown option
 grouping-p.tst:16: exit status of subshell
 grouping-p.tst:20: redirection on subshell
 grouping-p.tst:28: subshell ending with semicolon
+grouping-p.tst:34: subshell ending with asynchronous list
+grouping-p.tst:41: newlines in subshell
+grouping-p.tst:49: effect of brace grouping
+grouping-p.tst:57: exit status of brace grouping
+grouping-p.tst:61: redirection on brace grouping
+grouping-p.tst:69: brace grouping ending with semicolon
+grouping-p.tst:75: brace grouping ending with asynchronous list
 grouping-p.tst:7: effect of subshell
+grouping-p.tst:82: newlines in brace grouping
 if-p.tst:101: execution path of if-elif-elif, false-false-false
 if-p.tst:109: execution path of if-elif-elif-else, true
 if-p.tst:116: execution path of if-elif-elif-else, false-true

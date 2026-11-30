@@ -88,7 +88,6 @@ class Exec {
     Exec();
     ~Exec();
 
-    int execute_command_async(const std::vector<std::string>& args);
     int execute_prepared_command_sync(cjsh_env::PreparedCommand command,
                                       bool auto_background_on_stop = false,
                                       bool auto_background_on_stop_silent = false);
