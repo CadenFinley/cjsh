@@ -39,6 +39,11 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ## [Unreleased]
 
+### Fixed
+
+- Run a command file without a `#!` line as a `/bin/sh` script when the C library does not. Before this fix, such a file failed with `exec format error` on musl.
+- Fix lint findings that failed the lint job.
+
 ## [1.5.13] - 2026-11-27
 
 ### Fixed

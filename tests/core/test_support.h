@@ -26,7 +26,8 @@
   SOFTWARE.
 */
 
-#pragma once
+#ifndef CJSH_TESTS_CORE_TEST_SUPPORT_H
+#define CJSH_TESTS_CORE_TEST_SUPPORT_H
 
 #include <cstddef>
 #include <cstdio>
@@ -36,7 +37,6 @@
 #include "parameter_expansion_evaluator.h"
 #include "pattern_matcher.h"
 #include "shell.h"
-#include "shell_dialect.h"
 #include "shell_env.h"
 #include "status_line.h"
 
@@ -91,3 +91,5 @@ inline ParameterExpansionEvaluator make_expansion_evaluator(std::string& value,
 }
 
 }  // namespace test_support
+
+#endif

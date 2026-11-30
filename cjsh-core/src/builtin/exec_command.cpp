@@ -33,7 +33,6 @@
 #include "builtin_help.h"
 
 #include <fcntl.h>
-#include <unistd.h>
 #include <cctype>
 #include <cerrno>
 #include <cstring>
@@ -151,12 +150,11 @@ FdOpOutcome try_apply_fd_operation(const std::vector<std::string>& args, size_t&
 int exec_replacing_shell(const std::vector<std::string>& exec_args) {
     const auto interpreter_args = script_dispatch::build_extension_interpreter_args(exec_args);
     const auto& launch_args = interpreter_args ? *interpreter_args : exec_args;
-    auto c_args = cjsh_env::build_exec_argv(launch_args);
     int saved_errno;
     {
         cjsh_env::ReplacementShellLevel level;
         ExecSignalGuard signals;
-        (void)execvp(launch_args[0].c_str(), c_args.data());
+        script_dispatch::exec_command_file(launch_args);
         saved_errno = errno;
     }
     print_exec_runtime_error(launch_args[0] + ": " + std::strerror(saved_errno));
