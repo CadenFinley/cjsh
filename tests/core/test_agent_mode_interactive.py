@@ -28,7 +28,6 @@
 
 from __future__ import annotations
 
-import errno
 import fcntl
 import os
 import re
@@ -40,18 +39,16 @@ import tempfile
 import termios
 import time
 
-CURSOR_QUERY = b"\x1b[6n"
-CURSOR_RESPONSE = b"\x1b[1;1R"
+from pty_support import (
+    ANSI_CSI_RE,
+    ANSI_OSC_RE,
+    normalize_terminal_output,
+    pump_pty_output,
+    write_pty,
+)
+
 COMMAND_OUTPUT_END = b"\x1b]133;D"
 PROMPT_INPUT_START = b"\x1b]133;B\x1b\\"
-ANSI_CSI_RE = re.compile(rb"\x1b\[[0-?]*[ -/]*[@-~]")
-ANSI_OSC_RE = re.compile(rb"\x1b\].*?(?:\x07|\x1b\\)", re.S)
-
-
-def normalize_terminal_output(output: bytes) -> bytes:
-    normalized = output.replace(b"\r", b"")
-    normalized = ANSI_OSC_RE.sub(b"", normalized)
-    return ANSI_CSI_RE.sub(b"", normalized)
 
 
 def assert_waiting_shimmer(output: bytes, command: bytes) -> None:
@@ -148,39 +145,12 @@ class Session:
         os.close(self.master_fd)
 
     def pump(self, duration: float = 0.05) -> None:
-        deadline = time.monotonic() + duration
-        while time.monotonic() < deadline:
-            try:
-                chunk = os.read(self.master_fd, 4096)
-            except BlockingIOError:
-                chunk = b""
-            except OSError as exc:
-                if exc.errno == errno.EIO:
-                    return
-                raise
-            if not chunk:
-                time.sleep(0.01)
-                continue
-            self.output.extend(chunk)
-            pending = self.query_tail + chunk
-            for _ in range(pending.count(CURSOR_QUERY)):
-                os.write(self.master_fd, CURSOR_RESPONSE)
-            self.query_tail = pending[-(len(CURSOR_QUERY) - 1) :]
+        self.query_tail = pump_pty_output(
+            self.master_fd, self.output, duration, self.query_tail
+        )
 
     def write(self, data: bytes) -> None:
-        deadline = time.monotonic() + 4.0
-        offset = 0
-        while offset < len(data):
-            try:
-                written = os.write(self.master_fd, data[offset:])
-            except BlockingIOError:
-                if time.monotonic() >= deadline:
-                    raise AssertionError("timed out writing to the cjsh PTY")
-                self.pump()
-                continue
-            if written == 0:
-                raise AssertionError("cjsh PTY accepted a zero-length write")
-            offset += written
+        write_pty(self.master_fd, data, self.pump)
 
     def paste(self, text: bytes) -> None:
         self.write(b"\x1b[200~" + text + b"\x1b[201~")

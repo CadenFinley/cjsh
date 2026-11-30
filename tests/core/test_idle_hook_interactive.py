@@ -28,7 +28,6 @@
 
 from __future__ import annotations
 
-import errno
 import fcntl
 import os
 import pty
@@ -42,18 +41,15 @@ import termios
 import time
 
 
-CURSOR_QUERY = b"\x1b[6n"
-CURSOR_RESPONSE = b"\x1b[1;1R"
+from pty_support import (
+    CURSOR_RESPONSE,
+    normalize_terminal_output,
+    pump_pty_output,
+    write_pty,
+)
+
 PROMPT_INPUT_START = b"\x1b]133;B\x1b\\"
 COMMAND_OUTPUT_END = b"\x1b]133;D;"
-ANSI_CSI_RE = re.compile(rb"\x1b\[[0-?]*[ -/]*[@-~]")
-ANSI_OSC_RE = re.compile(rb"\x1b\].*?(?:\x07|\x1b\\)", re.S)
-
-
-def normalize_terminal_output(output: bytes) -> bytes:
-    normalized = output.replace(b"\r", b"")
-    normalized = ANSI_OSC_RE.sub(b"", normalized)
-    return ANSI_CSI_RE.sub(b"", normalized)
 
 
 class IdleHookSession:
@@ -113,43 +109,12 @@ class IdleHookSession:
                 pass
 
     def pump(self, duration_s: float = 0.05) -> None:
-        deadline = time.monotonic() + duration_s
-        while time.monotonic() < deadline:
-            try:
-                chunk = os.read(self.fd, 4096)
-            except BlockingIOError:
-                chunk = b""
-            except OSError as exc:
-                if exc.errno == errno.EIO:
-                    return
-                raise
-
-            if not chunk:
-                time.sleep(0.01)
-                continue
-
-            self.output.extend(chunk)
-            pending = self.query_tail + chunk
-            if self.cursor_response is not None:
-                for _ in range(pending.count(CURSOR_QUERY)):
-                    os.write(self.fd, self.cursor_response)
-            self.query_tail = pending[-(len(CURSOR_QUERY) - 1) :]
+        self.query_tail = pump_pty_output(
+            self.fd, self.output, duration_s, self.query_tail, self.cursor_response
+        )
 
     def write(self, data: bytes) -> None:
-        deadline = time.monotonic() + 4.0
-        offset = 0
-        while offset < len(data):
-            try:
-                written = os.write(self.fd, data[offset:])
-            except BlockingIOError:
-                if time.monotonic() >= deadline:
-                    raise AssertionError("timed out writing to the cjsh PTY")
-                self.pump()
-                continue
-
-            if written == 0:
-                raise AssertionError("cjsh PTY accepted a zero-length write")
-            offset += written
+        write_pty(self.fd, data, self.pump)
 
     def wait_for(self, needle: bytes, start: int = 0, timeout_s: float = 4.0) -> int:
         deadline = time.monotonic() + timeout_s

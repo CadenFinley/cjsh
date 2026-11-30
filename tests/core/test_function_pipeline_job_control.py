@@ -42,6 +42,12 @@ import termios
 import time
 from typing import Callable, NamedTuple
 
+from pty_support import (
+    CURSOR_RESPONSE,
+    append_terminal_output,
+    read_pty_chunk,
+)
+
 
 class JobControlResult(NamedTuple):
     return_code: int | None
@@ -69,6 +75,26 @@ def text_between(text: str, start: str, end: str) -> str:
     if start not in text or end not in text:
         return ""
     return text.split(start, 1)[1].split(end, 1)[0]
+
+
+def drain_pty_output(master_fd: int, output: bytearray) -> None:
+    while chunk := read_pty_chunk(master_fd):
+        output.extend(chunk)
+
+
+def wait_for_pty_child(
+    pid: int, master_fd: int, output: bytearray, timeout_s: float,
+    wait_options: int = os.WNOHANG,
+) -> int | None:
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        if chunk := read_pty_chunk(master_fd):
+            output.extend(chunk)
+        waited_pid, status = os.waitpid(pid, wait_options)
+        if waited_pid == pid:
+            return status
+        time.sleep(0.01)
+    return None
 
 
 def abort_command() -> str:
@@ -142,17 +168,8 @@ def run_job_control_case(
 
         deadline = time.monotonic() + 10.0
         while time.monotonic() < deadline:
-            try:
-                chunk = os.read(master_fd, 65536)
-            except BlockingIOError:
-                chunk = b""
-            except OSError as exc:
-                if exc.errno == errno.EIO:
-                    # PTY closure can precede process exit. Keep waiting for the
-                    # actual status instead of killing a child during teardown.
-                    chunk = b""
-                else:
-                    raise
+            # PTY closure can precede process exit. Wait for the child status.
+            chunk = read_pty_chunk(master_fd, 65536)
 
             if chunk:
                 output.extend(chunk)
@@ -222,30 +239,10 @@ def run_noninteractive_terminal_ownership_case(binary: str) -> JobControlResult:
 
     os.set_blocking(master_fd, False)
     output = bytearray()
-    wait_status: int | None = None
     timed_out = False
 
     try:
-        deadline = time.monotonic() + 5.0
-        while time.monotonic() < deadline:
-            try:
-                chunk = os.read(master_fd, 4096)
-            except BlockingIOError:
-                chunk = b""
-            except OSError as exc:
-                if exc.errno == errno.EIO:
-                    chunk = b""
-                else:
-                    raise
-
-            if chunk:
-                output.extend(chunk)
-
-            waited_pid, status = os.waitpid(pid, os.WNOHANG | os.WUNTRACED)
-            if waited_pid == pid:
-                wait_status = status
-                break
-            time.sleep(0.01)
+        wait_status = wait_for_pty_child(pid, master_fd, output, 5.0, os.WNOHANG | os.WUNTRACED)
 
         if wait_status is None:
             timed_out = True
@@ -257,18 +254,7 @@ def run_noninteractive_terminal_ownership_case(binary: str) -> JobControlResult:
             os.kill(pid, signal.SIGKILL)
             os.waitpid(pid, 0)
 
-        while True:
-            try:
-                chunk = os.read(master_fd, 4096)
-            except BlockingIOError:
-                break
-            except OSError as exc:
-                if exc.errno == errno.EIO:
-                    break
-                raise
-            if not chunk:
-                break
-            output.extend(chunk)
+        drain_pty_output(master_fd, output)
     finally:
         os.close(master_fd)
 
@@ -315,30 +301,10 @@ def run_controlling_terminal_case(
 
     os.set_blocking(master_fd, False)
     output = bytearray()
-    wait_status: int | None = None
     timed_out = False
 
     try:
-        deadline = time.monotonic() + 5.0
-        while time.monotonic() < deadline:
-            try:
-                chunk = os.read(master_fd, 4096)
-            except BlockingIOError:
-                chunk = b""
-            except OSError as exc:
-                if exc.errno == errno.EIO:
-                    chunk = b""
-                else:
-                    raise
-
-            if chunk:
-                output.extend(chunk)
-
-            waited_pid, status = os.waitpid(pid, os.WNOHANG)
-            if waited_pid == pid:
-                wait_status = status
-                break
-            time.sleep(0.01)
+        wait_status = wait_for_pty_child(pid, master_fd, output, 5.0)
 
         if wait_status is None:
             timed_out = True
@@ -347,18 +313,7 @@ def run_controlling_terminal_case(
             os.kill(pid, signal.SIGKILL)
             _, wait_status = os.waitpid(pid, 0)
 
-        while True:
-            try:
-                chunk = os.read(master_fd, 4096)
-            except BlockingIOError:
-                break
-            except OSError as exc:
-                if exc.errno == errno.EIO:
-                    break
-                raise
-            if not chunk:
-                break
-            output.extend(chunk)
+        drain_pty_output(master_fd, output)
     finally:
         os.close(master_fd)
 
@@ -450,8 +405,6 @@ def require_partial_pipeline_state(result: JobControlResult) -> None:
 
 
 def run_control_character_case(binary: str) -> ControlCharacterResult:
-    cursor_query = b"\x1b[6n"
-    cursor_response = b"\x1b[1;1R"
     prompt_input_start = b"\x1b]133;B\x1b\\"
     pid, master_fd = pty.fork()
     if pid == 0:
@@ -495,22 +448,10 @@ def run_control_character_case(binary: str) -> ControlCharacterResult:
         deadline = time.monotonic() + 10.0
         waiting_for = "initial prompt"
         while time.monotonic() < deadline:
-            try:
-                chunk = os.read(master_fd, 4096)
-            except BlockingIOError:
-                chunk = b""
-            except OSError as exc:
-                if exc.errno == errno.EIO:
-                    chunk = b""
-                else:
-                    raise
-
-            if chunk:
-                output.extend(chunk)
-                pending = cursor_tail + chunk
-                for _ in range(pending.count(cursor_query)):
-                    os.write(master_fd, cursor_response)
-                cursor_tail = pending[-(len(cursor_query) - 1) :]
+            if chunk := read_pty_chunk(master_fd):
+                cursor_tail = append_terminal_output(
+                    master_fd, output, chunk, cursor_tail, CURSOR_RESPONSE
+                )
 
             current_output = sanitize_output(output.decode(errors="replace"))
             # Wait for the editor at each handoff. Sending setup text during a
@@ -606,18 +547,7 @@ def run_control_character_case(binary: str) -> ControlCharacterResult:
                 pass
             _, wait_status = os.waitpid(pid, 0)
 
-        while True:
-            try:
-                chunk = os.read(master_fd, 4096)
-            except BlockingIOError:
-                break
-            except OSError as exc:
-                if exc.errno == errno.EIO:
-                    break
-                raise
-            if not chunk:
-                break
-            output.extend(chunk)
+        drain_pty_output(master_fd, output)
         os.close(master_fd)
 
     return_code = (
@@ -751,46 +681,16 @@ def run_background_shell_startup_case(
 
     os.set_blocking(master_fd, False)
     output = bytearray()
-    wait_status: int | None = None
     timed_out = False
     try:
-        deadline = time.monotonic() + 8.0
-        while time.monotonic() < deadline:
-            try:
-                chunk = os.read(master_fd, 4096)
-            except BlockingIOError:
-                chunk = b""
-            except OSError as exc:
-                if exc.errno == errno.EIO:
-                    chunk = b""
-                else:
-                    raise
-            if chunk:
-                output.extend(chunk)
-
-            waited_pid, status = os.waitpid(driver_pid, os.WNOHANG)
-            if waited_pid == driver_pid:
-                wait_status = status
-                break
-            time.sleep(0.01)
+        wait_status = wait_for_pty_child(driver_pid, master_fd, output, 8.0)
 
         if wait_status is None:
             timed_out = True
             os.kill(driver_pid, signal.SIGKILL)
             _, wait_status = os.waitpid(driver_pid, 0)
 
-        while True:
-            try:
-                chunk = os.read(master_fd, 4096)
-            except BlockingIOError:
-                break
-            except OSError as exc:
-                if exc.errno == errno.EIO:
-                    break
-                raise
-            if not chunk:
-                break
-            output.extend(chunk)
+        drain_pty_output(master_fd, output)
     finally:
         os.close(master_fd)
 

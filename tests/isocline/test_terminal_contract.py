@@ -42,6 +42,10 @@ from test_idle_hook_interactive import IdleHookSession, normalize_terminal_outpu
 class TerminalContractTests(unittest.TestCase):
     binary: str
 
+    def assert_replayed(self, output: bytes, query: bytes, data: bytes) -> None:
+        self.assertIn(query, output)
+        self.assertIn(data.hex().encode() + b"\nREPLAY_DONE", output)
+
     def start(self, scenario: str, *args: str) -> IdleHookSession:
         directory = tempfile.TemporaryDirectory(prefix="isocline-terminal-contract-")
         self.addCleanup(directory.cleanup)
@@ -68,8 +72,7 @@ class TerminalContractTests(unittest.TestCase):
                 session.write(data)
                 self.assertEqual(session.wait_for_exit(), 0)
                 output = normalize_terminal_output(bytes(session.output))
-                self.assertIn(b"QUERY:0:0:0\n", output)
-                self.assertIn(data.hex().encode() + b"\nREPLAY_DONE", output)
+                self.assert_replayed(output, b"QUERY:0:0:0\n", data)
 
     def test_matching_reply_consumes_only_the_reply(self) -> None:
         for row, column in ((12, 34), (sys.maxsize, sys.maxsize)):
@@ -92,8 +95,7 @@ class TerminalContractTests(unittest.TestCase):
                 session.write(data)
                 self.assertEqual(session.wait_for_exit(), 0)
                 output = normalize_terminal_output(bytes(session.output))
-                self.assertIn(b"QUERY:0:0:0\n", output)
-                self.assertIn(data.hex().encode() + b"\nREPLAY_DONE", output)
+                self.assert_replayed(output, b"QUERY:0:0:0\n", data)
         for ending in (b"\x07", b"\x1b\\"):
             with self.subTest(ending=ending):
                 session = self.start("osc", "4")

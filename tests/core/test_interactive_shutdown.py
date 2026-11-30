@@ -28,7 +28,6 @@
 
 from __future__ import annotations
 
-import errno
 import fcntl
 import os
 import shlex
@@ -39,8 +38,8 @@ import tempfile
 import time
 from typing import Callable
 
-CURSOR_POSITION_QUERY = b"\x1b[6n"
-CURSOR_POSITION_RESPONSE = b"\x1b[1;1R"
+from pty_support import pump_pty_output
+
 COMMAND_OUTPUT_END = b"\x1b]133;D;"
 PROMPT_INPUT_START = b"\x1b]133;B\x1b\\"
 
@@ -121,30 +120,9 @@ class InteractiveSession:
             self._tmp_home = None
 
     def pump(self, duration_s: float) -> None:
-        deadline = time.monotonic() + duration_s
-        while time.monotonic() < deadline:
-            if self.master_fd < 0:
-                return
-
-            try:
-                chunk = os.read(self.master_fd, 4096)
-            except BlockingIOError:
-                chunk = b""
-            except OSError as exc:
-                if exc.errno == errno.EIO:
-                    return
-                raise
-
-            if not chunk:
-                time.sleep(0.01)
-                continue
-
-            self.output.extend(chunk)
-            pending = self._query_tail + chunk
-            request_count = pending.count(CURSOR_POSITION_QUERY)
-            for _ in range(request_count):
-                os.write(self.master_fd, CURSOR_POSITION_RESPONSE)
-            self._query_tail = pending[-(len(CURSOR_POSITION_QUERY) - 1) :]
+        self._query_tail = pump_pty_output(
+            self.master_fd, self.output, duration_s, self._query_tail
+        )
 
     def write(self, data: bytes) -> None:
         if self.master_fd < 0:
