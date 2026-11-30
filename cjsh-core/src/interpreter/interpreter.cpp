@@ -1087,6 +1087,10 @@ int ShellScriptInterpreter::execute_block(const std::vector<std::string>& lines,
                 }
                 return last_code;
             }
+            // one command: run the split result, which drops a trailing ';' terminator.
+            if (semicolon_commands.size() == 1) {
+                text = semicolon_commands.front();
+            }
         }
 
         if (text == "coproc" || (text.size() > 6 && text.rfind("coproc", 0) == 0 &&

@@ -253,7 +253,7 @@ bool execute_case_sections(
                 auto semicolon_commands = parser->parse_semicolon_commands(data.command, true);
                 for (const auto& subcmd : semicolon_commands) {
                     matched_exit_code = executor(subcmd);
-                    if (matched_exit_code != 0 ||
+                    if (shell_script_interpreter::detail::errexit_applies(matched_exit_code) ||
                         shell_script_interpreter::detail::control_flow_pending() ||
                         cjsh_env::exit_requested()) {
                         break;

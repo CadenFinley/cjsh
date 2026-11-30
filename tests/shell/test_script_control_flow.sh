@@ -41,7 +41,8 @@ PASSED=0
 FAILED=0
 
 # check DIALECT DESCRIPTION SCRIPT STATUS STDOUT [STDERR [FILES]]
-# An empty STDERR requires empty stderr. Otherwise stderr must contain it.
+# An empty STDERR requires empty stderr. '*' accepts any stderr. Otherwise stderr
+# must contain STDERR.
 # FILES, when given, is the sorted list of new files in the work directory.
 check() {
     dialect=$1 description=$2 script=$3 expected_status=$4 expected_output=$5
@@ -68,7 +69,9 @@ check() {
         ok=true
         [ "$status" -eq "$expected_status" ] || ok=false
         [ "$output" = "$expected_output" ] || ok=false
-        if [ -z "$expected_error" ]; then
+        if [ "$expected_error" = '*' ]; then
+            :
+        elif [ -z "$expected_error" ]; then
             [ -z "$diagnostic" ] || ok=false
         else
             case $diagnostic in
@@ -104,6 +107,29 @@ for dialect in native posix; do
     done
     check "$dialect" 'a reserved word after a redirection makes do unexpected' \
         '>o for i in 1; do echo $i; done' 2 '' 'syntax error'
+    # 5.2: a single command after a compound command loses its trailing ';'.
+    check "$dialect" 'command after a for loop' \
+        'for i in 1; do :; done; touch target;' 0 '' '' 'target '
+    check "$dialect" 'command after a while loop' \
+        'while false; do :; done; touch target;' 0 '' '' 'target '
+    check "$dialect" 'command after a loop in a function' \
+        'f() { for i in 1; do :; done; touch target; }; f' 0 '' '' 'target '
+    check "$dialect" 'command after a loop in a subshell' \
+        '( for i in 1; do :; done; touch target; )' 0 '' '' 'target '
+    check "$dialect" 'echo after a while loop in a function' \
+        'f() { while false; do :; done; echo "end=1"; }; f' 0 'end=1'
+    check "$dialect" 'getopts loop in a function' \
+        'f() { while getopts ab: o; do echo "$o:$OPTARG"; done; echo "ind=$OPTIND"; }; f -a -b val rest' \
+        0 'a:
+b:val
+ind=4'
+    # A failed command in a one-line body or list does not stop the commands after it.
+    check "$dialect" 'commands after fi run after a failure' \
+        'if true; then :; fi; false; echo after' 0 after
+    check "$dialect" 'a one-line if body runs after a failure' \
+        'if true; then false; echo y; fi' 0 y
+    check "$dialect" 'a one-line case body runs after a failure' \
+        'case a in a) false; echo x;; esac' 0 x
 done
 
 printf 'Passed: %s\nFailed: %s\n' "$PASSED" "$FAILED"

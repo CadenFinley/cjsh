@@ -235,6 +235,11 @@ bool control_flow_pending() {
            shell->get_interpreter()->control_flow_state().pending();
 }
 
+// a failed command ends a command list early only when errexit applies to it.
+bool errexit_applies(int exit_code) {
+    return exit_code != 0 && shell && shell->should_abort_on_nonzero_exit(exit_code);
+}
+
 int pending_signal_exit_code(const SignalProcessingResult& result) {
 #ifdef SIGTERM
     if (result.sigterm) {
