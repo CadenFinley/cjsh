@@ -1246,4 +1246,19 @@ bool handle_async_prompt_refresh() {
 void set_prompt_refresh_allowed(bool allowed) {
     g_prompt_refresh_allowed.store(allowed, std::memory_order_release);
 }
+
+std::string caret_notation(std::string_view text, bool keep_line_breaks) {
+    std::string result;
+    result.reserve(text.size());
+    for (char ch : text) {
+        const auto byte = static_cast<unsigned char>(ch);
+        if ((byte >= 0x20 && byte != 0x7F) || (keep_line_breaks && (ch == '\n' || ch == '\t'))) {
+            result.push_back(ch);
+        } else {
+            result.push_back('^');
+            result.push_back(static_cast<char>(byte ^ 0x40));
+        }
+    }
+    return result;
+}
 }  // namespace prompt

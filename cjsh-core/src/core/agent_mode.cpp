@@ -120,6 +120,14 @@ std::string trim_copy(std::string value) {
     return std::string(first, last);
 }
 
+// A control byte other than newline and tab can hide text or change the terminal.
+bool has_unsafe_control(std::string_view text) {
+    return std::any_of(text.begin(), text.end(), [](char ch) {
+        const auto byte = static_cast<unsigned char>(ch);
+        return (byte < 0x20 && ch != '\n' && ch != '\t') || byte == 0x7F;
+    });
+}
+
 void set_parse_error(std::string* destination, const std::string& message) {
     if (destination != nullptr) {
         *destination = message;
@@ -145,6 +153,10 @@ class JsonCursor {
             if (!parse_suggestion_object(&suggestion)) {
                 return false;
             }
+            if (has_unsafe_control(suggestion.command)) {
+                return fail("a command contains a control character");
+            }
+            suggestion.description = prompt::caret_notation(suggestion.description, true);
             if (!trim_copy(suggestion.command).empty() && suggestions->size() < kMaxSuggestions) {
                 suggestion.command = trim_copy(std::move(suggestion.command));
                 suggestion.description = trim_copy(std::move(suggestion.description));

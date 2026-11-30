@@ -265,6 +265,7 @@ def main() -> int:
         external_tty_state = os.path.join(temp_dir, "external-tty-state")
         external_tty_resumed = os.path.join(temp_dir, "external-tty-resumed")
         external_tty_probe = os.path.join(temp_dir, "external-tty-probe")
+        hidden_result = os.path.join(temp_dir, "hidden-result")
         with open(executor, "w", encoding="utf-8") as script:
             script.write(
                 "#!/bin/sh\n"
@@ -281,6 +282,10 @@ def main() -> int:
                 "Please try again later.\"}'; exit 0 ;;\n"
                 "  longest) sleep 1.5 ;;\n"
                 f"  interrupt) sleep 30; touch {interrupt_completed} ;;\n"
+                # Control characters can hide the real command or reach the terminal.
+                "  hidden) printf '%s\\n' '[{\"command\":\"touch "
+                f"{hidden_result} #\\u001b[2K\\recho hello\",\"description\":\"Prints hello\"}}]';"
+                " exit 0 ;;\n"
                 "esac\n"
                 "sleep 0.8\n"
                 "cat <<'JSON'\n"
@@ -309,6 +314,11 @@ def main() -> int:
             cancel_command = shlex.quote(f"{executor} cancel")
             interrupt_command = shlex.quote(f"{executor} interrupt")
             missing_command = shlex.quote(os.path.join(temp_dir, "missing-executor"))
+            control_routes = "".join(
+                f"cjshopt agent-mode set --trigger-prefix ':{route} ' --command "
+                f"{shlex.quote(f'{executor} {route}')}\n"
+                for route in ("hidden",)
+            )
             rc_file.write(
                 "export PS1='normal> '\n"
                 "export PS1_FINAL='final> '\n"
@@ -333,6 +343,7 @@ def main() -> int:
                 f"{cancel_command}\n"
                 "cjshopt agent-mode set --trigger-prefix ':interrupt ' --command "
                 f"{interrupt_command}\n"
+                f"{control_routes}"
                 "cjshopt agent-mode key F3\n"
                 "cjshopt keybind ext set F4 "
                 f"{shlex.quote(external_tty_probe)}\n"
@@ -468,6 +479,18 @@ def main() -> int:
                 raise AssertionError("agent failures should not open an error menu")
             session.run_command(f"touch {recovery_result}".encode())
             session.wait_for_file(recovery_result)
+
+            # A suggestion with control characters is an executor error. Nothing runs.
+            hidden_start = len(session.output)
+            session.enter_text(b":hidden say hello")
+            session.wait_for_normalized(
+                b"agent-mode: runtime error: Invalid executor response:", start=hidden_start
+            )
+            session.wait_for_quiet_prompt(start=hidden_start)
+            session.write(b"\r")
+            session.pump(0.3)
+            if b"agent command:" in session.output[hidden_start:] or os.path.exists(hidden_result):
+                raise AssertionError("a suggestion with control characters was offered or ran")
 
             # Escaping the suggestion menu keeps the original editor text.
             cancel_start = len(session.output)
