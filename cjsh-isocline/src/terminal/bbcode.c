@@ -890,7 +890,11 @@ ic_private ssize_t bbcode_process_tag(bbcode_t* bb, const char* s, const ssize_t
         if (bbcode_close(bb, nesting_base, tag.name, &prev)) {
             *cur_attr = prev.attr;
             if (prev.width.w > 0) {
-                // closed a width tag; restrict the output to width
+                // closed a width tag; restrict the output to width, at most the terminal width
+                const ssize_t term_width = (bb->term != NULL ? term_get_width(bb->term) : 0);
+                if (term_width > 0 && prev.width.w > term_width) {
+                    prev.width.w = term_width;
+                }
                 bbcode_restrict_width(prev.pos, prev.width, out, attr_out);
             }
         }

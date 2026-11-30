@@ -77,11 +77,24 @@ thread_local std::string g_transient_final_right_prompt;
 }  // namespace
 namespace {
 
+// Show a value from outside the prompt template as literal text, without markup or control bytes.
+std::string literal_prompt_text(const std::string& text) {
+    char* escaped = ic_escape_bbcode(caret_notation(text, false).c_str());
+    if (escaped == nullptr) {
+        return {};
+    }
+    std::string result(escaped);
+    ic_free(escaped);
+    return result;
+}
+
 enum class PromptContext : uint8_t {
     Primary,
     Right,
     Secondary,
     Final,
+    // PS4 goes to stderr without markup processing.
+    Trace,
 };
 
 struct GitDirInfo {
@@ -130,7 +143,7 @@ std::string format_git_branch_segment(const std::string& branch_name) {
     segment.reserve(branch_name.size() + 32);
     segment += "[b color=ansi-blue]git:([/]";
     segment += "[color=#ff6b6b]";
-    segment += branch_name;
+    segment += literal_prompt_text(branch_name);
     segment += "[/]";
     segment += "[color=ansi-blue])[/]";
     return segment;
@@ -778,7 +791,7 @@ void append_git_segment(std::string& builder, PromptContext context) {
     if (config::minimal_mode || config::secure_mode) {
         return;
     }
-    if (context == PromptContext::Primary) {
+    if (context == PromptContext::Primary || context == PromptContext::Trace) {
         git_prompt_async_manager().append_segment(builder);
     } else {
         builder += render_git_segment_now();
@@ -853,6 +866,9 @@ char to_ascii(std::uint8_t value) {
 std::string expand_prompt_string(const std::string& templ, PromptContext context) {
     std::string result;
     result.reserve(templ.size() + 16);
+    auto markup_value = [context](const std::string& value) {
+        return context == PromptContext::Trace ? value : literal_prompt_text(value);
+    };
 
     for (size_t i = 0; i < templ.size(); ++i) {
         char ch = templ[i];
@@ -943,13 +959,13 @@ std::string expand_prompt_string(const std::string& templ, PromptContext context
                 result += get_version_full();
                 break;
             case 'w':
-                result += get_cwd(true, false);
+                result += markup_value(get_cwd(true, false));
                 break;
             case 'W':
-                result += get_cwd(true, true);
+                result += markup_value(get_cwd(true, true));
                 break;
             case 'p':
-                result += get_abbreviated_cwd();
+                result += markup_value(get_abbreviated_cwd());
                 break;
             case 'S':
                 result += status_symbol();
@@ -1045,7 +1061,7 @@ std::string render_prompt_eol_mark() {
 
 std::string render_trace_prompt() {
     std::string ps4 = get_ps("PS4", "+ ");
-    std::string trace_prompt = expand_prompt_string(ps4, PromptContext::Primary);
+    std::string trace_prompt = expand_prompt_string(ps4, PromptContext::Trace);
     if (shell != nullptr) {
         if (Parser* parser = shell->get_parser()) {
             parser->expand_env_vars(trace_prompt);
@@ -1220,7 +1236,8 @@ void apply_terminal_window_title() {
         return;
     }
 
-    (void)std::fprintf(output, "\033]0;%s\007", title.c_str());
+    // The title is not markup, but control bytes in it can end the sequence early.
+    (void)std::fprintf(output, "\033]0;%s\007", caret_notation(title, false).c_str());
     (void)std::fflush(output);
 }
 

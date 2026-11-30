@@ -486,6 +486,25 @@ static bool test_multiline_start_line_count_clamp(void) {
     return true;
 }
 
+static bool test_escape_bbcode(void) {
+    static const struct {
+        const char* input;
+        const char* expected;
+    } cases[] = {
+        {"plain", "plain"},
+        {"[red]x\\", "\\[red]x\\\\"},
+        {"a\x1b]0;T\x07z", "a ]0;T z"},
+        {"[b]\tx\x7f", "\\[b] x "},
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        char* escaped = ic_escape_bbcode(cases[i].input);
+        const bool same = escaped != NULL && strcmp(escaped, cases[i].expected) == 0;
+        ic_free(escaped);
+        EXPECT_TRUE(same, "ic_escape_bbcode should escape markup and replace control bytes");
+    }
+    return true;
+}
+
 static bool test_scrollbar_toggle(void) {
     EXPECT_TRUE(ic_scrollbars_are_enabled(), "scrollbars should default to enabled");
     EXPECT_TRUE(ic_enable_scrollbars(false), "disabling should return the enabled setting");
@@ -4923,6 +4942,7 @@ static const test_case_t kTests[] = {
     {"readline_disposition_name_mappings", test_readline_disposition_name_mappings},
     {"caret_control_widths", test_caret_control_widths},
     {"multiline_toggle", test_multiline_toggle},
+    {"escape_bbcode", test_escape_bbcode},
     {"multiline_continuation_retention_toggle", test_multiline_continuation_retention_toggle},
     {"line_number_modes", test_line_number_modes},
     {"line_number_continuation_prompt_toggle", test_line_number_continuation_prompt_toggle},

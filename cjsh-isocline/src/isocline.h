@@ -1600,6 +1600,11 @@ void* ic_malloc(size_t sz);
 /// Duplicate a string using the current memory allocator.
 const char* ic_strdup(const char* s);
 
+/// Escape text for literal display in bbcode markup.
+/// Put a backslash before each `[` and `\`, and replace each control byte with a space.
+/// @returns a new string to release with ic_free(), or NULL when allocation fails.
+char* ic_escape_bbcode(const char* text);
+
 /// \}
 
 #ifdef __cplusplus

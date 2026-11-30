@@ -36,6 +36,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+from pty_support import normalize_terminal_output
 from test_agent_mode_interactive import PROMPT_INPUT_START, Session
 
 DIRTY_MARKER = "✗".encode()
@@ -101,6 +102,59 @@ def check_git_prompt_shows_dirty_marker(binary: str, root: Path) -> None:
         session.close()
 
 
+def check_literal_prompt(
+    binary: str, root: Path, cwd: Path, ps1: str | None, expected: bytes, raw: bytes | None = None
+) -> None:
+    session = start(binary, root / f"home-{len(os.listdir(root))}", cwd, ps1)
+    try:
+        # A prompt that does not show in 2 seconds is a failure.
+        session.wait_for(PROMPT_INPUT_START, timeout=2.0)
+        session.wait_for_normalized(expected, timeout=2.0)
+        if raw is not None and raw in session.output:
+            raise AssertionError(f"the prompt sent {raw!r} to the terminal: {bytes(session.output)!r}")
+    finally:
+        session.close()
+
+
+def check_prompt_values_are_literal(binary: str, root: Path) -> None:
+    width = root / "[width=99999999999]z[/]x"
+    width.mkdir(parents=True)
+    check_literal_prompt(binary, root, width, "\\w > ", b"[width=99999999999]z[/]x > ")
+
+    red = root / "[red]x[/red]"
+    red.mkdir(parents=True)
+    check_literal_prompt(binary, root, red, "\\w > ", b"[red]x[/red] > ")
+    # The default prompt abbreviates parent directories, so use a name without '/'.
+    unclosed = root / "[red]x"
+    unclosed.mkdir()
+    check_literal_prompt(binary, root, unclosed, "\\W > ", b"[red]x > ")
+    check_literal_prompt(binary, root, unclosed, None, b"[red]x")
+
+    title = root / "a\x1b]0;TITLE\x07b"
+    title.mkdir()
+    check_literal_prompt(
+        binary, root, title, "\\W > ", b"a^[]0;TITLE^Gb > ", raw=b"\x1b]0;TITLE"
+    )
+
+    head = root / "head"
+    (head / ".git").mkdir(parents=True)
+    (head / ".git" / "HEAD").write_bytes(b"ref: refs/heads/x\x1b]0;T\x07[u]U\n")
+    check_literal_prompt(binary, root, head, "\\g> ", b"x^[]0;T^G[u]U", raw=b"\x1b]0;T")
+
+    # A width larger than the terminal is limited to the terminal width.
+    check_literal_prompt(binary, root, root, "[width=99999999999]w[/]> ", b"w")
+
+    # PS4 is not markup, so the trace shows the directory name without escapes.
+    trace = subprocess.run(
+        [binary, "-c", 'PS4="\\W+ "; set -x; :'],
+        cwd=unclosed,
+        env=dict(os.environ, HOME=str(root / "trace-home")),
+        capture_output=True,
+    )
+    if trace.stderr != b"[red]x+ :\n":
+        raise AssertionError(f"PS4 changed the directory name: {trace.stderr!r}")
+
+
 def main() -> int:
     binary = str(Path(sys.argv[1]).resolve())
     with tempfile.TemporaryDirectory(prefix="cjsh-prompt-security-") as directory:
@@ -108,6 +162,7 @@ def main() -> int:
         for name, check in (
             ("git", check_git_prompt_runs_no_repository_code),
             ("dirty", check_git_prompt_shows_dirty_marker),
+            ("literal", check_prompt_values_are_literal),
         ):
             (root / name).mkdir()
             check(binary, root / name)
