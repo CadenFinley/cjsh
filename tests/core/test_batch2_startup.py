@@ -87,6 +87,20 @@ class StartupTests(unittest.TestCase):
                 self.assertEqual(process.returncode, 0, err)
                 self.assertEqual(out.strip(), expected)
 
+    def test_source_resolves_parent_after_symlink(self):
+        target = self.home / "target"
+        (target / "inner").mkdir(parents=True)
+        (self.home / "link").symlink_to(target / "inner", target_is_directory=True)
+        (self.home / "fixture").write_text("echo wrong-file\n")
+        (target / "fixture").write_text("echo requested-file\n")
+        for flags, command in (((), "source"), ((), "."), (("--posix",), ".")):
+            for path in ("./link/../fixture", "$HOME/link/../fixture"):
+                with self.subTest(flags=flags, command=command, path=path):
+                    result = self.run_shell("--no-config", *flags, "-c",
+                                            f'cd "$HOME" && {command} "{path}"')
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stdout, "requested-file\n")
+
     def run_with_inherited_fds(self, command, *args, argv0=None):
         # Install exact descriptor numbers in a separate process so the test runner's
         # descriptors cannot be overwritten. All four refer to the same writable file.

@@ -430,26 +430,19 @@ int Shell::execute_script_file(const std::filesystem::path& path, bool optional)
         print_error({ErrorType::FATAL_ERROR, "", "shell not initialized properly", {}});
     }
 
-    // settle the diagnostic path before the script can change directories. lexical
-    // normalization does not require resolving symlinks or an existing target.
-    std::filesystem::path normalized = path.lexically_normal();
-    std::string display_path = normalized.string();
-
+    // Keep symlink and parent components together so the OS resolves them in order.
     std::error_code abs_ec;
-    auto absolute_path = std::filesystem::absolute(normalized, abs_ec);
-    if (!abs_ec) {
-        normalized = absolute_path.lexically_normal();
-        display_path = normalized.string();
-    }
+    const auto absolute_path = std::filesystem::absolute(path, abs_ec);
+    const std::string display_path = (abs_ec ? path : absolute_path).string();
 
-    std::ifstream file(normalized);
+    std::ifstream file(path);
     if (!file) {
         if (optional) {
             return 0;
         }
         std::error_code status_ec;
-        bool exists = std::filesystem::exists(normalized, status_ec);
-        bool is_dir = !status_ec && std::filesystem::is_directory(normalized, status_ec);
+        bool exists = std::filesystem::exists(path, status_ec);
+        bool is_dir = !status_ec && std::filesystem::is_directory(path, status_ec);
         if (is_dir) {
             print_error(
                 {ErrorType::RUNTIME_ERROR, "source", "is a directory: '" + display_path + "'", {}});
