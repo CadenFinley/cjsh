@@ -45,6 +45,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Add a corpus check that runs `cjsh -n` on scripts from the Oils checkout and on generated scripts. Each script on the pass list must pass in 2 seconds.
 - Add a crash matrix that runs cjsh on redirection prefixes, compound commands, and endings in `-c`, file, and standard-input modes. A crash that is not on the known-crash list fails the test.
 - Add `validation_fuzzer`, a second fuzz target for the syntax validation that `cjsh -n` uses. Add inputs for known crashes to the fuzz corpus.
+- Add the `ERR` trap and `set -E` (`errtrace`) to the native dialect, with bash semantics. `--posix` mode rejects both, as dash does, and `trap` with a bad condition no longer ends a `--posix` script.
 
 ### Fixed
 

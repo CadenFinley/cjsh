@@ -312,7 +312,7 @@ int run_after_esac(const std::string& after_esac, int status,
     const std::string rest = trim(after_esac);
     if (rest.size() < 2 || rest[0] != ';' || rest[1] == ';' ||
         shell_script_interpreter::detail::control_flow_pending() || cjsh_env::exit_requested() ||
-        shell_script_interpreter::detail::errexit_applies(status)) {
+        shell_script_interpreter::detail::errexit_stops(status)) {
         return status;
     }
     pipeline_status_utils::set_last_status_env(status);

@@ -49,6 +49,7 @@
 #include "shell_env.h"
 #include "signal_handler.h"
 #include "string_utils.h"
+#include "trap_command.h"
 
 namespace shell_script_interpreter::detail {
 
@@ -239,14 +240,28 @@ bool control_flow_pending() {
            shell->get_interpreter()->control_flow_state().pending();
 }
 
-// a failed command ends a command list early only when errexit applies to it.
-// errexit then also ends a non-interactive shell.
-bool errexit_applies(int exit_code) {
+// run the ERR trap for a failed command in a context where errexit would apply.
+void run_err_trap(int exit_code) {
+    if (exit_code != 0 && shell && !shell->errexit_suppressed()) {
+        trap_manager_execute_err_trap(exit_code);
+    }
+}
+
+// true when errexit applies to a failed status. errexit then also ends a
+// non-interactive shell.
+bool errexit_stops(int exit_code) {
     if (exit_code == 0 || !shell || !shell->should_abort_on_nonzero_exit(exit_code)) {
         return false;
     }
     (void)cjsh_env::script_error_exit(exit_code);
     return true;
+}
+
+// a failed command runs the ERR trap. it ends a command list early only when errexit
+// applies to it.
+bool errexit_applies(int exit_code) {
+    run_err_trap(exit_code);
+    return errexit_stops(exit_code);
 }
 
 namespace {

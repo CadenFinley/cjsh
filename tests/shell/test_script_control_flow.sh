@@ -256,6 +256,61 @@ after'
 after'
     check "$dialect" 'SIGINT to the shell still stops the script' \
         'f() { kill -INT $$; echo in-f; }; f; echo after' 130 ''
+    # 5.10: the ERR trap (decision D7). POSIX mode rejects it, as dash does.
+    if [ "$dialect" = native ]; then
+        err_check() {
+            check native "ERR trap: $1" "trap 'echo ERR:\$?' ERR; $1" 0 "$2"
+        }
+        err_check 'false; echo after' 'ERR:1
+after'
+        err_check 'if true; then false; fi; echo after' 'ERR:1
+after'
+        err_check 'f() { false; echo in-f; }; f; echo after' 'in-f
+after'
+        err_check 'set -E; f() { false; echo in-f; }; f; echo after' 'ERR:1
+in-f
+after'
+        err_check 'set -E; (false; echo in-sub); echo after' 'ERR:1
+in-sub
+after'
+        err_check 'x=$(false); echo after' 'ERR:1
+after'
+        err_check 'set -E; x=$(false; echo in-sub); echo "after $x"' 'after ERR:1
+in-sub'
+        err_check 'false | true; echo after' after
+        err_check 'true | false; echo after' 'ERR:1
+after'
+        err_check '! true; echo after' after
+        err_check 'false && true; echo after' after
+        err_check 'true && false; echo after' 'ERR:1
+after'
+        err_check 'false || false; echo after' 'ERR:1
+after'
+        err_check 'if false; then :; fi; echo after' after
+        err_check 'while false; do :; done; echo after' after
+        err_check 'until true; do :; done; echo after' after
+        err_check 'for i in 1 2; do false; done; echo after' 'ERR:1
+ERR:1
+after'
+        err_check 'case a in a) false;; esac; echo after' 'ERR:1
+after'
+        err_check 'f() { return 3; }; f; echo after' 'ERR:3
+after'
+        err_check 'trap - ERR; false; echo after' after
+        check native 'ERR trap runs before errexit' \
+            "trap 'echo ERR:\$?' ERR; set -e; false; echo after" 1 'ERR:1'
+        check native 'set -Eeuo pipefail turns on errtrace' \
+            'set -Eeuo pipefail; echo ok; case $- in *E*) echo errtrace ;; esac' 0 'ok
+errtrace'
+    else
+        check posix 'ERR trap is rejected' \
+            "trap 'echo ERRTRAP' ERR; echo st=\$?; false; echo after" 0 'st=1
+after' 'ERR: bad trap'
+        check posix 'set -E is rejected and changes no options' \
+            'command set -Eeuo pipefail; [ $? -ne 0 ] && echo failed
+case $- in *e*|*u*) echo changed ;; *) echo unchanged ;; esac' 0 'failed
+unchanged' "'-E' not supported"
+    fi
 done
 
 printf 'Passed: %s\nFailed: %s\n' "$PASSED" "$FAILED"

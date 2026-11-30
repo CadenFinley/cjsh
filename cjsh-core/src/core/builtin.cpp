@@ -405,8 +405,9 @@ int Built_ins::builtin_command(const std::vector<std::string>& args) {
         int status = it->second(args);
         // eval and dot return ordinary command statuses as well as their own
         // errors. Their errors are marked at the point of detection.
+        // trap reports a bad condition and continues, as dash, bash, and yash do.
         if (special && status > 0 && args[0] != "eval" && args[0] != "." && args[0] != "return" &&
-            args[0] != "break" && args[0] != "continue") {
+            args[0] != "break" && args[0] != "continue" && args[0] != "trap") {
             (void)cjsh_env::posix_error_exit(status);
         }
         if (args[0] == "firstboot" && !cjsh_filesystem::is_first_boot()) {

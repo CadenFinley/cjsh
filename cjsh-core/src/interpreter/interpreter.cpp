@@ -94,6 +94,7 @@ using shell_script_interpreter::detail::control_flow_pending;
 using shell_script_interpreter::detail::is_readable_file;
 using shell_script_interpreter::detail::is_terminating_signal_exit_code;
 using shell_script_interpreter::detail::process_line_for_validation;
+using shell_script_interpreter::detail::run_err_trap;
 using shell_script_interpreter::detail::should_skip_line;
 using shell_script_interpreter::detail::strip_inline_comment;
 using shell_script_interpreter::detail::trim;
@@ -877,6 +878,7 @@ std::optional<int> ShellScriptInterpreter::try_execute_simple_block(
     if (control_flow.pending()) {
         return set_last_status(control_flow.status());
     }
+    run_err_trap(code);
     if (code != 0 && shell->should_abort_on_nonzero_exit(code)) {
         return cjsh_env::script_error_exit(code);
     }
@@ -1097,6 +1099,9 @@ int ShellScriptInterpreter::execute_block(const std::vector<std::string>& lines,
                         return last_code;
                     }
 
+                    if (!control_flow_pending() && !errexit_exempt) {
+                        run_err_trap(last_code);
+                    }
                     if (shell && shell->should_abort_on_nonzero_exit(last_code) && last_code != 0 &&
                         !control_flow_pending() && !errexit_exempt) {
                         return cjsh_env::script_error_exit(last_code);
@@ -1997,6 +2002,9 @@ int ShellScriptInterpreter::execute_block(const std::vector<std::string>& lines,
                         return code;
                     }
                     const bool is_nonfinal_logical_command = !lc.op.empty();
+                    if (!is_nonfinal_logical_command && !last_result_errexit_exempt) {
+                        run_err_trap(code);
+                    }
                     if (shell && shell->should_abort_on_nonzero_exit(code) && code != 0 &&
                         !is_nonfinal_logical_command && !last_result_errexit_exempt) {
                         return cjsh_env::script_error_exit(code);

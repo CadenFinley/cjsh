@@ -28,6 +28,7 @@
 
 #include "trap_command.h"
 #include <signal.h>
+#include <unistd.h>
 
 #include "builtin_help.h"
 
@@ -43,6 +44,7 @@
 #include "control_flow.h"
 #include "error_out.h"
 #include "interpreter.h"
+#include "pipeline_status_utils.h"
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
@@ -57,6 +59,8 @@ struct TrapManagerState {
     bool exit_trap_executed = false;
     bool has_exit_trap = false;
     std::string exit_trap_command;
+    pid_t err_trap_pid = 0;
+    bool executing_err_trap = false;
 };
 
 TrapManagerState& trap_manager_state() {
@@ -104,6 +108,9 @@ void trap_manager_set_trap(int signal, const std::string& command) {
         }
     }
     state.traps[signal] = command;
+    if (signal == -2) {
+        state.err_trap_pid = getpid();
+    }
 
     if (signal == 0) {
         state.has_exit_trap = true;
@@ -182,6 +189,28 @@ void trap_manager_execute_debug_trap() {
     if (it != state.traps.end() && (state.shell != nullptr)) {
         execute_trap_body(*state.shell, it->second);
     }
+}
+
+// run the ERR trap after a failed command. without errtrace, functions and child
+// processes such as subshells and command substitutions do not inherit it.
+void trap_manager_execute_err_trap(int status) {
+    auto& state = trap_manager_state();
+    auto it = state.traps.find(-2);
+    if (it == state.traps.end() || it->second.empty() || it->second == "-" ||
+        state.shell == nullptr || state.executing_err_trap || SignalHandler::executing_trap()) {
+        return;
+    }
+    auto* interpreter = state.shell->get_interpreter();
+    if (!state.shell->get_shell_option(ShellOption::Errtrace) &&
+        ((interpreter != nullptr && interpreter->in_function_scope()) ||
+         getpid() != state.err_trap_pid)) {
+        return;
+    }
+    state.executing_err_trap = true;
+    pipeline_status_utils::set_last_status_env(status);
+    execute_trap_body(*state.shell, it->second);
+    pipeline_status_utils::set_last_status_env(status);
+    state.executing_err_trap = false;
 }
 
 int signal_name_to_number(const std::string& signal_name) {
@@ -306,6 +335,11 @@ int trap_command(const std::vector<std::string>& args) {
 
     for (size_t i = operand; i < args.size(); ++i) {
         int signal_num = signal_name_to_number(args[i]);
+        // dash has no ERR trap. POSIX mode rejects it with the same message.
+        if (signal_num == -2 && config::is_posix_mode()) {
+            print_error({ErrorType::INVALID_ARGUMENT, "trap", args[i] + ": bad trap", {}});
+            return 1;
+        }
         if (signal_num == -1) {
             print_error({ErrorType::INVALID_ARGUMENT,
                          "trap",

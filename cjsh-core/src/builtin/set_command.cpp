@@ -66,7 +66,8 @@ std::string pad_option_name(const std::string& name) {
 void print_option_status(Shell* shell, bool reusable = false) {
     for (const auto& opt : get_shell_option_descriptors()) {
         if (opt.shopt || (config::is_posix_mode() && (opt.option == ShellOption::BraceExpand ||
-                                                      opt.option == ShellOption::HistExpand))) {
+                                                      opt.option == ShellOption::HistExpand ||
+                                                      opt.option == ShellOption::Errtrace))) {
             continue;
         }
         if (reusable) {
@@ -89,7 +90,8 @@ bool add_short_flag(char flag, bool enable, Shell* shell, OptionChanges& changes
         return false;
     }
     if (config::is_posix_mode() &&
-        (*option == ShellOption::BraceExpand || *option == ShellOption::HistExpand)) {
+        (*option == ShellOption::BraceExpand || *option == ShellOption::HistExpand ||
+         *option == ShellOption::Errtrace)) {
         return false;
     }
 
@@ -182,7 +184,8 @@ void report_invalid_option(const std::string& context) {
 }
 
 bool option_is_non_posix(ShellOption option) {
-    return option == ShellOption::BraceExpand || option == ShellOption::HistExpand;
+    return option == ShellOption::BraceExpand || option == ShellOption::HistExpand ||
+           option == ShellOption::Errtrace;
 }
 
 }  // namespace
@@ -202,6 +205,7 @@ int set_command(const std::vector<std::string>& args, Shell* shell) {
                    "  -f              Disable pathname expansion (noglob)",
                    "  -a              Auto-export modified variables (allexport)",
                    "  -m              Enable job-control monitor mode",
+                   "  -E              Functions and subshells inherit the ERR trap (errtrace)",
                    "  -o option       Set option by name (pipefail, noclobber, etc.)",
                    "                  Use shopt for globstar, huponexit, and extglob",
                    "                  pipefail makes pipelines return the last non-zero status",
