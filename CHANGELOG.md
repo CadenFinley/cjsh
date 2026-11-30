@@ -43,6 +43,8 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 - Add conformance tests with pass lists that only grow: the Oils spec files and the yash POSIX tests, in native and `--posix` mode. The Oils and yash checkouts stay outside the repository at pinned commits. A CI job runs them.
 - Add a corpus check that runs `cjsh -n` on scripts from the Oils checkout and on generated scripts. Each script on the pass list must pass in 2 seconds.
+- Add a crash matrix that runs cjsh on redirection prefixes, compound commands, and endings in `-c`, file, and standard-input modes. A crash that is not on the known-crash list fails the test.
+- Add `validation_fuzzer`, a second fuzz target for the syntax validation that `cjsh -n` uses. Add inputs for known crashes to the fuzz corpus.
 
 ### Fixed
 

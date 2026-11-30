@@ -119,7 +119,7 @@ jobs:
           path: build/ci-linux-clang-debug/Testing/Temporary/
 
   fuzz-parser:
-    name: Parser fuzzing
+    name: Parser and validation fuzzing
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -137,8 +137,10 @@ jobs:
       - name: Configure fuzzing
         run: cmake --preset ci-linux-clang-debug -DCJSH_BUILD_FUZZERS=ON
 
-      - name: Build parser fuzzer
-        run: cmake --build --preset ci-linux-clang-debug --target parser_fuzzer --parallel 4
+      - name: Build fuzzers
+        run: |
+          cmake --build --preset ci-linux-clang-debug \
+            --target parser_fuzzer validation_fuzzer --parallel 4
 
       - name: Fuzz parser with seeded inputs
         run: |
@@ -148,11 +150,19 @@ jobs:
             build/fuzz-corpus -max_total_time=120 -timeout=5 -max_len=4096 \
             -rss_limit_mb=2048 -artifact_prefix=build/fuzz-artifacts/
 
+      - name: Fuzz syntax validation with seeded inputs
+        run: |
+          mkdir -p build/fuzz-corpus-validation
+          cp tests/fuzz/corpus/* build/fuzz-corpus-validation/
+          build/ci-linux-clang-debug/tests/validation_fuzzer \
+            build/fuzz-corpus-validation -max_total_time=120 -timeout=5 -max_len=4096 \
+            -rss_limit_mb=2048 -artifact_prefix=build/fuzz-artifacts/
+
       - name: Preserve fuzzing failures
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: parser-fuzz-artifacts
+          name: fuzz-artifacts
           path: build/fuzz-artifacts/
           if-no-files-found: ignore
 
@@ -201,8 +211,8 @@ jobs:
       - name: Build
         run: cmake --build --preset release --parallel
 
-      - name: Run the conformance tests
-        run: ctest --preset release -L conformance --output-on-failure
+      - name: Run the conformance, corpus, and crash-matrix tests
+        run: ctest --preset release -L 'conformance|corpus' --output-on-failure
 
   build-macos:
     name: Test ${{ matrix.target }}

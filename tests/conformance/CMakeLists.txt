@@ -85,3 +85,10 @@ set_tests_properties(conformance.corpus PROPERTIES LABELS "corpus" TIMEOUT 300)
 if(NOT CJSH_OILS_SPEC_DIR)
     set_tests_properties(conformance.corpus PROPERTIES DISABLED TRUE)
 endif()
+
+cjsh_add_test(
+    NAME conformance.crash_matrix
+    COMMAND "${Python3_EXECUTABLE}" -I "${_conf_dir}/crash_matrix.py"
+            $<TARGET_FILE:cjsh> "${_conf_dir}/baseline/known-crashes.txt" "${_conf_work}/crash-matrix"
+)
+set_tests_properties(conformance.crash_matrix PROPERTIES LABELS "corpus;crash-matrix" TIMEOUT 600)

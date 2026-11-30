@@ -76,6 +76,16 @@ if(CJSH_BUILD_FUZZERS)
     target_link_options(parser_fuzzer PRIVATE -fsanitize=fuzzer)
 endif()
 
+# The validation fuzzer runs the syntax validation path that `cjsh -n` uses.
+add_library(validation_fuzz_driver OBJECT "${CMAKE_CURRENT_SOURCE_DIR}/fuzz/validation_fuzzer.cpp")
+target_link_libraries(validation_fuzz_driver PRIVATE cjsh_core)
+if(CJSH_BUILD_FUZZERS)
+    target_compile_options(validation_fuzz_driver PRIVATE -fsanitize=fuzzer-no-link)
+    add_executable(validation_fuzzer $<TARGET_OBJECTS:validation_fuzz_driver>)
+    target_link_libraries(validation_fuzzer PRIVATE cjsh_core)
+    target_link_options(validation_fuzzer PRIVATE -fsanitize=fuzzer)
+endif()
+
 # Register shell files individually so CTest can schedule them with --parallel.
 file(GLOB CJSH_SHELL_TEST_SCRIPTS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shell/test_*.sh")
 foreach(test_script IN LISTS CJSH_SHELL_TEST_SCRIPTS)
