@@ -1,0 +1,140 @@
+#!/usr/bin/env python3
+
+# run_conformance.py
+#
+# This file is part of cjsh, CJ's Shell
+#
+# MIT License
+#
+# Copyright (c) 2026 Caden Finley
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
+"""Run one conformance suite on cjsh, then compare the result with its pass list.
+
+Usage:
+  run_conformance.py oils|yash --cjsh PATH --dialect native|posix --suite-dir DIR
+                     --work DIR --locale LOCALE [--update]
+
+The command exits with status 1 when a case on the pass list fails (a regression).
+With --update, it also adds the new passes to the pass list in baseline/.
+"""
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def read_pins():
+    pins = {}
+    for line in open(os.path.join(HERE, 'PINS')):
+        if line.strip() and not line.startswith('#'):
+            name, commit = line.split()
+            pins[name] = commit
+    return pins
+
+
+def check_pin(name, suite_dir):
+    want = read_pins()[name]
+    p = subprocess.run(['git', '-C', suite_dir, 'rev-parse', 'HEAD'], capture_output=True, text=True)
+    have = p.stdout.strip()
+    if p.returncode != 0 or have != want:
+        sys.exit('The %s checkout %s is at %s. The pinned commit is %s (see tests/conformance/PINS). '
+                 'Run "git -C %s checkout %s".' % (name, suite_dir, have or 'an unknown commit', want, suite_dir, want))
+
+
+def prepare_oils_bin(oils_dir, work):
+    """Copy the Oils helper programs and change python2 to python3. Use our own argv.py."""
+    out = os.path.join(work, 'spec-bin')
+    shutil.rmtree(out, ignore_errors=True)
+    os.makedirs(out)
+    src = os.path.join(oils_dir, 'spec', 'bin')
+    for name in os.listdir(src):
+        data = open(os.path.join(src, name), 'rb').read().replace(b'python2', b'python3')
+        path = os.path.join(out, name)
+        open(path, 'wb').write(data)
+        os.chmod(path, 0o755)
+    # The Oils argv.py prints Python 2 style byte strings. Ours does the same under Python 3.
+    shutil.copy(os.path.join(HERE, 'oils-spec', 'argv.py'), os.path.join(out, 'argv.py'))
+    os.chmod(os.path.join(out, 'argv.py'), 0o755)
+    return out
+
+
+def find_harness(yash_dir, harness):
+    """The yash tests need a yash binary to run their driver script. Another shell gives other results."""
+    path = harness or (os.path.join(yash_dir, 'yash') if os.access(os.path.join(yash_dir, 'yash'), os.X_OK) else shutil.which('yash'))
+    if not path:
+        sys.exit('No yash binary found. Pass --harness, or build the pinned checkout: '
+                 'cd %s && ./configure --disable-nls && make yash' % yash_dir)
+    return os.path.abspath(path)
+
+
+def run_ratchet(args, update, baseline):
+    cmd = [sys.executable, '-I', os.path.join(HERE, 'ratchet.py')] + args + [baseline]
+    if update:
+        cmd += ['--write-new', baseline]
+    return subprocess.run(cmd).returncode
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('suite', choices=['oils', 'yash'])
+    ap.add_argument('--cjsh', required=True)
+    ap.add_argument('--dialect', choices=['native', 'posix'], required=True)
+    ap.add_argument('--suite-dir', required=True)
+    ap.add_argument('--work', required=True)
+    ap.add_argument('--locale', default='en_US.UTF-8')
+    ap.add_argument('--harness', default='', help='yash binary that runs the yash tests (default: yash in the checkout or in PATH)')
+    ap.add_argument('--update', action='store_true')
+    a = ap.parse_args()
+
+    check_pin(a.suite, a.suite_dir)
+    label = 'cjsh' if a.dialect == 'native' else 'cjsh_posix'
+    extra = [] if a.dialect == 'native' else ['--posix']
+    shutil.rmtree(a.work, ignore_errors=True)
+    os.makedirs(a.work)
+
+    if a.suite == 'oils':
+        baseline = os.path.join(HERE, 'baseline', 'oils-spec-%s-pass.txt' % label)
+        specs = [os.path.join(a.suite_dir, 'spec', l.strip()) for l in open(os.path.join(HERE, 'oils-spec', 'specs.txt')) if l.strip()]
+        out_json = os.path.join(a.work, 'oils.json')
+        env = dict(os.environ, SHELLS=json.dumps({label: [a.cjsh] + extra}), MODE='file',
+                   JOBS=os.environ.get('JOBS', '4'), OILS_ROOT=a.suite_dir, WORK=os.path.join(a.work, 'cases'),
+                   OUT=out_json, LOCALE=a.locale, SPEC_BIN=prepare_oils_bin(a.suite_dir, a.work))
+        rc = subprocess.run([sys.executable, '-I', os.path.join(HERE, 'oils-spec', 'run_spec.py')] + specs, env=env).returncode
+        if rc != 0:
+            sys.exit('run_spec.py failed with status %d' % rc)
+        sys.exit(run_ratchet(['oils', out_json, label], a.update, baseline))
+
+    baseline = os.path.join(HERE, 'baseline', 'yash-posix-%s-pass.txt' % label)
+    wrapper = os.path.join(a.work, 'cjsh-' + a.dialect)
+    env = dict(os.environ, WORK=a.work, YASH_SRC=a.suite_dir, HARNESS_SH=find_harness(a.suite_dir, a.harness))
+    subprocess.run([os.path.join(HERE, 'yash-posix', 'make_cjsh_wrapper.sh'), a.cjsh, wrapper] + extra, env=env, check=True)
+    rc = subprocess.run([os.path.join(HERE, 'yash-posix', 'run_all.sh'), label, wrapper], env=env).returncode
+    if rc != 0:
+        sys.exit('run_all.sh failed with status %d' % rc)
+    sys.exit(run_ratchet(['yash', os.path.join(a.work, label)], a.update, baseline))
+
+
+if __name__ == '__main__':
+    main()

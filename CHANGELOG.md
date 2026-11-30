@@ -39,6 +39,10 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ## [Unreleased]
 
+### Added
+
+- Add conformance tests with pass lists that only grow: the Oils spec files and the yash POSIX tests, in native and `--posix` mode. The Oils and yash checkouts stay outside the repository at pinned commits. A CI job runs them.
+
 ### Fixed
 
 - Run a command file without a `#!` line as a `/bin/sh` script when the C library does not. Before this fix, such a file failed with `exec format error` on musl.

@@ -1,0 +1,160 @@
+#!/usr/bin/env python3
+
+# run_spec.py
+#
+# This file is part of cjsh, CJ's Shell
+#
+# MIT License
+#
+# Copyright (c) 2026 Caden Finley
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
+"""Run Oils spec files against several shells with one rule for all shells.
+
+A case passes when stdout, stderr, and status match the unqualified (default)
+expectations in the spec file. Shell-specific OK/N-I/BUG annotations are ignored,
+so every shell is judged by the same expected result.
+"""
+import concurrent.futures as cf
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+KV = re.compile(r'##\s+(?:(OK(?:-\d)?|BUG(?:-\d)?|N-I)\s+([\w+/]+)\s+)?([\w\-]+):\s*(.*)')
+END = re.compile(r'##\s+END')
+
+
+def parse(path):
+    cases, cur, mode = [], None, None
+    lines = open(path, encoding='utf-8', errors='surrogateescape').read().split('\n')
+    lines = [l + '\n' for l in lines[:-1]] + ([lines[-1]] if lines[-1] else [])
+    i = 0
+    state = 'outer'  # outer -> code -> meta
+    buf = None
+    while i < len(lines):
+        line = lines[i]
+        if buf is not None:  # inside multiline STDOUT/STDERR
+            if line.startswith('##'):
+                if cur is not None and qual is None:
+                    cur[buf_key] = ''.join(buf)
+                buf = None
+                if END.match(line):
+                    i += 1
+                continue
+            buf.append(line)
+            i += 1
+            continue
+        if line.startswith('####'):
+            cur = {'desc': line[4:].strip(), 'code': [], 'line': i + 1}
+            cases.append(cur)
+            state = 'code'
+            i += 1
+            continue
+        m = KV.match(line)
+        if m and cur is not None:
+            qual, _shells, key, val = m.groups()
+            state = 'meta'
+            if key in ('STDOUT', 'STDERR'):
+                buf, buf_key = [], key.lower()
+            elif qual is None:
+                if key in ('stdout', 'stderr'):
+                    cur[key] = val + '\n'
+                elif key in ('stdout-json', 'stderr-json'):
+                    cur[key[:-5]] = json.loads(val)
+                elif key == 'status':
+                    cur['status'] = int(val)
+            i += 1
+            continue
+        if cur is not None and state == 'code':
+            if not line.lstrip().startswith('#') or line.startswith('#!'):
+                cur['code'].append(line)
+        i += 1
+    for c in cases:
+        c['code'] = ''.join(c['code'])
+    return cases
+
+
+def run_case(sh_label, argv, case, idx, spec, tmp_root, home, path_env):
+    d = os.path.join(tmp_root, sh_label, '%s-%03d' % (spec, idx))
+    shutil.rmtree(d, ignore_errors=True)
+    os.makedirs(d)
+    env = {
+        'PATH': path_env, 'HOME': home, 'TMP': d, 'SH': argv[0],
+        'LC_ALL': os.environ.get('LOCALE', 'en_US.UTF-8'), 'REPO_ROOT': os.environ['OILS_ROOT'],
+    }
+    run_argv, stdin_data = argv, case['code'].encode('utf-8', 'surrogateescape')
+    if os.environ.get('MODE') == 'file':
+        script = os.path.join(d, '_case.sh')
+        open(script, 'wb').write(stdin_data)
+        run_argv, stdin_data = argv + [script], b''
+    try:
+        p = subprocess.run(run_argv, input=stdin_data,
+                           cwd=d, env=env, capture_output=True, timeout=5)
+        out = p.stdout.decode('utf-8', 'surrogateescape')
+        err = p.stderr.decode('utf-8', 'surrogateescape')
+        status = p.returncode
+    except subprocess.TimeoutExpired:
+        return 'TIMEOUT', None
+    ok = True
+    if 'stdout' in case and out != case['stdout']:
+        ok = False
+    if 'stderr' in case and err != case['stderr']:
+        ok = False
+    if status != case.get('status', 0):
+        ok = False
+    if status < 0:
+        return 'CRASH', {'status': status, 'stdout': out[-300:], 'stderr': err[-300:]}
+    return ('PASS' if ok else 'FAIL'), {'status': status, 'stdout': out[-400:], 'stderr': err[-300:]}
+
+
+def main():
+    shells = json.loads(os.environ['SHELLS'])  # {"label": ["argv0", ...]}
+    specs = sys.argv[1:]
+    tmp_root = os.environ.get('WORK', '/tmp/cjsh-spec/work')
+    home = os.path.join(tmp_root, '_home')
+    os.makedirs(home, exist_ok=True)
+    # SPEC_BIN holds the Oils helper programs (argv.py and others) that the specs call by name.
+    spec_bin = os.environ.get('SPEC_BIN') or os.path.join(os.path.dirname(os.path.abspath(__file__)), 'bin')
+    path_env = spec_bin + ':/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin'
+    results = {}
+    jobs = []
+    with cf.ThreadPoolExecutor(max_workers=int(os.environ.get('JOBS', '8'))) as ex:
+        for spec_path in specs:
+            spec = os.path.basename(spec_path).replace('.test.sh', '')
+            for idx, case in enumerate(parse(spec_path)):
+                for label, argv in shells.items():
+                    fut = ex.submit(run_case, label, argv, case, idx, spec, tmp_root, home, path_env)
+                    jobs.append((spec, idx, case, label, fut))
+        for spec, idx, case, label, fut in jobs:
+            verdict, detail = fut.result()
+            key = '%s#%d' % (spec, idx)
+            r = results.setdefault(key, {'spec': spec, 'desc': case['desc'], 'line': case['line'],
+                                         'code': case['code'][:600],
+                                         'expect': {k: case[k] for k in ('stdout', 'stderr', 'status') if k in case},
+                                         'shells': {}})
+            r['shells'][label] = {'verdict': verdict, 'detail': detail}
+    json.dump(results, open(os.environ['OUT'], 'w'), indent=1)
+
+
+if __name__ == '__main__':
+    main()

@@ -405,4 +405,7 @@ if(Python3_Interpreter_FOUND)
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/core/test_terminal_recovery.py"
                 $<TARGET_FILE:cjsh>
     )
+    if(UNIX)
+        add_subdirectory(conformance)
+    endif()
 endif()

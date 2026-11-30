@@ -1,0 +1,92 @@
+#!/usr/bin/env python3
+
+# ratchet.py
+#
+# This file is part of cjsh, CJ's Shell
+#
+# MIT License
+#
+# Copyright (c) 2026 Caden Finley
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
+"""Compare a conformance run with a pass-list baseline.
+
+Exit status 1 if any case in the baseline no longer passes (a regression).
+New passes are listed so the baseline can be raised.
+
+Usage:
+  ratchet.py oils RESULTS_JSON SHELL_LABEL BASELINE_TXT [--write-new NEW_BASELINE_TXT]
+  ratchet.py yash RESULTS_DIR BASELINE_TXT [--write-new NEW_BASELINE_TXT]
+"""
+import glob
+import json
+import os
+import re
+import sys
+
+
+def oils_passes(results_json, label):
+    r = json.load(open(results_json))
+    return {'%s#%d\t%s' % (v['spec'], v['line'], v['desc'])
+            for v in r.values() if v['shells'][label]['verdict'] == 'PASS'}
+
+
+def yash_passes(results_dir):
+    ok = set()
+    for f in glob.glob(os.path.join(results_dir, '*-p.trs')):
+        for line in open(f, errors='replace'):
+            m = re.match(r'%%% OK\[[^\]]*\]: (.*)$', line.rstrip('\n'))
+            if m:
+                ok.add(m.group(1))
+    return ok
+
+
+def main():
+    args = sys.argv[1:]
+    write_new = None
+    if '--write-new' in args:
+        i = args.index('--write-new')
+        write_new = args[i + 1]
+        del args[i:i + 2]
+    if args[0] == 'oils':
+        _, results, label, baseline = args
+        now = oils_passes(results, label)
+    elif args[0] == 'yash':
+        _, results, baseline = args
+        now = yash_passes(results)
+    else:
+        sys.exit(__doc__)
+    base = {l for l in open(baseline).read().split('\n') if l}
+    lost = sorted(base - now)
+    gained = sorted(now - base)
+    print('baseline=%d now=%d regressions=%d new_passes=%d' % (len(base), len(now), len(lost), len(gained)))
+    for l in lost:
+        print('REGRESSION\t' + l)
+    for l in gained:
+        print('NEW_PASS\t' + l)
+    if write_new:
+        if lost:
+            sys.exit('refusing to write a new baseline while regressions exist')
+        open(write_new, 'w').write('\n'.join(sorted(base | now)) + '\n')
+    sys.exit(1 if lost else 0)
+
+
+if __name__ == '__main__':
+    main()
