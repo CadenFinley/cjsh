@@ -804,82 +804,60 @@ bool VariableManager::variable_is_set(const std::string& var_name) const {
     return lookup_variable(var_name, false).is_set;
 }
 
-std::optional<size_t> VariableManager::get_array_length(const std::string& var_name) const {
-    std::string resolved_name = resolve_nameref_reference(var_name);
-    if (resolved_name != var_name) {
-        return get_array_length(resolved_name);
+VariableManager::ArrayLookup VariableManager::lookup_array_join(
+    const std::string& reference) const {
+    std::string resolved_name = resolve_nameref_reference(reference);
+    if (resolved_name != reference) {
+        return lookup_array_join(resolved_name);
     }
     ParsedArrayReference parsed;
-    if (!parse_array_reference(var_name, parsed) || !parsed.has_index ||
+    if (!parse_array_reference(reference, parsed) || !parsed.has_index ||
         !is_array_join_index(parsed.index)) {
-        return std::nullopt;
+        return {};
     }
-
-    const IndexedArray* local_array = get_local_array(parsed.name);
-    if (local_array != nullptr) {
-        return local_array->size();
+    const std::string& name = parsed.name;
+    if (const IndexedArray* array = get_local_array(name); array != nullptr) {
+        return {array, nullptr, false};
     }
-    const AssociativeArray* local_associative = get_local_associative_array(parsed.name);
-    if (local_associative != nullptr) {
-        return local_associative->size();
+    if (const AssociativeArray* array = get_local_associative_array(name); array != nullptr) {
+        return {nullptr, array, false};
     }
     if (!local_variable_stack.empty() &&
-        local_variable_stack.back().find(parsed.name) != local_variable_stack.back().end()) {
+        local_variable_stack.back().find(name) != local_variable_stack.back().end()) {
+        return {nullptr, nullptr, true};
+    }
+    if (const IndexedArray* array = get_global_array(name); array != nullptr) {
+        return {array, nullptr, false};
+    }
+    if (const AssociativeArray* array = get_global_associative_array(name); array != nullptr) {
+        return {nullptr, array, false};
+    }
+    return {nullptr, nullptr, has_global_scalar_binding(name)};
+}
+
+std::optional<size_t> VariableManager::get_array_length(const std::string& var_name) const {
+    const ArrayLookup array = lookup_array_join(var_name);
+    if (array.indexed != nullptr) {
+        return array.indexed->size();
+    }
+    if (array.associative != nullptr) {
+        return array.associative->size();
+    }
+    if (array.has_scalar) {
         return 1;
     }
-
-    const IndexedArray* global_array = get_global_array(parsed.name);
-    if (global_array != nullptr) {
-        return global_array->size();
-    }
-    const AssociativeArray* global_associative = get_global_associative_array(parsed.name);
-    if (global_associative != nullptr) {
-        return global_associative->size();
-    }
-    if (has_global_scalar_binding(parsed.name)) {
-        return 1;
-    }
-
     return std::nullopt;
 }
 
 std::string VariableManager::get_array_keys(const std::string& var_name) const {
-    std::string resolved_name = resolve_nameref_reference(var_name);
-    if (resolved_name != var_name) {
-        return get_array_keys(resolved_name);
+    const ArrayLookup array = lookup_array_join(var_name);
+    if (array.indexed != nullptr) {
+        return join_array_keys(*array.indexed);
     }
-    ParsedArrayReference parsed;
-    if (!parse_array_reference(var_name, parsed) || !parsed.has_index ||
-        !is_array_join_index(parsed.index)) {
-        return "";
+    if (array.associative != nullptr) {
+        return join_associative_keys(*array.associative);
     }
-
-    const IndexedArray* local_array = get_local_array(parsed.name);
-    if (local_array != nullptr) {
-        return join_array_keys(*local_array);
-    }
-    const AssociativeArray* local_associative = get_local_associative_array(parsed.name);
-    if (local_associative != nullptr) {
-        return join_associative_keys(*local_associative);
-    }
-    if (!local_variable_stack.empty() &&
-        local_variable_stack.back().find(parsed.name) != local_variable_stack.back().end()) {
-        return "0";
-    }
-
-    const IndexedArray* global_array = get_global_array(parsed.name);
-    if (global_array != nullptr) {
-        return join_array_keys(*global_array);
-    }
-    const AssociativeArray* global_associative = get_global_associative_array(parsed.name);
-    if (global_associative != nullptr) {
-        return join_associative_keys(*global_associative);
-    }
-    if (has_global_scalar_binding(parsed.name)) {
-        return "0";
-    }
-
-    return "";
+    return array.has_scalar ? "0" : "";
 }
 
 std::vector<std::string> VariableManager::get_variable_names() const {

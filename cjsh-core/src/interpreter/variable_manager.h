@@ -101,8 +101,14 @@ class VariableManager {
         std::string value;
         bool is_set = false;
     };
+    struct ArrayLookup {
+        const IndexedArray* indexed = nullptr;
+        const AssociativeArray* associative = nullptr;
+        bool has_scalar = false;
+    };
     VariableLookup lookup_variable(const std::string& name, bool include_value) const;
     VariableLookup lookup_global_scalar(const std::string& name, bool include_value) const;
+    ArrayLookup lookup_array_join(const std::string& reference) const;
 
     bool assign_array_literal_impl(const std::string& name, const std::vector<std::string>& words,
                                    bool append, bool force_global);
