@@ -132,6 +132,10 @@ CommandOutput execute_with_stdout_capture(const std::function<int()>& child_exec
 
 CommandOutput execute_command_for_output(const std::string& command);
 
+// Wait for a child of a foreground command. Retry after a signal, but return -1 with
+// errno EINTR when an untrapped signal ends the shell.
+pid_t wait_for_child(pid_t pid, int* status);
+
 CommandOutput execute_command_vector_for_output(const std::vector<std::string>& args);
 
 // Capture stderr separately so diagnostics do not become part of the stdout protocol.

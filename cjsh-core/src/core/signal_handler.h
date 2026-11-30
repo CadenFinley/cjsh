@@ -95,6 +95,7 @@ class SignalHandler {
     static bool has_pending_signals();
     static void reap_pending_children(Exec* executor, bool managed_jobs_only = false);
     static bool has_pending_termination_signal();
+    static bool exit_signal_pending();
     static bool take_pending_sigint();
     static void note_startup_interrupt();
     static bool startup_interrupted();

@@ -51,6 +51,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Run a command file without a `#!` line as a `/bin/sh` script when the C library does not. Before this fix, such a file failed with `exec format error` on musl.
 - Fix lint findings that failed the lint job.
 - Keep the redirections of a background command, and run a background function call. Before this fix, `cmd > file &` wrote to the terminal and `f &` failed with `command not found`.
+- Keep the full output of `$(…)` and wait for a `( … )` subshell when a trapped signal arrives. Before this fix, the output was cut short, and the subshell kept running after the shell continued.
 
 ## [1.5.13] - 2026-11-27
 

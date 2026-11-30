@@ -568,7 +568,7 @@ int ShellScriptInterpreter::execute_subshell(const std::string& subshell_content
         _exit(exit_code);
     } else if (pid > 0) {
         int status = 0;
-        (void)waitpid(pid, &status, 0);
+        (void)exec_utils::wait_for_child(pid, &status);
         int exit_code = wait_status_utils::to_exit_code(status, 1);
         return set_last_status(exit_code);
     } else {

@@ -2177,11 +2177,15 @@ CommandOutput execute_with_stdout_capture_impl(const std::function<int()>& child
     if (!progress_callback && !startup_cancellable && !separate_stderr) {
         char buffer[4096];
         ssize_t bytes_read;
-        while ((bytes_read = read(pipefd[0], buffer, sizeof(buffer) - 1)) > 0) {
-            result.output.append(buffer, static_cast<size_t>(bytes_read));
+        while ((bytes_read = read(pipefd[0], buffer, sizeof(buffer) - 1)) != 0) {
+            if (bytes_read > 0) {
+                result.output.append(buffer, static_cast<size_t>(bytes_read));
+            } else if (errno != EINTR || SignalHandler::exit_signal_pending()) {
+                break;
+            }
         }
         cjsh_filesystem::safe_close(pipefd[0]);
-        if (waitpid(pid, &status, 0) == -1) {
+        if (wait_for_child(pid, &status) == -1) {
             return result;
         }
     } else {
@@ -2305,6 +2309,15 @@ CommandOutput execute_args_for_output_impl(const std::vector<std::string>& args,
 }
 
 }  // namespace
+
+pid_t wait_for_child(pid_t pid, int* status) {
+    for (;;) {
+        const pid_t waited = waitpid(pid, status, 0);
+        if (waited >= 0 || errno != EINTR || SignalHandler::exit_signal_pending()) {
+            return waited;
+        }
+    }
+}
 
 CommandOutput execute_with_stdout_capture(const std::function<int()>& child_executor,
                                           bool capture_stderr, bool suppress_stderr) {

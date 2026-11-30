@@ -29,7 +29,6 @@
 #include "internal_subshell_command.h"
 
 #include <sys/types.h>
-#include <sys/wait.h>
 #include <unistd.h>
 
 #include <cerrno>
@@ -37,6 +36,7 @@
 #include <vector>
 
 #include "error_out.h"
+#include "exec.h"
 #include "shell.h"
 #include "wait_status_utils.h"
 
@@ -75,7 +75,7 @@ int internal_subshell_command(const std::vector<std::string>& args, Shell* shell
         _exit(exit_code);
     } else {
         int status;
-        if (waitpid(pid, &status, 0) == -1) {
+        if (exec_utils::wait_for_child(pid, &status) == -1) {
             print_error_errno({ErrorType::RUNTIME_ERROR, "subshell", "waitpid failed", {}});
             return 1;
         }

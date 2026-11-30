@@ -353,6 +353,13 @@ bool SignalHandler::has_pending_termination_signal() {
     return s_sighup_received != 0 || s_sigterm_received != 0;
 }
 
+// an untrapped hangup or termination ends the shell. a waiter stops for it, but
+// keeps waiting after a trapped signal so the child's output and status stay whole.
+bool SignalHandler::exit_signal_pending() {
+    return (s_sighup_received != 0 && !is_signal_observed(SIGHUP)) ||
+           (s_sigterm_received != 0 && !is_signal_observed(SIGTERM));
+}
+
 bool SignalHandler::take_pending_sigint() {
     if (s_sigint_received == 0) {
         return false;

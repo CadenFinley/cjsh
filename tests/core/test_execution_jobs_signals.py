@@ -97,9 +97,21 @@ class ExecutionJobsSignalsTests(unittest.TestCase):
         self.assert_result('sh -c \'echo $$ > p\' & pid=$!; wait; [ "$(cat p)" = "$pid" ] && echo same',
                            "same\n")
 
+    def test_trapped_signal_keeps_command_substitution_output(self) -> None:
+        self.assert_result('me=$$; trap "echo got-term >&2" TERM; sh -c "sleep 0.3; kill -TERM $me" & '
+                           'x=$(sleep 1; echo full-output); echo "x=[$x]"',
+                           "x=[full-output]\n", "got-term\n")
+
+    def test_trapped_signal_waits_for_subshell(self) -> None:
+        script = ('me=$$; trap "echo got-term >&2" TERM; sh -c "sleep 0.3; kill -TERM $me" & '
+                  '(sleep 1; echo sub-done); echo status=$?')
+        self.assert_result(script, "sub-done\nstatus=0\n", "got-term\n")
+        self.assert_result(script.replace("sub-done)", "sub-done) 2>/dev/null"),
+                           "sub-done\nstatus=0\n", "got-term\n")
+
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        sys.exit("Usage: test_execution_jobs_signals.py <cjsh-binary>")
+    if len(sys.argv) < 2:
+        sys.exit("Usage: test_execution_jobs_signals.py <cjsh-binary> [unittest options]")
     ExecutionJobsSignalsTests.binary = str(Path(sys.argv.pop(1)).resolve())
     unittest.main()
