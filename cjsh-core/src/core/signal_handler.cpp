@@ -552,7 +552,7 @@ void SignalHandler::set_signal_disposition(int signum, SignalDisposition disp, c
             }
 
             struct sigaction old_action{};
-            install_signal_handler(signum, &old_action);
+            install_signal_handler(signum, &old_action, signum == SIGCHLD);
             state.original_action = old_action;
             state.disposition = SignalDisposition::TRAPPED;
             observe_signal(signum);
@@ -585,7 +585,7 @@ void SignalHandler::restore_signal_disposition(int signum, const struct sigactio
     unobserve_signal(signum);
 }
 
-void SignalHandler::install_signal_handler(int signum, struct sigaction* old_action) {
+void SignalHandler::install_signal_handler(int signum, struct sigaction* old_action, bool restart) {
     if (inherited_ignored(signum)) {
         if (old_action) {
             (void)sigaction(signum, nullptr, old_action);
@@ -599,9 +599,10 @@ void SignalHandler::install_signal_handler(int signum, struct sigaction* old_act
 
     sa.sa_flags = 0;
 
-    // exit-causing signals must interrupt waitpid/read loops so deferred dispatch
-    // can promptly reach managed jobs. SIGCHLD and cosmetic signals remain restartable.
-    if (signum != SIGINT && signum != SIGHUP && signum != SIGTERM) {
+    // exit-causing and trapped signals must interrupt waitpid/read loops so deferred
+    // dispatch can promptly reach managed jobs and wait can return. SIGCHLD and
+    // cosmetic signals remain restartable.
+    if (restart && signum != SIGINT && signum != SIGHUP && signum != SIGTERM) {
         sa.sa_flags |= SA_RESTART;
     }
 

@@ -598,6 +598,24 @@ int wait_command(const std::vector<std::string>& args) {
         (void)status;
     };
 
+    // POSIX: a trapped signal ends wait at once with a status above 128. a signal
+    // that ends the shell also ends wait, without a diagnostic.
+    auto interrupted_status = [&](int trapped_signal) -> std::optional<int> {
+        if (trapped_signal > 0) {
+            return 128 + trapped_signal;
+        }
+        if (cjsh_env::exit_requested()) {
+            return 128 + SignalHandler::termination_signal();
+        }
+        return std::nullopt;
+    };
+    auto dispatch_signals = [&]() -> std::optional<int> {
+        const SignalProcessingResult pending =
+            shell ? shell->process_pending_signals() : SignalProcessingResult{};
+        return interrupted_status(pending.trapped_signals.empty() ? 0
+                                                                  : pending.trapped_signals.back());
+    };
+
     auto publish_waited_id = [&](pid_t id) {
         if (!result_variable.empty() && id > 0) {
             (void)cjsh_env::set_shell_variable_value(result_variable, std::to_string(id));
@@ -634,8 +652,8 @@ int wait_command(const std::vector<std::string>& args) {
             pid_t pid = waitpid(-1, &status, WUNTRACED | WCONTINUED);
             if (pid < 0) {
                 if (errno == EINTR) {
-                    if (shell) {
-                        (void)shell->process_pending_signals();
+                    if (auto interrupted = dispatch_signals()) {
+                        return *interrupted;
                     }
                     continue;
                 }
@@ -679,9 +697,13 @@ int wait_command(const std::vector<std::string>& args) {
     for (const auto& target : targets) {
         if (target.job) {
             pid_t status_pid = -1;
-            auto result = job_control_helpers::wait_for_job(target.job, job_manager,
-                                                            !force_completion, &status_pid);
+            int trapped_signal = 0;
+            auto result = job_control_helpers::wait_for_job(
+                target.job, job_manager, !force_completion, &status_pid, &trapped_signal);
             if (!result) {
+                if (auto interrupted = interrupted_status(trapped_signal)) {
+                    return *interrupted;
+                }
                 print_error({ErrorType::RUNTIME_ERROR,
                              "wait",
                              target.operand + ": not a child of this shell",
@@ -704,8 +726,8 @@ int wait_command(const std::vector<std::string>& args) {
         const int options = force_completion ? 0 : WUNTRACED;
         pid_t waited = waitpid(target.pid, &status, options);
         while (waited < 0 && errno == EINTR) {
-            if (shell) {
-                (void)shell->process_pending_signals();
+            if (auto interrupted = dispatch_signals()) {
+                return *interrupted;
             }
             waited = waitpid(target.pid, &status, options);
         }

@@ -165,7 +165,8 @@ class SignalHandler {
     static volatile sig_atomic_t s_observed_signals[NSIG];
 
     void restore_original_handlers();
-    static void install_signal_handler(int signum, struct sigaction* old_action);
+    static void install_signal_handler(int signum, struct sigaction* old_action,
+                                       bool restart = true);
     static void process_trapped_signal(int signum);
 };
 

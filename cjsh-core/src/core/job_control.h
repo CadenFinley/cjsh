@@ -117,8 +117,10 @@ std::shared_ptr<JobControlJob> find_job_by_command(const std::string& spec, JobM
 std::optional<ResolvedJob> resolve_control_job_target(const std::vector<std::string>& args,
                                                       JobManager& job_manager);
 
+// With trapped_signal, a trapped signal ends the wait: it returns no value and sets the signal.
 std::optional<int> wait_for_job(const std::shared_ptr<JobControlJob>& job, JobManager& job_manager,
-                                bool return_on_stop = true, pid_t* status_pid = nullptr);
+                                bool return_on_stop = true, pid_t* status_pid = nullptr,
+                                int* trapped_signal = nullptr);
 
 std::optional<pid_t> parse_pid_specifier(const std::string& target);
 

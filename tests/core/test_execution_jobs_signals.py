@@ -109,6 +109,18 @@ class ExecutionJobsSignalsTests(unittest.TestCase):
         self.assert_result(script.replace("sub-done)", "sub-done) 2>/dev/null"),
                            "sub-done\nstatus=0\n", "got-term\n")
 
+    def test_wait_returns_after_trapped_signal(self) -> None:
+        trap = 'me=$$; trap "echo trap" USR1; (sleep 0.3; kill -USR1 $me) & sleep 2 >/dev/null 2>&1 & '
+        expected = f"trap\nwait={128 + signal.SIGUSR1}\n"
+        for dialect in DIALECTS:
+            for waiter in ("wait $!", "wait"):
+                with self.subTest(waiter=waiter, dialect=dialect):
+                    result, elapsed = self.run_shell(trap + waiter + "; echo wait=$?", dialect)
+                    errors = re.sub(r"(?m)^(\[\d+\] \d+ .*|\[\d+\][ +-] *Done.*|)\n", "",
+                                    result.stderr)
+                    self.assertEqual((result.stdout, errors, result.returncode), (expected, "", 0))
+                    self.assertLess(elapsed, 1.5)
+
 
 if __name__ == "__main__":
     if len(sys.argv) < 2:

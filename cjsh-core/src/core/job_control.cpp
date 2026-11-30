@@ -353,7 +353,7 @@ std::optional<ResolvedJob> resolve_control_job_target(const std::vector<std::str
 // the pipeline result. stop policy belongs to the caller, and terminal ownership
 // must already have been arranged by a foreground-control caller when needed.
 std::optional<int> wait_for_job(const std::shared_ptr<JobControlJob>& job, JobManager& job_manager,
-                                bool return_on_stop, pid_t* status_pid) {
+                                bool return_on_stop, pid_t* status_pid, int* trapped_signal) {
     if (!job) {
         return std::nullopt;
     }
@@ -388,8 +388,11 @@ std::optional<int> wait_for_job(const std::shared_ptr<JobControlJob>& job, JobMa
         const pid_t pid = waitpid(target, &status, WUNTRACED | WCONTINUED);
         if (pid < 0) {
             if (errno == EINTR) {
-                if (shell) {
-                    (void)shell->process_pending_signals();
+                const SignalProcessingResult pending =
+                    shell ? shell->process_pending_signals() : SignalProcessingResult{};
+                if (trapped_signal != nullptr && !pending.trapped_signals.empty()) {
+                    *trapped_signal = pending.trapped_signals.back();
+                    return std::nullopt;
                 }
                 if (cjsh_env::exit_requested()) {
                     return std::nullopt;
