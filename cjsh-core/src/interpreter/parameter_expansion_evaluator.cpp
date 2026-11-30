@@ -334,6 +334,12 @@ std::string ParameterExpansionEvaluator::expand(const std::string& param_expr) {
     return var_value;
 }
 
+bool ParameterExpansionEvaluator::matches_removal_limit(const std::string& value,
+                                                        const std::string& pattern,
+                                                        bool longest) const {
+    return longest ? matches_pattern(value, pattern) : matches_pattern({}, pattern);
+}
+
 std::string ParameterExpansionEvaluator::pattern_match_prefix(const std::string& value,
                                                               const std::string& pattern,
                                                               bool longest) {
@@ -348,8 +354,7 @@ std::string ParameterExpansionEvaluator::pattern_match_prefix(const std::string&
     }
 
     if (find_pattern_endpoints) {
-        if ((longest && matches_pattern(value, pattern)) ||
-            (!longest && matches_pattern({}, pattern))) {
+        if (matches_removal_limit(value, pattern, longest)) {
             return longest ? std::string{} : value;
         }
         if (auto endpoints = find_pattern_endpoints(value, pattern, longest)) {
@@ -385,8 +390,7 @@ std::string ParameterExpansionEvaluator::pattern_match_suffix(const std::string&
     }
 
     if (find_pattern_endpoints) {
-        if ((longest && matches_pattern(value, pattern)) ||
-            (!longest && matches_pattern({}, pattern))) {
+        if (matches_removal_limit(value, pattern, longest)) {
             return longest ? std::string{} : value;
         }
         // A suffix must reach the end of the value, regardless of which matching

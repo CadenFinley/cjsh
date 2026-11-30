@@ -217,6 +217,7 @@ class ShellScriptInterpreter {
     ControlFlowState control_flow;
 
     bool should_interpret_as_cjsh_script(const std::string& path) const;
+    int execute_cjsh_script(const std::string& path);
 
     int evaluate_logical_condition_internal(const std::string& condition,
                                             cjsh::FunctionRef<int(const std::string&)> executor);

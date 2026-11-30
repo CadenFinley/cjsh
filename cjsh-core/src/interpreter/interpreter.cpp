@@ -727,6 +727,17 @@ int ShellScriptInterpreter::handle_env_assignment(const std::vector<std::string>
     return assignment_success_status();
 }
 
+int ShellScriptInterpreter::execute_cjsh_script(const std::string& path) {
+    std::ifstream file(path);
+    if (!file) {
+        print_error({ErrorType::RUNTIME_ERROR, "", "Failed to open script file: " + path, {}});
+        return 1;
+    }
+    std::stringstream buffer;
+    buffer << file.rdbuf();
+    return execute_block(parser->parse_into_lines(buffer.str()));
+}
+
 // bypass pipeline construction only for text without compound-command syntax.
 // parse_command still performs expansion, so a successful quick path must not be
 // followed by another parse that repeats assignment or substitution side effects.
@@ -746,17 +757,7 @@ std::optional<int> ShellScriptInterpreter::try_execute_quick_command(
         return std::nullopt;
     }
     if (should_interpret_as_cjsh_script(program)) {
-        std::ifstream f(program);
-        if (!f) {
-            print_error(
-                {ErrorType::RUNTIME_ERROR, "", "Failed to open script file: " + program, {}});
-            return 1;
-        }
-        std::stringstream buffer;
-        buffer << f.rdbuf();
-        const auto content = buffer.str();
-        auto nested_lines = parser->parse_into_lines(content);
-        return execute_block(nested_lines);
+        return execute_cjsh_script(program);
     }
 
     int env_result = handle_env_assignment(quick_args);
@@ -818,9 +819,13 @@ std::optional<int> ShellScriptInterpreter::try_execute_simple_block(
     // alias expansion may introduce a list or structured statement. leave it
     // with the full dispatcher, including POSIX expansion before tokenization.
     const std::string program(word);
-    if ((!config::is_posix_mode() || !aliases_preexpanded) &&
-        (shell->get_aliases().count(program) != 0 ||
-         (word.find('=') != std::string_view::npos && !shell->get_aliases().empty()))) {
+    const auto needs_alias_expansion = [&] {
+        const auto& aliases = shell->get_aliases();
+        return (!config::is_posix_mode() || !aliases_preexpanded) &&
+               (aliases.count(program) != 0 ||
+                (word.find('=') != std::string_view::npos && !aliases.empty()));
+    };
+    if (needs_alias_expansion()) {
         return std::nullopt;
     }
 
@@ -832,9 +837,7 @@ std::optional<int> ShellScriptInterpreter::try_execute_simple_block(
         return set_last_status(control_flow.status());
     }
     // signal traps can change aliases while pending signals are dispatched.
-    if ((!config::is_posix_mode() || !aliases_preexpanded) &&
-        (shell->get_aliases().count(program) != 0 ||
-         (word.find('=') != std::string_view::npos && !shell->get_aliases().empty()))) {
+    if (needs_alias_expansion()) {
         return std::nullopt;
     }
     if (cjsh_env::exit_requested()) {
@@ -1218,19 +1221,7 @@ int ShellScriptInterpreter::execute_block(const std::vector<std::string>& lines,
                 if (!parsed_args.empty()) {
                     const std::string& prog = parsed_args[0];
                     if (should_interpret_as_cjsh_script(prog)) {
-                        std::ifstream f(prog);
-                        if (!f) {
-                            print_error({ErrorType::RUNTIME_ERROR,
-                                         "",
-                                         "Failed to open script file: " + prog,
-                                         {}});
-                            return 1;
-                        }
-                        std::stringstream buffer;
-                        buffer << f.rdbuf();
-                        const auto content = buffer.str();
-                        auto nested_lines = parser->parse_into_lines(content);
-                        return execute_block(nested_lines);
+                        return execute_cjsh_script(prog);
                     }
 
                     auto stmt_keyword = parse_statement_keyword_prefix(prog);

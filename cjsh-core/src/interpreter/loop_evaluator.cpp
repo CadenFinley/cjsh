@@ -486,6 +486,17 @@ bool trailing_contains_block_closer_segment(const std::string& trailing_commands
     });
 }
 
+bool loop_abort_pending(const std::function<bool()>& should_abort_execution) {
+    return cjsh_env::exit_requested() || (should_abort_execution && should_abort_execution());
+}
+
+void assign_iteration_variable(const std::string& name, const std::string& value) {
+    if (shell != nullptr && cjsh_env::set_shell_or_local_variable_value(shell.get(), name, value)) {
+        return;
+    }
+    (void)cjsh_env::set_shell_variable_value(name, value);
+}
+
 int execute_loop_trailing_commands(
     int loop_rc, const std::string& trailing_commands,
     const std::function<int(const std::string&)>& execute_simple_or_pipeline, Parser* parser,
@@ -522,10 +533,6 @@ int handle_loop_block(const std::vector<std::string>& src_lines, size_t& idx,
         return 1;
     }
 
-    auto abort_pending = [&] {
-        return cjsh_env::exit_requested() || (should_abort_execution && should_abort_execution());
-    };
-
     ParsedLoopBlock parsed_loop;
     if (!parse_multiline_loop_block(src_lines, idx, first, parser, parsed_loop)) {
         idx = parsed_loop.end_index;
@@ -557,7 +564,7 @@ int handle_loop_block(const std::vector<std::string>& src_lines, size_t& idx,
                     Shell::ErrexitScope scope(shell.get());
                     c = execute_simple_or_pipeline(cond);
                 }
-                if (abort_pending()) {
+                if (loop_abort_pending(should_abort_execution)) {
                     rc = c;
                     break;
                 }
@@ -587,7 +594,7 @@ int handle_loop_block(const std::vector<std::string>& src_lines, size_t& idx,
             rc = execute_block(body_lines);
             auto outcome = handle_loop_command_result(rc, true);
             rc = outcome.code;
-            if (abort_pending()) {
+            if (loop_abort_pending(should_abort_execution)) {
                 break;
             }
             if (outcome.flow == LoopFlow::BREAK) {
@@ -684,22 +691,9 @@ int handle_for_block(
     std::string var;
     std::vector<std::string> items;
     CStyleForHeader c_style_header;
-    auto abort_pending = [&] {
-        return cjsh_env::exit_requested() || (should_abort_execution && should_abort_execution());
-    };
-
     auto finalize_with_trailing_commands = [&](int loop_rc, const std::string& trailing_commands) {
         return execute_loop_trailing_commands(
             loop_rc, trailing_commands, execute_simple_or_pipeline, parser, should_abort_execution);
-    };
-
-    auto assign_loop_variable = [&](const std::string& value) {
-        if (shell != nullptr &&
-            cjsh_env::set_shell_or_local_variable_value(shell.get(), var, value)) {
-            return;
-        }
-
-        (void)cjsh_env::set_shell_variable_value(var, value);
     };
 
     // Validate literal syntax before expanding any words in the iteration list.
@@ -812,7 +806,7 @@ int handle_for_block(
 
                 auto outcome = run_iteration();
                 rc = outcome.code;
-                if (abort_pending()) {
+                if (loop_abort_pending(should_abort_execution)) {
                     break;
                 }
 
@@ -836,11 +830,11 @@ int handle_for_block(
                     rc = signal_rc;
                     break;
                 }
-                assign_loop_variable(it);
+                assign_iteration_variable(var, it);
 
                 auto outcome = run_iteration();
                 rc = outcome.code;
-                if (abort_pending()) {
+                if (loop_abort_pending(should_abort_execution)) {
                     break;
                 }
                 if (outcome.flow == LoopFlow::NONE || outcome.flow == LoopFlow::CONTINUE) {
@@ -862,7 +856,7 @@ int handle_for_block(
         auto run_cached_body = [&]() -> LoopCommandOutcome {
             // execute one iteration body then translate result into loop flow semantics
             int body_rc = execute_block(parsed_loop.body_lines);
-            if (abort_pending()) {
+            if (loop_abort_pending(should_abort_execution)) {
                 return {LoopFlow::BREAK, body_rc};
             }
             return handle_loop_command_result(body_rc, true);
@@ -904,7 +898,7 @@ int handle_for_block(
     auto run_body_and_handle_result = [&]() -> LoopCommandOutcome {
         // execute one iteration body and map break continue behavior
         int body_rc = execute_block(parsed_loop.body_lines);
-        if (abort_pending()) {
+        if (loop_abort_pending(should_abort_execution)) {
             return {LoopFlow::BREAK, body_rc};
         }
         return handle_loop_command_result(body_rc, true);
@@ -931,24 +925,6 @@ int handle_select_block(const std::vector<std::string>& src_lines, size_t& idx,
 
     std::string var;
     std::vector<std::string> items;
-    auto abort_pending = [&] {
-        return cjsh_env::exit_requested() || (should_abort_execution && should_abort_execution());
-    };
-
-    auto finalize_with_trailing_commands = [&](int loop_rc, const std::string& trailing_commands) {
-        return execute_loop_trailing_commands(
-            loop_rc, trailing_commands, execute_simple_or_pipeline, parser, should_abort_execution);
-    };
-
-    auto assign_select_variable = [&](const std::string& name, const std::string& value) {
-        if (shell != nullptr &&
-            cjsh_env::set_shell_or_local_variable_value(shell.get(), name, value)) {
-            return;
-        }
-
-        (void)cjsh_env::set_shell_variable_value(name, value);
-    };
-
     auto parse_header = [&](const std::string& header) -> bool {
         const auto parsed = parse_named_loop_header(header, "select", config::is_posix_mode());
         if (!parsed.error.empty()) {
@@ -980,7 +956,8 @@ int handle_select_block(const std::vector<std::string>& src_lines, size_t& idx,
     auto execute_select_iterations = [&](const std::vector<std::string>& body_lines,
                                          const std::string& trailing_commands) -> int {
         if (items.empty()) {
-            return finalize_with_trailing_commands(0, trailing_commands);
+            return execute_loop_trailing_commands(0, trailing_commands, execute_simple_or_pipeline,
+                                                  parser, should_abort_execution);
         }
 
         int rc = 0;
@@ -1006,7 +983,7 @@ int handle_select_block(const std::vector<std::string>& src_lines, size_t& idx,
                 break;
             }
 
-            assign_select_variable("REPLY", reply);
+            assign_iteration_variable("REPLY", reply);
 
             if (reply.empty()) {
                 show_menu = true;
@@ -1017,10 +994,10 @@ int handle_select_block(const std::vector<std::string>& src_lines, size_t& idx,
             if (auto selected_index = parse_select_choice(reply, items.size())) {
                 selected_value = items[*selected_index];
             }
-            assign_select_variable(var, selected_value);
+            assign_iteration_variable(var, selected_value);
 
             int body_rc = execute_block(body_lines);
-            if (abort_pending()) {
+            if (loop_abort_pending(should_abort_execution)) {
                 rc = body_rc;
                 break;
             }
@@ -1035,7 +1012,8 @@ int handle_select_block(const std::vector<std::string>& src_lines, size_t& idx,
             }
         }
 
-        return finalize_with_trailing_commands(rc, trailing_commands);
+        return execute_loop_trailing_commands(rc, trailing_commands, execute_simple_or_pipeline,
+                                              parser, should_abort_execution);
     };
 
     ParsedLoopBlock parsed_loop;

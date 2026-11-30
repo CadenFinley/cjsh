@@ -489,19 +489,11 @@ std::vector<std::string> Tokenizer::merge_redirection_tokens(
             i++;
         }
 
-        else if (token == "<" && i + 2 < tokens.size() && tokens[i + 1] == "&" &&
+        else if ((token == "<" || token == ">") && i + 2 < tokens.size() && tokens[i + 1] == "&" &&
                  !tokens[i + 2].empty() &&
                  ((std::isdigit(static_cast<unsigned char>(tokens[i + 2][0])) != 0) ||
                   tokens[i + 2][0] == '$')) {
-            result.push_back("<&" + tokens[i + 2]);
-            i += 2;
-        }
-
-        else if (token == ">" && i + 2 < tokens.size() && tokens[i + 1] == "&" &&
-                 !tokens[i + 2].empty() &&
-                 ((std::isdigit(static_cast<unsigned char>(tokens[i + 2][0])) != 0) ||
-                  tokens[i + 2][0] == '$')) {
-            result.push_back(">&" + tokens[i + 2]);
+            result.push_back(token + "&" + tokens[i + 2]);
             i += 2;
         }
 
@@ -603,6 +595,15 @@ std::vector<std::string> Tokenizer::split_by_ifs(const std::string& input, const
 
     size_t idx = 0;
     auto eligible = [&](size_t i) { return !expanded_bytes || (*expanded_bytes)[i]; };
+    const auto is_ifs = [&](size_t i) {
+        return i < input.size() && eligible(i) && ifs.find(input[i]) != std::string::npos;
+    };
+    const auto is_ifs_whitespace = [](char c) { return c == ' ' || c == '\t' || c == '\n'; };
+    const auto skip_ifs_whitespace = [&] {
+        while (is_ifs(idx) && is_ifs_whitespace(input[idx])) {
+            ++idx;
+        }
+    };
     while (idx < input.size()) {
         char c = input[idx];
 
@@ -627,43 +628,20 @@ std::vector<std::string> Tokenizer::split_by_ifs(const std::string& input, const
                 continue;
             }
 
-            const bool is_ifs = eligible(idx) && ifs.find(c) != std::string::npos;
-            const bool is_ifs_whitespace = is_ifs && (c == ' ' || c == '\t' || c == '\n');
-            if (is_ifs_whitespace) {
-                if (in_word) {
+            if (is_ifs(idx)) {
+                const bool whitespace = is_ifs_whitespace(c);
+                if (in_word || !whitespace) {
                     result.push_back(current_word);
                     current_word.clear();
                     in_word = false;
                 }
 
-                do {
-                    ++idx;
-                } while (idx < input.size() && eligible(idx) &&
-                         ifs.find(input[idx]) != std::string::npos &&
-                         (input[idx] == ' ' || input[idx] == '\t' || input[idx] == '\n'));
-
-                if (idx < input.size() && eligible(idx) &&
-                    ifs.find(input[idx]) != std::string::npos && input[idx] != ' ' &&
-                    input[idx] != '\t' && input[idx] != '\n') {
-                    ++idx;
-                    while (idx < input.size() && eligible(idx) &&
-                           ifs.find(input[idx]) != std::string::npos &&
-                           (input[idx] == ' ' || input[idx] == '\t' || input[idx] == '\n')) {
-                        ++idx;
-                    }
+                if (whitespace) {
+                    skip_ifs_whitespace();
                 }
-                continue;
-            }
-
-            if (is_ifs) {
-                result.push_back(current_word);
-                current_word.clear();
-                in_word = false;
-                ++idx;
-                while (idx < input.size() && eligible(idx) &&
-                       ifs.find(input[idx]) != std::string::npos &&
-                       (input[idx] == ' ' || input[idx] == '\t' || input[idx] == '\n')) {
+                if (is_ifs(idx)) {
                     ++idx;
+                    skip_ifs_whitespace();
                 }
                 continue;
             }

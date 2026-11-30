@@ -70,6 +70,8 @@ class ParameterExpansionEvaluator {
     IndirectReader read_indirect;
     PatternEndpoints find_pattern_endpoints;
 
+    bool matches_removal_limit(const std::string& value, const std::string& pattern,
+                               bool longest) const;
     std::string pattern_match_prefix(const std::string& value, const std::string& pattern,
                                      bool longest);
     std::string pattern_match_suffix(const std::string& value, const std::string& pattern,
