@@ -532,6 +532,10 @@ int handle_loop_block(const std::vector<std::string>& src_lines, size_t& idx,
     if (first != keyword && first.rfind(keyword + " ", 0) != 0) {
         return 1;
     }
+    if (auto piped = shell_script_interpreter::detail::run_piped_compound(
+            src_lines, idx, execute_simple_or_pipeline)) {
+        return *piped;
+    }
 
     ParsedLoopBlock parsed_loop;
     if (!parse_multiline_loop_block(src_lines, idx, first, parser, parsed_loop)) {
@@ -686,6 +690,10 @@ int handle_for_block(
     std::string first = trim(strip_inline_comment(src_lines[idx]));
     if (!parser_starts_with_keyword_token(first, "for") && first.rfind("for;", 0) != 0) {
         return 1;
+    }
+    if (auto piped = shell_script_interpreter::detail::run_piped_compound(
+            src_lines, idx, execute_simple_or_pipeline)) {
+        return *piped;
     }
 
     std::string var;
@@ -921,6 +929,10 @@ int handle_select_block(const std::vector<std::string>& src_lines, size_t& idx,
     std::string first = trim(strip_inline_comment(src_lines[idx]));
     if (!parser_starts_with_keyword_token(first, "select") && first.rfind("select;", 0) != 0) {
         return 1;
+    }
+    if (auto piped = shell_script_interpreter::detail::run_piped_compound(
+            src_lines, idx, execute_simple_or_pipeline)) {
+        return *piped;
     }
 
     std::string var;

@@ -409,11 +409,11 @@ class ControlKeywordScanner {
             }
             cursor = position + keyword.size();
             const size_t after = source.find_first_not_of(" \t", cursor);
-            // Keywords used as case patterns or brace-expansion words are literals.
+            // Keywords used as case patterns or brace-expansion words are literals. esac
+            // before a pipe closes the case, as in bash and dash.
             const bool case_in = keyword == "in" && !cases.empty() && cases.back().awaiting_in;
             if ((!cases.empty() && cases.back().pattern && !case_in &&
-                 (keyword != "esac" || (after != std::string::npos &&
-                                        (source[after] == ')' || source[after] == '|')))) ||
+                 (keyword != "esac" || (after != std::string::npos && source[after] == ')'))) ||
                 (position > 0 && source[position - 1] == '{' &&
                  !parser_is_command_group_brace(source, position - 1))) {
                 continue;

@@ -147,6 +147,36 @@ esac; echo after-case' 0 'in-case
 after-case'
     check "$dialect" 'status of the case command before the next command' \
         'case a in a) false;; esac; echo "st=$?"' 0 'st=1'
+    # 5.4: a pipe after done, fi, or esac connects the whole compound command.
+    check "$dialect" 'for loop piped to a command' \
+        'for i in 1 2; do echo $i; done | sed s/^/P:/' 0 'P:1
+P:2'
+    check "$dialect" 'loop output goes through the pipe in order' \
+        'for i in 3 1 2; do echo $i; done | sort' 0 '1
+2
+3'
+    check "$dialect" 'endless loop ends when the reader exits' \
+        'while :; do echo y; done | head -1' 0 y
+    check "$dialect" 'until loop piped to a command' \
+        'n=0; until [ $n -ge 2 ]; do n=$((n+1)); echo $n; done | tr 12 ab' 0 'a
+b'
+    check "$dialect" 'if block piped to a command' \
+        'if true; then echo a; fi | tr a b' 0 b
+    check "$dialect" 'the pipe reader does not read the rest of the script' \
+        'if true; then echo a; fi | cat
+echo next' 0 'a
+next'
+    check "$dialect" 'multi-line loop piped to a command' \
+        'for i in 1 2; do
+echo $i
+done | sed s/^/P:/
+echo end' 0 'P:1
+P:2
+end'
+    check "$dialect" 'pipeline after a loop runs in a subshell' \
+        'x=0; for i in 1; do x=1; done | cat; echo "x=$x"' 0 'x=0'
+    check "$dialect" 'case piped to a command' \
+        'case x in x) echo a;; esac | tr a b' 0 b
 done
 
 printf 'Passed: %s\nFailed: %s\n' "$PASSED" "$FAILED"

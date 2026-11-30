@@ -360,6 +360,10 @@ int handle_if_block(const std::vector<std::string>& src_lines, size_t& idx,
                     const std::function<int(const std::string&)>& evaluate_logical_condition,
                     Parser* parser, const std::function<bool()>& should_abort_execution) {
     // main if dispatcher called from interpreter when a line begins with if
+    if (auto piped = shell_script_interpreter::detail::run_piped_compound(
+            src_lines, idx, execute_simple_or_pipeline)) {
+        return *piped;
+    }
     if (src_lines.size() == 1 && parser != nullptr) {
         // normalize dense one-line forms into an if-only block plus optional trailing commands
         const std::string& line = src_lines[idx];

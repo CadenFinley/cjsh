@@ -35,6 +35,8 @@
 #include <cctype>
 #include <csignal>
 #include <cstddef>
+#include <functional>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -262,6 +264,100 @@ int pending_signal_exit_code(const SignalProcessingResult& result) {
 
 bool is_terminating_signal_exit_code(int exit_code) {
     return exit_code == 128 + SIGINT;
+}
+
+namespace {
+
+// the keywords that open and close the compound command that TEXT starts with.
+bool compound_keywords(const std::string& text, std::vector<std::string>& openers,
+                       std::string& closer) {
+    openers = {"for", "select", "while", "until"};
+    closer = "done";
+    if (parser_starts_with_keyword_token(text, "if")) {
+        openers = {"if"};
+        closer = "fi";
+    } else if (parser_starts_with_keyword_token(text, "case")) {
+        openers = {"case"};
+        closer = "esac";
+    }
+    return std::any_of(openers.begin(), openers.end(), [&](const std::string& keyword) {
+        return parser_starts_with_keyword_token(text, keyword);
+    });
+}
+
+// true when a pipe, not || or |&, is the next token at POS.
+bool pipe_follows(const std::string& text, size_t pos) {
+    const size_t next = text.find_first_not_of(" \t", pos);
+    return next != std::string::npos && text[next] == '|' &&
+           (next + 1 == text.size() || (text[next + 1] != '|' && text[next + 1] != '&'));
+}
+
+}  // namespace
+
+// end of a leading compound command when a pipe follows its closing keyword, else npos.
+size_t compound_pipeline_stage_end(const std::string& text) {
+    const size_t start = text.find_first_not_of(" \t\r\n");
+    std::vector<std::string> openers;
+    std::string closer;
+    if (start == std::string::npos || !compound_keywords(text.substr(start), openers, closer)) {
+        return std::string::npos;
+    }
+    int depth = 0;
+    const size_t close = parser_find_block_end(text.substr(start), openers, closer, depth);
+    if (close == std::string::npos || !pipe_follows(text, start + close + closer.size())) {
+        return std::string::npos;
+    }
+    return start + close + closer.size();
+}
+
+namespace {
+
+// when the compound command that starts at LINES[START] is followed by a pipe, return its
+// lines through the closing keyword's line and set END to that line. else nullopt.
+std::optional<std::string> piped_compound_text(const std::vector<std::string>& lines, size_t start,
+                                               size_t& end) {
+    std::vector<std::string> openers;
+    std::string closer;
+    if (start >= lines.size() || !compound_keywords(trim(lines[start]), openers, closer)) {
+        return std::nullopt;
+    }
+    int depth = 0;
+    std::string text;
+    for (size_t i = start; i < lines.size(); ++i) {
+        const std::string line = strip_inline_comment(lines[i]);
+        text += i == start ? "" : "\n";
+        text += line;
+        const size_t close = parser_find_block_end(line, openers, closer, depth);
+        if (close == std::string::npos) {
+            continue;
+        }
+        if (!pipe_follows(line, close + closer.size())) {
+            return std::nullopt;
+        }
+        end = i;
+        return text;
+    }
+    return std::nullopt;
+}
+
+}  // namespace
+
+// run the compound command at LINES[IDX] as the first stage of a pipeline when a pipe
+// follows it, and move IDX to its last line. RUN gives the text to the pipeline path.
+// returns nullopt when no pipe follows, or when the text is already on that path.
+std::optional<int> run_piped_compound(const std::vector<std::string>& lines, size_t& idx,
+                                      const std::function<int(const std::string&)>& run) {
+    thread_local std::string routing;
+    size_t end = idx;
+    const auto text = piped_compound_text(lines, idx, end);
+    if (!text || !run || routing == *text) {
+        return std::nullopt;
+    }
+    std::string saved = std::exchange(routing, *text);
+    const int status = run(*text);
+    routing = std::move(saved);
+    idx = end;
+    return status;
 }
 
 bool should_skip_line(const std::string& line) {

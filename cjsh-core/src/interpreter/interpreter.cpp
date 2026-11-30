@@ -88,6 +88,7 @@
 #include "variable_manager.h"
 #include "wait_status_utils.h"
 
+using shell_script_interpreter::detail::compound_pipeline_stage_end;
 using shell_script_interpreter::detail::contains_token;
 using shell_script_interpreter::detail::control_flow_pending;
 using shell_script_interpreter::detail::is_readable_file;
@@ -1144,12 +1145,21 @@ int ShellScriptInterpreter::execute_block(const std::vector<std::string>& lines,
                     group_end = find_matching_brace(text, group_start);
                 }
             }
+            // a compound command that a pipe follows is the first pipeline stage.
+            const size_t compound_end = group_end == std::string::npos
+                                            ? compound_pipeline_stage_end(text)
+                                            : std::string::npos;
             if (group_end != std::string::npos) {
                 // the group evaluates its body in its own execution context.
                 // expand only its trailing text here, not substitutions in the body.
                 text = text.substr(0, group_end + 1) +
                        expand_all_substitutions(text.substr(group_end + 1),
                                                 execute_simple_or_pipeline);
+            } else if (compound_end != std::string::npos) {
+                // the stage runs in a child, which expands its body when it runs.
+                text =
+                    text.substr(0, compound_end) +
+                    expand_all_substitutions(text.substr(compound_end), execute_simple_or_pipeline);
             } else {
                 text = expand_all_substitutions(text, execute_simple_or_pipeline, true);
             }
@@ -1190,7 +1200,18 @@ int ShellScriptInterpreter::execute_block(const std::vector<std::string>& lines,
                 }
             }
 
-            cmds = parser->parse_pipeline_with_preprocessing(text);
+            if (compound_end != std::string::npos) {
+                const size_t pipe = text.find('|', compound_end);
+                cmds = parser->parse_pipeline_with_preprocessing(text.substr(pipe + 1));
+                // the stage keeps its source text. its keyword marks it as a control structure.
+                Command stage;
+                stage.original_text = trim(text.substr(0, compound_end));
+                stage.args = {
+                    stage.original_text.substr(0, stage.original_text.find_first_of(" \t\n;"))};
+                (void)cmds.insert(cmds.begin(), std::move(stage));
+            } else {
+                cmds = parser->parse_pipeline_with_preprocessing(text);
+            }
 
             has_multiple_commands = cmds.size() > 1;
             has_redir_or_pipe = has_multiple_commands;
@@ -1204,7 +1225,7 @@ int ShellScriptInterpreter::execute_block(const std::vector<std::string>& lines,
                 }
             }
 
-            if (has_multiple_commands) {
+            if (has_multiple_commands && compound_end == std::string::npos) {
                 bool looks_like_case =
                     !trimmed_text.empty() &&
                     is_statement_keyword_prefix(trimmed_text, StatementKeyword::Case);
@@ -1469,6 +1490,10 @@ int ShellScriptInterpreter::execute_block(const std::vector<std::string>& lines,
         std::string first = trim(strip_inline_comment(src_lines[idx]));
         if (!is_statement_keyword_prefix(first, StatementKeyword::Case)) {
             return 1;
+        }
+        if (auto piped = shell_script_interpreter::detail::run_piped_compound(
+                src_lines, idx, execute_simple_or_pipeline)) {
+            return *piped;
         }
 
         if (auto inline_case_result = try_handle_inline_case(first, true)) {
