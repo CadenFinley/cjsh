@@ -246,6 +246,26 @@ def assert_completion_footer_spacing(output: str, rows: int, cols: int, footer: 
         )
 
 
+def assert_footer_row_stable(
+    output: str, rows: int, cols: int, footer: str, selected: str, preview_char: str = ""
+) -> int:
+    screen = terminal_screen(output, rows, cols)
+    matches = [i for i, line in enumerate(screen) if footer in line]
+    if len(matches) != 1 or not any(
+        line.startswith((f"→ {selected}", f"> {selected}")) for line in screen
+    ):
+        raise AssertionError(
+            f"expected selected item {selected!r} and one {footer!r} row, got {screen!r}"
+        )
+    if preview_char:
+        preview_rows = [line for line in screen if line.count(preview_char) >= 30]
+        if len(preview_rows) != 2:
+            raise AssertionError(
+                f"expected a two-row selected preview, got {preview_rows!r}"
+            )
+    return matches[0]
+
+
 def terminal_state(output: str, rows: int, cols: int) -> tuple[list[str], tuple[int, int]]:
     """Replay the cursor/erase controls used by these single-column menu fixtures."""
     cells = [[" "] * cols for _ in range(rows)]
@@ -1645,12 +1665,12 @@ def assert_menu_viewports(binary: str) -> None:
     }
 
     def check(kind, keys, first, count, selected, suffix="", rows=80, reopen=None,
-              resize_to=None):
+              resize_to=None, cols=160):
         opening, marker, _ = menus[kind]
         scenario = "menu_viewport_" + kind + suffix
         actions = [("send", opening + keys), ("wait", marker), ("idle", 0.1)]
         if resize_to is not None:
-            actions += [("resize", (resize_to, 160)), ("send", FOCUS_IN), ("idle", 0.2)]
+            actions += [("resize", (resize_to, cols)), ("send", FOCUS_IN), ("idle", 0.2)]
         if reopen is not None:
             # Escape is decoded after a timeout. Wait for dismissal before
             # reopening so slow runners cannot combine it with the next key.
@@ -1679,7 +1699,7 @@ def assert_menu_viewports(binary: str) -> None:
             scenario,
             actions,
             initial_rows=rows,
-            initial_cols=160,
+            initial_cols=cols,
         )
         render = normalize_terminal_output(output).rsplit(marker, 1)[-1]
         entries = [int(value) for value in re.findall(r"^[ →>]+entry(\d{3})", render, re.M)]
@@ -1704,6 +1724,13 @@ def assert_menu_viewports(binary: str) -> None:
             if not hint and ("more above" in render or "more below" in render):
                 raise AssertionError(f"fitting all completions should hide the scroll hint: {render!r}")
         return render
+
+    page_down = b"\x1b[1;2B"
+    first = check("palette", b"", 0, 8, 0, suffix="_limit_long_tag", cols=79)
+    following = check("palette", page_down, 8, 8, 11, suffix="_limit_long_tag", cols=79)
+    footer = "(↑↓/wheel:navigate"
+    if first[:first.index(footer)].count("\n") != following[:following.index(footer)].count("\n"):
+        raise AssertionError("the command palette footer moved after paging past a long tag")
 
     for kind, (_, _, short_count) in menus.items():
         default_rows = 15
@@ -1736,7 +1763,6 @@ def assert_menu_viewports(binary: str) -> None:
         check(kind, DOWN * 119, 70, 50, 119)
 
         # Paging must retain the requested page after applying the scroll margin.
-        page_down = b"\x1b[1;2B"
         check(kind, page_down, 50, 50, 53)
         check(kind, page_down * 2, 70, 50, 73)
         check(kind, page_down + SHIFT_UP, 0, 50, 3)
@@ -3246,6 +3272,55 @@ def main() -> int:
         raise AssertionError(
             f"history_search_footer expected 'history', got {hist_footer!r}"
         )
+
+    for scenario, open_keys, first_selected, second_selected, expected_result, footer, preview_chars in (
+        (
+            "history_search_footer_height",
+            b"\x12",
+            "historyheight entry 12",
+            "historyheight entry 11",
+            "historyheight entry 11 " + "P" * (115 - len("historyheight entry 11 ")),
+            "esc:cancel)",
+            ("L", "P"),
+        ),
+        (
+            "menu_dismiss_custom_footer_height",
+            F3,
+            "entry01",
+            "entry02",
+            "entry02",
+            "cancel)",
+            ("L", "P"),
+        ),
+    ):
+        footer_rows = []
+        assert_resize_case(
+            binary,
+            f"{scenario}_footer_height",
+            scenario,
+            [
+                ("send", open_keys),
+                ("wait", footer),
+                ("idle", 0.1),
+                ("check", lambda output, footer=footer, selected=first_selected, marker=preview_chars[0]: footer_rows.append(
+                    assert_footer_row_stable(output, 24, 79, footer, selected, marker)
+                )),
+                ("send", DOWN),
+                ("wait", footer),
+                ("idle", 0.1),
+                ("check", lambda output, footer=footer, selected=second_selected, marker=preview_chars[1]: footer_rows.append(
+                    assert_footer_row_stable(output, 24, 79, footer, selected, marker)
+                )),
+                ("send", b"\r\r"),
+            ],
+            expected_result,
+            initial_rows=24,
+            initial_cols=79,
+        )
+        if len(footer_rows) != 2 or footer_rows[0] != footer_rows[1]:
+            raise AssertionError(
+                f"{scenario} footer moved after selection: rows={footer_rows!r}"
+            )
     normalized_hist_footer_output = re.sub(
         r"[←↵]\n", "", normalize_terminal_output(hist_footer_output)
     )

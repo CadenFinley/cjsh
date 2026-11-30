@@ -492,13 +492,15 @@ again:;
             char tagbuf[96];
             tag_prefix[0] = '\0';
             tagbuf[0] = '\0';
+            const bool description_is_tag =
+                entry_is_custom && strstr(entry_description, "(custom)") != NULL;
             int written = -1;
             if (entry_is_custom) {
                 if (entry_description[0] == '\0') {
                     written = snprintf(linebuf, sizeof(linebuf), "%s", entry_name);
                     (void)snprintf(tag_prefix, sizeof(tag_prefix), " ");
                     (void)snprintf(tagbuf, sizeof(tagbuf), "(custom)");
-                } else if (strstr(entry_description, "(custom)") != NULL) {
+                } else if (description_is_tag) {
                     written = snprintf(linebuf, sizeof(linebuf), "%s", entry_name);
                     (void)snprintf(tag_prefix, sizeof(tag_prefix), " - ");
                     (void)snprintf(tagbuf, sizeof(tagbuf), "%s", entry_description);
@@ -529,8 +531,15 @@ again:;
             }
 
             const char* display = linebuf;
-            const ssize_t tag_reserved_columns =
-                tagbuf[0] != '\0' ? (ssize_t)(strlen(tag_prefix) + strlen(tagbuf)) : 0;
+            const ssize_t tag_prefix_width = ic_strlen(tag_prefix);
+            const ssize_t name_width = (description_is_tag ? str_column_width(entry_name) : 4);
+            const ssize_t tag_limit =
+                content_width - 2 - tag_prefix_width - (name_width > 4 ? name_width : 4);
+            const edit_menu_preview_t tag =
+                (tag_limit >= 4 ? edit_menu_preview(tagbuf, tag_limit) : (edit_menu_preview_t){0});
+            const ssize_t tag_width =
+                str_column_width_n(tagbuf, tag.visible_len) + (tag.append_ellipsis ? 3 : 0);
+            const ssize_t tag_reserved_columns = (tag_width > 0 ? tag_prefix_width + tag_width : 0);
             const edit_menu_preview_t preview =
                 edit_menu_preview(display, content_width - 2 - tag_reserved_columns);
 
@@ -553,9 +562,12 @@ again:;
 
             (void)sbuf_append(eb->extra, "[/pre]");
 
-            if (tagbuf[0] != '\0') {
+            if (tag_width > 0) {
                 (void)sbuf_append(eb->extra, tag_prefix);
-                edit_menu_append_tag_text(eb->extra, is_selected, tagbuf);
+                edit_menu_append_tag_text_n(eb->extra, is_selected, tagbuf, tag.visible_len);
+                if (tag.append_ellipsis) {
+                    edit_menu_append_tag_text(eb->extra, is_selected, "...");
+                }
             }
 
             if (is_selected) {

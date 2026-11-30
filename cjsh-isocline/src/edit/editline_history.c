@@ -1255,27 +1255,11 @@ again:;
     char sort_label_buf[128];
     const char* sort_label = history_search_sort_label(session_sort, session_sort_key,
                                                        sort_label_buf, sizeof(sort_label_buf));
-    ssize_t selected_preview_rows = 0;
-    bool selected_has_expanded_metadata = false;
-
     if (match_count > 0) {
         const char* query = sbuf_string(eb->input);
         bool is_filtered = (query != NULL && query[0] != '\0');
-        stringbuf_t* selected_metadata_suffix = sbuf_new(env->mem);
         stringbuf_t* metadata_suffix_buffer = sbuf_new(env->mem);
-        if (selected_idx >= 0 && selected_idx < match_count) {
-            const history_entry_t* selected_entry =
-                history_snapshot_get(&snap, matches[selected_idx].hidx);
-            if (selected_entry != NULL && selected_entry->command != NULL) {
-                history_search_build_expanded_metadata(selected_metadata_suffix, selected_entry);
-                selected_has_expanded_metadata =
-                    (selected_metadata_suffix != NULL && sbuf_len(selected_metadata_suffix) > 0);
-                selected_preview_rows = edit_menu_expanded_preview_row_count(
-                    env, selected_entry->command, NULL,
-                    (selected_metadata_suffix == NULL ? NULL
-                                                      : sbuf_string(selected_metadata_suffix)));
-            }
-        }
+        stringbuf_t* selected_preview = sbuf_new(env->mem);
 
         if (showing_all_due_to_no_matches) {
             (void)sbuf_appendf(eb->extra,
@@ -1322,20 +1306,25 @@ again:;
         ssize_t available_lines = edit_menu_available_lines(
             env, eb, reserved_rows, 1, env->history_menu_max_line_count, menu_session.maximized);
 
-        ssize_t rows_for_items = available_lines;
-        ssize_t selected_preview_limit = 0;
-        if (selected_preview_rows > 0) {
-            selected_preview_limit = selected_preview_rows;
-            if (selected_preview_limit > available_lines) {
-                selected_preview_limit = available_lines;
+        ssize_t selected_preview_rows = 0;
+        bool selected_has_expanded_metadata = false;
+        if (selected_idx >= 0) {
+            const history_entry_t* selected_entry =
+                history_snapshot_get(&snap, matches[selected_idx].hidx);
+            if (selected_entry != NULL && selected_entry->command != NULL) {
+                history_search_build_expanded_metadata(metadata_suffix_buffer, selected_entry);
+                selected_has_expanded_metadata = sbuf_len(metadata_suffix_buffer) > 0;
+                const char* suffix =
+                    (selected_has_expanded_metadata ? sbuf_string(metadata_suffix_buffer) : NULL);
+                bool syntax_highlight = edit_menu_should_syntax_highlight_item_ex(
+                    env, true, menu_session.old_highlight);
+                selected_preview_rows = edit_menu_prepare_multiline_preview(
+                    env, selected_preview, selected_entry->command, syntax_highlight, suffix,
+                    available_lines, match_count);
             }
         }
-        if (selected_preview_limit > 1) {
-            rows_for_items -= (selected_preview_limit - 1);
-            if (rows_for_items < 1) {
-                rows_for_items = 1;
-            }
-        }
+        const ssize_t rows_for_items =
+            available_lines - (selected_preview_rows > 1 ? selected_preview_rows - 1 : 0);
 
         edit_menu_window_t window =
             edit_menu_window_for(env, match_count, rows_for_items, selected_idx, scroll_offset);
@@ -1354,6 +1343,13 @@ again:;
 
             const history_entry_t* entry = history_snapshot_get(&snap, matches[match_idx].hidx);
             if (entry == NULL || entry->command == NULL) {
+                continue;
+            }
+
+            bool is_selected = (match_idx == selected_idx);
+            if (is_selected && selected_preview_rows > 0 &&
+                (selected_has_expanded_metadata || selected_preview_rows > 1)) {
+                (void)sbuf_append(eb->extra, sbuf_string(selected_preview));
                 continue;
             }
 
@@ -1396,22 +1392,8 @@ again:;
             const edit_menu_preview_t preview =
                 edit_menu_preview(display, content_width - 2 - metadata_reserved_columns);
 
-            bool is_selected = (match_idx == selected_idx);
-            bool show_selected_expanded =
-                (is_selected && (selected_has_expanded_metadata || selected_preview_rows > 1));
             bool syntax_highlight_item = edit_menu_should_syntax_highlight_item_ex(
                 env, is_selected, menu_session.old_highlight);
-
-            if (show_selected_expanded) {
-                const char* expanded_metadata =
-                    (selected_metadata_suffix == NULL ? NULL
-                                                      : sbuf_string(selected_metadata_suffix));
-                (void)edit_menu_append_multiline_preview(env, eb, display, syntax_highlight_item,
-                                                         false, selected_preview_limit, NULL,
-                                                         expanded_metadata);
-                (void)sbuf_append(eb->extra, "\n");
-                continue;
-            }
 
             if (is_selected) {
                 (void)sbuf_append(eb->extra, "[ic-menu-selected]");
@@ -1456,7 +1438,7 @@ again:;
         edit_menu_append_scrollbar(env, eb, &menu_session.scrollbar, items_start, &window);
         edit_menu_append_scroll_hint(eb->extra, match_count, display_count, scroll_offset);
         sbuf_free(metadata_suffix_buffer);
-        sbuf_free(selected_metadata_suffix);
+        sbuf_free(selected_preview);
     } else {
         scroll_offset = 0;
         if (metadata_filter_applied) {

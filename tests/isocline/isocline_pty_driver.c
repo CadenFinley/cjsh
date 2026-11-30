@@ -206,6 +206,35 @@ static bool pty_custom_menu_runoff_handler(ic_keycode_t key, void* arg) {
     return true;
 }
 
+static bool pty_custom_menu_footer_height_handler(ic_keycode_t key, void* arg) {
+    (void)arg;
+    if (key != IC_KEY_F3) {
+        return false;
+    }
+    char long_description[138];
+    char preview_description[106];
+    memset(long_description, 'L', sizeof(long_description) - 1);
+    long_description[sizeof(long_description) - 1] = '\0';
+    memset(preview_description, 'P', sizeof(preview_description) - 1);
+    preview_description[sizeof(preview_description) - 1] = '\0';
+    (void)ic_enable_inline_help(true);
+    (void)ic_set_custom_menu_max_line_count(9);
+    ic_menu_item_t items[12] = {0};
+    char labels[12][16];
+    for (size_t i = 0; i < 12; ++i) {
+        (void)snprintf(labels[i], sizeof(labels[i]), "entry%02zu", i + 1);
+        items[i].label = labels[i];
+        items[i].description = (i == 0   ? long_description
+                                : i == 1 ? preview_description
+                                         : "short item description");
+    }
+    size_t selected = 0;
+    if (ic_show_menu("custom actions: ", items, 12, &selected)) {
+        (void)ic_set_buffer(labels[selected]);
+    }
+    return true;
+}
+
 static bool pty_menu_viewport_handler(ic_keycode_t key, void* arg) {
     if (key != IC_KEY_F3) {
         return false;
@@ -696,6 +725,12 @@ static int run_case(const char* scenario) {
                 return 6;
             }
             ic_set_command_palette_entry_handler(menu_dismiss_palette_handler, NULL);
+        } else if (strstr(scenario, "_custom_footer_height") != NULL) {
+            initial_input = "keep";
+            if (!ic_bind_key(IC_KEY_F3, IC_KEY_ACTION_RUNOFF)) {
+                return 6;
+            }
+            ic_set_unhandled_key_handler(pty_custom_menu_footer_height_handler, NULL);
         } else if (strstr(scenario, "_custom") != NULL) {
             initial_input = "keep";
             if (!ic_bind_key(IC_KEY_F3, IC_KEY_ACTION_RUNOFF)) {
@@ -948,11 +983,20 @@ static int run_case(const char* scenario) {
         } else if (strstr(scenario, "_palette") != NULL) {
             char labels[120][16];
             ic_command_palette_entry_t entries[120] = {0};
+            const bool long_tag = (strstr(scenario, "_long_tag") != NULL);
+            if (long_tag) {
+                (void)ic_enable_inline_help(true);
+            }
             for (size_t i = 0; i < 120; ++i) {
                 (void)snprintf(labels[i], sizeof(labels[i]), "entry%03zu", i);
                 entries[i].id = labels[i];
                 entries[i].name = labels[i];
                 entries[i].keywords = "zzviewport";
+                if (i == 0 && long_tag) {
+                    entries[i].description =
+                        "(custom) Display actions for the current directory and all of its "
+                        "subdirectories";
+                }
             }
             if (!ic_set_command_palette_entries(entries, 120)) {
                 return 6;
@@ -1074,8 +1118,14 @@ static int run_case(const char* scenario) {
     } else if (strcmp(scenario, "history_search_scroll") == 0 ||
                strcmp(scenario, "history_search_menu_off") == 0 ||
                strcmp(scenario, "history_search_all_off") == 0 ||
-               strcmp(scenario, "history_search_footer") == 0) {
-        initial_input = "history";
+               strcmp(scenario, "history_search_footer") == 0 ||
+               strcmp(scenario, "history_search_footer_height") == 0) {
+        if (strcmp(scenario, "history_search_footer_height") == 0) {
+            initial_input = "historyheight";
+            (void)ic_set_history_menu_max_line_count(9);
+        } else {
+            initial_input = "history";
+        }
         if (strcmp(scenario, "history_search_menu_off") == 0) {
             (void)ic_set_mouse_clicking_mode(IC_MOUSE_CLICKING_MENU_ONLY);
         } else if (strcmp(scenario, "history_search_all_off") == 0) {
@@ -1084,7 +1134,19 @@ static int run_case(const char* scenario) {
             (void)ic_enable_mouse_clicking(true);
         }
         ic_history_clear();
-        if (strcmp(scenario, "history_search_footer") == 0) {
+        if (strcmp(scenario, "history_search_footer_height") == 0) {
+            char entry[192];
+            for (int i = 1; i <= 12; ++i) {
+                (void)snprintf(entry, sizeof(entry), "historyheight entry %02d ", i);
+                const size_t length = strlen(entry);
+                const size_t target_length = (i == 12 ? 148 : 115);
+                const char fill = (i == 12 ? 'L' : i == 11 ? 'P' : 'Q');
+                memset(entry + length, fill, target_length - length);
+                entry[target_length] = '\0';
+                ic_history_add(entry);
+            }
+            (void)ic_enable_inline_help(true);
+        } else if (strcmp(scenario, "history_search_footer") == 0) {
             (void)ic_enable_inline_help(true);
             for (int i = 1; i <= 30; ++i) {
                 char entry[32];

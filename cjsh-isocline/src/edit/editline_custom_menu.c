@@ -97,8 +97,7 @@ static ssize_t custom_menu_search(const ic_menu_item_t* items, ssize_t item_coun
 
 static void custom_menu_render_item(ic_env_t* env, editor_t* eb, stringbuf_t* display_buffer,
                                     const ic_menu_item_t* item, const custom_menu_match_t* match,
-                                    bool is_filtered, bool is_selected,
-                                    ssize_t selected_preview_limit) {
+                                    bool is_filtered, bool is_selected) {
     if (env == NULL || eb == NULL || display_buffer == NULL || item == NULL || match == NULL) {
         return;
     }
@@ -115,16 +114,6 @@ static void custom_menu_render_item(ic_env_t* env, editor_t* eb, stringbuf_t* di
         return;
     }
 
-    // Keep ordinary entries compact, but let the focused item's description use the same
-    // multi-row preview treatment as history search. This makes long descriptions readable
-    // without allowing every entry to consume the menu viewport.
-    if (is_selected && item->description != NULL && item->description[0] != '\0' &&
-        selected_preview_limit > 1) {
-        (void)edit_menu_append_multiline_preview(env, eb, display, false, false,
-                                                 selected_preview_limit, NULL, NULL);
-        (void)sbuf_append(eb->extra, "\n");
-        return;
-    }
     const edit_menu_preview_t preview =
         edit_menu_preview(display, edit_menu_content_width(env) - 2);
 
@@ -257,34 +246,26 @@ again:;
                                session_case_sensitive ? "sensitive" : "insensitive", mouse_suffix);
         }
 
-        if (selected_idx >= 0 && selected_idx < match_count) {
-            const ic_menu_item_t* selected_item = &items[matches[selected_idx].item_idx];
-            if (selected_item->description != NULL && selected_item->description[0] != '\0') {
-                sbuf_clear(display_buffer);
-                (void)sbuf_append(display_buffer, selected_item->label);
-                (void)sbuf_append(display_buffer, " - ");
-                (void)sbuf_append(display_buffer, selected_item->description);
-                selected_preview_limit =
-                    edit_menu_multiline_preview_row_count(env, sbuf_string(display_buffer));
-            }
-        }
-
         const ssize_t reserved_rows =
             edit_menu_input_rows(env, eb) +
             edit_menu_rendered_rows(env, eb, sbuf_string(eb->extra)) +
             (!env->no_help ? edit_menu_rendered_rows(env, eb, k_custom_menu_footer) : 0) + 1;
         ssize_t available_lines = edit_menu_available_lines(
             env, eb, reserved_rows, 1, env->custom_menu_max_line_count, menu_session.maximized);
-        if (selected_preview_limit > available_lines) {
-            selected_preview_limit = available_lines;
+        stringbuf_t* selected_preview = sbuf_new(env->mem);
+        const ic_menu_item_t* selected_item = &items[matches[selected_idx].item_idx];
+        if (available_lines > 1 && selected_item->description != NULL &&
+            selected_item->description[0] != '\0') {
+            sbuf_clear(display_buffer);
+            (void)sbuf_append(display_buffer, selected_item->label);
+            (void)sbuf_append(display_buffer, " - ");
+            (void)sbuf_append(display_buffer, selected_item->description);
+            selected_preview_limit = edit_menu_prepare_multiline_preview(
+                env, selected_preview, sbuf_string(display_buffer), false, NULL, available_lines,
+                match_count);
         }
-        ssize_t rows_for_items = available_lines;
-        if (selected_preview_limit > 1) {
-            rows_for_items -= selected_preview_limit - 1;
-            if (rows_for_items < 1) {
-                rows_for_items = 1;
-            }
-        }
+        const ssize_t rows_for_items =
+            available_lines - (selected_preview_limit > 1 ? selected_preview_limit - 1 : 0);
         edit_menu_window_t window =
             edit_menu_window_for(env, match_count, rows_for_items, selected_idx, scroll_offset);
         last_display_count = window.display_count;
@@ -301,9 +282,14 @@ again:;
             if (match->item_idx < 0 || match->item_idx >= item_count) {
                 continue;
             }
+            if (match_idx == selected_idx && selected_preview_limit > 1) {
+                (void)sbuf_append(eb->extra, sbuf_string(selected_preview));
+                continue;
+            }
             custom_menu_render_item(env, eb, display_buffer, &items[match->item_idx], match,
-                                    is_filtered, match_idx == selected_idx, selected_preview_limit);
+                                    is_filtered, match_idx == selected_idx);
         }
+        sbuf_free(selected_preview);
         edit_menu_append_scrollbar(env, eb, &menu_session.scrollbar, items_start, &window);
         edit_menu_append_scroll_hint(eb->extra, match_count, last_display_count, scroll_offset);
     } else {
