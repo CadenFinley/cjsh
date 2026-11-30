@@ -193,10 +193,6 @@ bool is_simple_command_candidate(std::string_view cmdline) {
     return seen_non_space;
 }
 
-bool contains_tilde_character(std::string_view token) {
-    return token.find('~') != std::string_view::npos;
-}
-
 bool requires_glob_expansion_or_unescape(std::string_view token) {
     if (token.find_first_of("*?[") != std::string_view::npos ||
         token.find('\x1F') != std::string_view::npos) {
@@ -342,28 +338,19 @@ bool handle_arithmetic_expansion(std::string_view text, size_t idx, size_t pos, 
     return false;
 }
 
-bool handle_double_bracket_open(const std::string& command, size_t i, std::string& current,
-                                DelimiterState& delimiters, size_t& index_increment) {
-    if (delimiters.in_quotes || i + 1 >= command.length() || command[i + 1] != '[') {
+bool append_double_bracket(const std::string& command, size_t& i, std::string& current,
+                           DelimiterState& delimiters) {
+    const char bracket = command[i];
+    if (bracket != '[' && bracket != ']') {
         return false;
     }
-    delimiters.bracket_depth++;
-    current += command[i];
-    current += command[i + 1];
-    index_increment = 1;
-    return true;
-}
-
-bool handle_double_bracket_close(const std::string& command, size_t i, std::string& current,
-                                 DelimiterState& delimiters, size_t& index_increment) {
-    if (delimiters.in_quotes || delimiters.bracket_depth <= 0 || i + 1 >= command.length() ||
-        command[i + 1] != ']') {
+    if (delimiters.in_quotes || i + 1 >= command.size() || command[i + 1] != bracket ||
+        (bracket == ']' && delimiters.bracket_depth <= 0)) {
         return false;
     }
-    delimiters.bracket_depth--;
-    current += command[i];
-    current += command[i + 1];
-    index_increment = 1;
+    delimiters.bracket_depth += bracket == '[' ? 1 : -1;
+    (void)current.append(command, i, 2);
+    ++i;
     return true;
 }
 
@@ -1333,35 +1320,14 @@ std::vector<std::string> Parser::parse_command(const std::string& cmdline) {
         }
     }
 
-    if (simple_candidate && !args.empty() && !config::is_posix_mode()) {
-        auto alias_it = aliases.find(args[0]);
-        if (alias_it == aliases.end()) {
-            bool has_tilde = std::any_of(args.begin(), args.end(), [](const std::string& token) {
-                return contains_tilde_character(token);
-            });
-
-            bool needs_custom_ifs_split = false;
-            auto ifs_it = env_vars.find("IFS");
-            if (ifs_it != env_vars.end()) {
-                const std::string& ifs_value = ifs_it->second;
-                for (char delimiter : ifs_value) {
-                    if (delimiter == ' ' || delimiter == '\t' || delimiter == '\n') {
-                        continue;
-                    }
-                    needs_custom_ifs_split = std::any_of(
-                        args.begin(), args.end(), [delimiter](const std::string& token) {
-                            return token.find(delimiter) != std::string::npos;
-                        });
-                    if (needs_custom_ifs_split) {
-                        break;
-                    }
-                }
-            }
-
-            if (!has_tilde && !contains_internal_substitution_markers(cmdline) &&
-                !needs_custom_ifs_split) {
-                return args;
-            }
+    if (simple_candidate && !config::is_posix_mode() &&
+        aliases.find(args.front()) == aliases.end() && cmdline.find('~') == std::string::npos) {
+        const auto ifs = env_vars.find("IFS");
+        if (ifs == env_vars.end() || ifs->second.find_first_not_of(" \t\n") == std::string::npos ||
+            std::none_of(args.begin(), args.end(), [&](const std::string& arg) {
+                return arg.find_first_of(ifs->second) != std::string::npos;
+            })) {
+            return args;
         }
     }
 
@@ -1605,42 +1571,28 @@ std::vector<Command> Parser::parse_pipeline(const std::string& command) {
     DelimiterState delimiters;
 
     for (size_t i = 0; i < command.length(); ++i) {
-        if (delimiters.update_quote(command[i])) {
-            current += command[i];
-        } else if (!delimiters.in_quotes && command[i] == '(') {
-            delimiters.paren_depth++;
-            current += command[i];
-        } else if (!delimiters.in_quotes && command[i] == ')') {
-            delimiters.paren_depth--;
-            current += command[i];
-        } else if (command[i] == '[') {
-            size_t increment = 0;
-            if (handle_double_bracket_open(command, i, current, delimiters, increment)) {
-                i += increment;
-            } else {
-                current += command[i];
-            }
-        } else if (command[i] == ']') {
-            size_t increment = 0;
-            if (handle_double_bracket_close(command, i, current, delimiters, increment)) {
-                i += increment;
-            } else {
-                current += command[i];
-            }
-        } else if (command[i] == '|' && !delimiters.in_quotes && delimiters.paren_depth == 0 &&
-                   delimiters.bracket_depth == 0) {
-            if (i > 0 && command[i - 1] == '>') {
-                current += command[i];
-            } else {
-                if (!current.empty()) {
-                    command_parts.push_back(std::move(current));
-                    current.clear();
-                    current.reserve(command.length() / 4);
-                }
-            }
-        } else {
-            current += command[i];
+        const char ch = command[i];
+        if (delimiters.update_quote(ch) || delimiters.in_quotes) {
+            current += ch;
+            continue;
         }
+        if (append_double_bracket(command, i, current, delimiters)) {
+            continue;
+        }
+        if (ch == '(') {
+            ++delimiters.paren_depth;
+        } else if (ch == ')') {
+            --delimiters.paren_depth;
+        } else if (ch == '|' && delimiters.paren_depth == 0 && delimiters.bracket_depth == 0 &&
+                   (i == 0 || command[i - 1] != '>')) {
+            if (!current.empty()) {
+                command_parts.push_back(std::move(current));
+                current.clear();
+                current.reserve(command.length() / 4);
+            }
+            continue;
+        }
+        current += ch;
     }
 
     if (!current.empty()) {
@@ -1654,9 +1606,6 @@ std::vector<Command> Parser::parse_pipeline(const std::string& command) {
         Command cmd;
         std::string cmd_part = cmd_str;
 
-        bool is_background = false;
-        bool auto_background_on_stop = false;
-        bool auto_background_on_stop_silent = false;
         std::string trimmed = trim_trailing_whitespace(cmd_part);
 
         // ! applies to the pipeline result, not just the first stage's child status.
@@ -1681,68 +1630,25 @@ std::vector<Command> Parser::parse_pipeline(const std::string& command) {
             }
         }
 
-        if (trimmed.size() >= 3 && trimmed.substr(trimmed.size() - 3) == "&^!") {
-            size_t amp_index = trimmed.size() - 3;
-
-            if (!is_char_escaped(trimmed, amp_index)) {
-                bool inside_arithmetic =
-                    is_ampersand_inside_arithmetic_or_brackets(trimmed, amp_index, true);
-
-                if (!inside_arithmetic) {
-                    auto_background_on_stop = true;
-                    auto_background_on_stop_silent = true;
-                    cmd_part = trim_trailing_whitespace(trimmed.substr(0, trimmed.size() - 3));
-                    trimmed = trim_trailing_whitespace(cmd_part);
-                }
-            }
-        } else if (trimmed.size() >= 2 && trimmed.substr(trimmed.size() - 2) == "&^") {
-            size_t amp_index = trimmed.size() - 2;
-
-            if (!is_char_escaped(trimmed, amp_index)) {
-                bool inside_arithmetic =
-                    is_ampersand_inside_arithmetic_or_brackets(trimmed, amp_index, true);
-
-                if (!inside_arithmetic) {
-                    auto_background_on_stop = true;
-                    cmd_part = trim_trailing_whitespace(trimmed.substr(0, trimmed.size() - 2));
-                    trimmed = trim_trailing_whitespace(cmd_part);
-                }
+        const bool silent = !trimmed.empty() && trimmed.back() == '!';
+        const std::string_view stop_suffix = silent ? "&^!" : "&^";
+        if (trimmed.size() >= stop_suffix.size()) {
+            const size_t amp_index = trimmed.size() - stop_suffix.size();
+            if (trimmed.compare(amp_index, stop_suffix.size(), stop_suffix) == 0 &&
+                !is_char_escaped(trimmed, amp_index) &&
+                !is_ampersand_inside_arithmetic_or_brackets(trimmed, amp_index, true)) {
+                cmd.auto_background_on_stop = true;
+                cmd.auto_background_on_stop_silent = silent;
+                cmd_part = trim_trailing_whitespace(trimmed.substr(0, amp_index));
+                trimmed = cmd_part;
             }
         }
 
         if (!trimmed.empty() && trimmed.back() == '&' &&
-            !is_char_escaped(trimmed, trimmed.size() - 1)) {
-            size_t amp_index = trimmed.size() - 1;
-            bool inside_arithmetic =
-                is_ampersand_inside_arithmetic_or_brackets(trimmed, amp_index, false);
-
-            if (!inside_arithmetic) {
-                size_t amp_pos = cmd_part.rfind('&');
-                if (amp_pos != std::string::npos && amp_pos + 1 < cmd_part.length()) {
-                    size_t next_non_ws = amp_pos + 1;
-                    while (next_non_ws < cmd_part.length() &&
-                           (std::isspace(cmd_part[next_non_ws]) != 0)) {
-                        next_non_ws++;
-                    }
-
-                    is_background =
-                        next_non_ws >= cmd_part.length() || cmd_part[next_non_ws] != '>';
-                } else {
-                    is_background = true;
-                }
-            }
-        }
-
-        if (is_background) {
+            !is_char_escaped(trimmed, trimmed.size() - 1) &&
+            !is_ampersand_inside_arithmetic_or_brackets(trimmed, trimmed.size() - 1, false)) {
             cmd.background = true;
             cmd_part = trim_trailing_whitespace(trimmed.substr(0, trimmed.length() - 1));
-        }
-
-        if (auto_background_on_stop) {
-            cmd.auto_background_on_stop = true;
-        }
-        if (auto_background_on_stop_silent) {
-            cmd.auto_background_on_stop_silent = true;
         }
 
         // preserve source for structured commands that must re-enter the interpreter.
@@ -2085,9 +1991,6 @@ std::vector<Command> Parser::parse_pipeline(const std::string& command) {
         variableExpander->expand_command_redirection_paths(cmd);
 
         if (cjsh_env::shell_variable_is_set("HOME")) {
-            if (!variableExpander) {
-                variableExpander = std::make_unique<VariableExpander>(shell, env_vars);
-            }
             variableExpander->expand_command_paths_with_home(
                 cmd, cjsh_env::get_shell_variable_value("HOME"));
         }
@@ -2237,13 +2140,11 @@ std::vector<LogicalCommand> Parser::parse_logical_commands(const std::string& co
             continue;
         }
 
-        if (!delimiters.in_quotes && command[i] == '[') {
-            size_t increment = 0;
-            if (handle_double_bracket_open(command, i, current, delimiters, increment)) {
-                i += increment;
-                continue;
-            }
+        if (append_double_bracket(command, i, current, delimiters)) {
+            continue;
+        }
 
+        if (!delimiters.in_quotes && command[i] == '[') {
             bool is_test_bracket = (i == 0 || command[i - 1] == ' ' || command[i - 1] == '\t' ||
                                     command[i - 1] == ';' || command[i - 1] == '\n');
             if (is_test_bracket) {
@@ -2254,12 +2155,6 @@ std::vector<LogicalCommand> Parser::parse_logical_commands(const std::string& co
         }
 
         if (!delimiters.in_quotes && command[i] == ']') {
-            size_t increment = 0;
-            if (handle_double_bracket_close(command, i, current, delimiters, increment)) {
-                i += increment;
-                continue;
-            }
-
             if (single_bracket_depth > 0) {
                 bool is_test_close =
                     (i + 1 >= command.length() || command[i + 1] == ' ' || command[i + 1] == '\t' ||

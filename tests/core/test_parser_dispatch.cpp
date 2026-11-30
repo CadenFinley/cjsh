@@ -305,6 +305,22 @@ void test_redirection_argument_boundaries(Parser& parser) {
            "attached duplication, input, and stderr append descriptors retain their meaning");
 }
 
+void test_pipeline_background(Parser& parser) {
+    const auto stopped = parser.parse_pipeline(": &^ | : &^!  ");
+    expect(stopped.size() == 2 && stopped[0].auto_background_on_stop &&
+               !stopped[0].auto_background_on_stop_silent && stopped[1].auto_background_on_stop &&
+               stopped[1].auto_background_on_stop_silent && stopped[1].original_text == ":",
+           "only &^! selects silent backgrounding when a command stops");
+
+    const auto background = parser.parse_pipeline(": &  ");
+    expect(background.size() == 1 && background[0].background && background[0].original_text == ":",
+           "trailing whitespace does not change a background operator");
+    const auto escaped = parser.parse_pipeline(": \\&^!");
+    expect(escaped.size() == 1 && !escaped[0].auto_background_on_stop &&
+               escaped[0].args == std::vector<std::string>({":", "&^!"}),
+           "an escaped ampersand keeps &^! in the argument");
+}
+
 void test_repeated_expansion(Parser& parser) {
     for (const char* value : {"first", "second", ""}) {
         shell->execute(std::string("profile_value='") + value + "'");
@@ -332,6 +348,8 @@ void test_repeated_expansion(Parser& parser) {
     parser.set_aliases({});
     shell->execute("profile_value='a:b c'");
     shell->execute("IFS=:");
+    expect(parser.parse_command("echo a:b") == std::vector<std::string>({"echo", "a", "b"}),
+           "a custom IFS delimiter splits a plain argument");
     expect(parser.parse_command("echo $profile_value") ==
                std::vector<std::string>({"echo", "a", "b c"}),
            "field splitting uses changed IFS");
@@ -503,6 +521,7 @@ int main() {
     test_execution();
     test_escaped_whitespace(*shell->get_parser());
     test_redirection_argument_boundaries(*shell->get_parser());
+    test_pipeline_background(*shell->get_parser());
     test_redirection_path_expansion();
     test_repeated_expansion(*shell->get_parser());
     test_simple_glob_matches_libc();
