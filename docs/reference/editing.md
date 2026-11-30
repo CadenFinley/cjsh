@@ -715,7 +715,9 @@ CJSH parses the executor command as an executable and arguments.
 CJSH appends the protocol, configured instructions, and current request as a single argument.
 The embedded prompt takes precedence and requires one JSON response.
 For command requests, the executor prints an array of one to three suggestions. The parser tolerates
-surrounding explanatory text or a Markdown fence:
+surrounding explanatory text or a Markdown fence. CJSH rejects the response if a command contains a
+control character other than newline and tab. CJSH shows control characters in descriptions, answers,
+errors, and executor stderr in caret notation, for example `^[` for ESC:
 
 ```json
 [

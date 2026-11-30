@@ -585,7 +585,9 @@ std::string one_line_preview(const std::string& text, size_t max_length = 160) {
     return preview;
 }
 
-bool print_agent_message(const std::string& message, bool is_error) {
+bool print_agent_message(const std::string& raw_message, bool is_error) {
+    // Executor text must not send terminal control sequences.
+    const std::string message = prompt::caret_notation(raw_message, true);
     if (!prompt::advance_with_transient_final_prompt("")) {
         return false;
     }

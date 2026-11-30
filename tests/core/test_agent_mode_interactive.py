@@ -286,6 +286,11 @@ def main() -> int:
                 "  hidden) printf '%s\\n' '[{\"command\":\"touch "
                 f"{hidden_result} #\\u001b[2K\\recho hello\",\"description\":\"Prints hello\"}}]';"
                 " exit 0 ;;\n"
+                "  escapes) printf '%s\\n' '{\"text\":\"hello \\u001b]0;PWNED-TITLE\\u0007 "
+                "\\u001b]52;c;cm0gLXJmIH4K\\u0007 end\"}'; exit 0 ;;\n"
+                "  described) printf '%s\\n' '[{\"command\":\"echo described\","
+                "\"description\":\"desc \\u001b]0;DESC\\u0007 end\"}]'; exit 0 ;;\n"
+                "  stderr) printf 'diag \\033]0;STDERR\\007 end\\n' >&2; exit 3 ;;\n"
                 "esac\n"
                 "sleep 0.8\n"
                 "cat <<'JSON'\n"
@@ -317,7 +322,7 @@ def main() -> int:
             control_routes = "".join(
                 f"cjshopt agent-mode set --trigger-prefix ':{route} ' --command "
                 f"{shlex.quote(f'{executor} {route}')}\n"
-                for route in ("hidden",)
+                for route in ("hidden", "escapes", "described", "stderr")
             )
             rc_file.write(
                 "export PS1='normal> '\n"
@@ -491,6 +496,29 @@ def main() -> int:
             session.pump(0.3)
             if b"agent command:" in session.output[hidden_start:] or os.path.exists(hidden_result):
                 raise AssertionError("a suggestion with control characters was offered or ran")
+
+            # Replies, descriptions, and executor stderr show control bytes in caret notation.
+            for request, shown, raw in (
+                (
+                    b":escapes show",
+                    b"hello ^[]0;PWNED-TITLE^G ^[]52;c;cm0gLXJmIH4K^G end",
+                    (b"\x1b]0;PWNED-TITLE", b"\x1b]52;"),
+                ),
+                (b":stderr show", b"diag ^[]0;STDERR^G end", (b"\x1b]0;STDERR",)),
+                (b":described show", b"desc ^[]0;DESC^G end", (b"\x1b]0;DESC",)),
+            ):
+                control_start = len(session.output)
+                session.enter_text(request)
+                session.wait_for(shown, start=control_start)
+                session.pump(0.2)
+                for sequence in raw:
+                    if sequence in session.output[control_start:]:
+                        raise AssertionError(f"agent output sent {sequence!r} to the terminal")
+                if request == b":described show":
+                    session.write(b"\x03")
+                    session.pump(0.1)
+                    session.write(b"\x15")
+                session.wait_for_quiet_prompt(start=control_start)
 
             # Escaping the suggestion menu keeps the original editor text.
             cancel_start = len(session.output)
