@@ -266,9 +266,10 @@ class InteractiveTests(unittest.TestCase):
         session.run_command(b"echo persisted-without-config")
         path = self.home / ".cache/cjsh/history.txt"
         self.assertIn("echo persisted-without-config", path.read_text())
+        original = path.read_bytes()
         session.run_command(b"cjshopt set-history-max 0")
         session.run_command(b"echo not-recorded")
-        self.assertEqual(path.read_text(), "")
+        self.assertEqual(path.read_bytes(), original)
         session.run_command(b"cjshopt set-history-max 3")
         for number in range(5):
             session.run_command(f"echo retained-{number}".encode())

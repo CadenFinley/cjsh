@@ -1702,7 +1702,8 @@ Adjust the number of entries stored in the persistent history file.
 cjshopt set-history-max <number|default|status>
 ```
 
-- Provide any non-negative number (0 disables history persistence entirely)
+- Provide a non-negative number. `0` disables persistence and preserves existing entries.
+- Values above `5000` are reduced to `5000`.
 - Use `default` to restore the built-in limit of **1000** entries
 - Use `status` (or `--status`) to display the current setting
 

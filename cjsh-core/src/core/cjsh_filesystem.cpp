@@ -52,6 +52,7 @@
 #include <utility>
 #include <vector>
 
+#include "completion_history.h"
 #include "error_out.h"
 #include "parser.h"
 #include "shell.h"
@@ -1403,7 +1404,7 @@ bool initialize_cjsh_directories() {
 // prepare the selected history path, including early requests from startup code.
 // failure disables disk persistence without disabling history itself or input.
 void initialize_history_storage() {
-    if (!config::history_enabled) {
+    if (!config::history_enabled || completion_history::get_history_max_entries() == 0) {
         return;
     }
     (void)initialize_cjsh_directories();

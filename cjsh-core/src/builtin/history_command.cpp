@@ -36,9 +36,11 @@
 #include <iomanip>
 #include <iostream>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "cjsh_filesystem.h"
+#include "completion_history.h"
 #include "error_out.h"
 #include "history_file_utils.h"
 #include "numeric_utils.h"
@@ -51,24 +53,19 @@ int history_command(const std::vector<std::string>& args) {
                        "Display command history, optionally limiting to COUNT entries."})) {
             return 0;
         }
-        cjsh_filesystem::initialize_history_storage();
-
-        auto read_result = cjsh_filesystem::read_file_content(
-            cjsh_filesystem::g_cjsh_history_path().string(), true);
-
         std::string content;
-        if (read_result.is_error()) {
-            // A reader must never truncate a file that another session may be
-            // committing. Initialization creates storage only when appropriate.
-            if (!config::history_persistence_enabled) {
+        if (completion_history::get_history_max_entries() > 0) {
+            cjsh_filesystem::initialize_history_storage();
+            const auto& path = cjsh_filesystem::g_cjsh_history_path();
+            auto read_result = cjsh_filesystem::read_file_content(path.string(), true);
+            if (read_result.is_ok()) {
+                content = std::move(read_result.value());
+            } else if (!config::history_persistence_enabled) {
                 return 1;
-            }
-            if (cjsh_filesystem::file_exists(cjsh_filesystem::g_cjsh_history_path())) {
+            } else if (cjsh_filesystem::file_exists(path)) {
                 print_error({ErrorType::RUNTIME_ERROR, "history", read_result.error(), {}});
                 return 1;
             }
-        } else {
-            content = read_result.value();
         }
 
         std::vector<std::string> entries = history_file_utils::parse_history_entries(content);

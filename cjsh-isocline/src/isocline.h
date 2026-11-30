@@ -507,9 +507,11 @@ void ic_style_close(void);
 /// Readline input history.
 /// \{
 
+#define IC_HISTORY_MAX_ENTRIES 5000
+
 /// Enable history.
 /// Use a \a NULL filename to not persist the history. Use -1 for max_entries to
-/// get the default (200).
+/// select the default (200). Values above IC_HISTORY_MAX_ENTRIES use that limit.
 void ic_set_history(const char* fname, long max_entries);
 
 /// Remove the last entry in the history.

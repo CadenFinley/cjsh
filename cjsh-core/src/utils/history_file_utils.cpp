@@ -35,6 +35,7 @@
 #include <vector>
 
 #include "cjsh_filesystem.h"
+#include "completion_history.h"
 #include "isocline.h"
 
 namespace history_file_utils {
@@ -66,6 +67,9 @@ std::vector<std::string> parse_history_entries(const std::string& history_conten
 }
 
 std::vector<std::string> read_history_entries(const std::string& history_path) {
+    if (completion_history::get_history_max_entries() == 0) {
+        return {};
+    }
     auto read_result = cjsh_filesystem::read_file_content(history_path, true);
     if (read_result.is_error()) {
         return {};

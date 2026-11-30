@@ -588,6 +588,7 @@ cjshopt set-history-max default
 # Check current setting
 cjshopt set-history-max status
 ```
+`0` disables persistence without erasing saved entries. Values above `5000` become `5000`.
 
 **History File:**
 History is stored at `~/.cache/cjsh/history.txt`. Each entry is prefixed by a metadata line in the
@@ -1149,7 +1150,7 @@ cjshopt hint-delay 100  # 100ms delay before showing hints
 cjshopt inline-help on
 
 # History
-cjshopt set-history-max 10000
+cjshopt set-history-max 5000
 
 # Key bindings
 cjshopt keybind profile set emacs

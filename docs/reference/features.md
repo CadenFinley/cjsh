@@ -132,7 +132,7 @@ for full details.
          consecutive confirmation
      - `cjshopt agent-mode …` for user-provided command-writing executors
      - `cjshopt keybind …` and `cjshopt keybind ext …` for keymap management
-    - `cjshopt set-history-max` to adjust persistent history size (0 or more entries; no upper limit)
+    - `cjshopt set-history-max` to adjust persistent history size (0 to 5000 entries)
     - `shopt -s huponexit` sends SIGHUP to background jobs on exit. Native interactive shells
         enable it by default; noninteractive shells default to off.
 - **Generated config skeletons** – `cjshopt generate-env`, `cjshopt generate-profile`,

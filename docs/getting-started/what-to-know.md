@@ -183,7 +183,7 @@ cjsh leaves directory listing behavior up to your configuration. Add an `ls` wra
 - **Directory-aware history:** Use `cjshopt history-directory on` to recall commands from the current directory, `cjshopt history-directory-subdirs on` to include nested directories, and `cjshopt history-directory-parents on` to include all ancestors up to `/`. All three default to off; subdirs and parents work independently and exclude sibling branches. In the history menu, `Alt+D`, `Alt+N`, and `Alt+P` toggle these settings temporarily.
 - **History search case sensitivity:** Matching is case-sensitive by default; adjust with `cjshopt history-search-case on|off|status` to set the default for every session.
 - **Persistence:** History entries are stored in `~/.cache/cjsh/history.txt`; duplicate commands are suppressed by default. Concurrent writers lock a sibling `.lock` file and atomically replace complete snapshots, preserving command metadata and frequency counts. Unsubmitted input stays private to its session. Existing history-file symlinks retain their targets and share the target lock. A killed writer can leave a private `.tmp.*` file; readers ignore it.
-- **Retention:** Adjust limits with `cjshopt set-history-max <number|default|status>` (any non-negative value; default 1000 entries).
+- **Retention:** Adjust limits with `cjshopt set-history-max <number|default|status>` (0 to 5000 entries; default 1000). A value of 0 disables persistence without erasing saved entries.
 
 ---
 
@@ -376,7 +376,7 @@ cjshopt visible-whitespace on
 cjshopt keybind profile set vim
 
 # Increase history retention
-cjshopt set-history-max 20000
+cjshopt set-history-max 5000
 ```
 
 Run `cjshopt --help` for a complete list of interactive toggles and their detailed help screens.

@@ -58,7 +58,6 @@
 #include "stringbuf.h"
 
 #define IC_DEFAULT_HISTORY (200)
-#define IC_ABSOLUTE_MAX_HISTORY (5000)
 
 struct history_s {
     const char* fname;
@@ -1527,8 +1526,8 @@ ic_private void history_load_from(history_t* h, const char* fname, long max_entr
         h->max_entries = 0;
     } else if (max_entries < 0) {
         h->max_entries = IC_DEFAULT_HISTORY;
-    } else if (max_entries > IC_ABSOLUTE_MAX_HISTORY) {
-        h->max_entries = IC_ABSOLUTE_MAX_HISTORY;
+    } else if (max_entries > IC_HISTORY_MAX_ENTRIES) {
+        h->max_entries = IC_HISTORY_MAX_ENTRIES;
     } else {
         h->max_entries = max_entries;
     }

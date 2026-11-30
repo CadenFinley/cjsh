@@ -370,11 +370,11 @@ int set_history_max_command(const std::vector<std::string>& args) {
         cjshopt_subcommand_usage("set-history-max"),
         "",
         "Configure the maximum number of entries written to the history file.",
-        "Use 0 to disable history persistence entirely.",
+        "Use 0 to disable history persistence and preserve the file.",
         "Use 'default' to restore the built-in limit (" +
             std::to_string(get_history_default_history_limit()) + " entries).",
         "Use 'status' to view the current setting.",
-        "Minimum value: " + std::to_string(get_history_min_history_limit()) + " (no upper limit)."};
+        "Values above " + std::to_string(IC_HISTORY_MAX_ENTRIES) + " use that limit."};
 
     NumericLimitCommandSpec spec{
         "set-history-max",

@@ -1460,6 +1460,9 @@ const HistoryCache* cached_history_records(bool ranked) {
 bool collect_history_completion_matches(ic_completion_env_t* cenv, const char* prefix,
                                         HistoryCompletionBatch& batch, bool rank_by_usage = false,
                                         bool include_file_matches = false) {
+    if (completion_history::get_history_max_entries() == 0) {
+        return false;
+    }
     std::string prefix_str;
     size_t prefix_len = 0;
     if (!prepare_prefix_state(cenv, prefix, prefix_str, prefix_len)) {

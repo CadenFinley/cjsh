@@ -996,8 +996,11 @@ class StartupTests(unittest.TestCase):
                     self.assertEqual(result.stderr, "")
                     self.assertEqual(earlier.read_text(), original)
                     expected = [] if limit == 0 else ["echo second", "echo third"]
-                    self.assertEqual([line for line in selected.read_text().splitlines()
-                                      if not line.startswith("#")], expected)
+                    if limit == 0:
+                        self.assertEqual(selected.read_text(), original)
+                    else:
+                        self.assertEqual([line for line in selected.read_text().splitlines()
+                                          if not line.startswith("#")], expected)
                     self.assertEqual([line.strip() for line in result.stdout.splitlines()],
                                      [f"{index}  {command}" for index, command in enumerate(expected)])
 
@@ -1017,7 +1020,20 @@ class StartupTests(unittest.TestCase):
                 self.assertEqual([line.strip() for line in result.stdout.splitlines()], [
                     "History file will retain up to 2 entries.",
                     "0  echo second", "1  echo third", "History persistence disabled."])
-                self.assertEqual(history.read_text(), "")
+                self.assertEqual([line for line in history.read_text().splitlines()
+                                  if not line.startswith("#")], ["echo second", "echo third"])
+
+    def test_history_reports_the_effective_limit(self):
+        history = self.home / "selected-history"
+        self.env["CJSH_HISTORY_FILE"] = str(history)
+        commands = [f"echo saved-{index}" for index in range(5002)]
+        history.write_text("\n".join(commands) + "\n")
+        result = self.run_shell("--no-config", "-c",
+                                "cjshopt set-history-max 20000; cjshopt set-history-max status")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("History file retains up to 5000 entries.", result.stdout)
+        self.assertEqual([line for line in history.read_text().splitlines()
+                          if not line.startswith("#")], commands[-5000:])
 
     def test_startup_history_limit_respects_final_persistence_flags(self):
         history = self.home / "selected-history"
