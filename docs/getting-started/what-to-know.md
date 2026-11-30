@@ -167,7 +167,8 @@ cjshopt current-line-number-highlight on|off|status
 
 ### Smart `cd`
 **Status:** Enabled  
-Smart `cd` adds fuzzy directory matching for quick navigation between directories.
+Smart `cd` reports interactive suggestions when a requested directory does not exist. Select a
+suggestion, then run `cd` with that directory to change to it.
 
 ### Directory Listings
 cjsh leaves directory listing behavior up to your configuration. Add an `ls` wrapper, hook, or alias in `~/.cjshrc` if you prefer automatic listings after `cd`.

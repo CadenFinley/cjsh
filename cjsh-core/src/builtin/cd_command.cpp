@@ -33,7 +33,6 @@
 #include <cstdlib>
 #include <exception>
 #include <filesystem>
-#include <optional>
 #include <string>
 #include <system_error>
 #include <vector>
@@ -135,34 +134,6 @@ std::string normalize_logical_directory(const std::filesystem::path& path) {
     return normalized;
 }
 
-std::optional<std::filesystem::path> resolve_smart_cd_target(const std::string& target_dir,
-                                                             const std::string& current_dir) {
-    if (target_dir.empty()) {
-        return std::nullopt;
-    }
-
-    suggestion_utils::CdLookupContext context =
-        suggestion_utils::build_cd_lookup_context(target_dir, current_dir);
-
-    std::error_code ec;
-
-    auto raw_similar =
-        suggestion_utils::find_similar_entries(context.lookup_fragment, context.base_dir, 2);
-    if (raw_similar.size() != 1) {
-        return std::nullopt;
-    }
-
-    std::filesystem::path candidate_path = context.search_base / raw_similar.front();
-
-    if (!std::filesystem::exists(candidate_path, ec) ||
-        !std::filesystem::is_directory(candidate_path, ec)) {
-        ec.clear();
-        return std::nullopt;
-    }
-
-    return candidate_path;
-}
-
 }  // namespace
 
 int change_directory(const std::string& dir, std::string& current_directory,
@@ -210,23 +181,16 @@ int change_directory(const std::string& dir, std::string& current_directory,
         }
 
         if (!std::filesystem::exists(dir_path)) {
-            if (config::smart_cd_enabled && !config::minimal_mode && !config::secure_mode &&
-                !config::is_posix_mode()) {
-                auto smart_target = resolve_smart_cd_target(requested_dir, current_directory);
-                if (smart_target.has_value()) {
-                    dir_path = *smart_target;
-                    target_dir = dir_path.string();
-                }
-            }
-
-            if (!std::filesystem::exists(dir_path)) {
-                auto suggestions =
+            std::vector<std::string> suggestions;
+            if (shell && shell->get_interactive_mode() && config::smart_cd_enabled &&
+                config::error_suggestions_enabled && !config::minimal_mode &&
+                !config::secure_mode && !config::is_posix_mode()) {
+                suggestions =
                     suggestion_utils::generate_cd_suggestions(requested_dir, current_directory);
-                ErrorInfo error = {ErrorType::FILE_NOT_FOUND, "cd",
-                                   requested_dir + ": no such file or directory", suggestions};
-                print_error(error);
-                return 1;
             }
+            print_error({ErrorType::FILE_NOT_FOUND, "cd",
+                         requested_dir + ": no such file or directory", suggestions});
+            return 1;
         }
 
         if (!std::filesystem::is_directory(dir_path)) {

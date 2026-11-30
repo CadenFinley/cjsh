@@ -577,8 +577,8 @@ int exit_confirmation_command(const std::vector<std::string>& args) {
 int smart_cd_command(const std::vector<std::string>& args) {
     static const std::vector<std::string> usage_lines = {
         cjshopt_subcommand_usage("smart-cd"),
-        "Examples:", "  smart-cd on      Enable smart cd auto-jumps",
-        "  smart-cd off     Disable smart cd auto-jumps",
+        "Examples:", "  smart-cd on      Enable interactive cd suggestions",
+        "  smart-cd off     Disable interactive cd suggestions",
         "  smart-cd status  Show the current setting"};
 
     static const ToggleCommandConfig config{

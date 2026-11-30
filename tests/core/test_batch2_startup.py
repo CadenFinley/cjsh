@@ -101,6 +101,18 @@ class StartupTests(unittest.TestCase):
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertEqual(result.stdout, "requested-file\n")
 
+    def test_cd_does_not_guess_a_directory(self):
+        (self.home / "alfa").mkdir()
+        for flags in ((), ("-i",), ("-i", "--no-smart-cd"), ("--posix",)):
+            with self.subTest(flags=flags):
+                result = self.run_shell(
+                    "--no-config", "--no-titleline", *flags, "-c",
+                    'cd "$HOME"; cd alaf && echo unexpected; printf "%s %s\\n" "$?" "$PWD"'
+                )
+                self.assertEqual(result.stdout, f"1 {self.home}\n", result.stderr)
+                self.assertIn("no such file or directory", result.stderr)
+                self.assertEqual("Did you mean: cd alfa?" in result.stderr, flags == ("-i",))
+
     def run_with_inherited_fds(self, command, *args, argv0=None):
         # Install exact descriptor numbers in a separate process so the test runner's
         # descriptors cannot be overwritten. All four refer to the same writable file.

@@ -41,7 +41,8 @@ cd [directory]
 
 - Use `cd` without arguments to go to home directory
 - Use `cd -` to switch to the previous directory
-- Smart CD is enabled by default: if a single fuzzy match exists, cjsh jumps to it
+- Smart cd reports interactive suggestions when the requested directory does not exist. Run `cd`
+  with a selected directory to change to it.
 - Disable smart cd with `cjshopt smart-cd off` or `cjsh --no-smart-cd`
 
 ### approot
@@ -799,7 +800,7 @@ Available subcommands:
 - `completion-spell-enter` - Toggle Enter-triggered spell autocorrection when exactly one spell match exists
 - `completion-learning` - Toggle automatic completion learning from man pages
 - `exit-confirmation` - Configure when `exit`, `quit`, and `bye` require confirmation
-- `smart-cd` - Toggle fuzzy auto-jumps for `cd`
+- `smart-cd` - Toggle interactive suggestions for missing directories
 - `dialect cjsh|posix|status` - Select or inspect the shell language dialect
 - `script-extension-interpreter` - Toggle extension-based script runners
 - `line-numbers` - Configure line numbers in multiline input (on/off/relative/absolute)
@@ -1027,8 +1028,9 @@ Add the command to `~/.cjshrc` to persist the preference.
 
 #### smart-cd
 
-Enable, disable, or inspect smart cd auto-jumps. When enabled, `cd` will auto-jump to a single
-fuzzy match (e.g., a nearby directory with a close name). Synonyms such as `enable`, `disable`,
+Enable, disable, or inspect smart cd suggestions. When enabled, interactive `cd` reports matching
+directories if the requested directory does not exist. Run `cd` again with the path you select.
+Synonyms such as `enable`, `disable`,
 `true`, `false`, and `--status` are supported.
 
 ```bash
@@ -1038,8 +1040,8 @@ cjshopt smart-cd <on|off|status>
 Examples:
 
 ```bash
-cjshopt smart-cd on       # Enable smart cd auto-jumps
-cjshopt smart-cd off      # Disable smart cd auto-jumps
+cjshopt smart-cd on       # Enable smart cd suggestions
+cjshopt smart-cd off      # Disable smart cd suggestions
 cjshopt smart-cd status   # Show the current setting
 ```
 

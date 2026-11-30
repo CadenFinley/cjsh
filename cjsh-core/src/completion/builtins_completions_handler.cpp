@@ -292,7 +292,7 @@ const std::unordered_map<std::string, CommandDoc>& builtin_command_docs() {
              make_option("--no-completion-learning", "Disable on-demand completion learning"),
              make_option("--no-script-extension-interpreter",
                          "Disable extension-based script runners"),
-             make_option("--no-smart-cd", "Disable smart cd auto-jumps"),
+             make_option("--no-smart-cd", "Disable interactive cd suggestions"),
              make_option("-S", "Disable syntax highlighting"),
              make_option("--no-syntax-highlighting", "Disable syntax highlighting"),
              make_option("--no-error-suggestions", "Disable error suggestions"),

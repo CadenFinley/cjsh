@@ -71,7 +71,7 @@ std::string get_usage() {
         << "  -N, --no-source            Don't source the ~/.cjshrc file\n"
         << "      --no-completions       Disable tab completions\n"
         << "      --no-completion-learning Disable on-demand completion learning\n"
-        << "      --no-smart-cd          Disable smart cd auto-jumps\n"
+        << "      --no-smart-cd          Disable interactive cd suggestions\n"
         << "      --no-script-extension-interpreter Disable extension-based script runners\n"
         << "  -S, --no-syntax-highlighting Disable syntax highlighting\n"
         << "      --no-error-suggestions Disable error suggestions\n"
