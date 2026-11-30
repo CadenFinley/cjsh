@@ -106,6 +106,8 @@ namespace {
 
 // distinguish fatal parameter expansion from an ordinary nonzero command result.
 thread_local bool g_parameter_expansion_fatal_error = false;
+// nesting level of execute_block. level 1 runs a script, a -c string, or a line of input.
+thread_local int g_block_depth = 0;
 
 constexpr std::string_view kSignalExitExceptionPrefix = "__CJSH_SIGNAL_EXIT__:";
 
@@ -470,6 +472,8 @@ int handle_runtime_exception(const std::string& text, const std::runtime_error& 
 
     if (message.find("parameter expansion error:") != std::string::npos) {
         g_parameter_expansion_fatal_error = true;
+        // ${name?word} ends a non-interactive shell: bash uses status 127, dash 2.
+        (void)cjsh_env::script_error_exit(config::is_posix_mode() ? 2 : 127);
     }
 
     if (config::is_posix_mode()) {
@@ -874,7 +878,7 @@ std::optional<int> ShellScriptInterpreter::try_execute_simple_block(
         return set_last_status(control_flow.status());
     }
     if (code != 0 && shell->should_abort_on_nonzero_exit(code)) {
-        return cjsh_env::posix_error_exit(code);
+        return cjsh_env::script_error_exit(code);
     }
     return code;
 }
@@ -888,6 +892,16 @@ int ShellScriptInterpreter::execute_block(const std::vector<std::string>& lines,
     if (control_flow.pending()) {
         return control_flow.status();
     }
+    struct DepthScope {
+        DepthScope() {
+            ++g_block_depth;
+        }
+        ~DepthScope() {
+            --g_block_depth;
+        }
+        DepthScope(const DepthScope&) = delete;
+        DepthScope& operator=(const DepthScope&) = delete;
+    } depth_scope;
     struct AliasScope {
         bool& value;
         bool previous;
@@ -944,7 +958,9 @@ int ShellScriptInterpreter::execute_block(const std::vector<std::string>& lines,
                             "Critical syntax errors detected in script block, process aborted",
                             empty_suggestions);
             print_error(error);
-            return cjsh_env::posix_error_exit(2);
+            // a syntax error ends a script. in eval, only POSIX mode ends it, as in dash.
+            return g_block_depth == 1 ? cjsh_env::script_error_exit(2)
+                                      : cjsh_env::posix_error_exit(2);
         }
         // this skips only this immutable body's syntax pass. nested eval/source
         // calls retain their own validation and every command still runs checks.
@@ -1083,7 +1099,7 @@ int ShellScriptInterpreter::execute_block(const std::vector<std::string>& lines,
 
                     if (shell && shell->should_abort_on_nonzero_exit(last_code) && last_code != 0 &&
                         !control_flow_pending() && !errexit_exempt) {
-                        return cjsh_env::posix_error_exit(last_code);
+                        return cjsh_env::script_error_exit(last_code);
                     }
                 }
                 return last_code;
@@ -1983,7 +1999,7 @@ int ShellScriptInterpreter::execute_block(const std::vector<std::string>& lines,
                     const bool is_nonfinal_logical_command = !lc.op.empty();
                     if (shell && shell->should_abort_on_nonzero_exit(code) && code != 0 &&
                         !is_nonfinal_logical_command && !last_result_errexit_exempt) {
-                        return cjsh_env::posix_error_exit(code);
+                        return cjsh_env::script_error_exit(code);
                     }
                 }
             }
@@ -1998,7 +2014,7 @@ int ShellScriptInterpreter::execute_block(const std::vector<std::string>& lines,
 
         if (last_code == exit_command_not_found) {
             if (shell && shell->should_abort_on_nonzero_exit(last_code)) {
-                return cjsh_env::posix_error_exit(last_code);
+                return cjsh_env::script_error_exit(last_code);
             }
         } else if (last_code != 0) {
             continue;

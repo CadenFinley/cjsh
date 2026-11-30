@@ -209,6 +209,29 @@ unchanged' "'-Z' not supported"
         'command set -e -o bogus; [ $? -ne 0 ] && echo failed
 case $- in *e*) echo changed ;; *) echo unchanged ;; esac' 0 'failed
 unchanged' "'bogus' not supported"
+    # 5.7: a non-interactive shell stops a script after a fatal error (decision D1).
+    check "$dialect" 'set -e stops the script' \
+        'set -e
+false
+echo NO' 1 ''
+    check "$dialect" 'set -e stops the script after a one-line if' \
+        'set -e; if true; then false; echo NO; fi; echo NO' 1 ''
+    check "$dialect" 'set -e stops the script inside a loop' \
+        'set -e; for i in 1 2; do false; echo NO; done; echo NO' 1 ''
+    if [ "$dialect" = native ]; then unset_status=127; else unset_status=2; fi
+    check "$dialect" 'set -u stops the script' \
+        'set -u; echo before; echo $x; echo after' "$unset_status" before 'x: parameter not set'
+    check "$dialect" 'set -u stops the script from a function' \
+        'set -u; f() { echo in; echo $x; echo f-after; }; f; echo after' "$unset_status" in \
+        'x: parameter not set'
+    check "$dialect" 'set -u ends only a command substitution' \
+        'set -u; x=$(echo $y; echo sub-after); echo "after [$x]"' 0 'after []' \
+        'y: parameter not set'
+    check "$dialect" '${name?word} stops the script' \
+        'echo before; echo ${x?boom}; echo after' "$unset_status" before 'boom'
+    check "$dialect" 'a syntax error stops the script' \
+        'echo hi; while
+echo status=$?' 2 hi 'syntax error'
 done
 
 printf 'Passed: %s\nFailed: %s\n' "$PASSED" "$FAILED"

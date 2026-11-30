@@ -45,6 +45,7 @@
 #include "interpreter.h"
 #include "parser_utils.h"
 #include "shell.h"
+#include "shell_env.h"
 #include "signal_handler.h"
 #include "string_utils.h"
 
@@ -238,8 +239,13 @@ bool control_flow_pending() {
 }
 
 // a failed command ends a command list early only when errexit applies to it.
+// errexit then also ends a non-interactive shell.
 bool errexit_applies(int exit_code) {
-    return exit_code != 0 && shell && shell->should_abort_on_nonzero_exit(exit_code);
+    if (exit_code == 0 || !shell || !shell->should_abort_on_nonzero_exit(exit_code)) {
+        return false;
+    }
+    (void)cjsh_env::script_error_exit(exit_code);
+    return true;
 }
 
 int pending_signal_exit_code(const SignalProcessingResult& result) {

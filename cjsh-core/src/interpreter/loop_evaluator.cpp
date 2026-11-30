@@ -94,7 +94,8 @@ int report_inline_loop_syntax_error(const std::string& segment, std::string_view
                                             "' between the loop header and body (e.g. '" + keyword +
                                             " ...; do ...; done')."};
     print_error({ErrorType::SYNTAX_ERROR, ErrorSeverity::ERROR, keyword, message, suggestions});
-    return 2;
+    // a loop without do ends a non-interactive shell, as a syntax error does.
+    return cjsh_env::script_error_exit(2);
 }
 
 int report_loop_header_error(const std::string& keyword, const std::string& message) {

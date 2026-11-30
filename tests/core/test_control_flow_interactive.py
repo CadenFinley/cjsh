@@ -66,6 +66,15 @@ class ControlFlowInteractiveTests(unittest.TestCase):
         start = session.run_command(b"echo alive-$((1+1))")
         self.assertIn(b"alive-2", self.output_since(session, start))
 
+    def test_errexit_keeps_the_interactive_shell(self) -> None:
+        session = self.session()
+        session.run_command(b"set -e")
+        start = session.run_command(b"false; echo NOT-REACHED")
+        output = self.output_since(session, start)
+        self.assertNotIn(b"NOT-REACHED", output[output.index(b"\x1b]133;C"):])
+        start = session.run_command(b"echo alive")
+        self.assertIn(b"alive", self.output_since(session, start))
+
 
 if __name__ == "__main__":
     ControlFlowInteractiveTests.binary = os.path.abspath(sys.argv.pop(1))

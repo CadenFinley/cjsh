@@ -56,6 +56,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Connect a loop, `if`, or `case` command to a pipe that follows `done`, `fi`, or `esac`. Before this fix, the shell ignored the pipe, and `while :; do echo y; done | head -1` did not end.
 - Stop the script when `break` or `continue` gets a count that is not a number. Before this fix, the loop did not end.
 - Accept `set -euo pipefail` and other flag clusters that contain `o`. `set` now checks all options first and changes no option when one of them is not valid.
+- Stop a non-interactive shell after an error with `set -e`, an unset parameter with `set -u`, `${name?word}`, or a syntax error, also in the native dialect and on standard input. Interactive shells keep running.
 
 ## [1.5.13] - 2026-11-27
 
