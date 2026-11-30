@@ -846,6 +846,7 @@ action.
 #### Completion
 - `Tab`: Trigger completion / cycle through completions
 - `Shift+Tab`: Cycle backward through completions
+- `Alt+R`: Read the terminal size again and redraw the completion menu
 
 #### Special
 - `Ctrl+C`: Cancel current input

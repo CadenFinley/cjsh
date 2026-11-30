@@ -189,8 +189,6 @@ def check_scrollbars(binary: str) -> None:
     resized = observe("custom", "_mouse", [
         ("send", press_thumb), ("wait", b"\x1b[?1002h"),
         ("resize", (12, 60)),
-        # The blocking TTY reader processes pending resize notifications with its next input.
-        ("send", pty_tests.mouse_left_drag(59, 3)),
         ("wait", b"\x1b[?1002l"), ("idle", 0.15),
     ])
     if resized.rfind("\x1b[?1002l") < resized.rfind("\x1b[?1002h"):

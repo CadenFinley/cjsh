@@ -143,6 +143,7 @@ typedef struct editor_s {
     bool disable_undo;                  // temporarily disable auto undo (for history search)
     bool refresh_suppressed;            // batch screen updates during high-volume input
     bool refresh_pending;               // remember to refresh when suppression lifts
+    bool clear_to_end_on_refresh;
     bool completion_auto_menu_visible;  // passive list owned by the main editor
     bool completion_auto_menu_dismissed;       // Escape suppresses passive menus until explicit
                                                // completion
@@ -2070,6 +2071,11 @@ static void edit_refresh(ic_env_t* env, editor_t* eb) {
     ssize_t screen_first_row = eb->last_screen_cursor_row - previous_visible_cursor_row;
     term_start_of_line(env->term);
     term_up(env->term, previous_visible_cursor_row);
+    if (eb->clear_to_end_on_refresh) {
+        // Terminal reflow can leave old rows below the recorded viewport.
+        term_attr_reset(env->term);
+        term_clear_lines_to_end(env->term);
+    }
 
     // Render the input viewport and then any helper/menu rows. These regions are intentionally
     // non-contiguous in the logical layout when input rows above or below the cursor are hidden.
@@ -2084,7 +2090,7 @@ static void edit_refresh(ic_env_t* env, editor_t* eb) {
 
     // overwrite trailing rows we do not use anymore
     ssize_t rrows = view_rows;
-    if (rrows < visible_termh && view_rows < eb->view_rows) {
+    if (!eb->clear_to_end_on_refresh && rrows < visible_termh && view_rows < eb->view_rows) {
         ssize_t clear = eb->view_rows - view_rows;
         while (rrows < visible_termh && clear > 0) {
             clear--;
@@ -2158,6 +2164,7 @@ static void edit_refresh(ic_env_t* env, editor_t* eb) {
     eb->view_first_row = first_input_row;
     eb->view_input_rows = viewport.input_row_count;
     eb->view_rows = view_rows;
+    eb->clear_to_end_on_refresh = false;
     eb->force_linear_line_numbers = false;
 }
 
@@ -2258,8 +2265,7 @@ static void edit_clear_screen(ic_env_t* env, editor_t* eb) {
     edit_refresh(env, eb);
 }
 
-// refresh after a terminal window resized (but before doing further edit
-// operations!)
+// Update the layout after a terminal resize. The active completion menu redraws its own content.
 static bool edit_resize(ic_env_t* env, editor_t* eb) {
     // update dimensions
     (void)term_update_dim(env->term);
@@ -2272,13 +2278,15 @@ static bool edit_resize(ic_env_t* env, editor_t* eb) {
     }
 
     edit_scrollbar_release(env, eb, &eb->input_scrollbar);
+    eb->clear_to_end_on_refresh = true;
+    eb->mouse_left_button_down = false;
     eb->last_screen_cursor_known = false;
     eb->input_scrollbar_cursor_query_attempted = false;
     eb->termh = newtermh;
     if (!width_changed) {
         if (eb->completion_auto_menu_visible) {
             edit_refresh_completion_auto_menu(env, eb, false);
-        } else {
+        } else if (!eb->completion_menu_active) {
             edit_refresh(env, eb);
         }
         return true;
@@ -2357,7 +2365,7 @@ static bool edit_resize(ic_env_t* env, editor_t* eb) {
     sbuf_delete_at(eb->input, eb->pos, sbuf_len(eb->hint));
     if (eb->completion_auto_menu_visible) {
         edit_refresh_completion_auto_menu(env, eb, false);
-    } else {
+    } else if (!eb->completion_menu_active) {
         edit_refresh(env, eb);
     }
 
@@ -4395,7 +4403,7 @@ edit_loop_entry:
                             edit_refresh(env, &eb);
                         }
                         c = tty_read(env->tty);
-                    } else if (c != KEY_EVENT_READLINE) {
+                    } else if (c != KEY_EVENT_READLINE && c != KEY_EVENT_RESIZE) {
                         // clear the pending hint if we got input before the delay
                         // expired
                         sbuf_clear(eb.hint);
@@ -4409,7 +4417,7 @@ edit_loop_entry:
             }
 
             // update terminal in case of a resize (also detect polling changes)
-            bool should_resize = tty_term_resize_event(env->tty);
+            bool should_resize = c == KEY_EVENT_RESIZE || tty_term_resize_event(env->tty);
             if (!should_resize && term_update_dim(env->term)) {
                 should_resize = true;
             }
@@ -4417,6 +4425,9 @@ edit_loop_entry:
                 (void)edit_resize(env, &eb);
             }
 
+            if (c == KEY_EVENT_RESIZE) {
+                continue;
+            }
             if (c == KEY_EVENT_READLINE) {
                 env->readline_event_pending = true;
                 continue;
@@ -4446,8 +4457,12 @@ edit_loop_entry:
                 continue;
             }
 
-            if (eb.completion_auto_menu_visible && c == KEY_LINEFEED) {
-                eb.completion_menu_maximized = !eb.completion_menu_maximized;
+            if (eb.completion_auto_menu_visible && (c == KEY_LINEFEED || c == WITH_ALT('r'))) {
+                if (c == KEY_LINEFEED) {
+                    eb.completion_menu_maximized = !eb.completion_menu_maximized;
+                } else {
+                    eb.clear_to_end_on_refresh = true;
+                }
                 edit_refresh_completion_auto_menu(env, &eb, false);
                 continue;
             }
@@ -4615,9 +4630,6 @@ edit_loop_entry:
             else {
                 switch (c) {
                         // events
-                    case KEY_EVENT_RESIZE:
-                        (void)edit_resize(env, &eb);
-                        break;
                     case KEY_EVENT_AUTOTAB:
                         edit_generate_completions(env, &eb, true);
                         break;

@@ -563,8 +563,11 @@ static bool completion_menu_mouse_select(ic_env_t* env, editor_t* eb, ssize_t sc
         return false;
     }
 
-    *selected = idx;
-    *accept_selection = (mouse_event.action == TTY_MOUSE_ACTION_LEFT_RELEASE);
+    // Keep the item under the pointer until release, even at a viewport edge.
+    if (mouse_event.action == TTY_MOUSE_ACTION_LEFT_RELEASE) {
+        *selected = idx;
+        *accept_selection = true;
+    }
     return true;
 }
 
@@ -800,10 +803,9 @@ read_key:
         c = 0;
         goto cleanup;
     }
-    if (c == KEY_EVENT_RESIZE || tty_term_resize_event(env->tty)) {
+    if (edit_resize(env, eb) || c == KEY_EVENT_RESIZE) {
         edit_scrollbar_release(env, eb, &scrollbar);
-        (void)edit_resize(env, eb);
-        if (c == KEY_EVENT_RESIZE) {
+        if (c == KEY_EVENT_RESIZE || KEY_NO_MODS(c) == KEY_EVENT_MOUSE_OTHER) {
             goto again;
         }
     }
@@ -823,6 +825,10 @@ read_key:
         goto again;
     }
 
+    if (c == WITH_ALT('r')) {
+        eb->clear_to_end_on_refresh = true;
+        goto again;
+    }
     if (c == KEY_LINEFEED) {
         eb->completion_menu_maximized = !eb->completion_menu_maximized;
         c = 0;

@@ -77,8 +77,10 @@ struct tty_s {
     bool raw_enabled;
     bool is_utf8;
     bool has_term_resize_event;
+#if defined(_WIN32)
     bool term_resize_event;
-#if !defined(_WIN32)
+#else
+    volatile sig_atomic_t term_resize_event;
     volatile sig_atomic_t readline_event;
     volatile sig_atomic_t readline_wakeup_enabled;
 #endif
@@ -310,7 +312,7 @@ ic_private bool tty_read_timeout(tty_t* tty, long timeout_ms, code_t* code) {
             continue;
         }
 #endif
-        const bool have_char = tty_readc_noblock(tty, &c, timeout_ms);
+        const bool have_char = !tty->term_resize_event && tty_readc_noblock(tty, &c, timeout_ms);
 #if !defined(_WIN32)
         tty->readline_wakeup_enabled = 0;
         if (tty->readline_event != 0) {
@@ -326,6 +328,7 @@ ic_private bool tty_read_timeout(tty_t* tty, long timeout_ms, code_t* code) {
             if (tty->term_resize_event) {
                 *code = KEY_EVENT_RESIZE;
                 tty->term_resize_event = false;
+                tty_drain_wakeup_pipe(tty);
                 return true;
             }
             if (timeout_ms < 0) {
@@ -1141,9 +1144,7 @@ static void sig_handler(int signum, siginfo_t* siginfo, void* uap) {
     tty_t* tty = sig_tty;
     const bool resume_raw = (tty != NULL && tty->raw_enabled && signum != SIGWINCH);
     if (signum == SIGWINCH) {
-        if (tty != NULL) {
-            tty->term_resize_event = true;
-        }
+        ic_notify_resize();
     } else if (resume_raw) {
         (void)tcsetattr(tty->fd_in, TCSANOW, &tty->orig_ios);
         tty->raw_enabled = false;
@@ -1218,10 +1219,12 @@ static void signals_restore(void) {
 
 ic_public void ic_notify_resize(void) {
 #if !defined(_WIN32) && defined(SIGWINCH) && defined(SA_RESTART)
+    const int saved_errno = errno;
     if (sig_tty != NULL) {
         sig_tty->term_resize_event = true;
         tty_wakeup(sig_tty);
     }
+    errno = saved_errno;
 #endif
 }
 

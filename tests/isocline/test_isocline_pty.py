@@ -511,6 +511,7 @@ def assert_completion_auto_menu_cases(binary: str) -> None:
         ("passive_spell", "completion_auto_menu_spell", b"hlelo\r", "hlelo"),
         ("first_tab_selects_first", "completion_auto_menu", b"s\t\r\r", "s01"),
         ("active_navigation", "completion_auto_menu", b"s\t" + DOWN + b"\r\r", "s02"),
+        ("active_history_search", "completion_auto_menu_history", b"s\t\x12\r", "s03"),
         ("active_wheel", "completion_auto_menu", b"s\t" + wheel_down + b"\r\r", "s02"),
         ("active_click", "completion_auto_menu", b"s\t" + click_second + b"\r", "s02"),
         ("first_tab_single", "completion_auto_menu_single", b"hel\t\r", "hello"),
@@ -718,11 +719,13 @@ def assert_completion_auto_menu_cases(binary: str) -> None:
     assert_resize_case(
         binary, "passive_menu_resize", "completion_auto_menu",
         [("send", b"s"), ("wait", "  s12"),
-         ("resize", (8, 100)), ("send", FOCUS_IN),
+         ("resize", (8, 100)),
          ("wait", "(8 more below)"), ("idle", 0.1),
+         ("send", b"\x1br"), ("wait", "tab:activate"),
          ("send", b"\r")], "s", initial_cols=100,
     )
 
+    assert_completion_menu_resize_clears_tail(binary)
     assert_completion_auto_menu_whitespace_cases(binary)
     assert_completion_auto_menu_mouse_cases(binary)
     assert_completion_auto_menu_dismissal_cases(binary)
@@ -875,6 +878,31 @@ def assert_completion_auto_menu_whitespace_cases(binary: str) -> None:
             raise AssertionError(f"{label} expected {expected!r}, got {actual!r}")
 
 
+def assert_completion_menu_resize_clears_tail(binary: str) -> None:
+    old_output_length = 0
+    old_screen = ""
+
+    def capture_old_screen(output: str) -> None:
+        nonlocal old_output_length, old_screen
+        lines, (row, column) = terminal_state(output, 24, 70)
+        old_output_length = len(output)
+        old_screen = "\r\n".join(lines).rstrip("\r\n") + f"\x1b[{row + 1};{column + 1}H"
+
+    def check_tail(output: str) -> None:
+        # Replay the old rows at the narrower width to model the terminal's reflow.
+        lines = terminal_screen(old_screen + output[old_output_length:], 24, 40)
+        footer = next(i for i, line in enumerate(lines) if "ize esc:cancel)" in line)
+        if any(lines[footer + 1:]):
+            raise AssertionError(f"old completion rows remain below the footer: {lines!r}")
+
+    run_resize_case(
+        binary, "completion_auto_menu_mouse_smart_limit",
+        [("send", b"s\t"), ("wait", "esc:cancel)"), ("check", capture_old_screen),
+         ("resize", (24, 40)), ("wait", "ize esc:cancel)"), ("check", check_tail)],
+        initial_rows=24, initial_cols=70, return_after_actions=True,
+    )
+
+
 def assert_completion_auto_menu_mouse_cases(binary: str) -> None:
     def click_fragment(fragment: str, rows: int, cols: int):
         def click(output: str) -> bytes:
@@ -884,6 +912,32 @@ def assert_completion_auto_menu_mouse_cases(binary: str) -> None:
                     return mouse_left_click(5, row + 1)
             raise AssertionError(f"missing click target {fragment!r}: {screen!r}")
         return click
+
+    for label, key, selected in (
+        ("idle", b"", "s02"),
+        ("tab", b"\t", "s03"),
+        ("alt_r", b"\x1br", "s02"),
+    ):
+        actions = [
+            ("send", b"s"), ("wait", "tab:activate"),
+            ("send", click_fragment("  s02", 24, 100)), ("wait", "→ s02"),
+            ("resize", (8, 100)),
+        ]
+        if key:
+            actions.append(("send", key))
+        actions.extend([("wait", "(8 more below)"), ("wait", f"→ {selected}")])
+        expected = selected
+        if key == b"\t":
+            actions.extend([("send", click_fragment("  s04", 8, 100)), ("send", b"\r")])
+            expected = "s04"
+        else:
+            actions.append(("send", b"\r\r"))
+        result = run_resize_case(
+            binary, "completion_auto_menu_mouse_smart", actions, initial_cols=100,
+            respond_to_cursor_queries=True, block_resize_signal=bool(key),
+        )
+        if result != expected:
+            raise AssertionError(f"{label}: expected completion {expected}, got {result!r}")
 
     # Inspect the screen before sending acceptance: a click-to-accept configuration must not
     # cause the activating press/release pair to accept, even when preview changes menu geometry.
@@ -1378,12 +1432,15 @@ def run_resize_case(
     poll_interval_s: float = 0.01,
     return_after_actions: bool = False,
     respond_to_cursor_queries: bool = False,
+    block_resize_signal: bool = False,
 ) -> str:
     global PTY_CASE_COUNT
     PTY_CASE_COUNT += 1
 
     pid, fd = pty.fork()
     if pid == 0:
+        if block_resize_signal:
+            signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGWINCH})
         # Set the size before the driver can cache it or render its first prompt.
         # Setting it in the parent races with startup on slower CI runners.
         set_pty_window_size(0, initial_rows, initial_cols)
@@ -1868,8 +1925,11 @@ def assert_line_wrap_marker(binary: str) -> None:
         if first_row not in normalize_terminal_output(output):
             raise AssertionError(f"{scenario}: incorrect wrap boundary: {output!r}")
 
-    def expect_screen(lines: list[str], cursor: tuple[int, int]):
+    def expect_screen(lines: list[str], cursor: tuple[int, int], after_resize: bool = False):
         def check(output: str) -> None:
+            if after_resize:
+                # Replay the final redraw at its own width.
+                output = output[output.rindex("pty> "):]
             screen, position = terminal_state(output, 8, 20)
             expected = lines + [""] * (8 - len(lines))
             if screen != expected or position != cursor:
@@ -1945,11 +2005,12 @@ def assert_line_wrap_marker(binary: str) -> None:
         [
             ("idle", 0.1),
             ("resize", 24),
-            ("idle", 0.1),
+            ("wait", "pty> abcdefghijklmnopqrs"),
             ("resize", 20),
-            ("idle", 0.1),
+            ("wait", "   > 456789"),
             ("check", expect_screen(
-                ["pty> abcdefghijklmno", "   > pqrstuvwxyz0123", "   > 456789"], (2, 11)
+                ["pty> abcdefghijklmno", "   > pqrstuvwxyz0123", "   > 456789"], (2, 11),
+                after_resize=True,
             )),
             ("send", CTRL_HOME + RIGHT * 14 + DOWN + b"Y\r"),
         ],
@@ -1962,7 +2023,8 @@ def assert_line_wrap_marker(binary: str) -> None:
     def check_wide_marker(output: str) -> None:
         # The screen helper models single-column cells; expand the known two-column marker.
         expect_screen(
-            ["pty> abcdefghijklm##", "   > nopqrstuvwxyz##", "   > 0123456789"], (2, 15)
+            ["pty> abcdefghijklm##", "   > nopqrstuvwxyz##", "   > 0123456789"], (2, 15),
+            after_resize=True,
         )(output.replace("界", "##"))
 
     result = run_resize_case(
@@ -1970,9 +2032,9 @@ def assert_line_wrap_marker(binary: str) -> None:
         [
             ("idle", 0.1),
             ("resize", 24),
-            ("idle", 0.1),
+            ("wait", "pty> abcdefghijklmnopq界"),
             ("resize", 20),
-            ("idle", 0.1),
+            ("wait", "   > 0123456789"),
             ("check", check_wide_marker),
             ("send", CTRL_HOME + RIGHT * 12 + DOWN + b"Y\r"),
         ],
@@ -3918,8 +3980,6 @@ def main() -> int:
                 ("send", b"m\t" + DOWN),
                 ("wait", "preview line 15..."),
                 ("resize", (8, cols)),
-                # Wake the PTY read on platforms that restart it after SIGWINCH.
-                ("send", FOCUS_IN),
                 ("wait", "preview line 03..." if cols == 80 else "preview line 02..."),
                 ("idle", 0.1),
             ],
