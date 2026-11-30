@@ -43,6 +43,7 @@
 #include <iostream>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "cjsh_completions.h"
@@ -80,6 +81,28 @@ struct ToggleCommandConfig {
     std::vector<std::string> true_synonyms;
     std::vector<std::string> false_synonyms;
 };
+
+std::optional<int> handle_option_help_or_invalid_args(
+    const std::vector<std::string>& args, std::string_view command, const char* missing_message,
+    const std::vector<std::string>& usage_lines, const std::function<void()>& print_current = {}) {
+    if (args.size() == 1) {
+        print_error(
+            {ErrorType::INVALID_ARGUMENT, std::string(command), missing_message, usage_lines});
+        return 1;
+    }
+    if (builtin_handle_help_with_startup_guard(args, usage_lines)) {
+        if (!cjsh_env::startup_active() && print_current) {
+            print_current();
+        }
+        return 0;
+    }
+    if (args.size() != 2) {
+        print_error({ErrorType::INVALID_ARGUMENT, std::string(command),
+                     "Too many arguments provided", usage_lines});
+        return 1;
+    }
+    return std::nullopt;
+}
 
 std::string normalize_option(const std::string& option) {
     return string_utils::to_lower_copy(option);
@@ -239,23 +262,11 @@ void apply_effective_status_hint_mode() {
 }
 
 int handle_toggle_command(const ToggleCommandConfig& config, const std::vector<std::string>& args) {
-    if (args.size() == 1) {
-        print_error({ErrorType::INVALID_ARGUMENT, config.command_name, "Missing option argument",
-                     config.usage_lines});
-        return 1;
-    }
-
-    if (builtin_handle_help_with_startup_guard(args, config.usage_lines)) {
-        if (!cjsh_env::startup_active()) {
-            std::cout << "Current: " << (config.get_current() ? "enabled" : "disabled") << '\n';
-        }
-        return 0;
-    }
-
-    if (args.size() != 2) {
-        print_error({ErrorType::INVALID_ARGUMENT, config.command_name,
-                     "Too many arguments provided", config.usage_lines});
-        return 1;
+    if (auto result = handle_option_help_or_invalid_args(
+            args, config.command_name, "Missing option argument", config.usage_lines, [&config] {
+                std::cout << "Current: " << (config.get_current() ? "enabled" : "disabled") << '\n';
+            })) {
+        return *result;
     }
 
     const std::string& option = args[1];
@@ -520,25 +531,13 @@ int exit_confirmation_command(const std::vector<std::string>& args) {
         return std::nullopt;
     };
 
-    if (args.size() == 1) {
-        print_error({ErrorType::INVALID_ARGUMENT, "exit-confirmation", "Missing option argument",
-                     usage_lines});
-        return 1;
-    }
-
-    if (builtin_handle_help_with_startup_guard(args, usage_lines)) {
-        if (!cjsh_env::startup_active()) {
-            const auto mode = config::exit_confirmation_mode;
-            std::cout << "Current: " << canonical_mode_token(mode) << " (" << describe_mode(mode)
-                      << ").\n";
-        }
-        return 0;
-    }
-
-    if (args.size() != 2) {
-        print_error({ErrorType::INVALID_ARGUMENT, "exit-confirmation",
-                     "Too many arguments provided", usage_lines});
-        return 1;
+    if (auto result = handle_option_help_or_invalid_args(
+            args, "exit-confirmation", "Missing option argument", usage_lines, [&] {
+                const auto mode = config::exit_confirmation_mode;
+                std::cout << "Current: " << canonical_mode_token(mode) << " ("
+                          << describe_mode(mode) << ").\n";
+            })) {
+        return *result;
     }
 
     const std::string& option = args[1];
@@ -653,20 +652,9 @@ int line_numbers_command(const std::vector<std::string>& args) {
         return std::string("Line numbers are currently enabled (absolute numbering).");
     };
 
-    if (args.size() == 1) {
-        print_error(
-            {ErrorType::INVALID_ARGUMENT, "line-numbers", "Missing option argument", usage_lines});
-        return 1;
-    }
-
-    if (builtin_handle_help_with_startup_guard(args, usage_lines)) {
-        return 0;
-    }
-
-    if (args.size() != 2) {
-        print_error({ErrorType::INVALID_ARGUMENT, "line-numbers", "Too many arguments provided",
-                     usage_lines});
-        return 1;
+    if (auto result = handle_option_help_or_invalid_args(args, "line-numbers",
+                                                         "Missing option argument", usage_lines)) {
+        return *result;
     }
 
     const std::string& option = args[1];
@@ -801,20 +789,9 @@ int hint_delay_command(const std::vector<std::string>& args) {
         "  hint-delay status Show the current delay setting",
         "Values above 5000 milliseconds are clamped to 5000."};
 
-    if (args.size() == 1) {
-        print_error(
-            {ErrorType::INVALID_ARGUMENT, "hint-delay", "Missing delay value", usage_lines});
-        return 1;
-    }
-
-    if (builtin_handle_help_with_startup_guard(args, usage_lines)) {
-        return 0;
-    }
-
-    if (args.size() != 2) {
-        print_error({ErrorType::INVALID_ARGUMENT, "hint-delay", "Too many arguments provided",
-                     usage_lines});
-        return 1;
+    if (auto result = handle_option_help_or_invalid_args(args, "hint-delay", "Missing delay value",
+                                                         usage_lines)) {
+        return *result;
     }
 
     const std::string& option = args[1];
@@ -861,20 +838,9 @@ int idle_timeout_command(const std::vector<std::string>& args) {
         "  idle-timeout off     Disable idle hooks",
         "  idle-timeout status  Show the current timeout"};
 
-    if (args.size() == 1) {
-        print_error(
-            {ErrorType::INVALID_ARGUMENT, "idle-timeout", "Missing timeout value", usage_lines});
-        return 1;
-    }
-
-    if (builtin_handle_help_with_startup_guard(args, usage_lines)) {
-        return 0;
-    }
-
-    if (args.size() != 2) {
-        print_error({ErrorType::INVALID_ARGUMENT, "idle-timeout", "Too many arguments provided",
-                     usage_lines});
-        return 1;
+    if (auto result = handle_option_help_or_invalid_args(args, "idle-timeout",
+                                                         "Missing timeout value", usage_lines)) {
+        return *result;
     }
 
     const std::string normalized = normalize_option(args[1]);
@@ -928,20 +894,9 @@ int multiline_start_lines_command(const std::vector<std::string>& args) {
         "  multiline-start-lines 2    Start with two prompt lines (cursor on line 2)",
         "  multiline-start-lines status   Show the current setting"};
 
-    if (args.size() == 1) {
-        print_error({ErrorType::INVALID_ARGUMENT, "multiline-start-lines", "Missing line count",
-                     usage_lines});
-        return 1;
-    }
-
-    if (builtin_handle_help_with_startup_guard(args, usage_lines)) {
-        return 0;
-    }
-
-    if (args.size() != 2) {
-        print_error({ErrorType::INVALID_ARGUMENT, "multiline-start-lines",
-                     "Too many arguments provided", usage_lines});
-        return 1;
+    if (auto result = handle_option_help_or_invalid_args(args, "multiline-start-lines",
+                                                         "Missing line count", usage_lines)) {
+        return *result;
     }
 
     const std::string& option = args[1];
@@ -991,19 +946,9 @@ int max_lines_command(const std::vector<std::string>& args, const std::string& c
                       const std::string& label, size_t (*get_line_count)(),
                       size_t (*set_line_count)(size_t),
                       const std::vector<std::string>& usage_lines) {
-    if (args.size() == 1) {
-        print_error({ErrorType::INVALID_ARGUMENT, command, "Missing line count", usage_lines});
-        return 1;
-    }
-
-    if (builtin_handle_help_with_startup_guard(args, usage_lines)) {
-        return 0;
-    }
-
-    if (args.size() != 2) {
-        print_error(
-            {ErrorType::INVALID_ARGUMENT, command, "Too many arguments provided", usage_lines});
-        return 1;
+    if (auto result =
+            handle_option_help_or_invalid_args(args, command, "Missing line count", usage_lines)) {
+        return *result;
     }
 
     const std::string& option = args[1];
@@ -1126,20 +1071,9 @@ int multiline_bottom_lines_command(const std::vector<std::string>& args) {
         "  multiline-bottom-lines 0        Disable the cursor margin",
         "  multiline-bottom-lines status   Show the current setting"};
 
-    if (args.size() == 1) {
-        print_error({ErrorType::INVALID_ARGUMENT, "multiline-bottom-lines", "Missing line count",
-                     usage_lines});
-        return 1;
-    }
-
-    if (builtin_handle_help_with_startup_guard(args, usage_lines)) {
-        return 0;
-    }
-
-    if (args.size() != 2) {
-        print_error({ErrorType::INVALID_ARGUMENT, "multiline-bottom-lines",
-                     "Too many arguments provided", usage_lines});
-        return 1;
+    if (auto result = handle_option_help_or_invalid_args(args, "multiline-bottom-lines",
+                                                         "Missing line count", usage_lines)) {
+        return *result;
     }
 
     const std::string& option = args[1];
@@ -1266,24 +1200,12 @@ int menu_highlighting_command(const std::vector<std::string>& args) {
         "  menu-highlighting reverse Highlight every rendered item except the selected one",
         "  menu-highlighting status  Show the current mode"};
 
-    if (args.size() == 1) {
-        print_error({ErrorType::INVALID_ARGUMENT, "menu-highlighting", "Missing option argument",
-                     usage_lines});
-        return 1;
-    }
-
-    if (builtin_handle_help_with_startup_guard(args, usage_lines)) {
-        if (!cjsh_env::startup_active()) {
-            std::cout << "Current: " << describe_menu_highlight_mode(ic_get_menu_highlight_mode())
-                      << '\n';
-        }
-        return 0;
-    }
-
-    if (args.size() != 2) {
-        print_error({ErrorType::INVALID_ARGUMENT, "menu-highlighting",
-                     "Too many arguments provided", usage_lines});
-        return 1;
+    if (auto result = handle_option_help_or_invalid_args(
+            args, "menu-highlighting", "Missing option argument", usage_lines, [] {
+                std::cout << "Current: "
+                          << describe_menu_highlight_mode(ic_get_menu_highlight_mode()) << '\n';
+            })) {
+        return *result;
     }
 
     const std::string& option = args[1];
@@ -1367,18 +1289,9 @@ int line_wrap_marker_command(const std::vector<std::string>& args) {
         "  line-wrap-marker ''      Hide the symbol at wrapped line ends",
         "  line-wrap-marker status  Show the current marker"};
 
-    if (args.size() == 1) {
-        print_error({ErrorType::INVALID_ARGUMENT, "line-wrap-marker", "Missing marker argument",
-                     usage_lines});
-        return 1;
-    }
-    if (builtin_handle_help_with_startup_guard(args, usage_lines)) {
-        return 0;
-    }
-    if (args.size() != 2) {
-        print_error({ErrorType::INVALID_ARGUMENT, "line-wrap-marker", "Too many arguments provided",
-                     usage_lines});
-        return 1;
+    if (auto result = handle_option_help_or_invalid_args(args, "line-wrap-marker",
+                                                         "Missing marker argument", usage_lines)) {
+        return *result;
     }
 
     const bool status = matches_token(normalize_option(args[1]), {"status", "--status"});
@@ -1499,24 +1412,12 @@ int status_hints_command(const std::vector<std::string>& args) {
 
     ensure_status_hint_preference_initialized();
 
-    if (args.size() == 1) {
-        print_error(
-            {ErrorType::INVALID_ARGUMENT, "status-hints", "Missing option argument", usage_lines});
-        return 1;
-    }
-
-    if (builtin_handle_help_with_startup_guard(args, usage_lines)) {
-        if (!cjsh_env::startup_active()) {
-            std::cout << "Current: " << describe_status_hint_mode(ic_get_status_hint_mode())
-                      << '\n';
-        }
-        return 0;
-    }
-
-    if (args.size() != 2) {
-        print_error({ErrorType::INVALID_ARGUMENT, "status-hints", "Too many arguments provided",
-                     usage_lines});
-        return 1;
+    if (auto result = handle_option_help_or_invalid_args(
+            args, "status-hints", "Missing option argument", usage_lines, [] {
+                std::cout << "Current: " << describe_status_hint_mode(ic_get_status_hint_mode())
+                          << '\n';
+            })) {
+        return *result;
     }
 
     const std::string& option = args[1];
@@ -1685,23 +1586,10 @@ int status_line_callback_command(const std::vector<std::string>& args) {
                   << "', but the status-line toggle is off so callback output is hidden.\n";
     };
 
-    if (args.size() == 1) {
-        print_error({ErrorType::INVALID_ARGUMENT, "status-line-callback", "Missing option argument",
-                     usage_lines});
-        return 1;
-    }
-
-    if (builtin_handle_help_with_startup_guard(args, usage_lines)) {
-        if (!cjsh_env::startup_active()) {
-            print_current_state();
-        }
-        return 0;
-    }
-
-    if (args.size() != 2) {
-        print_error({ErrorType::INVALID_ARGUMENT, "status-line-callback",
-                     "Too many arguments provided", usage_lines});
-        return 1;
+    if (auto result = handle_option_help_or_invalid_args(args, "status-line-callback",
+                                                         "Missing option argument", usage_lines,
+                                                         print_current_state)) {
+        return *result;
     }
 
     const std::string& option = args[1];
@@ -1829,20 +1717,9 @@ int mouse_clicking_command(const std::vector<std::string>& args) {
         return std::nullopt;
     };
 
-    if (args.size() == 1) {
-        print_error({ErrorType::INVALID_ARGUMENT, "mouse-clicking", "Missing option argument",
-                     usage_lines});
-        return 1;
-    }
-
-    if (builtin_handle_help_with_startup_guard(args, usage_lines)) {
-        return 0;
-    }
-
-    if (args.size() != 2) {
-        print_error({ErrorType::INVALID_ARGUMENT, "mouse-clicking", "Too many arguments provided",
-                     usage_lines});
-        return 1;
+    if (auto result = handle_option_help_or_invalid_args(args, "mouse-clicking",
+                                                         "Missing option argument", usage_lines)) {
+        return *result;
     }
 
     const std::string& option = args[1];
