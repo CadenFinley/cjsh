@@ -30,6 +30,7 @@
 #include "file_snapshot.h"
 
 #include <fcntl.h>
+#include <limits.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
@@ -1008,28 +1009,6 @@ Result<void> create_pipe_cloexec(int pipe_fds[2]) {
     return Result<void>::ok();
 }
 
-// consume this pipe pair: close the writer, install its reader on the target,
-// and invalidate the supplied slots so later cleanup cannot close reused numbers.
-Result<void> duplicate_pipe_read_end_to_fd(int (&pipe_fds)[2], int target_fd) {
-    safe_close(pipe_fds[1]);
-
-    if (pipe_fds[0] == target_fd) {
-        pipe_fds[1] = -1;
-        pipe_fds[0] = -1;
-        return Result<void>::ok();
-    }
-
-    auto dup_result = safe_dup2(pipe_fds[0], target_fd);
-    safe_close(pipe_fds[0]);
-    pipe_fds[1] = -1;
-    pipe_fds[0] = -1;
-    if (dup_result.is_error()) {
-        return Result<void>::error(dup_result.error());
-    }
-
-    return Result<void>::ok();
-}
-
 void close_pipe(int pipe_fds[2]) {
     safe_close(pipe_fds[0]);
     safe_close(pipe_fds[1]);
@@ -1107,39 +1086,71 @@ Result<void> write_all(int fd, std::string_view data) {
     return Result<void>::ok();
 }
 
-bool error_indicates_broken_pipe(std::string_view message) {
-    return (message.find("Broken pipe") != std::string::npos) ||
-           (message.find("EPIPE") != std::string::npos);
-}
-
-// expand the here-string value, append its required newline, and replace stdin
-// with the pipe reader. callers own restoring stdin after scoped execution.
-std::optional<HereStringError> setup_here_string_stdin(const std::string& here_string) {
-    int here_pipe[2];
-    auto pipe_result = create_pipe_cloexec(here_pipe);
-    if (pipe_result.is_error()) {
-        return HereStringError{HereStringErrorType::Pipe, pipe_result.error()};
+namespace {
+Result<void> install_here_input(ScopedFd& source) {
+    if (source.get() != STDIN_FILENO) {
+        return safe_dup2(source.get(), STDIN_FILENO);
     }
 
+    if (fcntl(source.get(), F_SETFD, 0) == -1) {
+        return Result<void>::error("Cannot make standard input inheritable: " +
+                                   describe_errno(errno));
+    }
+    (void)source.release();
+    return Result<void>::ok();
+}
+}  // namespace
+
+Result<void> setup_here_document_stdin(std::string_view content) {
+    // A larger write can block before the command starts reading the pipe.
+    if (content.size() <= _POSIX_PIPE_BUF) {
+        int pipe_fds[2];
+        auto pipe_result = create_pipe_cloexec(pipe_fds);
+        if (pipe_result.is_error()) {
+            return pipe_result;
+        }
+        ScopedFd reader(pipe_fds[0]);
+        ScopedFd writer(pipe_fds[1]);
+        auto written = write_all(writer.get(), content);
+        return written.is_error() ? written : install_here_input(reader);
+    }
+
+    std::error_code error;
+    const auto directory = std::filesystem::temp_directory_path(error);
+    if (error) {
+        return Result<void>::error("Cannot find the temporary directory: " + error.message());
+    }
+    std::string path = (directory / "cjsh-here-XXXXXX").string();
+    ScopedFd file(mkstemp(path.data()));
+    if (file.get() == -1) {
+        return Result<void>::error("Cannot create a temporary file: " + describe_errno(errno));
+    }
+    if (unlink(path.c_str()) == -1) {
+        return Result<void>::error("Cannot unlink the temporary file: " + describe_errno(errno));
+    }
+    auto cloexec = set_close_on_exec(file.get());
+    if (cloexec.is_error()) {
+        return cloexec;
+    }
+    auto written = write_all(file.get(), content);
+    if (written.is_error()) {
+        return written;
+    }
+    if (lseek(file.get(), 0, SEEK_SET) == -1) {
+        return Result<void>::error("Cannot rewind the temporary file: " + describe_errno(errno));
+    }
+    return install_here_input(file);
+}
+
+Result<void> setup_here_string_stdin(const std::string& here_string) {
     std::string content = here_string;
     if (shell && (shell->get_parser() != nullptr)) {
         shell->get_parser()->expand_env_vars(content);
     }
     content.push_back('\n');
-
-    auto write_result = write_all(here_pipe[1], std::string_view{content});
+    auto result = setup_here_document_stdin(content);
     std::fill(content.begin(), content.end(), '\0');
-    if (write_result.is_error() && !error_indicates_broken_pipe(write_result.error())) {
-        close_pipe(here_pipe);
-        return HereStringError{HereStringErrorType::Write, write_result.error()};
-    }
-
-    auto dup_result = duplicate_pipe_read_end_to_fd(here_pipe, STDIN_FILENO);
-    if (dup_result.is_error()) {
-        return HereStringError{HereStringErrorType::Dup, dup_result.error()};
-    }
-
-    return std::nullopt;
+    return result;
 }
 
 // provide a policy precheck for regular files. this path inspection alone is not

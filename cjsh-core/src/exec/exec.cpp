@@ -705,30 +705,6 @@ void cleanup_process_substitutions(ProcessSubstitutionResources& resources,
     resources.directory_path.clear();
 }
 
-enum class HereDocErrorKind : std::uint8_t {
-    Pipe,
-    ContentWrite,
-    NewlineWrite,
-    Duplication
-};
-
-std::string format_here_document_error(HereDocErrorKind kind, const std::string& detail) {
-    switch (kind) {
-        case HereDocErrorKind::Pipe:
-            return "failed to create pipe for here document: " + detail;
-        case HereDocErrorKind::ContentWrite:
-            return "failed to write here document content: " + detail;
-        case HereDocErrorKind::NewlineWrite:
-            return "failed to write here document newline: " + detail;
-        case HereDocErrorKind::Duplication:
-            return "failed to duplicate here document descriptor: " + detail;
-    }
-    return detail;
-}
-
-template <typename ErrorHandler>
-bool setup_here_document_stdin(const std::string& here_doc, ErrorHandler&& on_error);
-
 // apply operations left to right, including repeated targets and descriptor closes.
 // descriptor duplication observes the source as it exists at that point, so summary
 // fields cannot replace this sequence. callers decide how to report or unwind errors.
@@ -822,34 +798,16 @@ bool apply_ordered_redirections(const Command& cmd, ErrorHandler&& on_error) {
                 }
                 break;
             }
-            case CommandRedirectionType::HereDoc: {
-                auto here_doc_error = [&](HereDocErrorKind kind, const std::string& detail) {
-                    on_error(ErrorType::RUNTIME_ERROR, format_here_document_error(kind, detail));
-                };
-
-                if (!setup_here_document_stdin(redirection.value, here_doc_error)) {
-                    return false;
-                }
-                break;
-            }
+            case CommandRedirectionType::HereDoc:
             case CommandRedirectionType::HereString: {
-                auto here_error = cjsh_filesystem::setup_here_string_stdin(redirection.value);
-                if (here_error.has_value()) {
-                    std::string message;
-                    switch (here_error->type) {
-                        case cjsh_filesystem::HereStringErrorType::Pipe:
-                            message =
-                                "failed to create pipe for here string: " + here_error->detail;
-                            break;
-                        case cjsh_filesystem::HereStringErrorType::Write:
-                            message = "failed to write here string content: " + here_error->detail;
-                            break;
-                        case cjsh_filesystem::HereStringErrorType::Dup:
-                            message =
-                                "failed to duplicate here string descriptor: " + here_error->detail;
-                            break;
-                    }
-                    return fail(ErrorType::RUNTIME_ERROR, message);
+                const bool is_document = redirection.type == CommandRedirectionType::HereDoc;
+                auto result = is_document
+                                  ? cjsh_filesystem::setup_here_document_stdin(redirection.value)
+                                  : cjsh_filesystem::setup_here_string_stdin(redirection.value);
+                if (result.is_error()) {
+                    const char* input = is_document ? "here document" : "here string";
+                    return fail(ErrorType::RUNTIME_ERROR,
+                                "Cannot redirect " + std::string(input) + ": " + result.error());
                 }
                 break;
             }
@@ -865,47 +823,6 @@ bool apply_ordered_redirections(const Command& cmd, ErrorHandler&& on_error) {
                 }
                 break;
         }
-    }
-
-    return true;
-}
-
-// install already prepared heredoc bytes as stdin. expansion and delimiter/newline
-// handling belong to the parser; this helper owns only pipe setup and transfer.
-template <typename ErrorHandler>
-bool setup_here_document_stdin(const std::string& here_doc, ErrorHandler&& on_error) {
-    int here_pipe[2] = {-1, -1};
-    auto pipe_result = cjsh_filesystem::create_pipe_cloexec(here_pipe);
-    if (pipe_result.is_error()) {
-        on_error(HereDocErrorKind::Pipe, pipe_result.error());
-        return false;
-    }
-
-    const auto duplicate_pipe_to_stdin = [&]() -> bool {
-        auto dup_result = cjsh_filesystem::duplicate_pipe_read_end_to_fd(here_pipe, STDIN_FILENO);
-        if (dup_result.is_error()) {
-            on_error(HereDocErrorKind::Duplication, dup_result.error());
-            return false;
-        }
-        return true;
-    };
-
-    auto write_result = cjsh_filesystem::write_all(here_pipe[1], std::string_view{here_doc});
-    if (write_result.is_error()) {
-        if (!cjsh_filesystem::error_indicates_broken_pipe(write_result.error())) {
-            on_error(HereDocErrorKind::ContentWrite, write_result.error());
-            cjsh_filesystem::close_pipe(here_pipe);
-            return false;
-        }
-
-        if (!duplicate_pipe_to_stdin()) {
-            return false;
-        }
-        return true;
-    }
-
-    if (!duplicate_pipe_to_stdin()) {
-        return false;
     }
 
     return true;

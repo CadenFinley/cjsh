@@ -31,6 +31,7 @@ from pathlib import Path
 import os
 import pwd
 import shlex
+import signal
 import subprocess
 import sys
 import tempfile
@@ -58,6 +59,33 @@ class StartupTests(unittest.TestCase):
     def run_shell(self, *args, input=None):
         return subprocess.run([self.binary, *args], input=input, env=self.env,
                               text=True, capture_output=True, timeout=8)
+
+    def test_large_here_inputs(self):
+        content = ("x" * 1023 + "\n") * 256
+        script = self.home / "here-input"
+        for flags, body, expected in (
+            ((), "wc -c <<'END'\n" + content + "END\n", "262144"),
+            (("--posix",), "wc -c <<'END' | cat\n" + content + "END\n", "262144"),
+            ((), "read -r first <<'END'\nfirst\n" + content +
+             "END\nread -r second\nprintf '%s %s\\n' \"$first\" \"$second\"\n", "first second"),
+            ((), "value=\"" + content + "\"\nwc -c <<< \"$value\"\n", "262145"),
+            ((), "wc -c 0<&- <<'END'\nsmall\nEND\n", "6"),
+        ):
+            with self.subTest(flags=flags, command=body[:25]):
+                script.write_text(body)
+                with subprocess.Popen(
+                    [self.binary, "--no-config", *flags, str(script)], env=self.env,
+                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                    text=True, start_new_session=True,
+                ) as process:
+                    try:
+                        out, err = process.communicate("second\n", timeout=4)
+                    except subprocess.TimeoutExpired:
+                        os.killpg(process.pid, signal.SIGKILL)
+                        process.communicate()
+                        self.fail("The shell did not finish processing here input.")
+                self.assertEqual(process.returncode, 0, err)
+                self.assertEqual(out.strip(), expected)
 
     def run_with_inherited_fds(self, command, *args, argv0=None):
         # Install exact descriptor numbers in a separate process so the test runner's

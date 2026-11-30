@@ -136,26 +136,13 @@ Result<void> redirect_fd(const std::string& file, int target_fd, int flags,
                          bool force_overwrite = false);
 Result<void> set_close_on_exec(int fd);
 Result<void> create_pipe_cloexec(int pipe_fds[2]);
-Result<void> duplicate_pipe_read_end_to_fd(int (&pipe_fds)[2], int target_fd);
 void close_pipe(int pipe_fds[2]);
 
 Result<void> write_file_content(const std::string& path, const std::string& content);
 Result<std::string> read_file_content(const std::string& path, bool require_regular_file = false);
 Result<void> write_all(int fd, std::string_view data);
-bool error_indicates_broken_pipe(std::string_view message);
-
-enum class HereStringErrorType : std::uint8_t {
-    Pipe,
-    Write,
-    Dup
-};
-
-struct HereStringError {
-    HereStringErrorType type;
-    std::string detail;
-};
-
-std::optional<HereStringError> setup_here_string_stdin(const std::string& here_string);
+Result<void> setup_here_document_stdin(std::string_view content);
+Result<void> setup_here_string_stdin(const std::string& here_string);
 bool should_noclobber_prevent_overwrite(const std::string& filename, bool force_overwrite = false);
 bool command_exists(const std::string& command_path);
 bool resolves_to_executable(const std::string& name, const std::string& cwd);
