@@ -32,11 +32,8 @@
 #include <string_view>
 #include <vector>
 
-#include "cjshopt_command.h"
 #include "error_out.h"
 #include "isocline.h"
-#include "keybindings.h"
-#include "keycodes.h"
 #include "prompt.h"
 #include "shell.h"
 #include "shell_env.h"
@@ -45,7 +42,6 @@
 namespace browser {
 namespace {
 
-constexpr ic_keycode_t kBrowserKey = IC_KEY_WITH_ALT('o');
 constexpr const char* kDefaultSearchUrl = "https://www.google.com/search?q=";
 
 std::string encode_query(std::string_view query) {
@@ -84,25 +80,13 @@ std::string browser_url(const std::string& input) {
 
 }  // namespace
 
-void apply_key_bindings() {
-    ic_key_action_t current = IC_KEY_ACTION_NONE;
-    if (!has_custom_keybinding(kBrowserKey) && !ic_get_key_binding(kBrowserKey, &current)) {
-        (void)ic_bind_key(kBrowserKey, IC_KEY_ACTION_RUNOFF);
-    }
-}
-
-bool handle_runoff_key(ic_keycode_t key) {
-    ic_key_action_t current = IC_KEY_ACTION_NONE;
-    return key == kBrowserKey && !has_custom_keybinding(key) && ic_get_key_binding(key, &current) &&
-           current == IC_KEY_ACTION_RUNOFF && open_buffer();
-}
-
 bool open_buffer() {
     const char* raw_buffer = ic_get_buffer();
     if (raw_buffer == nullptr || shell == nullptr) {
         return false;
     }
-    const std::string input = string_utils::trim_ascii_whitespace_copy(raw_buffer);
+    const std::string original(raw_buffer);
+    const std::string input = string_utils::trim_ascii_whitespace_copy(original);
     if (input.empty()) {
         return true;
     }
@@ -115,11 +99,14 @@ bool open_buffer() {
         browser_command = "xdg-open";
 #endif
     }
+    size_t cursor = 0;
+    (void)ic_get_cursor_pos(&cursor);
     std::vector<std::string> args = cjsh_env::parse_shell_command(browser_command);
     if (!prompt::advance_with_transient_final_prompt("")) {
         return false;
     }
     const bool terminal_suspended = ic_suspend_readline_terminal();
+    bool opened = false;
     if (args.empty() || args.front().empty()) {
         print_error({ErrorType::INVALID_ARGUMENT,
                      "browser",
@@ -128,12 +115,17 @@ bool open_buffer() {
     } else {
         args.push_back(browser_url(input));
         const int exit_code = shell->execute_command(args, false);
-        if (exit_code != 0) {
+        opened = exit_code == 0;
+        if (!opened) {
             print_error({ErrorType::RUNTIME_ERROR,
                          "browser",
                          "Browser command exited with status " + std::to_string(exit_code),
                          {"Set BROWSER to a browser executable and optional arguments."}});
         }
+    }
+    if (!opened) {
+        (void)ic_set_buffer(original.c_str());
+        (void)ic_set_cursor_pos(cursor);
     }
     if (terminal_suspended) {
         (void)ic_resume_readline_terminal();

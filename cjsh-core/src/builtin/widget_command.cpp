@@ -34,6 +34,7 @@
 #include <string>
 #include <vector>
 
+#include "browser.h"
 #include "builtin_help.h"
 #include "error_out.h"
 #include "isocline.h"
@@ -53,6 +54,7 @@ const std::vector<std::string>& widget_help_lines() {
         "  insert <text>      Insert text at cursor position",
         "  append <text>      Append text to end of buffer",
         "  clear              Clear the input buffer",
+        "  open-browser       Open the input buffer in the browser",
         "  action <name>      Execute a built-in editor action",
         "  accept             Accept the current line (like pressing Enter)",
         "",
@@ -104,6 +106,10 @@ int widget_builtin(const std::vector<std::string>& args) {
     }
 
     const std::string& subcommand = args[1];
+
+    if (subcommand == "open-browser") {
+        return browser::open_buffer() ? 0 : report_no_active_readline_session();
+    }
 
     if (subcommand == "get-buffer") {
         const char* buffer = ic_get_buffer();

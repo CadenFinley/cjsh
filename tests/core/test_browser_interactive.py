@@ -121,11 +121,24 @@ def main() -> int:
                 raise AssertionError(f"wrong browser arguments: {actual!r}")
             if not actual["canonical"]:
                 raise AssertionError("browser inherited the editor's raw terminal mode")
+            transcript = normalize_terminal_output(bytes(session.output[start:]))
+            for line in text.splitlines():
+                if line.encode() not in transcript:
+                    raise AssertionError(f"browser transcript lost {line!r}: {transcript!r}")
             assert_snapshot("", 0)
             checks += 1
 
         try:
             session.wait_for(PROMPT_INPUT_START)
+            session.enter_text(b"default binding", BROWSER_KEY)
+            assert_snapshot("default binding", len("default binding"))
+            if capture.exists():
+                raise AssertionError("Alt+O launched a browser by default")
+            clear_input()
+            session.run_command(
+                b"cjshopt keybind ext set alt+o 'cjsh-widget open-browser'"
+            )
+
             query = f"café & C++ #100% 'quotes' $(touch {injected}); `whoami`"
             open_text(query, "https://www.google.com/search?q=" + quote(query, safe=""))
             if injected.exists():
@@ -163,12 +176,18 @@ def main() -> int:
             for command in (
                 "cjshopt keybind profile set vim",
                 "cjshopt keybind profile set emacs",
-                "cjshopt keybind reset",
             ):
                 session.run_command(command.encode())
-                # Keymap resets also remove our test-only snapshot binding.
                 session.run_command(snapshot_binding.encode())
-                open_text("after reset", "https://www.google.com/search?q=after%20reset")
+                capture.unlink(missing_ok=True)
+                session.enter_text(b"profile changed", BROWSER_KEY)
+                assert_snapshot("profile changed", len("profile changed"))
+                if capture.exists():
+                    raise AssertionError("profile change restored the browser binding")
+                clear_input()
+                session.run_command(
+                    b"cjshopt keybind ext set alt+o 'cjsh-widget open-browser'"
+                )
 
             session.paste(b"hello world")
             session.write(b"\x1bb")
@@ -176,7 +195,7 @@ def main() -> int:
             clear_input()
             checks += 1
 
-            # User commands win, and clearing one restores the browser binding.
+            # A different widget can use the same key.
             session.run_command(
                 f"cjshopt keybind ext set alt+o {shlex.quote(snapshot_command)}".encode()
             )
@@ -190,9 +209,18 @@ def main() -> int:
                 raise AssertionError("custom Alt+O binding did not take precedence")
             clear_input()
             session.run_command(b"cjshopt keybind ext clear alt+o")
+            session.enter_text(b"binding cleared", BROWSER_KEY)
+            assert_snapshot("binding cleared", len("binding cleared"))
+            if capture.exists():
+                raise AssertionError("clearing Alt+O restored the browser binding")
+            clear_input()
+            session.run_command(
+                b"cjshopt keybind ext set alt+o 'cjsh-widget open-browser'"
+            )
             open_text("restored", "https://www.google.com/search?q=restored")
 
-            # Reapplying shell bindings must also respect ordinary editing actions.
+            session.run_command(b"cjshopt keybind ext clear alt+o")
+            # The extension reset preserves ordinary editing actions.
             session.run_command(b"cjshopt keybind add cursor-left alt+o")
             session.run_command(b"cjshopt keybind ext reset")
             session.run_command(snapshot_binding.encode())
@@ -205,6 +233,14 @@ def main() -> int:
             clear_input()
             session.run_command(b"cjshopt keybind reset")
             session.run_command(snapshot_binding.encode())
+            session.enter_text(b"reset binding", BROWSER_KEY)
+            assert_snapshot("reset binding", len("reset binding"))
+            if capture.exists():
+                raise AssertionError("keybind reset restored the browser binding")
+            clear_input()
+            session.run_command(
+                b"cjshopt keybind ext set alt+o 'cjsh-widget open-browser'"
+            )
             open_text("reset again", "https://www.google.com/search?q=reset%20again")
 
             # Browser palette entry remains available with agent mode disabled.
@@ -230,13 +266,15 @@ def main() -> int:
             ):
                 session.run_command(f"BROWSER={shlex.quote(bad_command)}".encode())
                 start = len(session.output)
-                session.enter_text(b"clear on failure", BROWSER_KEY)
+                original = "  keep on failure  "
+                cursor = len(original) - 4
+                session.enter_text(original.encode(), b"\x1b[D" * 4 + BROWSER_KEY)
                 session.wait_for_normalized(error, start=start)
                 session.wait_for(b"\x1b[?2004h", start=start)
-                output = normalize_terminal_output(bytes(session.output[start:]))
-                if b"clear on failure\ncjsh> " not in output:
-                    raise AssertionError("failed request was not preserved above the fresh prompt")
-                assert_snapshot("", 0)
+                assert_snapshot(original, cursor)
+                session.write(b"X")
+                assert_snapshot(original[:cursor] + "X" + original[cursor:], cursor + 1)
+                clear_input()
                 checks += 1
             session.run_command(f"BROWSER={shlex.quote(browser_command)}".encode())
             open_text("recovered", "https://www.google.com/search?q=recovered")
@@ -244,7 +282,10 @@ def main() -> int:
             session.close()
 
         with (home / ".cjshrc").open("a", encoding="utf-8") as rc_file:
-            rc_file.write("export PS1='normal> '\nexport PS1_FINAL='final> '\n")
+            rc_file.write(
+                "export PS1='normal> '\nexport PS1_FINAL='final> '\n"
+                "cjshopt keybind ext set alt+o 'cjsh-widget open-browser'\n"
+            )
         session = Session(os.path.abspath(sys.argv[1]), str(home), cwd=str(root), prompt_vars=True)
         try:
             session.wait_for(PROMPT_INPUT_START)

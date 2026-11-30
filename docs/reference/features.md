@@ -79,8 +79,9 @@ Powered by the embedded [isocline](https://github.com/cadenfinley/isocline) edit
     result before execution. `Enter` and `Tab` both load the selected suggestion for review in the
     editor. General questions receive text answers on stdout; errors use CJSH's
     standard error reporting on stderr. CJSH does not manage provider credentials.
-- **Browser shortcut** – Press `Alt+O` to search the current buffer on the web or open its URL,
-    using `$BROWSER` or the system launcher, then continue at a fresh, empty prompt.
+- **Browser search** – Choose **Open buffer in browser** from the command palette. Bind it to `Alt+O`
+    with `cjshopt keybind ext set alt+o 'cjsh-widget open-browser'`. A launcher failure preserves
+    the original edit buffer.
 - **Mouse-aware editing** – Configure capture with `cjshopt mouse-clicking`: `all-off` disables it
     everywhere, `off` limits it to interactive menus, and `simple`/`smart` also support
     prompt cursor placement. Clicks can select completion/history entries,

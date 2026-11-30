@@ -755,13 +755,12 @@ startup disable by including `--no-agent` in your launcher or shell alias.
 
 ## Open Buffer in Browser
 
-Press `Alt+O` to search the web for the current buffer, or choose **Open buffer in browser**
-from the command palette (`Alt+P`). HTTP, HTTPS, and `file://` URLs open directly; addresses
-starting with `www.` open with HTTPS. Other text becomes a URL-encoded search query. Leading
-and trailing whitespace is ignored, and empty buffers do nothing. The request remains visible
-above a fresh, empty prompt, including when the browser command fails. Like agent-assisted
-command writing, this honors `PS1_FINAL` and `RPS1_FINAL` for the preserved request. The search
-text is never submitted as a shell command.
+Choose **Open buffer in browser** from the command palette (`Alt+P`) to search the web for the current
+buffer. You can bind it to `Alt+O` with `cjshopt keybind ext set alt+o 'cjsh-widget open-browser'`.
+HTTP, HTTPS, and `file://` URLs open directly. Addresses starting with `www.` open with HTTPS.
+Other text becomes a URL-encoded search query. CJSH ignores leading and trailing whitespace.
+An empty buffer has no effect. After a successful launch, CJSH leaves the request above a fresh
+prompt. If the launch fails, the editor restores the original text and cursor.
 
 Configure the browser in `~/.cjshrc`, like your editor:
 
@@ -779,10 +778,6 @@ The browser setting is parsed into an executable and optional quoted arguments, 
 agent executor. CJSH appends the destination URL as one final argument; it does not evaluate
 the buffer as a shell command. The launcher runs with normal terminal settings, so terminal
 browsers work too. The prompt resumes when the launcher exits.
-
-`Alt+O` is a CJSH-owned isocline runoff binding. It is restored after keymap resets and profile
-changes, and explicit user bindings on that key take precedence. `Alt+B` still moves backward
-one word. To disable the browser shortcut, add `cjshopt keybind add none alt+o` to `~/.cjshrc`.
 
 ## Key Bindings
 
@@ -852,7 +847,6 @@ action.
 - `F1`: Show help / key binding cheat sheet
 - `F2`: Toggle mouse clicking for the current prompt
 - `Alt+A`: Invoke agent assistance (when enabled)
-- `Alt+O`: Search the buffer on the web or open its URL in the browser
 - `Esc`: Cancel an open menu or search; at the main prompt, clear non-empty input
 
 ### Custom Key Bindings

@@ -29,16 +29,8 @@
 #ifndef CJSH_CORE_SRC_CORE_BROWSER_H
 #define CJSH_CORE_SRC_CORE_BROWSER_H
 
-using ic_keycode_t = unsigned int;
-
 namespace browser {
 
-// Install CJSH's browser runoff binding after initialization or keymap resets.
-// Explicit user bindings and agent activation keys take precedence.
-void apply_key_bindings();
-bool handle_runoff_key(ic_keycode_t key);
-
-// Preserve the request above a fresh empty prompt, then open its URL or search.
 bool open_buffer();
 
 }  // namespace browser
