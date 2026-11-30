@@ -40,7 +40,8 @@ cd [directory]
 ```
 
 - Use `cd` without arguments to go to home directory
-- Use `cd -` to switch to the previous directory
+- Use `cd -` to switch to the previous directory and print its path
+- `CDPATH` can resolve relative directory names. A nonempty `CDPATH` match prints its path.
 - Smart cd reports interactive suggestions when the requested directory does not exist. Run `cd`
   with a selected directory to change to it.
 - Disable smart cd with `cjshopt smart-cd off` or `cjsh --no-smart-cd`

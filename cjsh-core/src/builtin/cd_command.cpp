@@ -33,7 +33,9 @@
 #include <cstdlib>
 #include <exception>
 #include <filesystem>
+#include <iostream>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <vector>
 
@@ -44,6 +46,38 @@
 #include "shell_dialect.h"
 #include "shell_env.h"
 #include "suggestion_utils.h"
+
+namespace {
+
+std::filesystem::path find_cdpath_target(const std::string& directory,
+                                         const std::string& current_directory) {
+    const auto first_component = std::string_view(directory).substr(0, directory.find('/'));
+    if (directory.empty() || directory.front() == '/' || directory == "-" || directory == "~" ||
+        first_component == "." || first_component == ".." || first_component == "-") {
+        return {};
+    }
+
+    const std::string cdpath = cjsh_env::get_shell_variable_value("CDPATH");
+    if (cdpath.empty()) {
+        return {};
+    }
+
+    for (size_t start = 0;;) {
+        const size_t end = cdpath.find(':', start);
+        const std::string entry = cdpath.substr(start, end - start);
+        auto candidate = std::filesystem::path(current_directory) / entry / directory;
+        std::error_code error;
+        if (std::filesystem::is_directory(candidate, error)) {
+            return entry.empty() ? std::filesystem::path{} : candidate;
+        }
+        if (end == std::string::npos) {
+            return {};
+        }
+        start = end + 1;
+    }
+}
+
+}  // namespace
 
 int cd_command(const std::vector<std::string>& args, std::string& current_directory,
                std::string& previous_directory, Shell* shell) {
@@ -120,8 +154,26 @@ int cd_command(const std::vector<std::string>& args, std::string& current_direct
         return 2;
     }
 
-    return change_directory(args.size() > operand_index ? args[operand_index] : "",
-                            current_directory, previous_directory, shell, logical_mode);
+    const std::string operand = args.size() > operand_index ? args[operand_index] : "";
+    const auto cdpath_target = find_cdpath_target(operand, current_directory);
+    std::string target = cdpath_target.empty() ? operand : cdpath_target.string();
+    if (operand == "-" && config::is_posix_mode()) {
+        target = cjsh_env::get_shell_variable_value("OLDPWD");
+        if (target.empty()) {
+            print_error({ErrorType::RUNTIME_ERROR, "cd", "OLDPWD is empty or unset", {}});
+            return 1;
+        }
+        if (!std::filesystem::path(target).is_absolute()) {
+            target = "./" + target;
+        }
+    }
+
+    const int status =
+        change_directory(target, current_directory, previous_directory, shell, logical_mode);
+    if (status == 0 && (operand == "-" || !cdpath_target.empty())) {
+        std::cout << current_directory << '\n';
+    }
+    return status;
 }
 
 namespace {

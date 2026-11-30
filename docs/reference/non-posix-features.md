@@ -111,7 +111,7 @@ Consult the [Completion Authoring Guide](completions.md) for cache format and cu
 ## Command Enhancements
 
 - **Smart `cd`** – When a requested directory does not exist, interactive cjsh reports directory
-  suggestions. Run `cd` with a selected directory to change to it.
+  suggestions. Run `cd` with a selected directory to change to it. `cd -` prints the destination.
 - **`cjshopt`** – A dedicated configuration builtin that sets editor behaviour, generates config
   files, and manages key bindings/history limits. None of its subcommands exist in POSIX sh.
 - **`cjsh-widget`** – Exposes the line editor to shell scripts for advanced key-driven workflows.

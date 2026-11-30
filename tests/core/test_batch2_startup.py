@@ -113,6 +113,33 @@ class StartupTests(unittest.TestCase):
                 self.assertIn("no such file or directory", result.stderr)
                 self.assertEqual("Did you mean: cd alfa?" in result.stderr, flags == ("-i",))
 
+    def test_cdpath_search_order_and_output(self):
+        for directory in ("work", "one/work", "two/work", "one/unique"):
+            (self.home / directory).mkdir(parents=True)
+        for flags in ((), ("--posix",)):
+            with self.subTest(flags=flags):
+                result = self.run_shell(
+                    "--no-config", *flags, "-c",
+                    'cd "$HOME"; CDPATH=missing:two:one; cd work; cd -; '
+                    'CDPATH=:one; cd work; cd -; CDPATH=one; cd ./work; pwd; cd -; '
+                    'CDPATH="$HOME/one"; cd unique'
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(
+                    result.stdout,
+                    f"{self.home}/two/work\n{self.home}\n{self.home}\n"
+                    f"{self.home}/work\n{self.home}\n{self.home}/one/unique\n",
+                )
+
+    def test_posix_cd_dash_uses_oldpwd(self):
+        (self.home / "work").mkdir()
+        result = self.run_shell("--no-config", "--posix", "-c",
+                                'cd "$HOME"; OLDPWD="$HOME/work"; cd -; '
+                                'unset OLDPWD; cd - || printf "failed\\n"; pwd')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, f"{self.home}/work\nfailed\n{self.home}/work\n")
+        self.assertIn("OLDPWD is empty or unset", result.stderr)
+
     def run_with_inherited_fds(self, command, *args, argv0=None):
         # Install exact descriptor numbers in a separate process so the test runner's
         # descriptors cannot be overwritten. All four refer to the same writable file.
