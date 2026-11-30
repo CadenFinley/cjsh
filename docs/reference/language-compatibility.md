@@ -66,6 +66,48 @@ Interactive validation treats `then`, `do`, `fi`, `done`, and `esac` as control
 keywords only where a command can begin. Using those words as arguments, in
 quotes, or in comments does not complete an unfinished block.
 
+## Script error rules
+
+A non-interactive shell stops a script after the errors that stop it in bash 5.3.
+In `--posix` mode, it stops after the errors that stop it in dash. These rules apply
+to `-c` strings, script files, and scripts on standard input.
+
+| Error | Native exit status | `--posix` exit status |
+| --- | --- | --- |
+| A command fails while `set -e` (`errexit`) is on | The status of the command | The status of the command |
+| An unset parameter while `set -u` (`nounset`) is on | 127 | 2 |
+| `${name?word}` with an unset `name` | 127 | 2 |
+| A syntax error | 2 | 2 |
+| `break` or `continue` with a count that is not a number | 2 | 2 |
+| `break` or `continue` with a count less than 1 | The loops end with status 1. The script continues. | 2 |
+
+A command substitution or a subshell stops only itself. An interactive shell does not
+exit after these errors. It stops the current command line and shows a new prompt.
+
+A status of 130 from a command does not stop a script. The shell stops a command line
+only when the shell itself receives SIGINT. An interactive shell with job control also
+stops the command line when SIGINT kills its foreground job.
+
+`exit` asks for confirmation only in an interactive top-level shell. A script or a
+subshell exits immediately, also when background jobs run.
+
+### ERR trap
+
+The native dialect supports `trap COMMAND ERR` with bash semantics. The ERR trap runs
+after a command returns a nonzero status, in the cases where `set -e` would stop the
+script. It does not run for these commands:
+
+- the condition of `if`, `while`, or `until`
+- a command in a `&&` or `||` list, except the last command
+- a command after `!`
+
+The trap sees the failed status in `$?`. Functions, command substitutions, and subshells
+inherit the ERR trap only when `set -E` (`set -o errtrace`) is on.
+
+`--posix` mode rejects `trap COMMAND ERR` with the message `ERR: bad trap` and status 1,
+as dash does. The script continues. `--posix` mode also rejects `set -E` and
+`set -o errtrace`. When `set` rejects an option, it changes no options.
+
 ## Configuration
 
 Language options use `shopt`; editor configuration and dialect selection use `cjshopt`:
