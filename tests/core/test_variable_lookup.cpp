@@ -41,6 +41,7 @@
 #include "pattern_matcher.h"
 #include "shell.h"
 #include "shell_env.h"
+#include "test_support.h"
 #include "variable_manager.h"
 
 std::unique_ptr<Shell> shell;
@@ -274,13 +275,7 @@ bool test_parameter_expansion_work() {
 bool test_parameter_replacement() {
     std::string value;
     PatternMatcher matcher;
-    ParameterExpansionEvaluator evaluator(
-        [&](const std::string&) { return value; },
-        [&](const std::string&, const std::string& replacement) { value = replacement; },
-        [](const std::string&) { return true; },
-        [&](const std::string& text, const std::string& pattern) {
-            return matcher.matches_pattern(text, pattern);
-        });
+    ParameterExpansionEvaluator evaluator = test_support::make_expansion_evaluator(value, matcher);
     const struct {
         const char* value;
         const char* expression;
@@ -452,13 +447,7 @@ bool test_extended_pattern_frontiers() {
 bool test_literal_pattern_removal() {
     std::string value;
     PatternMatcher matcher;
-    ParameterExpansionEvaluator evaluator(
-        [&](const std::string&) { return value; },
-        [&](const std::string&, const std::string& replacement) { value = replacement; },
-        [](const std::string&) { return true; },
-        [&](const std::string& text, const std::string& pattern) {
-            return matcher.matches_pattern(text, pattern);
-        });
+    ParameterExpansionEvaluator evaluator = test_support::make_expansion_evaluator(value, matcher);
     const struct {
         const char* value;
         const char* pattern;
@@ -565,15 +554,8 @@ bool test_pattern_endpoints_and_expansion() {
                     return false;
                 }
                 for (size_t begin = 0; begin <= text.size(); ++begin) {
-                    size_t expected = std::string::npos;
-                    for (size_t end = begin; end <= text.size(); ++end) {
-                        if (matcher.matches_pattern(text.substr(begin, end - begin), pattern)) {
-                            expected = end;
-                            if (!longest) {
-                                break;
-                            }
-                        }
-                    }
+                    const size_t expected =
+                        test_support::reference_endpoint(matcher, text, pattern, begin, longest);
                     const std::string message = std::string("endpoint semantics: ")
                                                     .append(pattern)
                                                     .append(" on ")

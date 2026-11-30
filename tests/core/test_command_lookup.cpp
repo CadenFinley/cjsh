@@ -47,6 +47,7 @@
 #include "shell_env.h"
 #include "status_line.h"
 #include "suggestion_utils.h"
+#include "test_support.h"
 #include "type_which_command.h"
 
 std::unique_ptr<Shell> shell;
@@ -261,9 +262,7 @@ bool test_cursor_command_path(const fs::path& root) {
     cjsh_filesystem::reset_path_hash();
     status_line::clear_transient_status_message();
     auto hint = [](const std::string& input, size_t cursor) {
-        const char* message =
-            status_line::create_below_syntax_message_at_cursor(input.c_str(), cursor);
-        const std::string text = message != nullptr ? message : "";
+        const std::string text = test_support::status_message_at_cursor(input, cursor);
         const size_t start = text.find("(/");
         return start == std::string::npos ? std::string() : text.substr(start);
     };
@@ -365,9 +364,7 @@ bool test_cursor_command_path(const fs::path& root) {
 bool test_cursor_shell_command_hints() {
     status_line::clear_transient_status_message();
     auto hint = [](const std::string& input, size_t cursor) {
-        const char* message =
-            status_line::create_below_syntax_message_at_cursor(input.c_str(), cursor);
-        const std::string text = message != nullptr ? message : "";
+        const std::string text = test_support::status_message_at_cursor(input, cursor);
         const size_t last_line = text.rfind('\n');
         return last_line == std::string::npos ? text : text.substr(last_line + 1);
     };

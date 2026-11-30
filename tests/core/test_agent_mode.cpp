@@ -43,18 +43,13 @@
 #include "keycodes.h"
 #include "shell.h"
 #include "shell_env.h"
+#include "test_support.h"
 
 std::unique_ptr<Shell> shell;
 
 namespace {
 
-bool expect(bool condition, const char* message) {
-    if (!condition) {
-        (void)std::fprintf(stderr, "[FAIL] %s\n", message);
-        return false;
-    }
-    return true;
-}
+using test_support::expect;
 
 bool expect_command(const std::vector<std::string>& args, int expected, const char* message) {
     return expect(agent_mode::command(args) == expected, message);

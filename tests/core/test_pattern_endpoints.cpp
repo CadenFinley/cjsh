@@ -40,6 +40,7 @@
 #include "shell.h"
 #include "shell_env.h"
 #include "string_utils.h"
+#include "test_support.h"
 
 std::unique_ptr<Shell> shell;
 
@@ -199,15 +200,8 @@ int main() {
                         return 1;
                     }
                     for (size_t begin = 0; begin <= text.size(); ++begin) {
-                        size_t expected = std::string::npos;
-                        for (size_t end = begin; end <= text.size(); ++end) {
-                            if (matcher.matches_pattern(text.substr(begin, end - begin), pattern)) {
-                                expected = end;
-                                if (!longest) {
-                                    break;
-                                }
-                            }
-                        }
+                        const size_t expected = test_support::reference_endpoint(
+                            matcher, text, pattern, begin, longest);
                         ++checks;
                         if ((*endpoints)[begin] != expected) {
                             (void)std::fprintf(stderr,

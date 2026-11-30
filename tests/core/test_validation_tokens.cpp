@@ -39,6 +39,7 @@
 #include "parser_utils.h"
 #include "shell.h"
 #include "shell_env.h"
+#include "test_support.h"
 #include "validation_common.h"
 
 std::unique_ptr<Shell> shell;
@@ -408,12 +409,7 @@ bool test_unexpected_then() {
 }  // namespace
 
 int main() {
-    cjsh_env::reset_shell_state();
-    cjsh_env::set_startup_active(false);
-    config::interactive_mode = false;
-    config::force_interactive = false;
-    shell = std::make_unique<Shell>();
-    shell->set_interactive_mode(false);
+    test_support::initialize_shell(shell);
     const bool tokens_ok = test_whitespace_and_locale();
     const bool diagnostics_ok = test_variable_diagnostics();
     const bool execution_ok = test_execution_variable_syntax();

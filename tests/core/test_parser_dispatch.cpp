@@ -47,6 +47,7 @@
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
+#include "test_support.h"
 #include "tokenizer.h"
 #include "variable_expander.h"
 
@@ -507,12 +508,7 @@ void test_redirection_path_expansion() {
 }  // namespace
 
 int main() {
-    cjsh_env::reset_shell_state();
-    cjsh_env::set_startup_active(false);
-    config::interactive_mode = false;
-    config::force_interactive = false;
-    shell = std::make_unique<Shell>();
-    shell->set_interactive_mode(false);
+    test_support::initialize_shell(shell);
     test_logical_commands(*shell->get_parser());
     test_semicolon_commands(*shell->get_parser());
     test_comments();

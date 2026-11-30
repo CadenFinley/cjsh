@@ -38,6 +38,7 @@
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
+#include "test_support.h"
 
 std::unique_ptr<Shell> shell;
 
@@ -209,12 +210,7 @@ void test_runtime_guards_without_validation() {
 }  // namespace
 
 int main() {
-    cjsh_env::reset_shell_state();
-    cjsh_env::set_startup_active(false);
-    config::interactive_mode = false;
-    config::force_interactive = false;
-    shell = std::make_unique<Shell>();
-    shell->set_interactive_mode(false);
+    test_support::initialize_shell(shell);
 
     test_validation_and_continuation();
     test_runtime_guards_without_validation();

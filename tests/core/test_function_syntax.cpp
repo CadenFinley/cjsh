@@ -35,19 +35,14 @@
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
+#include "test_support.h"
 #include "token_classifier.h"
 
 std::unique_ptr<Shell> shell;
 
 namespace {
 
-bool expect(bool condition, const char* message) {
-    if (!condition) {
-        (void)std::fprintf(stderr, "[FAIL] %s\n", message);
-        return false;
-    }
-    return true;
-}
+using test_support::expect;
 
 bool test_function_keyword_with_parentheses() {
     const std::string definition = "function name() {}";
@@ -220,14 +215,7 @@ bool test_function_validation_after_dialect_change() {
 }  // namespace
 
 int main() {
-    cjsh_env::reset_shell_state();
-    cjsh_env::set_startup_active(false);
-    // Shell's constructor performs job-control setup; disable it before the
-    // constructor can claim the terminal from the test runner.
-    config::interactive_mode = false;
-    config::force_interactive = false;
-    shell = std::make_unique<Shell>();
-    shell->set_interactive_mode(false);
+    test_support::initialize_shell(shell);
 
     size_t failures = 0;
     if (!test_function_keyword_with_parentheses()) {
