@@ -42,6 +42,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 ### Added
 
 - Add conformance tests with pass lists that only grow: the Oils spec files and the yash POSIX tests, in native and `--posix` mode. The Oils and yash checkouts stay outside the repository at pinned commits. A CI job runs them.
+- Add a corpus check that runs `cjsh -n` on scripts from the Oils checkout and on generated scripts. Each script on the pass list must pass in 2 seconds.
 
 ### Fixed
 

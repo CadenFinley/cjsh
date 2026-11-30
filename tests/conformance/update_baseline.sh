@@ -48,3 +48,4 @@ for dialect in native posix; do
     python3 -I "$here/run_conformance.py" yash --cjsh "$build/cjsh" --dialect "$dialect" \
         --suite-dir "$yash" --work "$work/yash-$dialect" --harness "${CJSH_YASH_HARNESS:-}" --update
 done
+python3 -I "$here/corpus_check.py" "$build/cjsh" "$oils" "$work/corpus" --update

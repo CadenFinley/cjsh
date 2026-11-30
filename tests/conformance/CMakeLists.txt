@@ -75,3 +75,13 @@ foreach(_suite oils yash)
         endif()
     endforeach()
 endforeach()
+
+cjsh_add_test(
+    NAME conformance.corpus
+    COMMAND "${Python3_EXECUTABLE}" -I "${_conf_dir}/corpus_check.py"
+            $<TARGET_FILE:cjsh> "${CJSH_OILS_SPEC_DIR}" "${_conf_work}/corpus"
+)
+set_tests_properties(conformance.corpus PROPERTIES LABELS "corpus" TIMEOUT 300)
+if(NOT CJSH_OILS_SPEC_DIR)
+    set_tests_properties(conformance.corpus PROPERTIES DISABLED TRUE)
+endif()

@@ -1,0 +1,3 @@
+# Scripts that must pass "cjsh -n" in 2 seconds. The list only grows.
+# Brief 06 adds gen:autoconf-25000, gen:function-2000-stdin and the Oils scripts that it fixes.
+oils:configure
