@@ -33,6 +33,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstddef>
+#include <functional>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -49,6 +50,9 @@
 namespace {
 
 constexpr size_t kOptionNamePadding = 15;
+
+// set checks every option first and applies the changes only when all are valid.
+using OptionChanges = std::vector<std::function<void()>>;
 
 std::string pad_option_name(const std::string& name) {
     if (name.size() >= kOptionNamePadding) {
@@ -79,7 +83,7 @@ void print_option_status(Shell* shell, bool reusable = false) {
     }
 }
 
-bool apply_short_flag(char flag, bool enable, Shell* shell) {
+bool add_short_flag(char flag, bool enable, Shell* shell, OptionChanges& changes) {
     auto option = parse_shell_option_short(flag);
     if (!option.has_value()) {
         return false;
@@ -89,7 +93,7 @@ bool apply_short_flag(char flag, bool enable, Shell* shell) {
         return false;
     }
 
-    shell->set_shell_option(*option, enable);
+    changes.emplace_back([shell, option, enable] { shell->set_shell_option(*option, enable); });
     return true;
 }
 
@@ -110,7 +114,8 @@ std::string normalize_option_key(std::string key) {
     return key;
 }
 
-bool handle_named_option(const std::string& raw_option, bool enable, Shell* shell) {
+bool handle_named_option(const std::string& raw_option, bool enable, Shell* shell,
+                         OptionChanges& changes) {
     size_t eq_pos = raw_option.find('=');
     std::string option_key =
         (eq_pos == std::string::npos) ? raw_option : raw_option.substr(0, eq_pos);
@@ -124,7 +129,7 @@ bool handle_named_option(const std::string& raw_option, bool enable, Shell* shel
     }
 
     if (normalized_key == "errexit_severity") {
-        shell->set_errexit_severity(option_value);
+        changes.emplace_back([shell, option_value] { shell->set_errexit_severity(option_value); });
         return true;
     }
 
@@ -134,15 +139,15 @@ bool handle_named_option(const std::string& raw_option, bool enable, Shell* shel
 
     auto option = parse_shell_option(normalized_key);
     if (option.has_value()) {
-        shell->set_shell_option(*option, enable);
+        changes.emplace_back([shell, option, enable] { shell->set_shell_option(*option, enable); });
         return true;
     }
 
     return false;
 }
 
-bool handle_long_errexit_severity(const std::vector<std::string>& args, size_t& index,
-                                  Shell* shell) {
+bool handle_long_errexit_severity(const std::vector<std::string>& args, size_t& index, Shell* shell,
+                                  OptionChanges& changes) {
     const std::string& arg = args[index];
     const std::string hyphenated_prefix = "--errexit-severity";
     const std::string underscored_prefix = "--errexit_severity";
@@ -165,7 +170,7 @@ bool handle_long_errexit_severity(const std::vector<std::string>& args, size_t& 
             return false;
         }
 
-        shell->set_errexit_severity(value);
+        changes.emplace_back([shell, value] { shell->set_errexit_severity(value); });
         return true;
     };
 
@@ -240,6 +245,58 @@ int set_command(const std::vector<std::string>& args, Shell* shell) {
     bool positional_specified = false;
     std::vector<std::string> positional_params;
     positional_params.reserve(args.size());
+    OptionChanges changes;
+    auto apply_changes = [&changes] {
+        for (const auto& change : changes) {
+            change();
+        }
+    };
+
+    // check the option name of -o or +o. returns 0 when it is valid, else the error status.
+    auto handle_o = [&](const std::string& option_name, const std::string& context,
+                        bool enable_option, size_t& i) -> int {
+        if (option_name.empty()) {
+            report_invalid_option(context);
+            return 1;
+        }
+
+        std::string normalized_key = normalize_option_key(option_name);
+        bool inline_value = option_name.find('=') != std::string::npos;
+
+        if (config::is_posix_mode()) {
+            if (normalized_key.rfind("errexit_severity", 0) == 0) {
+                print_error({ErrorType::INVALID_ARGUMENT,
+                             "set",
+                             "errexit severity is disabled in POSIX mode",
+                             {}});
+                return 2;
+            }
+            auto requested_option = parse_shell_option(normalized_key);
+            if (requested_option.has_value() && option_is_non_posix(*requested_option)) {
+                print_error({ErrorType::INVALID_ARGUMENT,
+                             "set",
+                             "option '" + option_name + "' is not available in POSIX mode",
+                             {"Use POSIX options only or run without --posix"}});
+                return 1;
+            }
+        }
+
+        if (normalized_key == "errexit_severity" && !inline_value) {
+            std::string severity_value;
+            if (i + 1 < args.size()) {
+                severity_value = args[++i];
+            }
+            changes.emplace_back(
+                [shell, severity_value] { shell->set_errexit_severity(severity_value); });
+            return 0;
+        }
+
+        if (!handle_named_option(option_name, enable_option, shell, changes)) {
+            report_invalid_option(option_name);
+            return 1;
+        }
+        return 0;
+    };
 
     for (size_t i = 1; i < args.size(); ++i) {
         const std::string& arg = args[i];
@@ -259,7 +316,8 @@ int set_command(const std::vector<std::string>& args, Shell* shell) {
                              {}});
                 return 2;
             }
-            if (!arg.empty() && arg[0] == '-' && handle_long_errexit_severity(args, i, shell)) {
+            if (!arg.empty() && arg[0] == '-' &&
+                handle_long_errexit_severity(args, i, shell, changes)) {
                 continue;
             }
 
@@ -269,78 +327,32 @@ int set_command(const std::vector<std::string>& args, Shell* shell) {
             }
 
             if (arg.size() > 1 && (arg[0] == '-' || arg[0] == '+')) {
-                if (arg[1] == 'o') {
-                    bool enable_option = arg[0] == '-';
-                    std::string option_name;
-
-                    if (arg.size() == 2) {
-                        if (i + 1 >= args.size()) {
-                            print_option_status(shell, config::is_posix_mode() && !enable_option);
-                            return 0;
-                        }
-                        option_name = args[++i];
-                    } else {
-                        option_name = arg.substr(2);
-                    }
-
-                    if (option_name.empty()) {
-                        report_invalid_option(arg);
-                        return 1;
-                    }
-
-                    std::string normalized_key = normalize_option_key(option_name);
-                    bool inline_value = option_name.find('=') != std::string::npos;
-
-                    if (config::is_posix_mode()) {
-                        if (normalized_key.rfind("errexit_severity", 0) == 0) {
-                            print_error({ErrorType::INVALID_ARGUMENT,
-                                         "set",
-                                         "errexit severity is disabled in POSIX mode",
-                                         {}});
-                            return 2;
-                        }
-                        auto requested_option = parse_shell_option(normalized_key);
-                        if (requested_option.has_value() &&
-                            option_is_non_posix(*requested_option)) {
-                            print_error(
-                                {ErrorType::INVALID_ARGUMENT,
-                                 "set",
-                                 "option '" + option_name + "' is not available in POSIX mode",
-                                 {"Use POSIX options only or run without --posix"}});
-                            return 1;
-                        }
-                    }
-
-                    if (normalized_key == "errexit_severity" && !inline_value) {
-                        std::string severity_value;
-                        if (i + 1 < args.size()) {
-                            severity_value = args[++i];
-                        }
-                        shell->set_errexit_severity(severity_value);
-                        continue;
-                    }
-
-                    if (!handle_named_option(option_name, enable_option, shell)) {
-                        report_invalid_option(option_name);
-                        return 1;
-                    }
-                    continue;
-                } else {
-                    std::string flags = arg.substr(1);
-                    bool enable_flag = arg[0] == '-';
-                    bool ok = true;
-                    for (char flag : flags) {
-                        if (!apply_short_flag(flag, enable_flag, shell)) {
-                            report_invalid_option(std::string(1, arg[0]) + flag);
-                            ok = false;
-                            break;
-                        }
-                    }
-                    if (!ok) {
-                        return 1;
+                const bool enable = arg[0] == '-';
+                if (arg[1] == 'o' && arg.size() > 2) {
+                    if (const int status = handle_o(arg.substr(2), arg, enable, i)) {
+                        return status;
                     }
                     continue;
                 }
+                // each o in a flag cluster takes the next argument as an option name.
+                for (char flag : arg.substr(1)) {
+                    if (flag != 'o') {
+                        if (!add_short_flag(flag, enable, shell, changes)) {
+                            report_invalid_option(std::string(1, arg[0]) + flag);
+                            return 1;
+                        }
+                    } else if (i + 1 >= args.size()) {
+                        apply_changes();
+                        print_option_status(shell, config::is_posix_mode() && !enable);
+                        return 0;
+                    } else {
+                        ++i;
+                        if (const int status = handle_o(args[i], arg, enable, i)) {
+                            return status;
+                        }
+                    }
+                }
+                continue;
             }
         }
 
@@ -349,6 +361,7 @@ int set_command(const std::vector<std::string>& args, Shell* shell) {
         positional_params.push_back(arg);
     }
 
+    apply_changes();
     if (positional_specified) {
         flags::set_positional_parameters(positional_params);
     }

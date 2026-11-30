@@ -194,6 +194,21 @@ after=1' 'loop count out of range'
             'for i in 1 2; do echo $i; break 0; echo no; done; echo after=$?' \
             2 1 'loop count out of range'
     fi
+    # 5.6: set takes the name of o in a flag cluster from the next argument.
+    check "$dialect" 'set -eo pipefail' \
+        'set -eo pipefail; false | true; echo st=$?' 1 ''
+    check "$dialect" 'set -euo pipefail' \
+        'set -euo pipefail; echo ok' 0 ok
+    check "$dialect" 'set -o NAME then positional parameters' \
+        'set -o errexit a b c; echo "$@"' 0 'a b c'
+    check "$dialect" 'an invalid flag changes no options' \
+        'command set -euZ; [ $? -ne 0 ] && echo failed
+case $- in *e*|*u*) echo changed ;; *) echo unchanged ;; esac' 0 'failed
+unchanged' "'-Z' not supported"
+    check "$dialect" 'an invalid option name changes no options' \
+        'command set -e -o bogus; [ $? -ne 0 ] && echo failed
+case $- in *e*) echo changed ;; *) echo unchanged ;; esac' 0 'failed
+unchanged' "'bogus' not supported"
 done
 
 printf 'Passed: %s\nFailed: %s\n' "$PASSED" "$FAILED"
