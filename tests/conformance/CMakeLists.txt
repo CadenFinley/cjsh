@@ -63,7 +63,7 @@ foreach(_suite oils yash)
             COMMAND "${Python3_EXECUTABLE}" -I "${_conf_dir}/run_conformance.py" ${_suite}
                     --cjsh $<TARGET_FILE:cjsh> --dialect ${_dialect}
                     --suite-dir "${_suite_dir}" --work "${_conf_work}/${_suite}-${_dialect}"
-                    --locale "${CJSH_CONFORMANCE_LOCALE}" --harness "${CJSH_YASH_HARNESS}"
+                    --locale "${CJSH_CONFORMANCE_LOCALE}" "--harness=${CJSH_YASH_HARNESS}"
         )
         set_tests_properties("${_name}" PROPERTIES
             LABELS "${_label}"
