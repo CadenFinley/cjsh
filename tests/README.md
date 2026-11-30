@@ -126,6 +126,9 @@ line preprocessing, and tokenization with arbitrary bytes, plus generated nested
 arithmetic that must preserve subsequent logical operators. It never executes
 commands or expands fuzzed words. Crashing inputs are retained as CI artifacts.
 
+The seeds in `fuzz/corpus/` use the project’s MIT license. Each seed contains the
+exact bytes that the fuzzer reads. See [LICENSE](../LICENSE).
+
 To build and run it locally with Clang on Linux:
 
 ```sh
