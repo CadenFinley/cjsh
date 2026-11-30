@@ -73,6 +73,9 @@ bool execute_case_sections(
 
 std::string sanitize_case_patterns(const std::string& patterns);
 
+int run_after_esac(const std::string& after_esac, int status,
+                   const std::function<int(const std::string&)>& executor);
+
 std::pair<bool, int> evaluate_case_patterns(
     const std::string& patterns, const std::string& case_value, bool trim_sections,
     const std::function<int(const std::string&)>& executor, Parser* parser,

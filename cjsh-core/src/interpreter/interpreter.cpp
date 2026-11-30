@@ -1578,7 +1578,16 @@ int ShellScriptInterpreter::execute_block(const std::vector<std::string>& lines,
                                                                   false, execute_simple_or_pipeline,
                                                                   parser, case_pattern_match_fn);
         idx = esac_index;
-        return case_result.first ? case_result.second : 0;
+        const int case_status = case_result.first ? case_result.second : 0;
+        if (inline_has_esac) {
+            return case_status;
+        }
+        const std::string esac_line = strip_inline_comment(src_lines[esac_index]);
+        const size_t esac_pos = parser_find_keyword_token(esac_line, "esac");
+        return esac_pos == std::string::npos
+                   ? case_status
+                   : case_evaluator::run_after_esac(esac_line.substr(esac_pos + 4), case_status,
+                                                    execute_simple_or_pipeline);
     };
 
     auto handle_while_block = [&](const std::vector<std::string>& src_lines, size_t& idx) -> int {

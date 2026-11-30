@@ -2272,6 +2272,14 @@ std::vector<std::string> Parser::parse_semicolon_commands(const std::string& com
             continue;
         }
         if (!scan_state.in_quotes && command[i] == '(') {
+            // a case pattern in a group ends with an unbalanced ')'. skip the whole group.
+            const size_t close = command.find("case") == std::string::npos
+                                     ? std::string::npos
+                                     : find_matching_paren(command, i);
+            if (close != std::string::npos) {
+                i = close;
+                continue;
+            }
             scan_state.paren_depth++;
         } else if (!scan_state.in_quotes && command[i] == ')') {
             scan_state.paren_depth--;

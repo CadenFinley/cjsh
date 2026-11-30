@@ -130,6 +130,23 @@ ind=4'
         'if true; then false; echo y; fi' 0 y
     check "$dialect" 'a one-line case body runs after a failure' \
         'case a in a) false; echo x;; esac' 0 x
+    # 5.3: commands after esac run.
+    check "$dialect" 'command after esac' \
+        'case a in a) echo in-case;; esac; echo after-case' 0 'in-case
+after-case'
+    check "$dialect" 'command after esac in a function' \
+        'f() { case a in a) echo in-case;; esac; echo after-case; }; f' 0 'in-case
+after-case'
+    check "$dialect" 'command after esac in a subshell' \
+        '( case a in a) echo in-case;; esac; echo after; )' 0 'in-case
+after'
+    check "$dialect" 'command after esac on its own line' \
+        'case a in
+a) echo in-case;;
+esac; echo after-case' 0 'in-case
+after-case'
+    check "$dialect" 'status of the case command before the next command' \
+        'case a in a) false;; esac; echo "st=$?"' 0 'st=1'
 done
 
 printf 'Passed: %s\nFailed: %s\n' "$PASSED" "$FAILED"

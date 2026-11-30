@@ -52,6 +52,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Fix lint findings that failed the lint job.
 - Treat a reserved word after a redirection as a command name, as bash and dash do. Before this fix, `>o for` and similar commands crashed the shell.
 - Run a single command that follows a compound command without its `;` terminator. Before this fix, `for i in 1; do :; done; touch target;` created a file named `target;`. A failed command in a one-line `if` or `case` body no longer skips the commands after it.
+- Run the commands that follow `esac`, also in a function body and in a subshell.
 
 ## [1.5.13] - 2026-11-27
 
