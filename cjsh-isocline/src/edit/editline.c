@@ -143,7 +143,6 @@ typedef struct editor_s {
     bool disable_undo;                  // temporarily disable auto undo (for history search)
     bool refresh_suppressed;            // batch screen updates during high-volume input
     bool refresh_pending;               // remember to refresh when suppression lifts
-    bool clear_to_end_on_refresh;
     bool completion_auto_menu_visible;  // passive list owned by the main editor
     bool completion_auto_menu_dismissed;       // Escape suppresses passive menus until explicit
                                                // completion
@@ -152,6 +151,7 @@ typedef struct editor_s {
     ssize_t completion_auto_menu_header_rows;  // passive layout used for click activation
     ssize_t completion_auto_menu_item_rows;
     ssize_t completion_auto_menu_rows;
+    bool clear_to_end_on_refresh;
     bool history_prefix_active;         // whether prefix-prioritized history is active
     bool request_submit;                // request submission of current line
     bool force_linear_line_numbers;     // final render should drop relative numbering styling
