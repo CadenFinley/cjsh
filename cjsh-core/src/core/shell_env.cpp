@@ -789,14 +789,19 @@ void clear_exit_request() {
     g_exit_flag = false;
 }
 
-// callers select errors that are fatal to a non-interactive POSIX shell. request
-// exit rather than terminating here so evaluation can unwind and cleanup can run.
-int posix_error_exit(int status) {
-    if (status != 0 && config::is_posix_mode() && !config::interactive_mode) {
+// a fatal script error ends a non-interactive shell in both dialects. request exit
+// rather than terminating here so evaluation can unwind and cleanup can run.
+int script_error_exit(int status) {
+    if (status != 0 && !config::interactive_mode) {
         (void)set_shell_variable_value("EXIT_CODE", std::to_string(status));
         request_exit();
     }
     return status;
+}
+
+// callers select errors that are fatal to a non-interactive POSIX shell.
+int posix_error_exit(int status) {
+    return config::is_posix_mode() ? script_error_exit(status) : status;
 }
 
 // replacing this shell via exec should not add a nesting level if the replacement

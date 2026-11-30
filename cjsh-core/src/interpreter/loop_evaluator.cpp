@@ -643,11 +643,12 @@ int handle_loop_block(const std::vector<std::string>& src_lines, size_t& idx,
 LoopCommandOutcome handle_loop_command_result(int rc, bool allow_error_continue) {
     if (shell && shell->get_interpreter()) {
         auto& control = shell->get_interpreter()->control_flow_state();
+        const int status = control.status();
         switch (control.consume_loop()) {
             case ControlFlowKind::Return:
                 return {LoopFlow::BREAK, control.status()};
             case ControlFlowKind::Break:
-                return {LoopFlow::BREAK, 0};
+                return {LoopFlow::BREAK, status};
             case ControlFlowKind::Continue:
                 return {LoopFlow::CONTINUE, 0};
             case ControlFlowKind::None:

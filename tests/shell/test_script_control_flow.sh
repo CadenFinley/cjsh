@@ -177,6 +177,23 @@ end'
         'x=0; for i in 1; do x=1; done | cat; echo "x=$x"' 0 'x=0'
     check "$dialect" 'case piped to a command' \
         'case x in x) echo a;; esac | tr a b' 0 b
+    # 5.5: break and continue with a count that is not a number end the script.
+    check "$dialect" 'break with a word ends the script' \
+        'x=oops; while true; do echo hi; break $x; sleep 0.1; done; echo after=$?' \
+        2 hi 'oops: numeric argument required'
+    check "$dialect" 'continue with a word ends the script' \
+        'for i in 1 2; do echo $i; continue x; echo no; done; echo after=$?' \
+        2 1 'x: numeric argument required'
+    if [ "$dialect" = native ]; then
+        check "$dialect" 'break 0 leaves the loops with status 1' \
+            'for i in 1 2; do echo $i; break 0; echo no; done; echo after=$?' \
+            0 '1
+after=1' 'loop count out of range'
+    else
+        check "$dialect" 'break 0 ends the script' \
+            'for i in 1 2; do echo $i; break 0; echo no; done; echo after=$?' \
+            2 1 'loop count out of range'
+    fi
 done
 
 printf 'Passed: %s\nFailed: %s\n' "$PASSED" "$FAILED"

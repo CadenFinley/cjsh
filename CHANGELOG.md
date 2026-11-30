@@ -54,6 +54,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Run a single command that follows a compound command without its `;` terminator. Before this fix, `for i in 1; do :; done; touch target;` created a file named `target;`. A failed command in a one-line `if` or `case` body no longer skips the commands after it.
 - Run the commands that follow `esac`, also in a function body and in a subshell.
 - Connect a loop, `if`, or `case` command to a pipe that follows `done`, `fi`, or `esac`. Before this fix, the shell ignored the pipe, and `while :; do echo y; done | head -1` did not end.
+- Stop the script when `break` or `continue` gets a count that is not a number. Before this fix, the loop did not end.
 
 ## [1.5.13] - 2026-11-27
 

@@ -116,6 +116,8 @@ std::string quote_shell_value(const std::string& value);
 bool exit_requested();
 void request_exit();
 void clear_exit_request();
+// A fatal script error terminates a noninteractive shell in both dialects.
+int script_error_exit(int status);
 // POSIX shell errors terminate a noninteractive execution environment, independent of -e.
 int posix_error_exit(int status);
 
