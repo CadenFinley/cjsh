@@ -2172,7 +2172,8 @@ When you type an opening brace, the closing brace is automatically inserted (ena
 </span><span id="__span-16-6"><a id="__codelineno-16-6" name="__codelineno-16-6" href="#__codelineno-16-6"></a>
 </span><span id="__span-16-7"><a id="__codelineno-16-7" name="__codelineno-16-7" href="#__codelineno-16-7"></a><span class="c1"># Check current setting</span>
 </span><span id="__span-16-8"><a id="__codelineno-16-8" name="__codelineno-16-8" href="#__codelineno-16-8"></a>cjshopt<span class="w"> </span>set-history-max<span class="w"> </span>status
-</span></code></pre></div><p></p>
+</span></code></pre></div>
+<code>0</code> disables persistence without erasing saved entries. Values above <code>5000</code> become <code>5000</code>.<p></p>
 <p><strong>History File:</strong>
 History is stored at <code>~/.cache/cjsh/history.txt</code>. Each entry is prefixed by a metadata line in the
 form <code># timestamp=&lt;unix_timestamp&gt; frequency=&lt;count&gt; code=&lt;exit_status&gt; ms=&lt;elapsed_ms&gt; cwd=&lt;directory&gt;</code>.
@@ -2230,10 +2231,9 @@ line, alongside case sensitivity, and are restored when you accept or cancel the
 <p>CJSH can pass the current editor buffer to any command-line AI executor and present the returned
 commands in an isocline selection menu, or print an informational answer to a general question
 directly to stdout. CJSH does not choose a provider or store API keys. Press
-<code>Tab</code> to place the chosen command in a fresh editor buffer for inspection, or <code>Enter</code> to submit it
-immediately. In either case, the original natural-language request remains visible on the preceding
-prompt line. If <code>PS1_FINAL</code> or <code>RPS1_FINAL</code> is configured, those final-prompt values restyle the
-preserved request; the generated command still uses the normal active <code>PS1</code> and <code>RPS1</code>.</p>
+<code>Tab</code> or <code>Enter</code> loads the chosen command into the editor for review. The original request remains
+visible on the preceding prompt line. If <code>PS1_FINAL</code> or <code>RPS1_FINAL</code> is configured, those values
+restyle the preserved request. The generated command uses the normal active <code>PS1</code> and <code>RPS1</code>.</p>
 <p>Configure an executor in <code>~/.cjshrc</code>:</p>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-18-1"><a id="__codelineno-18-1" name="__codelineno-18-1" href="#__codelineno-18-1"></a>cjshopt<span class="w"> </span>agent-mode<span class="w"> </span><span class="nb">set</span><span class="w"> </span><span class="se">\</span>
 </span><span id="__span-18-2"><a id="__codelineno-18-2" name="__codelineno-18-2" href="#__codelineno-18-2"></a><span class="w">  </span>--trigger-prefix<span class="w"> </span><span class="s1">': '</span><span class="w"> </span><span class="se">\</span>
@@ -2252,18 +2252,14 @@ while it runs. A soft, left-to-right text shimmer animates the entire status lin
 configured command. With colors disabled (including <code>NO_COLOR</code>), only the once-per-second
 timer updates remain. The timer and shimmer restart for each request, and the status clears before
 results or an error are displayed (or when the request is canceled).
-Use <code>Up</code>/<code>Down</code> to select a suggestion, <code>Tab</code> to insert it for review, <code>Enter</code> to submit it, or <code>Esc</code>
-to keep the original buffer.</p>
+Use <code>Up</code>/<code>Down</code> to select a suggestion. Press <code>Tab</code> or <code>Enter</code> to load it into the editor for review.
+Press <code>Esc</code> to keep the original buffer.</p>
 <p>Invoking the agent activation key with an empty or whitespace-only buffer, or pressing <code>Enter</code>
 after typing only a configured prefix and optional whitespace, does not start the executor. It
 submits an empty editor buffer and immediately advances to a fresh prompt.</p>
-<p>The executor command is parsed into an executable and arguments; shell operators are not evaluated.
-CJSH appends one final argument containing its embedded protocol and safety prompt, runtime context,
-the optional user-configured system prompt as additional instructions, and the current input as the
-user request. Runtime context is generated for each request and includes local and UTC time,
-working directory, hostname, operating system and kernel, architecture, CJSH version and mode, and
-the previous command's exit status. CJSH does not copy arbitrary environment variables or credentials
-into the prompt. The embedded prompt always takes precedence and requires one JSON response.
+<p>CJSH parses the executor command as an executable and arguments.
+CJSH appends the protocol, configured instructions, and current request as a single argument.
+The embedded prompt takes precedence and requires one JSON response.
 For command requests, the executor prints an array of one to three suggestions. The parser tolerates
 surrounding explanatory text or a Markdown fence:</p>
 <div class="language-json highlight"><pre><span></span><code><span id="__span-19-1"><a id="__codelineno-19-1" name="__codelineno-19-1" href="#__codelineno-19-1"></a><span class="p">[</span>
@@ -2304,13 +2300,12 @@ An explicit <code>cjshopt keybind ext</code> command on the same key takes prece
 <code>~/.cjshrc</code>. It can still be deliberately enabled later with <code>cjshopt agent-mode on</code>. Persist the
 startup disable by including <code>--no-agent</code> in your launcher or shell alias.</p>
 <h2 id="open-buffer-in-browser">Open Buffer in Browser</h2>
-<p>Press <code>Alt+O</code> to search the web for the current buffer, or choose <strong>Open buffer in browser</strong>
-from the command palette (<code>Alt+P</code>). HTTP, HTTPS, and <code>file://</code> URLs open directly; addresses
-starting with <code>www.</code> open with HTTPS. Other text becomes a URL-encoded search query. Leading
-and trailing whitespace is ignored, and empty buffers do nothing. The request remains visible
-above a fresh, empty prompt, including when the browser command fails. Like agent-assisted
-command writing, this honors <code>PS1_FINAL</code> and <code>RPS1_FINAL</code> for the preserved request. The search
-text is never submitted as a shell command.</p>
+<p>Choose <strong>Open buffer in browser</strong> from the command palette (<code>Alt+P</code>) to search the web for the current
+buffer. You can bind it to <code>Alt+O</code> with <code>cjshopt keybind ext set alt+o 'cjsh-widget open-browser'</code>.
+HTTP, HTTPS, and <code>file://</code> URLs open directly. Addresses starting with <code>www.</code> open with HTTPS.
+Other text becomes a URL-encoded search query. CJSH ignores leading and trailing whitespace.
+An empty buffer has no effect. After a successful launch, CJSH leaves the request above a fresh
+prompt. If the launch fails, the editor restores the original text and cursor.</p>
 <p>Configure the browser in <code>~/.cjshrc</code>, like your editor:</p>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-23-1"><a id="__codelineno-23-1" name="__codelineno-23-1" href="#__codelineno-23-1"></a><span class="nb">export</span><span class="w"> </span><span class="nv">BROWSER</span><span class="o">=</span><span class="s1">'firefox --new-window'</span>
 </span><span id="__span-23-2"><a id="__codelineno-23-2" name="__codelineno-23-2" href="#__codelineno-23-2"></a><span class="c1"># macOS example:</span>
@@ -2324,9 +2319,6 @@ The browser setting is parsed into an executable and optional quoted arguments, 
 agent executor. CJSH appends the destination URL as one final argument; it does not evaluate
 the buffer as a shell command. The launcher runs with normal terminal settings, so terminal
 browsers work too. The prompt resumes when the launcher exits.</p>
-<p><code>Alt+O</code> is a CJSH-owned isocline runoff binding. It is restored after keymap resets and profile
-changes, and explicit user bindings on that key take precedence. <code>Alt+B</code> still moves backward
-one word. To disable the browser shortcut, add <code>cjshopt keybind add none alt+o</code> to <code>~/.cjshrc</code>.</p>
 <h2 id="key-bindings">Key Bindings</h2>
 <p>CJ's Shell supports customizable key bindings with multiple profiles.</p>
 <h3 id="key-binding-profiles">Key Binding Profiles</h3>
@@ -2392,7 +2384,6 @@ action.</p>
 <li><code>F1</code>: Show help / key binding cheat sheet</li>
 <li><code>F2</code>: Toggle mouse clicking for the current prompt</li>
 <li><code>Alt+A</code>: Invoke agent assistance (when enabled)</li>
-<li><code>Alt+O</code>: Search the buffer on the web or open its URL in the browser</li>
 <li><code>Esc</code>: Cancel an open menu or search; at the main prompt, clear non-empty input</li>
 </ul>
 <h3 id="custom-key-bindings">Custom Key Bindings</h3>
@@ -2616,7 +2607,7 @@ Commands can pre-populate the input buffer (used by <code>fc</code> command for 
 </span><span id="__span-32-19"><a id="__codelineno-32-19" name="__codelineno-32-19" href="#__codelineno-32-19"></a>cjshopt<span class="w"> </span>inline-help<span class="w"> </span>on
 </span><span id="__span-32-20"><a id="__codelineno-32-20" name="__codelineno-32-20" href="#__codelineno-32-20"></a>
 </span><span id="__span-32-21"><a id="__codelineno-32-21" name="__codelineno-32-21" href="#__codelineno-32-21"></a><span class="c1"># History</span>
-</span><span id="__span-32-22"><a id="__codelineno-32-22" name="__codelineno-32-22" href="#__codelineno-32-22"></a>cjshopt<span class="w"> </span>set-history-max<span class="w"> </span><span class="m">10000</span>
+</span><span id="__span-32-22"><a id="__codelineno-32-22" name="__codelineno-32-22" href="#__codelineno-32-22"></a>cjshopt<span class="w"> </span>set-history-max<span class="w"> </span><span class="m">5000</span>
 </span><span id="__span-32-23"><a id="__codelineno-32-23" name="__codelineno-32-23" href="#__codelineno-32-23"></a>
 </span><span id="__span-32-24"><a id="__codelineno-32-24" name="__codelineno-32-24" href="#__codelineno-32-24"></a><span class="c1"># Key bindings</span>
 </span><span id="__span-32-25"><a id="__codelineno-32-25" name="__codelineno-32-25" href="#__codelineno-32-25"></a>cjshopt<span class="w"> </span>keybind<span class="w"> </span>profile<span class="w"> </span><span class="nb">set</span><span class="w"> </span>emacs

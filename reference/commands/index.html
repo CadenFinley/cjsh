@@ -2559,8 +2559,10 @@
 </span></code></pre></div>
 <ul>
 <li>Use <code>cd</code> without arguments to go to home directory</li>
-<li>Use <code>cd -</code> to switch to the previous directory</li>
-<li>Smart CD is enabled by default: if a single fuzzy match exists, cjsh jumps to it</li>
+<li>Use <code>cd -</code> to switch to the previous directory and print its path</li>
+<li><code>CDPATH</code> can resolve relative directory names. A nonempty <code>CDPATH</code> match prints its path.</li>
+<li>Smart cd reports interactive suggestions when the requested directory does not exist. Run <code>cd</code>
+  with a selected directory to change to it.</li>
 <li>Disable smart cd with <code>cjshopt smart-cd off</code> or <code>cjsh --no-smart-cd</code></li>
 </ul>
 <h3 id="approot">approot</h3>
@@ -2676,9 +2678,10 @@ already exist. It has no arguments.</p>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-14-1"><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a><span class="nb">source</span><span class="w"> </span>filename
 </span><span id="__span-14-2"><a id="__codelineno-14-2" name="__codelineno-14-2" href="#__codelineno-14-2"></a>.<span class="w"> </span>filename
 </span></code></pre></div>
-<p>When you execute a script file directly (for example, <code>./script.sh</code>) CJSH can infer an interpreter
-from the file extension if the file has no shebang. Toggle this with
-<code>cjshopt script-extension-interpreter</code> or <code>--no-script-extension-interpreter</code>.</p>
+<p>When you run an executable script without a shebang, cjsh can infer its interpreter from the
+file extension. This feature is disabled by default. Enable it
+with <code>cjshopt script-extension-interpreter on</code> or <code>--script-extension-interpreter</code>. Disable it with
+<code>cjshopt script-extension-interpreter off</code> or <code>--no-script-extension-interpreter</code>.</p>
 <p>Executable scripts with a shebang run through their specified interpreter. Files read directly
 by cjsh or sourced with <code>source</code> or <code>.</code> use the current cjsh dialect; shebangs do not change it.</p>
 <h3 id="eval">eval</h3>
@@ -2935,12 +2938,14 @@ and <code>bg</code>-style matching)</li>
 </span></code></pre></div>
 <h3 id="generate-completions">generate-completions</h3>
 <p>Regenerate cached completion metadata for external commands.</p>
-<div class="language-bash highlight"><pre><span></span><code><span id="__span-52-1"><a id="__codelineno-52-1" name="__codelineno-52-1" href="#__codelineno-52-1"></a>generate-completions<span class="w"> </span><span class="o">[</span>--quiet<span class="o">]</span><span class="w"> </span><span class="o">[</span>--no-force<span class="o">]</span><span class="w"> </span><span class="o">[</span>-j<span class="w"> </span>jobs<span class="o">]</span><span class="w"> </span><span class="o">[</span><span class="nb">command</span><span class="w"> </span>...<span class="o">]</span>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-52-1"><a id="__codelineno-52-1" name="__codelineno-52-1" href="#__codelineno-52-1"></a>generate-completions<span class="w"> </span><span class="o">[</span>--quiet<span class="o">]</span><span class="w"> </span><span class="o">[</span>--force<span class="p">|</span>--no-force<span class="o">]</span><span class="w"> </span><span class="o">[</span>-j<span class="w"> </span>jobs<span class="o">]</span><span class="w"> </span><span class="o">[</span><span class="nb">command</span><span class="w"> </span>...<span class="o">]</span>
 </span></code></pre></div>
 <ul>
 <li>Runs against every executable discoverable in <code>PATH</code> when no command list is supplied</li>
 <li><code>--quiet</code> suppresses per-command status messages and prints only a summary (failures are listed)</li>
-<li><code>--no-force</code> keeps existing cache files and only generates data for missing entries</li>
+<li>By default, generation keeps existing cache files and generates missing entries.
+  <code>--no-force</code> selects this behavior.</li>
+<li><code>--force</code> replaces existing cache files only after successful generation.</li>
 <li><code>-j/--jobs</code> limits the number of commands processed simultaneously (defaults to CPU count)</li>
 <li>Interactive terminal runs redraw a progress bar beneath live status lines; redirected output
   keeps plain line-by-line status for scripting</li>
@@ -3092,7 +3097,7 @@ without printing a literal newline).</p>
 - <code>completion-spell-enter</code> - Toggle Enter-triggered spell autocorrection when exactly one spell match exists
 - <code>completion-learning</code> - Toggle automatic completion learning from man pages
 - <code>exit-confirmation</code> - Configure when <code>exit</code>, <code>quit</code>, and <code>bye</code> require confirmation
-- <code>smart-cd</code> - Toggle fuzzy auto-jumps for <code>cd</code>
+- <code>smart-cd</code> - Toggle interactive suggestions for missing directories
 - <code>dialect cjsh|posix|status</code> - Select or inspect the shell language dialect
 - <code>script-extension-interpreter</code> - Toggle extension-based script runners
 - <code>line-numbers</code> - Configure line numbers in multiline input (on/off/relative/absolute)
@@ -3280,21 +3285,23 @@ candidate. The subcommand accepts synonyms such as <code>enable</code>, <code>di
 </span></code></pre></div>
 <p>Add the command to <code>~/.cjshrc</code> to persist the preference.</p>
 <h4 id="smart-cd">smart-cd</h4>
-<p>Enable, disable, or inspect smart cd auto-jumps. When enabled, <code>cd</code> will auto-jump to a single
-fuzzy match (e.g., a nearby directory with a close name). Synonyms such as <code>enable</code>, <code>disable</code>,
+<p>Enable, disable, or inspect smart cd suggestions. When enabled, interactive <code>cd</code> reports matching
+directories if the requested directory does not exist. Run <code>cd</code> again with the path you select.
+Synonyms such as <code>enable</code>, <code>disable</code>,
 <code>true</code>, <code>false</code>, and <code>--status</code> are supported.</p>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-81-1"><a id="__codelineno-81-1" name="__codelineno-81-1" href="#__codelineno-81-1"></a>cjshopt<span class="w"> </span>smart-cd<span class="w"> </span>&lt;on<span class="p">|</span>off<span class="p">|</span>status&gt;
 </span></code></pre></div>
 <p>Examples:</p>
-<div class="language-bash highlight"><pre><span></span><code><span id="__span-82-1"><a id="__codelineno-82-1" name="__codelineno-82-1" href="#__codelineno-82-1"></a>cjshopt<span class="w"> </span>smart-cd<span class="w"> </span>on<span class="w">       </span><span class="c1"># Enable smart cd auto-jumps</span>
-</span><span id="__span-82-2"><a id="__codelineno-82-2" name="__codelineno-82-2" href="#__codelineno-82-2"></a>cjshopt<span class="w"> </span>smart-cd<span class="w"> </span>off<span class="w">      </span><span class="c1"># Disable smart cd auto-jumps</span>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-82-1"><a id="__codelineno-82-1" name="__codelineno-82-1" href="#__codelineno-82-1"></a>cjshopt<span class="w"> </span>smart-cd<span class="w"> </span>on<span class="w">       </span><span class="c1"># Enable smart cd suggestions</span>
+</span><span id="__span-82-2"><a id="__codelineno-82-2" name="__codelineno-82-2" href="#__codelineno-82-2"></a>cjshopt<span class="w"> </span>smart-cd<span class="w"> </span>off<span class="w">      </span><span class="c1"># Disable smart cd suggestions</span>
 </span><span id="__span-82-3"><a id="__codelineno-82-3" name="__codelineno-82-3" href="#__codelineno-82-3"></a>cjshopt<span class="w"> </span>smart-cd<span class="w"> </span>status<span class="w">   </span><span class="c1"># Show the current setting</span>
 </span></code></pre></div>
 <p>Add the command to <code>~/.cjshrc</code> to persist the preference.</p>
 <h4 id="script-extension-interpreter">script-extension-interpreter</h4>
-<p>Enable, disable, or inspect extension-based script runners. When enabled, cjsh can infer the
-interpreter from a script's file extension when there is no shebang (for example, <code>.sh</code> → <code>sh</code>,
-<code>.bash</code> → <code>bash</code>, <code>.zsh</code> → <code>zsh</code>, <code>.ksh</code> → <code>ksh</code>). Synonyms such as <code>enable</code>, <code>disable</code>, <code>true</code>,
+<p>Enable, disable, or inspect extension-based script runners. This feature is disabled by default.
+When enabled, cjsh can infer the interpreter for an executable script without a shebang.
+Supported extensions include <code>.sh</code>, <code>.bash</code>, <code>.zsh</code>, and <code>.ksh</code>.
+Synonyms such as <code>enable</code>, <code>disable</code>, <code>true</code>,
 <code>false</code>, and <code>--status</code> are supported.</p>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-83-1"><a id="__codelineno-83-1" name="__codelineno-83-1" href="#__codelineno-83-1"></a>cjshopt<span class="w"> </span>script-extension-interpreter<span class="w"> </span>&lt;on<span class="p">|</span>off<span class="p">|</span>status&gt;
 </span></code></pre></div>
@@ -3718,7 +3725,8 @@ restores menu clicking.</p>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-138-1"><a id="__codelineno-138-1" name="__codelineno-138-1" href="#__codelineno-138-1"></a>cjshopt<span class="w"> </span>set-history-max<span class="w"> </span>&lt;number<span class="p">|</span>default<span class="p">|</span>status&gt;
 </span></code></pre></div>
 <ul>
-<li>Provide any non-negative number (0 disables history persistence entirely)</li>
+<li>Provide a non-negative number. <code>0</code> disables persistence and preserves existing entries.</li>
+<li>Values above <code>5000</code> are reduced to <code>5000</code>.</li>
 <li>Use <code>default</code> to restore the built-in limit of <strong>1000</strong> entries</li>
 <li>Use <code>status</code> (or <code>--status</code>) to display the current setting</li>
 </ul>

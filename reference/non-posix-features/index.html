@@ -1267,8 +1267,8 @@ differences from Bash and Zsh.</p>
 <p>Consult the <a href="../completions/">Completion Authoring Guide</a> for cache format and customization tips.</p>
 <h2 id="command-enhancements">Command Enhancements</h2>
 <ul>
-<li><strong>Smart <code>cd</code></strong> – <code>cd</code> falls back to fuzzy directory matching and prioritizes frequently visited
-  locations to speed up navigation.</li>
+<li><strong>Smart <code>cd</code></strong> – When a requested directory does not exist, interactive cjsh reports directory
+  suggestions. Run <code>cd</code> with a selected directory to change to it. <code>cd -</code> prints the destination.</li>
 <li><strong><code>cjshopt</code></strong> – A dedicated configuration builtin that sets editor behaviour, generates config
   files, and manages key bindings/history limits. None of its subcommands exist in POSIX sh.</li>
 <li><strong><code>cjsh-widget</code></strong> – Exposes the line editor to shell scripts for advanced key-driven workflows.</li>
@@ -1313,9 +1313,10 @@ differences from Bash and Zsh.</p>
 <li><strong>Auto-background on suspend</strong> – Append <code>&amp;^</code> to a command to resume it in the background when
   you press <code>Ctrl+Z</code>. Append <code>&amp;^!</code> to resume it and discard stdout/stderr after the suspend so the
   prompt stays clean.</li>
-<li><strong>Extension-based script dispatch</strong> – When executing a script file without a shebang, CJSH can
-  infer the interpreter from the file extension (for example, <code>.sh</code> uses <code>sh</code>, <code>.bash</code> uses <code>bash</code>).
-  Disable with <code>--no-script-extension-interpreter</code> or <code>cjshopt script-extension-interpreter off</code>.</li>
+<li><strong>Extension-based script dispatch</strong> – Disabled by default. Enable it with
+  <code>--script-extension-interpreter</code> or <code>cjshopt script-extension-interpreter on</code>. When enabled,
+  CJSH can infer the interpreter from the extension of an executable script without a shebang. Disable it
+  with <code>--no-script-extension-interpreter</code> or <code>cjshopt script-extension-interpreter off</code>.</li>
 <li><strong>Consistent error output</strong> – Interpreter failures now use the same compact <code>cjsh:</code> error_out
   format as other builtins for predictable logs.</li>
 </ul>

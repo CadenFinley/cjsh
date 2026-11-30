@@ -1201,8 +1201,9 @@ executable paths against the filesystem.</p>
   caches named <code>&lt;command&gt;-&lt;subcommand&gt;.txt</code> and merge their contents. This is how <code>git-remote</code>
   completions are chained into <code>git</code>.</li>
 <li><strong>Bulk generation:</strong> The <code>generate-completions</code> builtin pre-populates caches for an entire <code>PATH</code>
-  or a list of commands. By default it forces regeneration (<code>--force</code>); pass <code>--no-force</code> to keep
-  existing manual edits. Use <code>--subcommands</code> to also pre-generate discovered nested command caches,
+  or a list of commands. By default it keeps existing cache entries. <code>--no-force</code> remains an alias
+  for this behavior. Use <code>--force</code> to replace an entry after successful generation. Use
+  <code>--subcommands</code> to also pre-generate discovered nested command caches,
   <code>-j/--jobs</code> to parallelise scraping, and <code>--quiet</code> to suppress per-command status output.</li>
 </ul>
 <h3 id="controlling-automatic-learning">Controlling automatic learning</h3>
@@ -1277,9 +1278,8 @@ are the extension points for custom completion integrations.</p>
 <li><strong>Add multi-level entries:</strong> For subcommand-specific completions (e.g. <code>kubectl get</code>), use the
    scope field to keep the nested tree in one rich specification. Separate legacy files such as
    <code>kubectl-get.txt</code> remain supported and are stitched together automatically.</li>
-<li><strong>Preserve your changes:</strong> Future runs of <code>generate-completions</code> default to <code>--force</code>. Use
-   <code>generate-completions --no-force ...</code> when you want to refresh other commands without clobbering
-   manual content, or keep a copy of the file under version control and reapply as needed.</li>
+<li><strong>Preserve your changes:</strong> Future runs keep existing cache entries by default. Use
+   <code>generate-completions --force ...</code> to replace entries after successful generation.</li>
 </ol>
 <p>You can delete a cache file to force cjsh to rescrape the man page on the next completion request.
 This is useful after upgrading a tool with new options.</p>
