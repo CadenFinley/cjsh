@@ -81,6 +81,10 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Print job start and completion notices only in an interactive shell, as bash does. Show a background subshell or brace group in `jobs` output as `( … )` or `{ …; }`, not as `__INTERNAL_SUBSHELL__`.
 - Ignore SIGINT and SIGQUIT in a background command when job control is off, as POSIX requires. Run the trap for a signal such as SIGURG that has no dedicated handler state. Before this fix, `trap … URG` never ran.
 
+### Security
+
+- Run the Git status check in the prompt with safe options.
+
 ## [1.5.13] - 2026-11-27
 
 ### Fixed

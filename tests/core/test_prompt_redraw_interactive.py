@@ -65,7 +65,10 @@ def check_git_prompt(binary: str, root: Path, dirty: bool) -> None:
     done = root / "status-done"
     git.write_text(
         "#!/bin/sh\n"
-        'test "$3" = status || exit 1\n'
+        # The prompt passes options that stop repository code from running.
+        'test "$3 $4 $5 $6 $7 $8" = '
+        "'--no-optional-locks -c core.fsmonitor=false -c core.hooksPath=/dev/null status' "
+        "|| exit 1\n"
         "attempt=0\n"
         f"while [ ! -f {shlex.quote(str(release))} ] && [ \"$attempt\" -lt 300 ]; do\n"
         "  attempt=$((attempt + 1))\n"

@@ -491,9 +491,18 @@ std::string read_git_head(const std::filesystem::path& git_dir) {
 }
 
 bool git_has_changes(const std::filesystem::path& workdir) {
-    std::vector<std::string> args = {
-        "git",    "-C",          workdir.empty() ? "." : workdir.string(),
-        "status", "--porcelain", "--untracked-files=normal"};
+    // Command-line -c values override the repository's configuration, which must not run code.
+    std::vector<std::string> args = {"git",
+                                     "-C",
+                                     workdir.empty() ? "." : workdir.string(),
+                                     "--no-optional-locks",
+                                     "-c",
+                                     "core.fsmonitor=false",
+                                     "-c",
+                                     "core.hooksPath=/dev/null",
+                                     "status",
+                                     "--porcelain",
+                                     "--untracked-files=normal"};
     auto output = exec_utils::execute_command_vector_for_output(args);
     return !output.output.empty();
 }
