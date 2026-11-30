@@ -75,6 +75,14 @@ class ControlFlowInteractiveTests(unittest.TestCase):
         start = session.run_command(b"echo alive")
         self.assertIn(b"alive", self.output_since(session, start))
 
+    def test_exit_with_jobs_asks_in_an_interactive_shell(self) -> None:
+        session = self.session()
+        session.run_command(b"sleep 5 &")
+        start = session.run_command(b"exit 3")
+        self.assertIn(b"There are running jobs", self.output_since(session, start))
+        session.write(b"exit 3\r")
+        self.assertEqual(session.wait_for_exit(), 3)
+
 
 if __name__ == "__main__":
     ControlFlowInteractiveTests.binary = os.path.abspath(sys.argv.pop(1))

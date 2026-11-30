@@ -232,6 +232,16 @@ echo NO' 1 ''
     check "$dialect" 'a syntax error stops the script' \
         'echo hi; while
 echo status=$?' 2 hi 'syntax error'
+    # 5.8: exit leaves a script that has a background job.
+    check "$dialect" 'exit with a background job' \
+        'sleep 1 &
+exit 3
+echo NOT-REACHED' 3 '' '*'
+    check "$dialect" 'exit in a background subshell' \
+        'for i in 1 2 3 4; do (exit $((i+10))) & wait $!; echo $?; done' 0 '11
+12
+13
+14' '*'
 done
 
 printf 'Passed: %s\nFailed: %s\n' "$PASSED" "$FAILED"
