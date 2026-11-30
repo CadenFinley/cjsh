@@ -85,8 +85,9 @@ executable paths against the filesystem.
   caches named `<command>-<subcommand>.txt` and merge their contents. This is how `git-remote`
   completions are chained into `git`.
 - **Bulk generation:** The `generate-completions` builtin pre-populates caches for an entire `PATH`
-  or a list of commands. By default it forces regeneration (`--force`); pass `--no-force` to keep
-  existing manual edits. Use `--subcommands` to also pre-generate discovered nested command caches,
+  or a list of commands. By default it keeps existing cache entries. `--no-force` remains an alias
+  for this behavior. Use `--force` to replace an entry after successful generation. Use
+  `--subcommands` to also pre-generate discovered nested command caches,
   `-j/--jobs` to parallelise scraping, and `--quiet` to suppress per-command status output.
 
 ### Controlling automatic learning
@@ -168,9 +169,8 @@ are the extension points for custom completion integrations.
 4. **Add multi-level entries:** For subcommand-specific completions (e.g. `kubectl get`), use the
    scope field to keep the nested tree in one rich specification. Separate legacy files such as
    `kubectl-get.txt` remain supported and are stitched together automatically.
-5. **Preserve your changes:** Future runs of `generate-completions` default to `--force`. Use
-   `generate-completions --no-force ...` when you want to refresh other commands without clobbering
-   manual content, or keep a copy of the file under version control and reapply as needed.
+5. **Preserve your changes:** Future runs keep existing cache entries by default. Use
+   `generate-completions --force ...` to replace entries after successful generation.
 
 You can delete a cache file to force cjsh to rescrape the man page on the next completion request.
 This is useful after upgrading a tool with new options.

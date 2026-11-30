@@ -52,6 +52,7 @@ done
 
 case "$target" in
     parallel-root)
+        [ "$CJSH_TEST_MAN_FAIL" = 1 ] && exit 1
         printf 'NAME\\n    parallel-root - root command\\n\\nCOMMANDS\\n    alpha  Alpha command\\n    beta   Beta command\\n'
         ;;
     parallel-root-alpha|parallel-root-beta)
@@ -125,11 +126,26 @@ def run_in_pty(arguments: list[str], environment: dict[str, str]) -> tuple[int, 
 
 
 def read_cache(home: str, target: str) -> str:
-    path = os.path.join(
+    with open(cache_path(home, target), encoding="utf-8") as cache_file:
+        return cache_file.read()
+
+
+def cache_path(home: str, target: str) -> str:
+    return os.path.join(
         home, ".cache", "cjsh", "generated_completions", f"{target}.txt"
     )
-    with open(path, encoding="utf-8") as cache_file:
+
+
+def read_cache_bytes(home: str, target: str) -> bytes:
+    with open(cache_path(home, target), "rb") as cache_file:
         return cache_file.read()
+
+
+def run_generation(
+    binary: str, environment: dict[str, str], options: str = ""
+) -> tuple[int, bytes]:
+    command = "generate-completions " + options + " parallel-root"
+    return run_in_pty([binary, "-c", command], environment)
 
 
 def main() -> int:
@@ -187,7 +203,41 @@ def main() -> int:
                 f"beta subcommand did not run in the shared pool: {beta_cache!r}"
             )
 
-    print("generate-completions subcommand scheduling test passed")
+        root_cache = cache_path(home, "parallel-root")
+        os.makedirs(os.path.dirname(root_cache), exist_ok=True)
+        original = b"hand-written cache\x00bytes\n"
+        with open(root_cache, "wb") as cache_file:
+            cache_file.write(original)
+
+        for options in ("", "--no-force"):
+            status, output = run_generation(sys.argv[1], environment, options)
+            if status != 0 or read_cache_bytes(home, "parallel-root") != original:
+                raise AssertionError(
+                    f"{options or 'default'} changed the cache or failed: {status}, {output!r}"
+                )
+
+        failing_environment = environment.copy()
+        failing_environment["CJSH_TEST_MAN_FAIL"] = "1"
+        status, output = run_generation(sys.argv[1], failing_environment, "--force")
+        if status == 0 or read_cache_bytes(home, "parallel-root") != original:
+            raise AssertionError(
+                f"failed --force did not preserve the cache: {status}, {output!r}"
+            )
+
+        status, output = run_generation(sys.argv[1], environment, "--force")
+        if status != 0 or read_cache_bytes(home, "parallel-root") == original:
+            raise AssertionError(
+                f"valid --force did not replace the cache: {status}, {output!r}"
+            )
+
+        os.unlink(root_cache)
+        status, output = run_generation(sys.argv[1], environment)
+        if status != 0 or not os.path.isfile(root_cache):
+            raise AssertionError(
+                f"missing cache was not generated: {status}, {output!r}"
+            )
+
+    print("generate-completions behavior tests passed")
     return 0
 
 

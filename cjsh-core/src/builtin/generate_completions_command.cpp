@@ -70,7 +70,7 @@ constexpr int kMinimumProgressColumns = 20;
 
 struct GenerateCompletionsOptions {
     bool quiet{false};
-    bool force_refresh{true};
+    bool force_refresh{false};
     bool include_subcommands{false};
     std::size_t requested_jobs{0};
     std::vector<std::string> targets;
@@ -494,8 +494,8 @@ int generate_completions_command(const std::vector<std::string>& args, Shell* sh
                  "Regenerate cached completion data for commands.",
                  "With no COMMAND, all executables in PATH are processed.",
                  "Options:", "  --quiet, -q       Suppress progress; report failures on stderr",
-                 "  --no-force        Reuse existing cache entries when present",
-                 "  --force, -f       Force regeneration (default)",
+                 "  --no-force        Preserve existing cache entries (default)",
+                 "  --force, -f       Replace cache entries after successful generation",
                  "  --subcommands, -s Also generate caches for discovered subcommands",
                  "  --jobs, -j <N>    Process up to N commands in parallel",
                  "  --                Treat remaining arguments as command names",

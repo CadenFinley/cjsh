@@ -589,12 +589,14 @@ hash [-r] [name...]
 Regenerate cached completion metadata for external commands.
 
 ```bash
-generate-completions [--quiet] [--no-force] [-j jobs] [command ...]
+generate-completions [--quiet] [--force|--no-force] [-j jobs] [command ...]
 ```
 
 - Runs against every executable discoverable in `PATH` when no command list is supplied
 - `--quiet` suppresses per-command status messages and prints only a summary (failures are listed)
-- `--no-force` keeps existing cache files and only generates data for missing entries
+- By default, generation keeps existing cache files and generates missing entries.
+  `--no-force` selects this behavior.
+- `--force` replaces existing cache files only after successful generation.
 - `-j/--jobs` limits the number of commands processed simultaneously (defaults to CPU count)
 - Interactive terminal runs redraw a progress bar beneath live status lines; redirected output
   keeps plain line-by-line status for scripting

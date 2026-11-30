@@ -28,12 +28,15 @@
 
 #include "external_sub_completions.h"
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <cctype>
 #include <cerrno>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <iterator>
 #include <mutex>
@@ -987,23 +990,38 @@ std::string sanitize_command_for_cache(const std::string& command) {
 
 std::optional<CommandDoc> read_cache_entries(const std::filesystem::path& path,
                                              const std::string& doc_target) {
-    auto result = cjsh_filesystem::read_file_content(path.string());
+    auto result = cjsh_filesystem::read_file_content(path.string(), true);
     if (result.is_error()) {
         return std::nullopt;
     }
     return completion_specs::parse_command_doc(doc_target, result.value());
 }
 
-void write_cache_entries(const std::filesystem::path& path, const std::string& doc_target,
-                         const CommandDoc& doc) {
+bool write_cache_entries(const std::filesystem::path& path, const std::string& doc_target,
+                         const CommandDoc& doc, bool replace_existing = false) {
     std::error_code dir_error;
     (void)std::filesystem::create_directories(path.parent_path(), dir_error);
     if (dir_error) {
-        return;
+        return false;
     }
 
-    (void)cjsh_filesystem::write_file_content(
-        path.string(), completion_specs::serialize_command_doc(doc_target, doc));
+    const std::string content = completion_specs::serialize_command_doc(doc_target, doc);
+    std::string temporary = path.string() + ".tmp.XXXXXX";
+    const int fd = mkstemp(temporary.data());
+    if (fd == -1) {
+        return false;
+    }
+    const bool written = cjsh_filesystem::set_close_on_exec(fd).is_ok() &&
+                         cjsh_filesystem::write_all(fd, content).is_ok() && fsync(fd) == 0;
+    const bool closed = close(fd) == 0;
+    bool published = false;
+    if (written && closed) {
+        // A simultaneous writer can install the first entry while generation runs.
+        published = (replace_existing ? rename(temporary.c_str(), path.c_str())
+                                      : link(temporary.c_str(), path.c_str())) == 0;
+    }
+    (void)unlink(temporary.c_str());
+    return published;
 }
 
 std::string fetch_man_page_text(const std::string& target) {
@@ -1031,6 +1049,20 @@ std::string fetch_man_page_text(const std::string& target) {
     }
 
     return {};
+}
+
+CommandDoc fetch_command_doc(const std::string& target, bool attach_executable_path) {
+    std::string man_text = fetch_man_page_text(target);
+    CommandDoc doc;
+    if (!man_text.empty()) {
+        doc = parse_man_page_completion_spec(target, man_text);
+    } else {
+        doc.summary_present = true;
+    }
+    if (attach_executable_path) {
+        (void)attach_executable_path_if_missing(doc, target);
+    }
+    return doc;
 }
 
 CommandDoc load_entries_for_target(const std::string& doc_target, bool allow_fetch,
@@ -1076,18 +1108,9 @@ CommandDoc load_entries_for_target(const std::string& doc_target, bool allow_fet
     }
     if (memoized_doc.has_value()) {
         CommandDoc doc = std::move(*memoized_doc);
-        bool path_added = false;
-        if (attach_executable_path && doc.executable_path.empty()) {
-            path_added = attach_executable_path_if_missing(doc, doc_target);
-            if (path_added) {
-                update_cache_maps(doc);
-            }
-        }
-        if (path_added) {
-            std::error_code exists_error;
-            if (std::filesystem::exists(cache_path, exists_error) && !exists_error) {
-                write_cache_entries(cache_path, doc_target, doc);
-            }
+        if (attach_executable_path && doc.executable_path.empty() &&
+            attach_executable_path_if_missing(doc, doc_target)) {
+            update_cache_maps(doc);
         }
         return doc;
     }
@@ -1113,9 +1136,8 @@ CommandDoc load_entries_for_target(const std::string& doc_target, bool allow_fet
         cached_doc_opt.has_value()) {
         CommandDoc cached_doc = std::move(*cached_doc_opt);
         cached_doc.summary_present = true;
-        if ((attach_executable_path && cached_doc.executable_path.empty()) &&
-            attach_executable_path_if_missing(cached_doc, doc_target)) {
-            write_cache_entries(cache_path, doc_target, cached_doc);
+        if (attach_executable_path && cached_doc.executable_path.empty()) {
+            (void)attach_executable_path_if_missing(cached_doc, doc_target);
         }
 
         update_cache_maps(cached_doc, update_memory_cache);
@@ -1136,19 +1158,8 @@ CommandDoc load_entries_for_target(const std::string& doc_target, bool allow_fet
         return {};
     }
 
-    std::string man_text = fetch_man_page_text(doc_target);
-    CommandDoc doc;
-    if (!man_text.empty()) {
-        doc = parse_man_page_completion_spec(doc_target, man_text);
-    } else {
-        doc.summary_present = true;
-    }
-
-    if (attach_executable_path) {
-        (void)attach_executable_path_if_missing(doc, doc_target);
-    }
-
-    write_cache_entries(cache_path, doc_target, doc);
+    CommandDoc doc = fetch_command_doc(doc_target, attach_executable_path);
+    (void)write_cache_entries(cache_path, doc_target, doc);
 
     update_cache_maps(doc, update_memory_cache);
     return doc;
@@ -1431,15 +1442,22 @@ CompletionCacheTargetResult regenerate_external_completion_cache_target(const st
         (void)g_passive_cache_misses.erase(normalized_target);
     }
 
-    std::filesystem::path cache_path = cjsh_filesystem::g_cjsh_generated_completions_path() /
-                                       (sanitize_command_for_cache(target) + ".txt");
-
-    if (force_refresh) {
-        std::error_code remove_error;
-        (void)std::filesystem::remove(cache_path, remove_error);
+    CommandDoc doc;
+    if (force_refresh && !completion_specs::lookup_registered_command_doc(target) &&
+        !builtin_completions::lookup_builtin_command_doc(target)) {
+        const ScopedCompletionDocumentationLookup documentation_lookup;
+        doc = fetch_command_doc(target, true);
+        if (doc.entries.empty() && doc.summary.empty()) {
+            return result;
+        }
+        const auto cache_path = cjsh_filesystem::g_cjsh_generated_completions_path() /
+                                (sanitize_command_for_cache(target) + ".txt");
+        if (!write_cache_entries(cache_path, target, doc, true)) {
+            return result;
+        }
+    } else {
+        doc = load_entries_for_target(target, true, true);
     }
-
-    CommandDoc doc = load_entries_for_target(target, true, true);
     result.generated = !doc.entries.empty() || !doc.summary.empty();
 
     if (!discover_subcommands) {
