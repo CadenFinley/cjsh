@@ -352,7 +352,9 @@ ic_mouse_clicking_mode_t ic_get_mouse_clicking_mode(void);
 bool ic_push_key_sequence(const ic_keycode_t* keys, size_t count);
 
 /// Queue raw terminal bytes (including escape sequences) for processing.
-/// Returns `false` if the readline environment is not yet initialized.
+/// The bytes are read in order, after bytes queued earlier and before new terminal input.
+/// Returns `false` if the readline environment is not yet initialized or allocation fails.
+/// On `false`, no bytes are queued.
 bool ic_push_raw_input(const uint8_t* data, size_t length);
 
 /// Callback that decides if isocline may opportunistically capture currently

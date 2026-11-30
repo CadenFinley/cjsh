@@ -266,6 +266,10 @@ def main() -> int:
         external_tty_resumed = os.path.join(temp_dir, "external-tty-resumed")
         external_tty_probe = os.path.join(temp_dir, "external-tty-probe")
         hidden_result = os.path.join(temp_dir, "hidden-result")
+        typeahead_result = os.path.join(temp_dir, "typeahead-result")
+        huge_prompt = os.path.join(temp_dir, "huge-prompt")
+        with open(huge_prompt, "w", encoding="utf-8") as huge:
+            huge.write("x" * 1_100_000)
         with open(executor, "w", encoding="utf-8") as script:
             script.write(
                 "#!/bin/sh\n"
@@ -291,6 +295,7 @@ def main() -> int:
                 "  described) printf '%s\\n' '[{\"command\":\"echo described\","
                 "\"description\":\"desc \\u001b]0;DESC\\u0007 end\"}]'; exit 0 ;;\n"
                 "  stderr) printf 'diag \\033]0;STDERR\\007 end\\n' >&2; exit 3 ;;\n"
+                "  typeahead) sleep 2; printf '%s\\n' '{\"text\":\"typeahead reply\"}'; exit 0 ;;\n"
                 "esac\n"
                 "sleep 0.8\n"
                 "cat <<'JSON'\n"
@@ -322,7 +327,7 @@ def main() -> int:
             control_routes = "".join(
                 f"cjshopt agent-mode set --trigger-prefix ':{route} ' --command "
                 f"{shlex.quote(f'{executor} {route}')}\n"
-                for route in ("hidden", "escapes", "described", "stderr")
+                for route in ("hidden", "escapes", "described", "stderr", "typeahead")
             )
             rc_file.write(
                 "export PS1='normal> '\n"
@@ -349,6 +354,9 @@ def main() -> int:
                 "cjshopt agent-mode set --trigger-prefix ':interrupt ' --command "
                 f"{interrupt_command}\n"
                 f"{control_routes}"
+                "cjshopt agent-mode set --trigger-prefix ':huge ' --system-prompt "
+                f"\"$(cat {shlex.quote(huge_prompt)})\" --command "
+                f"{shlex.quote(f'{executor} huge')}\n"
                 "cjshopt agent-mode key F3\n"
                 "cjshopt keybind ext set F4 "
                 f"{shlex.quote(external_tty_probe)}\n"
@@ -519,6 +527,40 @@ def main() -> int:
                     session.pump(0.1)
                     session.write(b"\x15")
                 session.wait_for_quiet_prompt(start=control_start)
+
+            # Keys typed while the executor runs go to the editor in order.
+            typeahead_start = len(session.output)
+            session.enter_text(b":typeahead wait")
+            session.wait_for_normalized(b"Running [0s]:", start=typeahead_start)
+            session.write(f"echo TYPEAHEAD-OK > {typeahead_result}\r".encode())
+            session.wait_for_file(typeahead_result)
+            with open(typeahead_result, encoding="utf-8") as typed:
+                if typed.read() != "TYPEAHEAD-OK\n":
+                    raise AssertionError("keys typed during the executor were changed")
+            session.wait_for_quiet_prompt(start=typeahead_start)
+
+            # Long typeahead must come back whole. A partial line must never run.
+            long_head = os.path.join(temp_dir, "typeahead-head")
+            long_tail = os.path.join(temp_dir, "typeahead-tail")
+            long_line = f"touch {long_head}; : {{}}; touch {long_tail}"
+            long_line = long_line.format("x" * (1000 - len(long_line) + 2))
+            long_start = len(session.output)
+            session.enter_text(b":typeahead wait")
+            session.wait_for_normalized(b"Running [0s]:", start=long_start)
+            session.write(long_line.encode() + b"\r")
+            # The editor redraws once per typed byte, so 1,000 bytes take several seconds.
+            session.wait_for_file(long_tail, timeout=30.0)
+            if not os.path.exists(long_head):
+                raise AssertionError("the start of long typeahead was lost")
+            session.wait_for_quiet_prompt(start=long_start)
+
+            # A request that is too long for the executor argument list is reported.
+            huge_start = len(session.output)
+            session.enter_text(b":huge request")
+            session.wait_for_normalized(
+                b"agent-mode: runtime error: agent request too long", start=huge_start
+            )
+            session.wait_for_quiet_prompt(start=huge_start)
 
             # Escaping the suggestion menu keeps the original editor text.
             cancel_start = len(session.output)

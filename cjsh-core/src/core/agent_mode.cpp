@@ -31,10 +31,12 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <cerrno>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <iomanip>
 #include <iostream>
 #include <optional>
@@ -710,7 +712,8 @@ bool restore_agent_request(const std::string& buffer) {
     return ic_set_buffer(buffer.c_str()) && ic_set_cursor_pos(buffer.size());
 }
 
-bool agent_interrupt_requested() {
+// Keep every byte other than Ctrl-C in typeahead for the editor.
+bool agent_interrupt_requested(std::string* typeahead) {
     if (SignalHandler::take_pending_sigint()) {
         return true;
     }
@@ -721,11 +724,16 @@ bool agent_interrupt_requested() {
         std::array<char, 64> input{};
         const ssize_t bytes_read = read(STDIN_FILENO, input.data(),
                                         std::min(input.size(), static_cast<size_t>(available)));
+        bool interrupted = false;
         for (ssize_t index = 0; index < bytes_read; ++index) {
-            if (input[static_cast<size_t>(index)] == '\x03') {
-                return true;
+            const char ch = input[static_cast<size_t>(index)];
+            if (ch == '\x03') {
+                interrupted = true;
+            } else {
+                typeahead->push_back(ch);
             }
         }
+        return interrupted;
     }
 #endif
 
@@ -761,16 +769,25 @@ bool run_agent(bool require_prefix) {
 
     exec_utils::CommandOutput output;
     bool request_cancelled = false;
+    std::string typeahead;
     {
         ScopedWaitingStatus waiting_status(resolved->executor->command_display);
         output = exec_utils::execute_command_vector_for_output_with_progress(
             executor_args, [&waiting_status] { waiting_status.advance(); }, kWaitingFrameIntervalMs,
-            [&request_cancelled] {
+            [&request_cancelled, &typeahead] {
                 if (!request_cancelled) {
-                    request_cancelled = agent_interrupt_requested();
+                    request_cancelled = agent_interrupt_requested(&typeahead);
                 }
                 return request_cancelled;
             });
+    }
+    // Isocline reads the queued bytes in order, before new terminal input.
+    if (!ic_push_raw_input(reinterpret_cast<const uint8_t*>(typeahead.data()), typeahead.size())) {
+        print_error({ErrorType::RUNTIME_ERROR,
+                     ErrorSeverity::WARNING,
+                     "agent-mode",
+                     "keys typed while the agent ran were dropped",
+                     {}});
     }
     if (request_cancelled) {
         return restore_agent_request(buffer);
@@ -778,6 +795,12 @@ bool run_agent(bool require_prefix) {
     Response response;
     std::string parse_error;
     const bool parsed = parse_response(output.output, &response, &parse_error);
+    // The child reports a failed execve with status 127 and the strerror text.
+    if (output.exit_code == 127 &&
+        output.error_output.find(std::string("execution failed: ") + std::strerror(E2BIG)) !=
+            std::string::npos) {
+        return print_agent_message("agent request too long", true);
+    }
     if (!output.success) {
         std::string message =
             "Executor failed with exit status " + std::to_string(output.exit_code);
@@ -858,7 +881,7 @@ void print_usage() {
         "  Press Enter again in the editor to run the command.",
         "",
         "Example:",
-        "  cjshopt agent-mode set --trigger-prefix ': ' \\",
+        "  cjshopt agent-mode set --trigger-prefix '?? ' \\",
         "    --system-prompt 'Prefer portable commands and flag destructive behavior.' \\",
         "    --command 'copilot --reasoning-effort low --prompt'",
     };

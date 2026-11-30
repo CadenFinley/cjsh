@@ -39,6 +39,19 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ## [Unreleased]
 
+### Fixed
+
+- Keep keys typed while an agent executor runs. Before this fix, cjsh dropped every key except `Ctrl+C`.
+- Use `?? ` as the example agent trigger prefix in the usage text and the documentation. The old example `: ` also matches the shell `:` command.
+
+### Security
+
+- Run the Git status check in the prompt with safe options.
+- Use the account home directory when `HOME` is unset or empty. Never use a shared directory as the home directory.
+- Reject agent command suggestions that contain control characters. Show control characters in suggestion descriptions in caret notation.
+- Show control characters in agent answers, errors, and executor stderr in caret notation.
+- Document that other local users can read an agent request while the executor runs. Report `agent request too long` when the request does not fit in the executor arguments.
+
 ## [1.5.14] - 2026-12-03
 
 ### Added
@@ -80,13 +93,6 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Remove the executor's record of a background job when `wait`, `fg`, or a job notice removes the finished job. Before this fix, each finished background job kept about 600 bytes until the shell exited.
 - Print job start and completion notices only in an interactive shell, as bash does. Show a background subshell or brace group in `jobs` output as `( … )` or `{ …; }`, not as `__INTERNAL_SUBSHELL__`.
 - Ignore SIGINT and SIGQUIT in a background command when job control is off, as POSIX requires. Run the trap for a signal such as SIGURG that has no dedicated handler state. Before this fix, `trap … URG` never ran.
-
-### Security
-
-- Run the Git status check in the prompt with safe options.
-- Use the account home directory when `HOME` is unset or empty. Never use a shared directory as the home directory.
-- Reject agent command suggestions that contain control characters. Show control characters in suggestion descriptions in caret notation.
-- Show control characters in agent answers, errors, and executor stderr in caret notation.
 
 ## [1.5.13] - 2026-11-27
 
