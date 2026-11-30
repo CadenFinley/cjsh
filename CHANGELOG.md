@@ -84,6 +84,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 ### Security
 
 - Run the Git status check in the prompt with safe options.
+- Use the account home directory when `HOME` is unset or empty. Never use a shared directory as the home directory.
 
 ## [1.5.13] - 2026-11-27
 

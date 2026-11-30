@@ -164,6 +164,8 @@ struct PathHashEntry {
     bool manually_added;
 };
 
+// HOME, or the account home when HOME is unset or empty. Empty when neither exists.
+std::filesystem::path find_user_home();
 const std::filesystem::path& g_user_home_path();
 
 const std::filesystem::path& g_cjsh_config_path();

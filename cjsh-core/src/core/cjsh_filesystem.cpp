@@ -31,6 +31,7 @@
 
 #include <fcntl.h>
 #include <limits.h>
+#include <pwd.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
@@ -75,21 +76,23 @@ enum class CacheUsage : std::uint8_t;
 std::string resolve_command_with_cache(const std::string& name, CacheUsage usage);
 }  // namespace
 
-// capture HOME lazily for persistent shell paths. later variable changes do not
-// relocate already selected storage; an unset or empty HOME falls back to /tmp.
-const std::filesystem::path& g_user_home_path() {
-    static const std::filesystem::path path = [] {
-        std::string home = cjsh_env::get_shell_variable_value("HOME");
-        if (home.empty()) {
-            print_error({ErrorType::UNKNOWN_ERROR,
-                         ErrorSeverity::WARNING,
-                         "filesystem",
-                         "HOME environment variable not set or empty. Using /tmp as fallback.",
-                         {}});
-            return std::filesystem::path("/tmp");
+// an unset or empty HOME uses the account database. an empty result means that
+// the session has no home: startup files, history, and caches are not used.
+std::filesystem::path find_user_home() {
+    std::string home = cjsh_env::get_shell_variable_value("HOME");
+    if (home.empty()) {
+        const struct passwd* pw = getpwuid(getuid());
+        if (pw != nullptr && pw->pw_dir != nullptr) {
+            home = pw->pw_dir;
         }
-        return std::filesystem::path(home);
-    }();
+    }
+    return home;
+}
+
+// capture the home lazily for persistent shell paths. later variable changes do
+// not relocate already selected storage.
+const std::filesystem::path& g_user_home_path() {
+    static const std::filesystem::path path = find_user_home();
     return path;
 }
 
@@ -1399,6 +1402,21 @@ bool initialize_cjsh_directories() {
     }
     initialized = true;
 
+    // without a home, keep all storage disabled. only an interactive shell shows a warning.
+    if (g_user_home_path().empty()) {
+        config::cache_persistence_enabled = false;
+        config::completion_learning_enabled = false;
+        if (config::interactive_mode) {
+            print_error({ErrorType::RUNTIME_ERROR,
+                         ErrorSeverity::WARNING,
+                         "filesystem",
+                         "cannot find the home directory. Startup files, history, and caches "
+                         "are off for this session.",
+                         {}});
+        }
+        return true;
+    }
+
     // never create a missing HOME as a side effect of starting a shell.
     const bool home_exists = path_is_directory(g_user_home_path());
     const bool cache_ok = home_exists && prepare_persistence_directory(g_cjsh_cache_path());
@@ -1634,7 +1652,7 @@ bool create_default_startup_file(const std::filesystem::path& target_path,
 // configuration too, and an interrupted startup must not resume at a later file.
 bool startup_files_disabled() {
     return config::secure_mode || config::no_config || config::no_exec ||
-           SignalHandler::startup_interrupted();
+           g_user_home_path().empty() || SignalHandler::startup_interrupted();
 }
 }  // namespace
 
