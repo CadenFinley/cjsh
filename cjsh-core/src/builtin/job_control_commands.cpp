@@ -239,7 +239,7 @@ int fg_command(const std::vector<std::string>& args) {
 
         job_manager.notify_job_finished(job);
         const int exit_status = job->exit_status;
-        job_manager.remove_job(job_id);
+        job_manager.remove_finished_job(job_id);
         return exit_status;
     };
 
@@ -330,7 +330,7 @@ int fg_command(const std::vector<std::string>& args) {
     }
     if (final_state == JobState::DONE || final_state == JobState::TERMINATED) {
         job_manager.notify_job_finished(job);
-        job_manager.remove_job(job_id);
+        job_manager.remove_finished_job(job_id);
         return exit_status.value_or(job->exit_status);
     }
 
@@ -593,7 +593,7 @@ int wait_command(const std::vector<std::string>& args) {
             for (pid_t pid : job->pids) {
                 (void)job_manager.consume_completed_pid_status(pid);
             }
-            job_manager.remove_job(job->job_id);
+            job_manager.remove_finished_job(job->job_id);
         }
         (void)status;
     };

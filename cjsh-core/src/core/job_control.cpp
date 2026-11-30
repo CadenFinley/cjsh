@@ -545,6 +545,16 @@ void JobControlJob::record_wait_status(pid_t pid, int wait_status) {
     }
 }
 
+// the executor keeps its own record of each job. drop that record too, or the
+// executor table grows by one entry for each finished background job.
+void JobManager::remove_finished_job(int job_id) {
+    auto it = jobs.find(job_id);
+    if (it != jobs.end() && shell && shell->executor) {
+        shell->executor->remove_job_by_pgid(it->second->pgid);
+    }
+    remove_job(job_id);
+}
+
 JobManager& JobManager::instance() {
     static JobManager instance;
     return instance;
@@ -881,7 +891,7 @@ void JobManager::cleanup_finished_jobs(bool at_prompt) {
     }
 
     for (int job_id : to_remove) {
-        remove_job(job_id);
+        remove_finished_job(job_id);
     }
     allow_deferred_notifications = false;
 }

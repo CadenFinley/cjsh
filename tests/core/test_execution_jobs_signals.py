@@ -56,6 +56,8 @@ class ExecutionJobsSignalsTests(unittest.TestCase):
         env = os.environ.copy()
         env["HOME"] = str(self.root)
         env["XDG_CONFIG_HOME"] = str(self.root / ".config")
+        # the ASan quarantine keeps freed memory, so an RSS check needs it off.
+        env["ASAN_OPTIONS"] = (env.get("ASAN_OPTIONS", "") + ":quarantine_size_mb=0").lstrip(":")
         start = time.monotonic()
         process = subprocess.Popen(
             [self.binary, *dialect, "-c", script],
@@ -120,6 +122,19 @@ class ExecutionJobsSignalsTests(unittest.TestCase):
                                     result.stderr)
                     self.assertEqual((result.stdout, errors, result.returncode), (expected, "", 0))
                     self.assertLess(elapsed, 1.5)
+
+    def test_waited_background_jobs_leave_job_table(self) -> None:
+        # Before the fix, each job kept about 600 bytes, so 2,000 jobs grew RSS by about 1.2 MB.
+        script = ("i=0\nwhile [ $i -lt 3 ]; do\n j=0\n while [ $j -lt 1000 ]; do\n"
+                  "  /usr/bin/true &\n  wait $!\n  j=$((j+1))\n done\n"
+                  " ps -o rss= -p $$\n i=$((i+1))\ndone\n")
+        for dialect in DIALECTS:
+            with self.subTest(dialect=dialect):
+                result, _ = self.run_shell(script, dialect, timeout=180)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                rss = [int(line) for line in result.stdout.split()]
+                self.assertEqual(len(rss), 3, result.stdout)
+                self.assertLess(rss[2] - rss[0], 512, f"RSS in KB: {rss}")
 
 
 if __name__ == "__main__":

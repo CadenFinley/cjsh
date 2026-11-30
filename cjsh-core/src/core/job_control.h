@@ -54,6 +54,7 @@ class JobManager {
                 bool reads_stdin);
 
     void remove_job(int job_id);
+    void remove_finished_job(int job_id);
 
     std::shared_ptr<JobControlJob> get_job(int job_id);
 
