@@ -50,6 +50,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 - Run a command file without a `#!` line as a `/bin/sh` script when the C library does not. Before this fix, such a file failed with `exec format error` on musl.
 - Fix lint findings that failed the lint job.
+- Treat a reserved word after a redirection as a command name, as bash and dash do. Before this fix, `>o for` and similar commands crashed the shell.
 
 ## [1.5.13] - 2026-11-27
 

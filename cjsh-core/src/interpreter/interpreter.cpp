@@ -1224,8 +1224,11 @@ int ShellScriptInterpreter::execute_block(const std::vector<std::string>& lines,
                         return execute_cjsh_script(prog);
                     }
 
+                    // a reserved word counts only as the first word. after a redirection
+                    // it is a command name, and the block path would re-enter this text.
                     auto stmt_keyword = parse_statement_keyword_prefix(prog);
-                    if (stmt_keyword.has_value() && *stmt_keyword != StatementKeyword::Case) {
+                    if (stmt_keyword.has_value() && *stmt_keyword != StatementKeyword::Case &&
+                        is_statement_keyword_prefix(trimmed_text, *stmt_keyword)) {
                         std::vector<std::string> block_lines;
                         if (parser) {
                             block_lines = parser->parse_into_lines(text);
