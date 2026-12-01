@@ -271,9 +271,12 @@ else
     fail "Background exit should not error (status=$exit_status, output=$exit_output)"
 fi
 
-log_test "Exit blocked when stopped jobs exist"
+# A non-interactive shell exits at once, as bash and dash do (brief 05, task 5.8).
+# Write the output to a file: a stopped child can keep a pipe open after exit.
+log_test "Exit leaves a script that has stopped jobs"
 stopped_pid_file=$(mktemp /tmp/cjsh_stopped_exit.XXXXXX)
-exit_output=$(PID_FILE="$stopped_pid_file" "$SHELL_TO_TEST" <<'EOF' 2>&1
+stopped_output_file=$(mktemp /tmp/cjsh_stopped_exit_output.XXXXXX)
+PID_FILE="$stopped_pid_file" "$SHELL_TO_TEST" <<'EOF' >"$stopped_output_file" 2>&1
 sleep 1000 >/dev/null 2>&1 &
 job=$!
 echo "$job" > "$PID_FILE"
@@ -281,48 +284,42 @@ kill -STOP "$job"
 sleep 0.2
 exit 17
 echo "exit-aborted"
-kill -KILL "$job" 2>/dev/null
-# A plain wait may report the earlier stopped state before the SIGKILL status is
-# reaped. Wait for termination so the final exit is not blocked by stale state.
-wait -f "$job" 2>/dev/null
-exit 5
 EOF
-)
 exit_status=$?
+exit_output=$(cat "$stopped_output_file" 2>/dev/null)
 stopped_pid=$(cat "$stopped_pid_file" 2>/dev/null)
-rm -f "$stopped_pid_file"
+rm -f "$stopped_pid_file" "$stopped_output_file"
 if [ -n "$stopped_pid" ] && kill -0 "$stopped_pid" 2>/dev/null; then
     kill -KILL "$stopped_pid" 2>/dev/null || true
 fi
-if [ $exit_status -eq 5 ] && printf '%s' "$exit_output" | grep -q "exit-aborted"; then
+if [ $exit_status -eq 17 ] && ! printf '%s' "$exit_output" | grep -q "exit-aborted"; then
     pass
 else
-    fail "Exit should be blocked until stopped jobs clear (status=$exit_status, output=$exit_output)"
+    fail "Exit should leave a script with stopped jobs (status=$exit_status, output=$exit_output)"
 fi
 
-log_test "Exit blocked when running jobs exist"
+log_test "Exit leaves a script that has running jobs"
 running_pid_file=$(mktemp /tmp/cjsh_running_exit.XXXXXX)
-running_output=$(PID_FILE="$running_pid_file" "$SHELL_TO_TEST" <<'EOF' 2>&1
+running_output_file=$(mktemp /tmp/cjsh_running_exit_output.XXXXXX)
+PID_FILE="$running_pid_file" "$SHELL_TO_TEST" <<'EOF' >"$running_output_file" 2>&1
 sleep 1000 >/dev/null 2>&1 &
 job=$!
 echo "$job" > "$PID_FILE"
 exit 21
 echo "exit-running-aborted"
-kill -KILL "$job" 2>/dev/null
-wait -f "$job" 2>/dev/null
-exit 7
 EOF
-)
 running_status=$?
+running_output=$(cat "$running_output_file" 2>/dev/null)
 running_pid=$(cat "$running_pid_file" 2>/dev/null)
-rm -f "$running_pid_file"
+rm -f "$running_pid_file" "$running_output_file"
 if [ -n "$running_pid" ] && kill -0 "$running_pid" 2>/dev/null; then
     kill -KILL "$running_pid" 2>/dev/null || true
 fi
-if [ $running_status -eq 7 ] && printf '%s' "$running_output" | grep -q "exit-running-aborted"; then
+if [ $running_status -eq 21 ] &&
+   ! printf '%s' "$running_output" | grep -q "exit-running-aborted"; then
     pass
 else
-    fail "Exit should be blocked until running jobs clear (status=$running_status, output=$running_output)"
+    fail "Exit should leave a script with running jobs (status=$running_status, output=$running_output)"
 fi
 
 log_test "Exit confirmation defaults to smart mode"
