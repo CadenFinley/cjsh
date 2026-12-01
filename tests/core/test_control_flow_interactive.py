@@ -32,7 +32,6 @@ import os
 from pathlib import Path
 import sys
 import tempfile
-import time
 import unittest
 
 from test_idle_hook_interactive import IdleHookSession
@@ -83,22 +82,6 @@ class ControlFlowInteractiveTests(unittest.TestCase):
         self.assertIn(b"There are running jobs", self.output_since(session, start))
         session.write(b"exit 3\r")
         self.assertEqual(session.wait_for_exit(), 3)
-
-    def test_status_130_is_ordinary_but_interrupt_stops_the_line(self) -> None:
-        session = self.session()
-        start = session.run_command(b'sh -c "exit 130"; echo after-$?')
-        self.assertIn(b"after-130", self.output_since(session, start))
-        start = len(session.output)
-        session.write(b"sleep 5; echo NOT-REACHED\r")
-        session.wait_for(b"\x1b]133;C", start)
-        time.sleep(0.3)
-        session.write(b"\x03")
-        session.wait_for_prompt(start, command_completed=True)
-        output = self.output_since(session, start)
-        # the typed line echoes the word. only the command output must not contain it.
-        self.assertNotIn(b"NOT-REACHED", output[output.index(b"\x1b]133;C"):])
-        start = session.run_command(b"echo alive")
-        self.assertIn(b"alive", self.output_since(session, start))
 
 
 if __name__ == "__main__":

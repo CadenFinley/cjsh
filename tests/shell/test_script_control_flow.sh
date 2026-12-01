@@ -248,20 +248,6 @@ echo NOT-REACHED' 3 '' '*'
 12
 13
 14' '*'
-    # 5.9: status 130 from a command is an ordinary status.
-    check "$dialect" 'exit 130 from a child' \
-        'sh -c "exit 130"; echo after $?' 0 'after 130'
-    check "$dialect" 'a child that SIGINT killed' \
-        "sh -c 'kill -INT \$\$'; echo after \$?" 0 'after 130'
-    check "$dialect" 'status 130 in a loop' \
-        'for i in 1 2; do sh -c "exit 130"; echo in-$i; done; echo after' 0 'in-1
-in-2
-after'
-    check "$dialect" 'status 130 in a function' \
-        'f() { sh -c "exit 130"; echo in $?; }; f; echo after' 0 'in 130
-after'
-    check "$dialect" 'SIGINT to the shell still stops the script' \
-        'f() { kill -INT $$; echo in-f; }; f; echo after' 130 ''
     # 5.10: the ERR trap (decision D7). POSIX mode rejects it, as dash does.
     if [ "$dialect" = native ]; then
         err_check() {

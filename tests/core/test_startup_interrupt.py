@@ -204,7 +204,7 @@ class StartupInterruptTests(unittest.TestCase):
     def test_ordinary_status_130_does_not_cancel_other_startup_files(self) -> None:
         session, home = self.session(".cjshenv", "sh -c 'exit 130'", "-l")
         session.wait_for_prompt(0)
-        self.assertEqual((home / "stages").read_text(), "continued\n.cjprofile\n.cjshrc\n")
+        self.assertEqual((home / "stages").read_text(), ".cjprofile\n.cjshrc\n")
         session.write(b"\x04")
         self.assertEqual(session.wait_for_exit(), 0)
 

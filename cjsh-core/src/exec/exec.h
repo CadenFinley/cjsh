@@ -61,7 +61,6 @@ class Exec {
     bool owns_shell_terminal = false;
     bool shell_is_interactive;
     int last_exit_code = 0;
-    bool last_foreground_sigint = false;
     std::vector<int> last_pipeline_statuses;
     ErrorInfo last_error;
 
@@ -118,10 +117,6 @@ class Exec {
     void print_last_error();
     void print_error_if_needed(int exit_code);
     const std::vector<int>& get_last_pipeline_statuses() const;
-    // true when the last foreground job ended because SIGINT killed it.
-    bool foreground_job_interrupted() const {
-        return last_foreground_sigint;
-    }
 };
 
 namespace exec_utils {

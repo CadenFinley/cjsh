@@ -42,7 +42,6 @@
 #include <utility>
 #include <vector>
 
-#include "exec.h"
 #include "interpreter.h"
 #include "parser_utils.h"
 #include "shell.h"
@@ -277,15 +276,6 @@ bool errexit_applies(int exit_code) {
     return errexit_stops(exit_code);
 }
 
-namespace {
-// set when this shell receives SIGINT. a new top-level command clears it.
-bool g_shell_interrupted = false;
-}  // namespace
-
-void clear_shell_interrupt() {
-    g_shell_interrupted = false;
-}
-
 int pending_signal_exit_code(const SignalProcessingResult& result) {
 #ifdef SIGTERM
     if (result.sigterm) {
@@ -300,25 +290,14 @@ int pending_signal_exit_code(const SignalProcessingResult& result) {
 #ifdef SIGINT
     if (result.sigint ||
         (SignalHandler::startup_interrupted() && !SignalHandler::executing_trap())) {
-        g_shell_interrupted = true;
         return 128 + SIGINT;
     }
 #endif
     return -1;
 }
 
-// status 130 alone does not abort: `sh -c 'exit 130'` is an ordinary status. abort when
-// this shell received SIGINT, or when an interactive shell with job control saw its
-// foreground job die from SIGINT.
 bool is_terminating_signal_exit_code(int exit_code) {
-    if (exit_code != 128 + SIGINT) {
-        return false;
-    }
-    if (g_shell_interrupted || SignalHandler::interrupt_pending()) {
-        return true;
-    }
-    return config::interactive_mode && shell && shell->is_job_control_enabled() &&
-           shell->executor && shell->executor->foreground_job_interrupted();
+    return exit_code == 128 + SIGINT;
 }
 
 namespace {
