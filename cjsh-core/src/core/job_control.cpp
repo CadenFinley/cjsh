@@ -777,7 +777,8 @@ void JobManager::notify_job_finished(const std::shared_ptr<JobControlJob>& job) 
     const bool is_background = job->background.load(std::memory_order_relaxed);
     const bool is_interactive = config::interactive_mode || config::force_interactive;
 
-    if (config::is_posix_mode() && !is_interactive) {
+    // bash prints no job notices in a non-interactive shell.
+    if (!is_interactive) {
         job->notified = true;
         return;
     }

@@ -78,10 +78,7 @@ class ExecutionJobsSignalsTests(unittest.TestCase):
         for dialect in DIALECTS:
             with self.subTest(script=script, dialect=dialect):
                 result, _ = self.run_shell(script, dialect)
-                # shortcut: task 8.6 removes job notices from non-interactive shells.
-                errors = re.sub(r"(?m)^(\[\d+\] \d+ .*|\[\d+\][ +-] *Done.*|)\n", "",
-                                result.stderr)
-                self.assertEqual((result.stdout, errors, result.returncode),
+                self.assertEqual((result.stdout, result.stderr, result.returncode),
                                  (stdout, stderr, status))
 
     def test_background_command_keeps_redirections(self) -> None:
@@ -118,9 +115,8 @@ class ExecutionJobsSignalsTests(unittest.TestCase):
             for waiter in ("wait $!", "wait"):
                 with self.subTest(waiter=waiter, dialect=dialect):
                     result, elapsed = self.run_shell(trap + waiter + "; echo wait=$?", dialect)
-                    errors = re.sub(r"(?m)^(\[\d+\] \d+ .*|\[\d+\][ +-] *Done.*|)\n", "",
-                                    result.stderr)
-                    self.assertEqual((result.stdout, errors, result.returncode), (expected, "", 0))
+                    self.assertEqual((result.stdout, result.stderr, result.returncode),
+                                     (expected, "", 0))
                     self.assertLess(elapsed, 1.5)
 
     def test_waited_background_jobs_leave_job_table(self) -> None:
@@ -135,6 +131,21 @@ class ExecutionJobsSignalsTests(unittest.TestCase):
                 rss = [int(line) for line in result.stdout.split()]
                 self.assertEqual(len(rss), 3, result.stdout)
                 self.assertLess(rss[2] - rss[0], 512, f"RSS in KB: {rss}")
+
+    def test_non_interactive_shell_prints_no_job_notices(self) -> None:
+        for dialect in DIALECTS:
+            for script, stdout in (("sleep 0.1 & wait; echo ok", "ok\n"), ("(exit 7) & wait", ""),
+                                   ("true & sleep 0.3; echo ok", "ok\n")):
+                with self.subTest(script=script, dialect=dialect):
+                    result, _ = self.run_shell(script, dialect)
+                    self.assertEqual((result.stdout, result.stderr, result.returncode),
+                                     (stdout, "", 0))
+
+    def test_interactive_jobs_show_subshell_text(self) -> None:
+        result, _ = self.run_shell("(sleep 0.5) & jobs; wait", ["-i"])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("__INTERNAL_SUBSHELL__", result.stdout + result.stderr)
+        self.assertIn("(sleep 0.5)", result.stdout)
 
 
 if __name__ == "__main__":

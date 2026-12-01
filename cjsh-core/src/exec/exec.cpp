@@ -349,6 +349,23 @@ std::string command_text_for_interpretation(const Command& cmd) {
     return join_arguments(cmd.args);
 }
 
+// jobs output shows a subshell or brace group as its body in brackets, not as the
+// internal command name that runs it.
+std::string job_display_text(const Command& cmd) {
+    if (cmd.args.size() == 2 && cmd.args[0] == "__INTERNAL_SUBSHELL__") {
+        return "(" + cmd.args[1] + ")";
+    }
+    if (cmd.args.size() == 2 && cmd.args[0] == "__INTERNAL_BRACE_GROUP__") {
+        return "{ " + cmd.args[1] + "; }";
+    }
+    return join_arguments(cmd.args);
+}
+
+// bash prints job start notices only in an interactive shell.
+bool prints_job_notices() {
+    return config::interactive_mode || config::force_interactive;
+}
+
 struct ProcessSubstitutionResources {
     std::string directory_path;
     std::vector<std::string> fifo_paths;
@@ -1301,15 +1318,14 @@ int Exec::execute_prepared_command_async(cjsh_env::PreparedCommand command) {
         job->suppress_notifications =
             g_command_not_found_handler_depth.load(std::memory_order_relaxed) > 0;
 
-        int job_id = add_job(job);
+        (void)add_job(job);
 
         std::string full_command = join_arguments(args);
-        (void)JobManager::instance().add_job(job, full_command, false);
+        const int managed_job_id = JobManager::instance().add_job(job, full_command, false);
         JobManager::instance().set_last_background_pid(pid);
 
-        if (!job->suppress_notifications &&
-            (!config::is_posix_mode() || config::interactive_mode || config::force_interactive)) {
-            std::cerr << "[" << job_id << "] " << pid << " " << job->command_name << '\n';
+        if (!job->suppress_notifications && prints_job_notices()) {
+            std::cerr << "[" << managed_job_id << "] " << pid << " " << job->command_name << '\n';
         }
         last_exit_code = 0;
         return 0;
@@ -1875,9 +1891,12 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
         return finalize_exit(1);
     }
 
-    auto job = std::make_shared<Job>(0, pgid, pids,
-                                     commands[0].args[0] + (commands.size() > 1 ? " | ..." : ""),
-                                     commands.back().background, false, monitor_mode);
+    const std::string job_name = commands[0].args[0].rfind("__INTERNAL_", 0) == 0
+                                     ? job_display_text(commands[0])
+                                     : commands[0].args[0];
+    auto job =
+        std::make_shared<Job>(0, pgid, pids, job_name + (commands.size() > 1 ? " | ..." : ""),
+                              commands.back().background, false, monitor_mode);
     job->suppress_notifications =
         g_command_not_found_handler_depth.load(std::memory_order_relaxed) > 0;
     job->auto_background_on_stop = commands.back().auto_background_on_stop;
@@ -1892,12 +1911,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
         if (i > 0) {
             pipeline_command += " | ";
         }
-        for (size_t j = 0; j < commands[i].args.size(); ++j) {
-            if (j > 0) {
-                pipeline_command += ' ';
-            }
-            pipeline_command += commands[i].args[j];
-        }
+        pipeline_command += job_display_text(commands[i]);
     }
     int new_job_id = JobManager::instance().add_job(
         job, pipeline_command, job_utils::pipeline_consumes_terminal_stdin(commands));
@@ -1911,9 +1925,8 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
 
     if (job->background) {
         put_job_in_background(job_id, false);
-        if (!job->suppress_notifications &&
-            (!config::is_posix_mode() || config::interactive_mode || config::force_interactive)) {
-            std::cerr << "[" << job_id << "] " << pgid << " " << job->command_name << '\n';
+        if (!job->suppress_notifications && prints_job_notices()) {
+            std::cerr << "[" << new_job_id << "] " << pgid << " " << job->command_name << '\n';
         }
         raw_exit = 0;
     } else {

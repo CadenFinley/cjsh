@@ -171,6 +171,7 @@ background#19	wait -n with arguments - arguments are respected
 background#229	Brace group in background, wait all
 background#276	Async for loop
 background#302	Background process and then a singleton pipeline
+background#348	No stderr spew when shell is not interactive
 background#48	wait -n with nothing to wait for
 background#55	wait with jobspec syntax %nonexistent
 background#60	wait with invalid PID
