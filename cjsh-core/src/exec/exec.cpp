@@ -440,6 +440,12 @@ std::array<int, 2> make_launch_barrier(bool foreground_job_control, int shell_te
     return barrier;
 }
 
+// POSIX: without job control, an asynchronous list ignores SIGINT and SIGQUIT.
+void ignore_interrupts_in_async_list() {
+    (void)signal(SIGINT, SIG_IGN);
+    (void)signal(SIGQUIT, SIG_IGN);
+}
+
 void wait_for_launch_and_reset_signals(const std::array<int, 2>& barrier) {
     if (barrier[0] >= 0) {
         (void)close(barrier[1]);
@@ -1305,6 +1311,9 @@ int Exec::execute_prepared_command_async(cjsh_env::PreparedCommand command) {
         }
 
         reset_child_signals();
+        if (!monitor_mode) {
+            ignore_interrupts_in_async_list();
+        }
 
         exec_builtin_or_external_child(cmd_args_value, is_builtin, cached_exec_path);
     } else {
@@ -1764,6 +1773,9 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                 }
 
                 wait_for_launch_and_reset_signals(launch_barrier);
+                if (!monitor_mode && commands.back().background) {
+                    ignore_interrupts_in_async_list();
+                }
                 if (has_temporary_env) {
                     cjsh_env::apply_env_assignments(env_assignments);
                 }

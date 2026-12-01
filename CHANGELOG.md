@@ -55,6 +55,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Return from `wait` with a status above 128 when a trapped signal arrives, as POSIX requires. Before this fix, `wait` ran the trap and then waited again until the job ended.
 - Remove the executor's record of a background job when `wait`, `fg`, or a job notice removes the finished job. Before this fix, each finished background job kept about 600 bytes until the shell exited.
 - Print job start and completion notices only in an interactive shell, as bash does. Show a background subshell or brace group in `jobs` output as `( … )` or `{ …; }`, not as `__INTERNAL_SUBSHELL__`.
+- Ignore SIGINT and SIGQUIT in a background command when job control is off, as POSIX requires. Run the trap for a signal such as SIGURG that has no dedicated handler state. Before this fix, `trap … URG` never ran.
 
 ## [1.5.13] - 2026-11-27
 

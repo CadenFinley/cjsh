@@ -151,6 +151,7 @@ class SignalHandler {
     static volatile sig_atomic_t s_sigttin_received;
     static volatile sig_atomic_t s_sigttou_received;
     static volatile sig_atomic_t s_sigcont_received;
+    static volatile sig_atomic_t s_other_received[NSIG];
 
     static std::atomic<bool> s_signal_pending;
     static bool has_direct_pending_signal();

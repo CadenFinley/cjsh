@@ -147,6 +147,15 @@ class ExecutionJobsSignalsTests(unittest.TestCase):
         self.assertNotIn("__INTERNAL_SUBSHELL__", result.stdout + result.stderr)
         self.assertIn("(sleep 0.5)", result.stdout)
 
+    def test_async_list_ignores_sigint_and_sigquit(self) -> None:
+        # yash sig*-p.tst: without job control, an asynchronous list ignores SIGINT and SIGQUIT.
+        script = "sh -c 'kill -s INT $$; kill -s QUIT $$; echo survived' &\nwait $!\necho status=$?\n"
+        self.assert_result(script, "survived\nstatus=0\n")
+
+    def test_trap_runs_for_signal_without_own_flag(self) -> None:
+        # yash sigurg*-p.tst: the handler recorded SIGURG but never ran its trap.
+        self.assert_result('trap "echo trapped" URG\nkill -s URG $$\necho ok\n', "trapped\nok\n")
+
 
 if __name__ == "__main__":
     if len(sys.argv) < 2:

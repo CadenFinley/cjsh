@@ -122,6 +122,7 @@ volatile sig_atomic_t SignalHandler::s_shutting_down = 0;
 bool SignalHandler::s_executing_trap = false;
 std::unordered_map<int, struct sigaction> SignalHandler::s_inherited_actions;
 volatile sig_atomic_t SignalHandler::s_observed_signals[NSIG] = {};
+volatile sig_atomic_t SignalHandler::s_other_received[NSIG] = {};
 std::unordered_map<int, SignalState> SignalHandler::s_signal_states;
 
 // share platform-supported names and capabilities with trap and job builtins.
@@ -796,6 +797,10 @@ void SignalHandler::signal_handler(int signum) {
 #endif
 
         default: {
+            // signals without their own flag, such as SIGURG, reach a trap only from here.
+            if (is_observed) {
+                s_other_received[signum] = 1;
+            }
             break;
         }
     }
@@ -1067,6 +1072,16 @@ SignalProcessingResult SignalHandler::process_pending_signals(Exec* executor, bo
         }
     }
 #endif
+
+    for (int signum = 1; signum < NSIG; ++signum) {
+        if (s_other_received[signum] != 0) {
+            s_other_received[signum] = 0;
+            if (is_signal_observed(signum)) {
+                process_trapped_signal(signum);
+                result.trapped_signals.push_back(signum);
+            }
+        }
+    }
 
     if (result.sigint && is_signal_observed(SIGINT)) {
         process_trapped_signal(SIGINT);

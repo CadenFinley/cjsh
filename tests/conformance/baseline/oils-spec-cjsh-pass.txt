@@ -439,6 +439,7 @@ builtin-trap#373	trap EXIT return status ignored
 builtin-trap#395	trap EXIT with explicit exit
 builtin-trap#422	eval in the exit trap (regression for issue #293)
 builtin-trap#429	exit codes for traps are isolated
+builtin-trap#446	traps are cleared in subshell (started with &)
 builtin-trap#479	trap USR1, sleep, SIGINT: non-interactively
 builtin-trap#488	trap INT, sleep, SIGINT: non-interactively
 builtin-trap#51	trap accepts/ignores --
