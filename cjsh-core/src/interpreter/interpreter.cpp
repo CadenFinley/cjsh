@@ -543,7 +543,8 @@ int ShellScriptInterpreter::execute_subshell(const std::string& subshell_content
                                              bool preexpanded) {
     pid_t pid = fork();
     if (pid == 0) {
-        if (setpgid(0, 0) < 0) {
+        // without job control, stay in the shell's group so a group SIGINT reaches us.
+        if (shell->is_job_control_enabled() && setpgid(0, 0) < 0) {
             print_error_errno(
                 {ErrorType::RUNTIME_ERROR, "subshell", "setpgid failed in subshell child", {}});
         }

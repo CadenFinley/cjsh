@@ -103,7 +103,10 @@ run_sigint_loop_test() {
     test_name="$1"
     loop_cmd="$2"
 
-    "$CJSH_PATH" -c "sh -c 'sleep 0.2; kill -INT \$PPID' & $loop_cmd" >/dev/null 2>&1
+    # Ctrl-C sends SIGINT to the whole foreground process group. Run cjsh in its own
+    # group and signal that group, so the running child also gets SIGINT (decision D6).
+    python3 -c 'import os, sys; os.setpgid(0, 0); os.execv(sys.argv[1], sys.argv[1:])' \
+        "$CJSH_PATH" -c "sh -c 'sleep 0.2; kill -s INT -- -\$PPID' & $loop_cmd" >/dev/null 2>&1
     status=$?
 
     if [ "$status" -eq 130 ]; then

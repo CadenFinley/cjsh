@@ -32,7 +32,6 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-import re
 import signal
 import subprocess
 import sys
@@ -108,6 +107,55 @@ class ExecutionJobsSignalsTests(unittest.TestCase):
         self.assert_result(script.replace("sub-done)", "sub-done) 2>/dev/null"),
                            "sub-done\nstatus=0\n", "got-term\n")
 
+    def interrupt_shell(self, script: str, dialect: list[str]) -> subprocess.CompletedProcess[str]:
+        """Run cjsh in its own process group and send SIGINT to the group when ./ready exists."""
+        ready = self.root / "ready"
+        ready.unlink(missing_ok=True)
+        env = os.environ.copy()
+        env["HOME"] = str(self.root)
+        process = subprocess.Popen(
+            [self.binary, *dialect, "-c", script],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            cwd=self.root, env=env, text=True, start_new_session=True,
+        )
+        deadline = time.monotonic() + 10
+        while not ready.exists() and process.poll() is None and time.monotonic() < deadline:
+            time.sleep(0.01)
+        time.sleep(0.1)
+        os.killpg(process.pid, signal.SIGINT)
+        try:
+            stdout, stderr = process.communicate(timeout=10)
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGKILL)
+            process.communicate()
+            self.fail(f"cjsh did not finish after SIGINT: {script!r}")
+        return subprocess.CompletedProcess(process.args, process.returncode, stdout, stderr)
+
+    def test_sigint_waits_for_child_that_handles_it(self) -> None:
+        script = ("perl -e '$SIG{INT}=sub{print \"caught\\n\"}; open(F, \">ready\"); close(F); "
+                  "sleep 2; print \"child-done\\n\"'; echo after")
+        for dialect in DIALECTS:
+            with self.subTest(dialect=dialect):
+                result = self.interrupt_shell(script, dialect)
+                self.assertEqual((result.stdout, result.stderr, result.returncode),
+                                 ("caught\nchild-done\nafter\n", "", 0))
+
+    def test_sigint_kills_shell_after_child_dies_from_it(self) -> None:
+        trap = 'trap "echo exit-trap" EXIT; '
+        scripts = [
+            trap + "(: > ready; sleep 2; echo survived); echo after",
+            trap + 'x=$(: > ready; sleep 2; echo survived); echo "after $x"',
+            trap + "sh -c ': > ready; exec sleep 2'; echo after",
+            trap + "sh -c ': > ready; exec sleep 2' | cat; echo after",
+            trap + ": > ready; while :; do :; done",
+        ]
+        for script in scripts:
+            for dialect in DIALECTS:
+                with self.subTest(script=script, dialect=dialect):
+                    result = self.interrupt_shell(script, dialect)
+                    self.assertEqual((result.stdout, result.stderr, result.returncode),
+                                     ("exit-trap\n", "", -signal.SIGINT))
+
     def test_wait_returns_after_trapped_signal(self) -> None:
         trap = 'me=$$; trap "echo trap" USR1; (sleep 0.3; kill -USR1 $me) & sleep 2 >/dev/null 2>&1 & '
         expected = f"trap\nwait={128 + signal.SIGUSR1}\n"
@@ -118,6 +166,28 @@ class ExecutionJobsSignalsTests(unittest.TestCase):
                     self.assertEqual((result.stdout, result.stderr, result.returncode),
                                      (expected, "", 0))
                     self.assertLess(elapsed, 1.5)
+
+    def test_wait_ends_quietly_after_sigint(self) -> None:
+        for dialect in DIALECTS:
+            with self.subTest(dialect=dialect):
+                result = self.interrupt_shell(": > ready; sleep 3 & wait; echo after", dialect)
+                self.assertEqual((result.stdout, result.stderr, result.returncode),
+                                 ("", "", -signal.SIGINT))
+
+    def test_untrapped_sigint_kills_shell_in_every_input_mode(self) -> None:
+        # without a trap and without a child, cjsh dies by SIGINT. It does not exit with 130.
+        script = "kill -INT $$\necho after\n"
+        path = self.root / "script.sh"
+        path.write_text(script, encoding="utf-8")
+        for dialect in DIALECTS:
+            for mode, argv, stdin in (("-c", ["-c", script], ""), ("file", [str(path)], ""),
+                                      ("stdin", [], script)):
+                with self.subTest(mode=mode, dialect=dialect):
+                    result = subprocess.run([self.binary, *dialect, *argv], input=stdin,
+                                            capture_output=True, text=True, cwd=self.root,
+                                            env=dict(os.environ, HOME=str(self.root)), timeout=10)
+                    self.assertEqual((result.stdout, result.stderr, result.returncode),
+                                     ("", "", -signal.SIGINT))
 
     def test_waited_background_jobs_leave_job_table(self) -> None:
         # Before the fix, each job kept about 600 bytes, so 2,000 jobs grew RSS by about 1.2 MB.

@@ -160,6 +160,7 @@ class SignalHandler {
     static volatile sig_atomic_t s_termination_signal;
     static volatile sig_atomic_t s_shutting_down;
     static bool s_executing_trap;
+    static std::atomic<int> s_foreground_waits;
     static std::unordered_map<int, struct sigaction> s_inherited_actions;
 
     static std::unordered_map<int, SignalState> s_signal_states;
@@ -169,6 +170,22 @@ class SignalHandler {
     static void install_signal_handler(int signum, struct sigaction* old_action,
                                        bool restart = true);
     static void process_trapped_signal(int signum);
+    static bool sigint_ends_shell();
+
+    friend class ForegroundWait;
+};
+
+// Decision D6: while a non-interactive shell waits for a foreground child, it holds
+// an untrapped SIGINT. After the wait, the shell exits by SIGINT only if the child
+// also died from SIGINT. A child that handles SIGINT lets the script continue.
+class ForegroundWait {
+   public:
+    ForegroundWait();
+    ~ForegroundWait();
+    ForegroundWait(const ForegroundWait&) = delete;
+    ForegroundWait& operator=(const ForegroundWait&) = delete;
+
+    static void child_finished(int status);
 };
 
 void reset_child_signals();

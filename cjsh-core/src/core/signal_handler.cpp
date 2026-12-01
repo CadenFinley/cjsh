@@ -120,6 +120,7 @@ pid_t SignalHandler::s_main_pid = 0;
 volatile sig_atomic_t SignalHandler::s_termination_signal = 0;
 volatile sig_atomic_t SignalHandler::s_shutting_down = 0;
 bool SignalHandler::s_executing_trap = false;
+std::atomic<int> SignalHandler::s_foreground_waits{0};
 std::unordered_map<int, struct sigaction> SignalHandler::s_inherited_actions;
 volatile sig_atomic_t SignalHandler::s_observed_signals[NSIG] = {};
 volatile sig_atomic_t SignalHandler::s_other_received[NSIG] = {};
@@ -351,7 +352,33 @@ bool SignalHandler::has_pending_signals() {
 }
 
 bool SignalHandler::has_pending_termination_signal() {
-    return s_sighup_received != 0 || s_sigterm_received != 0;
+    return s_sighup_received != 0 || s_sigterm_received != 0 ||
+           (s_sigint_received != 0 && sigint_ends_shell());
+}
+
+bool SignalHandler::sigint_ends_shell() {
+    return !config::interactive_mode && !is_signal_observed(SIGINT);
+}
+
+ForegroundWait::ForegroundWait() {
+    (void)SignalHandler::s_foreground_waits.fetch_add(1);
+}
+
+ForegroundWait::~ForegroundWait() {
+    (void)SignalHandler::s_foreground_waits.fetch_sub(1);
+}
+
+void ForegroundWait::child_finished(int status) {
+    if (SignalHandler::s_sigint_received == 0 || !SignalHandler::sigint_ends_shell()) {
+        return;
+    }
+    SignalHandler::s_sigint_received = 0;
+    if (WIFSIGNALED(status) && WTERMSIG(status) == SIGINT) {
+        if (SignalHandler::s_termination_signal == 0) {
+            SignalHandler::s_termination_signal = SIGINT;
+        }
+        cjsh_env::request_exit();
+    }
 }
 
 // an untrapped hangup or termination ends the shell. a waiter stops for it, but
@@ -667,15 +694,10 @@ void SignalHandler::signal_handler(int signum) {
 
     switch (signum) {
         case SIGINT: {
+            // record only. a non-interactive shell decides at a safe point (D6).
             s_sigint_received = 1;
             note_startup_interrupt();
             ic_notify_readline();
-
-            if ((!is_observed) && (!config::interactive_mode)) {
-                cjsh_env::request_exit();
-                _exit(128 + SIGINT);
-            }
-
             should_mark_pending = true;
             break;
         }
@@ -914,11 +936,18 @@ SignalProcessingResult SignalHandler::process_pending_signals(Exec* executor, bo
 
     SignalProcessingResult result{};
 
-    if (s_sigint_received != 0) {
+    // a foreground waiter keeps an untrapped non-interactive SIGINT until its child ends.
+    if (s_sigint_received != 0 && (s_foreground_waits.load() == 0 || !sigint_ends_shell())) {
         s_sigint_received = 0;
         result.sigint = true;
 
         bool is_observed = is_signal_observed(SIGINT);
+        if (sigint_ends_shell()) {
+            if (s_termination_signal == 0) {
+                s_termination_signal = SIGINT;
+            }
+            cjsh_env::request_exit();
+        }
 
         if (!is_observed && (executor != nullptr)) {
             auto jobs = executor->get_jobs();

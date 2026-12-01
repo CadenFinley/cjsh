@@ -1542,6 +1542,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
         cjsh_filesystem::safe_close(launch_barrier[0]);
 
         if (!monitor_mode) {
+            ForegroundWait foreground_wait;
             cjsh_filesystem::safe_close(launch_barrier[1]);
             // non-monitor foreground children still need to participate in
             // signal cleanup, without signaling the caller's process group.
@@ -1584,6 +1585,9 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                 wpid = waitpid(pid, &status, wait_options);
             }
             remove_job(foreground_job_id);
+            if (wpid > 0 && !WIFSTOPPED(status)) {
+                ForegroundWait::child_finished(status);
+            }
 
             if (wpid > 0 && cmd.auto_background_on_stop && WIFSTOPPED(status) &&
                 WSTOPSIG(status) == SIGTSTP) {
@@ -2146,6 +2150,9 @@ CommandOutput execute_with_stdout_capture_impl(const std::function<int()>& child
 
     flush_standard_streams_before_fork();
 
+    // without job control, $(...) stays in the shell's group so a group SIGINT reaches it.
+    const bool private_group =
+        (shell && shell->is_job_control_enabled()) || static_cast<bool>(cancellation_callback);
     pid_t pid = fork();
     if (pid == -1) {
         cjsh_filesystem::close_pipe(pipefd);
@@ -2156,7 +2163,9 @@ CommandOutput execute_with_stdout_capture_impl(const std::function<int()>& child
     if (pid == 0) {
         cjsh_filesystem::safe_close(pipefd[0]);
         cjsh_filesystem::safe_close(stderr_pipefd[0]);
-        (void)setpgid(0, 0);
+        if (private_group) {
+            (void)setpgid(0, 0);
+        }
         if (shell) {
             // captured commands must keep descendants in this private group so
             // cancellation reaches them even in an interactive parent shell.
@@ -2191,7 +2200,9 @@ CommandOutput execute_with_stdout_capture_impl(const std::function<int()>& child
 
     // keep the executor and any descendants in a private process group so a
     // cancellation cannot leave grandchildren holding the capture pipe open.
-    (void)setpgid(pid, pid);
+    if (private_group) {
+        (void)setpgid(pid, pid);
+    }
     cjsh_filesystem::safe_close(pipefd[1]);
     cjsh_filesystem::safe_close(stderr_pipefd[1]);
 
@@ -2336,9 +2347,14 @@ CommandOutput execute_args_for_output_impl(const std::vector<std::string>& args,
 }  // namespace
 
 pid_t wait_for_child(pid_t pid, int* status) {
+    ForegroundWait foreground_wait;
     for (;;) {
         const pid_t waited = waitpid(pid, status, 0);
-        if (waited >= 0 || errno != EINTR || SignalHandler::exit_signal_pending()) {
+        if (waited >= 0) {
+            ForegroundWait::child_finished(*status);
+            return waited;
+        }
+        if (errno != EINTR || SignalHandler::exit_signal_pending()) {
             return waited;
         }
     }

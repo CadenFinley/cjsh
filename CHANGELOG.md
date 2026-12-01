@@ -52,6 +52,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Fix lint findings that failed the lint job.
 - Keep the redirections of a background command, and run a background function call. Before this fix, `cmd > file &` wrote to the terminal and `f &` failed with `command not found`.
 - Keep the full output of `$(…)` and wait for a `( … )` subshell when a trapped signal arrives. Before this fix, the output was cut short, and the subshell kept running after the shell continued.
+- Let a non-interactive shell wait for its foreground child after SIGINT, as bash does. If the child dies from SIGINT, the shell runs the `EXIT` trap and then exits by SIGINT. If the child handles SIGINT, the script continues. Before this fix, the shell exited at once with status 130 and left the child running. Subshells and `$(…)` children stay in the shell's process group when job control is off, so a SIGINT to the group reaches them.
 - Return from `wait` with a status above 128 when a trapped signal arrives, as POSIX requires. Before this fix, `wait` ran the trap and then waited again until the job ended.
 - Remove the executor's record of a background job when `wait`, `fg`, or a job notice removes the finished job. Before this fix, each finished background job kept about 600 bytes until the shell exited.
 - Print job start and completion notices only in an interactive shell, as bash does. Show a background subshell or brace group in `jobs` output as `( … )` or `{ …; }`, not as `__INTERNAL_SUBSHELL__`.
