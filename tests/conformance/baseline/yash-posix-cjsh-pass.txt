@@ -336,6 +336,7 @@ dot-p.tst:84: dot script not found, in $PATH, interactive shell, no exiting
 dot-p.tst:92: dot script not found, in $PATH, interactive shell, exit status
 errexit-p.tst:104: errexit: initially failing and list
 errexit-p.tst:111: noerrexit: finally failing and list
+errexit-p.tst:118: errexit: finally failing and list
 errexit-p.tst:123: noerrexit: all succeeding and list
 errexit-p.tst:12: errexit: successful simple command
 errexit-p.tst:130: errexit: all succeeding and list
@@ -344,28 +345,42 @@ errexit-p.tst:144: errexit: initially succeeding or list
 errexit-p.tst:151: noerrexit: finally succeeding or list
 errexit-p.tst:158: errexit: finally succeeding or list
 errexit-p.tst:165: noerrexit: all failing or list
+errexit-p.tst:172: errexit: all failing or list
 errexit-p.tst:177: noerrexit: subshell
 errexit-p.tst:198: noerrexit: grouping
 errexit-p.tst:19: noerrexit: failed simple command
+errexit-p.tst:210: errexit: grouping
 errexit-p.tst:219: noerrexit: for loop body
+errexit-p.tst:236: errexit: for loop body
+errexit-p.tst:249: noerrexit: case body
+errexit-p.tst:262: errexit: case body
+errexit-p.tst:26: errexit: failed simple command
 errexit-p.tst:273: noerrexit: if condition
 errexit-p.tst:285: errexit: if condition
 errexit-p.tst:297: noerrexit: elif condition
 errexit-p.tst:311: errexit: elif condition
 errexit-p.tst:31: noerrexit: independent redirection error
+errexit-p.tst:325: noerrexit: then body
+errexit-p.tst:334: errexit: then body
+errexit-p.tst:341: noerrexit: else body
+errexit-p.tst:350: errexit: else body
 errexit-p.tst:357: noerrexit: while condition
 errexit-p.tst:366: errexit: while condition
 errexit-p.tst:375: noerrexit: while body
+errexit-p.tst:389: errexit: while body
 errexit-p.tst:401: noerrexit: until condition
 errexit-p.tst:410: errexit: until condition
 errexit-p.tst:419: noerrexit: until body
+errexit-p.tst:433: errexit: until body
 errexit-p.tst:43: noerrexit: redirection error on simple command
 errexit-p.tst:450: ignored failure in grouping
 errexit-p.tst:457: ignored failure in if body
+errexit-p.tst:50: errexit: redirection error on simple command
 errexit-p.tst:55: noerrexit: middle of pipeline
 errexit-p.tst:5: noerrexit: successful simple command
 errexit-p.tst:62: errexit: middle of pipeline
 errexit-p.tst:69: noerrexit: last of pipeline
+errexit-p.tst:76: errexit: last of pipeline
 errexit-p.tst:81: noerrexit: negated pipeline
 errexit-p.tst:89: errexit: negated pipeline
 errexit-p.tst:97: noerrexit: initially failing and list
@@ -418,7 +433,9 @@ error-p.tst:433: redirection error on non-existing command spares shell
 error-p.tst:44: redirection error on compound command spares interactive shell
 error-p.tst:51: redirection error on function spares non-interactive shell
 error-p.tst:59: redirection error on function in subshell
+error-p.tst:5: syntax error kills non-interactive shell
 error-p.tst:66: redirection error on function spares interactive shell
+error-p.tst:74: expansion error kills non-interactive shell
 error-p.tst:80: expansion error in subshell
 error-p.tst:89: expansion error spares interactive shell
 error-p.tst:98: command not found
@@ -653,6 +670,7 @@ option-p.tst:232: nounset on: set variable $((foo))
 option-p.tst:240: nounset on: empty variable ${foo=bar}
 option-p.tst:248: nounset on: empty variable ${foo:=bar}
 option-p.tst:256: nounset on: empty variable ${foo?bar}
+option-p.tst:262: nounset on: empty variable ${foo:?bar}
 option-p.tst:271: nounset on: unset variable ${foo-bar}
 option-p.tst:277: nounset on: unset variable ${foo:-bar}
 option-p.tst:283: nounset on: unset variable ${foo+bar}
@@ -6246,6 +6264,7 @@ simple-p.tst:114: exit status of successful redirection
 simple-p.tst:118: exit status of successful assignments and redirections
 simple-p.tst:122: exit status of assignment with command substitution
 simple-p.tst:126: assignment is done even if command substitution fails (+e)
+simple-p.tst:133: assignment is done even if command substitution fails (-e)
 simple-p.tst:157: assignment-like command argument
 simple-p.tst:166: redirection can appear between any tokens in simple command
 simple-p.tst:186: searching PATH for command

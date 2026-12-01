@@ -6,6 +6,7 @@ alias-p.tst:133: using alias after assignment (complex)
 alias-p.tst:13: using alias
 alias-p.tst:141: using alias after redirection (simple)
 alias-p.tst:151: using alias in pipeline (simple)
+alias-p.tst:158: using alias in pipeline (complex)
 alias-p.tst:173: alias substitution to empty string
 alias-p.tst:197: alias substitution to blank before newline
 alias-p.tst:208: alias substitution to assignment
@@ -372,12 +373,18 @@ errexit-p.tst:19: noerrexit: failed simple command
 errexit-p.tst:210: errexit: grouping
 errexit-p.tst:219: noerrexit: for loop body
 errexit-p.tst:236: errexit: for loop body
+errexit-p.tst:249: noerrexit: case body
+errexit-p.tst:262: errexit: case body
 errexit-p.tst:26: errexit: failed simple command
 errexit-p.tst:273: noerrexit: if condition
 errexit-p.tst:285: errexit: if condition
 errexit-p.tst:297: noerrexit: elif condition
 errexit-p.tst:311: errexit: elif condition
 errexit-p.tst:31: noerrexit: independent redirection error
+errexit-p.tst:325: noerrexit: then body
+errexit-p.tst:334: errexit: then body
+errexit-p.tst:341: noerrexit: else body
+errexit-p.tst:350: errexit: else body
 errexit-p.tst:357: noerrexit: while condition
 errexit-p.tst:366: errexit: while condition
 errexit-p.tst:375: noerrexit: while body
@@ -397,6 +404,7 @@ errexit-p.tst:62: errexit: middle of pipeline
 errexit-p.tst:69: noerrexit: last of pipeline
 errexit-p.tst:76: errexit: last of pipeline
 errexit-p.tst:81: noerrexit: negated pipeline
+errexit-p.tst:89: errexit: negated pipeline
 errexit-p.tst:97: noerrexit: initially failing and list
 error-p.tst:104: assignment error without command kills non-interactive shell
 error-p.tst:10: syntax error in eval kills non-interactive shell
@@ -6785,6 +6793,7 @@ trap-p.tst:148: trap command is not affected by redirections effective when set 
 trap-p.tst:154: trap command is not affected by redirections effective when set (2)
 trap-p.tst:160: trap command is not affected by redirections effective when set (3)
 trap-p.tst:172: trap command in subshell is affected by outer redirections
+trap-p.tst:287: invalid signal does not kill non-interactive shell
 trap-p.tst:72: setting trap for EXIT (EOF)
 trap-p.tst:80: setting trap for EXIT (exit built-in)
 trap-p.tst:99: exit status of succeeding subshell in EXIT
