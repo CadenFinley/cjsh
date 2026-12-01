@@ -236,6 +236,20 @@ echo NO' 1 ''
         'echo before; echo ${x?boom}; echo after' "$unset_status" before 'boom'
     check "$dialect" 'errexit ignores a failed && list in a one-line if body' \
         'set -e; if true; then false && true; fi; echo reached' 0 reached
+    check "$dialect" 'errexit ignores a failed && list in a brace group' \
+        'set -e; { false && true; }; echo reached' 0 reached
+    check "$dialect" 'errexit ignores a negated command in a brace group' \
+        'set -e; { ! true; }; echo reached' 0 reached
+    check "$dialect" 'errexit ignores a failed && list in nested brace groups' \
+        'set -e; { { false && true; }; }; echo reached' 0 reached
+    check "$dialect" 'errexit stops after a failed final command in a brace group' \
+        'set -e; { true && false; }; echo NO' 1 ''
+    check "$dialect" 'errexit stops after a failed command in a brace group' \
+        'set -e; { false; }; echo NO' 1 ''
+    check "$dialect" 'errexit stops after a failed function in a brace group' \
+        'f() { false; }; set -e; { f; }; echo NO' 1 ''
+    check "$dialect" 'errexit stops after a failed OR list in a brace group' \
+        'set -e; { false || false; }; echo NO' 1 ''
     check "$dialect" 'errexit ignores a negated pipeline' \
         'set -e; ! false | false | true; ! true | true | false; echo reached' 0 reached
     check "$dialect" 'a syntax error stops the script' \
@@ -272,6 +286,15 @@ after'
 after'
         err_check 'set -E; x=$(false; echo in-sub); echo "after $x"' 'after ERR:1
 in-sub'
+        err_check '{ false; }; echo after' 'ERR:1
+after'
+        err_check 'for i in 1; do { false; }; done; echo after' 'ERR:1
+after'
+        err_check '{ false; } || echo recovered; echo after' 'recovered
+after'
+        err_check 'set -E; x=$(false); echo "x=$x"; echo after' 'ERR:1
+x=ERR:1
+after'
         err_check 'false | true; echo after' after
         err_check 'true | false; echo after' 'ERR:1
 after'
@@ -288,6 +311,8 @@ after'
 ERR:1
 after'
         err_check 'case a in a) false;; esac; echo after' 'ERR:1
+after'
+        err_check 'case a in a) false;; esac || echo recovered; echo after' 'recovered
 after'
         err_check 'f() { return 3; }; f; echo after' 'ERR:3
 after'

@@ -51,6 +51,7 @@ bool control_flow_pending();
 bool errexit_applies(int exit_code);
 bool errexit_stops(int exit_code);
 void set_last_errexit_exempt(bool exempt);
+void set_last_err_trap_handled(bool handled);
 void run_err_trap(int exit_code);
 int pending_signal_exit_code(const SignalProcessingResult& result);
 bool is_terminating_signal_exit_code(int exit_code);

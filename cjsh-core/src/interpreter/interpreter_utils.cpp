@@ -243,10 +243,15 @@ namespace {
 // true when errexit ignores the status of the last command list member, as after
 // `!` or a failed && list member.
 bool g_last_errexit_exempt = false;
+bool g_last_err_trap_handled = false;
 }  // namespace
 
 void set_last_errexit_exempt(bool exempt) {
     g_last_errexit_exempt = exempt;
+}
+
+void set_last_err_trap_handled(bool handled) {
+    g_last_err_trap_handled = handled;
 }
 
 // run the ERR trap for a failed command in a context where errexit would apply.
@@ -270,7 +275,7 @@ bool errexit_stops(int exit_code) {
 // a failed command runs the ERR trap. it ends a command list early only when errexit
 // applies to it.
 bool errexit_applies(int exit_code) {
-    if (!g_last_errexit_exempt) {
+    if (!g_last_errexit_exempt && !g_last_err_trap_handled) {
         run_err_trap(exit_code);
     }
     return errexit_stops(exit_code);

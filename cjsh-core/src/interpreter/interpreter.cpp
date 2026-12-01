@@ -95,6 +95,7 @@ using shell_script_interpreter::detail::is_readable_file;
 using shell_script_interpreter::detail::is_terminating_signal_exit_code;
 using shell_script_interpreter::detail::process_line_for_validation;
 using shell_script_interpreter::detail::run_err_trap;
+using shell_script_interpreter::detail::set_last_err_trap_handled;
 using shell_script_interpreter::detail::set_last_errexit_exempt;
 using shell_script_interpreter::detail::should_skip_line;
 using shell_script_interpreter::detail::strip_inline_comment;
@@ -983,6 +984,8 @@ int ShellScriptInterpreter::execute_block(const std::vector<std::string>& lines,
     std::function<int(const std::string&, bool)> execute_simple_or_pipeline_impl;
     std::function<int(const std::string&)> execute_simple_or_pipeline;
     bool last_result_errexit_exempt = false;
+    // A brace or case body runs ERR for its own commands.
+    bool last_result_err_trap_handled = false;
 
     std::function<int(const std::string&)> evaluate_logical_condition;
     std::function<std::optional<int>(const std::string&, bool)> try_handle_inline_case;
@@ -991,6 +994,7 @@ int ShellScriptInterpreter::execute_block(const std::vector<std::string>& lines,
         const int status = execute_simple_or_pipeline_impl(cmd_text, true);
         // evaluators that run a command list check errexit after this call.
         set_last_errexit_exempt(last_result_errexit_exempt);
+        set_last_err_trap_handled(last_result_err_trap_handled);
         return status;
     };
 
@@ -1012,6 +1016,7 @@ int ShellScriptInterpreter::execute_block(const std::vector<std::string>& lines,
                 cjsh_env::get_shell_variable_value("EXIT_CODE"), 1, false);
         }
         last_result_errexit_exempt = false;
+        last_result_err_trap_handled = false;
         if (SignalHandler::startup_interrupted() && !SignalHandler::executing_trap()) {
             return set_last_status(128 + SIGINT);
         }
@@ -1103,7 +1108,8 @@ int ShellScriptInterpreter::execute_block(const std::vector<std::string>& lines,
                         return last_code;
                     }
 
-                    if (!control_flow_pending() && !errexit_exempt) {
+                    if (!control_flow_pending() && !errexit_exempt &&
+                        !last_result_err_trap_handled) {
                         run_err_trap(last_code);
                     }
                     if (shell && shell->should_abort_on_nonzero_exit(last_code) && last_code != 0 &&
@@ -1337,6 +1343,7 @@ int ShellScriptInterpreter::execute_block(const std::vector<std::string>& lines,
 
         if (!has_multiple_commands) {
             if (auto inline_case_result = try_handle_inline_case(text, false)) {
+                last_result_err_trap_handled = true;
                 return *inline_case_result;
             }
         }
@@ -1362,6 +1369,9 @@ int ShellScriptInterpreter::execute_block(const std::vector<std::string>& lines,
 
                     if (c.args.size() >= 2) {
                         int exit_code = shell ? shell->execute(c.args[1]) : 1;
+                        // The body already applies errexit to its commands.
+                        last_result_errexit_exempt = true;
+                        last_result_err_trap_handled = true;
                         return set_last_status(exit_code);
                     }
 
@@ -1774,6 +1784,7 @@ int ShellScriptInterpreter::execute_block(const std::vector<std::string>& lines,
             std::string trimmed_cmd = trim(strip_inline_comment(cmd_to_parse));
 
             if (!trimmed_cmd.empty() && (trimmed_cmd[0] == '(' || trimmed_cmd[0] == '{')) {
+                Shell::ErrexitScope scope(shell.get(), !lc.op.empty());
                 int code = execute_simple_or_pipeline(cmd_to_parse);
                 last_code = code;
                 continue;
@@ -1787,6 +1798,7 @@ int ShellScriptInterpreter::execute_block(const std::vector<std::string>& lines,
                 // fast path for one-line if forms inside logical command chains
                 size_t local_idx = 0;
                 std::vector<std::string> one{trimmed_cmd};
+                Shell::ErrexitScope scope(shell.get(), !lc.op.empty());
                 int code = handle_if_block(one, local_idx);
                 last_code = code;
                 if (g_parameter_expansion_fatal_error) {
@@ -1800,6 +1812,7 @@ int ShellScriptInterpreter::execute_block(const std::vector<std::string>& lines,
                 (trimmed_cmd.find("esac") != std::string::npos)) {
                 size_t local_idx = 0;
                 std::vector<std::string> one{trimmed_cmd};
+                Shell::ErrexitScope scope(shell.get(), !lc.op.empty());
                 int code = handle_case_block(one, local_idx);
                 last_code = code;
                 if (g_parameter_expansion_fatal_error) {
@@ -2010,7 +2023,8 @@ int ShellScriptInterpreter::execute_block(const std::vector<std::string>& lines,
                         return code;
                     }
                     const bool is_nonfinal_logical_command = !lc.op.empty();
-                    if (!is_nonfinal_logical_command && !last_result_errexit_exempt) {
+                    if (!is_nonfinal_logical_command && !last_result_errexit_exempt &&
+                        !last_result_err_trap_handled) {
                         run_err_trap(code);
                     }
                     if (shell && shell->should_abort_on_nonzero_exit(code) && code != 0 &&
@@ -2490,8 +2504,14 @@ ShellScriptInterpreter::BlockHandlerResult ShellScriptInterpreter::try_dispatch_
 std::string ShellScriptInterpreter::expand_all_substitutions(
     const std::string& input, cjsh::FunctionRef<int(const std::string&)> executor,
     bool command_context) {
+    auto substitution_executor = [&](const std::string& command) {
+        if (shell && shell->get_shell_option(ShellOption::Errtrace)) {
+            return shell->execute(command);
+        }
+        return executor(command);
+    };
     CommandSubstitutionEvaluator cmd_subst_evaluator(
-        CommandSubstitutionEvaluator::create_command_executor(executor));
+        CommandSubstitutionEvaluator::create_command_executor(substitution_executor));
 
     auto expansion_result = cmd_subst_evaluator.expand_substitutions(input);
     if (!expansion_result.exit_codes.empty()) {
