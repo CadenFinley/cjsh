@@ -178,12 +178,14 @@ end'
     check "$dialect" 'case piped to a command' \
         'case x in x) echo a;; esac | tr a b' 0 b
     # 5.5: break and continue with a count that is not a number end the script.
+    # bash exits with status 2. The Oils case loop#251 keeps status 1 in POSIX mode.
+    if [ "$dialect" = native ]; then word_status=2; else word_status=1; fi
     check "$dialect" 'break with a word ends the script' \
         'x=oops; while true; do echo hi; break $x; sleep 0.1; done; echo after=$?' \
-        2 hi 'oops: numeric argument required'
+        "$word_status" hi 'oops: numeric argument required'
     check "$dialect" 'continue with a word ends the script' \
         'for i in 1 2; do echo $i; continue x; echo no; done; echo after=$?' \
-        2 1 'x: numeric argument required'
+        "$word_status" 1 'x: numeric argument required'
     if [ "$dialect" = native ]; then
         check "$dialect" 'break 0 leaves the loops with status 1' \
             'for i in 1 2; do echo $i; break 0; echo no; done; echo after=$?' \

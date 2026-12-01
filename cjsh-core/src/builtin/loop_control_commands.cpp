@@ -64,7 +64,8 @@ int set_loop_control_level(const std::vector<std::string>& args, const std::stri
                          args[1] + ": numeric argument required",
                          {}});
             leave_loops();
-            return cjsh_env::script_error_exit(2);
+            // bash exits with status 2. the Oils ratchet case loop#251 expects 1 in POSIX mode.
+            return cjsh_env::script_error_exit(config::is_posix_mode() ? 1 : 2);
         }
         if (value < 1) {
             print_error(
