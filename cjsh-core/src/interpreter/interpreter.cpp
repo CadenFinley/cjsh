@@ -95,6 +95,7 @@ using shell_script_interpreter::detail::is_readable_file;
 using shell_script_interpreter::detail::is_terminating_signal_exit_code;
 using shell_script_interpreter::detail::process_line_for_validation;
 using shell_script_interpreter::detail::run_err_trap;
+using shell_script_interpreter::detail::set_last_errexit_exempt;
 using shell_script_interpreter::detail::should_skip_line;
 using shell_script_interpreter::detail::strip_inline_comment;
 using shell_script_interpreter::detail::trim;
@@ -473,8 +474,8 @@ int handle_runtime_exception(const std::string& text, const std::runtime_error& 
 
     if (message.find("parameter expansion error:") != std::string::npos) {
         g_parameter_expansion_fatal_error = true;
-        // ${name?word} ends a non-interactive shell: bash uses status 127, dash 2.
-        (void)cjsh_env::script_error_exit(config::is_posix_mode() ? 2 : 127);
+        // ${name?word} ends a non-interactive shell: a bash script exits 1, dash 2.
+        (void)cjsh_env::script_error_exit(config::is_posix_mode() ? 2 : 1);
     }
 
     if (config::is_posix_mode()) {
@@ -987,7 +988,10 @@ int ShellScriptInterpreter::execute_block(const std::vector<std::string>& lines,
     std::function<std::optional<int>(const std::string&, bool)> try_handle_inline_case;
 
     execute_simple_or_pipeline = [&](const std::string& cmd_text) -> int {
-        return execute_simple_or_pipeline_impl(cmd_text, true);
+        const int status = execute_simple_or_pipeline_impl(cmd_text, true);
+        // evaluators that run a command list check errexit after this call.
+        set_last_errexit_exempt(last_result_errexit_exempt);
+        return status;
     };
 
     // failure in a tested condition controls branch selection rather than errexit.
@@ -1236,6 +1240,10 @@ int ShellScriptInterpreter::execute_block(const std::vector<std::string>& lines,
 
             has_multiple_commands = cmds.size() > 1;
             has_redir_or_pipe = has_multiple_commands;
+            // errexit ignores a negated pipeline of any length.
+            if (!cmds.empty() && cmds.front().negate_pipeline) {
+                last_result_errexit_exempt = true;
+            }
             if (!has_multiple_commands && !cmds.empty()) {
                 const auto& c = cmds[0];
                 has_redir_or_pipe = c.background || !c.redirection_order.empty();

@@ -240,6 +240,16 @@ bool control_flow_pending() {
            shell->get_interpreter()->control_flow_state().pending();
 }
 
+namespace {
+// true when errexit ignores the status of the last command list member, as after
+// `!` or a failed && list member.
+thread_local bool g_last_errexit_exempt = false;
+}  // namespace
+
+void set_last_errexit_exempt(bool exempt) {
+    g_last_errexit_exempt = exempt;
+}
+
 // run the ERR trap for a failed command in a context where errexit would apply.
 void run_err_trap(int exit_code) {
     if (exit_code != 0 && shell && !shell->errexit_suppressed()) {
@@ -250,7 +260,8 @@ void run_err_trap(int exit_code) {
 // true when errexit applies to a failed status. errexit then also ends a
 // non-interactive shell.
 bool errexit_stops(int exit_code) {
-    if (exit_code == 0 || !shell || !shell->should_abort_on_nonzero_exit(exit_code)) {
+    if (exit_code == 0 || g_last_errexit_exempt || !shell ||
+        !shell->should_abort_on_nonzero_exit(exit_code)) {
         return false;
     }
     (void)cjsh_env::script_error_exit(exit_code);
@@ -260,7 +271,9 @@ bool errexit_stops(int exit_code) {
 // a failed command runs the ERR trap. it ends a command list early only when errexit
 // applies to it.
 bool errexit_applies(int exit_code) {
-    run_err_trap(exit_code);
+    if (!g_last_errexit_exempt) {
+        run_err_trap(exit_code);
+    }
     return errexit_stops(exit_code);
 }
 

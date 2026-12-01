@@ -1380,9 +1380,9 @@ std::vector<std::string> Parser::parse_command(const std::string& cmdline) {
         }
         if (shell != nullptr && shell->get_shell_option(ShellOption::Nounset) &&
             message.find("parameter not set") != std::string::npos) {
-            // set -u ends a non-interactive shell. bash uses status 127, dash 2 (above).
+            // set -u ends a non-interactive shell. a bash script exits 1, dash 2 (above).
             if (!config::is_posix_mode()) {
-                (void)cjsh_env::script_error_exit(127);
+                (void)cjsh_env::script_error_exit(1);
             }
             print_error({ErrorType::RUNTIME_ERROR,
                          ErrorSeverity::ERROR,

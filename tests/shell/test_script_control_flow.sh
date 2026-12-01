@@ -220,7 +220,7 @@ echo NO' 1 ''
         'set -e; if true; then false; echo NO; fi; echo NO' 1 ''
     check "$dialect" 'set -e stops the script inside a loop' \
         'set -e; for i in 1 2; do false; echo NO; done; echo NO' 1 ''
-    if [ "$dialect" = native ]; then unset_status=127; else unset_status=2; fi
+    if [ "$dialect" = native ]; then unset_status=1; else unset_status=2; fi
     check "$dialect" 'set -u stops the script' \
         'set -u; echo before; echo $x; echo after' "$unset_status" before 'x: parameter not set'
     check "$dialect" 'set -u stops the script from a function' \
@@ -231,6 +231,10 @@ echo NO' 1 ''
         'y: parameter not set'
     check "$dialect" '${name?word} stops the script' \
         'echo before; echo ${x?boom}; echo after' "$unset_status" before 'boom'
+    check "$dialect" 'errexit ignores a failed && list in a one-line if body' \
+        'set -e; if true; then false && true; fi; echo reached' 0 reached
+    check "$dialect" 'errexit ignores a negated pipeline' \
+        'set -e; ! false | false | true; ! true | true | false; echo reached' 0 reached
     check "$dialect" 'a syntax error stops the script' \
         'echo hi; while
 echo status=$?' 2 hi 'syntax error'
