@@ -32,6 +32,8 @@
 #include "quote_state.h"
 #include "string_utils.h"
 
+#include <algorithm>
+#include <array>
 #include <cctype>
 #include <cstddef>
 #include <optional>
@@ -1214,14 +1216,12 @@ size_t find_matching_delimiter(const std::string& text, size_t start_pos, char o
         if (std::string_view(";&|(){}\n").find(source[j - 1]) != std::string_view::npos) {
             return true;
         }
-        for (std::string_view keyword : {"then", "do", "else"}) {
+        static constexpr std::array<std::string_view, 3> kKeywords{"then", "do", "else"};
+        return std::any_of(kKeywords.begin(), kKeywords.end(), [&](std::string_view keyword) {
             const size_t k = keyword.size();
-            if (j >= k && source.compare(j - k, k, keyword) == 0 &&
-                parser_is_word_boundary(source, j - k, k)) {
-                return true;
-            }
-        }
-        return false;
+            return j >= k && source.compare(j - k, k, keyword) == 0 &&
+                   parser_is_word_boundary(source, j - k, k);
+        });
     };
     for (size_t i = start_pos; i < source.length(); ++i) {
         if (state.consume_forward(source[i]) == utils::QuoteAdvanceResult::Continue ||
