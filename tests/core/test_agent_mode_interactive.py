@@ -267,6 +267,8 @@ def main() -> int:
         external_tty_probe = os.path.join(temp_dir, "external-tty-probe")
         hidden_result = os.path.join(temp_dir, "hidden-result")
         typeahead_result = os.path.join(temp_dir, "typeahead-result")
+        menu_typeahead_result = os.path.join(temp_dir, "menu-typeahead-result")
+        error_typeahead_result = os.path.join(temp_dir, "error-typeahead-result")
         huge_prompt = os.path.join(temp_dir, "huge-prompt")
         with open(huge_prompt, "w", encoding="utf-8") as huge:
             huge.write("x" * 1_100_000)
@@ -296,6 +298,9 @@ def main() -> int:
                 "\"description\":\"desc \\u001b]0;DESC\\u0007 end\"}]'; exit 0 ;;\n"
                 "  stderr) printf 'diag \\033]0;STDERR\\007 end\\n' >&2; exit 3 ;;\n"
                 "  typeahead) sleep 2; printf '%s\\n' '{\"text\":\"typeahead reply\"}'; exit 0 ;;\n"
+                "  errorwait) sleep 2; printf '%s\\n' '{\"error\":\"error reply\"}'; exit 0 ;;\n"
+                "  menuwait) sleep 2; printf '%s\\n' '[{\"command\":\"touch "
+                f"{menu_typeahead_result}\",\"description\":\"d\"}}]'; exit 0 ;;\n"
                 "esac\n"
                 "sleep 0.8\n"
                 "cat <<'JSON'\n"
@@ -327,7 +332,9 @@ def main() -> int:
             control_routes = "".join(
                 f"cjshopt agent-mode set --trigger-prefix ':{route} ' --command "
                 f"{shlex.quote(f'{executor} {route}')}\n"
-                for route in ("hidden", "escapes", "described", "stderr", "typeahead")
+                for route in (
+                    "hidden", "escapes", "described", "stderr", "typeahead", "menuwait", "errorwait"
+                )
             )
             rc_file.write(
                 "export PS1='normal> '\n"
@@ -554,6 +561,56 @@ def main() -> int:
                 raise AssertionError("the start of long typeahead was lost")
             session.wait_for_quiet_prompt(start=long_start)
 
+            # Keys typed before a suggestion menu opens must not select or run a suggestion.
+            menu_wait_start = len(session.output)
+            session.enter_text(b":menuwait make file")
+            session.wait_for_normalized(b"Running [0s]:", start=menu_wait_start)
+            session.write(b"\r\r")
+            session.wait_for(b"agent command:", start=menu_wait_start)
+            session.wait_for_normalized(
+                b"agent mode discarded pending keys", start=menu_wait_start
+            )
+            session.pump(0.5)
+            if os.path.exists(menu_typeahead_result):
+                raise AssertionError("keys typed during the executor ran a suggestion")
+            session.write(b"\x03")
+            session.pump(0.1)
+            session.write(b"\x15")
+            session.wait_for_quiet_prompt(start=menu_wait_start)
+            if os.path.exists(menu_typeahead_result):
+                raise AssertionError("keys typed during the executor ran a suggestion")
+
+            # Typeahead from an earlier command must not drive an agent menu.
+            replay_menu_start = len(session.output)
+            session.enter_text(b"sleep 2")
+            session.pump(0.3)
+            session.write(b":menuwait make file\r\r\r")
+            session.wait_for(b"agent command:", timeout=8, start=replay_menu_start)
+            session.wait_for_normalized(
+                b"agent mode discarded pending keys", start=replay_menu_start
+            )
+            session.pump(0.5)
+            if os.path.exists(menu_typeahead_result):
+                raise AssertionError("queued typeahead ran a suggestion")
+            session.write(b"\x03")
+            session.pump(0.1)
+            session.write(b"\x15")
+            session.wait_for_quiet_prompt(start=replay_menu_start)
+
+            # Error replies must not replay commands typed during the request.
+            error_wait_start = len(session.output)
+            session.enter_text(b":errorwait request")
+            session.wait_for_normalized(b"Running [0s]:", start=error_wait_start)
+            session.write(f"touch {error_typeahead_result}\r".encode())
+            session.wait_for_normalized(
+                b"agent mode discarded pending keys", start=error_wait_start
+            )
+            session.wait_for_normalized(b"error reply", start=error_wait_start)
+            session.pump(0.5)
+            if os.path.exists(error_typeahead_result):
+                raise AssertionError("typeahead ran after an error reply")
+            session.wait_for_quiet_prompt(start=error_wait_start)
+
             # A request that is too long for the executor argument list is reported.
             huge_start = len(session.output)
             session.enter_text(b":huge request")
@@ -593,16 +650,32 @@ def main() -> int:
                 f"Running [0s]: {executor} interrupt".encode(), start=interrupt_start
             )
             cancellation_start = len(session.output)
-            session.write(b"\x03")
+            # Keys typed before Ctrl+C are dropped, not added to the restored request.
+            session.write(b"TYPED-KEYS\x03")
             session.wait_for_quiet_prompt(start=cancellation_start)
             if os.path.exists(interrupt_completed):
                 raise AssertionError("Ctrl+C did not stop the in-flight agent executor")
             interrupted_output = normalize_terminal_output(bytes(session.output[interrupt_start:]))
             if b":interrupt cancel this request" not in interrupted_output:
                 raise AssertionError("Ctrl+C did not restore the interrupted request buffer")
+            if b"TYPED-KEYS" in normalize_terminal_output(bytes(session.output[cancellation_start:])):
+                raise AssertionError("Ctrl+C added typed keys to the restored request")
             session.write(b"\x15")
             session.run_command(f"touch {interrupt_recovery}".encode())
             session.wait_for_file(interrupt_recovery)
+
+            # Queued editor input must not return after an interrupted request.
+            replay_interrupt_start = len(session.output)
+            session.enter_text(b"sleep 2")
+            session.pump(0.3)
+            session.write(b":interrupt queued request\rQUEUED-KEYS")
+            session.wait_for_normalized(b"Running [0s]:", timeout=8, start=replay_interrupt_start)
+            replay_cancellation_start = len(session.output)
+            session.write(b"\x03")
+            session.wait_for_quiet_prompt(start=replay_cancellation_start)
+            if b"QUEUED-KEYS" in normalize_terminal_output(bytes(session.output[replay_cancellation_start:])):
+                raise AssertionError("queued typeahead returned after an interrupted request")
+            session.write(b"\x15")
 
             # Overlapping prefixes route to the most specific executor.
             longest_start = len(session.output)

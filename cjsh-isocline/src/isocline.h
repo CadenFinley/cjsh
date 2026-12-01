@@ -384,6 +384,9 @@ bool ic_typeahead_capture_available_input(void);
 /// Clear all pending typeahead state.
 void ic_typeahead_clear(void);
 
+/// Discard queued typeahead. Return true if this function discards typeahead.
+bool ic_typeahead_discard(void);
+
 /// Read heredoc content with full editing capabilities.
 /// Reads lines from the user until the specified delimiter is encountered on a line by itself.
 /// Each line is read with full isocline editing capabilities (history, completion, etc.).
@@ -1601,8 +1604,9 @@ void* ic_malloc(size_t sz);
 const char* ic_strdup(const char* s);
 
 /// Escape text for literal display in bbcode markup.
-/// Put a backslash before each `[` and `\`, and replace each control byte with a space.
-/// @returns a new string to release with ic_free(), or NULL when allocation fails.
+/// Put a backslash before each `[` and `\`. Replace C0 and DEL bytes with spaces.
+/// Return a new string to release with ic_free().
+/// Return NULL if text is NULL or memory allocation fails.
 char* ic_escape_bbcode(const char* text);
 
 /// \}

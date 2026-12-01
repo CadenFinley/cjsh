@@ -712,19 +712,19 @@ bool restore_agent_request(const std::string& buffer) {
     return ic_set_buffer(buffer.c_str()) && ic_set_cursor_pos(buffer.size());
 }
 
-// Keep every byte other than Ctrl-C in typeahead for the editor.
+// Read all pending input. Keep every byte other than Ctrl-C in typeahead.
 bool agent_interrupt_requested(std::string* typeahead) {
-    if (SignalHandler::take_pending_sigint()) {
-        return true;
-    }
+    bool interrupted = SignalHandler::take_pending_sigint();
 
 #ifdef FIONREAD
     int available = 0;
-    if (ioctl(STDIN_FILENO, FIONREAD, &available) == 0 && available > 0) {
+    while (ioctl(STDIN_FILENO, FIONREAD, &available) == 0 && available > 0) {
         std::array<char, 64> input{};
         const ssize_t bytes_read = read(STDIN_FILENO, input.data(),
                                         std::min(input.size(), static_cast<size_t>(available)));
-        bool interrupted = false;
+        if (bytes_read <= 0) {
+            break;
+        }
         for (ssize_t index = 0; index < bytes_read; ++index) {
             const char ch = input[static_cast<size_t>(index)];
             if (ch == '\x03') {
@@ -733,11 +733,10 @@ bool agent_interrupt_requested(std::string* typeahead) {
                 typeahead->push_back(ch);
             }
         }
-        return interrupted;
     }
 #endif
 
-    return false;
+    return interrupted;
 }
 
 bool run_agent(bool require_prefix) {
@@ -781,20 +780,35 @@ bool run_agent(bool require_prefix) {
                 return request_cancelled;
             });
     }
-    // Isocline reads the queued bytes in order, before new terminal input.
-    if (!ic_push_raw_input(reinterpret_cast<const uint8_t*>(typeahead.data()), typeahead.size())) {
-        print_error({ErrorType::RUNTIME_ERROR,
-                     ErrorSeverity::WARNING,
-                     "agent-mode",
-                     "keys typed while the agent ran were dropped",
-                     {}});
+    // Keys typed just before the executor ended are still in the terminal.
+    if (!request_cancelled) {
+        request_cancelled = agent_interrupt_requested(&typeahead);
     }
+    // Ctrl-C restores the request without the typed keys.
     if (request_cancelled) {
+        (void)ic_typeahead_discard();
         return restore_agent_request(buffer);
     }
     Response response;
     std::string parse_error;
     const bool parsed = parse_response(output.output, &response, &parse_error);
+    const bool opens_menu = output.success && parsed && response.type == ResponseType::Suggestions;
+    const bool replay_keys = output.success && parsed && response.type == ResponseType::Text;
+    constexpr const char* kDroppedKeys = "agent mode discarded pending keys";
+    bool keys_dropped = false;
+    if (replay_keys &&
+        !ic_push_raw_input(reinterpret_cast<const uint8_t*>(typeahead.data()), typeahead.size())) {
+        print_error(
+            {ErrorType::RUNTIME_ERROR, ErrorSeverity::WARNING, "agent-mode", kDroppedKeys, {}});
+    }
+    if (!replay_keys) {
+        const bool queued_keys = ic_typeahead_discard();
+        keys_dropped = queued_keys || !typeahead.empty();
+        if (keys_dropped && !opens_menu) {
+            print_error(
+                {ErrorType::RUNTIME_ERROR, ErrorSeverity::WARNING, "agent-mode", kDroppedKeys, {}});
+        }
+    }
     // The child reports a failed execve with status 127 and the strerror text.
     if (output.exit_code == 127 &&
         output.error_output.find(std::string("execution failed: ") + std::strerror(E2BIG)) !=
@@ -836,8 +850,24 @@ bool run_agent(bool require_prefix) {
              suggestion.description.empty() ? nullptr : suggestion.description.c_str()});
     }
 
+    if (agent_interrupt_requested(&typeahead)) {
+        (void)ic_typeahead_discard();
+        return restore_agent_request(buffer);
+    }
+    const bool queued_keys = ic_typeahead_discard();
+    keys_dropped = keys_dropped || queued_keys || !typeahead.empty();
     size_t selected = 0;
-    if (!ic_show_menu("agent command: ", menu_items.data(), menu_items.size(), &selected)) {
+    if (keys_dropped) {
+        status_line::set_transient_status_message(std::string("[ic-info]") + kDroppedKeys + "[/]");
+        (void)ic_current_loop_refresh_status();
+    }
+    const bool chosen =
+        ic_show_menu("agent command: ", menu_items.data(), menu_items.size(), &selected);
+    if (keys_dropped) {
+        status_line::clear_transient_status_message();
+        (void)ic_current_loop_refresh_status();
+    }
+    if (!chosen) {
         return true;
     }
     if (selected >= suggestions.size()) {

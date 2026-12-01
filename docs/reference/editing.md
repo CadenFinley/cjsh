@@ -707,6 +707,9 @@ results or an error are displayed (or when the request is canceled).
 Use `Up`/`Down` to select a suggestion. Press `Tab` or `Enter` to load it into the editor for review.
 Press `Esc` to keep the original buffer.
 
+CJSH keeps pending keys for a text reply. For suggestions or errors, CJSH discards pending keys
+and shows a notice.
+
 Invoking the agent activation key with an empty or whitespace-only buffer, or pressing `Enter`
 after typing only a configured prefix and optional whitespace, does not start the executor. It
 submits an empty editor buffer and immediately advances to a fresh prompt.

@@ -466,3 +466,15 @@ ic_public void ic_typeahead_clear(void) {
     sbuf_clear(env->typeahead_pending_raw_bytes);
     tty_clear_typeahead_replay(env->tty);
 }
+
+ic_public bool ic_typeahead_discard(void) {
+    ic_env_t* env = ic_get_env();
+    if (!typeahead_has_buffers(env)) {
+        return false;
+    }
+    const bool pending = sbuf_len(env->typeahead_input_buffer) > 0 ||
+                         sbuf_len(env->typeahead_pending_raw_bytes) > 0 ||
+                         tty_typeahead_replay_count(env->tty) > 0;
+    ic_typeahead_clear();
+    return pending;
+}
