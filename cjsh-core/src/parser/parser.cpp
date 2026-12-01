@@ -2139,7 +2139,9 @@ std::vector<LogicalCommand> Parser::parse_logical_commands(const std::string& co
         }
 
         if (!delimiters.in_quotes && command[i] == ')') {
-            delimiters.paren_depth--;
+            if (delimiters.paren_depth > 0) {
+                delimiters.paren_depth--;
+            }
             current += command[i];
             continue;
         }
@@ -2285,7 +2287,7 @@ std::vector<std::string> Parser::parse_semicolon_commands(const std::string& com
                 continue;
             }
             scan_state.paren_depth++;
-        } else if (!scan_state.in_quotes && command[i] == ')') {
+        } else if (!scan_state.in_quotes && command[i] == ')' && scan_state.paren_depth > 0) {
             scan_state.paren_depth--;
         } else if (!scan_state.in_quotes && command[i] == '{') {
             scan_state.brace_depth++;

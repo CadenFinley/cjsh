@@ -177,6 +177,9 @@ end'
         'x=0; for i in 1; do x=1; done | cat; echo "x=$x"' 0 'x=0'
     check "$dialect" 'case piped to a command' \
         'case x in x) echo a;; esac | tr a b' 0 b
+    check "$dialect" 'command after a piped case' \
+        'case a in a) echo yes;; esac | cat; echo after' 0 'yes
+after'
     # 5.5: break and continue with a count that is not a number end the script.
     # bash exits with status 2. The Oils case loop#251 keeps status 1 in POSIX mode.
     if [ "$dialect" = native ]; then word_status=2; else word_status=1; fi
