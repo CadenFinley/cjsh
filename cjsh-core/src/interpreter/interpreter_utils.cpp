@@ -242,7 +242,7 @@ bool control_flow_pending() {
 namespace {
 // true when errexit ignores the status of the last command list member, as after
 // `!` or a failed && list member.
-thread_local bool g_last_errexit_exempt = false;
+bool g_last_errexit_exempt = false;
 }  // namespace
 
 void set_last_errexit_exempt(bool exempt) {
