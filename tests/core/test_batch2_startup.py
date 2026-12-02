@@ -71,6 +71,20 @@ class StartupTests(unittest.TestCase):
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertEqual(result.stdout, "0\n2\n")
 
+    def test_shell_pid_is_stable_in_subshells(self):
+        command = '(echo $$); echo $$; echo $(echo $$); (echo ${$})'
+        script = self.home / "shell-pid.sh"
+        script.write_text(command + "\n")
+        for flags in ((), ("--posix",)):
+            for source in (("-c", command), (str(script),)):
+                with self.subTest(flags=flags, source=source):
+                    result = self.run_shell("--no-config", *flags, *source)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    pids = result.stdout.splitlines()
+                    self.assertEqual(len(pids), 4)
+                    self.assertTrue(pids[0].isdigit())
+                    self.assertEqual(pids, [pids[0]] * 4)
+
     def test_large_here_inputs(self):
         content = ("x" * 1023 + "\n") * 256
         script = self.home / "here-input"

@@ -28,7 +28,6 @@
 
 #include "variable_expander.h"
 
-#include <unistd.h>
 #include <cctype>
 #include <cstddef>
 #include <filesystem>
@@ -94,9 +93,7 @@ std::string VariableExpander::resolve_parameter_value(const std::string& var_nam
     }
 
     if (var_name != "-") {
-        static const std::string cached_pid = std::to_string(getpid());
-        std::string special_value =
-            parameter_utils::get_special_parameter_value(var_name, cached_pid);
+        std::string special_value = parameter_utils::get_special_parameter_value(var_name, shell);
         if (!special_value.empty() || parameter_utils::is_named_special_parameter_name(var_name)) {
             return special_value;
         }
