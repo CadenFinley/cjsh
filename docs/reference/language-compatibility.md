@@ -75,14 +75,16 @@ to `-c` strings, script files, and scripts on standard input.
 | Error | Native exit status | `--posix` exit status |
 | --- | --- | --- |
 | A command fails while `set -e` (`errexit`) is on | The status of the command | The status of the command |
-| An unset parameter while `set -u` (`nounset`) is on | 1 | 2 |
-| `${name?word}` with an unset `name` | 1 | 2 |
+| An unset parameter while `set -u` (`nounset`) is on | 127 for `-c`, 1 for files and stdin | 2 |
+| `${name?word}` with an unset `name` | 127 for `-c`, 1 for files and stdin | 2 |
 | A syntax error | 2 | 2 |
 | `break` or `continue` with a count that is not a number | 2 | 1 |
 | `break` or `continue` with a count less than 1 | The loops end with status 1. The script continues. | 2 |
 
 A command substitution or a subshell stops only itself. An interactive shell does not
 exit after these errors. It stops the current command line and shows a new prompt.
+For the two parameter errors above, the child exits with status 1 in native mode and 2
+in `--posix` mode.
 
 `exit` asks for confirmation only in an interactive top-level shell. A script or a
 subshell exits immediately, also when background jobs run.

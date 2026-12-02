@@ -475,8 +475,7 @@ int handle_runtime_exception(const std::string& text, const std::runtime_error& 
 
     if (message.find("parameter expansion error:") != std::string::npos) {
         g_parameter_expansion_fatal_error = true;
-        // ${name?word} ends a non-interactive shell: a bash script exits 1, dash 2.
-        (void)cjsh_env::script_error_exit(config::is_posix_mode() ? 2 : 1);
+        (void)cjsh_env::parameter_error_exit();
     }
 
     if (config::is_posix_mode()) {

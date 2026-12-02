@@ -73,6 +73,7 @@ extern "C" char** environ;
 #include "pipeline_status_utils.h"
 #include "prompt.h"
 #include "shell.h"
+#include "signal_handler.h"
 #include "string_utils.h"
 #include "version_command.h"
 
@@ -797,6 +798,15 @@ int script_error_exit(int status) {
         request_exit();
     }
     return status;
+}
+
+int parameter_error_exit() {
+    int status = config::is_posix_mode() ? 2 : 1;
+    if (status == 1 && !config::interactive_mode && config::execute_command &&
+        !SignalHandler::is_forked_child()) {
+        status = 127;
+    }
+    return script_error_exit(status);
 }
 
 // callers select errors that are fatal to a non-interactive POSIX shell.

@@ -40,13 +40,14 @@ trap 'rm -rf "$WORK_DIR"' EXIT HUP INT TERM
 PASSED=0
 FAILED=0
 
-# check DIALECT DESCRIPTION SCRIPT STATUS STDOUT [STDERR [FILES]]
+# check DIALECT DESCRIPTION SCRIPT STATUS STDOUT [STDERR [FILES [C_STATUS]]]
 # An empty STDERR requires empty stderr. '*' accepts any stderr. Otherwise stderr
 # must contain STDERR.
 # FILES, when given, is the sorted list of new files in the work directory.
 check() {
     dialect=$1 description=$2 script=$3 expected_status=$4 expected_output=$5
     expected_error=${6:-} expected_files=${7:-}
+    expected_c_status=${8:-$expected_status}
     for mode in c file stdin; do
         dir="$WORK_DIR/case"
         rm -rf "$dir"
@@ -64,10 +65,12 @@ check() {
                    "$CJSH_PATH" "$@" 2>"$WORK_DIR/stderr" <"$WORK_DIR/script") ;;
         esac
         status=$?
+        mode_status=$expected_status
+        [ "$mode" = c ] && mode_status=$expected_c_status
         diagnostic=$(cat "$WORK_DIR/stderr")
         files=$(cd "$dir" && ls | tr '\n' ' ')
         ok=true
-        [ "$status" -eq "$expected_status" ] || ok=false
+        [ "$status" -eq "$mode_status" ] || ok=false
         [ "$output" = "$expected_output" ] || ok=false
         if [ "$expected_error" = '*' ]; then
             :
@@ -88,7 +91,7 @@ check() {
         else
             FAILED=$((FAILED + 1))
             printf 'FAIL: %s %s: %s (status %s, expected %s)\n' "$dialect" "$mode" \
-                "$description" "$status" "$expected_status"
+                "$description" "$status" "$mode_status"
             printf 'Expected stdout: <%s>\nActual stdout: <%s>\nStderr: <%s>\nFiles: <%s>\n' \
                 "$expected_output" "$output" "$diagnostic" "$files"
         fi
@@ -223,17 +226,38 @@ echo NO' 1 ''
         'set -e; if true; then false; echo NO; fi; echo NO' 1 ''
     check "$dialect" 'set -e stops the script inside a loop' \
         'set -e; for i in 1 2; do false; echo NO; done; echo NO' 1 ''
-    if [ "$dialect" = native ]; then unset_status=1; else unset_status=2; fi
+    if [ "$dialect" = native ]; then
+        unset_status=1 unset_c_status=127
+    else
+        unset_status=2 unset_c_status=2
+    fi
     check "$dialect" 'set -u stops the script' \
-        'set -u; echo before; echo $x; echo after' "$unset_status" before 'x: parameter not set'
+        'set -u; echo before; echo $x; echo after' "$unset_status" before 'x: parameter not set' '' \
+        "$unset_c_status"
+    check "$dialect" 'set -u stops the script for a braced parameter' \
+        'set -u; echo before; echo ${x}; echo after' "$unset_status" before 'x: parameter not set' '' \
+        "$unset_c_status"
+    check "$dialect" 'set -u accepts empty and special parameters' \
+        'set -u; x=; : "${x}" "${@}" "${*}" "${-}"; echo reached' 0 reached
     check "$dialect" 'set -u stops the script from a function' \
         'set -u; f() { echo in; echo $x; echo f-after; }; f; echo after' "$unset_status" in \
-        'x: parameter not set'
+        'x: parameter not set' '' "$unset_c_status"
     check "$dialect" 'set -u ends only a command substitution' \
         'set -u; x=$(echo $y; echo sub-after); echo "after [$x]"' 0 'after []' \
         'y: parameter not set'
     check "$dialect" '${name?word} stops the script' \
-        'echo before; echo ${x?boom}; echo after' "$unset_status" before 'boom'
+        'echo before; echo ${x?boom}; echo after' "$unset_status" before 'boom' '' "$unset_c_status"
+    check "$dialect" '${name:?word} stops the script for an empty value' \
+        'x=; echo before; echo ${x:?boom}; echo after' "$unset_status" before 'boom' '' \
+        "$unset_c_status"
+    check "$dialect" 'set -u stops only a subshell' \
+        'set -u; (echo $y); echo "sub=$?"' 0 "sub=$unset_status" 'y: parameter not set'
+    check "$dialect" 'set -u reports the substitution status' \
+        'set -u; x=$(echo $y); echo "sub=$?"' 0 "sub=$unset_status" 'y: parameter not set'
+    check "$dialect" '${name?word} stops only a subshell' \
+        '(echo ${y?boom}); echo "sub=$?"' 0 "sub=$unset_status" 'boom'
+    check "$dialect" '${name?word} reports the substitution status' \
+        'x=$(echo ${y?boom}); echo "sub=$?"' 0 "sub=$unset_status" 'boom'
     check "$dialect" 'errexit ignores a failed && list in a one-line if body' \
         'set -e; if true; then false && true; fi; echo reached' 0 reached
     check "$dialect" 'errexit ignores a failed && list in a brace group' \
@@ -267,6 +291,8 @@ echo NOT-REACHED' 3 '' '*'
 14' '*'
     # 5.10: the ERR trap (decision D7). POSIX mode rejects it, as dash does.
     if [ "$dialect" = native ]; then
+        check native 'set -u accepts missing array joins' \
+            'set -u; a=(); : "${a[@]}" "${missing[@]}"; echo reached' 0 reached
         err_check() {
             check native "ERR trap: $1" "trap 'echo ERR:\$?' ERR; $1" 0 "$2"
         }

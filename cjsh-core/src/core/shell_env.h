@@ -118,6 +118,7 @@ void request_exit();
 void clear_exit_request();
 // A fatal script error terminates a noninteractive shell in both dialects.
 int script_error_exit(int status);
+int parameter_error_exit();
 // POSIX shell errors terminate a noninteractive execution environment, independent of -e.
 int posix_error_exit(int status);
 
