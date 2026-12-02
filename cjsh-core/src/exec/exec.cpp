@@ -1585,12 +1585,12 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                 wpid = waitpid(pid, &status, wait_options);
             }
             remove_job(foreground_job_id);
-            if (wpid > 0 && !WIFSTOPPED(status)) {
+            const bool child_stopped = wpid > 0 && WIFSTOPPED(status);
+            if (wpid > 0 && !child_stopped) {
                 ForegroundWait::child_finished(status);
             }
 
-            if (wpid > 0 && cmd.auto_background_on_stop && WIFSTOPPED(status) &&
-                WSTOPSIG(status) == SIGTSTP) {
+            if (child_stopped && cmd.auto_background_on_stop && WSTOPSIG(status) == SIGTSTP) {
                 (void)kill(pid, SIGCONT);
 
                 auto job =
