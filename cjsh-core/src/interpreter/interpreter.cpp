@@ -88,11 +88,15 @@
 #include "variable_manager.h"
 #include "wait_status_utils.h"
 
+using shell_script_interpreter::detail::compound_pipeline_stage_end;
 using shell_script_interpreter::detail::contains_token;
 using shell_script_interpreter::detail::control_flow_pending;
 using shell_script_interpreter::detail::is_readable_file;
 using shell_script_interpreter::detail::is_terminating_signal_exit_code;
 using shell_script_interpreter::detail::process_line_for_validation;
+using shell_script_interpreter::detail::run_err_trap;
+using shell_script_interpreter::detail::set_last_err_trap_handled;
+using shell_script_interpreter::detail::set_last_errexit_exempt;
 using shell_script_interpreter::detail::should_skip_line;
 using shell_script_interpreter::detail::strip_inline_comment;
 using shell_script_interpreter::detail::trim;
@@ -105,6 +109,8 @@ namespace {
 
 // distinguish fatal parameter expansion from an ordinary nonzero command result.
 thread_local bool g_parameter_expansion_fatal_error = false;
+// nesting level of execute_block. level 1 runs a script, a -c string, or a line of input.
+thread_local int g_block_depth = 0;
 
 constexpr std::string_view kSignalExitExceptionPrefix = "__CJSH_SIGNAL_EXIT__:";
 
@@ -469,6 +475,7 @@ int handle_runtime_exception(const std::string& text, const std::runtime_error& 
 
     if (message.find("parameter expansion error:") != std::string::npos) {
         g_parameter_expansion_fatal_error = true;
+        (void)cjsh_env::parameter_error_exit();
     }
 
     if (config::is_posix_mode()) {
@@ -872,8 +879,9 @@ std::optional<int> ShellScriptInterpreter::try_execute_simple_block(
     if (control_flow.pending()) {
         return set_last_status(control_flow.status());
     }
+    run_err_trap(code);
     if (code != 0 && shell->should_abort_on_nonzero_exit(code)) {
-        return cjsh_env::posix_error_exit(code);
+        return cjsh_env::script_error_exit(code);
     }
     return code;
 }
@@ -887,6 +895,16 @@ int ShellScriptInterpreter::execute_block(const std::vector<std::string>& lines,
     if (control_flow.pending()) {
         return control_flow.status();
     }
+    struct DepthScope {
+        DepthScope() {
+            ++g_block_depth;
+        }
+        ~DepthScope() {
+            --g_block_depth;
+        }
+        DepthScope(const DepthScope&) = delete;
+        DepthScope& operator=(const DepthScope&) = delete;
+    } depth_scope;
     struct AliasScope {
         bool& value;
         bool previous;
@@ -943,7 +961,9 @@ int ShellScriptInterpreter::execute_block(const std::vector<std::string>& lines,
                             "Critical syntax errors detected in script block, process aborted",
                             empty_suggestions);
             print_error(error);
-            return cjsh_env::posix_error_exit(2);
+            // a syntax error ends a script. in eval, only POSIX mode ends it, as in dash.
+            return g_block_depth == 1 ? cjsh_env::script_error_exit(2)
+                                      : cjsh_env::posix_error_exit(2);
         }
         // this skips only this immutable body's syntax pass. nested eval/source
         // calls retain their own validation and every command still runs checks.
@@ -963,12 +983,18 @@ int ShellScriptInterpreter::execute_block(const std::vector<std::string>& lines,
     std::function<int(const std::string&, bool)> execute_simple_or_pipeline_impl;
     std::function<int(const std::string&)> execute_simple_or_pipeline;
     bool last_result_errexit_exempt = false;
+    // A brace or case body runs ERR for its own commands.
+    bool last_result_err_trap_handled = false;
 
     std::function<int(const std::string&)> evaluate_logical_condition;
     std::function<std::optional<int>(const std::string&, bool)> try_handle_inline_case;
 
     execute_simple_or_pipeline = [&](const std::string& cmd_text) -> int {
-        return execute_simple_or_pipeline_impl(cmd_text, true);
+        const int status = execute_simple_or_pipeline_impl(cmd_text, true);
+        // evaluators that run a command list check errexit after this call.
+        set_last_errexit_exempt(last_result_errexit_exempt);
+        set_last_err_trap_handled(last_result_err_trap_handled);
+        return status;
     };
 
     // failure in a tested condition controls branch selection rather than errexit.
@@ -989,6 +1015,7 @@ int ShellScriptInterpreter::execute_block(const std::vector<std::string>& lines,
                 cjsh_env::get_shell_variable_value("EXIT_CODE"), 1, false);
         }
         last_result_errexit_exempt = false;
+        last_result_err_trap_handled = false;
         if (SignalHandler::startup_interrupted() && !SignalHandler::executing_trap()) {
             return set_last_status(128 + SIGINT);
         }
@@ -1080,12 +1107,20 @@ int ShellScriptInterpreter::execute_block(const std::vector<std::string>& lines,
                         return last_code;
                     }
 
+                    if (!control_flow_pending() && !errexit_exempt &&
+                        !last_result_err_trap_handled) {
+                        run_err_trap(last_code);
+                    }
                     if (shell && shell->should_abort_on_nonzero_exit(last_code) && last_code != 0 &&
                         !control_flow_pending() && !errexit_exempt) {
-                        return cjsh_env::posix_error_exit(last_code);
+                        return cjsh_env::script_error_exit(last_code);
                     }
                 }
                 return last_code;
+            }
+            // one command: run the split result, which drops a trailing ';' terminator.
+            if (semicolon_commands.size() == 1) {
+                text = semicolon_commands.front();
             }
         }
 
@@ -1140,12 +1175,21 @@ int ShellScriptInterpreter::execute_block(const std::vector<std::string>& lines,
                     group_end = find_matching_brace(text, group_start);
                 }
             }
+            // a compound command that a pipe follows is the first pipeline stage.
+            const size_t compound_end = group_end == std::string::npos
+                                            ? compound_pipeline_stage_end(text)
+                                            : std::string::npos;
             if (group_end != std::string::npos) {
                 // the group evaluates its body in its own execution context.
                 // expand only its trailing text here, not substitutions in the body.
                 text = text.substr(0, group_end + 1) +
                        expand_all_substitutions(text.substr(group_end + 1),
                                                 execute_simple_or_pipeline);
+            } else if (compound_end != std::string::npos) {
+                // the stage runs in a child, which expands its body when it runs.
+                text =
+                    text.substr(0, compound_end) +
+                    expand_all_substitutions(text.substr(compound_end), execute_simple_or_pipeline);
             } else {
                 text = expand_all_substitutions(text, execute_simple_or_pipeline, true);
             }
@@ -1186,10 +1230,25 @@ int ShellScriptInterpreter::execute_block(const std::vector<std::string>& lines,
                 }
             }
 
-            cmds = parser->parse_pipeline_with_preprocessing(text);
+            if (compound_end != std::string::npos) {
+                const size_t pipe = text.find('|', compound_end);
+                cmds = parser->parse_pipeline_with_preprocessing(text.substr(pipe + 1));
+                // the stage keeps its source text. its keyword marks it as a control structure.
+                Command stage;
+                stage.original_text = trim(text.substr(0, compound_end));
+                stage.args = {
+                    stage.original_text.substr(0, stage.original_text.find_first_of(" \t\n;"))};
+                (void)cmds.insert(cmds.begin(), std::move(stage));
+            } else {
+                cmds = parser->parse_pipeline_with_preprocessing(text);
+            }
 
             has_multiple_commands = cmds.size() > 1;
             has_redir_or_pipe = has_multiple_commands;
+            // errexit ignores a negated pipeline of any length.
+            if (!cmds.empty() && cmds.front().negate_pipeline) {
+                last_result_errexit_exempt = true;
+            }
             if (!has_multiple_commands && !cmds.empty()) {
                 const auto& c = cmds[0];
                 has_redir_or_pipe = c.background || !c.redirection_order.empty();
@@ -1200,7 +1259,7 @@ int ShellScriptInterpreter::execute_block(const std::vector<std::string>& lines,
                 }
             }
 
-            if (has_multiple_commands) {
+            if (has_multiple_commands && compound_end == std::string::npos) {
                 bool looks_like_case =
                     !trimmed_text.empty() &&
                     is_statement_keyword_prefix(trimmed_text, StatementKeyword::Case);
@@ -1224,8 +1283,11 @@ int ShellScriptInterpreter::execute_block(const std::vector<std::string>& lines,
                         return execute_cjsh_script(prog);
                     }
 
+                    // a reserved word counts only as the first word. after a redirection
+                    // it is a command name, and the block path would re-enter this text.
                     auto stmt_keyword = parse_statement_keyword_prefix(prog);
-                    if (stmt_keyword.has_value() && *stmt_keyword != StatementKeyword::Case) {
+                    if (stmt_keyword.has_value() && *stmt_keyword != StatementKeyword::Case &&
+                        is_statement_keyword_prefix(trimmed_text, *stmt_keyword)) {
                         std::vector<std::string> block_lines;
                         if (parser) {
                             block_lines = parser->parse_into_lines(text);
@@ -1280,6 +1342,7 @@ int ShellScriptInterpreter::execute_block(const std::vector<std::string>& lines,
 
         if (!has_multiple_commands) {
             if (auto inline_case_result = try_handle_inline_case(text, false)) {
+                last_result_err_trap_handled = true;
                 return *inline_case_result;
             }
         }
@@ -1305,6 +1368,9 @@ int ShellScriptInterpreter::execute_block(const std::vector<std::string>& lines,
 
                     if (c.args.size() >= 2) {
                         int exit_code = shell ? shell->execute(c.args[1]) : 1;
+                        // The body already applies errexit to its commands.
+                        last_result_errexit_exempt = true;
+                        last_result_err_trap_handled = true;
                         return set_last_status(exit_code);
                     }
 
@@ -1463,6 +1529,10 @@ int ShellScriptInterpreter::execute_block(const std::vector<std::string>& lines,
         if (!is_statement_keyword_prefix(first, StatementKeyword::Case)) {
             return 1;
         }
+        if (auto piped = shell_script_interpreter::detail::run_piped_compound(
+                src_lines, idx, execute_simple_or_pipeline)) {
+            return *piped;
+        }
 
         if (auto inline_case_result = try_handle_inline_case(first, true)) {
             return *inline_case_result;
@@ -1571,7 +1641,16 @@ int ShellScriptInterpreter::execute_block(const std::vector<std::string>& lines,
                                                                   false, execute_simple_or_pipeline,
                                                                   parser, case_pattern_match_fn);
         idx = esac_index;
-        return case_result.first ? case_result.second : 0;
+        const int case_status = case_result.first ? case_result.second : 0;
+        if (inline_has_esac) {
+            return case_status;
+        }
+        const std::string esac_line = strip_inline_comment(src_lines[esac_index]);
+        const size_t esac_pos = parser_find_keyword_token(esac_line, "esac");
+        return esac_pos == std::string::npos
+                   ? case_status
+                   : case_evaluator::run_after_esac(esac_line.substr(esac_pos + 4), case_status,
+                                                    execute_simple_or_pipeline);
     };
 
     auto handle_while_block = [&](const std::vector<std::string>& src_lines, size_t& idx) -> int {
@@ -1704,6 +1783,7 @@ int ShellScriptInterpreter::execute_block(const std::vector<std::string>& lines,
             std::string trimmed_cmd = trim(strip_inline_comment(cmd_to_parse));
 
             if (!trimmed_cmd.empty() && (trimmed_cmd[0] == '(' || trimmed_cmd[0] == '{')) {
+                Shell::ErrexitScope scope(shell.get(), !lc.op.empty());
                 int code = execute_simple_or_pipeline(cmd_to_parse);
                 last_code = code;
                 continue;
@@ -1717,6 +1797,7 @@ int ShellScriptInterpreter::execute_block(const std::vector<std::string>& lines,
                 // fast path for one-line if forms inside logical command chains
                 size_t local_idx = 0;
                 std::vector<std::string> one{trimmed_cmd};
+                Shell::ErrexitScope scope(shell.get(), !lc.op.empty());
                 int code = handle_if_block(one, local_idx);
                 last_code = code;
                 if (g_parameter_expansion_fatal_error) {
@@ -1730,6 +1811,7 @@ int ShellScriptInterpreter::execute_block(const std::vector<std::string>& lines,
                 (trimmed_cmd.find("esac") != std::string::npos)) {
                 size_t local_idx = 0;
                 std::vector<std::string> one{trimmed_cmd};
+                Shell::ErrexitScope scope(shell.get(), !lc.op.empty());
                 int code = handle_case_block(one, local_idx);
                 last_code = code;
                 if (g_parameter_expansion_fatal_error) {
@@ -1940,9 +2022,13 @@ int ShellScriptInterpreter::execute_block(const std::vector<std::string>& lines,
                         return code;
                     }
                     const bool is_nonfinal_logical_command = !lc.op.empty();
+                    if (!is_nonfinal_logical_command && !last_result_errexit_exempt &&
+                        !last_result_err_trap_handled) {
+                        run_err_trap(code);
+                    }
                     if (shell && shell->should_abort_on_nonzero_exit(code) && code != 0 &&
                         !is_nonfinal_logical_command && !last_result_errexit_exempt) {
-                        return cjsh_env::posix_error_exit(code);
+                        return cjsh_env::script_error_exit(code);
                     }
                 }
             }
@@ -1957,7 +2043,7 @@ int ShellScriptInterpreter::execute_block(const std::vector<std::string>& lines,
 
         if (last_code == exit_command_not_found) {
             if (shell && shell->should_abort_on_nonzero_exit(last_code)) {
-                return cjsh_env::posix_error_exit(last_code);
+                return cjsh_env::script_error_exit(last_code);
             }
         } else if (last_code != 0) {
             continue;
@@ -2417,8 +2503,14 @@ ShellScriptInterpreter::BlockHandlerResult ShellScriptInterpreter::try_dispatch_
 std::string ShellScriptInterpreter::expand_all_substitutions(
     const std::string& input, cjsh::FunctionRef<int(const std::string&)> executor,
     bool command_context) {
+    auto substitution_executor = [&](const std::string& command) {
+        if (shell && shell->get_shell_option(ShellOption::Errtrace)) {
+            return shell->execute(command);
+        }
+        return executor(command);
+    };
     CommandSubstitutionEvaluator cmd_subst_evaluator(
-        CommandSubstitutionEvaluator::create_command_executor(executor));
+        CommandSubstitutionEvaluator::create_command_executor(substitution_executor));
 
     auto expansion_result = cmd_subst_evaluator.expand_substitutions(input);
     if (!expansion_result.exit_codes.empty()) {

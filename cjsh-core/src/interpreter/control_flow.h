@@ -58,9 +58,9 @@ class ControlFlowState {
         levels_ = 0;
     }
 
-    void request_loop(ControlFlowKind kind, int levels) {
+    void request_loop(ControlFlowKind kind, int levels, int status = 0) {
         kind_ = kind;
-        status_ = 0;
+        status_ = status;
         levels_ = levels;
     }
 

@@ -39,6 +39,7 @@
 #include "interpreter_utils.h"
 #include "parser.h"
 #include "parser_utils.h"
+#include "pipeline_status_utils.h"
 #include "shell_env.h"
 
 using shell_script_interpreter::detail::strip_inline_comment;
@@ -253,7 +254,7 @@ bool execute_case_sections(
                 auto semicolon_commands = parser->parse_semicolon_commands(data.command, true);
                 for (const auto& subcmd : semicolon_commands) {
                     matched_exit_code = executor(subcmd);
-                    if (matched_exit_code != 0 ||
+                    if (shell_script_interpreter::detail::errexit_applies(matched_exit_code) ||
                         shell_script_interpreter::detail::control_flow_pending() ||
                         cjsh_env::exit_requested()) {
                         break;
@@ -305,6 +306,19 @@ std::pair<bool, int> evaluate_case_patterns(
     return {matched, matched_exit_code};
 }
 
+// run the commands after `esac;` with $? set to the status of the case command.
+int run_after_esac(const std::string& after_esac, int status,
+                   const std::function<int(const std::string&)>& executor) {
+    const std::string rest = trim(after_esac);
+    if (rest.size() < 2 || rest[0] != ';' || rest[1] == ';' ||
+        shell_script_interpreter::detail::control_flow_pending() || cjsh_env::exit_requested() ||
+        shell_script_interpreter::detail::errexit_stops(status)) {
+        return status;
+    }
+    pipeline_status_utils::set_last_status_env(status);
+    return executor(rest.substr(1));
+}
+
 std::optional<int> handle_inline_case(
     const std::string& text, const std::function<int(const std::string&)>& executor,
     bool allow_command_substitution, bool trim_sections, Parser* parser,
@@ -321,6 +335,13 @@ std::optional<int> handle_inline_case(
     size_t in_pos = text.find(" in ");
     std::string case_part = text.substr(0, in_pos);
     std::string patterns_part = text.substr(in_pos + 4);
+    std::string after_esac;
+    int depth = 1;
+    const size_t esac_pos = parser_find_block_end(patterns_part, {"case"}, "esac", depth);
+    if (esac_pos != std::string::npos) {
+        after_esac = patterns_part.substr(esac_pos + 4);
+        patterns_part.resize(esac_pos);
+    }
     std::string processed_case_part = case_part;
 
     if (allow_command_substitution && processed_case_part.find("$(") != std::string::npos) {
@@ -352,7 +373,7 @@ std::optional<int> handle_inline_case(
 
     auto case_result = evaluate_case_patterns(patterns_part, case_value, trim_sections, executor,
                                               parser, pattern_matcher);
-    return case_result.first ? std::optional<int>{case_result.second} : std::optional<int>{0};
+    return run_after_esac(after_esac, case_result.first ? case_result.second : 0, executor);
 }
 
 }  // namespace case_evaluator

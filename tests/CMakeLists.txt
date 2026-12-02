@@ -278,6 +278,11 @@ if(Python3_Interpreter_FOUND)
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/core/test_shell_lifecycle.py"
                     $<TARGET_FILE:cjsh> $<TARGET_FILE:lifecycle_probe>
         )
+        cjsh_add_test(
+            NAME control_flow_interactive_tests
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/core/test_control_flow_interactive.py"
+                    $<TARGET_FILE:cjsh>
+        )
     endif()
     if(UNIX)
         cjsh_add_test(

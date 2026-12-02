@@ -85,6 +85,10 @@ void test_logical_commands(Parser& parser) {
     expect(nested.size() == 2 && nested[0].command == "{ : one && : two; } " &&
                nested[0].op == "||" && nested[1].command == " : three",
            "logical operators inside command groups do not split the outer command");
+    const auto case_list = parser.parse_logical_commands("case a in a) false;; esac || : recover");
+    expect(case_list.size() == 2 && case_list[0].command == "case a in a) false;; esac " &&
+               case_list[0].op == "||" && case_list[1].command == " : recover",
+           "case patterns do not hide a following logical operator");
 
     for (const std::string expression :
          {"$((1))", "$(((1 + 2) * 3))", "$((1 + $((2))))", "$((1 && (2 || 0)))", "\"$((1))\"",
@@ -123,6 +127,7 @@ void test_semicolon_commands(Parser& parser) {
         {": one\\;two; : three", false, {": one\\;two", ": three"}},
         {"{ : one; : two; }; : three", false, {"{ : one; : two; }", ": three"}},
         {"if true; then :; fi; : next", false, {"if true; then :; fi", ": next"}},
+        {"case a in a) :;; esac | cat; : next", false, {"case a in a) :;; esac | cat", ": next"}},
         {std::string(8192, 'x'), false, {std::string(8192, 'x')}},
         {std::string(": a\0b", 6), false, {std::string(": a\0b", 6)}},
     };

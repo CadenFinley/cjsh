@@ -51,6 +51,7 @@ void trap_manager_set_shell(Shell* shell);
 
 void trap_manager_execute_exit_trap();
 void trap_manager_execute_debug_trap();
+void trap_manager_execute_err_trap(int status);
 
 int signal_name_to_number(const std::string& signal_name);
 

@@ -45,11 +45,20 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Add a corpus check that runs `cjsh -n` on scripts from the Oils checkout and on generated scripts. Each script on the pass list must pass in 2 seconds.
 - Add a crash matrix that runs cjsh on redirection prefixes, compound commands, and endings in `-c`, file, and standard-input modes. A crash that is not on the known-crash list fails the test.
 - Add `validation_fuzzer`, a second fuzz target for the syntax validation that `cjsh -n` uses. Add inputs for known crashes to the fuzz corpus.
+- Add the `ERR` trap and `set -E` (`errtrace`) to the native dialect, with bash semantics. `--posix` mode rejects both, as dash does, and `trap` with a bad condition no longer ends a `--posix` script.
 
 ### Fixed
 
 - Run a command file without a `#!` line as a `/bin/sh` script when the C library does not. Before this fix, such a file failed with `exec format error` on musl.
 - Fix lint findings that failed the lint job.
+- Treat a reserved word after a redirection as a command name, as bash and dash do. Before this fix, `>o for` and similar commands crashed the shell.
+- Run a single command that follows a compound command without its `;` terminator. Before this fix, `for i in 1; do :; done; touch target;` created a file named `target;`. A failed command in a one-line `if` or `case` body no longer skips the commands after it.
+- Run the commands that follow `esac`, also in a function body and in a subshell.
+- Connect a loop, `if`, or `case` command to a pipe that follows `done`, `fi`, or `esac`. Before this fix, the shell ignored the pipe, and `while :; do echo y; done | head -1` did not end.
+- Stop the script when `break` or `continue` gets a count that is not a number. Before this fix, the loop did not end.
+- Accept `set -euo pipefail` and other flag clusters that contain `o`. `set` now checks all options first and changes no option when one of them is not valid.
+- Stop a non-interactive shell after an error with `set -e`, an unset parameter with `set -u`, `${name?word}`, or a syntax error, also in the native dialect and on standard input. Interactive shells keep running.
+- Make `exit` leave a script or a subshell immediately when background jobs run. Only an interactive top-level shell asks for confirmation.
 
 ## [1.5.13] - 2026-11-27
 

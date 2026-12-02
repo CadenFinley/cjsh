@@ -48,6 +48,7 @@
 #include "shell_env.h"
 
 using shell_script_interpreter::detail::control_flow_pending;
+using shell_script_interpreter::detail::errexit_applies;
 using shell_script_interpreter::detail::process_line_for_validation;
 using shell_script_interpreter::detail::strip_inline_comment;
 using shell_script_interpreter::detail::trim;
@@ -359,6 +360,10 @@ int handle_if_block(const std::vector<std::string>& src_lines, size_t& idx,
                     const std::function<int(const std::string&)>& evaluate_logical_condition,
                     Parser* parser, const std::function<bool()>& should_abort_execution) {
     // main if dispatcher called from interpreter when a line begins with if
+    if (auto piped = shell_script_interpreter::detail::run_piped_compound(
+            src_lines, idx, execute_simple_or_pipeline)) {
+        return *piped;
+    }
     if (src_lines.size() == 1 && parser != nullptr) {
         // normalize dense one-line forms into an if-only block plus optional trailing commands
         const std::string& line = src_lines[idx];
@@ -437,7 +442,7 @@ int handle_if_block(const std::vector<std::string>& src_lines, size_t& idx,
                     for (const auto& cmd : trailing_cmds) {
                         int follow_rc = execute_simple_or_pipeline(cmd);
                         rc = follow_rc;
-                        if (follow_rc != 0 || control_flow_pending() ||
+                        if (errexit_applies(follow_rc) || control_flow_pending() ||
                             cjsh_env::exit_requested()) {
                             break;
                         }
@@ -627,7 +632,8 @@ int handle_if_block(const std::vector<std::string>& src_lines, size_t& idx,
                     for (const auto& c : cmds) {
                         int rc2 = execute_simple_or_pipeline(c);
                         body_rc = rc2;
-                        if (rc2 != 0 || control_flow_pending() || cjsh_env::exit_requested()) {
+                        if (errexit_applies(rc2) || control_flow_pending() ||
+                            cjsh_env::exit_requested()) {
                             break;
                         }
                     }
@@ -637,7 +643,8 @@ int handle_if_block(const std::vector<std::string>& src_lines, size_t& idx,
                     for (const auto& c : cmds) {
                         int rc2 = execute_simple_or_pipeline(c);
                         body_rc = rc2;
-                        if (rc2 != 0 || control_flow_pending() || cjsh_env::exit_requested()) {
+                        if (errexit_applies(rc2) || control_flow_pending() ||
+                            cjsh_env::exit_requested()) {
                             break;
                         }
                     }
@@ -663,7 +670,7 @@ int handle_if_block(const std::vector<std::string>& src_lines, size_t& idx,
                             for (const auto& c : after_cmds) {
                                 int rc3 = execute_simple_or_pipeline(c);
                                 body_rc = rc3;
-                                if (rc3 != 0 || control_flow_pending() ||
+                                if (errexit_applies(rc3) || control_flow_pending() ||
                                     cjsh_env::exit_requested()) {
                                     break;
                                 }

@@ -40,19 +40,43 @@
 #include "interpreter.h"
 #include "numeric_utils.h"
 #include "shell.h"
+#include "shell_dialect.h"
 #include "shell_env.h"
 
 namespace {
 
 int set_loop_control_level(const std::vector<std::string>& args, const std::string& command,
                            ControlFlowKind kind) {
+    auto* interpreter = shell ? shell->get_interpreter() : nullptr;
+    // leave every enclosing loop, so a bad count cannot repeat the loop forever.
+    auto leave_loops = [&] {
+        if (interpreter && interpreter->enclosing_loop_count() > 0) {
+            interpreter->control_flow_state().request_loop(ControlFlowKind::Break,
+                                                           interpreter->enclosing_loop_count(), 1);
+        }
+    };
     int level = 1;
-    if (args.size() > 1 && !numeric_utils::parse_int_in_range(args[1], 1, INT_MAX, level)) {
-        print_error({ErrorType::INVALID_ARGUMENT, command, "invalid level: " + args[1], {}});
-        return posix_special_builtin_error(1);
+    if (args.size() > 1) {
+        long value = 0;
+        if (!numeric_utils::parse_long_strict(args[1], value)) {
+            print_error({ErrorType::INVALID_ARGUMENT,
+                         command,
+                         args[1] + ": numeric argument required",
+                         {}});
+            leave_loops();
+            // bash exits with status 2. the Oils ratchet case loop#251 expects 1 in POSIX mode.
+            return cjsh_env::script_error_exit(config::is_posix_mode() ? 1 : 2);
+        }
+        if (value < 1) {
+            print_error(
+                {ErrorType::INVALID_ARGUMENT, command, args[1] + ": loop count out of range", {}});
+            leave_loops();
+            // dash ends the script. bash leaves the loops with status 1.
+            return config::is_posix_mode() ? cjsh_env::script_error_exit(2) : 1;
+        }
+        level = static_cast<int>(std::min<long>(value, INT_MAX));
     }
 
-    auto* interpreter = shell ? shell->get_interpreter() : nullptr;
     if (!interpreter || interpreter->enclosing_loop_count() == 0) {
         print_error({ErrorType::INVALID_ARGUMENT, command, command + " outside loop", {}});
         return 1;

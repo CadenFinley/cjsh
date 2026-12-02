@@ -106,7 +106,8 @@ constexpr std::array<ShellOptionDescriptor, static_cast<size_t>(ShellOption::Cou
                                 {ShellOption::ExpandAliases, 0, "expand_aliases", true},
                                 {ShellOption::BraceExpand, 'B', "braceexpand"},
                                 {ShellOption::HistExpand, 'H', "histexpand"},
-                                {ShellOption::Autocd, 0, "autocd", true}}};
+                                {ShellOption::Autocd, 0, "autocd", true},
+                                {ShellOption::Errtrace, 'E', "errtrace"}}};
 
 struct ErrexitSeverityDescriptor {
     ErrorSeverity severity;

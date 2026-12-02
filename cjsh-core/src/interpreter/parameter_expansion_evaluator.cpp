@@ -224,8 +224,11 @@ std::string ParameterExpansionEvaluator::expand(const std::string& param_expr) {
     std::string var_value = read_variable(var_name);
 
     if (op_pos == std::string::npos) {
-        if (config::is_posix_mode() && shell && shell->get_shell_option(ShellOption::Nounset) &&
-            var_name != "@" && var_name != "*" && !is_variable_set(var_name)) {
+        const bool array_join =
+            var_name.size() >= 3 && (var_name.compare(var_name.size() - 3, 3, "[@]") == 0 ||
+                                     var_name.compare(var_name.size() - 3, 3, "[*]") == 0);
+        if (shell && shell->get_shell_option(ShellOption::Nounset) && var_name != "@" &&
+            var_name != "*" && var_name != "-" && !array_join && !is_variable_set(var_name)) {
             throw std::runtime_error("parameter expansion error: " + var_name +
                                      ": parameter not set");
         }

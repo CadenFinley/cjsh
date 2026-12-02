@@ -94,7 +94,8 @@ int report_inline_loop_syntax_error(const std::string& segment, std::string_view
                                             "' between the loop header and body (e.g. '" + keyword +
                                             " ...; do ...; done')."};
     print_error({ErrorType::SYNTAX_ERROR, ErrorSeverity::ERROR, keyword, message, suggestions});
-    return 2;
+    // a loop without do ends a non-interactive shell, as a syntax error does.
+    return cjsh_env::script_error_exit(2);
 }
 
 int report_loop_header_error(const std::string& keyword, const std::string& message) {
@@ -532,6 +533,10 @@ int handle_loop_block(const std::vector<std::string>& src_lines, size_t& idx,
     if (first != keyword && first.rfind(keyword + " ", 0) != 0) {
         return 1;
     }
+    if (auto piped = shell_script_interpreter::detail::run_piped_compound(
+            src_lines, idx, execute_simple_or_pipeline)) {
+        return *piped;
+    }
 
     ParsedLoopBlock parsed_loop;
     if (!parse_multiline_loop_block(src_lines, idx, first, parser, parsed_loop)) {
@@ -639,11 +644,12 @@ int handle_loop_block(const std::vector<std::string>& src_lines, size_t& idx,
 LoopCommandOutcome handle_loop_command_result(int rc, bool allow_error_continue) {
     if (shell && shell->get_interpreter()) {
         auto& control = shell->get_interpreter()->control_flow_state();
+        const int status = control.status();
         switch (control.consume_loop()) {
             case ControlFlowKind::Return:
                 return {LoopFlow::BREAK, control.status()};
             case ControlFlowKind::Break:
-                return {LoopFlow::BREAK, 0};
+                return {LoopFlow::BREAK, status};
             case ControlFlowKind::Continue:
                 return {LoopFlow::CONTINUE, 0};
             case ControlFlowKind::None:
@@ -686,6 +692,10 @@ int handle_for_block(
     std::string first = trim(strip_inline_comment(src_lines[idx]));
     if (!parser_starts_with_keyword_token(first, "for") && first.rfind("for;", 0) != 0) {
         return 1;
+    }
+    if (auto piped = shell_script_interpreter::detail::run_piped_compound(
+            src_lines, idx, execute_simple_or_pipeline)) {
+        return *piped;
     }
 
     std::string var;
@@ -921,6 +931,10 @@ int handle_select_block(const std::vector<std::string>& src_lines, size_t& idx,
     std::string first = trim(strip_inline_comment(src_lines[idx]));
     if (!parser_starts_with_keyword_token(first, "select") && first.rfind("select;", 0) != 0) {
         return 1;
+    }
+    if (auto piped = shell_script_interpreter::detail::run_piped_compound(
+            src_lines, idx, execute_simple_or_pipeline)) {
+        return *piped;
     }
 
     std::string var;

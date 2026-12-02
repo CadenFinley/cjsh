@@ -165,16 +165,21 @@ assign-extended#902	typeset +x
 assign-extended#960	invalid var name
 background#113	Builtin in background
 background#118	External command in background
+background#123	Start background pipeline, wait $pid
 background#15	wait with nothing to wait for
 background#157	Start background pipeline, wait %job_spec
 background#19	wait -n with arguments - arguments are respected
 background#229	Brace group in background, wait all
+background#236	Wait on background process PID
+background#250	Wait on multiple specific IDs returns last status
+background#261	wait -n
 background#276	Async for loop
 background#302	Background process and then a singleton pipeline
 background#48	wait -n with nothing to wait for
 background#55	wait with jobspec syntax %nonexistent
 background#60	wait with invalid PID
 background#71	wait for N parallel jobs
+background#85	wait for N parallel jobs and check failure
 blog1#42	${1####}
 blog1#47	${1#'###'}
 blog1#8	${##}
@@ -301,6 +306,7 @@ builtin-eval-source#224	Eval with syntax error
 builtin-eval-source#291	source works for files in current directory (bash only)
 builtin-eval-source#334	source works for files in subdirectory
 builtin-eval-source#343	source doesn't crash when targeting a directory
+builtin-eval-source#39	eval string with 'break continue return error'
 builtin-eval-source#4	Eval
 builtin-getopts#111	getopts missing required argument
 builtin-getopts#124	getopts doesn't look for flags after args
@@ -424,6 +430,7 @@ builtin-set#26	nounset with "$@"
 builtin-set#32	set -u -- clears argv
 builtin-set#38	set -u -- x y z
 builtin-set#4	can continue after unknown option
+builtin-set#99	set -u error can break out of nested evals
 builtin-special#160	Non-special builtins CAN be redefined as functions
 builtin-special#286	command, builtin - both can be redefined, not special (regression)
 builtin-special#30	Prefix assignments persist after special builtins, like : (set -o posix)
@@ -449,6 +456,8 @@ builtin-trap-bash#15	trap -l
 builtin-trap-bash#20	trap -p
 builtin-trap-err#275	trap ERR doesn't run with &
 builtin-trap-err#312	trap ERR not active in shell functions in (bash behavior)
+builtin-trap-err#330	set -o errtrace - trap ERR runs in shell functions
+builtin-trap-err#617	error in trap ERR (recursive)
 builtin-trap-err#72	trap ERR and if statement
 builtin-type#4	type -> keyword builtin
 builtin-type#79	type -> not found
@@ -510,6 +519,7 @@ command-sub#35	Making command out of command sub should work
 command-sub#40	Making keyword out of command sub should NOT work
 command-sub#55	Here doc with pipeline
 command-sub#62	Command Sub word split
+command-sub#7	case in subshell
 command-sub#76	Command Sub and exit code
 command-sub#88	Command Sub in local sets exit code
 command_#11	Permission denied
@@ -718,6 +728,7 @@ pipeline#149	! with ||
 pipeline#157	! with { }
 pipeline#166	! with ( )
 pipeline#175	! is not a command
+pipeline#18	For loop starts pipeline
 pipeline#216	SIGPIPE causes pipeline to die (regression for issue #295)
 pipeline#49	Exit code is last status
 pipeline#66	PIPESTATUS
@@ -795,6 +806,7 @@ redirect-command#59	$(< file; end) is not a special case
 redirect-multi#23	File redirect without matching any file
 regex#108	Mixing quoted and unquoted parts
 regex#122	Omitting ( )
+regex#126	Malformed regex
 regex#134	Regex with |
 regex#293	regex with ?
 regex#466	c|a unquoted
@@ -811,6 +823,8 @@ sh-func#4	Locals don't leak
 sh-func#59	Assign local separately
 sh-func#69	Assign a local and global on same line
 sh-func#84	Return without args gives previous
+sh-options#139	nounset
+sh-options#148	-u is nounset
 sh-options#157	-n for no execution (useful with --ast-output)
 sh-options#170	pipefail
 sh-options#188	shopt -p -o prints 'set' options
@@ -885,6 +899,7 @@ toysh-posix#202	IFS=x and '' and unquoted $@ - reduction of case above - copied 
 toysh-posix#231	for loop parsing - http://landley.net/notes.html#04-03-2020
 toysh-posix#295	IFS 3
 toysh-posix#349	IFS 5
+toysh-posix#4	Fatal error
 toysh-posix#85	Function def in pipeline
 type-compat#92	append in arith context
 var-num#12	In function
@@ -900,6 +915,7 @@ var-op-bash#264	${var@a} error conditions
 var-op-bash#270	undef and @P @Q @a
 var-op-bash#324	${!var[@]@X}
 var-op-bash#4	Lower Case with , and ,,
+var-op-bash#410	-o nounset with var ops
 var-op-len#188	Length of undefined variable
 var-op-len#19	Unicode string length (spec/testdata/utf8-chars.txt)
 var-op-len#7	String length
@@ -959,6 +975,8 @@ var-op-test#414	$@ ("") and - and +
 var-op-test#437	$@ ("" "") and - and +
 var-op-test#470	"$*" ("" "") and - and + (IFS=)
 var-op-test#484	assoc array and - and +
+var-op-test#528	Error when empty
+var-op-test#536	Error when unset
 var-op-test#543	Error when unset
 var-op-test#548	${var=x} dynamic scope
 var-op-test#578	assoc array ${arr["k"]=x}

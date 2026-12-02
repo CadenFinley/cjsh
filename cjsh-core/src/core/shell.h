@@ -79,6 +79,7 @@ enum class ShellOption : std::uint8_t {
     BraceExpand,
     HistExpand,
     Autocd,
+    Errtrace,
     Count
 };
 
@@ -169,6 +170,10 @@ class Shell {
     std::string get_errexit_severity() const;
     bool should_abort_on_nonzero_exit() const;
     bool should_abort_on_nonzero_exit(int exit_code) const;
+    // true in a context where errexit does not apply, such as an if condition.
+    bool errexit_suppressed() const {
+        return errexit_suppression_depth != 0;
+    }
     class ErrexitScope {
        public:
         explicit ErrexitScope(Shell* shell, bool suppress = true)

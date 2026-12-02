@@ -1380,6 +1380,9 @@ std::vector<std::string> Parser::parse_command(const std::string& cmdline) {
         }
         if (shell != nullptr && shell->get_shell_option(ShellOption::Nounset) &&
             message.find("parameter not set") != std::string::npos) {
+            if (!config::is_posix_mode()) {
+                (void)cjsh_env::parameter_error_exit();
+            }
             print_error({ErrorType::RUNTIME_ERROR,
                          ErrorSeverity::ERROR,
                          "parser",
@@ -2135,7 +2138,9 @@ std::vector<LogicalCommand> Parser::parse_logical_commands(const std::string& co
         }
 
         if (!delimiters.in_quotes && command[i] == ')') {
-            delimiters.paren_depth--;
+            if (delimiters.paren_depth > 0) {
+                delimiters.paren_depth--;
+            }
             current += command[i];
             continue;
         }
@@ -2272,8 +2277,16 @@ std::vector<std::string> Parser::parse_semicolon_commands(const std::string& com
             continue;
         }
         if (!scan_state.in_quotes && command[i] == '(') {
+            // a case pattern in a group ends with an unbalanced ')'. skip the whole group.
+            const size_t close = command.find("case") == std::string::npos
+                                     ? std::string::npos
+                                     : find_matching_paren(command, i);
+            if (close != std::string::npos) {
+                i = close;
+                continue;
+            }
             scan_state.paren_depth++;
-        } else if (!scan_state.in_quotes && command[i] == ')') {
+        } else if (!scan_state.in_quotes && command[i] == ')' && scan_state.paren_depth > 0) {
             scan_state.paren_depth--;
         } else if (!scan_state.in_quotes && command[i] == '{') {
             scan_state.brace_depth++;

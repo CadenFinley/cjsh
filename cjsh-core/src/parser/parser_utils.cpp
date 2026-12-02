@@ -32,6 +32,8 @@
 #include "quote_state.h"
 #include "string_utils.h"
 
+#include <algorithm>
+#include <array>
 #include <cctype>
 #include <cstddef>
 #include <optional>
@@ -1199,10 +1201,63 @@ size_t find_matching_delimiter(const std::string& text, size_t start_pos, char o
     const std::string source = shell_script_interpreter::detail::strip_inline_comment(text);
     utils::QuoteState state;
     int depth = 0;
+    // a case pattern ends with an unbalanced ')' and can start with '('. one entry for each
+    // open case: 0 waits for `in`, 1 expects a pattern, 2 runs the commands of a pattern.
+    std::vector<int> cases;
+    auto command_word_at = [&](size_t i, std::string_view word) {
+        if (source.compare(i, word.size(), word) != 0 ||
+            !parser_is_word_boundary(source, i, word.size())) {
+            return false;
+        }
+        size_t j = i;
+        while (j > start_pos && (source[j - 1] == ' ' || source[j - 1] == '\t')) {
+            --j;
+        }
+        if (std::string_view(";&|(){}\n").find(source[j - 1]) != std::string_view::npos) {
+            return true;
+        }
+        static constexpr std::array<std::string_view, 3> kKeywords{"then", "do", "else"};
+        return std::any_of(kKeywords.begin(), kKeywords.end(), [&](std::string_view keyword) {
+            const size_t k = keyword.size();
+            return j >= k && source.compare(j - k, k, keyword) == 0 &&
+                   parser_is_word_boundary(source, j - k, k);
+        });
+    };
     for (size_t i = start_pos; i < source.length(); ++i) {
         if (state.consume_forward(source[i]) == utils::QuoteAdvanceResult::Continue ||
             state.inside_quotes()) {
             continue;
+        }
+
+        if (opening == '(' && i > start_pos) {
+            const char c = source[i];
+            const int top = cases.empty() ? -1 : cases.back();
+            if (top == 1 && (c == '(' || c == ')')) {
+                cases.back() = c == ')' ? 2 : 1;
+                continue;
+            }
+            if (top == 2 && c == ';' && i + 1 < source.size() &&
+                (source[i + 1] == ';' || source[i + 1] == '&')) {
+                cases.back() = 1;
+                ++i;
+                continue;
+            }
+            if (top == 0 && source.compare(i, 2, "in") == 0 &&
+                parser_is_word_boundary(source, i, 2)) {
+                cases.back() = 1;
+                ++i;
+                continue;
+            }
+            if (top > 0 && command_word_at(i, "esac")) {
+                cases.pop_back();
+                i += 3;
+                continue;
+            }
+            if (command_word_at(i, "case")) {
+                cases.push_back(0);
+                i += 3;
+                continue;
+            }
         }
 
         if (source[i] == opening) {
