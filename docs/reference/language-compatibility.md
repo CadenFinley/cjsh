@@ -127,6 +127,12 @@ cjshopt dialect cjsh
 
 Add the desired command to `~/.cjshrc` to apply it to future interactive sessions.
 
+## Variable scope
+
+In the native dialect, `local` uses dynamic scope, as in Bash. A function can read
+and change a caller's local variables. A new local declaration hides a variable of
+the same name until the declaring function returns.
+
 ## Known boundaries
 
 - [`--posix`](posix-mode.md) targets POSIX.1-2024, with explicit extension restrictions and dedicated mode tests. It is not a standards certification.

@@ -159,11 +159,13 @@ std::string VariableExpander::resolve_parameter_value(const std::string& var_nam
                 shell->get_interpreter()->get_variable_manager().variable_is_set(var_name);
         }
 
+        if (is_set_in_interpreter) {
+            return value;
+        }
         auto it = env_vars.find(var_name);
         if (it != env_vars.end()) {
             value = it->second;
-        } else if (!is_set_in_interpreter && shell != nullptr &&
-                   shell->get_shell_option(ShellOption::Nounset)) {
+        } else if (shell != nullptr && shell->get_shell_option(ShellOption::Nounset)) {
             std::string error_msg = var_name + ": parameter not set";
             throw std::runtime_error(error_msg);
         }

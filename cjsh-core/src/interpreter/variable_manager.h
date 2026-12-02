@@ -84,6 +84,7 @@ class VariableManager {
     std::vector<std::pair<std::string, std::string>> get_array_entries(
         const std::string& name) const;
     bool is_local_variable(const std::string& name) const;
+    bool is_current_local_variable(const std::string& name) const;
     bool unset_local_variable(const std::string& name);
     bool unset_variable(const std::string& target);
     void mark_local_as_exported(const std::string& name);
@@ -130,7 +131,7 @@ class VariableManager {
     NamerefMap global_nameref_variables;
     ExportedLocalsStack exported_locals_stack;
 
-    std::vector<std::vector<std::pair<std::string, std::string>>> saved_env_stack;
+    std::vector<std::vector<std::pair<std::string, std::optional<std::string>>>> saved_env_stack;
 
     bool parse_array_reference(const std::string& target, ParsedArrayReference& parsed) const;
     std::optional<long long> evaluate_array_index_expression(const std::string& expr) const;
@@ -140,11 +141,7 @@ class VariableManager {
     std::string join_associative_values(const AssociativeArray& array) const;
     std::string join_associative_keys(const AssociativeArray& array) const;
 
-    bool has_local_array_binding(const std::string& name) const;
-    bool has_local_associative_array_binding(const std::string& name) const;
-    bool has_local_nameref_binding(const std::string& name) const;
-    bool has_local_binding(const std::string& name) const;
-    bool should_assign_to_local_scope(const std::string& name) const;
+    size_t find_local_frame(const std::string& name) const;
 
     IndexedArray* get_local_array(const std::string& name);
     const IndexedArray* get_local_array(const std::string& name) const;

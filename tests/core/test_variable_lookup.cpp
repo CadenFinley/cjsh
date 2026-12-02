@@ -123,7 +123,7 @@ bool test_scalar_and_nameref_transitions() {
     variables.set_environment_variable("__transition_value", "changed");
     check("__transition_ref", "changed", true);
     variables.push_scope();
-    check("__transition_ref", "", false);
+    check("__transition_ref", "changed", true);
     check("__transition_value", "changed", true);
     variables.pop_scope();
     check("__transition_ref", "changed", true);

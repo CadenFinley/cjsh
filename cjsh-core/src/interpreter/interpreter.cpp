@@ -2263,7 +2263,7 @@ long long ShellScriptInterpreter::evaluate_arithmetic_expression(const std::stri
         std::string value_str = std::to_string(value);
 
         if (variable_manager.is_local_variable(name)) {
-            variable_manager.set_local_variable(name, value_str);
+            (void)variable_manager.assign_variable(name, value_str);
             return;
         }
 

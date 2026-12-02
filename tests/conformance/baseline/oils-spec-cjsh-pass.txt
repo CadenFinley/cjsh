@@ -478,6 +478,7 @@ builtin-type-bash#79	type -t -> not found
 builtin-type-bash#90	type -p and -P builtin -> file
 builtin-vars#103	Export existing local variable
 builtin-vars#116	Export a local that shadows a global
+builtin-vars#155	Exporting a parent func variable (dynamic scope)
 builtin-vars#180	Dependent export setting
 builtin-vars#186	Exporting a variable doesn't change it
 builtin-vars#238	Make an existing local variable readonly
@@ -487,6 +488,7 @@ builtin-vars#283	Unset exit status
 builtin-vars#289	Unset nonexistent variable
 builtin-vars#294	Unset readonly variable
 builtin-vars#321	Unset has dynamic scope
+builtin-vars#334	Unset and scope (bug #653)
 builtin-vars#378	unset of local reveals variable in higher scope
 builtin-vars#416	Unset nonexistent variable
 builtin-vars#423	Unset -v
@@ -697,9 +699,11 @@ loop#93	continue
 nameref#14	mutate array by reference
 nameref#258	name ref on Undef cell
 nameref#27	pass assoc array by reference
+nameref#39	pass local array by reference, relying on DYNAMIC SCOPING
 nameref#4	pass array by reference
 nameref#417	unset nameref
 nameref#433	Chain of namerefs
+nameref#479	Dynamic scope with namerefs
 nameref#504	change reference itself
 nameref#537	a[2] in nameref
 nameref#546	a[expr] in nameref
@@ -829,7 +833,9 @@ sh-func#124	return $empty
 sh-func#138	Subshell function
 sh-func#158	Scope of global variable when sourced in function (Shell Functions aren't Closures)
 sh-func#20	Return statement
+sh-func#30	Dynamic Scope
 sh-func#4	Locals don't leak
+sh-func#41	Dynamic Scope Mutation (wow this is bad)
 sh-func#59	Assign local separately
 sh-func#69	Assign a local and global on same line
 sh-func#84	Return without args gives previous
