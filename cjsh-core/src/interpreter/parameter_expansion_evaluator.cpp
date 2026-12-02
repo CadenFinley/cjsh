@@ -107,7 +107,7 @@ std::string ParameterExpansionEvaluator::expand(const std::string& param_expr) {
         return read_variable(indirect_name);
     }
 
-    if (param_expr[0] == '#') {
+    if (param_expr[0] == '#' && param_expr.size() > 1) {
         std::string var_name = param_expr.substr(1);
         if (read_array_length) {
             std::optional<size_t> array_length = read_array_length(var_name);

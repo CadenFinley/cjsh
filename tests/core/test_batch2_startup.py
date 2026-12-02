@@ -60,6 +60,17 @@ class StartupTests(unittest.TestCase):
         return subprocess.run([self.binary, *args], input=input, env=self.env,
                               text=True, capture_output=True, timeout=8)
 
+    def test_positional_length(self):
+        command = 'set --; echo ${#}; set -- a b; echo ${#}'
+        script = self.home / "position-count.sh"
+        script.write_text(command + "\n")
+        for flags in ((), ("--posix",)):
+            for source in (("-c", command), (str(script),)):
+                with self.subTest(flags=flags, source=source):
+                    result = self.run_shell("--no-config", *flags, *source)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stdout, "0\n2\n")
+
     def test_large_here_inputs(self):
         content = ("x" * 1023 + "\n") * 256
         script = self.home / "here-input"
