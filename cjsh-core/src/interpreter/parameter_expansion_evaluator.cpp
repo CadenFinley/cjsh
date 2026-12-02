@@ -70,13 +70,15 @@ std::string ParameterExpansionEvaluator::expand(const std::string& param_expr) {
         return "";
     }
 
-    if (config::is_posix_mode()) {
-        const size_t end = posix_parameter_name_end(param_expr);
+    const bool posix = config::is_posix_mode();
+    const size_t end =
+        posix || param_expr[0] == '#' ? posix_parameter_name_end(param_expr) : std::string::npos;
+    const bool length = param_expr[0] == '#' && param_expr.size() > 1 && end != 1;
+    if (posix) {
         if (end == std::string::npos) {
             throw std::runtime_error("parameter expansion error: ${" + param_expr +
                                      "} is disabled in POSIX mode");
         }
-        const bool length = param_expr[0] == '#' && param_expr.size() > 1;
         const std::string name = param_expr.substr(length ? 1 : 0, end - (length ? 1 : 0));
         if (end == param_expr.size() && name != "@" && name != "*" && shell &&
             shell->get_shell_option(ShellOption::Nounset) && !is_variable_set(name)) {
@@ -107,7 +109,7 @@ std::string ParameterExpansionEvaluator::expand(const std::string& param_expr) {
         return read_variable(indirect_name);
     }
 
-    if (param_expr[0] == '#' && param_expr.size() > 1) {
+    if (length) {
         std::string var_name = param_expr.substr(1);
         if (read_array_length) {
             std::optional<size_t> array_length = read_array_length(var_name);

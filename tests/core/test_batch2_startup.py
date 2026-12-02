@@ -71,6 +71,21 @@ class StartupTests(unittest.TestCase):
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertEqual(result.stdout, "0\n2\n")
 
+    def test_positional_count_pattern_removal(self):
+        command = (
+            "set -- " + " ".join(str(number) for number in range(1, 26)) + "\n"
+            "printf '<%s>\\n' \"${##}\" \"${###}\" \"${####}\" \"${##2}\" \"${###2}\""
+        )
+        script = self.home / "position-count-pattern.sh"
+        script.write_text(command + "\n")
+        for flags in ((), ("--posix",)):
+            for source in (("-c", command), (str(script),)):
+                with self.subTest(flags=flags, input=source[0]):
+                    result = self.run_shell("--no-config", *flags, *source)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stderr, "")
+                    self.assertEqual(result.stdout, "<2>\n<25>\n<25>\n<5>\n<5>\n")
+
     def test_shell_pid_is_stable_in_subshells(self):
         command = '(echo $$); echo $$; echo $(echo $$); (echo ${$})'
         script = self.home / "shell-pid.sh"

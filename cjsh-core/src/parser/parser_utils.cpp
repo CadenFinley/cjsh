@@ -143,7 +143,8 @@ size_t posix_parameter_name_end(std::string_view expression) {
     if (expression.empty()) {
         return std::string_view::npos;
     }
-    const bool length = expression[0] == '#' && expression.size() > 1;
+    const bool length = expression[0] == '#' && expression.size() > 1 &&
+                        (expression[1] != '#' || expression.size() == 2);
     size_t end = length ? 1 : 0;
     const size_t start = end;
     if (std::isdigit(static_cast<unsigned char>(expression[end]))) {
