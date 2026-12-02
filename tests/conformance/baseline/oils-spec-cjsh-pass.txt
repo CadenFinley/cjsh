@@ -806,6 +806,7 @@ redirect-command#59	$(< file; end) is not a special case
 redirect-multi#23	File redirect without matching any file
 regex#108	Mixing quoted and unquoted parts
 regex#122	Omitting ( )
+regex#126	Malformed regex
 regex#134	Regex with |
 regex#293	regex with ?
 regex#466	c|a unquoted
@@ -914,6 +915,7 @@ var-op-bash#264	${var@a} error conditions
 var-op-bash#270	undef and @P @Q @a
 var-op-bash#324	${!var[@]@X}
 var-op-bash#4	Lower Case with , and ,,
+var-op-bash#410	-o nounset with var ops
 var-op-len#188	Length of undefined variable
 var-op-len#19	Unicode string length (spec/testdata/utf8-chars.txt)
 var-op-len#7	String length

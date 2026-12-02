@@ -671,6 +671,7 @@ option-p.tst:240: nounset on: empty variable ${foo=bar}
 option-p.tst:248: nounset on: empty variable ${foo:=bar}
 option-p.tst:256: nounset on: empty variable ${foo?bar}
 option-p.tst:262: nounset on: empty variable ${foo:?bar}
+option-p.tst:267: nounset on: unset variable ${foo}
 option-p.tst:271: nounset on: unset variable ${foo-bar}
 option-p.tst:277: nounset on: unset variable ${foo:-bar}
 option-p.tst:283: nounset on: unset variable ${foo+bar}
