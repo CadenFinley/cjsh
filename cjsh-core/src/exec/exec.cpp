@@ -120,19 +120,23 @@ pid_t fork_command_child() {
 }
 
 int set_process_group(pid_t pid, pid_t pgid) {
-    if (setpgid(pid, pgid) == 0) {
-        return 0;
-    }
-
-    const int saved_errno = errno;
     // parent and child both establish the job's group. on macOS their concurrent
-    // calls can report EPERM even though the requested group is already in place.
+    // calls can report EPERM before or after the requested group is in place, so
+    // check the group and try once more before reporting the failure.
     const pid_t target_pgid = pgid == 0 ? (pid == 0 ? getpid() : pid) : pgid;
-    if (saved_errno == EPERM && getpgid(pid) == target_pgid) {
-        return 0;
+    for (int attempt = 0;; ++attempt) {
+        if (setpgid(pid, pgid) == 0) {
+            return 0;
+        }
+        const int saved_errno = errno;
+        if (saved_errno == EPERM && getpgid(pid) == target_pgid) {
+            return 0;
+        }
+        if (saved_errno != EPERM || attempt > 0) {
+            errno = saved_errno;
+            return -1;
+        }
     }
-    errno = saved_errno;
-    return -1;
 }
 
 std::string join_arguments(const std::vector<std::string>& args) {
@@ -320,6 +324,14 @@ std::shared_ptr<Job> make_single_process_job(pid_t pid, const std::string& comma
     return job;
 }
 
+// a background command word runs as a one-stage job on the general fork path. that
+// path applies redirections in the child and also runs functions and builtins there.
+bool is_background_command_job(const Command& cmd) {
+    std::vector<std::pair<std::string, std::string>> assignments;
+    return cmd.background &&
+           cjsh_env::collect_env_assignments(cmd.args, assignments) < cmd.args.size();
+}
+
 bool is_shell_control_structure(const Command& cmd) {
     if (cmd.args.empty()) {
         return false;
@@ -335,6 +347,23 @@ std::string command_text_for_interpretation(const Command& cmd) {
         return cmd.original_text;
     }
     return join_arguments(cmd.args);
+}
+
+// jobs output shows a subshell or brace group as its body in brackets, not as the
+// internal command name that runs it.
+std::string job_display_text(const Command& cmd) {
+    if (cmd.args.size() == 2 && cmd.args[0] == "__INTERNAL_SUBSHELL__") {
+        return "(" + cmd.args[1] + ")";
+    }
+    if (cmd.args.size() == 2 && cmd.args[0] == "__INTERNAL_BRACE_GROUP__") {
+        return "{ " + cmd.args[1] + "; }";
+    }
+    return join_arguments(cmd.args);
+}
+
+// bash prints job start notices only in an interactive shell.
+bool prints_job_notices() {
+    return config::interactive_mode || config::force_interactive;
 }
 
 struct ProcessSubstitutionResources {
@@ -409,6 +438,12 @@ std::array<int, 2> make_launch_barrier(bool foreground_job_control, int shell_te
         (void)pipe(barrier.data());
     }
     return barrier;
+}
+
+// POSIX: without job control, an asynchronous list ignores SIGINT and SIGQUIT.
+void ignore_interrupts_in_async_list() {
+    (void)signal(SIGINT, SIG_IGN);
+    (void)signal(SIGQUIT, SIG_IGN);
 }
 
 void wait_for_launch_and_reset_signals(const std::array<int, 2>& barrier) {
@@ -1219,10 +1254,6 @@ int Exec::execute_prepared_command_sync(cjsh_env::PreparedCommand command,
     return exit_code;
 }
 
-int Exec::execute_command_async(const std::vector<std::string>& args) {
-    return execute_prepared_command_async(cjsh_env::prepare_command(args));
-}
-
 // launch without foreground waiting or terminal handoff. publish background job
 // state for later reapers; the immediate success status is not the child's result.
 int Exec::execute_prepared_command_async(cjsh_env::PreparedCommand command) {
@@ -1280,6 +1311,9 @@ int Exec::execute_prepared_command_async(cjsh_env::PreparedCommand command) {
         }
 
         reset_child_signals();
+        if (!monitor_mode) {
+            ignore_interrupts_in_async_list();
+        }
 
         exec_builtin_or_external_child(cmd_args_value, is_builtin, cached_exec_path);
     } else {
@@ -1293,15 +1327,14 @@ int Exec::execute_prepared_command_async(cjsh_env::PreparedCommand command) {
         job->suppress_notifications =
             g_command_not_found_handler_depth.load(std::memory_order_relaxed) > 0;
 
-        int job_id = add_job(job);
+        (void)add_job(job);
 
         std::string full_command = join_arguments(args);
-        (void)JobManager::instance().add_job(job, full_command, false);
+        const int managed_job_id = JobManager::instance().add_job(job, full_command, false);
         JobManager::instance().set_last_background_pid(pid);
 
-        if (!job->suppress_notifications &&
-            (!config::is_posix_mode() || config::interactive_mode || config::force_interactive)) {
-            std::cerr << "[" << job_id << "] " << pid << " " << job->command_name << '\n';
+        if (!job->suppress_notifications && prints_job_notices()) {
+            std::cerr << "[" << managed_job_id << "] " << pid << " " << job->command_name << '\n';
         }
         last_exit_code = 0;
         return 0;
@@ -1363,7 +1396,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
 
     // preserve parent-shell effects for assignment-only commands and eligible
     // builtins/functions before choosing the external-child path.
-    if (commands.size() == 1) {
+    if (commands.size() == 1 && !is_background_command_job(commands[0])) {
         Command cmd = commands[0];
         std::vector<std::pair<std::string, std::string>> env_assignments;
         size_t cmd_start_idx = cjsh_env::collect_env_assignments(cmd.args, env_assignments);
@@ -1407,14 +1440,6 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
             }
             set_last_pipeline_statuses({exit_code});
             return finalize_exit(exit_code);
-        }
-
-        if (cmd.background) {
-            int async_result = execute_command_async(commands[0].args);
-            if (async_result != 0) {
-                set_last_pipeline_statuses({async_result});
-            }
-            return finalize_exit(async_result);
         }
 
         ShellScriptInterpreter* interpreter = shell ? shell->get_interpreter() : nullptr;
@@ -1517,6 +1542,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
         cjsh_filesystem::safe_close(launch_barrier[0]);
 
         if (!monitor_mode) {
+            ForegroundWait foreground_wait;
             cjsh_filesystem::safe_close(launch_barrier[1]);
             // non-monitor foreground children still need to participate in
             // signal cleanup, without signaling the caller's process group.
@@ -1559,9 +1585,12 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                 wpid = waitpid(pid, &status, wait_options);
             }
             remove_job(foreground_job_id);
+            const bool child_stopped = wpid > 0 && WIFSTOPPED(status);
+            if (wpid > 0 && !child_stopped) {
+                ForegroundWait::child_finished(status);
+            }
 
-            if (wpid > 0 && cmd.auto_background_on_stop && WIFSTOPPED(status) &&
-                WSTOPSIG(status) == SIGTSTP) {
+            if (child_stopped && cmd.auto_background_on_stop && WSTOPSIG(status) == SIGTSTP) {
                 (void)kill(pid, SIGCONT);
 
                 auto job =
@@ -1748,6 +1777,9 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                 }
 
                 wait_for_launch_and_reset_signals(launch_barrier);
+                if (!monitor_mode && commands.back().background) {
+                    ignore_interrupts_in_async_list();
+                }
                 if (has_temporary_env) {
                     cjsh_env::apply_env_assignments(env_assignments);
                 }
@@ -1875,8 +1907,14 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
         return finalize_exit(1);
     }
 
-    auto job = std::make_shared<Job>(0, pgid, pids, commands[0].args[0] + " | ...",
-                                     commands.back().background, false, monitor_mode);
+    const std::string job_name = commands[0].args[0].rfind("__INTERNAL_", 0) == 0
+                                     ? job_display_text(commands[0])
+                                     : commands[0].args[0];
+    auto job =
+        std::make_shared<Job>(0, pgid, pids, job_name + (commands.size() > 1 ? " | ..." : ""),
+                              commands.back().background, false, monitor_mode);
+    job->suppress_notifications =
+        g_command_not_found_handler_depth.load(std::memory_order_relaxed) > 0;
     job->auto_background_on_stop = commands.back().auto_background_on_stop;
     job->auto_background_on_stop_silent = commands.back().auto_background_on_stop_silent;
     job->output_relay = output_relay;
@@ -1889,12 +1927,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
         if (i > 0) {
             pipeline_command += " | ";
         }
-        for (size_t j = 0; j < commands[i].args.size(); ++j) {
-            if (j > 0) {
-                pipeline_command += ' ';
-            }
-            pipeline_command += commands[i].args[j];
-        }
+        pipeline_command += job_display_text(commands[i]);
     }
     int new_job_id = JobManager::instance().add_job(
         job, pipeline_command, job_utils::pipeline_consumes_terminal_stdin(commands));
@@ -1908,8 +1941,8 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
 
     if (job->background) {
         put_job_in_background(job_id, false);
-        if (!config::is_posix_mode() || config::interactive_mode || config::force_interactive) {
-            std::cerr << "[" << job_id << "] " << pgid << " " << job->command_name << '\n';
+        if (!job->suppress_notifications && prints_job_notices()) {
+            std::cerr << "[" << new_job_id << "] " << pgid << " " << job->command_name << '\n';
         }
         raw_exit = 0;
     } else {
@@ -2117,6 +2150,9 @@ CommandOutput execute_with_stdout_capture_impl(const std::function<int()>& child
 
     flush_standard_streams_before_fork();
 
+    // without job control, $(...) stays in the shell's group so a group SIGINT reaches it.
+    const bool private_group =
+        (shell && shell->is_job_control_enabled()) || static_cast<bool>(cancellation_callback);
     pid_t pid = fork();
     if (pid == -1) {
         cjsh_filesystem::close_pipe(pipefd);
@@ -2127,7 +2163,9 @@ CommandOutput execute_with_stdout_capture_impl(const std::function<int()>& child
     if (pid == 0) {
         cjsh_filesystem::safe_close(pipefd[0]);
         cjsh_filesystem::safe_close(stderr_pipefd[0]);
-        (void)setpgid(0, 0);
+        if (private_group) {
+            (void)setpgid(0, 0);
+        }
         if (shell) {
             // captured commands must keep descendants in this private group so
             // cancellation reaches them even in an interactive parent shell.
@@ -2162,7 +2200,9 @@ CommandOutput execute_with_stdout_capture_impl(const std::function<int()>& child
 
     // keep the executor and any descendants in a private process group so a
     // cancellation cannot leave grandchildren holding the capture pipe open.
-    (void)setpgid(pid, pid);
+    if (private_group) {
+        (void)setpgid(pid, pid);
+    }
     cjsh_filesystem::safe_close(pipefd[1]);
     cjsh_filesystem::safe_close(stderr_pipefd[1]);
 
@@ -2173,11 +2213,15 @@ CommandOutput execute_with_stdout_capture_impl(const std::function<int()>& child
     if (!progress_callback && !startup_cancellable && !separate_stderr) {
         char buffer[4096];
         ssize_t bytes_read;
-        while ((bytes_read = read(pipefd[0], buffer, sizeof(buffer) - 1)) > 0) {
-            result.output.append(buffer, static_cast<size_t>(bytes_read));
+        while ((bytes_read = read(pipefd[0], buffer, sizeof(buffer) - 1)) != 0) {
+            if (bytes_read > 0) {
+                result.output.append(buffer, static_cast<size_t>(bytes_read));
+            } else if (errno != EINTR || SignalHandler::exit_signal_pending()) {
+                break;
+            }
         }
         cjsh_filesystem::safe_close(pipefd[0]);
-        if (waitpid(pid, &status, 0) == -1) {
+        if (wait_for_child(pid, &status) == -1) {
             return result;
         }
     } else {
@@ -2301,6 +2345,20 @@ CommandOutput execute_args_for_output_impl(const std::vector<std::string>& args,
 }
 
 }  // namespace
+
+pid_t wait_for_child(pid_t pid, int* status) {
+    ForegroundWait foreground_wait;
+    for (;;) {
+        const pid_t waited = waitpid(pid, status, 0);
+        if (waited >= 0) {
+            ForegroundWait::child_finished(*status);
+            return waited;
+        }
+        if (errno != EINTR || SignalHandler::exit_signal_pending()) {
+            return waited;
+        }
+    }
+}
 
 CommandOutput execute_with_stdout_capture(const std::function<int()>& child_executor,
                                           bool capture_stderr, bool suppress_stderr) {

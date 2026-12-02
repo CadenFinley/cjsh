@@ -120,8 +120,10 @@ pid_t SignalHandler::s_main_pid = 0;
 volatile sig_atomic_t SignalHandler::s_termination_signal = 0;
 volatile sig_atomic_t SignalHandler::s_shutting_down = 0;
 bool SignalHandler::s_executing_trap = false;
+std::atomic<int> SignalHandler::s_foreground_waits{0};
 std::unordered_map<int, struct sigaction> SignalHandler::s_inherited_actions;
 volatile sig_atomic_t SignalHandler::s_observed_signals[NSIG] = {};
+volatile sig_atomic_t SignalHandler::s_other_received[NSIG] = {};
 std::unordered_map<int, SignalState> SignalHandler::s_signal_states;
 
 // share platform-supported names and capabilities with trap and job builtins.
@@ -350,7 +352,40 @@ bool SignalHandler::has_pending_signals() {
 }
 
 bool SignalHandler::has_pending_termination_signal() {
-    return s_sighup_received != 0 || s_sigterm_received != 0;
+    return s_sighup_received != 0 || s_sigterm_received != 0 ||
+           (s_sigint_received != 0 && sigint_ends_shell());
+}
+
+bool SignalHandler::sigint_ends_shell() {
+    return !config::interactive_mode && !is_signal_observed(SIGINT);
+}
+
+ForegroundWait::ForegroundWait() {
+    (void)SignalHandler::s_foreground_waits.fetch_add(1);
+}
+
+ForegroundWait::~ForegroundWait() {
+    (void)SignalHandler::s_foreground_waits.fetch_sub(1);
+}
+
+void ForegroundWait::child_finished(int status) {
+    if (SignalHandler::s_sigint_received == 0 || !SignalHandler::sigint_ends_shell()) {
+        return;
+    }
+    SignalHandler::s_sigint_received = 0;
+    if (WIFSIGNALED(status) && WTERMSIG(status) == SIGINT) {
+        if (SignalHandler::s_termination_signal == 0) {
+            SignalHandler::s_termination_signal = SIGINT;
+        }
+        cjsh_env::request_exit();
+    }
+}
+
+// an untrapped hangup or termination ends the shell. a waiter stops for it, but
+// keeps waiting after a trapped signal so the child's output and status stay whole.
+bool SignalHandler::exit_signal_pending() {
+    return (s_sighup_received != 0 && !is_signal_observed(SIGHUP)) ||
+           (s_sigterm_received != 0 && !is_signal_observed(SIGTERM));
 }
 
 bool SignalHandler::take_pending_sigint() {
@@ -545,7 +580,7 @@ void SignalHandler::set_signal_disposition(int signum, SignalDisposition disp, c
             }
 
             struct sigaction old_action{};
-            install_signal_handler(signum, &old_action);
+            install_signal_handler(signum, &old_action, signum == SIGCHLD);
             state.original_action = old_action;
             state.disposition = SignalDisposition::TRAPPED;
             observe_signal(signum);
@@ -578,7 +613,7 @@ void SignalHandler::restore_signal_disposition(int signum, const struct sigactio
     unobserve_signal(signum);
 }
 
-void SignalHandler::install_signal_handler(int signum, struct sigaction* old_action) {
+void SignalHandler::install_signal_handler(int signum, struct sigaction* old_action, bool restart) {
     if (inherited_ignored(signum)) {
         if (old_action) {
             (void)sigaction(signum, nullptr, old_action);
@@ -592,9 +627,10 @@ void SignalHandler::install_signal_handler(int signum, struct sigaction* old_act
 
     sa.sa_flags = 0;
 
-    // exit-causing signals must interrupt waitpid/read loops so deferred dispatch
-    // can promptly reach managed jobs. SIGCHLD and cosmetic signals remain restartable.
-    if (signum != SIGINT && signum != SIGHUP && signum != SIGTERM) {
+    // exit-causing and trapped signals must interrupt waitpid/read loops so deferred
+    // dispatch can promptly reach managed jobs and wait can return. SIGCHLD and
+    // cosmetic signals remain restartable.
+    if (restart && signum != SIGINT && signum != SIGHUP && signum != SIGTERM) {
         sa.sa_flags |= SA_RESTART;
     }
 
@@ -658,15 +694,10 @@ void SignalHandler::signal_handler(int signum) {
 
     switch (signum) {
         case SIGINT: {
+            // record only. a non-interactive shell decides at a safe point (D6).
             s_sigint_received = 1;
             note_startup_interrupt();
             ic_notify_readline();
-
-            if ((!is_observed) && (!config::interactive_mode)) {
-                cjsh_env::request_exit();
-                _exit(128 + SIGINT);
-            }
-
             should_mark_pending = true;
             break;
         }
@@ -788,6 +819,10 @@ void SignalHandler::signal_handler(int signum) {
 #endif
 
         default: {
+            // signals without their own flag, such as SIGURG, reach a trap only from here.
+            if (is_observed) {
+                s_other_received[signum] = 1;
+            }
             break;
         }
     }
@@ -901,11 +936,18 @@ SignalProcessingResult SignalHandler::process_pending_signals(Exec* executor, bo
 
     SignalProcessingResult result{};
 
-    if (s_sigint_received != 0) {
+    // a foreground waiter keeps an untrapped non-interactive SIGINT until its child ends.
+    if (s_sigint_received != 0 && (s_foreground_waits.load() == 0 || !sigint_ends_shell())) {
         s_sigint_received = 0;
         result.sigint = true;
 
         bool is_observed = is_signal_observed(SIGINT);
+        if (sigint_ends_shell()) {
+            if (s_termination_signal == 0) {
+                s_termination_signal = SIGINT;
+            }
+            cjsh_env::request_exit();
+        }
 
         if (!is_observed && (executor != nullptr)) {
             auto jobs = executor->get_jobs();
@@ -1059,6 +1101,16 @@ SignalProcessingResult SignalHandler::process_pending_signals(Exec* executor, bo
         }
     }
 #endif
+
+    for (int signum = 1; signum < NSIG; ++signum) {
+        if (s_other_received[signum] != 0) {
+            s_other_received[signum] = 0;
+            if (is_signal_observed(signum)) {
+                process_trapped_signal(signum);
+                result.trapped_signals.push_back(signum);
+            }
+        }
+    }
 
     if (result.sigint && is_signal_observed(SIGINT)) {
         process_trapped_signal(SIGINT);

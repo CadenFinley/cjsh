@@ -353,7 +353,7 @@ std::optional<ResolvedJob> resolve_control_job_target(const std::vector<std::str
 // the pipeline result. stop policy belongs to the caller, and terminal ownership
 // must already have been arranged by a foreground-control caller when needed.
 std::optional<int> wait_for_job(const std::shared_ptr<JobControlJob>& job, JobManager& job_manager,
-                                bool return_on_stop, pid_t* status_pid) {
+                                bool return_on_stop, pid_t* status_pid, int* trapped_signal) {
     if (!job) {
         return std::nullopt;
     }
@@ -388,8 +388,11 @@ std::optional<int> wait_for_job(const std::shared_ptr<JobControlJob>& job, JobMa
         const pid_t pid = waitpid(target, &status, WUNTRACED | WCONTINUED);
         if (pid < 0) {
             if (errno == EINTR) {
-                if (shell) {
-                    (void)shell->process_pending_signals();
+                const SignalProcessingResult pending =
+                    shell ? shell->process_pending_signals() : SignalProcessingResult{};
+                if (trapped_signal != nullptr && !pending.trapped_signals.empty()) {
+                    *trapped_signal = pending.trapped_signals.back();
+                    return std::nullopt;
                 }
                 if (cjsh_env::exit_requested()) {
                     return std::nullopt;
@@ -540,6 +543,16 @@ void JobControlJob::record_wait_status(pid_t pid, int wait_status) {
     } else {
         state.store(JobState::RUNNING, std::memory_order_relaxed);
     }
+}
+
+// the executor keeps its own record of each job. drop that record too, or the
+// executor table grows by one entry for each finished background job.
+void JobManager::remove_finished_job(int job_id) {
+    auto it = jobs.find(job_id);
+    if (it != jobs.end() && shell && shell->executor) {
+        shell->executor->remove_job_by_pgid(it->second->pgid);
+    }
+    remove_job(job_id);
 }
 
 JobManager& JobManager::instance() {
@@ -764,7 +777,8 @@ void JobManager::notify_job_finished(const std::shared_ptr<JobControlJob>& job) 
     const bool is_background = job->background.load(std::memory_order_relaxed);
     const bool is_interactive = config::interactive_mode || config::force_interactive;
 
-    if (config::is_posix_mode() && !is_interactive) {
+    // bash prints no job notices in a non-interactive shell.
+    if (!is_interactive) {
         job->notified = true;
         return;
     }
@@ -878,7 +892,7 @@ void JobManager::cleanup_finished_jobs(bool at_prompt) {
     }
 
     for (int job_id : to_remove) {
-        remove_job(job_id);
+        remove_finished_job(job_id);
     }
     allow_deferred_notifications = false;
 }

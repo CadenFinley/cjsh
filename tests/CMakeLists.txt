@@ -301,6 +301,11 @@ if(Python3_Interpreter_FOUND)
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/core/test_child_signal_startup.py"
                 $<TARGET_FILE:cjsh>
     )
+    cjsh_add_test(
+        NAME execution_jobs_signals_tests
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/core/test_execution_jobs_signals.py"
+                $<TARGET_FILE:cjsh>
+    )
 
     cjsh_add_test(
         NAME isocline_pty_integration_tests

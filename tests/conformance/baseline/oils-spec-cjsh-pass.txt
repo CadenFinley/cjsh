@@ -175,6 +175,7 @@ background#250	Wait on multiple specific IDs returns last status
 background#261	wait -n
 background#276	Async for loop
 background#302	Background process and then a singleton pipeline
+background#348	No stderr spew when shell is not interactive
 background#48	wait -n with nothing to wait for
 background#55	wait with jobspec syntax %nonexistent
 background#60	wait with invalid PID
@@ -445,6 +446,7 @@ builtin-trap#373	trap EXIT return status ignored
 builtin-trap#395	trap EXIT with explicit exit
 builtin-trap#422	eval in the exit trap (regression for issue #293)
 builtin-trap#429	exit codes for traps are isolated
+builtin-trap#446	traps are cleared in subshell (started with &)
 builtin-trap#479	trap USR1, sleep, SIGINT: non-interactively
 builtin-trap#488	trap INT, sleep, SIGINT: non-interactively
 builtin-trap#51	trap accepts/ignores --

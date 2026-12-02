@@ -550,7 +550,8 @@ int ShellScriptInterpreter::execute_subshell(const std::string& subshell_content
                                              bool preexpanded) {
     pid_t pid = fork();
     if (pid == 0) {
-        if (setpgid(0, 0) < 0) {
+        // without job control, stay in the shell's group so a group SIGINT reaches us.
+        if (shell->is_job_control_enabled() && setpgid(0, 0) < 0) {
             print_error_errno(
                 {ErrorType::RUNTIME_ERROR, "subshell", "setpgid failed in subshell child", {}});
         }
@@ -575,7 +576,7 @@ int ShellScriptInterpreter::execute_subshell(const std::string& subshell_content
         _exit(exit_code);
     } else if (pid > 0) {
         int status = 0;
-        (void)waitpid(pid, &status, 0);
+        (void)exec_utils::wait_for_child(pid, &status);
         int exit_code = wait_status_utils::to_exit_code(status, 1);
         return set_last_status(exit_code);
     } else {

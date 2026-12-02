@@ -78,7 +78,12 @@ arith-p.tst:91: equality operators
 arith-p.tst:99: bitwise operators
 arith-p.tst:9: single constant
 async-p.tst:18: asynchronous lists separated by ampersands
+async-p.tst:27: asynchronous commands run asynchronously
+async-p.tst:38: asynchronous command runs in subshell
+async-p.tst:48: stdin of asynchronous list is null without job control
 async-p.tst:5: synchronous lists separated by semicolons
+async-p.tst:65: stdin of asynchronous list is null for first command only
+async-p.tst:72: exit status of asynchronous list
 bg-p.tst:13: bg cannot be used when job control is disabled
 bg-p.tst:20: default operand chooses most recently suspended job
 break-p.tst:117: breaking one while loop, nested in until loop
@@ -739,7 +744,15 @@ getopts-p.tst:94: operand variable is set to "?" on unknown option
 grouping-p.tst:16: exit status of subshell
 grouping-p.tst:20: redirection on subshell
 grouping-p.tst:28: subshell ending with semicolon
+grouping-p.tst:34: subshell ending with asynchronous list
+grouping-p.tst:41: newlines in subshell
+grouping-p.tst:49: effect of brace grouping
+grouping-p.tst:57: exit status of brace grouping
+grouping-p.tst:61: redirection on brace grouping
+grouping-p.tst:69: brace grouping ending with semicolon
+grouping-p.tst:75: brace grouping ending with asynchronous list
 grouping-p.tst:7: effect of subshell
+grouping-p.tst:82: newlines in brace grouping
 if-p.tst:101: execution path of if-elif-elif, false-false-false
 if-p.tst:109: execution path of if-elif-elif-else, true
 if-p.tst:116: execution path of if-elif-elif-else, false-true
@@ -5358,11 +5371,14 @@ sigurg1-p.tst:7000: SIGURG spares shell (main, self, +i +m, initially defaulted,
 sigurg1-p.tst:7001: SIGURG spares shell (main, other, +i +m, initially defaulted, clear -> keep)
 sigurg1-p.tst:7002: SIGURG spares shell (main, self, +i +m, initially defaulted, clear -> clear)
 sigurg1-p.tst:7003: SIGURG spares shell (main, other, +i +m, initially defaulted, clear -> ignore)
+sigurg1-p.tst:7004: SIGURG is handled by shell (main, self, +i +m, initially defaulted, clear -> command)
 sigurg1-p.tst:7005: SIGURG spares shell (main, other, +i +m, initially defaulted, ignore -> keep)
 sigurg1-p.tst:7006: SIGURG spares shell (main, self, +i +m, initially defaulted, ignore -> clear)
 sigurg1-p.tst:7007: SIGURG spares shell (main, other, +i +m, initially defaulted, ignore -> ignore)
+sigurg1-p.tst:7008: SIGURG is handled by shell (main, self, +i +m, initially defaulted, ignore -> command)
 sigurg1-p.tst:7010: SIGURG spares shell (main, self, +i +m, initially defaulted, command -> clear)
 sigurg1-p.tst:7011: SIGURG spares shell (main, other, +i +m, initially defaulted, command -> ignore)
+sigurg1-p.tst:7012: SIGURG is handled by shell (main, self, +i +m, initially defaulted, command -> command)
 sigurg1-p.tst:7013: SIGURG spares shell (subshell, other, +i +m, initially defaulted, keep -> keep)
 sigurg1-p.tst:7014: SIGURG spares shell (subshell, other, +i +m, initially defaulted, clear -> keep)
 sigurg1-p.tst:7015: SIGURG spares shell (subshell, other, +i +m, initially defaulted, clear -> clear)
@@ -5650,11 +5666,14 @@ sigurg3-p.tst:8000: SIGURG spares shell (main, self, +i -m, initially defaulted,
 sigurg3-p.tst:8001: SIGURG spares shell (main, other, +i -m, initially defaulted, clear -> keep)
 sigurg3-p.tst:8002: SIGURG spares shell (main, self, +i -m, initially defaulted, clear -> clear)
 sigurg3-p.tst:8003: SIGURG spares shell (main, other, +i -m, initially defaulted, clear -> ignore)
+sigurg3-p.tst:8004: SIGURG is handled by shell (main, self, +i -m, initially defaulted, clear -> command)
 sigurg3-p.tst:8005: SIGURG spares shell (main, other, +i -m, initially defaulted, ignore -> keep)
 sigurg3-p.tst:8006: SIGURG spares shell (main, self, +i -m, initially defaulted, ignore -> clear)
 sigurg3-p.tst:8007: SIGURG spares shell (main, other, +i -m, initially defaulted, ignore -> ignore)
+sigurg3-p.tst:8008: SIGURG is handled by shell (main, self, +i -m, initially defaulted, ignore -> command)
 sigurg3-p.tst:8010: SIGURG spares shell (main, self, +i -m, initially defaulted, command -> clear)
 sigurg3-p.tst:8011: SIGURG spares shell (main, other, +i -m, initially defaulted, command -> ignore)
+sigurg3-p.tst:8012: SIGURG is handled by shell (main, self, +i -m, initially defaulted, command -> command)
 sigurg3-p.tst:8013: SIGURG spares shell (subshell, other, +i -m, initially defaulted, keep -> keep)
 sigurg3-p.tst:8014: SIGURG spares shell (subshell, other, +i -m, initially defaulted, clear -> keep)
 sigurg3-p.tst:8015: SIGURG spares shell (subshell, other, +i -m, initially defaulted, clear -> clear)
@@ -5942,11 +5961,14 @@ sigurg5-p.tst:7000: SIGURG spares shell (main, self, -i +m, initially defaulted,
 sigurg5-p.tst:7001: SIGURG spares shell (main, other, -i +m, initially defaulted, clear -> keep)
 sigurg5-p.tst:7002: SIGURG spares shell (main, self, -i +m, initially defaulted, clear -> clear)
 sigurg5-p.tst:7003: SIGURG spares shell (main, other, -i +m, initially defaulted, clear -> ignore)
+sigurg5-p.tst:7004: SIGURG is handled by shell (main, self, -i +m, initially defaulted, clear -> command)
 sigurg5-p.tst:7005: SIGURG spares shell (main, other, -i +m, initially defaulted, ignore -> keep)
 sigurg5-p.tst:7006: SIGURG spares shell (main, self, -i +m, initially defaulted, ignore -> clear)
 sigurg5-p.tst:7007: SIGURG spares shell (main, other, -i +m, initially defaulted, ignore -> ignore)
+sigurg5-p.tst:7008: SIGURG is handled by shell (main, self, -i +m, initially defaulted, ignore -> command)
 sigurg5-p.tst:7010: SIGURG spares shell (main, self, -i +m, initially defaulted, command -> clear)
 sigurg5-p.tst:7011: SIGURG spares shell (main, other, -i +m, initially defaulted, command -> ignore)
+sigurg5-p.tst:7012: SIGURG is handled by shell (main, self, -i +m, initially defaulted, command -> command)
 sigurg5-p.tst:7013: SIGURG spares shell (subshell, other, -i +m, initially defaulted, keep -> keep)
 sigurg5-p.tst:7014: SIGURG spares shell (subshell, other, -i +m, initially defaulted, clear -> keep)
 sigurg5-p.tst:7015: SIGURG spares shell (subshell, other, -i +m, initially defaulted, clear -> clear)
@@ -6224,11 +6246,14 @@ sigurg7-p.tst:8000: SIGURG spares shell (main, self, -i -m, initially defaulted,
 sigurg7-p.tst:8001: SIGURG spares shell (main, other, -i -m, initially defaulted, clear -> keep)
 sigurg7-p.tst:8002: SIGURG spares shell (main, self, -i -m, initially defaulted, clear -> clear)
 sigurg7-p.tst:8003: SIGURG spares shell (main, other, -i -m, initially defaulted, clear -> ignore)
+sigurg7-p.tst:8004: SIGURG is handled by shell (main, self, -i -m, initially defaulted, clear -> command)
 sigurg7-p.tst:8005: SIGURG spares shell (main, other, -i -m, initially defaulted, ignore -> keep)
 sigurg7-p.tst:8006: SIGURG spares shell (main, self, -i -m, initially defaulted, ignore -> clear)
 sigurg7-p.tst:8007: SIGURG spares shell (main, other, -i -m, initially defaulted, ignore -> ignore)
+sigurg7-p.tst:8008: SIGURG is handled by shell (main, self, -i -m, initially defaulted, ignore -> command)
 sigurg7-p.tst:8010: SIGURG spares shell (main, self, -i -m, initially defaulted, command -> clear)
 sigurg7-p.tst:8011: SIGURG spares shell (main, other, -i -m, initially defaulted, command -> ignore)
+sigurg7-p.tst:8012: SIGURG is handled by shell (main, self, -i -m, initially defaulted, command -> command)
 sigurg7-p.tst:8013: SIGURG spares shell (subshell, other, -i -m, initially defaulted, keep -> keep)
 sigurg7-p.tst:8014: SIGURG spares shell (subshell, other, -i -m, initially defaulted, clear -> keep)
 sigurg7-p.tst:8015: SIGURG spares shell (subshell, other, -i -m, initially defaulted, clear -> clear)

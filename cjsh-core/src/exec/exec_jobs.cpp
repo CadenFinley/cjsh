@@ -268,6 +268,7 @@ void Exec::wait_for_job(int job_id) {
         job = it->second;
     }
 
+    ForegroundWait foreground_wait;
     while (!job->remaining_pids.empty()) {
         // This waiter owns these reports. Process traps without a second child reaper.
         if (shell) {
@@ -314,6 +315,9 @@ void Exec::wait_for_job(int job_id) {
         if (job->stopped()) {
             break;
         }
+    }
+    if (job->completed()) {
+        ForegroundWait::child_finished(job->last_status);
     }
 
     if (job->stopped()) {

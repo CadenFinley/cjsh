@@ -88,7 +88,6 @@ class Exec {
     Exec();
     ~Exec();
 
-    int execute_command_async(const std::vector<std::string>& args);
     int execute_prepared_command_sync(cjsh_env::PreparedCommand command,
                                       bool auto_background_on_stop = false,
                                       bool auto_background_on_stop_silent = false);
@@ -132,6 +131,10 @@ CommandOutput execute_with_stdout_capture(const std::function<int()>& child_exec
                                           bool capture_stderr = false, bool suppress_stderr = true);
 
 CommandOutput execute_command_for_output(const std::string& command);
+
+// Wait for a child of a foreground command. Retry after a signal, but return -1 with
+// errno EINTR when an untrapped signal ends the shell.
+pid_t wait_for_child(pid_t pid, int* status);
 
 CommandOutput execute_command_vector_for_output(const std::vector<std::string>& args);
 

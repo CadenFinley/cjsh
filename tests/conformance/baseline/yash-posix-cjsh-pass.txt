@@ -66,7 +66,12 @@ arith-p.tst:91: equality operators
 arith-p.tst:99: bitwise operators
 arith-p.tst:9: single constant
 async-p.tst:18: asynchronous lists separated by ampersands
+async-p.tst:27: asynchronous commands run asynchronously
+async-p.tst:38: asynchronous command runs in subshell
+async-p.tst:48: stdin of asynchronous list is null without job control
 async-p.tst:5: synchronous lists separated by semicolons
+async-p.tst:65: stdin of asynchronous list is null for first command only
+async-p.tst:72: exit status of asynchronous list
 bg-p.tst:13: bg cannot be used when job control is disabled
 bg-p.tst:20: default operand chooses most recently suspended job
 break-p.tst:117: breaking one while loop, nested in until loop
@@ -180,6 +185,7 @@ case-p.tst:249: linebreak after in
 case-p.tst:257: linebreak after )
 case-p.tst:265: linebreak before ;;
 case-p.tst:273: ; before ;;
+case-p.tst:279: & before ;;
 case-p.tst:286: linebreak after ;;
 case-p.tst:294: linebreak before esac
 case-p.tst:302: ;; can be omitted before esac
@@ -282,6 +288,7 @@ comment-p.tst:170: comment in function definition
 comment-p.tst:25: comment in simple command
 comment-p.tst:34: hash sign in word
 comment-p.tst:43: comment in pipeline
+comment-p.tst:59: comment after (a)synchronous list
 comment-p.tst:5: comment without command
 comment-p.tst:66: comment in grouping
 comment-p.tst:74: comment in subshell
@@ -489,6 +496,7 @@ for-p.tst:35: explicit words, one word, newline-separated do
 for-p.tst:44: explicit words, two words, newline-separated do
 for-p.tst:77: words are not treated as assignments
 for-p.tst:84: semicolon-separated commands
+for-p.tst:91: commands ending with an asynchronous command
 fsplit-p.tst:13: default IFS (overriding environment variable)
 fsplit-p.tst:203: empty field removal with empty IFS
 fsplit-p.tst:57: no field splitting with empty IFS
@@ -546,7 +554,15 @@ getopts-p.tst:94: operand variable is set to "?" on unknown option
 grouping-p.tst:16: exit status of subshell
 grouping-p.tst:20: redirection on subshell
 grouping-p.tst:28: subshell ending with semicolon
+grouping-p.tst:34: subshell ending with asynchronous list
+grouping-p.tst:41: newlines in subshell
+grouping-p.tst:49: effect of brace grouping
+grouping-p.tst:57: exit status of brace grouping
+grouping-p.tst:61: redirection on brace grouping
+grouping-p.tst:69: brace grouping ending with semicolon
+grouping-p.tst:75: brace grouping ending with asynchronous list
 grouping-p.tst:7: effect of subshell
+grouping-p.tst:82: newlines in brace grouping
 if-p.tst:101: execution path of if-elif-elif, false-false-false
 if-p.tst:109: execution path of if-elif-elif-else, true
 if-p.tst:116: execution path of if-elif-elif-else, false-true
@@ -583,7 +599,10 @@ if-p.tst:292: linebreak after then (after elif)
 if-p.tst:302: linebreak before else
 if-p.tst:311: linebreak after else
 if-p.tst:320: linebreak before fi (after else)
+if-p.tst:329: command ending with asynchronous command (after if)
 if-p.tst:32: execution path of if-elif, true
+if-p.tst:335: command ending with asynchronous command (after then)
+if-p.tst:342: command ending with asynchronous command (after elif)
 if-p.tst:349: command ending with asynchronous command (after else)
 if-p.tst:39: execution path of if-elif, false-true
 if-p.tst:407: nest between then and else
@@ -734,6 +753,7 @@ param-p.tst:412: special parameter #
 param-p.tst:41: expansion w/o braces, positional parameters
 param-p.tst:427: special parameter ?
 param-p.tst:442: special parameter -
+param-p.tst:48: expansion w/o braces, special parameters
 param-p.tst:64: double-quoted expansion is not subject to pathname expansion
 param-p.tst:73: double-quoted expansion is not subject to field splitting
 param-p.tst:8: format for parameter expansion
@@ -5115,11 +5135,14 @@ sigurg1-p.tst:7000: SIGURG spares shell (main, self, +i +m, initially defaulted,
 sigurg1-p.tst:7001: SIGURG spares shell (main, other, +i +m, initially defaulted, clear -> keep)
 sigurg1-p.tst:7002: SIGURG spares shell (main, self, +i +m, initially defaulted, clear -> clear)
 sigurg1-p.tst:7003: SIGURG spares shell (main, other, +i +m, initially defaulted, clear -> ignore)
+sigurg1-p.tst:7004: SIGURG is handled by shell (main, self, +i +m, initially defaulted, clear -> command)
 sigurg1-p.tst:7005: SIGURG spares shell (main, other, +i +m, initially defaulted, ignore -> keep)
 sigurg1-p.tst:7006: SIGURG spares shell (main, self, +i +m, initially defaulted, ignore -> clear)
 sigurg1-p.tst:7007: SIGURG spares shell (main, other, +i +m, initially defaulted, ignore -> ignore)
+sigurg1-p.tst:7008: SIGURG is handled by shell (main, self, +i +m, initially defaulted, ignore -> command)
 sigurg1-p.tst:7010: SIGURG spares shell (main, self, +i +m, initially defaulted, command -> clear)
 sigurg1-p.tst:7011: SIGURG spares shell (main, other, +i +m, initially defaulted, command -> ignore)
+sigurg1-p.tst:7012: SIGURG is handled by shell (main, self, +i +m, initially defaulted, command -> command)
 sigurg1-p.tst:7013: SIGURG spares shell (subshell, other, +i +m, initially defaulted, keep -> keep)
 sigurg1-p.tst:7014: SIGURG spares shell (subshell, other, +i +m, initially defaulted, clear -> keep)
 sigurg1-p.tst:7015: SIGURG spares shell (subshell, other, +i +m, initially defaulted, clear -> clear)
@@ -5407,11 +5430,14 @@ sigurg3-p.tst:8000: SIGURG spares shell (main, self, +i -m, initially defaulted,
 sigurg3-p.tst:8001: SIGURG spares shell (main, other, +i -m, initially defaulted, clear -> keep)
 sigurg3-p.tst:8002: SIGURG spares shell (main, self, +i -m, initially defaulted, clear -> clear)
 sigurg3-p.tst:8003: SIGURG spares shell (main, other, +i -m, initially defaulted, clear -> ignore)
+sigurg3-p.tst:8004: SIGURG is handled by shell (main, self, +i -m, initially defaulted, clear -> command)
 sigurg3-p.tst:8005: SIGURG spares shell (main, other, +i -m, initially defaulted, ignore -> keep)
 sigurg3-p.tst:8006: SIGURG spares shell (main, self, +i -m, initially defaulted, ignore -> clear)
 sigurg3-p.tst:8007: SIGURG spares shell (main, other, +i -m, initially defaulted, ignore -> ignore)
+sigurg3-p.tst:8008: SIGURG is handled by shell (main, self, +i -m, initially defaulted, ignore -> command)
 sigurg3-p.tst:8010: SIGURG spares shell (main, self, +i -m, initially defaulted, command -> clear)
 sigurg3-p.tst:8011: SIGURG spares shell (main, other, +i -m, initially defaulted, command -> ignore)
+sigurg3-p.tst:8012: SIGURG is handled by shell (main, self, +i -m, initially defaulted, command -> command)
 sigurg3-p.tst:8013: SIGURG spares shell (subshell, other, +i -m, initially defaulted, keep -> keep)
 sigurg3-p.tst:8014: SIGURG spares shell (subshell, other, +i -m, initially defaulted, clear -> keep)
 sigurg3-p.tst:8015: SIGURG spares shell (subshell, other, +i -m, initially defaulted, clear -> clear)
@@ -5699,11 +5725,14 @@ sigurg5-p.tst:7000: SIGURG spares shell (main, self, -i +m, initially defaulted,
 sigurg5-p.tst:7001: SIGURG spares shell (main, other, -i +m, initially defaulted, clear -> keep)
 sigurg5-p.tst:7002: SIGURG spares shell (main, self, -i +m, initially defaulted, clear -> clear)
 sigurg5-p.tst:7003: SIGURG spares shell (main, other, -i +m, initially defaulted, clear -> ignore)
+sigurg5-p.tst:7004: SIGURG is handled by shell (main, self, -i +m, initially defaulted, clear -> command)
 sigurg5-p.tst:7005: SIGURG spares shell (main, other, -i +m, initially defaulted, ignore -> keep)
 sigurg5-p.tst:7006: SIGURG spares shell (main, self, -i +m, initially defaulted, ignore -> clear)
 sigurg5-p.tst:7007: SIGURG spares shell (main, other, -i +m, initially defaulted, ignore -> ignore)
+sigurg5-p.tst:7008: SIGURG is handled by shell (main, self, -i +m, initially defaulted, ignore -> command)
 sigurg5-p.tst:7010: SIGURG spares shell (main, self, -i +m, initially defaulted, command -> clear)
 sigurg5-p.tst:7011: SIGURG spares shell (main, other, -i +m, initially defaulted, command -> ignore)
+sigurg5-p.tst:7012: SIGURG is handled by shell (main, self, -i +m, initially defaulted, command -> command)
 sigurg5-p.tst:7013: SIGURG spares shell (subshell, other, -i +m, initially defaulted, keep -> keep)
 sigurg5-p.tst:7014: SIGURG spares shell (subshell, other, -i +m, initially defaulted, clear -> keep)
 sigurg5-p.tst:7015: SIGURG spares shell (subshell, other, -i +m, initially defaulted, clear -> clear)
@@ -5981,11 +6010,14 @@ sigurg7-p.tst:8000: SIGURG spares shell (main, self, -i -m, initially defaulted,
 sigurg7-p.tst:8001: SIGURG spares shell (main, other, -i -m, initially defaulted, clear -> keep)
 sigurg7-p.tst:8002: SIGURG spares shell (main, self, -i -m, initially defaulted, clear -> clear)
 sigurg7-p.tst:8003: SIGURG spares shell (main, other, -i -m, initially defaulted, clear -> ignore)
+sigurg7-p.tst:8004: SIGURG is handled by shell (main, self, -i -m, initially defaulted, clear -> command)
 sigurg7-p.tst:8005: SIGURG spares shell (main, other, -i -m, initially defaulted, ignore -> keep)
 sigurg7-p.tst:8006: SIGURG spares shell (main, self, -i -m, initially defaulted, ignore -> clear)
 sigurg7-p.tst:8007: SIGURG spares shell (main, other, -i -m, initially defaulted, ignore -> ignore)
+sigurg7-p.tst:8008: SIGURG is handled by shell (main, self, -i -m, initially defaulted, ignore -> command)
 sigurg7-p.tst:8010: SIGURG spares shell (main, self, -i -m, initially defaulted, command -> clear)
 sigurg7-p.tst:8011: SIGURG spares shell (main, other, -i -m, initially defaulted, command -> ignore)
+sigurg7-p.tst:8012: SIGURG is handled by shell (main, self, -i -m, initially defaulted, command -> command)
 sigurg7-p.tst:8013: SIGURG spares shell (subshell, other, -i -m, initially defaulted, keep -> keep)
 sigurg7-p.tst:8014: SIGURG spares shell (subshell, other, -i -m, initially defaulted, clear -> keep)
 sigurg7-p.tst:8015: SIGURG spares shell (subshell, other, -i -m, initially defaulted, clear -> clear)
@@ -6613,6 +6645,7 @@ unset-p.tst:54: only variable is deleted (-v)
 unset-p.tst:63: deleting existing function (-f)
 unset-p.tst:74: deleting non-existing function (-f)
 unset-p.tst:84: deleting many functions (-f)
+until-p.tst:100: command ending with asynchronous command (body)
 until-p.tst:108: more than one inner command
 until-p.tst:125: nest between do and done
 until-p.tst:132: redirection on until loop
@@ -6626,6 +6659,8 @@ until-p.tst:5: execution path of 0-round loop
 until-p.tst:64: linebreak before do
 until-p.tst:74: linebreak after do
 until-p.tst:84: linebreak before done
+until-p.tst:94: command ending with asynchronous command (condition)
+while-p.tst:100: command ending with asynchronous command (body)
 while-p.tst:108: more than one inner command
 while-p.tst:125: nest between do and done
 while-p.tst:132: redirection on while loop
@@ -6639,3 +6674,4 @@ while-p.tst:5: execution path of 0-round loop
 while-p.tst:64: linebreak before do
 while-p.tst:74: linebreak after do
 while-p.tst:84: linebreak before done
+while-p.tst:94: command ending with asynchronous command (condition)
