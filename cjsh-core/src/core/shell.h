@@ -141,6 +141,12 @@ class Shell {
     void recover_prompt_terminal();
     bool suspend() const;
     bool manages_terminal() const;
+    // Give the terminal back to the process group that owned it at startup. With
+    // `rejoin`, also move this shell into that group, as before exec. Returns true
+    // when the terminal was handed back.
+    bool return_terminal_to_original_group(bool rejoin) const;
+    // Undo return_terminal_to_original_group(true) after an exec failed.
+    void retake_terminal_after_failed_exec() const;
     bool is_job_control_enabled() const;
     bool set_job_control_enabled(bool enabled);
 

@@ -234,28 +234,10 @@ Shell::~Shell() {
     // restore the terminal modes captured at startup, then close only a descriptor
     // owned by this shell. inherited stdin must remain open for other cleanup.
     restore_terminal_state();
-    // Give the terminal back to the process group that owned it at startup, as bash
-    // does. Otherwise a later shell on this terminal finds a dead foreground group,
-    // cannot take the terminal, and runs without job control.
-    if (manages_terminal() && original_pgid > 0 && original_pgid != shell_pgid &&
-        tcgetpgrp(shell_terminal) == shell_pgid) {
-        sigset_t sigttou_mask{};
-        sigset_t previous_mask{};
-        sigemptyset(&sigttou_mask);
-        sigaddset(&sigttou_mask, SIGTTOU);
-        const bool blocked = sigprocmask(SIG_BLOCK, &sigttou_mask, &previous_mask) == 0;
-        while (tcsetpgrp(shell_terminal, original_pgid) < 0 && errno == EINTR) {
-        }
-        if (blocked) {
-            (void)sigprocmask(SIG_SETMASK, &previous_mask, nullptr);
-        }
-    }
-    if (owns_shell_terminal) {
-        (void)close(shell_terminal);
-    }
 
     // -i alone does not imply a prompt session. suppress the farewell unless
-    // interactive input actually began and startup has ended.
+    // interactive input actually began and startup has ended. Write it while this
+    // shell still owns the terminal.
     if (interactive_input_started && !cjsh_env::startup_active()) {
         if (config::login_mode) {
             std::cout << "cjsh logout";
@@ -264,6 +246,58 @@ Shell::~Shell() {
         }
         (void)std::cout.flush();
     }
+
+    // Give the terminal back to the process group that owned it at startup, as bash
+    // does. Otherwise a later shell on this terminal finds a dead foreground group,
+    // cannot take the terminal, and runs without job control.
+    (void)return_terminal_to_original_group(false);
+    if (owns_shell_terminal) {
+        (void)close(shell_terminal);
+    }
+}
+
+namespace {
+
+// Run `action` with SIGTTOU blocked: a terminal handoff can raise it.
+template <typename Action>
+void with_sigttou_blocked(Action action) {
+    sigset_t sigttou_mask{};
+    sigset_t previous_mask{};
+    sigemptyset(&sigttou_mask);
+    sigaddset(&sigttou_mask, SIGTTOU);
+    const bool blocked = sigprocmask(SIG_BLOCK, &sigttou_mask, &previous_mask) == 0;
+    action();
+    if (blocked) {
+        (void)sigprocmask(SIG_SETMASK, &previous_mask, nullptr);
+    }
+}
+
+}  // namespace
+
+bool Shell::return_terminal_to_original_group(bool rejoin) const {
+    if (!manages_terminal() || original_pgid <= 0 || original_pgid == shell_pgid ||
+        tcgetpgrp(shell_terminal) != shell_pgid) {
+        return false;
+    }
+    bool returned = false;
+    with_sigttou_blocked([&] {
+        if (rejoin && setpgid(0, original_pgid) < 0) {
+            return;  // keep the terminal: the exec'd program then runs in our group
+        }
+        int result;
+        while ((result = tcsetpgrp(shell_terminal, original_pgid)) < 0 && errno == EINTR) {
+        }
+        returned = (result == 0);
+    });
+    return returned;
+}
+
+void Shell::retake_terminal_after_failed_exec() const {
+    with_sigttou_blocked([&] {
+        (void)setpgid(0, shell_pgid);
+        while (tcsetpgrp(shell_terminal, shell_pgid) < 0 && errno == EINTR) {
+        }
+    });
 }
 
 // run shutdown code while the interpreter and terminal are still available.
@@ -615,6 +649,7 @@ void Shell::setup_job_control() {
     (void)signal(SIGTTIN, SIG_DFL);
     constexpr unsigned kMaxForegroundAttempts = 16;
     unsigned foreground_attempts = 0;
+    pid_t foreground_owner = shell_pgid;
     for (;;) {
         const pid_t foreground_pgid = tcgetpgrp(shell_terminal);
         if (foreground_pgid < 0) {
@@ -627,6 +662,7 @@ void Shell::setup_job_control() {
             break;
         }
         if (flags::is_login_shell_invocation()) {
+            foreground_owner = foreground_pgid;  // the launcher's group holds the terminal
             break;
         }
         // orphaned process groups discard SIGTTIN. bound repeated attempts without
@@ -651,7 +687,7 @@ void Shell::setup_job_control() {
         shell_pgid = getpgrp();
     }
 
-    original_pgid = shell_pgid;
+    original_pgid = (foreground_owner > 0 ? foreground_owner : shell_pgid);
     shell_pgid = getpid();
 
     // a session leader already leads its process group and setpgid reports EPERM.

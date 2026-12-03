@@ -154,8 +154,14 @@ int exec_replacing_shell(const std::vector<std::string>& exec_args) {
     {
         cjsh_env::ReplacementShellLevel level;
         ExecSignalGuard signals;
+        // The new program takes this shell's place, so it also takes the place of the
+        // shell's caller on the terminal, as bash does.
+        const bool returned = shell && shell->return_terminal_to_original_group(true);
         script_dispatch::exec_command_file(launch_args);
         saved_errno = errno;
+        if (returned) {
+            shell->retake_terminal_after_failed_exec();
+        }
     }
     print_exec_runtime_error(launch_args[0] + ": " + std::strerror(saved_errno));
     if (config::is_posix_mode() && !config::interactive_mode) {
