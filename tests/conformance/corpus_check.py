@@ -98,14 +98,21 @@ def main():
     os.makedirs(home, exist_ok=True)
     listed = {l.strip() for l in open(os.path.join(HERE, 'baseline', 'corpus-pass.txt')) if l.strip() and not l.startswith('#')}
     passing, bad = [], 0
+    failed = skipped = 0
     for name, script, stdin in candidates(oils_dir, work):
         if script and not os.path.exists(script):
             print('REGRESSION\tmissing file\t' + name if name in listed else 'MISSING\t' + name)
             bad += name in listed
+            if name in listed:
+                failed += 1
+            else:
+                skipped += 1
             continue
         ok, secs = run(cjsh, script, stdin, home)
         if ok:
             passing.append(name)
+        else:
+            failed += 1
         if name in listed and not ok:
             print('REGRESSION\tfails or takes more than %.0f s\t%s' % (LIMIT, name))
             bad += 1
@@ -118,6 +125,7 @@ def main():
         path = os.path.join(HERE, 'baseline', 'corpus-pass.txt')
         comments = [l for l in open(path) if l.startswith('#')]
         open(path, 'w').write(''.join(comments) + '\n'.join(sorted(listed | set(passing))) + '\n')
+    print(f'CJSH_TEST_COUNTS passed={len(passing)} failed={failed} skipped={skipped} regressions={bad}')
     sys.exit(1 if bad else 0)
 
 

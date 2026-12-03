@@ -111,6 +111,7 @@ def main():
         elif key in known:
             print('NEW_PASS\t' + key)
     print('cases=%d crashing=%d known=%d unexpected=%d' % (len(jobs), crashing, len(known), bad))
+    print(f'CJSH_TEST_COUNTS passed={len(jobs) - crashing} failed={crashing} skipped=0 regressions={bad}')
     sys.exit(1 if bad else 0)
 
 

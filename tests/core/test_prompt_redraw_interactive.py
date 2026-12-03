@@ -29,6 +29,7 @@
 import shlex
 import sys
 import tempfile
+import unittest
 from pathlib import Path
 
 from test_agent_mode_interactive import PROMPT_INPUT_START, Session
@@ -138,18 +139,22 @@ def check_menu_and_final_prompts(binary: str, root: Path) -> None:
         session.close()
 
 
-def main() -> int:
-    binary = str(Path(sys.argv[1]).resolve())
-    with tempfile.TemporaryDirectory(prefix="cjsh-redraw-") as directory:
-        root = Path(directory)
-        check_git_prompt(binary, root / "clean", dirty=False)
-        check_git_prompt(binary, root / "dirty", dirty=True)
-        menu_root = root / "menu"
-        menu_root.mkdir()
-        check_menu_and_final_prompts(binary, menu_root)
-    print("Prompt redraw tests passed.")
-    return 0
+class PromptRedrawTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory(prefix="cjsh-redraw-")
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+
+    def test_clean_git_prompt(self):
+        check_git_prompt(self.binary, self.root, dirty=False)
+
+    def test_dirty_git_prompt(self):
+        check_git_prompt(self.binary, self.root, dirty=True)
+
+    def test_menu_and_final_prompts(self):
+        check_menu_and_final_prompts(self.binary, self.root)
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    PromptRedrawTests.binary = str(Path(sys.argv[1]).resolve())
+    unittest.main(argv=[sys.argv[0]], verbosity=2)

@@ -41,14 +41,16 @@
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
+#include "test_support.h"
 
 std::unique_ptr<Shell> shell;
 
 namespace {
 
-bool expect_path(const char* expected, const char* message) {
+bool expect_path(test_support::Counts& counts, const char* expected, const char* message) {
     const char* actual = getenv("PATH");
-    if (expected == nullptr ? actual == nullptr : actual && std::string(actual) == expected) {
+    if (counts.check(expected == nullptr ? actual == nullptr
+                                         : actual && std::string(actual) == expected)) {
         return true;
     }
     (void)std::fprintf(stderr, "[FAIL] %s\nExpected: %s\nActual: %s\n", message,
@@ -56,7 +58,7 @@ bool expect_path(const char* expected, const char* message) {
     return false;
 }
 
-bool test_interactive_path_cache(const std::filesystem::path& root) {
+bool test_interactive_path_cache(const std::filesystem::path& root, test_support::Counts& counts) {
     namespace fs = std::filesystem;
     using namespace cjsh_filesystem;
     const auto first = root / "first";
@@ -78,7 +80,7 @@ bool test_interactive_path_cache(const std::filesystem::path& root) {
     reset_path_hash();
     bool ok = true;
     auto expect = [&](bool condition, const char* message) {
-        if (!condition) {
+        if (!counts.check(condition)) {
             (void)std::fprintf(stderr, "[FAIL] %s\n", message);
             ok = false;
         }
@@ -134,6 +136,8 @@ bool test_interactive_path_cache(const std::filesystem::path& root) {
                "searchable PATH directories must work even without permission to list names");
         expect(std::find(candidates.begin(), candidates.end(), "tool") != candidates.end(),
                "completion candidates must retain known commands in unlistable directories");
+    } else {
+        counts.skipped += 2;
     }
     const auto previous_cwd = fs::current_path();
     fs::current_path(first);
@@ -154,6 +158,7 @@ bool test_interactive_path_cache(const std::filesystem::path& root) {
 }  // namespace
 
 int main() {
+    test_support::Counts counts;
     char temporary[] = "/tmp/cjsh-system-paths-XXXXXX";
     if (mkdtemp(temporary) == nullptr) {
         std::perror("mkdtemp");
@@ -167,17 +172,17 @@ int main() {
 
     (void)unsetenv("PATH");
     setup();
-    ok = expect_path("/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+    ok = expect_path(counts, "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
                      "missing system files and PATH should supply a working default") &&
          ok;
     (void)setenv("PATH", "", 1);
     setup();
-    ok = expect_path("/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+    ok = expect_path(counts, "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
                      "an empty PATH should also receive defaults") &&
          ok;
     (void)setenv("PATH", "/custom/bin:/custom/bin-extra", 1);
     setup();
-    ok = expect_path("/custom/bin:/custom/bin-extra",
+    ok = expect_path(counts, "/custom/bin:/custom/bin-extra",
                      "missing system files should retain a supplied PATH") &&
          ok;
 
@@ -204,17 +209,18 @@ int main() {
     const char* inherited = ":/custom/bin:/system/bin::/custom/bin:/custom/bin-extra:";
     (void)setenv("PATH", inherited, 1);
     setup();
-    ok = expect_path(inherited,
+    ok = expect_path(counts, inherited,
                      "non-login startup must preserve supplied PATH even with system files") &&
          ok;
     config::login_mode = true;
     setup();
     const std::string merged = configured + ":/custom/bin:/custom/bin-extra";
-    ok = expect_path(merged.c_str(),
+    ok = expect_path(counts, merged.c_str(),
                      "system entries should precede unique inherited entries in file order") &&
          ok;
     setup();
-    ok = expect_path(merged.c_str(), "repeated startup should not grow or reorder PATH") && ok;
+    ok = expect_path(counts, merged.c_str(), "repeated startup should not grow or reorder PATH") &&
+         ok;
     for (bool login : {false, true}) {
         config::login_mode = login;
         for (const char* value : {static_cast<const char*>(nullptr), ""}) {
@@ -225,7 +231,7 @@ int main() {
             }
             setup();
             ok =
-                expect_path(configured.c_str(),
+                expect_path(counts, configured.c_str(),
                             "login and non-login shells must initialize an empty or absent PATH") &&
                 ok;
         }
@@ -234,11 +240,12 @@ int main() {
     config::minimal_mode = true;
     (void)setenv("PATH", inherited, 1);
     setup();
-    ok = expect_path(merged.c_str(), "minimal login shells must still load system paths") && ok;
+    ok = expect_path(counts, merged.c_str(), "minimal login shells must still load system paths") &&
+         ok;
     (void)unsetenv("PATH");
     cjsh_env::setup_path_variables((root / "missing-paths").string(),
                                    (root / "missing-directory").string());
-    ok = expect_path("/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+    ok = expect_path(counts, "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
                      "minimal shells must still supply a working default without system files") &&
          ok;
     config::minimal_mode = false;
@@ -257,7 +264,7 @@ int main() {
                 (void)unsetenv("PATH");
             }
             setup();
-            ok = expect_path(value, "bypass modes must preserve PATH exactly") && ok;
+            ok = expect_path(counts, value, "bypass modes must preserve PATH exactly") && ok;
         }
         if (bypass) {
             *bypass = false;
@@ -272,21 +279,25 @@ int main() {
     std::ofstream(root / "only-paths") << "/file-only/bin\n";
     (void)setenv("PATH", "/inherited/bin", 1);
     cjsh_env::setup_path_variables((root / "only-paths").string(), file);
-    ok =
-        expect_path("/file-only/bin:/inherited/bin", "a non-directory paths.d should be skipped") &&
-        ok;
+    ok = expect_path(counts, "/file-only/bin:/inherited/bin",
+                     "a non-directory paths.d should be skipped") &&
+         ok;
     (void)setenv("PATH", "/inherited/bin", 1);
     cjsh_env::setup_path_variables(file, (root / "missing-directory").string());
-    ok = expect_path("/inherited/bin", "a non-file paths input should be skipped") && ok;
+    ok = expect_path(counts, "/inherited/bin", "a non-file paths input should be skipped") && ok;
     if (getuid() != 0) {
         const auto unreadable = root / "only-paths";
         (void)chmod(unreadable.c_str(), 0000);
         cjsh_env::setup_path_variables(unreadable.string(), (root / "missing-directory").string());
-        ok = expect_path("/inherited/bin", "an unreadable paths file should be skipped") && ok;
+        ok = expect_path(counts, "/inherited/bin", "an unreadable paths file should be skipped") &&
+             ok;
         (void)chmod(unreadable.c_str(), 0600);
+    } else {
+        ++counts.skipped;
     }
 
-    ok = test_interactive_path_cache(root) && ok;
+    ok = test_interactive_path_cache(root, counts) && ok;
     std::filesystem::remove_all(root);
+    counts.report();
     return ok ? 0 : 1;
 }

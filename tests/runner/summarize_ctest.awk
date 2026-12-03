@@ -46,7 +46,13 @@ function finish_suite() {
     passed += count - failures - skipped
     # A crash or timeout after a passing summary is still a failed suite, and
     # its remaining individual results cannot be inferred from that summary.
-    if (status != "passed" && failures == 0) unavailable++
+    if (ratchet) {
+        conformance_suites++
+        conformance_failed += failures
+        conformance_regressions += regressions
+        conformance_interrupted += interrupted
+    }
+    if (missing_files || (status != "passed" && (ratchet ? regressions == 0 : failures == 0))) unavailable++
 }
 
 function summary_value(line, key,    value) {
@@ -58,6 +64,10 @@ function summary_value(line, key,    value) {
     return 0
 }
 
+function field_value(field) {
+    return substr(field, index(field, "=") + 1) + 0
+}
+
 BEGIN {
     ansi = sprintf("%c", 27) "\\[[0-9;]*[A-Za-z]"
 }
@@ -67,6 +77,7 @@ BEGIN {
     name = $0
     sub(/^[0-9]+\/[0-9]+ Testing: /, "", name)
     count = failures = skipped = known = in_output = 0
+    explicit_counts = ratchet = regressions = interrupted = missing_files = 0
     status = ""
     next
 }
@@ -82,6 +93,18 @@ BEGIN {
 
 {
     gsub(ansi, "")
+    if (name ~ /^conformance\.yash\./ && $0 ~ /^cjsh(_posix)? ok=[0-9]+ error=[0-9]+ skipped=[0-9]+ missing_trs=[1-9][0-9]*$/) missing_files = 1
+    if ($0 ~ /^CJSH_TEST_COUNTS passed=[0-9]+ failed=[0-9]+ skipped=[0-9]+( regressions=[0-9]+( interrupted=[0-9]+)?)?$/) {
+        failures = field_value($3)
+        skipped = field_value($4)
+        count = field_value($2) + failures + skipped
+        ratchet = (NF >= 5)
+        regressions = field_value($5)
+        interrupted = field_value($6)
+        explicit_counts = known = 1
+        next
+    }
+    if (explicit_counts) next
     if (name ~ /^shell\./) {
         # Shell files report individual results in several formats, including
         # "PASS: description", "[PASS] description", and "description: PASS".
@@ -132,6 +155,11 @@ END {
     if (suites == 0) exit
     printf "\nTotal individual tests: %d\n", total
     printf "Passed: %d\nFailed: %d\nSkipped: %d\n", passed, failed, skipped_total
+    if (conformance_suites) {
+        printf "Conformance case failures (included above): %d\n", conformance_failed
+        if (conformance_interrupted) printf "  Interrupted before a verdict: %d\n", conformance_interrupted
+        printf "Conformance regressions: %d\n", conformance_regressions
+    }
     if (unavailable) {
         printf "Suites without complete individual results: %d\n", unavailable
     } else if (total > skipped_total) {

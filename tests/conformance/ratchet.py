@@ -42,20 +42,36 @@ import re
 import sys
 
 
-def oils_passes(results_json, label):
+def oils_results(results_json, label):
     r = json.load(open(results_json))
-    return {'%s#%d\t%s' % (v['spec'], v['line'], v['desc'])
-            for v in r.values() if v['shells'][label]['verdict'] == 'PASS'}
+    passes = ['%s#%d\t%s' % (v['spec'], v['line'], v['desc'])
+              for v in r.values() if v['shells'][label]['verdict'] == 'PASS']
+    return set(passes), len(passes), len(r) - len(passes), 0, 0
 
 
-def yash_passes(results_dir):
+def yash_results(results_dir):
     ok = set()
+    passed = failed = skipped = interrupted = 0
     for f in glob.glob(os.path.join(results_dir, '*-p.trs')):
+        pending = False
         for line in open(f, errors='replace'):
-            m = re.match(r'%%% OK\[[^\]]*\]: (.*)$', line.rstrip('\n'))
-            if m:
-                ok.add(m.group(1))
-    return ok
+            if line.startswith('%%% START:'):
+                interrupted += pending
+                pending = True
+            elif line.startswith('%%% ERROR['):
+                failed += 1
+                pending = False
+            elif line.startswith('%%% SKIPPED:'):
+                skipped += 1
+                pending = False
+            else:
+                m = re.match(r'%%% OK\[[^\]]*\]: (.*)$', line.rstrip('\n'))
+                if m:
+                    ok.add(m.group(1))
+                    passed += 1
+                    pending = False
+        interrupted += pending
+    return ok, passed, failed + interrupted, skipped, interrupted
 
 
 def main():
@@ -67,10 +83,10 @@ def main():
         del args[i:i + 2]
     if args[0] == 'oils':
         _, results, label, baseline = args
-        now = oils_passes(results, label)
+        now, passed, failed, skipped, interrupted = oils_results(results, label)
     elif args[0] == 'yash':
         _, results, baseline = args
-        now = yash_passes(results)
+        now, passed, failed, skipped, interrupted = yash_results(results)
     else:
         sys.exit(__doc__)
     base = {l for l in open(baseline).read().split('\n') if l}
@@ -85,6 +101,8 @@ def main():
         if lost:
             sys.exit('refusing to write a new baseline while regressions exist')
         open(write_new, 'w').write('\n'.join(sorted(base | now)) + '\n')
+    print(f'CJSH_TEST_COUNTS passed={passed} failed={failed} skipped={skipped} '
+          f'regressions={len(lost)} interrupted={interrupted}')
     sys.exit(1 if lost else 0)
 
 

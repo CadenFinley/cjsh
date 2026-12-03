@@ -101,6 +101,7 @@ int main() {
     expect(!missing.can_reuse_cached_data(present), "newly created files invalidate misses");
     expect(!present.can_reuse_cached_data(missing), "removed files invalidate cached data");
 
-    (void)std::printf("File snapshot tests: %zu/%zu passed\n", checks - failures, checks);
+    (void)std::printf("CJSH_TEST_COUNTS passed=%zu failed=%zu skipped=0\n", checks - failures,
+                      failures);
     return failures == 0 ? 0 : 1;
 }

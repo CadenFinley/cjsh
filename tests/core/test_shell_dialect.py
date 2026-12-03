@@ -139,7 +139,7 @@ def main():
                 expected = (dialect + "\n") * (2 if source == "source" else 1)
                 check(dialect + " " + shebang + " " + source, result[:2], (0, expected))
 
-    print(f"Total tests: {total}\nPassed: {total - failures}\nFailed: {failures}")
+    print(f"CJSH_TEST_COUNTS passed={total - failures} failed={failures} skipped=0")
     return bool(failures)
 
 

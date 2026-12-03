@@ -42,6 +42,26 @@
 
 namespace test_support {
 
+struct Counts {
+    size_t passed = 0;
+    size_t failed = 0;
+    size_t skipped = 0;
+
+    bool check(bool condition) {
+        if (condition) {
+            ++passed;
+        } else {
+            ++failed;
+        }
+        return condition;
+    }
+
+    void report() const {
+        (void)std::printf("CJSH_TEST_COUNTS passed=%zu failed=%zu skipped=%zu\n", passed, failed,
+                          skipped);
+    }
+};
+
 inline bool expect(bool condition, const char* message) {
     if (!condition) {
         (void)std::fprintf(stderr, "[FAIL] %s\n", message);

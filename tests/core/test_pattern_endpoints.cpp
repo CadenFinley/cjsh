@@ -44,7 +44,7 @@
 
 std::unique_ptr<Shell> shell;
 
-bool check_multibyte_endpoints(PatternMatcher& matcher, size_t& checks) {
+bool check_multibyte_endpoints(PatternMatcher& matcher, test_support::Counts& counts) {
     const std::string saved_locale = std::setlocale(LC_ALL, nullptr);
     bool have_locale = false;
     for (const char* locale : {"C.UTF-8", "en_US.UTF-8", "UTF-8"}) {
@@ -55,6 +55,7 @@ bool check_multibyte_endpoints(PatternMatcher& matcher, size_t& checks) {
     }
     if (!have_locale) {
         (void)std::printf("SKIP: multibyte endpoint checks require a UTF-8 locale\n");
+        ++counts.skipped;
         return true;
     }
     const bool libc_retries_bytes = fnmatch("??", u8"\u00e9", 0) == 0;
@@ -78,10 +79,9 @@ bool check_multibyte_endpoints(PatternMatcher& matcher, size_t& checks) {
                 for (bool longest : {false, true}) {
                     const auto endpoints = matcher.match_end_positions(text, pattern, longest);
                     if (needs_libc_fallback) {
-                        ++checks;
-                        if (endpoints ||
-                            matcher.matches_pattern(text, pattern) !=
-                                (fnmatch(libc_pattern.c_str(), text.c_str(), 0) == 0)) {
+                        if (!counts.check(!endpoints && matcher.matches_pattern(text, pattern) ==
+                                                            (fnmatch(libc_pattern.c_str(),
+                                                                     text.c_str(), 0) == 0))) {
                             (void)std::fprintf(stderr,
                                                "libc byte fallback mismatch: text=%s pattern=%s\n",
                                                text.c_str(), pattern.c_str());
@@ -89,7 +89,7 @@ bool check_multibyte_endpoints(PatternMatcher& matcher, size_t& checks) {
                         }
                         continue;
                     }
-                    if (!endpoints || endpoints->size() != text.size() + 1) {
+                    if (!counts.check(endpoints && endpoints->size() == text.size() + 1)) {
                         (void)std::fprintf(stderr, "missing multibyte endpoints: %s\n",
                                            pattern.c_str());
                         return false;
@@ -108,8 +108,7 @@ bool check_multibyte_endpoints(PatternMatcher& matcher, size_t& checks) {
                                 }
                             }
                         }
-                        ++checks;
-                        if ((*endpoints)[begin] != expected) {
+                        if (!counts.check((*endpoints)[begin] == expected)) {
                             (void)std::fprintf(stderr,
                                                "multibyte endpoint mismatch: text=%s pattern=%s "
                                                "start=%zu longest=%d expected=%zu got=%zu\n",
@@ -123,27 +122,24 @@ bool check_multibyte_endpoints(PatternMatcher& matcher, size_t& checks) {
         }
     }
     for (const auto& pattern : {"[[:alpha:]]", "[a-z]", u8"é*", "@(a|b)"}) {
-        ++checks;
-        if (matcher.match_end_positions(u8"éa", pattern, true)) {
+        if (!counts.check(!matcher.match_end_positions(u8"éa", pattern, true))) {
             (void)std::fprintf(stderr, "locale-sensitive pattern did not fall back: %s\n", pattern);
             return false;
         }
     }
     for (const std::string& text :
          {std::string("\xC3"), std::string("\xFF"), std::string("a\0b", 3)}) {
-        ++checks;
-        if (matcher.match_end_positions(text, "*", true)) {
+        if (!counts.check(!matcher.match_end_positions(text, "*", true))) {
             (void)std::fprintf(stderr, "invalid multibyte input did not fall back\n");
             return false;
         }
     }
     (void)std::setlocale(LC_ALL, saved_locale.c_str());
     // A previously unsupported pattern must use the byte matcher again in C.
-    ++checks;
-    return matcher.match_end_positions("abc", "[a-z]*", true).has_value();
+    return counts.check(matcher.match_end_positions("abc", "[a-z]*", true).has_value());
 }
 
-int main() {
+int run_test(test_support::Counts& counts) {
     PatternMatcher matcher;
     // Compare every starting position against exhaustive full-pattern matching.
     // The reference exercises the existing general matcher, not the endpoint DP.
@@ -188,22 +184,20 @@ int main() {
         }
     }
 
-    size_t checks = 0;
     for (bool enabled : {false, true}) {
         config::extglob_enabled = enabled;
         for (const auto& pattern : patterns) {
             for (const auto& text : texts) {
                 for (bool longest : {false, true}) {
                     const auto endpoints = matcher.match_end_positions(text, pattern, longest);
-                    if (!endpoints || endpoints->size() != text.size() + 1) {
+                    if (!counts.check(endpoints && endpoints->size() == text.size() + 1)) {
                         (void)std::fprintf(stderr, "missing endpoints: %s\n", pattern.c_str());
                         return 1;
                     }
                     for (size_t begin = 0; begin <= text.size(); ++begin) {
                         const size_t expected = test_support::reference_endpoint(
                             matcher, text, pattern, begin, longest);
-                        ++checks;
-                        if ((*endpoints)[begin] != expected) {
+                        if (!counts.check((*endpoints)[begin] == expected)) {
                             (void)std::fprintf(stderr,
                                                "endpoint mismatch: text=%s pattern=%s start=%zu "
                                                "longest=%d extglob=%d expected=%zu got=%zu\n",
@@ -220,7 +214,7 @@ int main() {
     config::extglob_enabled = true;
     for (const auto& pattern : {"+(a|b)", "*(a)", "!(a)", "@(a|+(b))", "?(!(a))"}) {
         for (bool longest : {false, true}) {
-            if (matcher.match_end_positions("aab", pattern, longest)) {
+            if (!counts.check(!matcher.match_end_positions("aab", pattern, longest))) {
                 (void)std::fprintf(stderr, "unsupported group did not fall back: %s\n", pattern);
                 return 1;
             }
@@ -229,12 +223,18 @@ int main() {
     // Toggling the parser option must invalidate the compiled pattern cache.
     config::extglob_enabled = false;
     const auto literal = matcher.match_end_positions("@(a|b)", "@(a|b)", true);
-    if (!literal || (*literal)[0] != 6) {
+    if (!counts.check(literal && (*literal)[0] == 6)) {
         return 1;
     }
-    if (!check_multibyte_endpoints(matcher, checks)) {
+    if (!check_multibyte_endpoints(matcher, counts)) {
         return 1;
     }
-    (void)std::printf("PASS: %zu endpoint comparisons and fallback/option regressions\n", checks);
     return 0;
+}
+
+int main() {
+    test_support::Counts counts;
+    const int status = run_test(counts);
+    counts.report();
+    return status;
 }

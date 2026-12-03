@@ -79,6 +79,9 @@ with passed, failed, and skipped counts. Scripts that exercise one continuous
 integration scenario count as one test. Suites that stop before reporting results
 are listed separately when their individual counts are unavailable.
 
+The individual failure total includes conformance cases outside the current pass lists.
+Check `Conformance regressions` to see whether a release baseline lost any passes or the crash matrix found an unexpected crash.
+
 Run one shell file by its CTest name, using the filename without `.sh`:
 
 ```bash

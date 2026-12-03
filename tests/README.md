@@ -72,6 +72,26 @@ CTest passes the binary from that build to each suite; do not rely on an install
 Compiled test executables and helper libraries are in `<build-dir>/tests/`
 (for example, `build/release/tests/`). The shell executable is at `<build-dir>/cjsh`.
 
+### Reading individual results
+
+CTest reports whether each suite met its acceptance criteria. The individual summary counts the checks each suite ran.
+A conformance case can fail while its suite passes. The release gate fails when a previously passing case regresses
+or the crash matrix finds an unexpected crash. `Conformance case failures` shows how many of the individual
+failures came from these suites. `Conformance regressions` shows the baseline violations.
+
+The yash count includes a failure for each case that started and never produced a verdict. The summary lists
+those interruptions separately. If a suite stops before reporting counts or a yash result file is missing,
+the summary flags incomplete results. A whole directory-history scenario counts once. Each endpoint assertion
+counts individually.
+
+A suite with its own counters can print a final line like this one.
+
+```text
+CJSH_TEST_COUNTS passed=11 failed=1 skipped=0
+```
+
+The summary uses these counts once, even when the suite also prints diagnostics for individual failures.
+
 ## Adding a regression
 
 1. Prefer the existing suite that owns the behavior; use a small, deterministic reproducer.

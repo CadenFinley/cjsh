@@ -33,6 +33,7 @@ from pathlib import Path
 import shlex
 import sys
 import tempfile
+import unittest
 from urllib.parse import unquote
 
 from test_idle_hook_interactive import IdleHookSession, normalize_terminal_output
@@ -232,6 +233,11 @@ def run(binary: str) -> None:
             session.close()
 
 
+class DirectoryHistoryTests(unittest.TestCase):
+    def test_history_across_sessions(self):
+        run(self.binary)
+
+
 if __name__ == "__main__":
-    run(os.path.abspath(sys.argv[1]))
-    print("PASS: directory history persistence, navigation, menu toggles, and settings")
+    DirectoryHistoryTests.binary = os.path.abspath(sys.argv[1])
+    unittest.main(argv=[sys.argv[0]], verbosity=2)

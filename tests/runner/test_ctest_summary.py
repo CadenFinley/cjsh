@@ -157,6 +157,65 @@ class CTestSummaryTests(unittest.TestCase):
         output = self.run_ctest(status=8)
         self.assert_counts(output, 8, 5, 1, 2)
 
+    def test_explicit_counts_replace_diagnostics_and_preserve_regressions(self):
+        self.add_suite("shell.endpoints", "FAIL: mismatch\nCJSH_TEST_COUNTS passed=11 failed=1 skipped=0", 1)
+        self.add_suite(
+            "conformance.oils.native", "CJSH_TEST_COUNTS passed=60 failed=20 skipped=0 regressions=0"
+        )
+        self.add_suite(
+            "conformance.yash.posix",
+            "CJSH_TEST_COUNTS passed=47 failed=4 skipped=2 regressions=1 interrupted=2", 1,
+        )
+        output = self.run_ctest(status=8)
+        self.assert_counts(output, 145, 118, 25, 2)
+        self.assertIn("Conformance case failures (included above): 24", output)
+        self.assertIn("Interrupted before a verdict: 2", output)
+        self.assertIn("Conformance regressions: 1", output)
+        self.assertNotIn("Suites without complete", output)
+
+    def test_harness_failures_with_known_case_failures_still_show_incomplete(self):
+        self.add_suite(
+            "conformance.oils.native", "CJSH_TEST_COUNTS passed=3 failed=7 skipped=0 regressions=0", 1
+        )
+        self.add_suite(
+            "conformance.yash.native",
+            "cjsh ok=2 error=1 skipped=0 missing_trs=1\n"
+            "CJSH_TEST_COUNTS passed=2 failed=1 skipped=0 regressions=0",
+        )
+        output = self.run_ctest(status=8)
+        self.assert_counts(output, 13, 5, 8, 0)
+        self.assertIn("Suites without complete individual results: 2", output)
+
+    def test_ratchet_counts_raw_outcomes_independently_of_the_pass_list(self):
+        baseline = self.build / "baseline"
+        ratchet = self.runner.parent / "conformance/ratchet.py"
+
+        def report(*args):
+            return subprocess.run(
+                [sys.executable, str(ratchet), *args, str(baseline)], capture_output=True, text=True
+            )
+
+        oils = self.build / "oils.json"
+        verdicts = ["PASS", "FAIL", "TIMEOUT", "CRASH"]
+        results = {
+            str(i): {"spec": "s", "line": i, "desc": str(i), "shells": {"cjsh": {"verdict": verdict}}}
+            for i, verdict in enumerate(verdicts)
+        }
+        oils.write_text(json.dumps(results))
+        baseline.write_text("s#0\t0\n")
+        result = report("oils", str(oils), "cjsh")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("passed=1 failed=3 skipped=0 regressions=0", result.stdout)
+
+        (self.build / "sample-p.trs").write_text(
+            "%%% OK[PASSED]: a\n%%% OK[PASSED]: a\n"
+            "%%% START: b\n%%% ERROR[FAILED]: b\n%%% SKIPPED: c\n%%% START: d\n"
+        )
+        baseline.write_text("a\nb\n")
+        result = report("yash", str(self.build))
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("passed=2 failed=2 skipped=1 regressions=1 interrupted=1", result.stdout)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
