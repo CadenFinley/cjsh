@@ -722,8 +722,8 @@ The embedded prompt takes precedence and requires one JSON response.
 For command requests, the executor prints an array of one to three suggestions. The parser tolerates
 surrounding explanatory text or a Markdown fence. CJSH rejects the response if a command contains a
 control character other than newline and tab. In descriptions, answers, errors, and executor stderr,
-CJSH shows control characters as the command line does (see [Control Characters](#control-characters)):
-`^[` for ESC and `<9b>` for a C1 control.
+newline and tab stay unchanged. CJSH shows the other control characters with the glyphs of the command
+line (see [Control Characters](#control-characters)): `^[` for ESC and `<9b>` for a C1 control.
 
 ```json
 [
