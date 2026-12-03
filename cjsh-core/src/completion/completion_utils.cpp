@@ -246,6 +246,34 @@ std::string unquote_path(const std::string& path) {
     return decode_word(path, QuoteMode::None, true).value;
 }
 
+CompletedPath complete_path_component(std::string_view raw_word, std::string_view name,
+                                      bool directory) {
+    const size_t slash = raw_word.rfind('/');
+    const size_t offset = slash == std::string_view::npos ? 0 : slash + 1;
+    const std::string_view typed = raw_word.substr(offset);
+    QuoteMode mode = decode_word(raw_word.substr(0, offset), QuoteMode::None, true).mode;
+    const DecodedWord decoded = decode_word(typed, mode, offset == 0);
+    CompletedPath result{{}, static_cast<long>(typed.size())};
+    // Keep the typed bytes when they already spell the start of the name, so
+    // the quote style and the inline hint stay the same.
+    if (decoded.literal && name.substr(0, decoded.value.size()) == decoded.value) {
+        result.text = typed;
+        mode = decoded.mode;
+        name.remove_prefix(decoded.value.size());
+    }
+    mode = append_literal(name, mode, offset == 0 && result.text.empty(), result.text);
+    if (directory) {
+        result.text += '/';
+        return result;
+    }
+    if (mode != QuoteMode::None) {
+        result.closing_quote = mode == QuoteMode::Double ? '"' : '\'';
+        result.text += result.closing_quote;
+    }
+    result.text += ' ';
+    return result;
+}
+
 std::vector<std::string> tokenize_command_line(const std::string& line) {
     return command_line_utils::tokenize_shell_words(line);
 }

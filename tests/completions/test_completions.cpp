@@ -407,6 +407,47 @@ static bool test_completed_path_encoding() {
                         R"(a\b$c\AB\q)", test_name, "decode each quoting style");
 }
 
+static bool test_complete_path_component() {
+    const char* test_name = "complete_path_component";
+    struct Case {
+        const char* raw_word;
+        const char* name;
+        bool directory;
+        const char* text;
+        long delete_before;
+    };
+    const Case cases[] = {
+        {"", "two words", false, R"(two\ words )", 0},
+        {"aa", "aa my file", false, R"(aa\ my\ file )", 2},
+        {R"(aa\ m)", "aa my file", false, R"(aa\ my\ file )", 5},
+        {R"("aa m)", "aa my file", false, R"("aa my file" )", 5},
+        {"'bb", "bb it's", false, R"('bb it'\''s' )", 3},
+        {R"("sub dir/fi)", "file one", false, R"(file one" )", 2},
+        {R"("sub dir/)", "file one", false, R"(file one" )", 0},
+        {R"('sub dir/)", "inner dir", true, "inner dir/", 0},
+        {R"(~/My\ D)", "My Docs", true, R"(My\ Docs/)", 5},
+        {R"("dq)", "dq$x`y`\"z\\w!v", false, R"("dq\$x\`y\`\"z\\w"\!"v" )", 3},
+        {"#j", "#jj", false, R"(\#jj )", 2},
+        {R"(\~t)", "~tt", false, R"(\~tt )", 3},
+        {"dir/#j", "#jj", false, "#jj ", 2},
+        {"$HO", "$HOME", false, R"(\$HOME )", 3},
+        {"oo", "oo\x1b[31mred", false, R"(oo$'\e[31mred' )", 2},
+        {"'tab", "tab\there", false, R"('tab'$'\there' )", 4},
+        {R"("q)", "q\nr", true, R"("q"$'\nr/)", 2},
+        {"AA", "aa b", false, R"(aa\ b )", 2},
+    };
+    for (const auto& item : cases) {
+        const auto completed =
+            completion_utils::complete_path_component(item.raw_word, item.name, item.directory);
+        if (!expect_streq(completed.text, item.text, test_name, item.raw_word)) {
+            return false;
+        }
+        EXPECT_TRUE(completed.delete_before == item.delete_before, test_name,
+                    "delete only the typed path component");
+    }
+    return true;
+}
+
 static bool test_tokenize_command_line() {
     const char* test_name = "tokenize_command_line";
     std::string line = "cmd \"arg with space\" 'single quoted' plain\\ space";
@@ -3126,6 +3167,7 @@ static const test_case_t kTests[] = {
     {"unquote_path_with_escaped_quote", test_unquote_path_with_escaped_quote},
     {"unquote_path_with_mixed_quote_segments", test_unquote_path_with_mixed_quote_segments},
     {"completed_path_encoding", test_completed_path_encoding},
+    {"complete_path_component", test_complete_path_component},
     {"tokenize_command_line", test_tokenize_command_line},
     {"tokenize_command_line_escaped_quotes", test_tokenize_command_line_escaped_quotes},
     {"tokenize_command_line_unterminated_quote", test_tokenize_command_line_unterminated_quote},

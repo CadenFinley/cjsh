@@ -212,9 +212,9 @@ bool add_command_completion(ic_completion_env_t* cenv, const std::string& candid
 constexpr int kHistoryCompletionHiddenExitCode = 127;
 
 bool add_path_completion(ic_completion_env_t* cenv, const char* source, long delete_before,
-                         const std::string& completion_suffix) {
+                         const std::string& completion_suffix, long delete_after = 0) {
     return completion_tracker::safe_add_completion_prim_with_source(
-        cenv, completion_suffix.c_str(), nullptr, nullptr, source, delete_before, 0);
+        cenv, completion_suffix.c_str(), nullptr, nullptr, source, delete_before, delete_after);
 }
 
 void determine_directory_target(const std::string& path, bool treat_as_directory,
@@ -263,13 +263,20 @@ struct CompletionEntry {
 };
 
 bool emit_file_completion(ic_completion_env_t* cenv, const CompletionEntry& entry,
-                          long delete_before) {
+                          const std::string& raw_word) {
     if (ic_stop_completing(cenv) || completion_tracker::completion_limit_hit()) {
         return false;
     }
-    std::string suffix = completion_utils::quote_path_if_needed(entry.filename);
-    suffix += entry.directory ? "/" : " ";
-    return add_path_completion(cenv, entry.source, delete_before, suffix) &&
+    const auto completed =
+        completion_utils::complete_path_component(raw_word, entry.filename, entry.directory);
+    // Quote pairing in the editor can leave the closing quote after the cursor. Reuse it.
+    long cursor = 0;
+    const char* input = ic_completion_input(cenv, &cursor);
+    const bool reuse_quote = completed.closing_quote != 0 && input != nullptr && cursor >= 0 &&
+                             static_cast<size_t>(cursor) < std::strlen(input) &&
+                             input[cursor] == completed.closing_quote;
+    return add_path_completion(cenv, entry.source, completed.delete_before, completed.text,
+                               reuse_quote ? 1 : 0) &&
            !ic_stop_completing(cenv);
 }
 
@@ -352,8 +359,8 @@ void process_command_candidates(
 }
 
 bool iterate_directory_entries(ic_completion_env_t* cenv, const std::filesystem::path& dir_path,
-                               const std::string& match_prefix, bool directories_only,
-                               bool skip_hidden_without_prefix,
+                               const std::string& match_prefix, const std::string& raw_word,
+                               bool directories_only, bool skip_hidden_without_prefix,
                                bool restrict_to_executables = false,
                                bool prioritize_runnable_entries = false) {
     namespace fs = std::filesystem;
@@ -363,9 +370,8 @@ bool iterate_directory_entries(ic_completion_env_t* cenv, const std::filesystem:
         return true;
     }
 
-    const long delete_before = static_cast<long>(match_prefix.length());
     auto emit_completion = [&](const CompletionEntry& entry) {
-        return emit_file_completion(cenv, entry, delete_before);
+        return emit_file_completion(cenv, entry, raw_word);
     };
 
     std::vector<CompletionEntry> deferred_entries;
@@ -1307,7 +1313,7 @@ struct HistoryCompletionBatch {
     std::vector<HistoryMatch> matches;
     struct FileMatch {
         CompletionEntry entry;
-        long delete_before;
+        std::string raw_word;
     };
     std::vector<FileMatch> file_matches;
 };
@@ -1749,7 +1755,7 @@ bool history_match_file_completion(const HistoryMatch& match, const std::string&
         return false;
     }
     info.filename = filename;
-    file_match = {std::move(info), static_cast<long>(match_prefix.size())};
+    file_match = {std::move(info), completion_prefix.substr(path_start)};
     return true;
 }
 
@@ -1808,7 +1814,7 @@ void add_history_file_completions(ic_completion_env_t* cenv, const HistoryComple
     // Emit the regular replacement before directory iteration consumes the result budget.
     // The tracker deduplicates the later file entry while preserving its usual metadata.
     for (const auto& match : batch.file_matches) {
-        if (!emit_file_completion(cenv, match.entry, match.delete_before)) {
+        if (!emit_file_completion(cenv, match.entry, match.raw_word)) {
             return;
         }
     }
@@ -1844,7 +1850,8 @@ void cjsh_filename_completer(ic_completion_env_t* cenv, const char* prefix) {
 
         try {
             if ((fs::exists(dir_path) && fs::is_directory(dir_path)) &&
-                (!iterate_directory_entries(cenv, dir_path, match_prefix, false, false))) {
+                (!iterate_directory_entries(cenv, dir_path, match_prefix, special_part, false,
+                                            false))) {
                 return false;
             }
 
@@ -1881,6 +1888,15 @@ void cjsh_filename_completer(ic_completion_env_t* cenv, const char* prefix) {
 
     if ((has_tilde && (special_part.length() == 1 || special_part[1] == '/')) ||
         (has_dash && (special_part.length() == 1 || special_part[1] == '/'))) {
+        // A bare "~" names the home directory itself, not an entry of its parent.
+        // A bare "-" is usually an option, so leave it to option completion.
+        if (special_part == "~") {
+            (void)add_path_completion(cenv, "directory", 1, "~/");
+            return;
+        }
+        if (special_part == "-") {
+            return;
+        }
         std::string unquoted_special = completion_utils::unquote_path(special_part);
         const std::string cwd = cjsh_filesystem::safe_current_directory();
         const std::string previous_directory = shell ? shell->get_previous_directory() : "";
@@ -1910,13 +1926,14 @@ void cjsh_filename_completer(ic_completion_env_t* cenv, const char* prefix) {
         try {
             if (fs::exists(dir_path) && fs::is_directory(dir_path)) {
                 bool had_completions_before = ic_has_completions(cenv);
-                if (!iterate_directory_entries(cenv, dir_path, "", directories_only, false,
-                                               restrict_to_executables, restrict_to_executables)) {
+                if (!iterate_directory_entries(cenv, dir_path, "", raw_path_input, directories_only,
+                                               false, restrict_to_executables,
+                                               restrict_to_executables)) {
                     return;
                 }
 
                 if ((directories_only && !ic_has_completions(cenv) && !had_completions_before) &&
-                    (!iterate_directory_entries(cenv, dir_path, "", false, false,
+                    (!iterate_directory_entries(cenv, dir_path, "", raw_path_input, false, false,
                                                 restrict_to_executables,
                                                 restrict_to_executables))) {
                     return;
@@ -1940,22 +1957,24 @@ void cjsh_filename_completer(ic_completion_env_t* cenv, const char* prefix) {
         if (fs::exists(dir_path) && fs::is_directory(dir_path)) {
             if (directories_only) {
                 bool had_completions_before = ic_has_completions(cenv);
-                if (!iterate_directory_entries(cenv, dir_path, match_prefix, true, true,
-                                               restrict_to_executables, restrict_to_executables)) {
+                if (!iterate_directory_entries(cenv, dir_path, match_prefix, raw_path_input, true,
+                                               true, restrict_to_executables,
+                                               restrict_to_executables)) {
                     return;
                 }
 
                 if ((!ic_has_completions(cenv) && !had_completions_before &&
                      match_prefix.empty()) &&
-                    (!iterate_directory_entries(cenv, dir_path, "", false, true,
+                    (!iterate_directory_entries(cenv, dir_path, "", raw_path_input, false, true,
                                                 restrict_to_executables,
                                                 restrict_to_executables))) {
                     return;
                 }
 
             } else {
-                if (!iterate_directory_entries(cenv, dir_path, match_prefix, false, true,
-                                               restrict_to_executables, restrict_to_executables)) {
+                if (!iterate_directory_entries(cenv, dir_path, match_prefix, raw_path_input, false,
+                                               true, restrict_to_executables,
+                                               restrict_to_executables)) {
                     return;
                 }
             }
