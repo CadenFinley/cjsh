@@ -259,8 +259,7 @@ bool test_control_characters() {
     std::string error;
     for (const char* output :
          {R"([{"command":"touch x #\u001b[2K\recho hello","description":"Prints hello"}])",
-          R"([{"command":"pwd"},{"command":"echo \u007f"}])",
-          R"([{"command":"echo \u009b2J"}])"}) {
+          R"([{"command":"pwd"},{"command":"echo \u007f"}])", R"([{"command":"echo \u009b2J"}])"}) {
         if (!expect(!agent_mode::parse_response(output, &response, &error) &&
                         error.find("control character") != std::string::npos,
                     "a command with a control character should be rejected") ||

@@ -609,8 +609,11 @@ bool print_agent_message(const std::string& raw_message, bool is_error) {
         std::cout.flush();
     }
     if (!g_pending_warning.empty()) {
-        print_error({ErrorType::RUNTIME_ERROR, ErrorSeverity::WARNING, "agent-mode",
-                     g_pending_warning, {}});
+        print_error({ErrorType::RUNTIME_ERROR,
+                     ErrorSeverity::WARNING,
+                     "agent-mode",
+                     g_pending_warning,
+                     {}});
         g_pending_warning.clear();
     }
     if (terminal_suspended) {

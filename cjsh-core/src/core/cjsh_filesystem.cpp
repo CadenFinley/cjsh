@@ -209,9 +209,9 @@ std::filesystem::path join_nonempty(const std::filesystem::path& base, const cha
 // first-use caches are consulted. the default config and cache roots are separate;
 // changing the configuration directory does not relocate cache storage.
 const std::filesystem::path& g_cjsh_config_path() {
-    static const std::filesystem::path path = config::config_directory.empty()
-                                                  ? join_nonempty(g_user_home_path(), ".config/cjsh")
-                                                  : std::filesystem::path(config::config_directory);
+    static const std::filesystem::path path =
+        config::config_directory.empty() ? join_nonempty(g_user_home_path(), ".config/cjsh")
+                                         : std::filesystem::path(config::config_directory);
     return path;
 }
 
@@ -314,7 +314,8 @@ const std::filesystem::path& g_cjsh_first_boot_path() {
 }
 
 const std::filesystem::path& g_cjsh_generated_completions_path() {
-    static const std::filesystem::path path = join_nonempty(g_cjsh_cache_path(), "generated_completions");
+    static const std::filesystem::path path =
+        join_nonempty(g_cjsh_cache_path(), "generated_completions");
     return path;
 }
 
