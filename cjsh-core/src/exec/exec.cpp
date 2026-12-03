@@ -2377,7 +2377,10 @@ CommandOutput execute_args_for_output_impl(const std::vector<std::string>& args,
 
 }  // namespace
 
-void exit_child_after_exception() noexcept {
+int exception_exit_status() noexcept {
+    if (SignalHandler::termination_signal() != 0) {
+        return 128 + SignalHandler::termination_signal();
+    }
     int status = config::is_posix_mode() ? 2 : 1;
     try {
         if (cjsh_env::exit_requested()) {
@@ -2390,6 +2393,14 @@ void exit_child_after_exception() noexcept {
                 status = parsed;
             }
         }
+    } catch (...) {
+    }
+    return status;
+}
+
+void exit_child_after_exception() noexcept {
+    const int status = exception_exit_status();
+    try {
         (void)std::cout.flush();
         (void)std::cerr.flush();
         (void)std::clog.flush();

@@ -26,27 +26,38 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-# An error in a command substitution ends its forked child. The error must not unwind
-# into the child's copy of the parent shell: that printed the error twice, and on
-# x86_64 release builds the child crashed with SIGSEGV (status 139).
+# An error in a forked child, such as a command substitution or a subshell, ends that
+# child. The error must not unwind into the child's copy of the parent shell: that
+# printed the error twice, and on x86_64 release builds the child crashed with SIGSEGV
+# (status 139). A subshell runs its EXIT trap after the error, as bash and dash do.
 CJSH=${1:-./build/release/cjsh}
+ERR="${TMPDIR:-/tmp}/cjsh-child-err.$$"
 passed=0
 failed=0
-for dialect in "" --posix; do
-    label=${dialect:-native}
-    expected=1
-    [ -n "$dialect" ] && expected=2
-    out=$("$CJSH" --no-config --no-system-paths $dialect \
-        -c 'set -u; x=$(echo $y); echo "status=$?"' 2>"${TMPDIR:-/tmp}/cjsh-child-err.$$")
-    count=$(grep -c 'parameter not set' "${TMPDIR:-/tmp}/cjsh-child-err.$$")
-    rm -f "${TMPDIR:-/tmp}/cjsh-child-err.$$"
-    if [ "$out" = "status=$expected" ] && [ "$count" -eq 1 ]; then
+
+# check LABEL DIALECT EXPECTED_OUTPUT SCRIPT
+check() {
+    out=$("$CJSH" --no-config --no-system-paths $2 -c "$4" 2>"$ERR" | tr '\n' ' ')
+    count=$(grep -c 'parameter not set' "$ERR")
+    if [ "$out" = "$3" ] && [ "$count" -eq 1 ]; then
         passed=$((passed + 1))
     else
-        printf 'FAIL: %s: set -u in a command substitution (output <%s>, %s error lines)\n' \
-            "$label" "$out" "$count"
+        printf 'FAIL: %s: %s (output <%s>, %s error lines)\n' "${2:-native}" "$1" "$out" "$count"
         failed=$((failed + 1))
     fi
+}
+
+for dialect in "" --posix; do
+    expected=1
+    [ -n "$dialect" ] && expected=2
+    check 'set -u in a command substitution' "$dialect" "status=$expected " \
+        'set -u; x=$(echo $y); echo "status=$?"'
+    check 'set -u in a subshell with an EXIT trap' "$dialect" "T status=$expected " \
+        '( trap "echo T" EXIT; set -u; for i in $y; do :; done ); echo "status=$?"'
+    # bash and dash give different statuses here. Only require that the child does not crash.
+    check 'set -u in an EXIT trap of a subshell' "$dialect" "T crashed=no " \
+        '( trap "echo T; echo \$z" EXIT; set -u ); [ $? -lt 128 ] && echo crashed=no'
 done
+rm -f "$ERR"
 printf 'CJSH_TEST_COUNTS passed=%s failed=%s skipped=0\n' "$passed" "$failed"
 [ "$failed" -eq 0 ]

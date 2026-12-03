@@ -561,7 +561,8 @@ int ShellScriptInterpreter::execute_subshell(const std::string& subshell_content
             exit_code =
                 execute_block(parser->parse_into_lines(subshell_content), true, preexpanded);
         } catch (...) {
-            exec_utils::exit_child_after_exception();
+            // Run the EXIT trap below, as bash and dash do after an error.
+            exit_code = exec_utils::exception_exit_status();
         }
         exit_code = read_exit_code_or(exit_code);
 
@@ -572,7 +573,11 @@ int ShellScriptInterpreter::execute_subshell(const std::string& subshell_content
         // exit() destroys function-local statics (including JobManager) before
         // the inherited shell cleanup callback, which then accesses freed state.
         // run shell hooks explicitly and leave C++ teardown to the parent.
-        shell->run_exit_handlers(exit_code);
+        try {
+            shell->run_exit_handlers(exit_code);
+        } catch (...) {
+            exec_utils::exit_child_after_exception();
+        }
         exit_code = read_exit_code_or(exit_code);
         (void)std::cout.flush();
         (void)std::cerr.flush();
