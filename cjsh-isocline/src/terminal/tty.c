@@ -1137,10 +1137,13 @@ typedef struct signal_handler_s {
     bool installed;
 } signal_handler_t;
 
+// SIGABRT restores the terminal before abort() ends the process. SIGCONT sets the
+// raw modes again, because a job-control parent can change them during a stop.
 static signal_handler_t sighandlers[] = {
     {.signum = SIGWINCH}, {.signum = SIGTERM}, {.signum = SIGINT},  {.signum = SIGQUIT},
     {.signum = SIGHUP},   {.signum = SIGSEGV}, {.signum = SIGTRAP}, {.signum = SIGBUS},
-    {.signum = SIGTSTP},  {.signum = SIGTTIN}, {.signum = SIGTTOU}, {.signum = 0}};
+    {.signum = SIGABRT},  {.signum = SIGTSTP}, {.signum = SIGTTIN}, {.signum = SIGTTOU},
+    {.signum = SIGCONT},  {.signum = 0}};
 
 static void sig_handler(int signum, siginfo_t* siginfo, void* uap);
 
@@ -1158,9 +1161,10 @@ static void sig_handler(int signum, siginfo_t* siginfo, void* uap) {
     const int saved_errno = errno;
     tty_t* tty = sig_tty;
     const bool resume_raw = (tty != NULL && tty->raw_enabled && signum != SIGWINCH);
-    if (signum == SIGWINCH) {
-        ic_notify_resize();
-    } else if (resume_raw) {
+    if (signum == SIGWINCH || (signum == SIGCONT && resume_raw)) {
+        ic_notify_resize();  // after a stop, other output may cover the input; redraw it all
+    }
+    if (resume_raw) {
         (void)tcsetattr(tty->fd_in, TCSANOW, &tty->orig_ios);
         tty->raw_enabled = false;
     }

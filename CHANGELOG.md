@@ -50,6 +50,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ### Fixed
 
+- Restore the terminal modes when cjsh ends by SIGABRT, and set the editor's raw modes again after SIGSTOP and SIGCONT. Before this fix, an abort left the terminal without echo, and typing after a resume went to the terminal in cooked mode.
 - Escape special characters and terminal control bytes in completed file names, including C1 controls and bytes that are not valid UTF-8. A completed name now reaches the command as the same bytes.
 - Read `$$'x'` as `$$` followed by `'x'` in `--posix` mode, as bash does. Before this fix, the shell printed `$x`.
 - Keep the quote style of a quoted or escaped word when Tab completes a file name, and replace only the typed path component. Before this fix, `"aa m<Tab>` and `aa\ m<Tab>` changed the argument, and `~<Tab>` deleted text before the word.

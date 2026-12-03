@@ -155,6 +155,33 @@ class TerminalRecoveryTests(unittest.TestCase):
         self.assertEqual(self.session.wait_for_exit(), -signal.SIGHUP)
         self.assertTrue(termios.tcgetattr(self.session.fd)[3] & termios.ICANON)
 
+    def test_external_sigabrt_restores_terminal_modes(self) -> None:
+        # assert(), std::terminate, and malloc checks also end in SIGABRT.
+        os.kill(self.session.pid, signal.SIGABRT)
+        self.assertEqual(self.session.wait_for_exit(timeout_s=15), -signal.SIGABRT)
+        modes = termios.tcgetattr(self.session.fd)[3]
+        for flag in (termios.ICANON, termios.ECHO, termios.ISIG):
+            self.assertTrue(modes & flag, "SIGABRT left the terminal in raw mode")
+
+    def test_stop_and_continue_restore_raw_editing(self) -> None:
+        start = len(self.session.output)
+        self.session.write(b"cho resumed-ok")
+        self.session.wait_for(b"resumed-ok", start)
+        os.kill(self.session.pid, signal.SIGSTOP)
+        time.sleep(0.2)
+        # A job-control parent shell sets its own cooked modes while cjsh is stopped.
+        modes = termios.tcgetattr(self.session.fd)
+        modes[0] |= termios.ICRNL
+        modes[3] |= termios.ICANON | termios.ECHO
+        termios.tcsetattr(self.session.fd, termios.TCSANOW, modes)
+        os.kill(self.session.pid, signal.SIGCONT)
+        self.session.pump(0.3)
+        start = len(self.session.output)
+        self.session.write(b"\x01e\r")
+        output_start = self.session.wait_for(b"resumed-ok\r\n", start)
+        self.session.wait_for_prompt(output_start, command_completed=True)
+        self.assert_prompt_recovered()
+
     def test_external_sigint_runs_trap_before_next_prompt(self) -> None:
         self.session.run_command(b"trap 'printf \"signal-trap-ran\\n\"' INT")
         start = len(self.session.output)
