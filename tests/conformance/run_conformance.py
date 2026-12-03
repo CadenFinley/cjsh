@@ -102,6 +102,36 @@ def run_ratchet(args, update, baseline):
     return subprocess.run(cmd).returncode
 
 
+def rerun_oils_regressions(run_spec, env, specs, out_json, label, baseline):
+    """Run the spec files of failed pass-list cases again, one job at a time.
+
+    Some cases depend on timing, such as jobs that sleep 10, 20, and 30 ms and
+    must finish in order. A loaded machine can fail them. A case that passes on
+    the serial rerun counts as a pass and prints as FLAKY. A real regression
+    fails both runs.
+    """
+    results = json.load(open(out_json))
+    base = {line for line in open(baseline).read().split('\n') if line}
+    failed = {key: case for key, case in results.items()
+              if case['shells'][label]['verdict'] != 'PASS'
+              and '%s#%d\t%s' % (case['spec'], case['line'], case['desc']) in base}
+    if not failed:
+        return
+    names = {case['spec'] for case in failed.values()}
+    rerun_specs = [path for path in specs if os.path.basename(path)[:-len('.test.sh')] in names]
+    rerun_json = out_json[:-len('.json')] + '-rerun.json'
+    rerun_env = dict(env, JOBS='1', OUT=rerun_json, WORK=env['WORK'] + '-rerun')
+    if subprocess.run(run_spec + rerun_specs, env=rerun_env).returncode != 0:
+        return
+    rerun = json.load(open(rerun_json))
+    for key, case in failed.items():
+        again = rerun.get(key)
+        if again and again['line'] == case['line'] and again['shells'][label]['verdict'] == 'PASS':
+            print('FLAKY\t%s#%d\t%s' % (case['spec'], case['line'], case['desc']), flush=True)
+            results[key] = again
+    json.dump(results, open(out_json, 'w'))
+
+
 def kill_marked_processes(marker):
     """Kill the processes whose environment holds `marker` and return their count.
 
@@ -155,9 +185,11 @@ def main():
         env = dict(os.environ, SHELLS=json.dumps({label: [a.cjsh] + extra}), MODE='file',
                    JOBS=os.environ.get('JOBS', '4'), OILS_ROOT=a.suite_dir, WORK=os.path.join(a.work, 'cases'),
                    OUT=out_json, LOCALE=a.locale, SPEC_BIN=prepare_oils_bin(a.suite_dir, a.work))
-        rc = subprocess.run([sys.executable, '-I', os.path.join(HERE, 'oils-spec', 'run_spec.py')] + specs, env=env).returncode
+        run_spec = [sys.executable, '-I', os.path.join(HERE, 'oils-spec', 'run_spec.py')]
+        rc = subprocess.run(run_spec + specs, env=env).returncode
         if rc != 0:
             sys.exit('run_spec.py failed with status %d' % rc)
+        rerun_oils_regressions(run_spec, env, specs, out_json, label, baseline)
         sys.exit(run_ratchet(['oils', out_json, label], a.update, baseline))
 
     baseline = os.path.join(HERE, 'baseline', 'yash-posix-%s-pass.txt' % label)

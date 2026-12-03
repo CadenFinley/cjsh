@@ -180,6 +180,7 @@ background#48	wait -n with nothing to wait for
 background#55	wait with jobspec syntax %nonexistent
 background#60	wait with invalid PID
 background#71	wait for N parallel jobs
+background#85	wait for N parallel jobs and check failure
 blog1#42	${1####}
 blog1#47	${1#'###'}
 blog1#8	${##}
