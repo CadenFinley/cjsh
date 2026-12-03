@@ -39,6 +39,7 @@ import argparse
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 
@@ -96,6 +97,34 @@ def run_ratchet(args, update, baseline):
     return subprocess.run(cmd).returncode
 
 
+def kill_marked_processes(marker):
+    """Kill the processes whose environment holds `marker` and return their count.
+
+    A yash case that hangs keeps its shells after the harness timeout ends the
+    harness. They hold the terminal and load the machine for later runs.
+    """
+    pids = []
+    if sys.platform == 'darwin':
+        out = subprocess.run(['ps', '-AE', '-ww', '-o', 'pid=,command='], capture_output=True,
+                             text=True).stdout
+        pids = [int(line.split(None, 1)[0]) for line in out.splitlines() if marker in line]
+    elif os.path.isdir('/proc'):
+        for entry in os.listdir('/proc'):
+            try:
+                if entry.isdigit() and marker.encode() in open('/proc/%s/environ' % entry, 'rb').read():
+                    pids.append(int(entry))
+            except OSError:
+                pass
+    killed = 0
+    for pid in pids:
+        try:
+            os.kill(pid, signal.SIGKILL)
+            killed += 1
+        except OSError:
+            pass
+    return killed
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('suite', choices=['oils', 'yash'])
@@ -128,9 +157,14 @@ def main():
 
     baseline = os.path.join(HERE, 'baseline', 'yash-posix-%s-pass.txt' % label)
     wrapper = os.path.join(a.work, 'cjsh-' + a.dialect)
-    env = dict(os.environ, WORK=a.work, YASH_SRC=a.suite_dir, HARNESS_SH=find_harness(a.suite_dir, a.harness))
+    run_id = '%d-%s' % (os.getpid(), label)
+    env = dict(os.environ, WORK=a.work, YASH_SRC=a.suite_dir, HARNESS_SH=find_harness(a.suite_dir, a.harness),
+               CJSH_YASH_RUN_ID=run_id)
     subprocess.run([os.path.join(HERE, 'yash-posix', 'make_cjsh_wrapper.sh'), a.cjsh, wrapper] + extra, env=env, check=True)
     rc = subprocess.run([os.path.join(HERE, 'yash-posix', 'run_all.sh'), label, wrapper], env=env).returncode
+    leftover = kill_marked_processes('CJSH_YASH_RUN_ID=' + run_id)
+    if leftover:
+        print('killed %d processes that hung yash cases left behind' % leftover)
     if rc != 0:
         sys.exit('run_all.sh failed with status %d' % rc)
     sys.exit(run_ratchet(['yash', os.path.join(a.work, label)], a.update, baseline))

@@ -206,6 +206,55 @@ class TerminalRecoveryTests(unittest.TestCase):
         session.write(b"\x01e\r")
         session.wait_for(b"resumed-ok\r\n", start)
 
+    def run_job_control_shell(self, script: str) -> bytes:
+        """Run `script` in `cjsh -i -m` on a new terminal, then report the foreground."""
+        import pty
+
+        script_file = Path(self.directory.name) / "job-control-script"
+        script_file.write_text(script, encoding="utf-8")
+        check = (
+            f"{shlex.quote(self.binary)} --no-source -i -m <{shlex.quote(str(script_file))} "
+            "2>/dev/null; "
+            f"{shlex.quote(sys.executable)} -c "
+            "'import os; print(\"foreground-restored\" if os.tcgetpgrp(0) == os.getpgrp() "
+            "else \"foreground-lost\")'"
+        )
+        pid, fd = pty.fork()
+        if pid == 0:
+            os.environ["HOME"] = self.directory.name
+            os.execv("/bin/sh", ["/bin/sh", "-c", check])
+        output = b""
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            try:
+                chunk = os.read(fd, 4096)
+            except OSError:
+                break
+            if not chunk:
+                break
+            output += chunk
+        os.close(fd)
+        os.waitpid(pid, 0)
+        return output
+
+    def test_exit_returns_terminal_to_original_group(self) -> None:
+        # A later shell on the same terminal needs the foreground back. Without it,
+        # that shell cannot take the terminal and a stopped child hangs it.
+        output = self.run_job_control_shell("true\n")
+        self.assertIn(b"foreground-restored", output, output)
+
+    def test_exec_returns_terminal_to_original_group(self) -> None:
+        output = self.run_job_control_shell("exec /usr/bin/true\n")
+        self.assertIn(b"foreground-restored", output, output)
+
+    def test_failed_exec_keeps_terminal_and_job_control(self) -> None:
+        output = self.run_job_control_shell(
+            "exec /nonexistent/cjsh-test-command\nset -o | grep monitor\necho still-here\n"
+        )
+        self.assertIn(b"still-here", output, output)
+        self.assertRegex(output, rb"monitor\s+on", output)
+        self.assertIn(b"foreground-restored", output, output)
+
     def test_external_sigint_runs_trap_before_next_prompt(self) -> None:
         self.session.run_command(b"trap 'printf \"signal-trap-ran\\n\"' INT")
         start = len(self.session.output)
