@@ -39,6 +39,8 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ## [Unreleased]
 
+## [1.5.14] - 2026-12-03
+
 ### Added
 
 - Add conformance tests with pass lists that only grow: the Oils spec files and the yash POSIX tests, in native and `--posix` mode. The Oils and yash checkouts stay outside the repository at pinned commits. A CI job runs them.
@@ -1192,7 +1194,8 @@ The v1.5.11 release did not complete. This release includes all changes since v1
 - Included JSON prompt themes, a shared-library plugin engine, and an optional built-in AI assistant.
 - Included CMake builds, installation helpers, and shell compatibility tests.
 
-[Unreleased]: https://github.com/CadenFinley/cjsh/compare/v1.5.13...HEAD
+[Unreleased]: https://github.com/CadenFinley/cjsh/compare/v1.5.14...HEAD
+[1.5.14]: https://github.com/CadenFinley/cjsh/compare/v1.5.13...v1.5.14
 [1.5.13]: https://github.com/CadenFinley/cjsh/compare/v1.5.12...v1.5.13
 [1.5.12]: https://github.com/CadenFinley/cjsh/compare/v1.5.10...v1.5.12
 [1.5.10]: https://github.com/CadenFinley/cjsh/compare/v1.5.9...v1.5.10
