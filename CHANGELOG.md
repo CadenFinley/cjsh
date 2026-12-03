@@ -51,7 +51,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Reject agent command suggestions that contain control characters. Show control characters in suggestion descriptions in caret notation.
 - Show control characters in agent answers, errors, and executor stderr in caret notation.
 - Document that other local users can read an agent request while the executor runs. Report `agent request too long` when the request does not fit in the executor arguments.
-- Show directory names, Git branch names, and the window title in the prompt as literal text. Limit the `[width=N]` markup to the terminal width.
+- Show directory names, Git branch names, and the window title in the prompt and in `PS4` trace lines as literal text. Limit the `[width=N]` markup to the terminal width.
 
 ## [1.5.14] - 2026-12-03
 

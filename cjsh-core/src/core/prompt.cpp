@@ -866,8 +866,24 @@ char to_ascii(std::uint8_t value) {
 std::string expand_prompt_string(const std::string& templ, PromptContext context) {
     std::string result;
     result.reserve(templ.size() + 16);
-    auto markup_value = [context](const std::string& value) {
-        return context == PromptContext::Trace ? value : literal_prompt_text(value);
+    std::string trace_text;
+    const bool trace = context == PromptContext::Trace;
+    Parser* trace_parser = trace && shell ? shell->get_parser() : nullptr;
+    auto flush_trace = [&] {
+        if (trace_parser != nullptr) {
+            trace_parser->expand_env_vars(result);
+        }
+        trace_text += result;
+        result.clear();
+    };
+    auto append_path = [&](const std::string& value) {
+        if (trace) {
+            // Keep path text outside expansion of the trace template.
+            flush_trace();
+            trace_text += caret_notation(value, false);
+        } else {
+            result += literal_prompt_text(value);
+        }
     };
 
     for (size_t i = 0; i < templ.size(); ++i) {
@@ -959,19 +975,24 @@ std::string expand_prompt_string(const std::string& templ, PromptContext context
                 result += get_version_full();
                 break;
             case 'w':
-                result += markup_value(get_cwd(true, false));
+                append_path(get_cwd(true, false));
                 break;
             case 'W':
-                result += markup_value(get_cwd(true, true));
+                append_path(get_cwd(true, true));
                 break;
             case 'p':
-                result += markup_value(get_abbreviated_cwd());
+                append_path(get_abbreviated_cwd());
                 break;
             case 'S':
                 result += status_symbol();
                 break;
             case 'g':
-                append_git_segment(result, context);
+                if (trace) {
+                    flush_trace();
+                    append_git_segment(trace_text, context);
+                } else {
+                    append_git_segment(result, context);
+                }
                 break;
             case '$':
                 result.push_back(prompt_dollar());
@@ -1007,6 +1028,10 @@ std::string expand_prompt_string(const std::string& templ, PromptContext context
         }
     }
 
+    if (trace) {
+        flush_trace();
+        return trace_text;
+    }
     return result;
 }
 
@@ -1060,14 +1085,7 @@ std::string render_prompt_eol_mark() {
 }
 
 std::string render_trace_prompt() {
-    std::string ps4 = get_ps("PS4", "+ ");
-    std::string trace_prompt = expand_prompt_string(ps4, PromptContext::Trace);
-    if (shell != nullptr) {
-        if (Parser* parser = shell->get_parser()) {
-            parser->expand_env_vars(trace_prompt);
-        }
-    }
-    return trace_prompt;
+    return expand_prompt_string(get_ps("PS4", "+ "), PromptContext::Trace);
 }
 
 std::string render_right_prompt() {

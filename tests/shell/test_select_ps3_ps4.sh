@@ -76,6 +76,19 @@ else
     fail_test "PS4 should expand shell variables at trace time, got: '$output'"
 fi
 
+# A directory name in PS4 is literal text. Before the fix, `\W` inserted the
+# name before variable expansion, so a directory named `$NAME` showed NAME's value.
+PS4_DIR=$(mktemp -d)
+mkdir "$PS4_DIR/\$PS4_MARK"
+output=$(cd "$PS4_DIR/\$PS4_MARK" &&
+    PS4_MARK=EXPANDED "$CJSH_PATH" -c 'PS4="${PS4_MARK} \W> "; set -x; : hello' 2>&1)
+rm -rf "$PS4_DIR"
+if [ "$output" = 'EXPANDED $PS4_MARK> : hello' ]; then
+    pass_test "PS4 shows a directory name as literal text"
+else
+    fail_test "PS4 should show the directory name '\$PS4_MARK' as text, got: '$output'"
+fi
+
 output=$(printf '2\n' | "$CJSH_PATH" -c 'select choice in alpha beta; do printf "choice=%s reply=%s\n" "$choice" "$REPLY"; break; done' 2>&1)
 if echo "$output" | grep -q '^1) alpha$' &&
    echo "$output" | grep -q '^2) beta$' &&
