@@ -83,10 +83,96 @@ static ssize_t utf8_char_width(const char* s, ssize_t n) {
     return (ssize_t)width;
 }
 
+// Buffers whose control characters show as visible glyphs. The editor input and
+// its temporary copies use this, so the layout helpers find them by address
+// instead of taking a flag through every call.
+static stringbuf_t* caret_buffers[8];
+
+// The number of follower bytes that a UTF-8 lead byte announces.
+static ssize_t utf8_follower_count(uint8_t lead) {
+    return lead >= 0xF0 ? 3 : lead >= 0xE0 ? 2 : lead >= 0xC0 ? 1 : 0;
+}
+
+// The end of the caret buffer that contains `s`, or NULL.
+static const char* caret_buffer_end(const char* s) {
+    for (size_t i = 0; s != NULL && i < sizeof(caret_buffers) / sizeof(caret_buffers[0]); i++) {
+        const stringbuf_t* b = caret_buffers[i];
+        if (b != NULL && b->buf != NULL && s >= b->buf && s < b->buf + b->count) {
+            return b->buf + b->count;
+        }
+    }
+    return NULL;
+}
+
+ic_private ssize_t str_caret_unit(const char* s, ssize_t* width) {
+    const char* end = caret_buffer_end(s);
+    if (end == NULL) {
+        return 0;
+    }
+    const uint8_t c = (uint8_t)s[0];
+    ssize_t unit = 0;
+    ssize_t glyph = 0;
+    if ((c < 0x20 && c != '\n') || c == 0x7F) {
+        unit = 1;  // C0 control or DEL: "^[" or "^?"
+        glyph = 2;
+    } else if (c == 0xC2 && s + 1 < end && (uint8_t)s[1] >= 0x80 && (uint8_t)s[1] <= 0x9F) {
+        unit = 2;  // C1 control U+0080..U+009F: "<9b>"
+        glyph = 4;
+    } else if (c >= 0x80 && c <= 0x9F) {
+        unit = 1;  // a stray byte that an 8-bit terminal reads as a C1 control: "<9b>"
+        glyph = 4;
+    }
+    if (width != NULL) {
+        *width = glyph;
+    }
+    return unit;
+}
+
+ic_private ssize_t str_caret_glyph(const char* s, char out[5]) {
+    ssize_t width = 0;
+    const ssize_t unit = str_caret_unit(s, &width);
+    if (unit == 0) {
+        return 0;
+    }
+    if (width == 2) {
+        out[0] = '^';
+        out[1] = (char)(s[0] == 0x7F ? '?' : s[0] + 0x40);
+        return 2;
+    }
+    static const char kHex[] = "0123456789abcdef";
+    const uint8_t code = (uint8_t)s[unit - 1];
+    out[0] = '<';
+    out[1] = kHex[code >> 4];
+    out[2] = kHex[code & 0xF];
+    out[3] = '>';
+    return 4;
+}
+
+ic_private void sbuf_set_caret_controls(stringbuf_t* sbuf, bool enable) {
+    if (sbuf == NULL) {
+        return;
+    }
+    for (size_t i = 0; i < sizeof(caret_buffers) / sizeof(caret_buffers[0]); i++) {
+        if (caret_buffers[i] == sbuf) {
+            caret_buffers[i] = NULL;
+        }
+    }
+    for (size_t i = 0; enable && i < sizeof(caret_buffers) / sizeof(caret_buffers[0]); i++) {
+        if (caret_buffers[i] == NULL) {
+            caret_buffers[i] = sbuf;
+            break;
+        }
+    }
+}
+
 // The column width of a codepoint (0, 1, or 2)
 static ssize_t char_column_width(const char* s, ssize_t n) {
     if (s == NULL || n <= 0) {
         return 0;
+    }
+    ssize_t caret_width = 0;
+    if (str_caret_unit(s, &caret_width) == n) {
+        return caret_width;
     } else if ((uint8_t)(*s) < ' ') {
         return 0;  // also for CSI escape sequences
     } else if ((uint8_t)(*s) < 0x7F) {
@@ -171,6 +257,13 @@ ic_private ssize_t str_prev_ofs(const char* s, ssize_t pos, ssize_t* width) {
             }
             ofs++;
         }
+        // In a caret buffer, followers belong to a character only after a lead byte.
+        // Otherwise the last byte is a stray byte with its own glyph.
+        if (ofs > 1 && caret_buffer_end(s + pos - 1) != NULL &&
+            ((uint8_t)s[pos - ofs] < 0xC0 ||
+             ofs - 1 > utf8_follower_count((uint8_t)s[pos - ofs]))) {
+            ofs = 1;
+        }
     }
     if (width != NULL) {
         *width = char_column_width(s + (pos - ofs), ofs);
@@ -234,12 +327,18 @@ ic_private bool skip_esc(const char* s, ssize_t len, ssize_t* esclen) {
 ic_private ssize_t str_next_ofs(const char* s, ssize_t len, ssize_t pos, ssize_t* cwidth) {
     ssize_t ofs = 0;
     if (s != NULL && len > pos) {
-        if (skip_esc(s + pos, len - pos, &ofs)) {
+        if ((ofs = str_caret_unit(s + pos, NULL)) > 0) {
+            // each control character is one visible glyph, also ESC
+        } else if (skip_esc(s + pos, len - pos, &ofs)) {
             // skip escape sequence
         } else {
             ofs = 1;
-            // utf8 extended character?
-            while (len > pos + ofs) {
+            // utf8 extended character? In a caret buffer, only a lead byte takes
+            // follower bytes, because a stray byte has its own glyph there.
+            // A caret buffer also limits the followers to the count that the lead gives.
+            const bool strict = (caret_buffer_end(s + pos) != NULL);
+            const ssize_t max_ofs = 1 + utf8_follower_count((uint8_t)s[pos]);
+            while ((!strict || ofs < max_ofs) && len > pos + ofs) {
                 uint8_t u = (uint8_t)s[pos + ofs];
                 if (u < 0x80 || u > 0xBF) {
                     break;  // break if not a follower
@@ -684,6 +783,7 @@ static void sbuf_done(stringbuf_t* sbuf) {
 }
 
 ic_private void sbuf_free(stringbuf_t* sbuf) {
+    sbuf_set_caret_controls(sbuf, false);
     if (sbuf == NULL) {
         return;
     }

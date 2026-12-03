@@ -35,7 +35,9 @@ reader, so a slow runner or interpreter does not fail the check. In a directory 
 each key takes at most 20% longer than in an empty directory. The time of a
 key is the time from the key to the last screen update that it causes.
 Completion work costs about 2 ms for each key even in an empty directory, so
-the time without completions is printed for reference only.
+the time without completions is printed for reference only. With 2,000 command
+words in the buffer, a relative PATH entry must not make each key slower,
+because the editor checks every command word on each redraw.
 Sanitizer builds check the process counts and skip the time limits.
 """
 
@@ -257,6 +259,48 @@ def key_times(binary: str, home: Path, directory: Path, word: str, *extra: str) 
         session.close()
 
 
+def redraw_time(binary: str, home: Path, path_value: str) -> float:
+    # Pass PATH through the environment. An assignment in cjsh would expand its "~".
+    saved_path = os.environ["PATH"]
+    os.environ["PATH"] = path_value
+    try:
+        # Keep syntax highlighting on: it runs the command checks on each key.
+        session = IdleHookSession(
+            binary, str(home), editor_args=["--no-prompt-vars", "--no-history"],
+            terminal_size=(24, 160),
+        )
+        session.wait_for_prompt(0)
+    finally:
+        os.environ["PATH"] = saved_path
+    try:
+        session.run_command(b"PS1='lt> '; unset RPS1 RPROMPT PS1_FINAL RPS1_FINAL")
+        words = "; ".join(f"zq{number:04d}cmd" for number in range(2000)).encode()
+        start = len(session.output)
+        session.write(b"\x1b[200~" + words + b"\x1b[201~")
+        wait_until_idle(session, b"zq1999cmd", start, idle_s=0.3, timeout_s=30)
+        times = []
+        for key in range(12):
+            start = len(session.output)
+            pressed = time.monotonic()
+            session.write(b"x" if key % 2 == 0 else b"\x7f")
+            times.append(wait_until_idle(session, b"", start) - pressed)
+        return statistics.median(times)
+    finally:
+        session.close()
+
+
+def check_relative_path_redraw(binary: str, root: Path) -> None:
+    home = root / "home-redraw"
+    home.mkdir()
+    absolute = redraw_time(binary, home, "/usr/bin:/bin")
+    relative = redraw_time(binary, home, "/usr/bin:/bin:~/relative-bin")
+    check_time(
+        relative <= absolute * KEY_LIMIT_RATIO + 0.002,
+        f"a key with 2,000 command words took {relative * 1000:.1f} ms with a relative PATH "
+        f"entry and {absolute * 1000:.1f} ms without it (limit 120% + 2 ms)",
+    )
+
+
 def check_large_directory(binary: str, root: Path) -> None:
     home = root / "home-keys"
     home.mkdir()
@@ -283,6 +327,7 @@ def main(binary: str) -> int:
         root = Path(temp)
         check_documentation_lookup(binary, root)
         check_large_directory(binary, root)
+        check_relative_path_redraw(binary, root)
     print(f"CJSH_TEST_COUNTS passed={counts['passed']} failed={counts['failed']} "
           f"skipped={counts['skipped']}")
     return 1 if counts["failed"] else 0

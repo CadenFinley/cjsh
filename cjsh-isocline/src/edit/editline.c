@@ -943,6 +943,7 @@ static bool edit_handle_mouse_click(ic_env_t* env, editor_t* eb, const char* ren
     if (active_hint != NULL && active_hint[0] != '\0') {
         display_input_with_hint = sbuf_new(eb->mem);
         if (display_input_with_hint != NULL) {
+            sbuf_set_caret_controls(display_input_with_hint, true);  // measure as drawn
             sbuf_replace(display_input_with_hint, sbuf_string(eb->input));
             display_hint_len = ic_strlen(active_hint);
             if (display_hint_len > 0) {
@@ -1494,6 +1495,58 @@ static ssize_t edit_decode_codepoint(const char* text, ssize_t len, ssize_t offs
 static void edit_write_row_text(ic_env_t* env, const char* text, ssize_t len, const attr_t* attrs,
                                 bool in_extra) {
     if (env == NULL || text == NULL || len <= 0) {
+        return;
+    }
+
+    // Step by whole characters: UTF-8 text also contains bytes 0x80..0x9f.
+    ssize_t extra_columns = 0;
+    for (ssize_t i = 0; i < len;) {
+        ssize_t width = 0;
+        const ssize_t unit = str_caret_unit(text + i, &width);
+        extra_columns += (unit > 0 ? width - unit : 0);
+        const ssize_t step = (unit > 0 ? unit : str_next_ofs(text, len, i, NULL));
+        i += (step > 0 ? step : 1);
+    }
+    if (extra_columns > 0) {
+        // Write each control character as its glyph, with the character's attribute.
+        const ssize_t shown_len = len + extra_columns;
+        // One more byte for a terminator: the terminal writer may read it.
+        char* shown = mem_malloc_tp_n(env->mem, char, shown_len + 1);
+        attr_t* shown_attrs = (attrs == NULL ? NULL : mem_malloc_tp_n(env->mem, attr_t, shown_len));
+        const bool allocated = (shown != NULL && (attrs == NULL || shown_attrs != NULL));
+        ssize_t n = 0;
+        for (ssize_t i = 0; i < len;) {
+            char glyph[5];
+            const ssize_t glyph_len = str_caret_glyph(text + i, glyph);
+            ssize_t step =
+                (glyph_len > 0 ? str_caret_unit(text + i, NULL) : str_next_ofs(text, len, i, NULL));
+            step = (step > 0 ? step : 1);
+            const char* out = (glyph_len > 0 ? glyph : text + i);
+            const ssize_t out_len = (glyph_len > 0 ? glyph_len : step);
+            if (!allocated) {
+                // Keep the columns that the cursor model expects even without memory.
+                for (ssize_t k = 0; glyph_len > 0 && k < glyph_len; k++) {
+                    term_write_n(env->term, "?", 1);
+                }
+                if (glyph_len == 0) {
+                    term_write_n(env->term, out, out_len);
+                }
+            } else {
+                for (ssize_t k = 0; k < out_len; k++) {
+                    if (shown_attrs != NULL) {
+                        shown_attrs[n] = attrs[i];
+                    }
+                    shown[n++] = out[k];
+                }
+            }
+            i += step;
+        }
+        if (allocated) {
+            shown[n] = '\0';
+            edit_write_row_text(env, shown, n, shown_attrs, in_extra);
+        }
+        mem_free(env->mem, shown_attrs);
+        mem_free(env->mem, shown);
         return;
     }
 
@@ -2273,7 +2326,8 @@ static bool edit_resize(ic_env_t* env, editor_t* eb) {
     const ssize_t newtermh = term_get_height(env->term);
     const bool width_changed = (eb->termw != newtermw);
     const bool height_changed = (eb->termh != newtermh);
-    if (!width_changed && !height_changed) {
+    const bool redraw_requested = tty_take_redraw_request(env->tty);
+    if (!width_changed && !height_changed && !redraw_requested) {
         return false;
     }
 
@@ -2284,6 +2338,21 @@ static bool edit_resize(ic_env_t* env, editor_t* eb) {
     eb->input_scrollbar_cursor_query_attempted = false;
     eb->termh = newtermh;
     if (!width_changed) {
+        if (redraw_requested && !height_changed) {
+            // Other programs may have written during the stop, so the old cursor row
+            // is unknown. Draw the prompt and input again on a new line instead of
+            // moving up into their output, as a notification flush does.
+            term_write(env->term, "\r\n");
+            eb->cur_row = 0;
+            eb->cur_rows = 1;
+            eb->input_rows = 1;
+            eb->view_first_row = 0;
+            eb->view_rows = 1;
+            eb->view_input_rows = 1;
+            term_reset_line_state(env->term);
+            term_start_of_line(env->term);
+            redraw_prompt_prefix_lines(env, eb);
+        }
         if (eb->completion_auto_menu_visible) {
             edit_refresh_completion_auto_menu(env, eb, false);
         } else if (!eb->completion_menu_active) {
@@ -4133,6 +4202,8 @@ static char* edit_line(ic_env_t* env, const char* prompt_text, const char* inlin
     memset(&eb, 0, sizeof(eb));
     eb.mem = env->mem;
     eb.input = sbuf_new(env->mem);
+    // Show control bytes in the input as "^[" so they never reach the terminal raw.
+    sbuf_set_caret_controls(eb.input, true);
     eb.extra = sbuf_new(env->mem);
     eb.status = sbuf_new(env->mem);
     eb.hint = sbuf_new(env->mem);

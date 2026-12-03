@@ -1773,6 +1773,32 @@ static char* history_metadata_decode_escaped(history_t* h, const char* encoded) 
     return out;
 }
 
+// Read one line with its newline into `line`. A header holds the percent-encoded
+// working directory, so it can be much longer than PATH_MAX. A longer line is read
+// to its end and returned empty, so a damaged file cannot make it grow without limit.
+static bool history_read_header_line(FILE* f, stringbuf_t* line) {
+    const ssize_t max_header_length = 64 * 1024;
+    sbuf_clear(line);
+    bool too_long = false;
+    bool read_any = false;
+    int c;
+    while ((c = fgetc(f)) != EOF) {
+        read_any = true;
+        if (!too_long) {
+            const ssize_t before = sbuf_len(line);
+            (void)sbuf_append_char(line, (char)c);
+            too_long = (sbuf_len(line) != before + 1 || sbuf_len(line) > max_header_length);
+        }
+        if (c == '\n') {
+            break;
+        }
+    }
+    if (too_long) {
+        sbuf_clear(line);
+    }
+    return read_any && !ferror(f);
+}
+
 static bool history_parse_metadata_header_line(history_t* h, history_entry_t* entry,
                                                const char* header_line) {
     if (h == NULL || entry == NULL || header_line == NULL) {
@@ -1918,8 +1944,14 @@ static bool history_collect_disk_entries(history_t* h, history_list_t* list, boo
         return false;
     }
 
+    stringbuf_t* header = sbuf_new(h->mem);
+    if (header == NULL) {
+        sbuf_free(sbuf);
+        (void)history_close_stream(f);
+        return false;
+    }
+
     bool success = true;
-    char header_buf[512];
     while (success) {
         if (feof(f)) {
             clearerr(f);
@@ -1952,16 +1984,21 @@ static bool history_collect_disk_entries(history_t* h, history_list_t* list, boo
                 break;
             }
             errno = 0;
-            if (fgets(header_buf, sizeof(header_buf), f) == NULL) {
-                if (ferror(f)) {
+            if (!history_read_header_line(f, header)) {
+                if (ferror(f) || !feof(f)) {
                     success = false;
                 }
                 break;
             }
 
-            if (!history_parse_metadata_header_line(h, &entry, header_buf)) {
+            if (sbuf_len(header) == 0 ||
+                !history_parse_metadata_header_line(h, &entry, sbuf_string(header))) {
                 history_entry_clear(h, &entry);
                 continue;
+            }
+            if (feof(f)) {  // a header at the end of the file has no command
+                history_entry_clear(h, &entry);
+                break;
             }
 
             long pos_after_header = ftell(f);
@@ -2020,6 +2057,7 @@ static bool history_collect_disk_entries(history_t* h, history_list_t* list, boo
         if (!history_entry_normalize_metadata(h, &entry, history_entry_frequency(&entry))) {
             history_entry_clear(h, &entry);
             history_list_free(h, list);
+            sbuf_free(header);
             sbuf_free(sbuf);
             (void)history_close_stream(f);
             return false;
@@ -2027,11 +2065,14 @@ static bool history_collect_disk_entries(history_t* h, history_list_t* list, boo
 
         if (!history_list_append(h, list, entry)) {
             history_list_free(h, list);
+            sbuf_free(header);
             sbuf_free(sbuf);
             (void)history_close_stream(f);
             return false;
         }
     }
+
+    sbuf_free(header);
 
     sbuf_free(sbuf);
     bool close_ok = history_close_stream(f);

@@ -155,6 +155,57 @@ class TerminalRecoveryTests(unittest.TestCase):
         self.assertEqual(self.session.wait_for_exit(), -signal.SIGHUP)
         self.assertTrue(termios.tcgetattr(self.session.fd)[3] & termios.ICANON)
 
+    def test_external_sigabrt_restores_terminal_modes(self) -> None:
+        # assert(), std::terminate, and malloc checks also end in SIGABRT.
+        os.kill(self.session.pid, signal.SIGABRT)
+        self.assertEqual(self.session.wait_for_exit(timeout_s=15), -signal.SIGABRT)
+        modes = termios.tcgetattr(self.session.fd)[3]
+        for flag in (termios.ICANON, termios.ECHO, termios.ISIG):
+            self.assertTrue(modes & flag, "SIGABRT left the terminal in raw mode")
+
+    def test_stop_and_continue_restore_raw_editing(self) -> None:
+        start = len(self.session.output)
+        self.session.write(b"cho resumed-ok")
+        self.session.wait_for(b"resumed-ok", start)
+        os.kill(self.session.pid, signal.SIGSTOP)
+        time.sleep(0.2)
+        # A job-control parent shell sets its own cooked modes while cjsh is stopped.
+        modes = termios.tcgetattr(self.session.fd)
+        modes[0] |= termios.ICRNL
+        modes[3] |= termios.ICANON | termios.ECHO
+        termios.tcsetattr(self.session.fd, termios.TCSANOW, modes)
+        start = len(self.session.output)
+        os.kill(self.session.pid, signal.SIGCONT)
+        # Other output can cover the input during a stop, so cjsh redraws it at once.
+        self.session.wait_for_normalized(b"cjsh> cho resumed-ok", start)
+        start = len(self.session.output)
+        self.session.write(b"\x01e\r")
+        output_start = self.session.wait_for(b"resumed-ok\r\n", start)
+        self.session.wait_for_prompt(output_start, command_completed=True)
+        self.assert_prompt_recovered()
+
+    def test_continue_redraws_multiline_prompt(self) -> None:
+        # PS1 needs prompt variables, which the default test session turns off.
+        session = IdleHookSession(
+            self.binary, self.directory.name,
+            editor_args=["--no-completions", "--no-syntax-highlighting", "--no-history"],
+        )
+        self.addCleanup(session.close)
+        session.wait_for_prompt(0)
+        session.run_command(b"PS1=$'header-line\\ncjsh> '")
+        start = len(session.output)
+        session.write(b"cho resumed-ok")
+        session.wait_for(b"resumed-ok", start)
+        os.kill(session.pid, signal.SIGSTOP)
+        time.sleep(0.2)
+        start = len(session.output)
+        os.kill(session.pid, signal.SIGCONT)
+        # Both prompt lines and the input appear again below anything a parent printed.
+        session.wait_for_normalized(b"header-line\ncjsh> cho resumed-ok", start)
+        start = len(session.output)
+        session.write(b"\x01e\r")
+        session.wait_for(b"resumed-ok\r\n", start)
+
     def test_external_sigint_runs_trap_before_next_prompt(self) -> None:
         self.session.run_command(b"trap 'printf \"signal-trap-ran\\n\"' INT")
         start = len(self.session.output)

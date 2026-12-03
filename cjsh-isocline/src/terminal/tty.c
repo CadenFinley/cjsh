@@ -110,6 +110,9 @@ struct tty_s {
     bool wake_pipe_initialized;
     bool paste_mode;
     tty_mouse_event_t last_mouse_event;
+    // Set on SIGCONT: redraw even at the same size. Keep new fields at the end: tests
+    // mirror the first fields of this struct.
+    volatile sig_atomic_t redraw_request;
 };
 
 #if !defined(_WIN32)
@@ -293,6 +296,18 @@ ic_private bool tty_read_timeout(tty_t* tty, long timeout_ms, code_t* code) {
         tty->key_serial++;
     }
     return read;
+}
+
+ic_private bool tty_take_redraw_request(tty_t* tty) {
+#if !defined(_WIN32)
+    if (tty != NULL && tty->redraw_request != 0) {
+        tty->redraw_request = 0;
+        return true;
+    }
+#else
+    ic_unused(tty);
+#endif
+    return false;
 }
 
 ic_private unsigned long tty_key_serial(const tty_t* tty) {
@@ -1137,10 +1152,13 @@ typedef struct signal_handler_s {
     bool installed;
 } signal_handler_t;
 
+// SIGABRT restores the terminal before abort() ends the process. SIGCONT sets the
+// raw modes again, because a job-control parent can change them during a stop.
 static signal_handler_t sighandlers[] = {
     {.signum = SIGWINCH}, {.signum = SIGTERM}, {.signum = SIGINT},  {.signum = SIGQUIT},
     {.signum = SIGHUP},   {.signum = SIGSEGV}, {.signum = SIGTRAP}, {.signum = SIGBUS},
-    {.signum = SIGTSTP},  {.signum = SIGTTIN}, {.signum = SIGTTOU}, {.signum = 0}};
+    {.signum = SIGABRT},  {.signum = SIGTSTP}, {.signum = SIGTTIN}, {.signum = SIGTTOU},
+    {.signum = SIGCONT},  {.signum = 0}};
 
 static void sig_handler(int signum, siginfo_t* siginfo, void* uap);
 
@@ -1157,10 +1175,17 @@ static void sig_handler(int signum, siginfo_t* siginfo, void* uap) {
     ic_unused(uap);
     const int saved_errno = errno;
     tty_t* tty = sig_tty;
-    const bool resume_raw = (tty != NULL && tty->raw_enabled && signum != SIGWINCH);
-    if (signum == SIGWINCH) {
+    // A shell can resume cjsh in the background. Leave its terminal modes alone then.
+    const bool foreground =
+        (signum != SIGCONT || (tty != NULL && tcgetpgrp(tty->fd_in) == getpgrp()));
+    const bool resume_raw = (tty != NULL && tty->raw_enabled && signum != SIGWINCH && foreground);
+    if (signum == SIGCONT && resume_raw) {
+        tty->redraw_request = 1;  // after a stop, other output may cover the input
+    }
+    if (signum == SIGWINCH || (signum == SIGCONT && resume_raw)) {
         ic_notify_resize();
-    } else if (resume_raw) {
+    }
+    if (resume_raw) {
         (void)tcsetattr(tty->fd_in, TCSANOW, &tty->orig_ios);
         tty->raw_enabled = false;
     }
