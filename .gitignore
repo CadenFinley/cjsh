@@ -46,3 +46,13 @@ CMakeCache.txt
 CMakeFiles/
 cmake_install.cmake
 Makefile
+
+# Local AI agent setup
+.agents/
+.claude/
+.codex/
+.mcp.json
+AGENTS.md
+AGENTS.override.md
+CLAUDE.md
+CLAUDE.local.md
