@@ -95,6 +95,7 @@ struct tty_s {
     bool typeahead_capture_mode;
     bool typeahead_crlf_swapped;
     long esc_initial_timeout;
+    unsigned long key_serial;  // counts the codes that tty_read_timeout returned
 
     long esc_timeout;
 #if defined(_WIN32)
@@ -284,7 +285,21 @@ static code_t tty_read_utf8(tty_t* tty, uint8_t c0) {
 
 static bool tty_code_pop(tty_t* tty, code_t* code);
 
+static bool tty_read_timeout_code(tty_t* tty, long timeout_ms, code_t* code);
+
 ic_private bool tty_read_timeout(tty_t* tty, long timeout_ms, code_t* code) {
+    const bool read = tty_read_timeout_code(tty, timeout_ms, code);
+    if (read) {
+        tty->key_serial++;
+    }
+    return read;
+}
+
+ic_private unsigned long tty_key_serial(const tty_t* tty) {
+    return tty->key_serial;
+}
+
+static bool tty_read_timeout_code(tty_t* tty, long timeout_ms, code_t* code) {
     while (true) {
         tty_clear_last_mouse_event(tty);
 

@@ -31,12 +31,26 @@
 
 #include <cstddef>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace completion_utils {
 
 std::string quote_path_if_needed(const std::string& path);
 std::string unquote_path(const std::string& path);
+
+struct CompletedPath {
+    std::string text;
+    long delete_before = 0;
+    // The quote that was open at the cursor when `text` no longer leaves it open.
+    char closing_quote = 0;
+};
+
+// Replace the last path component of the typed word `raw_word` with `name`.
+// The result keeps the open quote style and reads back as the exact name.
+// A directory ends with '/'. A file closes any open quote and ends with a space.
+CompletedPath complete_path_component(std::string_view raw_word, std::string_view name,
+                                      bool directory);
 std::vector<std::string> tokenize_command_line(const std::string& line);
 size_t find_last_unquoted_space(const std::string& str);
 std::string normalize_for_comparison(const std::string& value);

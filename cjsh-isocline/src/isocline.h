@@ -169,6 +169,10 @@ void ic_notify_resize(void);
 /// and deferred until an open menu or bracketed paste finishes.
 void ic_notify_readline(void);
 
+/// Return a number that changes each time the editor reads a key or event.
+/// Returns 0 when no terminal input exists. Completers use it to tell key presses apart.
+unsigned long ic_key_serial(void);
+
 typedef void(ic_readline_event_fun_t)(void* arg);
 /// The callback runs on the readline thread and may queue notifications. It must
 /// not write directly to the terminal or recursively call readline.

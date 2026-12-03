@@ -49,6 +49,19 @@ class ScopedCompletionDocumentationLookup {
     ScopedCompletionDocumentationLookup& operator=(const ScopedCompletionDocumentationLookup&) =
         delete;
 };
+// Limit how many manual-page readers may start while this object exists.
+// A lookup that would exceed the limit counts as not cached yet.
+class ScopedDocumentationFetchBudget {
+   public:
+    explicit ScopedDocumentationFetchBudget(long fetches);
+    ~ScopedDocumentationFetchBudget();
+    ScopedDocumentationFetchBudget(const ScopedDocumentationFetchBudget&) = delete;
+    ScopedDocumentationFetchBudget& operator=(const ScopedDocumentationFetchBudget&) = delete;
+    long remaining() const;
+
+   private:
+    long previous_;
+};
 struct CompletionCacheTargetResult {
     bool generated{false};
     std::vector<std::string> discovered_targets;

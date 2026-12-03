@@ -572,8 +572,7 @@ const std::vector<std::string>& Parser::prepare_interactive_input(const std::str
 // dispatch and interactive completeness checks see the same boundaries.
 std::vector<std::string> Parser::parse_into_lines(const std::string& source) {
     bool incomplete_documents = false;
-    std::string rewritten =
-        config::is_posix_mode() && source.find("$'") != std::string::npos ? source : "";
+    std::string rewritten = source.find("$'") != std::string::npos ? source : "";
     if (config::is_posix_mode() && source.find("<<") != std::string::npos) {
         std::map<std::string, std::string> documents;
         rewritten =
@@ -858,9 +857,15 @@ std::vector<std::string> Parser::parse_into_lines(const std::string& source) {
 
         if (!rewritten.empty() && !line_is_comment && !in_quotes && c == '$' &&
             i + 1 < script.size() && script[i + 1] == '\'' && !is_char_escaped(script, i)) {
+            // In "$$'x'" the second '$' belongs to "$$", so it does not start $'...'.
+            size_t dollars_before = 0;
+            while (dollars_before < i && script[i - dollars_before - 1] == '$' &&
+                   !is_char_escaped(script, i - dollars_before - 1)) {
+                ++dollars_before;
+            }
             size_t end = i;
             std::string quoted;
-            if (decode_dollar_single_quote(script, i, end, quoted)) {
+            if (dollars_before % 2 == 0 && decode_dollar_single_quote(script, i, end, quoted)) {
                 rewritten.replace(i, end - i, quoted);
                 c = script[i];
             }

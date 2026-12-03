@@ -108,6 +108,19 @@ std::unordered_map<std::string, std::string> g_summary_cache;
 std::unordered_set<std::string> g_passive_cache_misses;
 std::optional<cjsh_filesystem::FileSnapshot> g_documentation_directory_snapshot;
 thread_local size_t g_documentation_lookup_depth = 0;
+thread_local long g_documentation_fetch_budget = -1;  // -1 means no limit
+thread_local bool g_documentation_fetch_refused = false;
+
+bool take_documentation_fetch() {
+    if (g_documentation_fetch_budget == 0) {
+        g_documentation_fetch_refused = true;
+        return false;
+    }
+    if (g_documentation_fetch_budget > 0) {
+        --g_documentation_fetch_budget;
+    }
+    return true;
+}
 std::optional<std::string> lookup_summary_cache(const std::string& key) {
     std::lock_guard<std::mutex> lock(g_cache_mutex);
     auto it = g_summary_cache.find(key);
@@ -1025,7 +1038,7 @@ bool write_cache_entries(const std::filesystem::path& path, const std::string& d
 }
 
 std::string fetch_man_page_text(const std::string& target) {
-    std::vector<std::vector<std::string>> attempts;
+    std::string man = "man";
     if (cjsh_env::shell_variable_is_set("CJSH_MAN_PATH")) {
         std::string env_path = cjsh_env::get_shell_variable_value("CJSH_MAN_PATH");
         std::filesystem::path man_path = cjsh_filesystem::normalize_override_path(env_path);
@@ -1033,19 +1046,20 @@ std::string fetch_man_page_text(const std::string& target) {
         if (man_path.empty() || !std::filesystem::exists(man_path, ec)) {
             return {};
         }
-        std::string man_path_string = man_path.string();
-        attempts = {{man_path_string, "-P", "cat", target}, {man_path_string, target}};
+        man = man_path.string();
     } else if (config::secure_mode) {
         return {};
-    } else {
-        attempts = {{"man", "-P", "cat", target}, {"man", target}};
     }
 
-    for (const auto& args : attempts) {
-        auto output = exec_utils::execute_command_vector_for_output(args);
-        if (output.success && !output.output.empty()) {
-            return sanitize_man_output(output.output);
-        }
+    // Run one reader for each lookup. A second run after a failure doubles the Tab delay.
+    // The pager variables replace "-P cat", which mandoc and BusyBox do not accept.
+    // env would read a path that contains '=' as an assignment, so run that path directly.
+    auto output = exec_utils::execute_command_vector_for_output(
+        man.find('=') == std::string::npos
+            ? std::vector<std::string>{"/usr/bin/env", "MANPAGER=cat", "PAGER=cat", man, target}
+            : std::vector<std::string>{man, "-P", "cat", target});
+    if (output.success && !output.output.empty()) {
+        return sanitize_man_output(output.output);
     }
 
     return {};
@@ -1144,7 +1158,7 @@ CommandDoc load_entries_for_target(const std::string& doc_target, bool allow_fet
         return cached_doc;
     }
 
-    if (!allow_fetch) {
+    if (!allow_fetch || !take_documentation_fetch()) {
         // Only memoize a missing file. An existing malformed file may be fixed
         // in place, without changing its containing directory's timestamps.
         struct stat cache_info{};
@@ -1388,6 +1402,19 @@ ScopedCompletionDocumentationLookup::~ScopedCompletionDocumentationLookup() {
     --g_documentation_lookup_depth;
 }
 
+ScopedDocumentationFetchBudget::ScopedDocumentationFetchBudget(long fetches)
+    : previous_(g_documentation_fetch_budget) {
+    g_documentation_fetch_budget = fetches;
+}
+
+long ScopedDocumentationFetchBudget::remaining() const {
+    return g_documentation_fetch_budget;
+}
+
+ScopedDocumentationFetchBudget::~ScopedDocumentationFetchBudget() {
+    g_documentation_fetch_budget = previous_;
+}
+
 completion_specs::CommandDoc parse_man_page_completion_spec(const std::string& command,
                                                             const std::string& man_text) {
     completion_specs::CommandDoc doc;
@@ -1409,7 +1436,10 @@ std::string get_command_summary(const std::string& command, bool allow_fetch) {
         return *cached;
     }
 
+    g_documentation_fetch_refused = false;
     CommandDoc doc = load_entries_for_target(command, allow_fetch, true, false);
+    // A lookup that the reader budget refused can still fetch on a later Tab.
+    const bool fetched = allow_fetch && !g_documentation_fetch_refused;
     std::string summary;
     if (!doc.summary.empty()) {
         summary = doc.summary;
@@ -1419,7 +1449,7 @@ std::string get_command_summary(const std::string& command, bool allow_fetch) {
 
     // A cache-only hint must not prevent a later Tab completion from fetching
     // documentation that has not been loaded yet.
-    if (allow_fetch || !summary.empty()) {
+    if (fetched || !summary.empty()) {
         remember_summary_cache(key, summary);
     }
     return summary;

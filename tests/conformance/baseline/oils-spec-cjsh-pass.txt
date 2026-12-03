@@ -655,6 +655,7 @@ glob-bash#66	shopt -s failglob exits properly in command context with set -e
 glob-bash#81	shopt -s failglob exits properly in loop context with set -e
 globignore#5	Don't glob flags on file system with GLOBIGNORE
 globstar#4	globstar is off -> ** is treated like *
+here-doc#12	Here string with $
 here-doc#123	Here doc with quote expansion in terminator
 here-doc#162	Here doc with pipe on first line
 here-doc#187	Here doc with builtin 'read'
@@ -708,6 +709,9 @@ nameref#621	Unquoted assoc reference on RHS
 nocasematch-match#32	[ matching
 nocasematch-match#54	file matching
 nocasematch-match#62	parameter expansion matching
+nul-bytes#140	NUL bytes with test -n
+nul-bytes#169	NUL bytes with test -f
+nul-bytes#206	NUL bytes with ${#s} (OSH and zsh agree)
 paren-ambiguity#114	((pkg-config example - postfix package - #2337
 paren-ambiguity#125	((test example - liblo package - #2337
 paren-ambiguity#136	$((which example - command sub versus arith sub - gnunet-gtk package
@@ -749,8 +753,12 @@ quote#101	Line continuation inside double quotes
 quote#12	Two single-quoted parts
 quote#134	Semicolon
 quote#145	No tab escapes within single quotes
+quote#157	$''
 quote#16	Unquoted and single quoted
+quote#162	$'' with quotes
+quote#168	$'' with newlines
 quote#20	newline inside single-quoted string
+quote#202	OSH allows invalid backslashes
 quote#214	YSH allows unquoted foo\ bar too
 quote#235	printf supports tabs
 quote#28	Double-quoted
@@ -811,6 +819,7 @@ regex#122	Omitting ( )
 regex#126	Malformed regex
 regex#134	Regex with |
 regex#293	regex with ?
+regex#301	regex with unprintable characters
 regex#466	c|a unquoted
 regex#550	Quotes '' "" $'' $"" in pattern
 regex#584	Unicode in pattern
@@ -948,6 +957,7 @@ var-op-strip#158	strip unquoted and quoted [
 var-op-strip#180	strip unquoted and quoted []
 var-op-strip#201	strip unquoted and quoted ?
 var-op-strip#214	strip unquoted and quoted [a]
+var-op-strip#227	Nested % and # operators (bug reported by Crestwave)
 var-op-strip#253	strip * (bug regression)
 var-op-strip#272	strip ?
 var-op-strip#285	strip all

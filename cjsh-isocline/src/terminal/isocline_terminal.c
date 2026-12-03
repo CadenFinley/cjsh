@@ -160,6 +160,11 @@ ic_public bool ic_push_key_event(ic_keycode_t key) {
     return true;
 }
 
+ic_public unsigned long ic_key_serial(void) {
+    ic_env_t* env = ic_get_env_if_initialized();
+    return (env == NULL || env->tty == NULL) ? 0 : tty_key_serial(env->tty);
+}
+
 ic_public void ic_set_readline_event_callback(ic_readline_event_fun_t* callback, void* arg) {
     ic_env_t* env = ic_get_env();
     if (env == NULL) {

@@ -310,14 +310,14 @@ static bool test_quote_and_unquote_paths() {
     }
 
     std::string spaced = "two words";
-    if (!expect_streq(completion_utils::quote_path_if_needed(spaced), "\"two words\"", test_name,
-                      "paths with spaces should be quoted")) {
+    if (!expect_streq(completion_utils::quote_path_if_needed(spaced), "two\\ words", test_name,
+                      "spaces in paths should be escaped")) {
         return false;
     }
 
     std::string with_quotes = "a\"b\\c";
-    if (!expect_streq(completion_utils::quote_path_if_needed(with_quotes), "\"a\\\"b\\\\c\"",
-                      test_name, "quotes and backslashes should be escaped")) {
+    if (!expect_streq(completion_utils::quote_path_if_needed(with_quotes), "a\\\"b\\\\c", test_name,
+                      "quotes and backslashes should be escaped")) {
         return false;
     }
 
@@ -342,8 +342,8 @@ static bool test_quote_and_unquote_paths() {
 static bool test_quote_path_special_characters() {
     const char* test_name = "quote_path_special_characters";
     std::string path = "one&two";
-    return expect_streq(completion_utils::quote_path_if_needed(path), "\"one&two\"", test_name,
-                        "paths with special characters should be quoted");
+    return expect_streq(completion_utils::quote_path_if_needed(path), "one\\&two", test_name,
+                        "special characters in paths should be escaped");
 }
 
 static bool test_quote_path_empty_and_dollar() {
@@ -354,8 +354,8 @@ static bool test_quote_path_empty_and_dollar() {
     }
 
     std::string path = "cost$1";
-    return expect_streq(completion_utils::quote_path_if_needed(path), "\"cost$1\"", test_name,
-                        "paths containing shell metacharacters should be quoted");
+    return expect_streq(completion_utils::quote_path_if_needed(path), "cost\\$1", test_name,
+                        "shell metacharacters in paths should be escaped");
 }
 
 static bool test_unquote_path_with_escaped_quote() {
@@ -369,6 +369,125 @@ static bool test_unquote_path_with_mixed_quote_segments() {
     return expect_streq(completion_utils::unquote_path("'left'\"right\"\\ middle"),
                         "leftright middle", test_name,
                         "single quotes, double quotes, and escaped spaces should combine");
+}
+
+static bool test_completed_path_encoding() {
+    const char* test_name = "completed_path_encoding";
+    const std::pair<std::string, std::string> cases[] = {
+        {"plain", "plain"},
+        {"two words", R"(two\ words)"},
+        {"cost$1", R"(cost\$1)"},
+        {"gg`echo x`", R"(gg\`echo\ x\`)"},
+        {"nn$(echo x)", R"(nn\$\(echo\ x\))"},
+        {"name!", R"(name\!)"},
+        {"#name", R"(\#name)"},
+        {"a#b", "a#b"},
+        {"~name", R"(\~name)"},
+        {"a~b", "a~b"},
+        {"a'b\"c\\d", R"(a\'b\"c\\d)"},
+        {"&|;<>()[]{}*?", R"(\&\|\;\<\>\(\)\[\]\{\}\*\?)"},
+        {"line\nbreak", R"($'line\nbreak')"},
+        {"control\x1b"
+         "name",
+         R"($'control\ename')"},
+        {"tab\tand'quote\\", R"($'tab\tand\x27quote\\')"},
+        {"a'!ls\x1b", R"($'a\x27\x21ls\e')"},
+        {"csi\xc2\x9b"
+         "x",
+         R"($'csi\xc2\x9bx')"},
+        {"lone\x9b"
+         "x",
+         R"($'lone\x9bx')"},
+        {"bad\xff", R"($'bad\xff')"},
+        {"caf\xc3\xa9", "caf\xc3\xa9"},
+        {"bell\x01"
+         "c\x7f",
+         R"($'bell\x01c\x7f')"},
+    };
+    for (const auto& [filename, spelling] : cases) {
+        const auto encoded = completion_utils::quote_path_if_needed(filename);
+        if (!expect_streq(encoded, spelling, test_name, "encode a literal path") ||
+            !expect_streq(completion_utils::unquote_path(encoded), filename, test_name,
+                          "recover the original path")) {
+            return false;
+        }
+    }
+    return expect_streq(completion_utils::unquote_path(R"("a\b\$c"'\'$'\101\x42\q')"),
+                        R"(a\b$c\AB\q)", test_name, "decode each quoting style");
+}
+
+static bool test_complete_path_component() {
+    const char* test_name = "complete_path_component";
+    struct Case {
+        const char* raw_word;
+        const char* name;
+        bool directory;
+        const char* text;
+        long delete_before;
+    };
+    const Case cases[] = {
+        {"", "two words", false, R"(two\ words )", 0},
+        {"aa", "aa my file", false, R"(aa\ my\ file )", 2},
+        {R"(aa\ m)", "aa my file", false, R"(aa\ my\ file )", 5},
+        {R"("aa m)", "aa my file", false, R"("aa my file" )", 5},
+        {"'bb", "bb it's", false, R"('bb it'\''s' )", 3},
+        {R"("sub dir/fi)", "file one", false, R"(file one" )", 2},
+        {R"("sub dir/)", "file one", false, R"(file one" )", 0},
+        {R"('sub dir/)", "inner dir", true, "inner dir/", 0},
+        {R"(~/My\ D)", "My Docs", true, R"(My\ Docs/)", 5},
+        {R"("dq)", "dq$x`y`\"z\\w!v", false, R"("dq\$x\`y\`\"z\\w"\!"v" )", 3},
+        {"#j", "#jj", false, R"(\#jj )", 2},
+        {R"(\~t)", "~tt", false, R"(\~tt )", 3},
+        {"dir/#j", "#jj", false, "#jj ", 2},
+        {"$HO", "$HOME", false, R"(\$HOME )", 3},
+        {"oo", "oo\x1b[31mred", false, R"(oo$'\e[31mred' )", 2},
+        {"'tab", "tab\there", false, R"('tab'$'\there' )", 4},
+        {R"("q)", "q\nr", true, R"("q"$'\nr/)", 2},
+        {"AA", "aa b", false, R"(aa\ b )", 2},
+        {R"($'\1)",
+         "\x01"
+         "7.txt",
+         false, R"($'\x017.txt' )", 4},
+        {R"($'\x1)",
+         "\x01"
+         "f",
+         false, R"($'\x01f' )", 5},
+        {R"($'\cAf)",
+         "\x01"
+         "foo",
+         false, R"($'\cAfoo' )", 6},
+        {R"($'\c\)", "\x1c\\z", false, R"($'\x1c\\z' )", 5},
+        {R"($'dir\x2ffo)", "foo", false, "dir/foo ", 11},
+        {R"("fo)", "fo\x1bo", false, R"("fo"$'\eo' )", 3},
+    };
+    for (const auto& item : cases) {
+        const auto completed =
+            completion_utils::complete_path_component(item.raw_word, item.name, item.directory);
+        if (!expect_streq(completed.text, item.text, test_name, item.raw_word)) {
+            return false;
+        }
+        EXPECT_TRUE(completed.delete_before == item.delete_before, test_name,
+                    "delete only the typed path component");
+    }
+    // Report the quote that was open at the cursor once the new text closes it.
+    const struct {
+        const char* raw_word;
+        const char* name;
+        bool directory;
+        char closing_quote;
+    } quotes[] = {
+        {R"("fo)", "foo", false, '"'}, {R"("fo)", "fo\x1bo", true, '"'},
+        {"'d", "d x", true, 0},        {R"("sub dir/)", "x", false, '"'},
+        {"fo", "foo", false, 0},       {R"($'fo)", "foo", false, '\''},
+    };
+    EXPECT_TRUE(std::all_of(std::begin(quotes), std::end(quotes),
+                            [](const auto& item) {
+                                return completion_utils::complete_path_component(
+                                           item.raw_word, item.name, item.directory)
+                                           .closing_quote == item.closing_quote;
+                            }),
+                test_name, "report the closed quote at the cursor");
+    return true;
 }
 
 static bool test_tokenize_command_line() {
@@ -716,7 +835,7 @@ static bool test_history_file_completion_priority() {
         };
         const Fixture fixtures[] = {
             {"echo file_", "echo file_z.txt", "file_z.txt ", "file", "echo file_z.txt "},
-            {"echo ", "echo \"file spaced\"", "\"file spaced\" ", "file", "echo \"file spaced\" "},
+            {"echo ", "echo \"file spaced\"", "file\\ spaced ", "file", "echo file\\ spaced "},
             {"cd dir_", "cd dir_z/", "dir_z/", "directory", "cd dir_z/"},
             {"dir_", "dir_z", "dir_z/", "directory", "dir_z/"},
             {"./run_", "./run_z", "run_z ", "executable binary", "./run_z "},
@@ -2394,6 +2513,30 @@ static bool test_hints_defer_documentation_fetch() {
     return true;
 }
 
+static bool test_refused_documentation_fetch_is_not_cached() {
+    const char* test_name = "refused_documentation_fetch_is_not_cached";
+    namespace fs = std::filesystem;
+    const fs::path root = cjsh_filesystem::g_user_home_path() / "refused-fetch";
+    fs::create_directories(root);
+    std::ofstream(root / "refused-fixture") << "#!/bin/sh\nexit 0\n";
+    std::ofstream(root / "man-fixture")
+        << "#!/bin/sh\nprintf 'NAME\\n    refused-fixture - later summary\\n'\n";
+    fs::permissions(root / "refused-fixture", fs::perms::owner_all);
+    fs::permissions(root / "man-fixture", fs::perms::owner_all);
+    const ScopedEnvironmentValue path("PATH", root.string());
+    const ScopedEnvironmentValue man_path("CJSH_MAN_PATH", (root / "man-fixture").string());
+    std::string refused;
+    {
+        const ScopedDocumentationFetchBudget no_fetches(0);
+        refused = get_command_summary("refused-fixture", true);
+    }
+    const std::string fetched = get_command_summary("refused-fixture", true);
+    EXPECT_TRUE(refused.empty(), test_name, "an empty budget must not start a reader");
+    EXPECT_TRUE(fetched == "later summary", test_name,
+                "a lookup that the budget refused must not cache an empty summary");
+    return true;
+}
+
 static bool test_passive_documentation_refresh() {
     const char* test_name = "passive_documentation_refresh";
     namespace fs = std::filesystem;
@@ -3089,6 +3232,8 @@ static const test_case_t kTests[] = {
     {"quote_path_empty_and_dollar", test_quote_path_empty_and_dollar},
     {"unquote_path_with_escaped_quote", test_unquote_path_with_escaped_quote},
     {"unquote_path_with_mixed_quote_segments", test_unquote_path_with_mixed_quote_segments},
+    {"completed_path_encoding", test_completed_path_encoding},
+    {"complete_path_component", test_complete_path_component},
     {"tokenize_command_line", test_tokenize_command_line},
     {"tokenize_command_line_escaped_quotes", test_tokenize_command_line_escaped_quotes},
     {"tokenize_command_line_unterminated_quote", test_tokenize_command_line_unterminated_quote},
@@ -3157,6 +3302,7 @@ static const test_case_t kTests[] = {
     {"man_page_value_metadata", test_man_page_value_metadata},
     {"rich_completion_runtime", test_rich_completion_runtime},
     {"hints_defer_documentation_fetch", test_hints_defer_documentation_fetch},
+    {"refused_documentation_fetch_is_not_cached", test_refused_documentation_fetch_is_not_cached},
     {"passive_documentation_refresh", test_passive_documentation_refresh},
     {"tab_path_candidates_and_refresh", test_tab_path_candidates_and_refresh},
     {"command_completion_ranking", test_command_completion_ranking},
