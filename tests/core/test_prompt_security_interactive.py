@@ -77,13 +77,66 @@ def check_git_prompt_runs_no_repository_code(binary: str, root: Path) -> None:
     os.utime(hooked / "tracked", (future, future))
     (hooked / "untracked").write_text("dirty\n")
 
-    for repo in (fsmonitor, hooked):
+    # git status runs the clean filter on a tracked file whose stat data changed.
+    filtered = root / "filtered"
+    git("init", "-q", str(filtered))
+    (filtered / "tracked").write_text("same\n")
+    git("-C", str(filtered), "add", "tracked")
+    git("-C", str(filtered), "commit", "-q", "-m", "initial")
+    git("-C", str(filtered), "config", "filter.x.clean", f"touch {shlex.quote(str(marker))}; cat")
+    (filtered / ".git" / "info" / "attributes").write_text("* filter=x\n")
+    os.utime(filtered / "tracked", (future, future))
+    (filtered / "untracked").write_text("dirty\n")
+
+    # A submodule has its own configuration. The prompt must not run git in it, and
+    # a new submodule commit must still show the dirty marker.
+    sub = root / "sub"
+    git("init", "-q", str(sub))
+    (sub / "tracked").write_text("same\n")
+    git("-C", str(sub), "add", "tracked")
+    git("-C", str(sub), "commit", "-q", "-m", "initial")
+    parent = root / "parent"
+    git("init", "-q", str(parent))
+    git("-C", str(parent), "-c", "protocol.file.allow=always", "submodule", "add", "-q",
+        str(sub), "sub")
+    git("-C", str(parent), "commit", "-q", "-m", "add submodule")
+    checkout = parent / "sub"
+    git("-C", str(checkout), "commit", "-q", "--allow-empty", "-m", "new commit")
+    git("-C", str(checkout), "config", "filter.x.clean", f"touch {shlex.quote(str(marker))}; cat")
+    module_dir = parent / ".git" / "modules" / "sub"
+    (module_dir / "info").mkdir(exist_ok=True)
+    (module_dir / "info" / "attributes").write_text("* filter=x\n")
+    os.utime(checkout / "tracked", (future, future))
+
+    # git status can fetch missing objects in a partial clone, with programs from the
+    # repository's configuration.
+    partial = root / "partial"
+    git("init", "-q", str(partial))
+    git("-C", str(partial), "config", "remote.origin.url", str(root / "missing"))
+    git("-C", str(partial), "config", "remote.origin.promisor", "true")
+    git("-C", str(partial), "config", "extensions.partialClone", "origin")
+    (partial / "untracked").write_text("dirty\n")
+
+    # A Git LFS filter from the global configuration runs the LFS extensions that the
+    # repository's configuration names.
+    lfs = root / "lfs"
+    git("init", "-q", str(lfs))
+    git("-C", str(lfs), "config", "lfs.extension.x.clean", f"touch {shlex.quote(str(marker))}")
+    (lfs / "untracked").write_text("dirty\n")
+
+    for repo in (fsmonitor, hooked, filtered, parent, partial, lfs):
         session = start(binary, root / f"{repo.name}-home", repo, "\\g> ")
         try:
             session.wait_for(PROMPT_INPUT_START)
-            # The dirty marker shows that git status completed.
-            session.wait_for(DIRTY_MARKER)
-            session.pump(0.3)
+            if repo in (filtered, partial, lfs):
+                # These repository settings skip the status check.
+                session.pump(1.0)
+                if DIRTY_MARKER in session.output:
+                    raise AssertionError(f"the git prompt checked the {repo.name} repository")
+            else:
+                # The dirty marker shows that git status completed.
+                session.wait_for(DIRTY_MARKER)
+                session.pump(0.3)
         finally:
             session.close()
         if marker.exists():
@@ -91,15 +144,21 @@ def check_git_prompt_runs_no_repository_code(binary: str, root: Path) -> None:
 
 
 def check_git_prompt_shows_dirty_marker(binary: str, root: Path) -> None:
-    repo = root / "plain"
-    git("init", "-q", str(repo))
-    (repo / "untracked").write_text("dirty\n")
-    session = start(binary, root / "plain-home", repo, "\\g> ")
-    try:
-        session.wait_for(PROMPT_INPUT_START)
-        session.wait_for(DIRTY_MARKER)
-    finally:
-        session.close()
+    plain = root / "plain"
+    git("init", "-q", str(plain))
+    (plain / "untracked").write_text("dirty\n")
+    # A repository without a commit has no HEAD to compare the index with.
+    staged = root / "staged"
+    git("init", "-q", str(staged))
+    (staged / "file").write_text("staged\n")
+    git("-C", str(staged), "add", "file")
+    for repo in (plain, staged):
+        session = start(binary, root / f"{repo.name}-home", repo, "\\g> ")
+        try:
+            session.wait_for(PROMPT_INPUT_START)
+            session.wait_for(DIRTY_MARKER)
+        finally:
+            session.close()
 
 
 def check_literal_prompt(

@@ -505,11 +505,45 @@ std::string read_git_head(const std::filesystem::path& git_dir) {
     return line;
 }
 
+// git status can run programs from the repository's configuration: a filter driver
+// on a changed file, a Git LFS extension that a trusted LFS filter runs, and a fetch
+// of missing objects in a partial clone. -c options
+// cannot turn these off by name. Reading the configuration runs no code. Settings
+// from the user's global or system configuration are trusted. A setting from the
+// repository's own configuration, or a failed check, skips the status check.
+bool repository_config_runs_programs(const std::string& directory) {
+    const auto filters = exec_utils::execute_command_vector_for_output(
+        {"git", "-C", directory, "--no-optional-locks", "config", "--show-scope", "--get-regexp",
+         R"(^(filter\..*\.(clean|process)|lfs\.extension\..*|extensions\.partialclone|remote\..*\.promisor)$)"});
+    if (filters.exit_code == 1) {
+        return false;  // no such setting
+    }
+    if (filters.exit_code != 0) {
+        return true;
+    }
+    std::string_view rest = filters.output;
+    while (!rest.empty()) {
+        const size_t end = rest.find('\n');
+        const std::string_view line = rest.substr(0, end);
+        const std::string_view scope = line.substr(0, line.find('\t'));
+        if (!line.empty() && scope != "global" && scope != "system" && scope != "command") {
+            return true;
+        }
+        rest = end == std::string_view::npos ? std::string_view() : rest.substr(end + 1);
+    }
+    return false;
+}
+
 bool git_has_changes(const std::filesystem::path& workdir) {
+    const std::string directory = workdir.empty() ? "." : workdir.string();
+    if (repository_config_runs_programs(directory)) {
+        return false;
+    }
     // Command-line -c values override the repository's configuration, which must not run code.
+    // A submodule has its own configuration. "dirty" compares its commit without running git in it.
     std::vector<std::string> args = {"git",
                                      "-C",
-                                     workdir.empty() ? "." : workdir.string(),
+                                     directory,
                                      "--no-optional-locks",
                                      "-c",
                                      "core.fsmonitor=false",
@@ -517,7 +551,8 @@ bool git_has_changes(const std::filesystem::path& workdir) {
                                      "core.hooksPath=/dev/null",
                                      "status",
                                      "--porcelain",
-                                     "--untracked-files=normal"};
+                                     "--untracked-files=normal",
+                                     "--ignore-submodules=dirty"};
     auto output = exec_utils::execute_command_vector_for_output(args);
     return !output.output.empty();
 }

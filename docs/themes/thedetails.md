@@ -128,7 +128,7 @@ Prompt templates use familiar POSIX/Bash escapes. CJ's Shell expands the followi
 - `\p` abbreviated working directory: `$HOME` becomes `~`, parent directories shorten to their
   first character (after any leading dot), and the final directory remains in full
 - `\S` status arrow used by the default theme (green when `$?` is zero, red otherwise)
-- `\g` Git segment that renders `git:(branch)` plus a dirty marker; empty outside Git repos
+- `\g` Git segment that renders `git:(branch)` plus a dirty marker; empty outside Git repos. The dirty check runs no code from the repository. When the configuration of the repository defines a filter driver or a Git LFS extension, or makes it a partial clone, the segment shows no dirty marker
 - `\$` `#` for root, otherwise `$`
 - `\?` exit status of last command
 - `\\` literal backslash, `\[` and `\]` for zero-width control regions

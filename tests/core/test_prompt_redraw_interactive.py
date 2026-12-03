@@ -65,6 +65,8 @@ def check_git_prompt(binary: str, root: Path, dirty: bool) -> None:
     done = root / "status-done"
     git.write_text(
         "#!/bin/sh\n"
+        # The filter check finds no filter driver.
+        'test "$4" = config && exit 1\n'
         # The prompt passes options that stop repository code from running.
         'test "$3 $4 $5 $6 $7 $8" = '
         "'--no-optional-locks -c core.fsmonitor=false -c core.hooksPath=/dev/null status' "

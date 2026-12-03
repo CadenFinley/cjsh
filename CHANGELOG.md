@@ -46,7 +46,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ### Security
 
-- Run the Git status check in the prompt with safe options.
+- Run the Git status check in the prompt with options that turn off repository hooks and fsmonitor, and without running Git in submodules. Skip the check when the configuration of the repository defines a filter driver or a Git LFS extension, or makes it a partial clone.
 - Use the account home directory when `HOME` is unset or empty. Never use a shared directory as the home directory. When no home directory is found, write no startup, history, or cache files.
 - Reject agent command suggestions that contain control characters. Show control characters in suggestion descriptions as visible glyphs, as the command line does.
 - Show control characters in agent answers, errors, and executor stderr as visible glyphs.
