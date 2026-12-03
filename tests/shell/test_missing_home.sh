@@ -102,7 +102,22 @@ if ${CC:-cc} -shared -fPIC -o "$NOPW" "$TEST_DIR/nopw.c" 2>/dev/null; then
         (cd "$WORK" && no_account -c 'firstboot' >/dev/null 2>&1)
         FIRSTBOOT_STATUS=$?
         (cd "$WORK" && no_account -c 'history' >/dev/null 2>&1)
-        LEFT=$(cd "$WORK" && find . -mindepth 1 | head -5 | tr '\n' ' ')
+        LEFT=
+        for generate in generate-rc generate-profile generate-env generate-logout; do
+            (cd "$WORK" && no_account -c "cjshopt $generate" >/dev/null 2>&1)
+        done
+        # "~" in an override has no home to expand to.
+        (cd "$WORK" && env -u HOME CJSH_CONFIG_HOME='~/x' LD_PRELOAD="$NOPW" \
+            DYLD_INSERT_LIBRARIES="$NOPW" "$CJSH_PATH" -c 'cjshopt generate-rc' >/dev/null 2>&1)
+        # fc -c needs no history. The editor records the path of the file that it gets.
+        printf '#!/bin/sh\necho "$1" >> "%s/editor.log"\n' "$TEST_DIR" >"$TEST_DIR/editor"
+        chmod +x "$TEST_DIR/editor"
+        (cd "$WORK" && no_account -c "fc -e '$TEST_DIR/editor' -c ':'" >/dev/null 2>&1)
+        case $(cat "$TEST_DIR/editor.log" 2>/dev/null) in
+            /*) ;;
+            *) LEFT="fc-file:$(cat "$TEST_DIR/editor.log" 2>/dev/null) " ;;
+        esac
+        LEFT="$LEFT$(cd "$WORK" && find . -mindepth 1 | head -5 | tr '\n' ' ')"
         if [ "$FIRSTBOOT_STATUS" -eq 1 ] && [ -z "$LEFT" ]; then
             pass_test "no home directory writes no files in the working directory"
         else
