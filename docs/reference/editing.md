@@ -226,6 +226,18 @@ without changing the marker for invalid input. Pass `""` to disable the marker o
 `NULL` to restore the platform default. These replace the previous boolean API;
 the shell command no longer accepts `on`, `off`, or other toggle words.
 
+### Control Characters
+
+The command line never sends a control character to the terminal unchanged. A control
+character can come from a recalled history entry or an agent suggestion.
+
+- A C0 control character or DEL shows in caret notation and takes two columns, such
+  as `^[` for ESC and `^?` for DEL. A tab shows as `^I`.
+- A C1 control character, or a byte from 0x80 to 0x9F that is not part of a UTF-8
+  character, shows as its hexadecimal code, such as `<9b>`, and takes four columns.
+
+The command runs with the original bytes.
+
 ### Syntax Highlighting
 
 Real-time syntax highlighting provides visual feedback as you type.
@@ -273,7 +285,10 @@ CJ's Shell features a sophisticated completion system that provides context-awar
 
 **Completion Types:**
 - **Command completion**: Completes commands from PATH, builtins, aliases, and functions
-- **File/directory completion**: Completes paths with proper quoting and escaping
+- **File/directory completion**: Completes paths so that the command receives the exact
+  file name. Special characters get a backslash, an open single or double quote stays
+  open until the name is complete, and a name with a control character uses `$'…'`
+  text, such as `$'red\e[31m'`.
 - **Variable completion**: Completes shell variable names
 - **User completion**: Completes usernames (after `~`)
 - **Hostname completion**: Completes hostnames (for ssh, scp, etc.)

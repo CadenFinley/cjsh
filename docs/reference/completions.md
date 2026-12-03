@@ -74,8 +74,9 @@ executable paths against the filesystem.
 ## How automatic completions are generated
 
 - **On-demand scraping:** The first time you press `Tab` for an external command that
-  resolves in `PATH`, cjsh invokes `man -P cat <command>` (falling back to `man <command>`) and
-  scrapes the result. The parser looks for `OPTIONS`, `COMMANDS`, or `SUBCOMMANDS` sections, pulls
+  resolves in `PATH`, cjsh runs `man <command>` once, with `MANPAGER=cat` and `PAGER=cat`, and
+  scrapes the result. Each `Tab` starts at most one `man` process. A description that is not ready
+  yet appears on a later `Tab`. The parser looks for `OPTIONS`, `COMMANDS`, or `SUBCOMMANDS` sections, pulls
   out option switches and subcommand names, preserves option aliases and value metavariables, and
   condenses their descriptions to a single line.
 - **Caching:** Parsed data is written to `~/.cache/cjsh/generated_completions/<command>.txt`. The
