@@ -130,7 +130,8 @@ message when the checkout is at another commit. Then configure with the checkout
 ```sh
 cmake --preset release \
   -DCJSH_OILS_SPEC_DIR=$HOME/src/oils -DCJSH_YASH_SRC_DIR=$HOME/src/yash
-ctest --preset release -L conformance          # Oils suites
+ctest --preset release --parallel 4           # full release verification
+ctest --preset release -R '^conformance\.(oils|corpus)'  # fast compatibility checks
 ctest --preset release -L conformance-slow     # yash suites
 ctest --preset release -L corpus               # corpus check and crash matrix
 ```
@@ -139,8 +140,13 @@ The yash tests need a yash binary to run their driver script, and another shell 
 Build the pinned checkout (`./configure --disable-nls && make yash`), or set `CJSH_YASH_HARNESS` to a
 yash binary. The runner uses `yash` in the checkout first, then `yash` in `PATH`.
 
-`CJSH_OILS_SPEC_DIR` and `CJSH_YASH_SRC_DIR` also read the environment variables of the same name.
-When a variable is empty, CMake prints one message and marks the tests that need it as disabled.
+CMake also reads `CJSH_OILS_SPEC_DIR` and `CJSH_YASH_SRC_DIR` from the environment when you first configure a build directory.
+For an existing build directory, use the `-D` arguments above to update the cached paths.
+The `release` preset requires both checkouts for a full test run. If a path is empty, each selected
+suite that needs it fails and names the missing setting. You can still build cjsh and run unrelated tests.
+For a custom build directory, configure with `-DCJSH_REQUIRE_CONFORMANCE=ON` to require the same suites.
+The release workflow runs the five external suites on macOS arm64. Debug and other packaging builds
+with optional conformance tests disable each suite whose checkout path is empty.
 `CJSH_CONFORMANCE_LOCALE` sets `LC_ALL` for the Oils runs (default `en_US.UTF-8`; use `C.UTF-8`
 where `en_US.UTF-8` is not installed). The pass lists in `conformance/baseline/` come from macOS,
 so CI runs the ratchet on macOS.

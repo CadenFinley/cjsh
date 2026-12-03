@@ -54,7 +54,8 @@
       "description": "Optimized release build with test binaries",
       "inherits": "base",
       "cacheVariables": {
-        "CMAKE_BUILD_TYPE": "Release"
+        "CMAKE_BUILD_TYPE": "Release",
+        "CJSH_REQUIRE_CONFORMANCE": "ON"
       }
     },
     {
@@ -63,7 +64,8 @@
       "description": "Optimized and tested build used for release archives",
       "inherits": "release",
       "cacheVariables": {
-        "CJSH_GENERATE_COMPILE_COMMANDS": "OFF"
+        "CJSH_GENERATE_COMPILE_COMMANDS": "OFF",
+        "CJSH_REQUIRE_CONFORMANCE": "OFF"
       }
     },
     {
@@ -211,6 +213,9 @@
       "configurePreset": "release",
       "output": {
         "outputOnFailure": true
+      },
+      "execution": {
+        "noTestsAction": "error"
       }
     },
     {

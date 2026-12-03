@@ -62,8 +62,8 @@ Useful presets:
 
 ## Test
 
-Use CTest for all automated tests. Run all shell files and focused C, C++, and
-Python suites with four workers from the repository root:
+The full release test run requires Python 3 and the pinned Oils and yash checkouts.
+Configure their paths before running CTest. [Conformance test setup](https://github.com/CadenFinley/cjsh/blob/master/tests/README.md#conformance-corpus-and-crash-matrix-tests)
 
 ```bash
 ctest --preset release --parallel 4

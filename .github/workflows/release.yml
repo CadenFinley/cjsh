@@ -133,12 +133,18 @@ jobs:
         with:
           python-version: "3.13"
 
+      - name: Prepare pinned conformance suites
+        if: matrix.target == 'macos-arm64'
+        run: sh .github/scripts/setup-conformance.sh
+
       - name: Configure
         env:
           OSX_ARCHITECTURES: ${{ matrix.architectures }}
           OSX_DEPLOYMENT_TARGET: ${{ matrix.deployment_target }}
+          REQUIRE_CONFORMANCE: ${{ matrix.target == 'macos-arm64' && 'ON' || 'OFF' }}
         run: |
           cmake --preset release-artifact \
+            -DCJSH_REQUIRE_CONFORMANCE="$REQUIRE_CONFORMANCE" \
             -DCMAKE_OSX_ARCHITECTURES="$OSX_ARCHITECTURES" \
             -DCMAKE_OSX_DEPLOYMENT_TARGET="$OSX_DEPLOYMENT_TARGET"
 

@@ -40,51 +40,54 @@ set(_conf_dir "${CMAKE_CURRENT_SOURCE_DIR}")
 set(_conf_work "${CMAKE_CURRENT_BINARY_DIR}/work")
 
 if(NOT CJSH_OILS_SPEC_DIR)
-    message(STATUS "Oils conformance and corpus tests disabled: set CJSH_OILS_SPEC_DIR")
+    message(STATUS "The Oils conformance and corpus tests need CJSH_OILS_SPEC_DIR.")
 endif()
 if(NOT CJSH_YASH_SRC_DIR)
-    message(STATUS "yash conformance tests disabled: set CJSH_YASH_SRC_DIR")
+    message(STATUS "The yash conformance tests need CJSH_YASH_SRC_DIR.")
 endif()
+
+function(cjsh_add_external_test name checkout_var)
+    if(CJSH_REQUIRE_CONFORMANCE AND NOT ${checkout_var})
+        cjsh_add_test(NAME "${name}" COMMAND "${Python3_EXECUTABLE}" -I -c
+            "raise SystemExit('Configure the build with -D${checkout_var}=/path/to/checkout. Use the commit in tests/conformance/PINS.')")
+    else()
+        cjsh_add_test(NAME "${name}" COMMAND "${Python3_EXECUTABLE}" -I ${ARGN})
+        if(NOT ${checkout_var})
+            set_tests_properties("${name}" PROPERTIES DISABLED TRUE)
+        endif()
+    endif()
+endfunction()
 
 foreach(_suite oils yash)
     foreach(_dialect native posix)
         set(_name "conformance.${_suite}.${_dialect}")
         if(_suite STREQUAL "oils")
-            set(_suite_dir "${CJSH_OILS_SPEC_DIR}")
+            set(_checkout CJSH_OILS_SPEC_DIR)
             set(_label "conformance")
             set(_timeout 1800)
         else()
-            set(_suite_dir "${CJSH_YASH_SRC_DIR}")
+            set(_checkout CJSH_YASH_SRC_DIR)
             set(_label "conformance-slow")
             set(_timeout 3600)
         endif()
-        cjsh_add_test(
-            NAME "${_name}"
-            COMMAND "${Python3_EXECUTABLE}" -I "${_conf_dir}/run_conformance.py" ${_suite}
-                    --cjsh $<TARGET_FILE:cjsh> --dialect ${_dialect}
-                    --suite-dir "${_suite_dir}" --work "${_conf_work}/${_suite}-${_dialect}"
-                    --locale "${CJSH_CONFORMANCE_LOCALE}" "--harness=${CJSH_YASH_HARNESS}"
+        cjsh_add_external_test("${_name}" ${_checkout}
+            "${_conf_dir}/run_conformance.py" ${_suite}
+            --cjsh $<TARGET_FILE:cjsh> --dialect ${_dialect}
+            --suite-dir "${${_checkout}}" --work "${_conf_work}/${_suite}-${_dialect}"
+            --locale "${CJSH_CONFORMANCE_LOCALE}" "--harness=${CJSH_YASH_HARNESS}"
         )
         set_tests_properties("${_name}" PROPERTIES
             LABELS "${_label}"
             TIMEOUT ${_timeout}
             RESOURCE_LOCK "cjsh_conformance"
         )
-        if(NOT _suite_dir)
-            set_tests_properties("${_name}" PROPERTIES DISABLED TRUE)
-        endif()
     endforeach()
 endforeach()
 
-cjsh_add_test(
-    NAME conformance.corpus
-    COMMAND "${Python3_EXECUTABLE}" -I "${_conf_dir}/corpus_check.py"
-            $<TARGET_FILE:cjsh> "${CJSH_OILS_SPEC_DIR}" "${_conf_work}/corpus"
+cjsh_add_external_test(conformance.corpus CJSH_OILS_SPEC_DIR
+    "${_conf_dir}/corpus_check.py" $<TARGET_FILE:cjsh> "${CJSH_OILS_SPEC_DIR}" "${_conf_work}/corpus"
 )
 set_tests_properties(conformance.corpus PROPERTIES LABELS "corpus" TIMEOUT 300)
-if(NOT CJSH_OILS_SPEC_DIR)
-    set_tests_properties(conformance.corpus PROPERTIES DISABLED TRUE)
-endif()
 
 cjsh_add_test(
     NAME conformance.crash_matrix

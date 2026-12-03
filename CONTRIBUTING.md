@@ -70,7 +70,8 @@ List presets with `cmake --list-presets`.
 
 ## Local Verification
 
-Use CTest for all automated tests. Before opening a pull request, run the checks that match the scope of your change. For most code changes, that means:
+Use CTest for all automated tests. Before opening a pull request, run the checks that match the scope of your change.
+For the full release tests, configure the pinned checkouts first. [Conformance test setup](tests/README.md#conformance-corpus-and-crash-matrix-tests)
 
 ```bash
 ctest --preset release --parallel 4

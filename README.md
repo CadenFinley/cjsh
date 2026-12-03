@@ -101,7 +101,8 @@ List all configured presets with `cmake --list-presets`.
 
 ### Test
 
-Run all automated tests through CTest from the repository root:
+Configure the [Oils and yash checkouts](tests/README.md#conformance-corpus-and-crash-matrix-tests)
+before running the full release tests.
 
 ```bash
 ctest --preset release --parallel 4

@@ -500,6 +500,24 @@ class BuildSystemConfigurationTests(unittest.TestCase):
                 f"Metadata key did not propagate to test target: {key}",
             )
 
+    @unittest.skipUnless(os.name == "posix", "The external suites require POSIX.")
+    def test_release_tests_fail_when_conformance_checkouts_are_missing(self) -> None:
+        build_dir = self.configure_project(
+            ["--preset", "release", "-DCJSH_OILS_SPEC_DIR=", "-DCJSH_YASH_SRC_DIR="]
+        )
+        subprocess.run(
+            ["cmake", "--build", str(build_dir), "--target", "cjsh_test_runner"], check=True
+        )
+        result = subprocess.run(
+            ["ctest", "--test-dir", str(build_dir), "--output-on-failure",
+             "-R", r"^conformance\.(oils|yash|corpus)"],
+            capture_output=True, text=True,
+        )
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("5 tests failed out of 5", result.stdout)
+        self.assertIn("-DCJSH_OILS_SPEC_DIR=", result.stdout)
+        self.assertIn("-DCJSH_YASH_SRC_DIR=", result.stdout)
+
     def test_metadata_propagates_to_c_sources(self) -> None:
         build_dir = self.configure_project(
             ["-DCMAKE_BUILD_TYPE=Release"],

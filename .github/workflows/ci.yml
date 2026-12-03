@@ -181,32 +181,11 @@ jobs:
         with:
           python-version: "3.13"
 
-      - name: Check out Oils and yash at the pinned commits
-        run: |
-          set -euo pipefail
-          for name in oils yash; do
-            commit=$(awk -v n="$name" '$1 == n { print $2 }' tests/conformance/PINS)
-            case "$name" in
-              oils) url=https://github.com/oils-for-unix/oils.git ;;
-              yash) url=https://github.com/magicant/yash.git ;;
-            esac
-            git init -q "$RUNNER_TEMP/$name"
-            git -C "$RUNNER_TEMP/$name" fetch -q --depth 1 "$url" "$commit"
-            git -C "$RUNNER_TEMP/$name" checkout -q --detach FETCH_HEAD
-            test "$(git -C "$RUNNER_TEMP/$name" rev-parse HEAD)" = "$commit"
-          done
-
-      - name: Build yash to run the yash tests
-        run: |
-          cd "$RUNNER_TEMP/yash"
-          ./configure --disable-nls
-          make -j4 yash
+      - name: Prepare pinned conformance suites
+        run: sh .github/scripts/setup-conformance.sh
 
       - name: Configure
-        run: |
-          cmake --preset release \
-            -DCJSH_OILS_SPEC_DIR="$RUNNER_TEMP/oils" \
-            -DCJSH_YASH_SRC_DIR="$RUNNER_TEMP/yash"
+        run: cmake --preset release
 
       - name: Build
         run: cmake --build --preset release --parallel

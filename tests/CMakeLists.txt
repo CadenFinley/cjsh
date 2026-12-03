@@ -39,6 +39,7 @@ if(CMAKE_CONFIGURATION_TYPES)
     endforeach()
 endif()
 
+option(CJSH_REQUIRE_CONFORMANCE "Require the external conformance suites for testing" OFF)
 find_package(Python3 COMPONENTS Interpreter QUIET)
 
 # Print the individual counts after CTest's suite-level summary, including when
@@ -428,4 +429,8 @@ if(Python3_Interpreter_FOUND)
     if(UNIX)
         add_subdirectory(conformance)
     endif()
+elseif(UNIX AND CJSH_REQUIRE_CONFORMANCE)
+    cjsh_add_test(NAME conformance.python COMMAND sh -c
+        "echo 'Install Python 3 and configure the release build again.' >&2 && exit 1")
+    set_tests_properties(conformance.python PROPERTIES LABELS "conformance;conformance-slow;corpus")
 endif()

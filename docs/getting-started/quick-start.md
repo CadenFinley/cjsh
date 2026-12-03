@@ -92,14 +92,12 @@ cjsh is still in active, rapid development so even the latest release can still 
 
 After building, the `cjsh` executable will be in `build/release/`. You can run it directly with `./build/release/cjsh`.
 
-Run the automated tests through CTest from the repository root:
+Configure the external suites as described in the [development testing guide](development.md#test).
+Then run the full release tests from the repository root.
 
 ```bash
 ctest --preset release --parallel 4
 ```
-
-See the [development testing guide](development.md#test) for selecting suites,
-serial runs, and individual-test counts.
 
 ## Build info
 
