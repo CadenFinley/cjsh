@@ -1510,7 +1510,8 @@ static void edit_write_row_text(ic_env_t* env, const char* text, ssize_t len, co
     if (extra_columns > 0) {
         // Write each control character as its glyph, with the character's attribute.
         const ssize_t shown_len = len + extra_columns;
-        char* shown = mem_malloc_tp_n(env->mem, char, shown_len);
+        // One more byte for a terminator: the terminal writer may read it.
+        char* shown = mem_malloc_tp_n(env->mem, char, shown_len + 1);
         attr_t* shown_attrs = (attrs == NULL ? NULL : mem_malloc_tp_n(env->mem, attr_t, shown_len));
         const bool allocated = (shown != NULL && (attrs == NULL || shown_attrs != NULL));
         ssize_t n = 0;
@@ -1541,6 +1542,7 @@ static void edit_write_row_text(ic_env_t* env, const char* text, ssize_t len, co
             i += step;
         }
         if (allocated) {
+            shown[n] = '\0';
             edit_write_row_text(env, shown, n, shown_attrs, in_extra);
         }
         mem_free(env->mem, shown_attrs);
