@@ -606,6 +606,10 @@ def main() -> int:
                 b"agent mode discarded pending keys", start=error_wait_start
             )
             session.wait_for_normalized(b"error reply", start=error_wait_start)
+            # The warning follows the reply, so it does not land on the prompt line.
+            error_screen = normalize_terminal_output(bytes(session.output[error_wait_start:]))
+            if error_screen.find(b"error reply") > error_screen.find(b"discarded pending keys"):
+                raise AssertionError("the discarded-keys warning came before the error reply")
             session.pump(0.5)
             if os.path.exists(error_typeahead_result):
                 raise AssertionError("typeahead ran after an error reply")

@@ -584,6 +584,10 @@ std::string one_line_preview(const std::string& text, size_t max_length = 160) {
     return preview;
 }
 
+// A warning from the current request. print_agent_message prints it below the
+// message, after the editor leaves the prompt line.
+std::string g_pending_warning;
+
 bool print_agent_message(const std::string& raw_message, bool is_error) {
     // Executor text must not send terminal control sequences.
     const std::string message = prompt::caret_notation(raw_message, true);
@@ -603,6 +607,11 @@ bool print_agent_message(const std::string& raw_message, bool is_error) {
             std::cout << '\n';
         }
         std::cout.flush();
+    }
+    if (!g_pending_warning.empty()) {
+        print_error({ErrorType::RUNTIME_ERROR, ErrorSeverity::WARNING, "agent-mode",
+                     g_pending_warning, {}});
+        g_pending_warning.clear();
     }
     if (terminal_suspended) {
         (void)ic_resume_readline_terminal();
@@ -737,6 +746,7 @@ bool agent_interrupt_requested(std::string* typeahead) {
 }
 
 bool run_agent(bool require_prefix) {
+    g_pending_warning.clear();
     const char* raw_buffer = ic_get_buffer();
     if (raw_buffer == nullptr) {
         return false;
@@ -793,15 +803,13 @@ bool run_agent(bool require_prefix) {
     bool keys_dropped = false;
     if (replay_keys &&
         !ic_push_raw_input(reinterpret_cast<const uint8_t*>(typeahead.data()), typeahead.size())) {
-        print_error(
-            {ErrorType::RUNTIME_ERROR, ErrorSeverity::WARNING, "agent-mode", kDroppedKeys, {}});
+        g_pending_warning = kDroppedKeys;
     }
     if (!replay_keys) {
         const bool queued_keys = ic_typeahead_discard();
         keys_dropped = queued_keys || !typeahead.empty();
         if (keys_dropped && !opens_menu) {
-            print_error(
-                {ErrorType::RUNTIME_ERROR, ErrorSeverity::WARNING, "agent-mode", kDroppedKeys, {}});
+            g_pending_warning = kDroppedKeys;
         }
     }
     // The child reports a failed execve with status 127 and the strerror text.
