@@ -405,6 +405,7 @@ const DirectoryListing* list_directory(const std::filesystem::path& dir_path, bo
     DirectoryListing listing{snapshot, {}};
     for (; it != fs::directory_iterator(); (void)it.increment(ec)) {
         if (ec) {
+            listing.snapshot.error = ec.value();  // never reuse a partial listing
             break;
         }
         listing.names.push_back(it->path().filename().string());
@@ -2046,6 +2047,44 @@ void cjsh_filename_completer(ic_completion_env_t* cenv, const char* prefix) {
     }
 }
 
+namespace {
+
+// One Tab can run the completer more than once, for example again after it
+// inserts a common prefix. Runs for the same key share one manual-page reader.
+// Without key information (serial 0), each run gets its own reader.
+class TabDocumentationBudget {
+   public:
+    explicit TabDocumentationBudget(bool hint) : hint_(hint), scope_(start(hint)) {
+    }
+    ~TabDocumentationBudget() {
+        if (!hint_) {
+            remaining_ = scope_.remaining();
+        }
+    }
+    TabDocumentationBudget(const TabDocumentationBudget&) = delete;
+    TabDocumentationBudget& operator=(const TabDocumentationBudget&) = delete;
+
+   private:
+    static long start(bool hint) {
+        if (hint) {
+            return 0;
+        }
+        const unsigned long key = ic_key_serial();
+        if (key == 0 || key != last_key_) {
+            remaining_ = 1;
+            last_key_ = key;
+        }
+        return remaining_;
+    }
+
+    static inline long remaining_ = 1;
+    static inline unsigned long last_key_ = 0;
+    bool hint_;
+    ScopedDocumentationFetchBudget scope_;
+};
+
+}  // namespace
+
 void cjsh_default_completer(ic_completion_env_t* cenv, const char* prefix) {
     if (ic_stop_completing(cenv)) {
         return;
@@ -2056,6 +2095,7 @@ void cjsh_default_completer(ic_completion_env_t* cenv, const char* prefix) {
     }
     const cjsh_filesystem::ScopedInteractivePathLookup path_lookup;
     const ScopedCompletionDocumentationLookup documentation_lookup;
+    const TabDocumentationBudget documentation_fetches(ic_completion_is_hint(cenv));
 
     const char* effective_prefix = (prefix != nullptr) ? prefix : "";
     std::string completion_scope_prefix = extract_completion_scope_prefix(effective_prefix);

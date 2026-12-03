@@ -108,6 +108,17 @@ std::unordered_map<std::string, std::string> g_summary_cache;
 std::unordered_set<std::string> g_passive_cache_misses;
 std::optional<cjsh_filesystem::FileSnapshot> g_documentation_directory_snapshot;
 thread_local size_t g_documentation_lookup_depth = 0;
+thread_local long g_documentation_fetch_budget = -1;  // -1 means no limit
+
+bool take_documentation_fetch() {
+    if (g_documentation_fetch_budget == 0) {
+        return false;
+    }
+    if (g_documentation_fetch_budget > 0) {
+        --g_documentation_fetch_budget;
+    }
+    return true;
+}
 std::optional<std::string> lookup_summary_cache(const std::string& key) {
     std::lock_guard<std::mutex> lock(g_cache_mutex);
     auto it = g_summary_cache.find(key);
@@ -1039,7 +1050,9 @@ std::string fetch_man_page_text(const std::string& target) {
     }
 
     // Run one reader for each lookup. A second run after a failure doubles the Tab delay.
-    auto output = exec_utils::execute_command_vector_for_output({man, "-P", "cat", target});
+    // The pager variables replace "-P cat", which mandoc and BusyBox do not accept.
+    auto output = exec_utils::execute_command_vector_for_output(
+        {"/usr/bin/env", "MANPAGER=cat", "PAGER=cat", man, target});
     if (output.success && !output.output.empty()) {
         return sanitize_man_output(output.output);
     }
@@ -1140,7 +1153,7 @@ CommandDoc load_entries_for_target(const std::string& doc_target, bool allow_fet
         return cached_doc;
     }
 
-    if (!allow_fetch) {
+    if (!allow_fetch || !take_documentation_fetch()) {
         // Only memoize a missing file. An existing malformed file may be fixed
         // in place, without changing its containing directory's timestamps.
         struct stat cache_info{};
@@ -1382,6 +1395,19 @@ ScopedCompletionDocumentationLookup::ScopedCompletionDocumentationLookup() {
 
 ScopedCompletionDocumentationLookup::~ScopedCompletionDocumentationLookup() {
     --g_documentation_lookup_depth;
+}
+
+ScopedDocumentationFetchBudget::ScopedDocumentationFetchBudget(long fetches)
+    : previous_(g_documentation_fetch_budget) {
+    g_documentation_fetch_budget = fetches;
+}
+
+long ScopedDocumentationFetchBudget::remaining() const {
+    return g_documentation_fetch_budget;
+}
+
+ScopedDocumentationFetchBudget::~ScopedDocumentationFetchBudget() {
+    g_documentation_fetch_budget = previous_;
 }
 
 completion_specs::CommandDoc parse_man_page_completion_spec(const std::string& command,
