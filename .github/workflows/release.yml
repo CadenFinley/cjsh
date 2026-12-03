@@ -322,7 +322,7 @@ jobs:
             -w /work \
             alpine:3.22 \
             sh -euxc '
-              apk add --no-cache bash binutils build-base cmake coreutils file findutils git grep linux-headers ninja procps python3 sed su-exec
+              apk add --no-cache bash binutils build-base cmake coreutils file findutils git grep linux-headers ninja perl procps python3 sed su-exec
               adduser -D -u 1000 cjsh-test
               install -d -o cjsh-test -g cjsh-test /tmp/cjsh-tests
               mknod /dev/cjsh-test-block b 7 0

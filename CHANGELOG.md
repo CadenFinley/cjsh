@@ -52,6 +52,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ### Fixed
 
+- End a forked child, such as a command substitution, when an error such as `set -u` stops it. Before this fix, the error unwound into the child's copy of the parent shell: the message appeared twice, and x86_64 release builds crashed with status 139.
 - Give the terminal back to the original process group when an interactive shell with job control exits or runs `exec`, as bash does. Before this fix, the next shell on that terminal could not take the terminal, ran without job control, and hung when a foreground child stopped.
 - Check the working directory once for each redraw. When PATH held a relative entry such as a literal `~/bin`, each command word called `getcwd`, and a key in a line with 2,000 commands took about 28 ms. It now takes about 8 ms.
 - Show control characters in the command line as visible glyphs: caret notation such as `^[` for ESC, and `<9b>` for a C1 control or a stray byte 0x80 to 0x9F. Before this fix, a recalled history entry or an agent suggestion could send raw escape sequences to the terminal. The command still runs with the original bytes.

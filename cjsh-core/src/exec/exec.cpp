@@ -43,6 +43,7 @@
 #include <array>
 #include <atomic>
 #include <cerrno>
+#include <charconv>
 #include <chrono>
 #include <csignal>
 #include <cstdio>
@@ -59,6 +60,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -270,7 +272,12 @@ CommandExecutionPlan resolve_command_exec_plan(const std::vector<std::string>& c
                                                  bool is_builtin,
                                                  const std::string& cached_exec_path) {
     if (is_builtin) {
-        int exit_code = execute_builtin_or_special_command(cmd_args);
+        int exit_code = 0;
+        try {
+            exit_code = execute_builtin_or_special_command(cmd_args);
+        } catch (...) {
+            exec_utils::exit_child_after_exception();
+        }
         (void)fflush(stdout);
         (void)fflush(stderr);
         _exit(exit_code);
@@ -724,7 +731,12 @@ ProcessSubstitutionResources setup_process_substitutions(Command& cmd) {
                     cjsh_filesystem::safe_close(fifo_result.value());
                 }
 
-                int result = shell->execute(command);
+                int result = 0;
+                try {
+                    result = shell->execute(command);
+                } catch (...) {
+                    exec_utils::exit_child_after_exception();
+                }
                 _exit(result);
             }
 
@@ -1840,21 +1852,35 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
 
                 if (is_shell_control_structure(cmd)) {
                     int exit_code = 1;
-                    if (shell) {
-                        exit_code = shell->execute(command_text_for_interpretation(cmd));
+                    try {
+                        if (shell) {
+                            exit_code = shell->execute(command_text_for_interpretation(cmd));
+                        }
+                    } catch (...) {
+                        exec_utils::exit_child_after_exception();
                     }
                     (void)fflush(stdout);
                     (void)fflush(stderr);
                     _exit(exit_code);
                 } else if (interpreter && interpreter->has_function(cmd.args[0])) {
-                    int exit_code = interpreter->invoke_function(cmd.args);
+                    int exit_code = 0;
+                    try {
+                        exit_code = interpreter->invoke_function(cmd.args);
+                    } catch (...) {
+                        exec_utils::exit_child_after_exception();
+                    }
 
                     (void)fflush(stdout);
                     (void)fflush(stderr);
 
                     _exit(exit_code);
                 } else if (is_builtin_or_special_command(cmd.args)) {
-                    int exit_code = execute_builtin_or_special_command(cmd.args);
+                    int exit_code = 0;
+                    try {
+                        exit_code = execute_builtin_or_special_command(cmd.args);
+                    } catch (...) {
+                        exec_utils::exit_child_after_exception();
+                    }
 
                     (void)fflush(stdout);
                     (void)fflush(stderr);
@@ -2194,7 +2220,12 @@ CommandOutput execute_with_stdout_capture_impl(const std::function<int()>& child
         cjsh_filesystem::safe_close(pipefd[1]);
         cjsh_filesystem::safe_close(stderr_pipefd[1]);
 
-        int exit_code = child_executor();
+        int exit_code = 0;
+        try {
+            exit_code = child_executor();
+        } catch (...) {
+            exit_child_after_exception();
+        }
         _exit(exit_code);
     }
 
@@ -2345,6 +2376,39 @@ CommandOutput execute_args_for_output_impl(const std::vector<std::string>& args,
 }
 
 }  // namespace
+
+int exception_exit_status() noexcept {
+    if (SignalHandler::termination_signal() != 0) {
+        return 128 + SignalHandler::termination_signal();
+    }
+    int status = config::is_posix_mode() ? 2 : 1;
+    try {
+        if (cjsh_env::exit_requested()) {
+            const std::string code = cjsh_env::get_shell_variable_value("EXIT_CODE");
+            int parsed = 0;
+            const auto [end, error] =
+                std::from_chars(code.data(), code.data() + code.size(), parsed);
+            if (error == std::errc() && end == code.data() + code.size() && parsed > 0 &&
+                parsed < 256) {
+                status = parsed;
+            }
+        }
+    } catch (...) {
+    }
+    return status;
+}
+
+void exit_child_after_exception() noexcept {
+    const int status = exception_exit_status();
+    try {
+        (void)std::cout.flush();
+        (void)std::cerr.flush();
+        (void)std::clog.flush();
+    } catch (...) {
+    }
+    (void)std::fflush(nullptr);
+    _exit(status);
+}
 
 pid_t wait_for_child(pid_t pid, int* status) {
     ForegroundWait foreground_wait;
