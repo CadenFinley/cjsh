@@ -943,6 +943,7 @@ static bool edit_handle_mouse_click(ic_env_t* env, editor_t* eb, const char* ren
     if (active_hint != NULL && active_hint[0] != '\0') {
         display_input_with_hint = sbuf_new(eb->mem);
         if (display_input_with_hint != NULL) {
+            sbuf_set_caret_controls(display_input_with_hint, true);  // measure as drawn
             sbuf_replace(display_input_with_hint, sbuf_string(eb->input));
             display_hint_len = ic_strlen(active_hint);
             if (display_hint_len > 0) {
@@ -1497,35 +1498,41 @@ static void edit_write_row_text(ic_env_t* env, const char* text, ssize_t len, co
         return;
     }
 
-    ssize_t controls = 0;
-    for (ssize_t i = 0; i < len; i++) {
-        controls += str_is_caret_control(text + i) ? 1 : 0;
+    ssize_t extra_columns = 0;
+    for (ssize_t i = 0; i < len;) {
+        ssize_t width = 0;
+        const ssize_t unit = str_caret_unit(text + i, &width);
+        extra_columns += (unit > 0 ? width - unit : 0);
+        i += (unit > 0 ? unit : 1);
     }
-    if (controls > 0) {
-        // Write each control byte as '^' and its letter, with the byte's attribute.
-        char* shown = mem_malloc_tp_n(env->mem, char, len + controls);
-        attr_t* shown_attrs =
-            (attrs == NULL ? NULL : mem_malloc_tp_n(env->mem, attr_t, len + controls));
-        if (shown == NULL || (attrs != NULL && shown_attrs == NULL)) {
-            mem_free(env->mem, shown);
-            mem_free(env->mem, shown_attrs);
-            return;
-        }
+    if (extra_columns > 0) {
+        // Write each control character as its glyph, with the character's attribute.
+        const ssize_t shown_len = len + extra_columns;
+        char* shown = mem_malloc_tp_n(env->mem, char, shown_len);
+        attr_t* shown_attrs = (attrs == NULL ? NULL : mem_malloc_tp_n(env->mem, attr_t, shown_len));
+        const bool allocated = (shown != NULL && (attrs == NULL || shown_attrs != NULL));
         ssize_t n = 0;
-        for (ssize_t i = 0; i < len; i++) {
-            const bool caret = str_is_caret_control(text + i);
-            if (caret) {
+        for (ssize_t i = 0; i < len;) {
+            char glyph[5];
+            const ssize_t glyph_len = str_caret_glyph(text + i, glyph);
+            const ssize_t unit = (glyph_len > 0 ? str_caret_unit(text + i, NULL) : 1);
+            for (ssize_t k = 0; k < (glyph_len > 0 ? glyph_len : 1); k++) {
+                const char c = (glyph_len > 0 ? glyph[k] : text[i]);
+                if (!allocated) {
+                    // Keep the columns that the cursor model expects even without memory.
+                    term_write_n(env->term, glyph_len > 0 ? "?" : &c, 1);
+                    continue;
+                }
                 if (shown_attrs != NULL) {
                     shown_attrs[n] = attrs[i];
                 }
-                shown[n++] = '^';
+                shown[n++] = c;
             }
-            if (shown_attrs != NULL) {
-                shown_attrs[n] = attrs[i];
-            }
-            shown[n++] = caret ? (char)(text[i] == 0x7F ? '?' : text[i] + 0x40) : text[i];
+            i += unit;
         }
-        edit_write_row_text(env, shown, n, shown_attrs, in_extra);
+        if (allocated) {
+            edit_write_row_text(env, shown, n, shown_attrs, in_extra);
+        }
         mem_free(env->mem, shown_attrs);
         mem_free(env->mem, shown);
         return;
@@ -2307,7 +2314,8 @@ static bool edit_resize(ic_env_t* env, editor_t* eb) {
     const ssize_t newtermh = term_get_height(env->term);
     const bool width_changed = (eb->termw != newtermw);
     const bool height_changed = (eb->termh != newtermh);
-    if (!width_changed && !height_changed) {
+    const bool redraw_requested = tty_take_redraw_request(env->tty);
+    if (!width_changed && !height_changed && !redraw_requested) {
         return false;
     }
 

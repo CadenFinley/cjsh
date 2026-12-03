@@ -1774,19 +1774,29 @@ static char* history_metadata_decode_escaped(history_t* h, const char* encoded) 
 }
 
 // Read one line with its newline into `line`. A header holds the percent-encoded
-// working directory, so it has no fixed length.
+// working directory, so it can be much longer than PATH_MAX. A longer line is read
+// to its end and returned empty, so a damaged file cannot make it grow without limit.
 static bool history_read_header_line(FILE* f, stringbuf_t* line) {
+    const ssize_t max_header_length = 64 * 1024;
     sbuf_clear(line);
+    bool too_long = false;
+    bool read_any = false;
     int c;
     while ((c = fgetc(f)) != EOF) {
-        if (sbuf_append_char(line, (char)c) < 0) {
-            return false;
+        read_any = true;
+        if (!too_long) {
+            const ssize_t before = sbuf_len(line);
+            (void)sbuf_append_char(line, (char)c);
+            too_long = (sbuf_len(line) != before + 1 || sbuf_len(line) > max_header_length);
         }
         if (c == '\n') {
-            return true;
+            break;
         }
     }
-    return sbuf_len(line) > 0 && !ferror(f);
+    if (too_long) {
+        sbuf_clear(line);
+    }
+    return read_any && !ferror(f);
 }
 
 static bool history_parse_metadata_header_line(history_t* h, history_entry_t* entry,
@@ -1981,9 +1991,14 @@ static bool history_collect_disk_entries(history_t* h, history_list_t* list, boo
                 break;
             }
 
-            if (!history_parse_metadata_header_line(h, &entry, sbuf_string(header))) {
+            if (sbuf_len(header) == 0 ||
+                !history_parse_metadata_header_line(h, &entry, sbuf_string(header))) {
                 history_entry_clear(h, &entry);
                 continue;
+            }
+            if (feof(f)) {  // a header at the end of the file has no command
+                history_entry_clear(h, &entry);
+                break;
             }
 
             long pos_after_header = ftell(f);

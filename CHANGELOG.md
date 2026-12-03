@@ -51,7 +51,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 ### Fixed
 
 - Check the working directory once for each redraw. When PATH held a relative entry such as a literal `~/bin`, each command word called `getcwd`, and a key in a line with 2,000 commands took about 28 ms. It now takes about 8 ms.
-- Show control bytes in the command line as caret notation, such as `^[` for ESC, two columns wide. Before this fix, a recalled history entry or an agent suggestion could send raw escape sequences to the terminal. The command still runs with the original bytes.
+- Show control characters in the command line as visible glyphs: caret notation such as `^[` for ESC, and `<9b>` for a C1 control or a stray byte 0x80 to 0x9F. Before this fix, a recalled history entry or an agent suggestion could send raw escape sequences to the terminal. The command still runs with the original bytes.
 - Read history entries with long working directories correctly. Before this fix, a header longer than 511 bytes split into an extra junk entry, and the next save wrote that entry back.
 - Restore the terminal modes when cjsh ends by SIGABRT, and set the editor's raw modes again after SIGSTOP and SIGCONT. Before this fix, an abort left the terminal without echo, and typing after a resume went to the terminal in cooked mode.
 - Escape special characters and terminal control bytes in completed file names, including C1 controls and bytes that are not valid UTF-8. A completed name now reaches the command as the same bytes.

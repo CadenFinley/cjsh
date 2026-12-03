@@ -165,6 +165,35 @@ static bool stub_command_palette_handler(const ic_command_palette_entry_t* entry
     return (entry != NULL && entry->id != NULL && entry->id[0] != '\0');
 }
 
+static bool test_caret_control_widths(void) {
+    stringbuf_t* input = new_stringbuf();
+    EXPECT_TRUE(input != NULL, "caret test buffer should allocate");
+    // a ESC [ 1 m b DEL U+009B 0x9B c TAB d
+    sbuf_replace(input,
+                 "a\x1b[1mb\x7f\xc2\x9b\x9b"
+                 "c\td");
+    sbuf_set_caret_controls(input, true);
+    rowcol_t rc;
+    memset(&rc, 0, sizeof(rc));
+    (void)sbuf_get_rc_at_pos(input, 200, 0, 0, 0, sbuf_len(input), &rc);
+    // a1 ^[2 [1 11 m1 b1 ^?2 <9b>4 <9b>4 c1 ^I2 d1
+    EXPECT_TRUE(rc.col == 21, "each control character should take its glyph width");
+    ssize_t width = 0;
+    EXPECT_TRUE(sbuf_next(input, 1, &width) == 2 && width == 2,
+                "one cursor step should cross ESC as one two-column glyph");
+    EXPECT_TRUE(sbuf_next(input, 7, &width) == 9 && width == 4,
+                "one cursor step should cross a C1 control as one four-column glyph");
+    char glyph[5];
+    EXPECT_TRUE(
+        str_caret_glyph(sbuf_string(input) + 1, glyph) == 2 && glyph[0] == '^' && glyph[1] == '[',
+        "ESC should show as ^[");
+    EXPECT_TRUE(
+        str_caret_glyph(sbuf_string(input) + 7, glyph) == 4 && memcmp(glyph, "<9b>", 4) == 0,
+        "a C1 control should show its code");
+    sbuf_free(input);  // also leaves the caret registry
+    return true;
+}
+
 static bool test_readline_disposition_name_mappings(void) {
     EXPECT_STREQ(ic_readline_disposition_name(IC_READLINE_DISPOSITION_SUBMIT), "submit",
                  "submit disposition name mismatch");
@@ -4868,6 +4897,7 @@ static const test_case_t kTests[] = {
     {"history_entry_decoder", test_history_entry_decoder},
     {"mouse_reporting_defaults", test_mouse_reporting_defaults},
     {"readline_disposition_name_mappings", test_readline_disposition_name_mappings},
+    {"caret_control_widths", test_caret_control_widths},
     {"multiline_toggle", test_multiline_toggle},
     {"multiline_continuation_retention_toggle", test_multiline_continuation_retention_toggle},
     {"line_number_modes", test_line_number_modes},

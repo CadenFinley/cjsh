@@ -78,6 +78,8 @@ ic_private void tty_end_raw(tty_t* tty);
 ic_private code_t tty_read(tty_t* tty);
 ic_private bool tty_read_timeout(tty_t* tty, long timeout_ms, code_t* c);
 ic_private unsigned long tty_key_serial(const tty_t* tty);
+// Return true once after SIGCONT asked for a redraw at the same terminal size.
+ic_private bool tty_take_redraw_request(tty_t* tty);
 ic_private bool tty_capture_pending_raw(tty_t* tty, stringbuf_t* out);
 // Preserve the distinction between Return and Ctrl+J while readline is idle.
 ic_private void tty_enable_typeahead_capture_mode(tty_t* tty, bool enable);

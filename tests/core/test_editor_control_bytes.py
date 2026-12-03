@@ -48,8 +48,9 @@ import unittest
 from test_idle_hook_interactive import IdleHookSession, normalize_terminal_output
 
 PROMPT = "cjsh> "
-RAW = b"X\x1b[31mY\x7fZ"
-SHOWN = b"X^[[31mY^?Z"
+# ESC and DEL show as caret notation. The C1 control U+009B (CSI) shows as <9b>.
+RAW = b"X\x1b[31mY\x7fZ\xc2\x9bW"
+SHOWN = b"X^[[31mY^?Z<9b>W"
 
 
 class EditorControlByteTests(unittest.TestCase):

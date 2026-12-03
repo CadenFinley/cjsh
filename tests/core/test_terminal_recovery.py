@@ -174,8 +174,10 @@ class TerminalRecoveryTests(unittest.TestCase):
         modes[0] |= termios.ICRNL
         modes[3] |= termios.ICANON | termios.ECHO
         termios.tcsetattr(self.session.fd, termios.TCSANOW, modes)
+        start = len(self.session.output)
         os.kill(self.session.pid, signal.SIGCONT)
-        self.session.pump(0.3)
+        # Other output can cover the input during a stop, so cjsh redraws it at once.
+        self.session.wait_for_normalized(b"cjsh> cho resumed-ok", start)
         start = len(self.session.output)
         self.session.write(b"\x01e\r")
         output_start = self.session.wait_for(b"resumed-ok\r\n", start)

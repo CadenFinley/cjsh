@@ -449,6 +449,7 @@ static ssize_t edit_completion_preview_input_rows(ic_env_t* env, editor_t* eb, s
     }
 
     stringbuf_t* preview = sbuf_new(env->mem);
+    sbuf_set_caret_controls(preview, true);  // measure the preview as the input is drawn
     if (preview == NULL) {
         return current_rows;
     }

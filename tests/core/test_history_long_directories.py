@@ -107,6 +107,15 @@ class HistoryLongDirectoryTests(unittest.TestCase):
     def test_long_cjk_directory(self) -> None:
         self.check_directory(self.root / ("中" * 60))
 
+    def test_skip_oversized_header_line(self) -> None:
+        # A damaged file can hold a huge '#' line. It is skipped; the next entry loads.
+        self.history_file.parent.mkdir(parents=True)
+        self.history_file.write_text(
+            "# " + "x" * 70_000 + "\necho after-large-line\n", encoding="utf-8"
+        )
+        commands = self.history_commands()
+        self.assertEqual(commands[0], "echo after-large-line", commands[:3])
+
     def test_load_file_with_long_header(self) -> None:
         cwd = "%2F" + "%E4%B8%AD" * 200
         self.history_file.parent.mkdir(parents=True)
