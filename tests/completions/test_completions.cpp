@@ -310,14 +310,14 @@ static bool test_quote_and_unquote_paths() {
     }
 
     std::string spaced = "two words";
-    if (!expect_streq(completion_utils::quote_path_if_needed(spaced), "\"two words\"", test_name,
-                      "paths with spaces should be quoted")) {
+    if (!expect_streq(completion_utils::quote_path_if_needed(spaced), "two\\ words", test_name,
+                      "spaces in paths should be escaped")) {
         return false;
     }
 
     std::string with_quotes = "a\"b\\c";
-    if (!expect_streq(completion_utils::quote_path_if_needed(with_quotes), "\"a\\\"b\\\\c\"",
-                      test_name, "quotes and backslashes should be escaped")) {
+    if (!expect_streq(completion_utils::quote_path_if_needed(with_quotes), "a\\\"b\\\\c", test_name,
+                      "quotes and backslashes should be escaped")) {
         return false;
     }
 
@@ -342,8 +342,8 @@ static bool test_quote_and_unquote_paths() {
 static bool test_quote_path_special_characters() {
     const char* test_name = "quote_path_special_characters";
     std::string path = "one&two";
-    return expect_streq(completion_utils::quote_path_if_needed(path), "\"one&two\"", test_name,
-                        "paths with special characters should be quoted");
+    return expect_streq(completion_utils::quote_path_if_needed(path), "one\\&two", test_name,
+                        "special characters in paths should be escaped");
 }
 
 static bool test_quote_path_empty_and_dollar() {
@@ -354,8 +354,8 @@ static bool test_quote_path_empty_and_dollar() {
     }
 
     std::string path = "cost$1";
-    return expect_streq(completion_utils::quote_path_if_needed(path), "\"cost$1\"", test_name,
-                        "paths containing shell metacharacters should be quoted");
+    return expect_streq(completion_utils::quote_path_if_needed(path), "cost\\$1", test_name,
+                        "shell metacharacters in paths should be escaped");
 }
 
 static bool test_unquote_path_with_escaped_quote() {
@@ -369,6 +369,42 @@ static bool test_unquote_path_with_mixed_quote_segments() {
     return expect_streq(completion_utils::unquote_path("'left'\"right\"\\ middle"),
                         "leftright middle", test_name,
                         "single quotes, double quotes, and escaped spaces should combine");
+}
+
+static bool test_completed_path_encoding() {
+    const char* test_name = "completed_path_encoding";
+    const std::pair<std::string, std::string> cases[] = {
+        {"plain", "plain"},
+        {"two words", R"(two\ words)"},
+        {"cost$1", R"(cost\$1)"},
+        {"gg`echo x`", R"(gg\`echo\ x\`)"},
+        {"nn$(echo x)", R"(nn\$\(echo\ x\))"},
+        {"name!", R"(name\!)"},
+        {"#name", R"(\#name)"},
+        {"a#b", "a#b"},
+        {"~name", R"(\~name)"},
+        {"a~b", "a~b"},
+        {"a'b\"c\\d", R"(a\'b\"c\\d)"},
+        {"&|;<>()[]{}*?", R"(\&\|\;\<\>\(\)\[\]\{\}\*\?)"},
+        {"line\nbreak", R"($'line\nbreak')"},
+        {"control\x1b"
+         "name",
+         R"($'control\ename')"},
+        {"tab\tand'quote\\", R"($'tab\tand\'quote\\')"},
+        {"bell\x01"
+         "c\x7f",
+         R"($'bell\x01c\x7f')"},
+    };
+    for (const auto& [filename, spelling] : cases) {
+        const auto encoded = completion_utils::quote_path_if_needed(filename);
+        if (!expect_streq(encoded, spelling, test_name, "encode a literal path") ||
+            !expect_streq(completion_utils::unquote_path(encoded), filename, test_name,
+                          "recover the original path")) {
+            return false;
+        }
+    }
+    return expect_streq(completion_utils::unquote_path(R"("a\b\$c"'\'$'\101\x42\q')"),
+                        R"(a\b$c\AB\q)", test_name, "decode each quoting style");
 }
 
 static bool test_tokenize_command_line() {
@@ -716,7 +752,7 @@ static bool test_history_file_completion_priority() {
         };
         const Fixture fixtures[] = {
             {"echo file_", "echo file_z.txt", "file_z.txt ", "file", "echo file_z.txt "},
-            {"echo ", "echo \"file spaced\"", "\"file spaced\" ", "file", "echo \"file spaced\" "},
+            {"echo ", "echo \"file spaced\"", "file\\ spaced ", "file", "echo file\\ spaced "},
             {"cd dir_", "cd dir_z/", "dir_z/", "directory", "cd dir_z/"},
             {"dir_", "dir_z", "dir_z/", "directory", "dir_z/"},
             {"./run_", "./run_z", "run_z ", "executable binary", "./run_z "},
@@ -3089,6 +3125,7 @@ static const test_case_t kTests[] = {
     {"quote_path_empty_and_dollar", test_quote_path_empty_and_dollar},
     {"unquote_path_with_escaped_quote", test_unquote_path_with_escaped_quote},
     {"unquote_path_with_mixed_quote_segments", test_unquote_path_with_mixed_quote_segments},
+    {"completed_path_encoding", test_completed_path_encoding},
     {"tokenize_command_line", test_tokenize_command_line},
     {"tokenize_command_line_escaped_quotes", test_tokenize_command_line_escaped_quotes},
     {"tokenize_command_line_unterminated_quote", test_tokenize_command_line_unterminated_quote},

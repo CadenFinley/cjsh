@@ -46,9 +46,11 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Add a crash matrix that runs cjsh on redirection prefixes, compound commands, and endings in `-c`, file, and standard-input modes. A crash that is not on the known-crash list fails the test.
 - Add `validation_fuzzer`, a second fuzz target for the syntax validation that `cjsh -n` uses. Add inputs for known crashes to the fuzz corpus.
 - Add the `ERR` trap and `set -E` (`errtrace`) to the native dialect, with bash semantics. `--posix` mode rejects both, as dash does, and `trap` with a bad condition no longer ends a `--posix` script.
+- Read `$'…'` quoting in the native dialect, as `--posix` mode already does.
 
 ### Fixed
 
+- Escape special characters and control bytes in completed file names. A completed name now reaches the command as the same bytes.
 - Run a command file without a `#!` line as a `/bin/sh` script when the C library does not. Before this fix, such a file failed with `exec format error` on musl.
 - Fix lint findings that failed the lint job.
 - Treat a reserved word after a redirection as a command name, as bash and dash do. Before this fix, `>o for` and similar commands crashed the shell.

@@ -572,8 +572,7 @@ const std::vector<std::string>& Parser::prepare_interactive_input(const std::str
 // dispatch and interactive completeness checks see the same boundaries.
 std::vector<std::string> Parser::parse_into_lines(const std::string& source) {
     bool incomplete_documents = false;
-    std::string rewritten =
-        config::is_posix_mode() && source.find("$'") != std::string::npos ? source : "";
+    std::string rewritten = source.find("$'") != std::string::npos ? source : "";
     if (config::is_posix_mode() && source.find("<<") != std::string::npos) {
         std::map<std::string, std::string> documents;
         rewritten =

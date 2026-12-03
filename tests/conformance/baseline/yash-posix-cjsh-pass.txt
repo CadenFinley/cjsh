@@ -784,6 +784,7 @@ quote-p.tst:342: line continuation in arithmetic expansion
 quote-p.tst:364: line continuation in command substitution $(...)
 quote-p.tst:377: line continuation in command substitution `...`
 quote-p.tst:388: single quotes
+quote-p.tst:402: dollar-single-quotes
 quote-p.tst:415: double quotes
 quote-p.tst:429: expansions in double quotes
 quote-p.tst:444: aliases are ignored in command substitution in double quotes

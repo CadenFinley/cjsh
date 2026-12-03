@@ -364,6 +364,11 @@ if(Python3_Interpreter_FOUND)
                     $<TARGET_FILE:cjsh>
         )
         cjsh_add_test(
+            NAME completion_round_trip_tests
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/core/test_completion_round_trip.py"
+                    $<TARGET_FILE:cjsh>
+        )
+        cjsh_add_test(
             NAME idle_hook_interactive_tests
             COMMAND
                 "${Python3_EXECUTABLE}"

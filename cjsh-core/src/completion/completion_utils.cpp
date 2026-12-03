@@ -31,7 +31,9 @@
 #include <algorithm>
 #include <cctype>
 #include <cstddef>
+#include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "cjsh_completions.h"
@@ -41,63 +43,207 @@
 
 namespace completion_utils {
 
+namespace {
+
+enum class QuoteMode : std::uint8_t {
+    None,
+    Single,
+    Double,
+    Dollar
+};
+
+constexpr std::string_view kEscapeNames = "abefnrtv";
+constexpr std::string_view kEscapeBytes = "\a\b\x1b\f\n\r\t\v";
+
+bool is_control_byte(char c) {
+    const auto byte = static_cast<unsigned char>(c);
+    return byte < 0x20 || byte == 0x7f;
+}
+
+// Bytes that end, expand, or match patterns in an unquoted word. A leading
+// '#' or '~' is special only at the start of a word.
+bool is_special_unquoted(char c, bool word_start) {
+    return std::string_view(" \t'\"\\$`!&|;<>()[]{}*?").find(c) != std::string_view::npos ||
+           (word_start && (c == '#' || c == '~'));
+}
+
+int digit_value(char c, int base) {
+    const int value = std::isdigit(static_cast<unsigned char>(c)) != 0 ? c - '0'
+                      : std::isxdigit(static_cast<unsigned char>(c)) != 0
+                          ? std::tolower(static_cast<unsigned char>(c)) - 'a' + 10
+                          : base;
+    return value < base ? value : -1;
+}
+
+// Decode the escape that starts after a backslash in $'...' text, as the parser
+// does. Return the index of the last byte that the escape uses.
+size_t decode_dollar_escape(std::string_view text, size_t i, std::string& out) {
+    const char c = text[i];
+    if (const size_t name = kEscapeNames.find(c); name != std::string_view::npos) {
+        out += kEscapeBytes[name];
+        return i;
+    }
+    if (c == '\\' || c == '\'' || c == '"' || c == '?') {
+        out += c;
+        return i;
+    }
+    const int base = c == 'x' ? 16 : 8;
+    unsigned value = base == 8 ? static_cast<unsigned>(digit_value(c, 8)) : 0;
+    if (base == 16 || digit_value(c, 8) >= 0) {
+        size_t digits = base == 8 ? 1 : 0;
+        size_t end = i;
+        while (end + 1 < text.size() && digits < (base == 16 ? 2U : 3U) &&
+               digit_value(text[end + 1], base) >= 0) {
+            value = value * base + static_cast<unsigned>(digit_value(text[++end], base));
+            ++digits;
+        }
+        if (digits != 0) {
+            out += static_cast<char>(value);
+            return end;
+        }
+    }
+    out += '\\';
+    out += c;
+    return i;
+}
+
+struct DecodedWord {
+    std::string value;
+    QuoteMode mode = QuoteMode::None;
+    // False when the text expands, matches a pattern, or ends inside an escape.
+    bool literal = true;
+};
+
+DecodedWord decode_word(std::string_view text, QuoteMode mode, bool word_start) {
+    DecodedWord word{{}, mode, true};
+    for (size_t i = 0; i < text.size(); ++i) {
+        const char c = text[i];
+        const bool has_next = i + 1 < text.size();
+        switch (word.mode) {
+            case QuoteMode::None:
+                if (c == '\\') {
+                    word.literal = word.literal && has_next;
+                    if (has_next && text[++i] != '\n') {
+                        word.value += text[i];
+                    }
+                } else if (c == '\'') {
+                    word.mode = QuoteMode::Single;
+                } else if (c == '"') {
+                    word.mode = QuoteMode::Double;
+                } else if (c == '$' && has_next && text[i + 1] == '\'') {
+                    word.mode = QuoteMode::Dollar;
+                    ++i;
+                } else {
+                    word.literal = word.literal && !is_special_unquoted(c, word_start && i == 0);
+                    word.value += c;
+                }
+                break;
+            case QuoteMode::Single:
+                if (c == '\'') {
+                    word.mode = QuoteMode::None;
+                } else {
+                    word.value += c;
+                }
+                break;
+            case QuoteMode::Double:
+                if (c == '"') {
+                    word.mode = QuoteMode::None;
+                } else if (c == '\\' && has_next &&
+                           std::string_view("$`\"\\\n").find(text[i + 1]) !=
+                               std::string_view::npos) {
+                    if (text[++i] != '\n') {
+                        word.value += text[i];
+                    }
+                } else {
+                    word.literal =
+                        word.literal && (c != '\\' || has_next) && c != '$' && c != '`' && c != '!';
+                    word.value += c;
+                }
+                break;
+            case QuoteMode::Dollar:
+                if (c == '\'') {
+                    word.mode = QuoteMode::None;
+                } else if (c != '\\') {
+                    word.value += c;
+                } else if (has_next) {
+                    i = decode_dollar_escape(text, i + 1, word.value);
+                } else {
+                    word.literal = false;
+                }
+                break;
+        }
+    }
+    return word;
+}
+
+// Append text that the shell reads back as `value` when the word is in `mode`.
+// Control bytes use $'...' text, which ends any other open quote first.
+QuoteMode append_literal(std::string_view value, QuoteMode mode, bool word_start,
+                         std::string& out) {
+    if (mode != QuoteMode::Dollar && std::any_of(value.begin(), value.end(), is_control_byte)) {
+        if (mode != QuoteMode::None) {
+            out += mode == QuoteMode::Single ? '\'' : '"';
+        }
+        out += "$'";
+        mode = QuoteMode::Dollar;
+    }
+    for (size_t i = 0; i < value.size(); ++i) {
+        const char c = value[i];
+        switch (mode) {
+            case QuoteMode::None:
+                if (is_special_unquoted(c, word_start && i == 0)) {
+                    out += '\\';
+                }
+                out += c;
+                break;
+            case QuoteMode::Single:
+                out += c == '\'' ? std::string_view("'\\''") : std::string_view(&value[i], 1);
+                break;
+            case QuoteMode::Double:
+                if (c == '!') {
+                    out += "\"\\!\"";  // history expansion also applies in double quotes
+                    break;
+                }
+                if (c == '$' || c == '`' || c == '"' || c == '\\') {
+                    out += '\\';
+                }
+                out += c;
+                break;
+            case QuoteMode::Dollar:
+                if (const size_t name = kEscapeBytes.find(c);
+                    is_control_byte(c) && name != std::string_view::npos) {
+                    out += '\\';
+                    out += kEscapeNames[name];
+                } else if (is_control_byte(c)) {
+                    static constexpr char kHex[] = "0123456789abcdef";
+                    const auto byte = static_cast<unsigned char>(c);
+                    out += "\\x";
+                    out += kHex[byte >> 4];
+                    out += kHex[byte & 0xf];
+                } else {
+                    if (c == '\\' || c == '\'') {
+                        out += '\\';
+                    }
+                    out += c;
+                }
+                break;
+        }
+    }
+    return mode;
+}
+
+}  // namespace
+
 std::string quote_path_if_needed(const std::string& path) {
-    if (path.empty()) {
-        return path;
+    std::string result;
+    if (append_literal(path, QuoteMode::None, true, result) == QuoteMode::Dollar) {
+        result += '\'';
     }
-
-    bool needs_quoting = false;
-    for (char c : path) {
-        if (c == ' ' || c == '\t' || c == '\'' || c == '"' || c == '\\' || c == '(' || c == ')' ||
-            c == '[' || c == ']' || c == '{' || c == '}' || c == '&' || c == '|' || c == ';' ||
-            c == '<' || c == '>' || c == '*' || c == '?' || c == '$' || c == '`') {
-            needs_quoting = true;
-            break;
-        }
-    }
-
-    if (!needs_quoting) {
-        return path;
-    }
-
-    std::string result = "\"";
-    for (char c : path) {
-        if (c == '"' || c == '\\') {
-            result += '\\';
-        }
-        result += c;
-    }
-    result += '\"';
-
     return result;
 }
 
 std::string unquote_path(const std::string& path) {
-    if (path.empty()) {
-        return path;
-    }
-
-    std::string result;
-    utils::QuoteState quote_state;
-
-    for (size_t i = 0; i < path.length(); ++i) {
-        char c = path[i];
-
-        bool was_escaped = quote_state.escaped;
-        utils::QuoteAdvanceResult advance_result = quote_state.consume_forward(c);
-        if (was_escaped) {
-            result += c;
-            continue;
-        }
-
-        if (advance_result == utils::QuoteAdvanceResult::Continue) {
-            continue;
-        }
-
-        result += c;
-    }
-
-    return result;
+    return decode_word(path, QuoteMode::None, true).value;
 }
 
 std::vector<std::string> tokenize_command_line(const std::string& line) {
