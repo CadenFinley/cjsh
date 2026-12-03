@@ -190,6 +190,21 @@ static bool test_caret_control_widths(void) {
     EXPECT_TRUE(
         str_caret_glyph(sbuf_string(input) + 7, glyph) == 4 && memcmp(glyph, "<9b>", 4) == 0,
         "a C1 control should show its code");
+    // UTF-8 characters keep their bytes together, even when they contain 0x80..0x9f.
+    sbuf_replace(input,
+                 "\xe2\x82\xac"
+                 "a\x9b"
+                 "b");
+    EXPECT_TRUE(sbuf_next(input, 0, &width) == 3 && width == 1,
+                "a euro sign should be one character of one column");
+    EXPECT_TRUE(sbuf_next(input, 3, &width) == 4 && width == 1,
+                "a stray byte after ASCII should not join the ASCII character");
+    EXPECT_TRUE(sbuf_next(input, 4, &width) == 5 && width == 4,
+                "a stray byte should be its own four-column glyph");
+    EXPECT_TRUE(sbuf_prev(input, 5, &width) == 4 && width == 4,
+                "moving back over a stray byte should take one byte");
+    EXPECT_TRUE(sbuf_prev(input, 3, &width) == 0 && width == 1,
+                "moving back over a euro sign should take all three bytes");
     sbuf_free(input);  // also leaves the caret registry
     return true;
 }

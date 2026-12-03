@@ -48,9 +48,19 @@ import unittest
 from test_idle_hook_interactive import IdleHookSession, normalize_terminal_output
 
 PROMPT = "cjsh> "
-# ESC and DEL show as caret notation. The C1 control U+009B (CSI) shows as <9b>.
-RAW = b"X\x1b[31mY\x7fZ\xc2\x9bW"
-SHOWN = b"X^[[31mY^?Z<9b>W"
+# ESC and DEL show as caret notation. The C1 control U+009B (CSI) and a stray byte
+# 0x9b show as <9b>. Ordinary UTF-8 text, which uses bytes 0x80..0x9f inside its
+# characters, stays unchanged.
+# JSON cannot carry the stray byte, so the agent path uses only valid UTF-8.
+VALID_RAW = b"X\x1b[31mY\x7fZ\xc2\x9bW\xe2\x82\xac\xf0\x9f\x98\x80\xd1\x80"
+VALID_SHOWN = b"X^[[31mY^?Z<9b>W\xe2\x82\xac\xf0\x9f\x98\x80\xd1\x80"
+RAW = VALID_RAW + b"a\x9bb"
+SHOWN = VALID_SHOWN + b"a<9b>b"
+
+
+def columns(text: bytes) -> int:
+    """Terminal columns of UTF-8 text without control characters (emoji take two)."""
+    return sum(2 if ord(char) >= 0x1F300 else 1 for char in text.decode("utf-8"))
 
 
 class EditorControlByteTests(unittest.TestCase):
@@ -63,7 +73,11 @@ class EditorControlByteTests(unittest.TestCase):
         self.home = self.root / "home"
         (self.home / ".cache" / "cjsh").mkdir(parents=True)
         self.out = self.root / "out"
-        self.command = b"printf '[%s]' '" + RAW + b"' > " + str(self.out).encode()
+        self.use_text(RAW, SHOWN)
+
+    def use_text(self, raw: bytes, shown: bytes) -> None:
+        self.raw, self.shown = raw, shown
+        self.command = b"printf '[%s]' '" + raw + b"' > " + str(self.out).encode()
 
     def start(self, source_config: bool = False) -> IdleHookSession:
         args = ["--no-titleline", "--no-prompt-vars", "--no-completions"]
@@ -77,9 +91,11 @@ class EditorControlByteTests(unittest.TestCase):
         return session
 
     def check_buffer(self, session: IdleHookSession, start: int) -> None:
-        shown = self.command.replace(RAW, SHOWN)
+        shown = self.command.replace(self.raw, self.shown)
         session.wait_for_normalized(shown, start)
-        self.assertNotIn(b"\x1b[31mY", bytes(session.output[start:]), "a raw ESC reached the terminal")
+        drawn = bytes(session.output[start:])
+        self.assertNotIn(b"\x1b[31mY", drawn, "a raw ESC reached the terminal")
+        self.assertIn(b"\xe2\x82\xac\xf0\x9f\x98\x80\xd1\x80", drawn, "UTF-8 text changed")
         # Move to the start and back to the end. The editor places the cursor with CSI n C.
         start = len(session.output)
         session.write(b"\x01")
@@ -89,11 +105,12 @@ class EditorControlByteTests(unittest.TestCase):
         session.pump(0.3)
         columns = [int(n) for n in re.findall(rb"\x1b\[(\d+)C", bytes(session.output[start:]))]
         self.assertTrue(columns, bytes(session.output[start:]))
-        self.assertEqual(columns[-1], len(PROMPT) + len(shown), "cursor column after Ctrl-E")
+        self.assertEqual(columns[-1], len(PROMPT) + globals()["columns"](shown),
+                         "cursor column after Ctrl-E")
         start = len(session.output)
         session.write(b"\r")
         session.wait_for_prompt(start, command_completed=True)
-        self.assertEqual(self.out.read_bytes(), b"[" + RAW + b"]")
+        self.assertEqual(self.out.read_bytes(), b"[" + self.raw + b"]")
 
     def test_history_recall(self) -> None:
         (self.home / ".cache" / "cjsh" / "history.txt").write_bytes(
@@ -105,6 +122,7 @@ class EditorControlByteTests(unittest.TestCase):
         self.check_buffer(session, start)
 
     def test_agent_suggestion(self) -> None:
+        self.use_text(VALID_RAW, VALID_SHOWN)
         executor = self.root / "agent"
         suggestion = json.dumps([{"command": self.command.decode(), "description": "fixture"}])
         executor.write_text(f"#!/bin/sh\nprintf '%s\\n' {shlex.quote(suggestion)}\n")

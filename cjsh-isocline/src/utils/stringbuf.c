@@ -88,15 +88,19 @@ static ssize_t utf8_char_width(const char* s, ssize_t n) {
 // instead of taking a flag through every call.
 static stringbuf_t* caret_buffers[8];
 
-ic_private ssize_t str_caret_unit(const char* s, ssize_t* width) {
-    const char* end = NULL;
+// The end of the caret buffer that contains `s`, or NULL.
+static const char* caret_buffer_end(const char* s) {
     for (size_t i = 0; s != NULL && i < sizeof(caret_buffers) / sizeof(caret_buffers[0]); i++) {
         const stringbuf_t* b = caret_buffers[i];
         if (b != NULL && b->buf != NULL && s >= b->buf && s < b->buf + b->count) {
-            end = b->buf + b->count;
-            break;
+            return b->buf + b->count;
         }
     }
+    return NULL;
+}
+
+ic_private ssize_t str_caret_unit(const char* s, ssize_t* width) {
+    const char* end = caret_buffer_end(s);
     if (end == NULL) {
         return 0;
     }
@@ -248,6 +252,11 @@ ic_private ssize_t str_prev_ofs(const char* s, ssize_t pos, ssize_t* width) {
             }
             ofs++;
         }
+        // In a caret buffer, followers belong to a character only after a lead byte.
+        // Otherwise the last byte is a stray byte with its own glyph.
+        if (ofs > 1 && (uint8_t)s[pos - ofs] < 0xC0 && caret_buffer_end(s + pos - 1) != NULL) {
+            ofs = 1;
+        }
     }
     if (width != NULL) {
         *width = char_column_width(s + (pos - ofs), ofs);
@@ -317,8 +326,10 @@ ic_private ssize_t str_next_ofs(const char* s, ssize_t len, ssize_t pos, ssize_t
             // skip escape sequence
         } else {
             ofs = 1;
-            // utf8 extended character?
-            while (len > pos + ofs) {
+            // utf8 extended character? In a caret buffer, only a lead byte takes
+            // follower bytes, because a stray byte has its own glyph there.
+            const bool lead_only = ((uint8_t)s[pos] < 0xC0 && caret_buffer_end(s + pos) != NULL);
+            while (!lead_only && len > pos + ofs) {
                 uint8_t u = (uint8_t)s[pos + ofs];
                 if (u < 0x80 || u > 0xBF) {
                     break;  // break if not a follower

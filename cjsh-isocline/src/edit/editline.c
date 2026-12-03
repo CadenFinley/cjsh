@@ -1498,12 +1498,14 @@ static void edit_write_row_text(ic_env_t* env, const char* text, ssize_t len, co
         return;
     }
 
+    // Step by whole characters: UTF-8 text also contains bytes 0x80..0x9f.
     ssize_t extra_columns = 0;
     for (ssize_t i = 0; i < len;) {
         ssize_t width = 0;
         const ssize_t unit = str_caret_unit(text + i, &width);
         extra_columns += (unit > 0 ? width - unit : 0);
-        i += (unit > 0 ? unit : 1);
+        const ssize_t step = (unit > 0 ? unit : str_next_ofs(text, len, i, NULL));
+        i += (step > 0 ? step : 1);
     }
     if (extra_columns > 0) {
         // Write each control character as its glyph, with the character's attribute.
@@ -1515,20 +1517,28 @@ static void edit_write_row_text(ic_env_t* env, const char* text, ssize_t len, co
         for (ssize_t i = 0; i < len;) {
             char glyph[5];
             const ssize_t glyph_len = str_caret_glyph(text + i, glyph);
-            const ssize_t unit = (glyph_len > 0 ? str_caret_unit(text + i, NULL) : 1);
-            for (ssize_t k = 0; k < (glyph_len > 0 ? glyph_len : 1); k++) {
-                const char c = (glyph_len > 0 ? glyph[k] : text[i]);
-                if (!allocated) {
-                    // Keep the columns that the cursor model expects even without memory.
-                    term_write_n(env->term, glyph_len > 0 ? "?" : &c, 1);
-                    continue;
+            ssize_t step =
+                (glyph_len > 0 ? str_caret_unit(text + i, NULL) : str_next_ofs(text, len, i, NULL));
+            step = (step > 0 ? step : 1);
+            const char* out = (glyph_len > 0 ? glyph : text + i);
+            const ssize_t out_len = (glyph_len > 0 ? glyph_len : step);
+            if (!allocated) {
+                // Keep the columns that the cursor model expects even without memory.
+                for (ssize_t k = 0; glyph_len > 0 && k < glyph_len; k++) {
+                    term_write_n(env->term, "?", 1);
                 }
-                if (shown_attrs != NULL) {
-                    shown_attrs[n] = attrs[i];
+                if (glyph_len == 0) {
+                    term_write_n(env->term, out, out_len);
                 }
-                shown[n++] = c;
+            } else {
+                for (ssize_t k = 0; k < out_len; k++) {
+                    if (shown_attrs != NULL) {
+                        shown_attrs[n] = attrs[i];
+                    }
+                    shown[n++] = out[k];
+                }
             }
-            i += unit;
+            i += step;
         }
         if (allocated) {
             edit_write_row_text(env, shown, n, shown_attrs, in_extra);
@@ -2317,6 +2327,14 @@ static bool edit_resize(ic_env_t* env, editor_t* eb) {
     const bool redraw_requested = tty_take_redraw_request(env->tty);
     if (!width_changed && !height_changed && !redraw_requested) {
         return false;
+    }
+    if (redraw_requested && !width_changed && !height_changed) {
+        // Other programs may have written during the stop, so the old cursor row is
+        // unknown. Draw the input again on a new line instead of moving up into
+        // their output.
+        term_write(env->term, "\r\n");
+        eb->cur_row = 0;
+        eb->cur_rows = 1;
     }
 
     edit_scrollbar_release(env, eb, &eb->input_scrollbar);
