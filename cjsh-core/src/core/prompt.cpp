@@ -35,6 +35,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <charconv>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
@@ -903,21 +904,21 @@ char to_ascii(std::uint8_t value) {
 std::string expand_prompt_string(const std::string& templ, PromptContext context) {
     std::string result;
     result.reserve(templ.size() + 16);
-    std::string trace_text;
     const bool trace = context == PromptContext::Trace;
-    Parser* trace_parser = trace && shell ? shell->get_parser() : nullptr;
-    auto flush_trace = [&] {
-        if (trace_parser != nullptr) {
-            trace_parser->expand_env_vars(result);
-        }
-        trace_text += result;
-        result.clear();
+    // A trace prompt gets variable expansion at the end. Outside text, such as a
+    // directory name, must not take part in it: a placeholder stands in for the
+    // text during expansion, and the text replaces the placeholder afterwards.
+    constexpr char kOutsideMark = '\x1D';
+    std::vector<std::string> outside_texts;
+    auto append_outside = [&](std::string text) {
+        result.push_back(kOutsideMark);
+        result += std::to_string(outside_texts.size());
+        result.push_back(kOutsideMark);
+        outside_texts.push_back(std::move(text));
     };
     auto append_path = [&](const std::string& value) {
         if (trace) {
-            // Keep path text outside expansion of the trace template.
-            flush_trace();
-            trace_text += caret_notation(value, false);
+            append_outside(caret_notation(value, false));
         } else {
             result += literal_prompt_text(value);
         }
@@ -1025,8 +1026,9 @@ std::string expand_prompt_string(const std::string& templ, PromptContext context
                 break;
             case 'g':
                 if (trace) {
-                    flush_trace();
-                    append_git_segment(trace_text, context);
+                    std::string git_text;
+                    append_git_segment(git_text, context);
+                    append_outside(std::move(git_text));
                 } else {
                     append_git_segment(result, context);
                 }
@@ -1065,11 +1067,31 @@ std::string expand_prompt_string(const std::string& templ, PromptContext context
         }
     }
 
-    if (trace) {
-        flush_trace();
-        return trace_text;
+    if (!trace) {
+        return result;
     }
-    return result;
+    if (shell != nullptr) {
+        if (Parser* parser = shell->get_parser()) {
+            parser->expand_env_vars(result);
+        }
+    }
+    std::string trace_text;
+    trace_text.reserve(result.size());
+    for (size_t i = 0; i < result.size(); ++i) {
+        const size_t close =
+            result[i] == kOutsideMark ? result.find(kOutsideMark, i + 1) : std::string::npos;
+        size_t index = 0;
+        if (close != std::string::npos && close > i + 1 &&
+            std::from_chars(result.data() + i + 1, result.data() + close, index).ptr ==
+                result.data() + close &&
+            index < outside_texts.size()) {
+            trace_text += outside_texts[index];
+            i = close;
+        } else {
+            trace_text.push_back(result[i]);
+        }
+    }
+    return trace_text;
 }
 
 std::string get_ps(const char* name, const std::string& fallback) {

@@ -82,12 +82,31 @@ PS4_DIR=$(mktemp -d)
 mkdir "$PS4_DIR/\$PS4_MARK"
 output=$(cd "$PS4_DIR/\$PS4_MARK" &&
     PS4_MARK=EXPANDED "$CJSH_PATH" -c 'PS4="${PS4_MARK} \W> "; set -x; : hello' 2>&1)
-rm -rf "$PS4_DIR"
 if [ "$output" = 'EXPANDED $PS4_MARK> : hello' ]; then
     pass_test "PS4 shows a directory name as literal text"
 else
     fail_test "PS4 should show the directory name '\$PS4_MARK' as text, got: '$output'"
 fi
+
+# An expansion in PS4 can contain a directory escape.
+# Pass PS4 through the environment: an assignment in the script would expand it first.
+output=$(cd "$PS4_DIR/\$PS4_MARK" &&
+    PS4='+[${UNSET_MARK:-\W}] ' "$CJSH_PATH" -c 'set -x; : hello' 2>&1)
+if [ "$output" = '+[$PS4_MARK] : hello' ]; then
+    pass_test "PS4 expands a parameter default that contains a directory escape"
+else
+    fail_test "PS4 should expand \${UNSET_MARK:-\\W}, got: '$output'"
+fi
+# Arithmetic in a directory name must not run. It could assign a variable.
+mkdir "$PS4_DIR/\$((PS4_SET=7))"
+output=$(cd "$PS4_DIR/\$((PS4_SET=7))" &&
+    PS4='+\W ' "$CJSH_PATH" -c 'set -x; :; set +x; echo "value=${PS4_SET:-unset}"' 2>/dev/null)
+if [ "$output" = 'value=unset' ]; then
+    pass_test "PS4 does not evaluate arithmetic in a directory name"
+else
+    fail_test "PS4 should not evaluate \$((PS4_SET=7)) in a directory name, got: '$output'"
+fi
+rm -rf "$PS4_DIR"
 
 output=$(printf '2\n' | "$CJSH_PATH" -c 'select choice in alpha beta; do printf "choice=%s reply=%s\n" "$choice" "$REPLY"; break; done' 2>&1)
 if echo "$output" | grep -q '^1) alpha$' &&
