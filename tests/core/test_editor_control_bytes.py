@@ -28,10 +28,10 @@
 
 """Check that control bytes in the edit buffer show as caret notation.
 
-A control byte can reach the buffer from a history entry or an agent
-suggestion. The terminal must receive "^[" instead of a raw ESC, the cursor
-column must count each control byte as two columns, and the command must still
-run with the original bytes.
+A control byte can reach the buffer from a history entry. The terminal must
+receive "^[" instead of a raw ESC, the cursor column must count each control
+byte as two columns, and the command must still run with the original bytes.
+Agent mode rejects a suggestion with a control byte before it reaches the buffer.
 """
 
 from __future__ import annotations
@@ -136,10 +136,12 @@ class EditorControlByteTests(unittest.TestCase):
         session.wait_for(b"write a command")
         start = len(session.output)
         session.write(b"\r")
-        session.wait_for(b"agent command:", start)
-        start = len(session.output)
-        session.write(b"\r")
-        self.check_buffer(session, start)
+        session.wait_for(b"a command contains a control character", start)
+        session.pump(0.3)
+        output = bytes(session.output[start:])
+        self.assertNotIn(b"agent command:", output)
+        self.assertNotIn(VALID_RAW[:6], output, "the terminal received the raw control bytes")
+        self.assertFalse(self.out.exists(), "a rejected suggestion ran")
 
 
 if __name__ == "__main__":
