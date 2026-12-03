@@ -270,6 +270,10 @@ HistoryPathState& history_path_state() {
 // startup. after finalization, retain an already selected path; if history was
 // never consulted, its first later use still performs the initial lookup lazily.
 const std::filesystem::path& g_cjsh_history_path() {
+    if (g_user_home_path().empty()) {
+        static const std::filesystem::path no_history;
+        return no_history;
+    }
     auto& state = history_path_state();
     if (!state.override_value || !state.finalized) {
         std::string custom_history = cjsh_env::get_shell_variable_value("CJSH_HISTORY_FILE");
@@ -1443,6 +1447,10 @@ void initialize_history_storage() {
     }
     (void)initialize_cjsh_directories();
     const auto& path = g_cjsh_history_path();
+    if (path.empty()) {
+        config::history_persistence_enabled = false;
+        return;
+    }
     static std::optional<std::filesystem::path> prepared_path;
     if (prepared_path && *prepared_path == path) {
         return;

@@ -1012,6 +1012,9 @@ std::optional<CommandDoc> read_cache_entries(const std::filesystem::path& path,
 
 bool write_cache_entries(const std::filesystem::path& path, const std::string& doc_target,
                          const CommandDoc& doc, bool replace_existing = false) {
+    if (cjsh_filesystem::g_user_home_path().empty()) {
+        return false;
+    }
     std::error_code dir_error;
     (void)std::filesystem::create_directories(path.parent_path(), dir_error);
     if (dir_error) {
@@ -1146,7 +1149,8 @@ CommandDoc load_entries_for_target(const std::string& doc_target, bool allow_fet
         }
     }
 
-    if (auto cached_doc_opt = read_cache_entries(cache_path, doc_target);
+    const bool has_home = !cjsh_filesystem::g_user_home_path().empty();
+    if (auto cached_doc_opt = has_home ? read_cache_entries(cache_path, doc_target) : std::nullopt;
         cached_doc_opt.has_value()) {
         CommandDoc cached_doc = std::move(*cached_doc_opt);
         cached_doc.summary_present = true;
@@ -1162,7 +1166,7 @@ CommandDoc load_entries_for_target(const std::string& doc_target, bool allow_fet
         // Only memoize a missing file. An existing malformed file may be fixed
         // in place, without changing its containing directory's timestamps.
         struct stat cache_info{};
-        if (lstat(cache_path.c_str(), &cache_info) != 0 && errno == ENOENT) {
+        if (has_home && lstat(cache_path.c_str(), &cache_info) != 0 && errno == ENOENT) {
             std::lock_guard<std::mutex> lock(g_cache_mutex);
             if (g_passive_cache_misses.size() >= 2048) {
                 g_passive_cache_misses.clear();
@@ -1385,7 +1389,7 @@ std::vector<completion_specs::DynamicCompletionCandidate> collect_value_candidat
 }  // namespace
 
 ScopedCompletionDocumentationLookup::ScopedCompletionDocumentationLookup() {
-    if (g_documentation_lookup_depth == 0) {
+    if (g_documentation_lookup_depth == 0 && !cjsh_filesystem::g_user_home_path().empty()) {
         const auto snapshot = cjsh_filesystem::FileSnapshot::read(
             cjsh_filesystem::g_cjsh_generated_completions_path());
         std::lock_guard<std::mutex> lock(g_cache_mutex);

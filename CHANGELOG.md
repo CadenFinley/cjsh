@@ -47,7 +47,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 ### Security
 
 - Run the Git status check in the prompt with safe options.
-- Use the account home directory when `HOME` is unset or empty. Never use a shared directory as the home directory.
+- Use the account home directory when `HOME` is unset or empty. Never use a shared directory as the home directory. When no home directory is found, write no startup, history, or cache files.
 - Reject agent command suggestions that contain control characters. Show control characters in suggestion descriptions in caret notation.
 - Show control characters in agent answers, errors, and executor stderr in caret notation.
 - Document that other local users can read an agent request while the executor runs. Report `agent request too long` when the request does not fit in the executor arguments.

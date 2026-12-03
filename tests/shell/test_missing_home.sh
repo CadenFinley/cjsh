@@ -70,9 +70,54 @@ check_home() {
 check_home "unset HOME gives no warning" -u HOME
 check_home "empty HOME gives no warning" HOME=
 
+# Without HOME and without an account entry, the home path is empty. Paths under it
+# would then be relative to the working directory. A preloaded library makes
+# getpwuid() return NULL. Skip when the library cannot be built or loaded.
+TESTS_SKIPPED=0
+cat >"$TEST_DIR/nopw.c" <<'EOF_C'
+#include <pwd.h>
+#include <stddef.h>
+#include <sys/types.h>
+static struct passwd* no_getpwuid(uid_t uid) { (void)uid; return NULL; }
+#ifdef __APPLE__
+__attribute__((used)) static struct { const void* replacement; const void* original; }
+    interposers[] __attribute__((section("__DATA,__interpose"))) = {
+        {(const void*)no_getpwuid, (const void*)getpwuid}};
+#else
+struct passwd* getpwuid(uid_t uid) { return no_getpwuid(uid); }
+#endif
+EOF_C
+NOPW="$TEST_DIR/nopw.so"
+if ${CC:-cc} -shared -fPIC -o "$NOPW" "$TEST_DIR/nopw.c" 2>/dev/null; then
+    no_account() {
+        env -u HOME -u CJSH_CONFIG_HOME LD_PRELOAD="$NOPW" DYLD_INSERT_LIBRARIES="$NOPW" \
+            "$CJSH_PATH" "$@"
+    }
+    WORK="$TEST_DIR/work"
+    mkdir "$WORK"
+    if [ "$(cd "$WORK" && no_account -c 'echo ~' 2>/dev/null)" != "~" ]; then
+        echo "SKIP: the getpwuid() library did not load"
+        TESTS_SKIPPED=$((TESTS_SKIPPED + 1))
+    else
+        (cd "$WORK" && no_account -c 'firstboot' >/dev/null 2>&1)
+        FIRSTBOOT_STATUS=$?
+        (cd "$WORK" && no_account -c 'history' >/dev/null 2>&1)
+        LEFT=$(cd "$WORK" && find . -mindepth 1 | head -5 | tr '\n' ' ')
+        if [ "$FIRSTBOOT_STATUS" -eq 1 ] && [ -z "$LEFT" ]; then
+            pass_test "no home directory writes no files in the working directory"
+        else
+            fail_test "no home directory (firstboot status $FIRSTBOOT_STATUS, files: $LEFT)"
+        fi
+    fi
+else
+    echo "SKIP: no C compiler for the getpwuid() library"
+    TESTS_SKIPPED=$((TESTS_SKIPPED + 1))
+fi
+
 echo ""
 echo "=== Test Summary ==="
 TOTAL_TESTS=$((TESTS_PASSED + TESTS_FAILED))
+echo "CJSH_TEST_COUNTS passed=$TESTS_PASSED failed=$TESTS_FAILED skipped=$TESTS_SKIPPED"
 
 if [ $TESTS_FAILED -eq 0 ]; then
     echo "All tests passed! ($TESTS_PASSED/$TOTAL_TESTS)"

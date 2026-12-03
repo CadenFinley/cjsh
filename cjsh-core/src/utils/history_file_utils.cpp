@@ -67,7 +67,7 @@ std::vector<std::string> parse_history_entries(const std::string& history_conten
 }
 
 std::vector<std::string> read_history_entries(const std::string& history_path) {
-    if (completion_history::get_history_max_entries() == 0) {
+    if (history_path.empty() || completion_history::get_history_max_entries() == 0) {
         return {};
     }
     auto read_result = cjsh_filesystem::read_file_content(history_path, true);
