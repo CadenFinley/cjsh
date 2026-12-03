@@ -379,6 +379,11 @@ if(Python3_Interpreter_FOUND)
             ENVIRONMENT "CJSH_TEST_SANITIZERS=$<OR:$<CONFIG:Debug>,$<BOOL:${CJSH_ENABLE_UBSAN}>>"
         )
         cjsh_add_test(
+            NAME history_long_directory_tests
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/core/test_history_long_directories.py"
+                    $<TARGET_FILE:cjsh>
+        )
+        cjsh_add_test(
             NAME idle_hook_interactive_tests
             COMMAND
                 "${Python3_EXECUTABLE}"
