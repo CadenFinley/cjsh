@@ -88,6 +88,7 @@ ic_private void tty_adopt_external_modes(tty_t* tty);
 // The queue survives a readline boundary so bytes following Return are available
 // to the next readline cycle.
 ic_private bool tty_replay_typeahead(tty_t* tty, const uint8_t* data, size_t length);
+ic_private bool tty_discard_pushback(tty_t* tty);
 ic_private void tty_clear_typeahead_replay(tty_t* tty);
 ic_private ssize_t tty_typeahead_replay_count(const tty_t* tty);
 

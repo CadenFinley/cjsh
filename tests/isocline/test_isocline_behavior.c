@@ -1913,6 +1913,34 @@ static bool test_tty_character_pushback_capacity_guard(void) {
     return true;
 }
 
+static bool test_tty_replay_keeps_zero_bytes(void) {
+    struct tty_s tty_probe = {0};
+    tty_probe.typeahead_replay = new_stringbuf();
+    EXPECT_TRUE(tty_probe.typeahead_replay != NULL, "allocate the replay queue");
+    const uint8_t bytes[] = {'a', 0, 'b'};
+    EXPECT_TRUE(tty_replay_typeahead(&tty_probe, bytes, sizeof(bytes)),
+                "queue the full byte range");
+    for (size_t i = 0; i < sizeof(bytes); ++i) {
+        uint8_t byte = 0;
+        EXPECT_TRUE(tty_readc_noblock(&tty_probe, &byte, 0) && byte == bytes[i],
+                    "read queued bytes in order");
+    }
+    EXPECT_TRUE(tty_typeahead_replay_count(&tty_probe) == 0, "empty the queue after the last byte");
+    sbuf_free(tty_probe.typeahead_replay);
+    return true;
+}
+
+static bool test_tty_discards_both_pushback_queues(void) {
+    struct tty_s tty_probe = {0};
+    tty_probe.push_count = 1;
+    tty_probe.cpush_count = 1;
+    EXPECT_TRUE(tty_discard_pushback(&tty_probe), "report pending pushback before discarding it");
+    EXPECT_TRUE(tty_probe.push_count == 0 && tty_probe.cpush_count == 0,
+                "discard character and key pushback");
+    EXPECT_FALSE(tty_discard_pushback(&tty_probe), "report empty pushback queues");
+    return true;
+}
+
 static bool test_push_raw_input_null_pointer_rejected(void) {
     ic_env_t* env = ensure_env();
     if (env == NULL) {
@@ -4982,6 +5010,8 @@ static const test_case_t kTests[] = {
     {"stringbuf_utf8_navigation_and_deletion", test_stringbuf_utf8_navigation_and_deletion},
     {"push_raw_input_preconditions", test_push_raw_input_preconditions},
     {"tty_character_pushback_capacity_guard", test_tty_character_pushback_capacity_guard},
+    {"tty_replay_keeps_zero_bytes", test_tty_replay_keeps_zero_bytes},
+    {"tty_discards_both_pushback_queues", test_tty_discards_both_pushback_queues},
     {"push_raw_input_null_pointer_rejected", test_push_raw_input_null_pointer_rejected},
     {"tty_capture_pending_raw_preconditions", test_tty_capture_pending_raw_preconditions},
     {"escape_skip_charset_sequence_length", test_escape_skip_charset_sequence_length},

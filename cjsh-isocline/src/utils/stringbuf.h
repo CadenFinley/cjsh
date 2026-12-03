@@ -71,6 +71,7 @@ ic_private ssize_t sbuf_insert_at(stringbuf_t* sbuf, const char* s, ssize_t pos)
 ic_private ssize_t sbuf_insert_char_at(stringbuf_t* sbuf, char c, ssize_t pos);
 ic_private ssize_t sbuf_insert_unicode_at(stringbuf_t* sbuf, unicode_t u, ssize_t pos);
 ic_private ssize_t sbuf_append_n(stringbuf_t* sbuf, const char* s, ssize_t n);
+ic_private bool sbuf_append_bytes(stringbuf_t* sbuf, const uint8_t* data, size_t length);
 ic_private ssize_t sbuf_append(stringbuf_t* sbuf, const char* s);
 ic_private ssize_t sbuf_append_char(stringbuf_t* sbuf, char c);
 

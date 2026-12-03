@@ -778,11 +778,9 @@ bool run_agent(bool require_prefix) {
             });
     }
     // Keys typed just before the executor ended are still in the terminal.
-    if (!request_cancelled) {
-        request_cancelled = agent_interrupt_requested(&typeahead);
-    }
+    const bool final_interrupt = agent_interrupt_requested(&typeahead);
     // Ctrl-C restores the request without the typed keys.
-    if (request_cancelled) {
+    if (request_cancelled || final_interrupt) {
         (void)ic_typeahead_discard();
         return restore_agent_request(buffer);
     }

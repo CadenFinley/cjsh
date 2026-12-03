@@ -475,6 +475,7 @@ ic_public bool ic_typeahead_discard(void) {
     const bool pending = sbuf_len(env->typeahead_input_buffer) > 0 ||
                          sbuf_len(env->typeahead_pending_raw_bytes) > 0 ||
                          tty_typeahead_replay_count(env->tty) > 0;
+    const bool pushed = tty_discard_pushback(env->tty);
     ic_typeahead_clear();
-    return pending;
+    return pending || pushed;
 }
