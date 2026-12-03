@@ -205,6 +205,15 @@ static bool test_caret_control_widths(void) {
                 "moving back over a stray byte should take one byte");
     EXPECT_TRUE(sbuf_prev(input, 3, &width) == 0 && width == 1,
                 "moving back over a euro sign should take all three bytes");
+    // A lead byte takes only the followers that it announces.
+    sbuf_replace(input, "\xc3\xa9\x9b");
+    EXPECT_TRUE(sbuf_next(input, 0, &width) == 2 && width == 1, "e acute should take two bytes");
+    EXPECT_TRUE(sbuf_next(input, 2, &width) == 3 && width == 4,
+                "a stray byte after e acute should be its own glyph");
+    EXPECT_TRUE(sbuf_prev(input, 3, &width) == 2 && width == 4,
+                "moving back should take the stray byte alone");
+    EXPECT_TRUE(sbuf_prev(input, 2, &width) == 0 && width == 1,
+                "moving back over e acute should take both bytes");
     sbuf_free(input);  // also leaves the caret registry
     return true;
 }

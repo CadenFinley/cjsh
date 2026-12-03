@@ -184,6 +184,28 @@ class TerminalRecoveryTests(unittest.TestCase):
         self.session.wait_for_prompt(output_start, command_completed=True)
         self.assert_prompt_recovered()
 
+    def test_continue_redraws_multiline_prompt(self) -> None:
+        # PS1 needs prompt variables, which the default test session turns off.
+        session = IdleHookSession(
+            self.binary, self.directory.name,
+            editor_args=["--no-completions", "--no-syntax-highlighting", "--no-history"],
+        )
+        self.addCleanup(session.close)
+        session.wait_for_prompt(0)
+        session.run_command(b"PS1=$'header-line\\ncjsh> '")
+        start = len(session.output)
+        session.write(b"cho resumed-ok")
+        session.wait_for(b"resumed-ok", start)
+        os.kill(session.pid, signal.SIGSTOP)
+        time.sleep(0.2)
+        start = len(session.output)
+        os.kill(session.pid, signal.SIGCONT)
+        # Both prompt lines and the input appear again below anything a parent printed.
+        session.wait_for_normalized(b"header-line\ncjsh> cho resumed-ok", start)
+        start = len(session.output)
+        session.write(b"\x01e\r")
+        session.wait_for(b"resumed-ok\r\n", start)
+
     def test_external_sigint_runs_trap_before_next_prompt(self) -> None:
         self.session.run_command(b"trap 'printf \"signal-trap-ran\\n\"' INT")
         start = len(self.session.output)

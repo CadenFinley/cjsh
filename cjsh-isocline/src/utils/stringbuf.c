@@ -88,6 +88,11 @@ static ssize_t utf8_char_width(const char* s, ssize_t n) {
 // instead of taking a flag through every call.
 static stringbuf_t* caret_buffers[8];
 
+// The number of follower bytes that a UTF-8 lead byte announces.
+static ssize_t utf8_follower_count(uint8_t lead) {
+    return lead >= 0xF0 ? 3 : lead >= 0xE0 ? 2 : lead >= 0xC0 ? 1 : 0;
+}
+
 // The end of the caret buffer that contains `s`, or NULL.
 static const char* caret_buffer_end(const char* s) {
     for (size_t i = 0; s != NULL && i < sizeof(caret_buffers) / sizeof(caret_buffers[0]); i++) {
@@ -254,7 +259,9 @@ ic_private ssize_t str_prev_ofs(const char* s, ssize_t pos, ssize_t* width) {
         }
         // In a caret buffer, followers belong to a character only after a lead byte.
         // Otherwise the last byte is a stray byte with its own glyph.
-        if (ofs > 1 && (uint8_t)s[pos - ofs] < 0xC0 && caret_buffer_end(s + pos - 1) != NULL) {
+        if (ofs > 1 && caret_buffer_end(s + pos - 1) != NULL &&
+            ((uint8_t)s[pos - ofs] < 0xC0 ||
+             ofs - 1 > utf8_follower_count((uint8_t)s[pos - ofs]))) {
             ofs = 1;
         }
     }
@@ -328,8 +335,10 @@ ic_private ssize_t str_next_ofs(const char* s, ssize_t len, ssize_t pos, ssize_t
             ofs = 1;
             // utf8 extended character? In a caret buffer, only a lead byte takes
             // follower bytes, because a stray byte has its own glyph there.
-            const bool lead_only = ((uint8_t)s[pos] < 0xC0 && caret_buffer_end(s + pos) != NULL);
-            while (!lead_only && len > pos + ofs) {
+            // A caret buffer also limits the followers to the count that the lead gives.
+            const bool strict = (caret_buffer_end(s + pos) != NULL);
+            const ssize_t max_ofs = 1 + utf8_follower_count((uint8_t)s[pos]);
+            while ((!strict || ofs < max_ofs) && len > pos + ofs) {
                 uint8_t u = (uint8_t)s[pos + ofs];
                 if (u < 0x80 || u > 0xBF) {
                     break;  // break if not a follower

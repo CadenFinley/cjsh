@@ -2328,14 +2328,6 @@ static bool edit_resize(ic_env_t* env, editor_t* eb) {
     if (!width_changed && !height_changed && !redraw_requested) {
         return false;
     }
-    if (redraw_requested && !width_changed && !height_changed) {
-        // Other programs may have written during the stop, so the old cursor row is
-        // unknown. Draw the input again on a new line instead of moving up into
-        // their output.
-        term_write(env->term, "\r\n");
-        eb->cur_row = 0;
-        eb->cur_rows = 1;
-    }
 
     edit_scrollbar_release(env, eb, &eb->input_scrollbar);
     eb->clear_to_end_on_refresh = true;
@@ -2344,6 +2336,21 @@ static bool edit_resize(ic_env_t* env, editor_t* eb) {
     eb->input_scrollbar_cursor_query_attempted = false;
     eb->termh = newtermh;
     if (!width_changed) {
+        if (redraw_requested && !height_changed) {
+            // Other programs may have written during the stop, so the old cursor row
+            // is unknown. Draw the prompt and input again on a new line instead of
+            // moving up into their output, as a notification flush does.
+            term_write(env->term, "\r\n");
+            eb->cur_row = 0;
+            eb->cur_rows = 1;
+            eb->input_rows = 1;
+            eb->view_first_row = 0;
+            eb->view_rows = 1;
+            eb->view_input_rows = 1;
+            term_reset_line_state(env->term);
+            term_start_of_line(env->term);
+            redraw_prompt_prefix_lines(env, eb);
+        }
         if (eb->completion_auto_menu_visible) {
             edit_refresh_completion_auto_menu(env, eb, false);
         } else if (!eb->completion_menu_active) {
