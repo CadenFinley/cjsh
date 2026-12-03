@@ -906,7 +906,7 @@ void print_usage() {
         "  Press Enter again in the editor to run the command.",
         "",
         "Example:",
-        "  cjshopt agent-mode set --trigger-prefix '?? ' \\",
+        "  cjshopt agent-mode set --trigger-prefix '@@ ' \\",
         "    --system-prompt 'Prefer portable commands and flag destructive behavior.' \\",
         "    --command 'copilot --reasoning-effort low --prompt'",
     };

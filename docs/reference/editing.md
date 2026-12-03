@@ -687,14 +687,14 @@ Configure an executor in `~/.cjshrc`:
 
 ```bash
 cjshopt agent-mode set \
-  --trigger-prefix '?? ' \
+  --trigger-prefix '@@ ' \
   --system-prompt 'Prefer portable commands and flag destructive behavior.' \
   --command 'copilot --reasoning-effort low --prompt'
 ```
 
-With that example, type `?? describe what the command should do` and press `Enter`. The trigger
+With that example, type `@@ describe what the command should do` and press `Enter`. The trigger
 prefix is removed before the request is sent. You can also ask a general question, such as
-`?? what is the difference between a process and a thread?`. Text answers appear below the request,
+`@@ what is the difference between a process and a thread?`. Text answers appear below the request,
 followed by a fresh, empty prompt, without opening a command menu. While an enabled trigger prefix
 matches, the syntax highlighter styles the prefix and the remaining natural-language request with
 `agent-prefix` and `agent-request`; it does not interpret request punctuation as shell syntax. Both styles can be
@@ -766,7 +766,7 @@ cjshopt agent-mode on
 cjshopt agent-mode off
 cjshopt agent-mode key default
 cjshopt agent-mode key off
-cjshopt agent-mode clear --trigger-prefix '?? '
+cjshopt agent-mode clear --trigger-prefix '@@ '
 cjshopt agent-mode clear --default
 cjshopt agent-mode clear --all
 cjshopt agent-mode reset

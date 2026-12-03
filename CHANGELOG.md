@@ -42,7 +42,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 ### Fixed
 
 - Keep keys typed while an agent executor runs when the reply is plain text. Discard pending keys for suggestions and errors.
-- Use `?? ` as the example agent trigger prefix in the usage text and the documentation. The old example `: ` also matches the shell `:` command.
+- Use `@@ ` as the example agent trigger prefix in the usage text and the documentation. The old example `: ` also matches the shell `:` command.
 
 ### Security
 
