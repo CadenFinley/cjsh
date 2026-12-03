@@ -29,6 +29,7 @@
 #include "coproc_command.h"
 #include <algorithm>
 #include <iterator>
+#include "exec.h"
 
 #include <fcntl.h>
 #include <signal.h>
@@ -159,7 +160,12 @@ int launch_coprocess(const std::string& variable_name, const std::string& comman
         }
         close_fd(input_pipe[0]);
         close_fd(output_pipe[1]);
-        int status = run_child();
+        int status = 0;
+        try {
+            status = run_child();
+        } catch (...) {
+            exec_utils::exit_child_after_exception();
+        }
         std::cout.flush();
         std::cerr.flush();
         _exit(status & 0xff);

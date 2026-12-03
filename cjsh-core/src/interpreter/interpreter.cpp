@@ -556,8 +556,13 @@ int ShellScriptInterpreter::execute_subshell(const std::string& subshell_content
                 {ErrorType::RUNTIME_ERROR, "subshell", "setpgid failed in subshell child", {}});
         }
 
-        int exit_code =
-            execute_block(parser->parse_into_lines(subshell_content), true, preexpanded);
+        int exit_code = 0;
+        try {
+            exit_code =
+                execute_block(parser->parse_into_lines(subshell_content), true, preexpanded);
+        } catch (...) {
+            exec_utils::exit_child_after_exception();
+        }
         exit_code = read_exit_code_or(exit_code);
 
         int child_status = 0;

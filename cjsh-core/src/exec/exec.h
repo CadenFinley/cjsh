@@ -135,6 +135,10 @@ CommandOutput execute_command_for_output(const std::string& command);
 // Wait for a child of a foreground command. Retry after a signal, but return -1 with
 // errno EINTR when an untrapped signal ends the shell.
 pid_t wait_for_child(pid_t pid, int* status);
+// End a forked child after an exception. The exception must not unwind into the
+// child's copy of the parent's stack. Flush the output and exit with the status
+// that the error requested, else 2 in POSIX mode and 1 in the native dialect.
+[[noreturn]] void exit_child_after_exception() noexcept;
 
 CommandOutput execute_command_vector_for_output(const std::vector<std::string>& args);
 
