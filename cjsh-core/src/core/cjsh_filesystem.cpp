@@ -436,6 +436,19 @@ enum class CacheUsage : std::uint8_t {
 };
 
 thread_local size_t interactive_path_lookup_depth = 0;
+// One editor pass sees one working directory. getcwd is slow on macOS, and a
+// relative PATH entry would otherwise call it for every command word.
+thread_local std::optional<std::string> interactive_path_lookup_cwd;
+
+std::string path_lookup_current_directory() {
+    if (interactive_path_lookup_depth == 0) {
+        return safe_current_directory();
+    }
+    if (!interactive_path_lookup_cwd) {
+        interactive_path_lookup_cwd = safe_current_directory();
+    }
+    return *interactive_path_lookup_cwd;
+}
 
 struct CachedExecutable {
     std::string path;
@@ -709,7 +722,7 @@ class PathHashCache {
                 return relative_path_;
             });
         }
-        const std::string cwd = relative_path_ ? safe_current_directory() : std::string{};
+        const std::string cwd = relative_path_ ? path_lookup_current_directory() : std::string{};
         if (current_path != path_snapshot_ || cwd != cwd_snapshot_) {
             entries_.clear();
             path_snapshot_ = current_path;
@@ -829,7 +842,9 @@ ScopedInteractivePathLookup::ScopedInteractivePathLookup() {
 }
 
 ScopedInteractivePathLookup::~ScopedInteractivePathLookup() {
-    --interactive_path_lookup_depth;
+    if (--interactive_path_lookup_depth == 0) {
+        interactive_path_lookup_cwd.reset();
+    }
 }
 
 void reset_interactive_path_cache() {
