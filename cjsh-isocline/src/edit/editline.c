@@ -1497,6 +1497,40 @@ static void edit_write_row_text(ic_env_t* env, const char* text, ssize_t len, co
         return;
     }
 
+    ssize_t controls = 0;
+    for (ssize_t i = 0; i < len; i++) {
+        controls += str_is_caret_control(text + i) ? 1 : 0;
+    }
+    if (controls > 0) {
+        // Write each control byte as '^' and its letter, with the byte's attribute.
+        char* shown = mem_malloc_tp_n(env->mem, char, len + controls);
+        attr_t* shown_attrs =
+            (attrs == NULL ? NULL : mem_malloc_tp_n(env->mem, attr_t, len + controls));
+        if (shown == NULL || (attrs != NULL && shown_attrs == NULL)) {
+            mem_free(env->mem, shown);
+            mem_free(env->mem, shown_attrs);
+            return;
+        }
+        ssize_t n = 0;
+        for (ssize_t i = 0; i < len; i++) {
+            const bool caret = str_is_caret_control(text + i);
+            if (caret) {
+                if (shown_attrs != NULL) {
+                    shown_attrs[n] = attrs[i];
+                }
+                shown[n++] = '^';
+            }
+            if (shown_attrs != NULL) {
+                shown_attrs[n] = attrs[i];
+            }
+            shown[n++] = caret ? (char)(text[i] == 0x7F ? '?' : text[i] + 0x40) : text[i];
+        }
+        edit_write_row_text(env, shown, n, shown_attrs, in_extra);
+        mem_free(env->mem, shown_attrs);
+        mem_free(env->mem, shown);
+        return;
+    }
+
     if (!env->show_whitespace_characters || in_extra) {
         if (attrs == NULL) {
             term_write_n(env->term, text, len);
@@ -4133,6 +4167,8 @@ static char* edit_line(ic_env_t* env, const char* prompt_text, const char* inlin
     memset(&eb, 0, sizeof(eb));
     eb.mem = env->mem;
     eb.input = sbuf_new(env->mem);
+    // Show control bytes in the input as "^[" so they never reach the terminal raw.
+    sbuf_set_caret_controls(eb.input, true);
     eb.extra = sbuf_new(env->mem);
     eb.status = sbuf_new(env->mem);
     eb.hint = sbuf_new(env->mem);

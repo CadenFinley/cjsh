@@ -83,10 +83,45 @@ static ssize_t utf8_char_width(const char* s, ssize_t n) {
     return (ssize_t)width;
 }
 
+// Buffers whose control bytes show as two-column caret glyphs such as "^[".
+// Only the editor input uses this, so the layout helpers find it by address
+// instead of taking a flag. Nested editors need at most a few entries.
+static stringbuf_t* caret_buffers[4];
+
+ic_private bool str_is_caret_control(const char* s) {
+    const uint8_t c = (uint8_t)*s;
+    if ((c >= 0x20 && c != 0x7F) || c == '\n') {
+        return false;
+    }
+    for (size_t i = 0; i < sizeof(caret_buffers) / sizeof(caret_buffers[0]); i++) {
+        const stringbuf_t* b = caret_buffers[i];
+        if (b != NULL && b->buf != NULL && s >= b->buf && s < b->buf + b->count) {
+            return true;
+        }
+    }
+    return false;
+}
+
+ic_private void sbuf_set_caret_controls(stringbuf_t* sbuf, bool enable) {
+    for (size_t i = 0; i < sizeof(caret_buffers) / sizeof(caret_buffers[0]); i++) {
+        if (caret_buffers[i] == sbuf) {
+            caret_buffers[i] = NULL;
+        }
+    }
+    for (size_t i = 0; enable && i < sizeof(caret_buffers) / sizeof(caret_buffers[0]); i++) {
+        if (caret_buffers[i] == NULL) {
+            caret_buffers[i] = sbuf;
+            break;
+        }
+    }
+}
+
 // The column width of a codepoint (0, 1, or 2)
 static ssize_t char_column_width(const char* s, ssize_t n) {
     if (s == NULL || n <= 0) {
         return 0;
+    } else if (str_is_caret_control(s)) {
+        return 2;
     } else if ((uint8_t)(*s) < ' ') {
         return 0;  // also for CSI escape sequences
     } else if ((uint8_t)(*s) < 0x7F) {
@@ -234,7 +269,9 @@ ic_private bool skip_esc(const char* s, ssize_t len, ssize_t* esclen) {
 ic_private ssize_t str_next_ofs(const char* s, ssize_t len, ssize_t pos, ssize_t* cwidth) {
     ssize_t ofs = 0;
     if (s != NULL && len > pos) {
-        if (skip_esc(s + pos, len - pos, &ofs)) {
+        if (str_is_caret_control(s + pos)) {
+            ofs = 1;  // each control byte is one caret glyph, also ESC
+        } else if (skip_esc(s + pos, len - pos, &ofs)) {
             // skip escape sequence
         } else {
             ofs = 1;
@@ -684,6 +721,7 @@ static void sbuf_done(stringbuf_t* sbuf) {
 }
 
 ic_private void sbuf_free(stringbuf_t* sbuf) {
+    sbuf_set_caret_controls(sbuf, false);
     if (sbuf == NULL) {
         return;
     }

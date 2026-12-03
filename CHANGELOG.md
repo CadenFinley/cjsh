@@ -50,6 +50,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ### Fixed
 
+- Show control bytes in the command line as caret notation, such as `^[` for ESC, two columns wide. Before this fix, a recalled history entry or an agent suggestion could send raw escape sequences to the terminal. The command still runs with the original bytes.
 - Read history entries with long working directories correctly. Before this fix, a header longer than 511 bytes split into an extra junk entry, and the next save wrote that entry back.
 - Restore the terminal modes when cjsh ends by SIGABRT, and set the editor's raw modes again after SIGSTOP and SIGCONT. Before this fix, an abort left the terminal without echo, and typing after a resume went to the terminal in cooked mode.
 - Escape special characters and terminal control bytes in completed file names, including C1 controls and bytes that are not valid UTF-8. A completed name now reaches the command as the same bytes.

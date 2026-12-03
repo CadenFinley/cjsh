@@ -139,6 +139,10 @@ ic_private bool skip_esc(const char* s, ssize_t len, ssize_t* esclen);
 ic_private ssize_t str_column_width(const char* s);
 ic_private ssize_t str_column_width_n(const char* s, ssize_t len);
 ic_private ssize_t str_prev_ofs(const char* s, ssize_t pos, ssize_t* cwidth);
+// Show the control bytes of `sbuf`, except a newline, as two-column caret glyphs.
+ic_private void sbuf_set_caret_controls(stringbuf_t* sbuf, bool enable);
+// True when `s` points at a control byte inside a caret-glyph buffer.
+ic_private bool str_is_caret_control(const char* s);
 ic_private ssize_t str_next_ofs(const char* s, ssize_t len, ssize_t pos, ssize_t* cwidth);
 ic_private ssize_t str_skip_until_fit(const char* s,
                                       ssize_t max_width);  // tail that fits

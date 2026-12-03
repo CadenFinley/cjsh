@@ -1,0 +1,128 @@
+#!/usr/bin/env python3
+
+# test_editor_control_bytes.py
+#
+# This file is part of cjsh, CJ's Shell
+#
+# MIT License
+#
+# Copyright (c) 2026 Caden Finley
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
+"""Check that control bytes in the edit buffer show as caret notation.
+
+A control byte can reach the buffer from a history entry or an agent
+suggestion. The terminal must receive "^[" instead of a raw ESC, the cursor
+column must count each control byte as two columns, and the command must still
+run with the original bytes.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import sys
+import tempfile
+import unittest
+
+from test_idle_hook_interactive import IdleHookSession, normalize_terminal_output
+
+PROMPT = "cjsh> "
+RAW = b"X\x1b[31mY\x7fZ"
+SHOWN = b"X^[[31mY^?Z"
+
+
+class EditorControlByteTests(unittest.TestCase):
+    binary: str
+
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory(prefix="cjsh-control-bytes-")
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.home = self.root / "home"
+        (self.home / ".cache" / "cjsh").mkdir(parents=True)
+        self.out = self.root / "out"
+        self.command = b"printf '[%s]' '" + RAW + b"' > " + str(self.out).encode()
+
+    def start(self, source_config: bool = False) -> IdleHookSession:
+        args = ["--no-titleline", "--no-prompt-vars", "--no-completions"]
+        session = IdleHookSession(
+            self.binary, str(self.home),
+            argv=[self.binary, *args] if source_config else [self.binary, "--no-source", *args],
+            terminal_size=(24, 250),
+        )
+        self.addCleanup(session.close)
+        session.wait_for_prompt(0)
+        return session
+
+    def check_buffer(self, session: IdleHookSession, start: int) -> None:
+        shown = self.command.replace(RAW, SHOWN)
+        session.wait_for_normalized(shown, start)
+        self.assertNotIn(b"\x1b[31mY", bytes(session.output[start:]), "a raw ESC reached the terminal")
+        # Move to the start and back to the end. The editor places the cursor with CSI n C.
+        start = len(session.output)
+        session.write(b"\x01")
+        session.pump(0.2)
+        start = len(session.output)
+        session.write(b"\x05")
+        session.pump(0.3)
+        columns = [int(n) for n in re.findall(rb"\x1b\[(\d+)C", bytes(session.output[start:]))]
+        self.assertTrue(columns, bytes(session.output[start:]))
+        self.assertEqual(columns[-1], len(PROMPT) + len(shown), "cursor column after Ctrl-E")
+        start = len(session.output)
+        session.write(b"\r")
+        session.wait_for_prompt(start, command_completed=True)
+        self.assertEqual(self.out.read_bytes(), b"[" + RAW + b"]")
+
+    def test_history_recall(self) -> None:
+        (self.home / ".cache" / "cjsh" / "history.txt").write_bytes(
+            b"# timestamp=1 frequency=1 code=0 ms=0 cwd=%2F\n" + self.command + b"\n"
+        )
+        session = self.start()
+        start = len(session.output)
+        session.write(b"\x1b[A")
+        self.check_buffer(session, start)
+
+    def test_agent_suggestion(self) -> None:
+        executor = self.root / "agent"
+        suggestion = json.dumps([{"command": self.command.decode(), "description": "fixture"}])
+        executor.write_text(f"#!/bin/sh\nprintf '%s\\n' {shlex.quote(suggestion)}\n")
+        executor.chmod(0o755)
+        (self.home / ".cjshrc").write_text(
+            "PS1='cjsh> '\n"
+            f"cjshopt agent-mode set --trigger-prefix 'agent: ' --command {shlex.quote(str(executor))}\n"
+        )
+        session = self.start(source_config=True)
+        session.write(b"\x1b[200~agent: write a command\x1b[201~")
+        session.wait_for(b"write a command")
+        start = len(session.output)
+        session.write(b"\r")
+        session.wait_for(b"agent command:", start)
+        start = len(session.output)
+        session.write(b"\r")
+        self.check_buffer(session, start)
+
+
+if __name__ == "__main__":
+    EditorControlByteTests.binary = os.path.abspath(sys.argv[1])
+    unittest.main(argv=[sys.argv[0]], verbosity=2)
