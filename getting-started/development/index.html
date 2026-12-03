@@ -1170,8 +1170,8 @@
 <li><code>minimal</code>: size-focused release profile</li>
 </ul>
 <h2 id="test">Test</h2>
-<p>Use CTest for all automated tests. Run all shell files and focused C, C++, and
-Python suites with four workers from the repository root:</p>
+<p>The full release test run requires Python 3 and the pinned Oils and yash checkouts.
+Configure their paths before running CTest. <a href="https://github.com/CadenFinley/cjsh/blob/master/tests/README.md#conformance-corpus-and-crash-matrix-tests">Conformance test setup</a></p>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>ctest<span class="w"> </span>--preset<span class="w"> </span>release<span class="w"> </span>--parallel<span class="w"> </span><span class="m">4</span>
 </span></code></pre></div>
 <p>Adjust <code>4</code> to control concurrency, or use <code>1</code> for a serial run. Timing and
@@ -1182,6 +1182,8 @@ an additional summary shows the individual tests reported by the selected suites
 with passed, failed, and skipped counts. Scripts that exercise one continuous
 integration scenario count as one test. Suites that stop before reporting results
 are listed separately when their individual counts are unavailable.</p>
+<p>The individual failure total includes conformance cases outside the current pass lists.
+Check <code>Conformance regressions</code> to see whether a release baseline lost any passes or the crash matrix found an unexpected crash.</p>
 <p>Run one shell file by its CTest name, using the filename without <code>.sh</code>:</p>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>ctest<span class="w"> </span>--preset<span class="w"> </span>release<span class="w"> </span>-R<span class="w"> </span><span class="s1">'^shell\.test_alias$'</span>
 </span></code></pre></div>

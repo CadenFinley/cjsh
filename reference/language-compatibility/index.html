@@ -786,6 +786,34 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#script-error-rules" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Script error rules
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Script error rules">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#err-trap" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ERR trap
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#configuration" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1172,6 +1200,11 @@ is the source of truth for the extensions that are intentionally supported.</p>
 <td><code>;&amp;</code> executes the next clause body without testing its pattern and is available in POSIX mode. <code>;;&amp;</code> continues testing subsequent patterns and is rejected in POSIX mode.</td>
 </tr>
 <tr>
+<td>ANSI-C quoting</td>
+<td>POSIX.1-2024</td>
+<td><code>$'…'</code> decodes escapes such as <code>\n</code>, <code>\t</code>, <code>\e</code>, <code>\x41</code>, <code>\101</code>, <code>\'</code>, and <code>\cA</code> in the native dialect and in POSIX mode. The <code>$</code> that ends <code>$$</code> does not start one, so <code>$$'x'</code> is the process ID followed by <code>x</code>.</td>
+</tr>
+<tr>
 <td>Brace range strides</td>
 <td>Supported extension</td>
 <td>Numeric and character ranges accept <code>{start..end..stride}</code>. Direction is inferred, and numeric zero padding is preserved.</td>
@@ -1199,6 +1232,71 @@ function bodies and control-flow blocks.</p>
 <p>Interactive validation treats <code>then</code>, <code>do</code>, <code>fi</code>, <code>done</code>, and <code>esac</code> as control
 keywords only where a command can begin. Using those words as arguments, in
 quotes, or in comments does not complete an unfinished block.</p>
+<h2 id="script-error-rules">Script error rules</h2>
+<p>A non-interactive shell stops a script after the errors that stop it in bash 5.3.
+In <code>--posix</code> mode, it stops after the errors that stop it in dash. These rules apply
+to <code>-c</code> strings, script files, and scripts on standard input.</p>
+<table>
+<thead>
+<tr>
+<th>Error</th>
+<th>Native exit status</th>
+<th><code>--posix</code> exit status</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A command fails while <code>set -e</code> (<code>errexit</code>) is on</td>
+<td>The status of the command</td>
+<td>The status of the command</td>
+</tr>
+<tr>
+<td>An unset parameter while <code>set -u</code> (<code>nounset</code>) is on</td>
+<td>127 for <code>-c</code>, 1 for files and stdin</td>
+<td>2</td>
+</tr>
+<tr>
+<td><code>${name?word}</code> with an unset <code>name</code></td>
+<td>127 for <code>-c</code>, 1 for files and stdin</td>
+<td>2</td>
+</tr>
+<tr>
+<td>A syntax error</td>
+<td>2</td>
+<td>2</td>
+</tr>
+<tr>
+<td><code>break</code> or <code>continue</code> with a count that is not a number</td>
+<td>2</td>
+<td>1</td>
+</tr>
+<tr>
+<td><code>break</code> or <code>continue</code> with a count less than 1</td>
+<td>The loops end with status 1. The script continues.</td>
+<td>2</td>
+</tr>
+</tbody>
+</table>
+<p>A command substitution or a subshell stops only itself. An interactive shell does not
+exit after these errors. It stops the current command line and shows a new prompt.
+For the two parameter errors above, the child exits with status 1 in native mode and 2
+in <code>--posix</code> mode.</p>
+<p><code>exit</code> asks for confirmation only in an interactive top-level shell. A script or a
+subshell exits immediately, also when background jobs run.</p>
+<h3 id="err-trap">ERR trap</h3>
+<p>The native dialect supports <code>trap COMMAND ERR</code> with bash semantics. The ERR trap runs
+after a command returns a nonzero status, in the cases where <code>set -e</code> would stop the
+script. It does not run for these commands:</p>
+<ul>
+<li>the condition of <code>if</code>, <code>while</code>, or <code>until</code></li>
+<li>a command in a <code>&amp;&amp;</code> or <code>||</code> list, except the last command</li>
+<li>a command after <code>!</code></li>
+</ul>
+<p>The trap sees the failed status in <code>$?</code>. Functions, command substitutions, and subshells
+inherit the ERR trap only when <code>set -E</code> (<code>set -o errtrace</code>) is on.</p>
+<p><code>--posix</code> mode rejects <code>trap COMMAND ERR</code> with the message <code>ERR: bad trap</code> and status 1,
+as dash does. The script continues. <code>--posix</code> mode also rejects <code>set -E</code> and
+<code>set -o errtrace</code>. When <code>set</code> rejects an option, it changes no options.</p>
 <h2 id="configuration">Configuration</h2>
 <p>Language options use <code>shopt</code>; editor configuration and dialect selection use <code>cjshopt</code>:</p>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nb">shopt</span><span class="w"> </span>-s<span class="w"> </span>extglob

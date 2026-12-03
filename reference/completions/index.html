@@ -1190,8 +1190,9 @@ executable paths against the filesystem.</p>
 <h2 id="how-automatic-completions-are-generated">How automatic completions are generated</h2>
 <ul>
 <li><strong>On-demand scraping:</strong> The first time you press <code>Tab</code> for an external command that
-  resolves in <code>PATH</code>, cjsh invokes <code>man -P cat &lt;command&gt;</code> (falling back to <code>man &lt;command&gt;</code>) and
-  scrapes the result. The parser looks for <code>OPTIONS</code>, <code>COMMANDS</code>, or <code>SUBCOMMANDS</code> sections, pulls
+  resolves in <code>PATH</code>, cjsh runs <code>man &lt;command&gt;</code> once, with <code>MANPAGER=cat</code> and <code>PAGER=cat</code>, and
+  scrapes the result. Each <code>Tab</code> starts at most one <code>man</code> process. A description that is not ready
+  yet appears on a later <code>Tab</code>. The parser looks for <code>OPTIONS</code>, <code>COMMANDS</code>, or <code>SUBCOMMANDS</code> sections, pulls
   out option switches and subcommand names, preserves option aliases and value metavariables, and
   condenses their descriptions to a single line.</li>
 <li><strong>Caching:</strong> Parsed data is written to <code>~/.cache/cjsh/generated_completions/&lt;command&gt;.txt</code>. The

@@ -786,6 +786,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#control-characters" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Control Characters
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#syntax-highlighting" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1877,6 +1888,16 @@ characters are rejected. ASCII markers also work on non-UTF-8 terminals.</p>
 without changing the marker for invalid input. Pass <code>""</code> to disable the marker or
 <code>NULL</code> to restore the platform default. These replace the previous boolean API;
 the shell command no longer accepts <code>on</code>, <code>off</code>, or other toggle words.</p>
+<h3 id="control-characters">Control Characters</h3>
+<p>The command line never sends a control character to the terminal unchanged. A control
+character can come from a recalled history entry or an agent suggestion.</p>
+<ul>
+<li>A C0 control character or DEL shows in caret notation and takes two columns, such
+  as <code>^[</code> for ESC and <code>^?</code> for DEL. A tab shows as <code>^I</code>.</li>
+<li>A C1 control character, or a byte from 0x80 to 0x9F that is not part of a UTF-8
+  character, shows as its hexadecimal code, such as <code>&lt;9b&gt;</code>, and takes four columns.</li>
+</ul>
+<p>The command runs with the original bytes.</p>
 <h3 id="syntax-highlighting">Syntax Highlighting</h3>
 <p>Real-time syntax highlighting provides visual feedback as you type.</p>
 <p><strong>Highlighted Elements:</strong>
@@ -1912,7 +1933,10 @@ The syntax highlighter can be temporarily disabled with the <code>--no-syntax-hi
 <p>CJ's Shell features a sophisticated completion system that provides context-aware suggestions.</p>
 <p><strong>Completion Types:</strong>
 - <strong>Command completion</strong>: Completes commands from PATH, builtins, aliases, and functions
-- <strong>File/directory completion</strong>: Completes paths with proper quoting and escaping
+- <strong>File/directory completion</strong>: Completes paths so that the command receives the exact
+  file name. Special characters get a backslash, an open single or double quote stays
+  open until the name is complete, and a name with a control character uses <code>$'…'</code>
+  text, such as <code>$'red\e[31m'</code>.
 - <strong>Variable completion</strong>: Completes shell variable names
 - <strong>User completion</strong>: Completes usernames (after <code>~</code>)
 - <strong>Hostname completion</strong>: Completes hostnames (for ssh, scp, etc.)</p>
