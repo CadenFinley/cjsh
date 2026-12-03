@@ -109,9 +109,11 @@ std::unordered_set<std::string> g_passive_cache_misses;
 std::optional<cjsh_filesystem::FileSnapshot> g_documentation_directory_snapshot;
 thread_local size_t g_documentation_lookup_depth = 0;
 thread_local long g_documentation_fetch_budget = -1;  // -1 means no limit
+thread_local bool g_documentation_fetch_refused = false;
 
 bool take_documentation_fetch() {
     if (g_documentation_fetch_budget == 0) {
+        g_documentation_fetch_refused = true;
         return false;
     }
     if (g_documentation_fetch_budget > 0) {
@@ -1051,8 +1053,11 @@ std::string fetch_man_page_text(const std::string& target) {
 
     // Run one reader for each lookup. A second run after a failure doubles the Tab delay.
     // The pager variables replace "-P cat", which mandoc and BusyBox do not accept.
+    // env would read a path that contains '=' as an assignment, so run that path directly.
     auto output = exec_utils::execute_command_vector_for_output(
-        {"/usr/bin/env", "MANPAGER=cat", "PAGER=cat", man, target});
+        man.find('=') == std::string::npos
+            ? std::vector<std::string>{"/usr/bin/env", "MANPAGER=cat", "PAGER=cat", man, target}
+            : std::vector<std::string>{man, "-P", "cat", target});
     if (output.success && !output.output.empty()) {
         return sanitize_man_output(output.output);
     }
@@ -1431,7 +1436,10 @@ std::string get_command_summary(const std::string& command, bool allow_fetch) {
         return *cached;
     }
 
+    g_documentation_fetch_refused = false;
     CommandDoc doc = load_entries_for_target(command, allow_fetch, true, false);
+    // A lookup that the reader budget refused can still fetch on a later Tab.
+    const bool fetched = allow_fetch && !g_documentation_fetch_refused;
     std::string summary;
     if (!doc.summary.empty()) {
         summary = doc.summary;
@@ -1441,7 +1449,7 @@ std::string get_command_summary(const std::string& command, bool allow_fetch) {
 
     // A cache-only hint must not prevent a later Tab completion from fetching
     // documentation that has not been loaded yet.
-    if (allow_fetch || !summary.empty()) {
+    if (fetched || !summary.empty()) {
         remember_summary_cache(key, summary);
     }
     return summary;

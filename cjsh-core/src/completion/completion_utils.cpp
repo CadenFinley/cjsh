@@ -78,9 +78,10 @@ std::vector<bool> terminal_control_bytes(std::string_view value) {
         }
         if (valid && length > 1) {
             const auto next = static_cast<unsigned char>(value[i + 1]);
-            valid = !(lead == 0xc2 && next < 0xa0) && !(lead == 0xe0 && next < 0xa0) &&
-                    !(lead == 0xed && next >= 0xa0) && !(lead == 0xf0 && next < 0x90) &&
-                    !(lead == 0xf4 && next >= 0x90);
+            // Reject C1 controls, overlong forms, surrogates, and values above U+10FFFF.
+            valid = (lead != 0xc2 || next >= 0xa0) && (lead != 0xe0 || next >= 0xa0) &&
+                    (lead != 0xed || next < 0xa0) && (lead != 0xf0 || next >= 0x90) &&
+                    (lead != 0xf4 || next < 0x90);
         }
         if (!valid || (length == 1 && is_control_byte(value[i]))) {
             marks[i] = true;
@@ -126,7 +127,9 @@ size_t decode_dollar_escape(std::string_view text, size_t i, std::string& out, b
             return i;
         }
         char control = text[++i];
-        if (control == '\\' && i + 1 < text.size() && text[i + 1] == '\\') {
+        if (control == '\\' && i + 1 >= text.size()) {
+            complete = false;  // the parser reads "\c\\" as one escape
+        } else if (control == '\\' && text[i + 1] == '\\') {
             ++i;
         }
         out +=
@@ -335,7 +338,7 @@ CompletedPath complete_path_component(std::string_view raw_word, std::string_vie
     }
     // The editor can pair the quote that was open at the cursor. Report it when
     // the new text no longer leaves that quote open.
-    if (decoded.mode != QuoteMode::None && !(directory && mode == decoded.mode)) {
+    if (decoded.mode != QuoteMode::None && (!directory || mode != decoded.mode)) {
         result.closing_quote = quote_char(decoded.mode);
     }
     return result;

@@ -456,6 +456,7 @@ static bool test_complete_path_component() {
          "\x01"
          "foo",
          false, R"($'\cAfoo' )", 6},
+        {R"($'\c\)", "\x1c\\z", false, R"($'\x1c\\z' )", 5},
         {R"($'dir\x2ffo)", "foo", false, "dir/foo ", 11},
         {R"("fo)", "fo\x1bo", false, R"("fo"$'\eo' )", 3},
     };
@@ -479,12 +480,13 @@ static bool test_complete_path_component() {
         {"'d", "d x", true, 0},        {R"("sub dir/)", "x", false, '"'},
         {"fo", "foo", false, 0},       {R"($'fo)", "foo", false, '\''},
     };
-    for (const auto& item : quotes) {
-        EXPECT_TRUE(
-            completion_utils::complete_path_component(item.raw_word, item.name, item.directory)
-                    .closing_quote == item.closing_quote,
-            test_name, "report the closed quote at the cursor");
-    }
+    EXPECT_TRUE(std::all_of(std::begin(quotes), std::end(quotes),
+                            [](const auto& item) {
+                                return completion_utils::complete_path_component(
+                                           item.raw_word, item.name, item.directory)
+                                           .closing_quote == item.closing_quote;
+                            }),
+                test_name, "report the closed quote at the cursor");
     return true;
 }
 
@@ -2511,6 +2513,30 @@ static bool test_hints_defer_documentation_fetch() {
     return true;
 }
 
+static bool test_refused_documentation_fetch_is_not_cached() {
+    const char* test_name = "refused_documentation_fetch_is_not_cached";
+    namespace fs = std::filesystem;
+    const fs::path root = cjsh_filesystem::g_user_home_path() / "refused-fetch";
+    fs::create_directories(root);
+    std::ofstream(root / "refused-fixture") << "#!/bin/sh\nexit 0\n";
+    std::ofstream(root / "man-fixture")
+        << "#!/bin/sh\nprintf 'NAME\\n    refused-fixture - later summary\\n'\n";
+    fs::permissions(root / "refused-fixture", fs::perms::owner_all);
+    fs::permissions(root / "man-fixture", fs::perms::owner_all);
+    const ScopedEnvironmentValue path("PATH", root.string());
+    const ScopedEnvironmentValue man_path("CJSH_MAN_PATH", (root / "man-fixture").string());
+    std::string refused;
+    {
+        const ScopedDocumentationFetchBudget no_fetches(0);
+        refused = get_command_summary("refused-fixture", true);
+    }
+    const std::string fetched = get_command_summary("refused-fixture", true);
+    EXPECT_TRUE(refused.empty(), test_name, "an empty budget must not start a reader");
+    EXPECT_TRUE(fetched == "later summary", test_name,
+                "a lookup that the budget refused must not cache an empty summary");
+    return true;
+}
+
 static bool test_passive_documentation_refresh() {
     const char* test_name = "passive_documentation_refresh";
     namespace fs = std::filesystem;
@@ -3276,6 +3302,7 @@ static const test_case_t kTests[] = {
     {"man_page_value_metadata", test_man_page_value_metadata},
     {"rich_completion_runtime", test_rich_completion_runtime},
     {"hints_defer_documentation_fetch", test_hints_defer_documentation_fetch},
+    {"refused_documentation_fetch_is_not_cached", test_refused_documentation_fetch_is_not_cached},
     {"passive_documentation_refresh", test_passive_documentation_refresh},
     {"tab_path_candidates_and_refresh", test_tab_path_candidates_and_refresh},
     {"command_completion_ranking", test_command_completion_ranking},

@@ -135,6 +135,8 @@ def check_documentation_lookup(binary: str, root: Path) -> None:
     for number in range(1, 6):
         executable(commands / f"tool19_{number}", "#!/bin/sh\nexit 0\n")
     executable(commands / "subtool", "#!/bin/sh\nexit 0\n")
+    for name in ("zqdoc1", "zqdoc2"):
+        executable(commands / name, "#!/bin/sh\nexit 0\n")
     calls = root / "man-calls"
     reader = root / "fake-man"
     executable(
@@ -148,6 +150,7 @@ def check_documentation_lookup(binary: str, root: Path) -> None:
         "    alpha  Alpha command\\n' ;;\n"
         "    subtool-alpha) printf 'NAME\\n    subtool-alpha - alpha\\n\\nOPTIONS\\n"
         "    --sample    Sample option\\n' ;;\n"
+        "    zqdoc*) printf 'NAME\\n    %s - summary-%s\\n' \"$target\" \"$target\" ;;\n"
         "    *) printf 'NAME\\n    tool - fixture command\\n' ;;\n"
         "esac\n",
     )
@@ -179,6 +182,7 @@ def check_documentation_lookup(binary: str, root: Path) -> None:
         check(len(lines) <= 1, f"one Tab started {len(lines)} manual-page readers (limit 1)")
         adjusted = elapsed - len(lines) * max(0.0, reader_s - READER_S)
         check_subcommand_lookup(session, calls)
+        check_deferred_descriptions(session)
         check_time(adjusted <= MENU_LIMIT_S,
                    f"the menu appeared after {adjusted * 1000:.0f} ms with a 100 ms reader "
                    f"(limit 250 ms; measured {elapsed * 1000:.0f} ms, one reader run "
@@ -208,6 +212,24 @@ def check_subcommand_lookup(session: IdleHookSession, calls: Path) -> None:
     check(max(counts_per_tab) <= 1,
           f"Tabs on an uncached subcommand started {counts_per_tab} readers (limit 1 each)")
     check(b"--sample" in session.output[start:], "later Tabs completed the subcommand option")
+
+
+def check_deferred_descriptions(session: IdleHookSession) -> None:
+    """A description that one Tab skips arrives on a later Tab."""
+    seen = set()
+    for typed in (b"zq", b"zqdoc", b"zqdoc", b"zqdoc"):
+        start = len(session.output)
+        session.write(b"\x03")
+        session.wait_for_prompt(start)
+        start = len(session.output)
+        session.write(typed)
+        wait_until_idle(session, b"lt> " + typed, start)
+        start = len(session.output)
+        session.write(b"\t")
+        session.pump(0.4)
+        seen |= {name for name in (b"summary-zqdoc1", b"summary-zqdoc2")
+                 if name in session.output[start:]}
+    check(len(seen) == 2, f"later Tabs showed the skipped descriptions {sorted(seen)}")
 
 
 def key_times(binary: str, home: Path, directory: Path, word: str, *extra: str) -> list[float]:
