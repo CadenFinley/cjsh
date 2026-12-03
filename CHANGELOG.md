@@ -53,6 +53,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Escape special characters and control bytes in completed file names. A completed name now reaches the command as the same bytes.
 - Keep the quote style of a quoted or escaped word when Tab completes a file name, and replace only the typed path component. Before this fix, `"aa m<Tab>` and `aa\ m<Tab>` changed the argument, and `~<Tab>` deleted text before the word.
 - Start at most one manual-page reader for each Tab. Before this fix, one Tab could wait for up to 10 readers before it showed the menu.
+- Reuse the directory listing for completion hints while the directory does not change. Before this fix, each key read the whole current directory again, which took about 30 ms in a directory with 50,000 entries.
 - Run a command file without a `#!` line as a `/bin/sh` script when the C library does not. Before this fix, such a file failed with `exec format error` on musl.
 - Fix lint findings that failed the lint job.
 - Treat a reserved word after a redirection as a command name, as bash and dash do. Before this fix, `>o for` and similar commands crashed the shell.

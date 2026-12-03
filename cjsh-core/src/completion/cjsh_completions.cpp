@@ -43,6 +43,7 @@
 #include <functional>
 #include <ios>
 #include <memory>
+#include <numeric>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -358,15 +359,73 @@ void process_command_candidates(
     }
 }
 
+// Names in recently listed directories. Hints run on each key, so they reuse a
+// listing until the directory changes. Tab always reads the directory again.
+struct DirectoryListing {
+    cjsh_filesystem::FileSnapshot snapshot;
+    std::vector<std::string> names;
+    // Lowercase names with their positions, sorted, to find prefix matches quickly.
+    std::vector<std::pair<std::string, size_t>> sorted_keys;
+
+    // Return the positions of names that can match `prefix`, in directory order.
+    std::vector<size_t> candidates(const std::string& prefix) const {
+        std::vector<size_t> result;
+        if (prefix.empty()) {
+            result.resize(names.size());
+            std::iota(result.begin(), result.end(), size_t{0});
+            return result;
+        }
+        const std::string key = string_utils::to_lower_copy(prefix);
+        auto it = std::lower_bound(
+            sorted_keys.begin(), sorted_keys.end(), key,
+            [](const auto& entry, const std::string& value) { return entry.first < value; });
+        for (; it != sorted_keys.end() && it->first.compare(0, key.size(), key) == 0; ++it) {
+            result.push_back(it->second);
+        }
+        std::sort(result.begin(), result.end());
+        return result;
+    }
+};
+
+const DirectoryListing* list_directory(const std::filesystem::path& dir_path, bool reuse) {
+    namespace fs = std::filesystem;
+    constexpr size_t max_listings = 8;
+    static std::unordered_map<std::string, DirectoryListing> listings;
+    const auto snapshot = cjsh_filesystem::FileSnapshot::read(dir_path);
+    const auto found = listings.find(dir_path.string());
+    if (reuse && found != listings.end() &&
+        found->second.snapshot.can_reuse_cached_data(snapshot)) {
+        return &found->second;
+    }
+    std::error_code ec;
+    fs::directory_iterator it(dir_path, fs::directory_options::skip_permission_denied, ec);
+    if (ec) {
+        return nullptr;
+    }
+    DirectoryListing listing{snapshot, {}};
+    for (; it != fs::directory_iterator(); (void)it.increment(ec)) {
+        if (ec) {
+            break;
+        }
+        listing.names.push_back(it->path().filename().string());
+        listing.sorted_keys.emplace_back(string_utils::to_lower_copy(listing.names.back()),
+                                         listing.names.size() - 1);
+    }
+    std::sort(listing.sorted_keys.begin(), listing.sorted_keys.end());
+    if (listings.size() >= max_listings) {
+        listings.clear();
+    }
+    return &(listings[dir_path.string()] = std::move(listing));
+}
+
 bool iterate_directory_entries(ic_completion_env_t* cenv, const std::filesystem::path& dir_path,
                                const std::string& match_prefix, const std::string& raw_word,
                                bool directories_only, bool skip_hidden_without_prefix,
                                bool restrict_to_executables = false,
                                bool prioritize_runnable_entries = false) {
     namespace fs = std::filesystem;
-    std::error_code ec;
-    fs::directory_iterator it(dir_path, fs::directory_options::skip_permission_denied, ec);
-    if (ec) {
+    const auto* listing = list_directory(dir_path, ic_completion_is_hint(cenv));
+    if (listing == nullptr) {
         return true;
     }
 
@@ -382,14 +441,11 @@ bool iterate_directory_entries(ic_completion_env_t* cenv, const std::filesystem:
                             : restrict_to_executables || prioritize_runnable_entries
                                 ? CompletionInspection::RunnableAndSource
                                 : CompletionInspection::Source;
-    for (; it != fs::directory_iterator(); (void)it.increment(ec)) {
-        if (ec) {
-            break;
-        }
+    for (const size_t index : listing->candidates(match_prefix)) {
         if (ic_stop_completing(cenv) || completion_tracker::completion_limit_hit()) {
             return false;
         }
-        std::string filename = it->path().filename().string();
+        std::string filename = listing->names[index];
         if (filename.empty() ||
             (skip_hidden_without_prefix && match_prefix.empty() && filename[0] == '.') ||
             (!match_prefix.empty() &&
@@ -397,7 +453,12 @@ bool iterate_directory_entries(ic_completion_env_t* cenv, const std::filesystem:
             continue;
         }
 
-        auto entry = inspect_completion_entry(*it, inspection);
+        std::error_code ec;
+        const fs::directory_entry directory_entry(dir_path / filename, ec);
+        if (ec) {
+            continue;
+        }
+        auto entry = inspect_completion_entry(directory_entry, inspection);
         if ((directories_only && !entry.directory) ||
             (restrict_to_executables && !entry.directory && !entry.runnable)) {
             continue;
