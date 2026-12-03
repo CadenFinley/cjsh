@@ -50,7 +50,8 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ### Fixed
 
-- Escape special characters and control bytes in completed file names. A completed name now reaches the command as the same bytes.
+- Escape special characters and terminal control bytes in completed file names, including C1 controls and bytes that are not valid UTF-8. A completed name now reaches the command as the same bytes.
+- Read `$$'x'` as `$$` followed by `'x'` in `--posix` mode, as bash does. Before this fix, the shell printed `$x`.
 - Keep the quote style of a quoted or escaped word when Tab completes a file name, and replace only the typed path component. Before this fix, `"aa m<Tab>` and `aa\ m<Tab>` changed the argument, and `~<Tab>` deleted text before the word.
 - Start at most one manual-page reader for each Tab. Before this fix, one Tab could wait for up to 10 readers before it showed the menu.
 - Reuse the directory listing for completion hints while the directory does not change. Before this fix, each key read the whole current directory again, which took about 30 ms in a directory with 50,000 entries.

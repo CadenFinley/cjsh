@@ -78,6 +78,8 @@ ROWS: list[tuple] = [
     ([f"oo{ESC}[31mred"], "oo", f"oo{ESC}[31mred"),
     (["line\nbreak"], "lin", "line\nbreak"),
     (["tab\there"], "'tab", "tab\there"),
+    ([f"q'!z{ESC}"], "q", f"q'!z{ESC}"),
+    ([f"fo{ESC}o"], '"fo', f"fo{ESC}o"),
 ]
 
 

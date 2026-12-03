@@ -390,7 +390,16 @@ static bool test_completed_path_encoding() {
         {"control\x1b"
          "name",
          R"($'control\ename')"},
-        {"tab\tand'quote\\", R"($'tab\tand\'quote\\')"},
+        {"tab\tand'quote\\", R"($'tab\tand\x27quote\\')"},
+        {"a'!ls\x1b", R"($'a\x27\x21ls\e')"},
+        {"csi\xc2\x9b"
+         "x",
+         R"($'csi\xc2\x9bx')"},
+        {"lone\x9b"
+         "x",
+         R"($'lone\x9bx')"},
+        {"bad\xff", R"($'bad\xff')"},
+        {"caf\xc3\xa9", "caf\xc3\xa9"},
         {"bell\x01"
          "c\x7f",
          R"($'bell\x01c\x7f')"},
@@ -435,6 +444,20 @@ static bool test_complete_path_component() {
         {"'tab", "tab\there", false, R"('tab'$'\there' )", 4},
         {R"("q)", "q\nr", true, R"("q"$'\nr/)", 2},
         {"AA", "aa b", false, R"(aa\ b )", 2},
+        {R"($'\1)",
+         "\x01"
+         "7.txt",
+         false, R"($'\x017.txt' )", 4},
+        {R"($'\x1)",
+         "\x01"
+         "f",
+         false, R"($'\x01f' )", 5},
+        {R"($'\cAf)",
+         "\x01"
+         "foo",
+         false, R"($'\cAfoo' )", 6},
+        {R"($'dir\x2ffo)", "foo", false, "dir/foo ", 11},
+        {R"("fo)", "fo\x1bo", false, R"("fo"$'\eo' )", 3},
     };
     for (const auto& item : cases) {
         const auto completed =
@@ -444,6 +467,23 @@ static bool test_complete_path_component() {
         }
         EXPECT_TRUE(completed.delete_before == item.delete_before, test_name,
                     "delete only the typed path component");
+    }
+    // Report the quote that was open at the cursor once the new text closes it.
+    const struct {
+        const char* raw_word;
+        const char* name;
+        bool directory;
+        char closing_quote;
+    } quotes[] = {
+        {R"("fo)", "foo", false, '"'}, {R"("fo)", "fo\x1bo", true, '"'},
+        {"'d", "d x", true, 0},        {R"("sub dir/)", "x", false, '"'},
+        {"fo", "foo", false, 0},       {R"($'fo)", "foo", false, '\''},
+    };
+    for (const auto& item : quotes) {
+        EXPECT_TRUE(
+            completion_utils::complete_path_component(item.raw_word, item.name, item.directory)
+                    .closing_quote == item.closing_quote,
+            test_name, "report the closed quote at the cursor");
     }
     return true;
 }

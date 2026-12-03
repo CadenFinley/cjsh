@@ -42,7 +42,8 @@ std::string unquote_path(const std::string& path);
 struct CompletedPath {
     std::string text;
     long delete_before = 0;
-    char closing_quote = 0;  // the quote that `text` closes before its final space
+    // The quote that was open at the cursor when `text` no longer leaves it open.
+    char closing_quote = 0;
 };
 
 // Replace the last path component of the typed word `raw_word` with `name`.

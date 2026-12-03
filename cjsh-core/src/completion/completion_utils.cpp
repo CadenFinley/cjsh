@@ -60,6 +60,38 @@ bool is_control_byte(char c) {
     return byte < 0x20 || byte == 0x7f;
 }
 
+// Mark the bytes that a terminal can read as controls: C0 controls, DEL, the C1
+// controls U+0080 to U+009F, and every byte that is not part of valid UTF-8.
+std::vector<bool> terminal_control_bytes(std::string_view value) {
+    std::vector<bool> marks(value.size());
+    for (size_t i = 0; i < value.size();) {
+        const auto lead = static_cast<unsigned char>(value[i]);
+        const size_t length = lead < 0x80   ? 1
+                              : lead < 0xc2 ? 0
+                              : lead < 0xe0 ? 2
+                              : lead < 0xf0 ? 3
+                              : lead < 0xf5 ? 4
+                                            : 0;
+        bool valid = length != 0 && i + length <= value.size();
+        for (size_t k = 1; valid && k < length; ++k) {
+            valid = (static_cast<unsigned char>(value[i + k]) & 0xc0) == 0x80;
+        }
+        if (valid && length > 1) {
+            const auto next = static_cast<unsigned char>(value[i + 1]);
+            valid = !(lead == 0xc2 && next < 0xa0) && !(lead == 0xe0 && next < 0xa0) &&
+                    !(lead == 0xed && next >= 0xa0) && !(lead == 0xf0 && next < 0x90) &&
+                    !(lead == 0xf4 && next >= 0x90);
+        }
+        if (!valid || (length == 1 && is_control_byte(value[i]))) {
+            marks[i] = true;
+            ++i;
+        } else {
+            i += length;
+        }
+    }
+    return marks;
+}
+
 // Bytes that end, expand, or match patterns in an unquoted word. A leading
 // '#' or '~' is special only at the start of a word.
 bool is_special_unquoted(char c, bool word_start) {
@@ -76,8 +108,9 @@ int digit_value(char c, int base) {
 }
 
 // Decode the escape that starts after a backslash in $'...' text, as the parser
-// does. Return the index of the last byte that the escape uses.
-size_t decode_dollar_escape(std::string_view text, size_t i, std::string& out) {
+// does. Return the index of the last byte that the escape uses. Clear `complete`
+// when more typed text could still change the escape.
+size_t decode_dollar_escape(std::string_view text, size_t i, std::string& out, bool& complete) {
     const char c = text[i];
     if (const size_t name = kEscapeNames.find(c); name != std::string_view::npos) {
         out += kEscapeBytes[name];
@@ -85,6 +118,19 @@ size_t decode_dollar_escape(std::string_view text, size_t i, std::string& out) {
     }
     if (c == '\\' || c == '\'' || c == '"' || c == '?') {
         out += c;
+        return i;
+    }
+    if (c == 'c') {
+        if (i + 1 >= text.size()) {
+            complete = false;
+            return i;
+        }
+        char control = text[++i];
+        if (control == '\\' && i + 1 < text.size() && text[i + 1] == '\\') {
+            ++i;
+        }
+        out +=
+            control == '?' ? '\x7f' : static_cast<char>(static_cast<unsigned char>(control) & 0x1f);
         return i;
     }
     const int base = c == 'x' ? 16 : 8;
@@ -96,6 +142,9 @@ size_t decode_dollar_escape(std::string_view text, size_t i, std::string& out) {
                digit_value(text[end + 1], base) >= 0) {
             value = value * base + static_cast<unsigned>(digit_value(text[++end], base));
             ++digits;
+        }
+        if (end + 1 == text.size() && digits < (base == 16 ? 2U : 3U)) {
+            complete = false;
         }
         if (digits != 0) {
             out += static_cast<char>(value);
@@ -166,7 +215,7 @@ DecodedWord decode_word(std::string_view text, QuoteMode mode, bool word_start) 
                 } else if (c != '\\') {
                     word.value += c;
                 } else if (has_next) {
-                    i = decode_dollar_escape(text, i + 1, word.value);
+                    i = decode_dollar_escape(text, i + 1, word.value, word.literal);
                 } else {
                     word.literal = false;
                 }
@@ -176,11 +225,17 @@ DecodedWord decode_word(std::string_view text, QuoteMode mode, bool word_start) 
     return word;
 }
 
+char quote_char(QuoteMode mode) {
+    return mode == QuoteMode::Double ? '"' : '\'';
+}
+
 // Append text that the shell reads back as `value` when the word is in `mode`.
-// Control bytes use $'...' text, which ends any other open quote first.
+// Terminal control bytes use $'...' text, which ends any other open quote first.
 QuoteMode append_literal(std::string_view value, QuoteMode mode, bool word_start,
                          std::string& out) {
-    if (mode != QuoteMode::Dollar && std::any_of(value.begin(), value.end(), is_control_byte)) {
+    const std::vector<bool> controls = terminal_control_bytes(value);
+    if (mode != QuoteMode::Dollar &&
+        std::find(controls.begin(), controls.end(), true) != controls.end()) {
         if (mode != QuoteMode::None) {
             out += mode == QuoteMode::Single ? '\'' : '"';
         }
@@ -210,18 +265,20 @@ QuoteMode append_literal(std::string_view value, QuoteMode mode, bool word_start
                 out += c;
                 break;
             case QuoteMode::Dollar:
+                // Write ' and ! as hex escapes: the editor's quote tracking and
+                // history expansion do not read \' inside $'...' text.
                 if (const size_t name = kEscapeBytes.find(c);
                     is_control_byte(c) && name != std::string_view::npos) {
                     out += '\\';
                     out += kEscapeNames[name];
-                } else if (is_control_byte(c)) {
+                } else if (controls[i] || c == '\'' || c == '!') {
                     static constexpr char kHex[] = "0123456789abcdef";
                     const auto byte = static_cast<unsigned char>(c);
                     out += "\\x";
                     out += kHex[byte >> 4];
                     out += kHex[byte & 0xf];
                 } else {
-                    if (c == '\\' || c == '\'') {
+                    if (c == '\\') {
                         out += '\\';
                     }
                     out += c;
@@ -254,9 +311,15 @@ CompletedPath complete_path_component(std::string_view raw_word, std::string_vie
     QuoteMode mode = decode_word(raw_word.substr(0, offset), QuoteMode::None, true).mode;
     const DecodedWord decoded = decode_word(typed, mode, offset == 0);
     CompletedPath result{{}, static_cast<long>(typed.size())};
-    // Keep the typed bytes when they already spell the start of the name, so
-    // the quote style and the inline hint stay the same.
-    if (decoded.literal && name.substr(0, decoded.value.size()) == decoded.value) {
+    std::string full_name;
+    if (const size_t separator = decoded.value.rfind('/'); separator != std::string::npos) {
+        // An escape such as \x2f spelled a separator. Write that directory part again.
+        full_name = decoded.value.substr(0, separator + 1);
+        full_name.append(name);
+        name = full_name;
+    } else if (decoded.literal && name.substr(0, decoded.value.size()) == decoded.value) {
+        // Keep the typed bytes when they already spell the start of the name, so
+        // the quote style and the inline hint stay the same.
         result.text = typed;
         mode = decoded.mode;
         name.remove_prefix(decoded.value.size());
@@ -264,13 +327,17 @@ CompletedPath complete_path_component(std::string_view raw_word, std::string_vie
     mode = append_literal(name, mode, offset == 0 && result.text.empty(), result.text);
     if (directory) {
         result.text += '/';
-        return result;
+    } else {
+        if (mode != QuoteMode::None) {
+            result.text += quote_char(mode);
+        }
+        result.text += ' ';
     }
-    if (mode != QuoteMode::None) {
-        result.closing_quote = mode == QuoteMode::Double ? '"' : '\'';
-        result.text += result.closing_quote;
+    // The editor can pair the quote that was open at the cursor. Report it when
+    // the new text no longer leaves that quote open.
+    if (decoded.mode != QuoteMode::None && !(directory && mode == decoded.mode)) {
+        result.closing_quote = quote_char(decoded.mode);
     }
-    result.text += ' ';
     return result;
 }
 
