@@ -234,6 +234,22 @@ Shell::~Shell() {
     // restore the terminal modes captured at startup, then close only a descriptor
     // owned by this shell. inherited stdin must remain open for other cleanup.
     restore_terminal_state();
+    // Give the terminal back to the process group that owned it at startup, as bash
+    // does. Otherwise a later shell on this terminal finds a dead foreground group,
+    // cannot take the terminal, and runs without job control.
+    if (manages_terminal() && original_pgid > 0 && original_pgid != shell_pgid &&
+        tcgetpgrp(shell_terminal) == shell_pgid) {
+        sigset_t sigttou_mask{};
+        sigset_t previous_mask{};
+        sigemptyset(&sigttou_mask);
+        sigaddset(&sigttou_mask, SIGTTOU);
+        const bool blocked = sigprocmask(SIG_BLOCK, &sigttou_mask, &previous_mask) == 0;
+        while (tcsetpgrp(shell_terminal, original_pgid) < 0 && errno == EINTR) {
+        }
+        if (blocked) {
+            (void)sigprocmask(SIG_SETMASK, &previous_mask, nullptr);
+        }
+    }
     if (owns_shell_terminal) {
         (void)close(shell_terminal);
     }
@@ -635,6 +651,7 @@ void Shell::setup_job_control() {
         shell_pgid = getpgrp();
     }
 
+    original_pgid = shell_pgid;
     shell_pgid = getpid();
 
     // a session leader already leads its process group and setpgid reports EPERM.

@@ -206,6 +206,35 @@ class TerminalRecoveryTests(unittest.TestCase):
         session.write(b"\x01e\r")
         session.wait_for(b"resumed-ok\r\n", start)
 
+    def test_exit_returns_terminal_to_original_group(self) -> None:
+        # A later shell on the same terminal needs the foreground back. Without it,
+        # that shell cannot take the terminal and a stopped child hangs it.
+        import pty
+
+        check = (
+            f"{shlex.quote(self.binary)} --no-source -i -m </dev/null >/dev/null 2>&1; "
+            f"{shlex.quote(sys.executable)} -c "
+            "'import os; print(\"foreground-restored\" if os.tcgetpgrp(0) == os.getpgrp() "
+            "else \"foreground-lost\")'"
+        )
+        pid, fd = pty.fork()
+        if pid == 0:
+            os.environ["HOME"] = self.directory.name
+            os.execv("/bin/sh", ["/bin/sh", "-c", check])
+        output = b""
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            try:
+                chunk = os.read(fd, 4096)
+            except OSError:
+                break
+            if not chunk:
+                break
+            output += chunk
+        os.close(fd)
+        os.waitpid(pid, 0)
+        self.assertIn(b"foreground-restored", output, output)
+
     def test_external_sigint_runs_trap_before_next_prompt(self) -> None:
         self.session.run_command(b"trap 'printf \"signal-trap-ran\\n\"' INT")
         start = len(self.session.output)

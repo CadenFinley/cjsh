@@ -211,6 +211,8 @@ class Shell {
     int shell_terminal = -1;
     bool owns_shell_terminal = false;
     pid_t shell_pgid = 0;
+    // The process group that owned the terminal foreground when this shell started.
+    pid_t original_pgid = 0;
     struct termios shell_tmodes;
     bool terminal_state_saved = false;
     std::atomic<bool> prompt_terminal_dirty{true};
