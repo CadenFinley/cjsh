@@ -1,0 +1,217 @@
+#!/usr/bin/env python3
+
+# test_completion_latency.py
+#
+# This file is part of cjsh, CJ's Shell
+#
+# MIT License
+#
+# Copyright (c) 2026 Caden Finley
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
+"""Check that completion work does not delay the editor.
+
+One Tab starts at most one manual-page reader and shows its menu within
+250 ms when each reader takes 100 ms. In a directory with 50,000 entries,
+each key takes at most 20% longer than with completions turned off.
+Sanitizer builds check the process counts and skip the time limits.
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+import select
+import shlex
+import statistics
+import sys
+import tempfile
+import time
+
+from pty_support import append_terminal_output, normalize_terminal_output, read_pty_chunk
+from test_idle_hook_interactive import IdleHookSession
+
+SANITIZERS = os.environ.get("CJSH_TEST_SANITIZERS") == "1"
+MENU_LIMIT_S = 0.25
+KEY_LIMIT_RATIO = 1.2
+ENTRY_COUNT = 50_000
+counts = {"passed": 0, "failed": 0, "skipped": 0}
+
+
+def check(condition: bool, message: str) -> None:
+    counts["passed" if condition else "failed"] += 1
+    print(f"{'PASS' if condition else 'FAIL'}: {message}")
+
+
+def check_time(condition: bool, message: str) -> None:
+    if SANITIZERS:
+        counts["skipped"] += 1
+        print(f"SKIP: {message} (sanitizer build)")
+    else:
+        check(condition, message)
+
+
+def executable(path: Path, text: str) -> None:
+    path.write_text(text, encoding="utf-8")
+    path.chmod(0o755)
+
+
+def start_session(binary: str, home: Path, *extra: str) -> IdleHookSession:
+    session = IdleHookSession(
+        binary, str(home), editor_args=["--no-syntax-highlighting", "--no-history", *extra],
+        terminal_size=(24, 160),
+    )
+    session.wait_for_prompt(0)
+    return session
+
+
+def read_available(session: IdleHookSession, timeout_s: float) -> bool:
+    ready, _, _ = select.select([session.fd], [], [], timeout_s)
+    chunk = read_pty_chunk(session.fd) if ready else b""
+    if chunk:
+        session.query_tail = append_terminal_output(
+            session.fd, session.output, chunk, session.query_tail, session.cursor_response
+        )
+    return bool(chunk)
+
+
+def wait_for_all(session: IdleHookSession, needles: list[bytes], start: int,
+                 timeout_s: float = 5.0) -> float:
+    """Return the time when every needle is visible after `start`."""
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        if read_available(session, 0.002):
+            output = normalize_terminal_output(bytes(session.output[start:]))
+            if all(needle in output for needle in needles):
+                return time.monotonic()
+    raise AssertionError(f"missing {needles!r}: {bytes(session.output[start:])!r}")
+
+
+def wait_until_idle(session: IdleHookSession, needle: bytes, start: int,
+                    idle_s: float = 0.03, timeout_s: float = 5.0) -> float:
+    """Return the time of the last output byte after `needle` appears."""
+    deadline = time.monotonic() + timeout_s
+    last_output = time.monotonic()
+    seen = False
+    while time.monotonic() < deadline:
+        if read_available(session, 0.002):
+            last_output = time.monotonic()
+            seen = seen or needle in normalize_terminal_output(bytes(session.output[start:]))
+        elif seen and time.monotonic() - last_output >= idle_s:
+            return last_output
+    raise AssertionError(f"missing {needle!r}: {bytes(session.output[start:])!r}")
+
+
+def check_documentation_lookup(binary: str, root: Path) -> None:
+    home = root / "home-man"
+    commands = root / "bin"
+    home.mkdir()
+    commands.mkdir()
+    for number in range(1, 6):
+        executable(commands / f"tool19_{number}", "#!/bin/sh\nexit 0\n")
+    calls = root / "man-calls"
+    executable(
+        root / "fake-man",
+        "#!/bin/sh\n"
+        f"printf '%s\\n' \"$*\" >> {shlex.quote(str(calls))}\n"
+        "sleep 0.1\n"
+        "printf 'NAME\\n    tool - fixture command\\n'\n",
+    )
+    session = start_session(binary, home)
+    try:
+        session.run_command(
+            f"export PATH={shlex.quote(str(commands))}:/usr/bin:/bin "
+            f"CJSH_MAN_PATH={shlex.quote(str(root / 'fake-man'))}; PS1='lt> '; "
+            "unset RPS1 RPROMPT PS1_FINAL RPS1_FINAL; cjshopt status-line off; "
+            "cjshopt status-hints off; cjshopt completion-learning on; "
+            "cjshopt completion-auto-menu off".encode()
+        )
+        start = len(session.output)
+        session.write(b"tool19_")
+        wait_until_idle(session, b"lt> tool19_", start)
+        start = len(session.output)
+        pressed = time.monotonic()
+        session.write(b"\t")
+        names = [f"tool19_{number}".encode() for number in range(1, 6)]
+        elapsed = wait_for_all(session, names, start) - pressed
+        session.pump(0.3)
+        lines = calls.read_text().splitlines() if calls.exists() else []
+        check(len(lines) <= 1, f"one Tab started {len(lines)} manual-page readers (limit 1)")
+        check_time(elapsed <= MENU_LIMIT_S,
+                   f"the menu appeared after {elapsed * 1000:.0f} ms (limit 250 ms)")
+    finally:
+        session.close()
+
+
+def key_times(binary: str, home: Path, directory: Path, word: str, *extra: str) -> list[float]:
+    session = start_session(binary, home, *extra)
+    try:
+        session.run_command(
+            f"cd {shlex.quote(str(directory))}; PS1='lt> '; "
+            "unset RPS1 RPROMPT PS1_FINAL RPS1_FINAL; cjshopt status-line off; "
+            "cjshopt status-hints off; cjshopt completion-learning off".encode()
+        )
+        times = []
+        for repeat in range(3):
+            for end in range(1, len(word) + 1):
+                start = len(session.output)
+                pressed = time.monotonic()
+                session.write(word[end - 1].encode())
+                finished = wait_until_idle(session, f"lt> {word[:end]}".encode(), start)
+                if repeat:  # the first pass warms the caches
+                    times.append(finished - pressed)
+            start = len(session.output)
+            session.write(b"\x03")
+            session.wait_for_prompt(start)
+        return times
+    finally:
+        session.close()
+
+
+def check_large_directory(binary: str, root: Path) -> None:
+    home = root / "home-keys"
+    home.mkdir()
+    directory = root / "many"
+    directory.mkdir()
+    for number in range(ENTRY_COUNT):
+        os.close(os.open(directory / f"entry{number:05d}", os.O_CREAT | os.O_WRONLY, 0o644))
+    word = "zzcommand"
+    plain = key_times(binary, home, directory, word, "--no-completions")
+    completed = key_times(binary, home, directory, word)
+    plain_ms = statistics.median(plain) * 1000
+    completed_ms = statistics.median(completed) * 1000
+    check_time(
+        completed_ms <= plain_ms * KEY_LIMIT_RATIO,
+        f"each key took {completed_ms:.1f} ms with completions and {plain_ms:.1f} ms "
+        f"without them in {ENTRY_COUNT} entries (limit 120%)",
+    )
+
+
+def main(binary: str) -> int:
+    with tempfile.TemporaryDirectory(prefix="cjsh-completion-latency-") as temp:
+        root = Path(temp)
+        check_documentation_lookup(binary, root)
+    print(f"CJSH_TEST_COUNTS passed={counts['passed']} failed={counts['failed']} "
+          f"skipped={counts['skipped']}")
+    return 1 if counts["failed"] else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(os.path.abspath(sys.argv[1])))

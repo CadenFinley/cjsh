@@ -1025,7 +1025,7 @@ bool write_cache_entries(const std::filesystem::path& path, const std::string& d
 }
 
 std::string fetch_man_page_text(const std::string& target) {
-    std::vector<std::vector<std::string>> attempts;
+    std::string man = "man";
     if (cjsh_env::shell_variable_is_set("CJSH_MAN_PATH")) {
         std::string env_path = cjsh_env::get_shell_variable_value("CJSH_MAN_PATH");
         std::filesystem::path man_path = cjsh_filesystem::normalize_override_path(env_path);
@@ -1033,19 +1033,15 @@ std::string fetch_man_page_text(const std::string& target) {
         if (man_path.empty() || !std::filesystem::exists(man_path, ec)) {
             return {};
         }
-        std::string man_path_string = man_path.string();
-        attempts = {{man_path_string, "-P", "cat", target}, {man_path_string, target}};
+        man = man_path.string();
     } else if (config::secure_mode) {
         return {};
-    } else {
-        attempts = {{"man", "-P", "cat", target}, {"man", target}};
     }
 
-    for (const auto& args : attempts) {
-        auto output = exec_utils::execute_command_vector_for_output(args);
-        if (output.success && !output.output.empty()) {
-            return sanitize_man_output(output.output);
-        }
+    // Run one reader for each lookup. A second run after a failure doubles the Tab delay.
+    auto output = exec_utils::execute_command_vector_for_output({man, "-P", "cat", target});
+    if (output.success && !output.output.empty()) {
+        return sanitize_man_output(output.output);
     }
 
     return {};

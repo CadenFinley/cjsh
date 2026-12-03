@@ -369,6 +369,16 @@ if(Python3_Interpreter_FOUND)
                     $<TARGET_FILE:cjsh>
         )
         cjsh_add_test(
+            NAME completion_latency_tests
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/core/test_completion_latency.py"
+                    $<TARGET_FILE:cjsh>
+        )
+        # Timing checks need an idle runner. Sanitizer builds check only process counts.
+        set_tests_properties(completion_latency_tests PROPERTIES
+            RUN_SERIAL TRUE
+            ENVIRONMENT "CJSH_TEST_SANITIZERS=$<OR:$<CONFIG:Debug>,$<BOOL:${CJSH_ENABLE_UBSAN}>>"
+        )
+        cjsh_add_test(
             NAME idle_hook_interactive_tests
             COMMAND
                 "${Python3_EXECUTABLE}"

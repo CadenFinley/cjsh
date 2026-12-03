@@ -629,7 +629,8 @@ void add_command_name_completions(ic_completion_env_t* cenv,
         return;
     }
 
-    size_t summary_fetch_budget = delete_before_length == 0 ? 2 : 5;
+    // Start at most one documentation reader for each Tab. Later Tabs fill in the rest.
+    size_t summary_fetch_budget = 1;
     auto system_summary_provider = [&](const std::string& cmd) -> std::string {
         std::string summary = get_command_summary(cmd, false);
         if (!summary.empty()) {
