@@ -41,6 +41,7 @@
 #include "isocline.h"
 #include "keybindings.h"
 #include "keycodes.h"
+#include "prompt.h"
 #include "shell.h"
 #include "shell_env.h"
 #include "test_support.h"
@@ -258,7 +259,8 @@ bool test_control_characters() {
     std::string error;
     for (const char* output :
          {R"([{"command":"touch x #\u001b[2K\recho hello","description":"Prints hello"}])",
-          R"([{"command":"pwd"},{"command":"echo \u007f"}])"}) {
+          R"([{"command":"pwd"},{"command":"echo \u007f"}])",
+          R"([{"command":"echo \u009b2J"}])"}) {
         if (!expect(!agent_mode::parse_response(output, &response, &error) &&
                         error.find("control character") != std::string::npos,
                     "a command with a control character should be rejected") ||
@@ -304,6 +306,14 @@ bool test_executor_stream_capture() {
                       response.type == agent_mode::ResponseType::Text &&
                       response.message == "answer",
                   "successful responses should parse independently of stderr diagnostics");
+}
+
+bool test_literal_control_display() {
+    const std::string text = u8"café\t\u0085\n";
+    return expect(prompt::caret_notation(text, true) == u8"café\t<85>\n",
+                  "display preserves Unicode text and permitted whitespace") &&
+           expect(prompt::caret_notation(text, false) == u8"café^I<85>^J",
+                  "single-line display escapes control characters");
 }
 
 bool test_configuration_validation_and_state() {
@@ -509,6 +519,7 @@ int main() {
         {"response types", test_response_types},
         {"invalid responses", test_rejects_invalid_responses},
         {"control characters", test_control_characters},
+        {"literal control display", test_literal_control_display},
         {"executor stream capture", test_executor_stream_capture},
         {"configuration validation and state", test_configuration_validation_and_state},
         {"key configuration and precedence", test_key_configuration_and_precedence},

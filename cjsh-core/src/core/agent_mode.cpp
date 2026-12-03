@@ -124,10 +124,7 @@ std::string trim_copy(std::string value) {
 
 // A control byte other than newline and tab can hide text or change the terminal.
 bool has_unsafe_control(std::string_view text) {
-    return std::any_of(text.begin(), text.end(), [](char ch) {
-        const auto byte = static_cast<unsigned char>(ch);
-        return (byte < 0x20 && ch != '\n' && ch != '\t') || byte == 0x7F;
-    });
+    return prompt::caret_notation(text, true) != text;
 }
 
 void set_parse_error(std::string* destination, const std::string& message) {

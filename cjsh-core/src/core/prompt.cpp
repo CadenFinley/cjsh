@@ -32,6 +32,7 @@
 #include <pwd.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cctype>
 #include <chrono>
@@ -65,6 +66,7 @@
 #include "shell_env.h"
 #include "string_utils.h"
 #include "token_constants.h"
+#include "unicode.h"
 #include "version_command.h"
 
 namespace prompt {
@@ -1283,16 +1285,36 @@ void set_prompt_refresh_allowed(bool allowed) {
 }
 
 std::string caret_notation(std::string_view text, bool keep_line_breaks) {
+    constexpr std::string_view hex = "0123456789abcdef";
     std::string result;
     result.reserve(text.size());
-    for (char ch : text) {
-        const auto byte = static_cast<unsigned char>(ch);
-        if ((byte >= 0x20 && byte != 0x7F) || (keep_line_breaks && (ch == '\n' || ch == '\t'))) {
-            result.push_back(ch);
-        } else {
-            result.push_back('^');
-            result.push_back(static_cast<char>(byte ^ 0x40));
+    while (!text.empty()) {
+        const auto first = static_cast<uint8_t>(text.front());
+        unicode_codepoint_t codepoint = first;
+        ssize_t length = 1;
+        if (codepoint >= 0x80) {
+            const auto* bytes = reinterpret_cast<const uint8_t*>(text.data());
+            (void)unicode_decode_utf8(bytes, static_cast<ssize_t>(std::min(text.size(), size_t{4})),
+                                      &codepoint, &length);
+            if (!unicode_is_valid_codepoint(codepoint)) {
+                codepoint = first;
+                length = 1;
+            }
         }
+        if (!unicode_is_control_codepoint(codepoint) ||
+            (keep_line_breaks && (codepoint == '\n' || codepoint == '\t'))) {
+            result.append(text.substr(0, static_cast<size_t>(length)));
+        } else if (codepoint < 0x80) {
+            result.push_back('^');
+            result.push_back(static_cast<char>(codepoint ^ 0x40));
+        } else {
+            // The same glyph as the command line, such as <9b>.
+            result.push_back('<');
+            result.push_back(hex[codepoint >> 4]);
+            result.push_back(hex[codepoint & 0x0F]);
+            result.push_back('>');
+        }
+        text.remove_prefix(static_cast<size_t>(length));
     }
     return result;
 }

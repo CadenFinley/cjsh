@@ -48,8 +48,8 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 - Run the Git status check in the prompt with safe options.
 - Use the account home directory when `HOME` is unset or empty. Never use a shared directory as the home directory. When no home directory is found, write no startup, history, or cache files.
-- Reject agent command suggestions that contain control characters. Show control characters in suggestion descriptions in caret notation.
-- Show control characters in agent answers, errors, and executor stderr in caret notation.
+- Reject agent command suggestions that contain control characters. Show control characters in suggestion descriptions as visible glyphs, as the command line does.
+- Show control characters in agent answers, errors, and executor stderr as visible glyphs.
 - Document that other local users can read an agent request while the executor runs. Report `agent request too long` when the request does not fit in the executor arguments.
 - Show directory names, Git branch names, and the window title in the prompt and in `PS4` trace lines as literal text. Limit the `[width=N]` markup to the terminal width.
 
