@@ -659,6 +659,11 @@ static bool test_lexer_decides_completion_quotes() {
     EXPECT_TRUE(tokens.size() == 3 && tokens[1] == "$(printf %s a)" && tokens[2] == "tail",
                 test_name, "a command substitution should be one word");
 
+    // A word inside an open backquote is a new completion word.
+    auto backquote_context = completion_context::parse("printf x `echo zfoof");
+    EXPECT_TRUE(backquote_context.current_prefix == "zfoof", test_name,
+                "a word in an open backquote should be zfoof");
+
     // A quote in a comment opens nothing.
     EXPECT_TRUE(completion_utils::find_last_unquoted_space("x # it's here") == 8, test_name,
                 "a quote in a comment should not hide the next space");

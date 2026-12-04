@@ -795,9 +795,24 @@ WordPart Parser::scan_backquote(bool in_double_quotes) {
     part.body = std::make_shared<List>();
     part.body->span = {0, text.size()};
     record(RegionKind::Backquote, part.span, closed);
-    // A tolerant scan does not read the body. Its spans are not offsets in the source.
     try {
         if (scan_ != nullptr) {
+            // When no backslash changed the body, its offsets are source offsets
+            // after the backquote. Read it, so that its quotes are regions too.
+            const size_t body = begin + 1;
+            if (text.size() == (closed ? pos_ - 1 : pos_) - body) {
+                WordScan nested;
+                Parser inner(text, rules_, {}, depth_ + 1);
+                inner.scan_ = &nested;
+                inner.scan_tokens(nullptr, false);
+                for (Region region : nested.regions) {
+                    // An unclosed region would reach past the closing backquote.
+                    if (region.closed || !closed) {
+                        region.span = {region.span.begin + body, region.span.end + body};
+                        scan_->regions.push_back(region);
+                    }
+                }
+            }
             return part;
         }
         Parser inner(text, rules_, interrupted_, depth_ + 1);

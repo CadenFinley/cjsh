@@ -48,11 +48,10 @@ WordScan scan_words(std::string_view text);
 
 // The quote that contains a byte.
 enum class Quote : std::uint8_t {
-    None,          // shell syntax, also the body of a command substitution
+    None,          // shell syntax, also the body of a $( ) or backquote substitution
     Single,        // '...'
     DollarSingle,  // $'...'
     Double,        // "..."
-    Backquote,     // `...`
     Comment,       // # to the end of the line
     HereDocument,  // a here-document body
 };

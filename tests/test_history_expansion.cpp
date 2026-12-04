@@ -318,6 +318,13 @@ static bool test_lexer_decides_quotes_and_words() {
     const auto comment = HistoryExpansion::expand("echo x # !!", history, false);
     EXPECT_FALSE(comment.was_expanded, test_name, "a comment is not expanded, as in bash");
 
+    // A backquote body is shell syntax. A quote inside it still hides !!.
+    const auto backquote = HistoryExpansion::expand("echo `echo !!` `echo '!!'`", history, false);
+    if (!expect_streq(backquote.expanded_command, "echo `echo x` `echo '!!'`", test_name,
+                      "!! expands in a backquote, but not in quotes inside it")) {
+        return false;
+    }
+
     // A command substitution is one word, as in bash.
     const std::vector<std::string> substitution = {"echo $(printf '%s' a b) c"};
     const auto second = HistoryExpansion::expand("!:2", substitution, false);

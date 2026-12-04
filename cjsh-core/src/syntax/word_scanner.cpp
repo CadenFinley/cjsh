@@ -85,11 +85,12 @@ void QuoteMap::paint(std::string_view text) {
             case RegionKind::DollarSingleQuoted:
             case RegionKind::DoubleQuoted:
             case RegionKind::Backquote: {
+                // A backquote body is shell syntax, as the body of $( ).
                 const Quote quote = region.kind == RegionKind::SingleQuoted ? Quote::Single
                                     : region.kind == RegionKind::DollarSingleQuoted
                                         ? Quote::DollarSingle
                                     : region.kind == RegionKind::DoubleQuoted ? Quote::Double
-                                                                              : Quote::Backquote;
+                                                                              : Quote::None;
                 const size_t opener = region.kind == RegionKind::DollarSingleQuoted ? 2 : 1;
                 for (size_t i = begin; i < begin + opener; ++i) {
                     set_mark(i);
