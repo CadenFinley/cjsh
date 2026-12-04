@@ -257,6 +257,14 @@ else
     fail_test "range in command substitution (got: '$OUT')"
 fi
 
+# An escaped brace is literal. The other braces of the word still expand.
+OUT=$("$CJSH_PATH" -c 'printf "<%s>" x\{br,ace\} a\{b,c} {a,b\}c}' 2>&1)
+if [ "$OUT" = "<x{br,ace}><a{b,c}><a><b}c>" ]; then
+    pass_test "escaped braces are literal"
+else
+    fail_test "escaped braces are literal (got: '$OUT')"
+fi
+
 echo ""
 echo "Brace Expansion Tests Summary:"
 echo "Passed: $TESTS_PASSED"

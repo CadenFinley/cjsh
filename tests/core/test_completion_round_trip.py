@@ -64,7 +64,7 @@ ROWS: list[tuple] = [
     (["gl*b?[x]"], "gl", "gl*b?[x]"),
     (["~tt"], "\\~t", "~tt"),
     (["<in>out"], "\\<i", "<in>out"),
-    (["x{br,ace}"], "x", "x{br,ace}", POSIX_ONLY),
+    (["x{br,ace}"], "x", "x{br,ace}"),
     # Words that continue an open quote or an escaped prefix.
     (["aa my file"], '"aa m', "aa my file"),
     (["aa my file"], "aa\\ m", "aa my file"),
