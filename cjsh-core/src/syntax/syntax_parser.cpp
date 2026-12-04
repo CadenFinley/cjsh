@@ -1055,10 +1055,11 @@ Pipeline Parser::parse_pipeline() {
         if (peek_keyword("-p")) {
             pipeline.span.end = next().span.end;
         }
-        // bash accepts time without a command, as in "time; echo".
-        const Token& token = peek();
-        if (at_list_end() || token.kind == TokenKind::Newline ||
-            (token.kind == TokenKind::Operator && token.text != "(" && !at_redirection())) {
+        // bash accepts time without a command only at the end of a list item,
+        // as in "time; echo".
+        const TokenKind kind = peek().kind;
+        if (kind == TokenKind::End || kind == TokenKind::Newline || peek_operator(";") ||
+            peek_operator("&")) {
             return pipeline;
         }
     }
