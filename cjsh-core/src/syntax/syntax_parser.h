@@ -31,6 +31,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -186,6 +187,9 @@ class Parser {
     std::optional<Token> peeked_;
     std::vector<std::shared_ptr<HereDocument>> pending_here_documents_;
     std::unordered_set<size_t> not_arithmetic_;  // offsets of (( that are not arithmetic
+    // The text of literal words split by line continuations. A deque keeps each
+    // string at the same address, so a token can keep a view of it.
+    std::deque<std::string> joined_words_;
 };
 
 // Parse the whole source. Throw SyntaxError.

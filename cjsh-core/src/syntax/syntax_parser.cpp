@@ -31,6 +31,7 @@
 #include <algorithm>
 #include <climits>
 #include <cstddef>
+#include <deque>
 #include <initializer_list>
 #include <iterator>
 #include <memory>
@@ -382,10 +383,21 @@ Parser::Token Parser::lex() {
     token.word = scan_word();
     token.span = token.word.span;
     // A line continuation adds no part, so "}\<newline>" is still the literal "}".
-    if (token.word.parts.size() == 1 && token.word.parts.front().kind == WordPartKind::Literal) {
-        const Span literal = token.word.parts.front().span;
+    // A continuation inside a word splits its literal, so "f\<newline>i" is "fi".
+    const auto& parts = token.word.parts;
+    if (!parts.empty() && std::all_of(parts.begin(), parts.end(), [](const WordPart& part) {
+            return part.kind == WordPartKind::Literal;
+        })) {
         token.literal = true;
-        token.text = source_.substr(literal.begin, literal.end - literal.begin);
+        const Span first = parts.front().span;
+        token.text = source_.substr(first.begin, first.end - first.begin);
+        if (parts.size() > 1) {
+            std::string& joined = joined_words_.emplace_back();
+            for (const WordPart& part : parts) {
+                joined.append(source_.substr(part.span.begin, part.span.end - part.span.begin));
+            }
+            token.text = joined;
+        }
     }
     return token;
 }

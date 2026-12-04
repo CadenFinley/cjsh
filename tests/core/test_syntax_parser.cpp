@@ -353,6 +353,8 @@ void test_line_continuations() {
              "cat <\\\n<EOF\nx\nEOF\n",
              "echo a &\\\n& echo b",
              "echo a |\\\n| echo b",
+             "if true; then :; f\\\ni",
+             "whi\\\nle false; do :; do\\\nne",
          }) {
         for (const auto& rules : {native(), posix()}) {
             const std::string error = error_of(source, rules);
