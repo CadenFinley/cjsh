@@ -131,7 +131,7 @@ struct Command {
 struct Pipeline {
     Span span;
     bool negated = false;
-    std::vector<Command> commands;
+    std::vector<Command> commands;       // empty for a time keyword without a command
     std::vector<std::string> operators;  // | or |& between commands
 };
 

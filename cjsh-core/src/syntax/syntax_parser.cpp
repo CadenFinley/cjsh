@@ -1042,9 +1042,15 @@ Pipeline Parser::parse_pipeline() {
     Pipeline pipeline;
     pipeline.span.begin = peek().span.begin;
     if (rules_.time_keyword && peek_keyword("time")) {
-        next();
+        pipeline.span.end = next().span.end;
         if (peek_keyword("-p")) {
-            next();
+            pipeline.span.end = next().span.end;
+        }
+        // bash accepts time without a command, as in "time; echo".
+        const Token& token = peek();
+        if (at_list_end() || token.kind == TokenKind::Newline ||
+            (token.kind == TokenKind::Operator && token.text != "(" && !at_redirection())) {
+            return pipeline;
         }
     }
     size_t bangs = 0;
