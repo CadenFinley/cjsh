@@ -123,10 +123,7 @@ void report(const std::string& source) {
     std::cout << '\n';
 }
 
-}  // namespace
-
-int main(int argc, char** argv) {
-    test_support::initialize_shell(shell);
+int run(int argc, char** argv) {
     int first_file = 1;
     if (argc > 1 && std::string_view(argv[1]) == "--posix") {
         config::set_shell_dialect(config::ShellDialect::Posix);
@@ -149,4 +146,14 @@ int main(int argc, char** argv) {
         report(text.str());
     }
     return 0;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    test_support::initialize_shell(shell);
+    const int status = run(argc, argv);
+    // Destroy the shell before the static objects that its destructor uses.
+    shell.reset();
+    return status;
 }
