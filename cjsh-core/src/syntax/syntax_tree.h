@@ -152,6 +152,53 @@ struct List {
     std::vector<ListItem> items;
 };
 
+// The output of a tolerant scan. A tolerant scan reads tokens without the grammar and
+// accepts unfinished input, as in the line editor.
+
+enum class RegionKind : std::uint8_t {
+    Escape,                 // a backslash and the next character, or a line continuation
+    SingleQuoted,           // '...'
+    DollarSingleQuoted,     // $'...'
+    DoubleQuoted,           // "..."
+    Parameter,              // $name and ${...}
+    CommandSubstitution,    // $( list )
+    Backquote,              // `list`
+    Arithmetic,             // $(( expression )) and the (( )) command
+    ProcessSubstitution,    // <( list ) and >( list )
+    ArrayLiteral,           // ( words ) after name=
+    ExtendedGlob,           // @( patterns ) and the other extglob groups
+    Comment,                // # to the end of the line
+    HereDocumentDelimiter,  // the word after << or <<-, and the line that ends the body
+    HereDocumentBody,       // the body lines
+};
+
+// One construct at any nesting level. A construct that the input does not close has
+// closed = false and ends at the end of the source.
+struct Region {
+    RegionKind kind = RegionKind::Escape;
+    Span span;
+    bool closed = true;
+};
+
+enum class ScanTokenKind : std::uint8_t {
+    Word,
+    Operator,
+    Newline,
+    Arithmetic,  // a (( )) command or the (( )) of a for loop
+};
+
+struct ScanToken {
+    ScanTokenKind kind = ScanTokenKind::Word;
+    Span span;
+    Word word;  // the parts of a Word token
+};
+
+struct WordScan {
+    std::vector<ScanToken> tokens;  // the tokens that are not inside a substitution
+    std::vector<Region> regions;    // ordered by begin, and the outer region first
+    bool complete = true;           // false when the scan stopped at an error, such as deep nesting
+};
+
 }  // namespace syntax
 
 #endif
