@@ -26,6 +26,7 @@
   SOFTWARE.
 */
 
+#include <chrono>
 #include <cstdio>
 #include <memory>
 #include <string>
@@ -319,6 +320,21 @@ void test_dialect_rules() {
     expect(!error_of("echo @(a|b)", native()).empty(), "no extglob groups without the option");
 }
 
+// Each nested $(( that is not arithmetic is read again as a command
+// substitution. The parse must stay linear: 24 levels took about 20 seconds.
+void test_nested_arithmetic_retries() {
+    std::string source = "true";
+    for (int level = 0; level < 24; ++level) {
+        source = "$((echo " + source + ") )";
+    }
+    source = "echo " + source;
+    const auto start = std::chrono::steady_clock::now();
+    const std::string error = error_of(source, native());
+    const auto elapsed = std::chrono::steady_clock::now() - start;
+    expect(error.empty(), "nested $(( command substitutions parse (" + error + ")");
+    expect(elapsed < std::chrono::seconds(1), "nested $(( retries take less than 1 second");
+}
+
 void test_interrupts() {
     std::string source;
     for (int i = 0; i < 25000; ++i) {
@@ -359,6 +375,7 @@ int main() {
     test_brief_rows();
     test_errors();
     test_dialect_rules();
+    test_nested_arithmetic_retries();
     test_interrupts();
     if (failures != 0) {
         (void)std::fprintf(stderr, "%zu of %zu syntax parser checks failed\n", failures, checks);

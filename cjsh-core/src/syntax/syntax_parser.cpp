@@ -37,6 +37,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -526,16 +527,12 @@ std::optional<WordPart> Parser::scan_dollar(bool in_double_quotes) {
     if (ch == '(') {
         if (pos_ + 2 < source_.size() && source_[pos_ + 2] == '(') {
             const DepthGuard guard = enter(begin);
-            const size_t pending = pending_here_documents_.size();
-            pos_ += 3;
-            if (scan_arithmetic()) {
+            if (try_arithmetic(begin, begin + 3)) {
                 part.kind = WordPartKind::Arithmetic;
                 part.span = {begin, pos_};
                 return part;
             }
             // Not arithmetic: read $( ( ... ) ... ) again as a command substitution.
-            pos_ = begin;
-            pending_here_documents_.resize(pending);
         }
         return scan_nested_list(begin, begin + 2, WordPartKind::CommandSubstitution);
     }
@@ -620,6 +617,23 @@ WordPart Parser::scan_braced_parameter(size_t begin, bool in_double_quotes) {
     }
     part.span = {begin, pos_};
     return part;
+}
+
+// Read the text after (( as arithmetic if it ends with )). Remember a failure:
+// an enclosing attempt that fails reads the same text again, and without the
+// record each nested level would double the time.
+bool Parser::try_arithmetic(size_t begin, size_t body) {
+    if (not_arithmetic_.count(begin) != 0) {
+        return false;
+    }
+    const size_t pending = pending_here_documents_.size();
+    pos_ = body;
+    if (scan_arithmetic()) {
+        return true;
+    }
+    not_arithmetic_.insert(begin);
+    pending_here_documents_.resize(pending);
+    return false;
 }
 
 bool Parser::scan_arithmetic() {
@@ -1379,9 +1393,7 @@ Command Parser::parse_test() {
 std::optional<Command> Parser::parse_arithmetic_command() {
     Token open = std::move(*peeked_);
     peeked_.reset();
-    const size_t pending = pending_here_documents_.size();
-    pos_ = open.span.end + 1;
-    if (scan_arithmetic()) {
+    if (try_arithmetic(open.span.begin, open.span.end + 1)) {
         Command command;
         command.kind = CommandKind::Arithmetic;
         command.span = command.arithmetic = {open.span.begin, pos_};
@@ -1389,7 +1401,6 @@ std::optional<Command> Parser::parse_arithmetic_command() {
     }
     // Not arithmetic: read (( ... ) ... ) again as nested subshells.
     pos_ = open.span.end;
-    pending_here_documents_.resize(pending);
     peeked_ = std::move(open);
     return std::nullopt;
 }

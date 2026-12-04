@@ -37,6 +37,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 #include <vector>
 
 #include "grammar_rules.h"
@@ -130,6 +131,7 @@ class Parser {
     std::optional<WordPart> scan_dollar(bool in_double_quotes);
     void scan_nested_construct(std::vector<WordPart>& parts, bool in_double_quotes);
     WordPart scan_braced_parameter(size_t begin, bool in_double_quotes);
+    bool try_arithmetic(size_t begin, size_t body);
     bool scan_arithmetic();
     WordPart scan_backquote(bool in_double_quotes);
     WordPart scan_nested_list(size_t begin, size_t body_begin, WordPartKind kind);
@@ -182,6 +184,7 @@ class Parser {
     size_t interrupt_checks_ = 0;
     std::optional<Token> peeked_;
     std::vector<std::shared_ptr<HereDocument>> pending_here_documents_;
+    std::unordered_set<size_t> not_arithmetic_;  // offsets of (( that are not arithmetic
 };
 
 // Parse the whole source. Throw SyntaxError.
