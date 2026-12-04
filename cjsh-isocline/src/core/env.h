@@ -152,6 +152,7 @@ struct ic_env_s {
     bool typeahead_enabled;                            // capture pending stdin for next readline
     bool terminal_region_marking_enabled;              // emit OSC 133 semantic regions
     uint8_t terminal_region_state;                     // current OSC 133 lifecycle state
+    bool multiline_expand_on_submit;
     size_t multiline_start_line_count;   // prefill multiline prompts with this many lines
     size_t multiline_max_line_count;     // maximum visible input rows in multiline mode
     size_t multiline_bottom_line_count;  // content-row margin around the cursor or menu selection

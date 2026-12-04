@@ -971,6 +971,13 @@ size_t ic_set_multiline_max_line_count(size_t line_count);
 /// Get the current maximum number of visible input rows for multiline editing.
 size_t ic_get_multiline_max_line_count(void);
 
+/// Show the full command when the user submits it. The default is enabled.
+/// Returns the previous setting.
+bool ic_enable_multiline_expand_on_submit(bool enable);
+
+/// Return the current setting.
+bool ic_multiline_expand_on_submit_is_enabled(void);
+
 /// Configure the symmetric scroll margin for multiline input and menus. The editor retains up to
 /// this many existing rows below the cursor or selection when moving down and above it when moving
 /// up. The default is 3. Blank rows are never inserted to satisfy the margin. A value of 0 disables

@@ -75,6 +75,9 @@ cjshopt multiline-start-lines <count|status>
 # Limit visible multiline input rows (default: 15)
 cjshopt multiline-max-lines <count|status>
 
+# Show the full command when you submit it (default on)
+cjshopt multiline-expand-on-submit on|off|status
+
 # Independently limit menu content rows (default: 15 for all menus)
 cjshopt completion-menu-max-lines <count|status>
 cjshopt history-menu-max-lines <count|status>
@@ -88,11 +91,12 @@ cjshopt multiline-bottom-lines <count|status>
 cjshopt scrollbars on|off|status
 ```
 
-When a command exceeds the viewport limit, the visible rows scroll with the cursor while the full
-command remains available for editing and submission. Completion menus and other helper rows are
-laid out separately below the input viewport. The symmetric cursor margin keeps the viewport fixed
-while the cursor moves within it, uses only rows that exist in the command, and never pads the
-display with blank lines.
+When a command exceeds the viewport limit, the visible rows scroll with the cursor. When you press
+Enter to submit the command, the editor displays every row. Use `cjshopt multiline-expand-on-submit off`
+to keep the clipped display after submission.
+
+Completion menus and other helper rows appear below the input viewport. The symmetric cursor margin
+keeps the viewport fixed while the cursor moves within it. It uses only rows from the command.
 
 A scrollbar appears beside the input whenever rows are hidden by `multiline-max-lines`, the
 terminal height, or space reserved for helper/menu rows. It follows the visible input rows,

@@ -1936,7 +1936,7 @@ static bool edit_current_line_is_empty(editor_t* eb) {
     return (end <= start);
 }
 
-static void edit_refresh(ic_env_t* env, editor_t* eb) {
+static void edit_refresh_impl(ic_env_t* env, editor_t* eb, bool full_input) {
     // Repainting can erase a terminal's native selection during the capture handoff.
     if (eb->mouse_terminal_selection_suspended) {
         return;
@@ -2086,18 +2086,19 @@ static void edit_refresh(ic_env_t* env, editor_t* eb) {
         "%zd)\n",
         rows, rc.row, rc.col, eb->cur_rows, eb->cur_row);
 
-    // Prefix rows are rendered separately above this viewport. Keep the complete physical editor
-    // (prefix, input, and helper rows) within the terminal's row count.
+    // Submitted input can scroll into the terminal's scrollback.
     const editline_viewport_t viewport =
-        editline_viewport_for(rows_input, rows_extra, rc.row, visible_termh,
-                              env->multiline_max_line_count, scroll_margin, requested_first_row);
+        (full_input ? (editline_viewport_t){.input_row_count = rows_input}
+                    : editline_viewport_for(rows_input, rows_extra, rc.row, visible_termh,
+                                            env->multiline_max_line_count, scroll_margin,
+                                            requested_first_row));
     const ssize_t first_input_row = viewport.input_first_row;
     const ssize_t last_input_row = first_input_row + viewport.input_row_count - 1;
     const ssize_t view_rows = viewport.input_row_count + viewport.extra_row_count;
     const ssize_t visible_cursor_row = rc.row - first_input_row;
     assert(viewport.input_row_count >= 1);
     assert(visible_cursor_row >= 0 && visible_cursor_row < viewport.input_row_count);
-    assert(view_rows >= 1 && view_rows <= visible_termh);
+    assert(view_rows >= 1 && (full_input || view_rows <= visible_termh));
 
     edit_scrollbar_t* bar = &eb->input_scrollbar;
     if (eb->inputw < eb->termw) {
@@ -2219,6 +2220,10 @@ static void edit_refresh(ic_env_t* env, editor_t* eb) {
     eb->view_rows = view_rows;
     eb->clear_to_end_on_refresh = false;
     eb->force_linear_line_numbers = false;
+}
+
+static void edit_refresh(ic_env_t* env, editor_t* eb) {
+    edit_refresh_impl(env, eb, false);
 }
 
 // clear current output
@@ -4929,12 +4934,20 @@ edit_loop_entry:
         edit_clear_with_prompt_prefix(env, &eb, eb.prompt_prefix_lines);
         term_flush(env->term);
     } else {
+        const bool full_input = (c == KEY_ENTER && env->multiline_expand_on_submit);
+        if (full_input) {
+            sbuf_clear(eb.extra);
+            sbuf_clear(eb.hint);
+            sbuf_clear(eb.hint_help);
+        }
         // refresh once more but without brace matching
         bool bm = env->no_bracematch;
         env->no_bracematch = true;
-        edit_refresh(env, &eb);
+        edit_refresh_impl(env, &eb, full_input);
         env->no_bracematch = bm;
-        edit_flush_notifications(env, &eb);
+        if (!full_input) {
+            edit_flush_notifications(env, &eb);
+        }
     }
 
     // save result

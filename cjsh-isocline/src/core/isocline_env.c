@@ -217,8 +217,9 @@ static ic_env_t* ic_env_create(ic_malloc_fun_t* _malloc, ic_realloc_fun_t* _real
     env->retain_multiline_continuation = false;  // remove "\\" when Enter continues by default
     env->multiline_start_line_count = 1;         // preallocated prompt lines when multiline is on
     env->multiline_max_line_count = 15;          // visible input rows before viewport scrolling
-    env->multiline_bottom_line_count = 3;        // row margin around the cursor or menu selection
-    env->completion_menu_max_line_count = 15;    // visible content rows before scrolling
+    env->multiline_expand_on_submit = true;
+    env->multiline_bottom_line_count = 3;      // row margin around the cursor or menu selection
+    env->completion_menu_max_line_count = 15;  // visible content rows before scrolling
     env->history_menu_max_line_count = 15;
     env->command_palette_max_line_count = 15;
     env->custom_menu_max_line_count = 15;

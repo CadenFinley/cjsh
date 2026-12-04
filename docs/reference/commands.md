@@ -813,6 +813,7 @@ Available subcommands:
 - `current-line-number-highlight` - Toggle highlighting of the current line number
 - `multiline-start-lines` - Configure how many prompt lines are preallocated in multiline mode
 - `multiline-max-lines` - Limit how many multiline input rows are visible at once
+- `multiline-expand-on-submit` - Show the full command when you submit it (default on)
 - `scrollbars` - Show or hide input and menu scrollbars (`on|off|status`, default: on)
 - `completion-menu-max-lines` - Limit active and passive completion menu content rows
 - `history-menu-max-lines` - Limit history menu content rows, including previews
@@ -1171,7 +1172,7 @@ Add the command to `~/.cjshrc` to persist the setting across sessions.
 #### multiline-max-lines
 
 Limit the multiline input viewport. Commands longer than the configured number of display rows
-scroll to keep the cursor visible; the complete command remains editable and is submitted unchanged.
+scroll to keep the cursor visible. The editor submits the full command.
 The default is 15 rows. Completion menus, status text, and other helper rows use separate screen
 space and do not count toward this limit.
 
@@ -1189,6 +1190,18 @@ cjshopt multiline-max-lines status # Show the current limit
 
 Values are clamped to the supported range of 1 through 256. Add the command to `~/.cjshrc` to
 persist the setting across sessions.
+
+#### multiline-expand-on-submit
+
+By default, the editor displays the full command in the terminal when you press Enter to submit it.
+Use `off` to keep the submitted display within the row limit. Both settings submit the full command.
+
+```bash
+cjshopt multiline-expand-on-submit on|off|status
+```
+
+To keep the clipped display across sessions, add `cjshopt multiline-expand-on-submit off` to
+`~/.cjshrc`.
 
 #### Per-menu height limits
 

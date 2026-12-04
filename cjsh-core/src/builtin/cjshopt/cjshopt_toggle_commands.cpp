@@ -1022,6 +1022,20 @@ int multiline_max_lines_command(const std::vector<std::string>& args) {
                              usage_lines);
 }
 
+int multiline_expand_on_submit_command(const std::vector<std::string>& args) {
+    static const ToggleCommandConfig config{
+        "multiline-expand-on-submit",
+        {cjshopt_subcommand_usage("multiline-expand-on-submit")},
+        ic_multiline_expand_on_submit_is_enabled,
+        [](bool enable) { (void)ic_enable_multiline_expand_on_submit(enable); },
+        "Full command display on submission",
+        false,
+        "Add `cjshopt {command} {state}` to your ~/.cjshrc to persist this change.\n",
+        {},
+        {}};
+    return handle_toggle_command(config, args);
+}
+
 int completion_menu_max_lines_command(const std::vector<std::string>& args) {
     static const std::vector<std::string> usage_lines = {
         cjshopt_subcommand_usage("completion-menu-max-lines"),

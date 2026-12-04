@@ -573,6 +573,21 @@ ic_public size_t ic_get_multiline_max_line_count(void) {
     return env->multiline_max_line_count;
 }
 
+ic_public bool ic_enable_multiline_expand_on_submit(bool enable) {
+    ic_env_t* env = ic_get_env();
+    if (env == NULL) {
+        return false;
+    }
+    const bool previous = env->multiline_expand_on_submit;
+    env->multiline_expand_on_submit = enable;
+    return previous;
+}
+
+ic_public bool ic_multiline_expand_on_submit_is_enabled(void) {
+    const ic_env_t* env = ic_get_env();
+    return env != NULL && env->multiline_expand_on_submit;
+}
+
 ic_public size_t ic_set_multiline_bottom_line_count(size_t line_count) {
     ic_env_t* env = ic_get_env();
     if (env == NULL) {
