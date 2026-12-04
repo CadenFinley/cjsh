@@ -38,6 +38,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -203,6 +204,9 @@ class Parser {
     WordScan* scan_ = nullptr;
     std::unordered_set<size_t> not_list_;  // offsets of $( that the grammar did not accept
     bool too_deep_ = false;                // the input passed the nesting limit
+    // The regions of each backquote body, by the offset of the backquote. A retry of
+    // an enclosing substitution reads the body again, so keep the first result.
+    std::unordered_map<size_t, std::vector<Region>> backquote_regions_;
     // The text of literal words split by line continuations. A deque keeps each
     // string at the same address, so a token can keep a view of it.
     std::deque<std::string> joined_words_;

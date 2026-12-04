@@ -593,6 +593,23 @@ void test_word_scanner() {
     // levels did not finish in 30 seconds. The nesting limit caps the input.
     expect(seconds < 1.0,
            "deep unclosed input scans within one second (" + std::to_string(seconds) + " s)");
+
+    // An enclosing retry reads each backquote body again. Keep the first result.
+    std::string backquotes = ": ";
+    for (int i = 0; i < 80; ++i) {
+        backquotes += "$(\"";
+    }
+    for (int i = 0; i < 240; ++i) {
+        backquotes += "`a $(b \"c` ";
+    }
+    const auto backquote_start = std::chrono::steady_clock::now();
+    for (int i = 0; i < 10; ++i) {
+        (void)syntax::QuoteMap(backquotes, posix());
+    }
+    const double backquote_seconds =
+        std::chrono::duration<double>(std::chrono::steady_clock::now() - backquote_start).count();
+    expect(backquote_seconds < 0.5, "ten scans of deep input with 240 backquotes (" +
+                                        std::to_string(backquote_seconds) + " s)");
 }
 
 }  // namespace

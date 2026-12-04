@@ -800,19 +800,25 @@ WordPart Parser::scan_backquote(bool in_double_quotes) {
             // Read the source text of the body, so that its quotes are regions too.
             // Its offsets are source offsets after the backquote. An escaped
             // backquote inside it reads as an escape, not as a nested substitution.
-            const size_t body = begin + 1;
-            WordScan nested;
-            Parser inner(source_.substr(body, (closed ? pos_ - 1 : pos_) - body), rules_, {},
-                         depth_ + 1);
-            inner.scan_ = &nested;
-            inner.scan_tokens(nullptr, false);
-            for (Region region : nested.regions) {
-                // An unclosed region would reach past the closing backquote.
-                if (region.closed || !closed) {
-                    region.span = {region.span.begin + body, region.span.end + body};
-                    scan_->regions.push_back(region);
+            auto found = backquote_regions_.find(begin);
+            if (found == backquote_regions_.end()) {
+                const size_t body = begin + 1;
+                WordScan nested;
+                Parser inner(source_.substr(body, (closed ? pos_ - 1 : pos_) - body), rules_, {},
+                             depth_ + 1);
+                inner.scan_ = &nested;
+                inner.scan_tokens(nullptr, false);
+                std::vector<Region> regions;
+                for (Region region : nested.regions) {
+                    // An unclosed region would reach past the closing backquote.
+                    if (region.closed || !closed) {
+                        region.span = {region.span.begin + body, region.span.end + body};
+                        regions.push_back(region);
+                    }
                 }
+                found = backquote_regions_.emplace(begin, std::move(regions)).first;
             }
+            scan_->regions.insert(scan_->regions.end(), found->second.begin(), found->second.end());
             return part;
         }
         Parser inner(text, rules_, interrupted_, depth_ + 1);
