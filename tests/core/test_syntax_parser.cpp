@@ -370,7 +370,8 @@ void test_dialect_rules() {
 void test_nested_arithmetic_retries() {
     std::string source = "true";
     for (int level = 0; level < 24; ++level) {
-        source = "$((echo " + source + ") )";
+        source.insert(0, "$((echo ");
+        source += ") )";
     }
     source = "echo " + source;
     const auto start = std::chrono::steady_clock::now();
