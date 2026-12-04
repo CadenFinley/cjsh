@@ -308,6 +308,12 @@ size_t Parser::skip_continuations(size_t pos) const {
     return pos;
 }
 
+// The position of a ( at pos after line continuations, or npos.
+size_t Parser::paren_at(size_t pos) const {
+    pos = skip_continuations(pos);
+    return pos < source_.size() && source_[pos] == '(' ? pos : std::string_view::npos;
+}
+
 std::string_view Parser::match_operator(size_t& end) {
     static constexpr std::string_view kOperators[] = {
         ";;&", "<<<", "<<-", "&>>", "&^!", "&&", "||", ";;", ";&", "|&", "<<", "<&", "<>",
@@ -362,7 +368,7 @@ Parser::Token Parser::lex() {
     }
 
     const bool process_substitution =
-        (ch == '<' || ch == '>') && pos_ + 1 < source_.size() && source_[pos_ + 1] == '(';
+        (ch == '<' || ch == '>') && paren_at(pos_ + 1) != std::string_view::npos;
     if (process_substitution && !rules_.process_substitution) {
         not_available("process substitution", pos_);
     }
@@ -418,10 +424,11 @@ Word Parser::scan_word() {
     while (pos_ < source_.size()) {
         const char ch = source_[pos_];
         if (is_metachar(ch)) {
-            const bool paren_next = pos_ + 1 < source_.size() && source_[pos_ + 1] == '(';
-            if ((ch == '<' || ch == '>') && paren_next && rules_.process_substitution) {
+            const size_t paren = paren_at(pos_ + 1);
+            if ((ch == '<' || ch == '>') && paren != std::string_view::npos &&
+                rules_.process_substitution) {
                 word.parts.push_back(
-                    scan_nested_list(pos_, pos_ + 2, WordPartKind::ProcessSubstitution));
+                    scan_nested_list(pos_, paren + 1, WordPartKind::ProcessSubstitution));
                 continue;
             }
             const bool after_literal = !word.parts.empty() &&
@@ -690,8 +697,9 @@ bool Parser::scan_arithmetic() {
             ++pos_;
         } else if (ch == ')') {
             if (parens == 0) {
-                if (pos_ + 1 < source_.size() && source_[pos_ + 1] == ')') {
-                    pos_ += 2;
+                const size_t second = skip_continuations(pos_ + 1);
+                if (second < source_.size() && source_[second] == ')') {
+                    pos_ = second + 1;
                     return true;
                 }
                 return false;
@@ -1119,7 +1127,7 @@ Command Parser::parse_command() {
             unexpected(token);
         }
     } else if (token.kind == TokenKind::Operator && token.text == "(") {
-        if (token.span.end < source_.size() && source_[token.span.end] == '(') {
+        if (paren_at(token.span.end) != std::string_view::npos) {
             command = parse_arithmetic_command();
             if (command && !rules_.arithmetic_command) {
                 not_available("the (( )) command", command->span.begin);
@@ -1329,13 +1337,13 @@ Command Parser::parse_for(CommandKind kind) {
     command.kind = kind;
     command.span.begin = next().span.begin;
 
-    if (kind == CommandKind::For && peek_operator("(") && peek().span.end < source_.size() &&
-        source_[peek().span.end] == '(') {
+    if (kind == CommandKind::For && peek_operator("(") &&
+        paren_at(peek().span.end) != std::string_view::npos) {
         if (!rules_.arithmetic_command) {
             not_available("the for (( )) loop", peek().span.begin);
         }
         const Token open = next();
-        pos_ = open.span.end + 1;
+        pos_ = paren_at(open.span.end) + 1;
         if (!scan_arithmetic()) {
             fail("unterminated arithmetic for loop: missing '))'", open.span.begin);
         }
@@ -1453,7 +1461,7 @@ Command Parser::parse_test() {
 std::optional<Command> Parser::parse_arithmetic_command() {
     Token open = std::move(*peeked_);
     peeked_.reset();
-    if (try_arithmetic(open.span.begin, open.span.end + 1, true)) {
+    if (try_arithmetic(open.span.begin, paren_at(open.span.end) + 1, true)) {
         Command command;
         command.kind = CommandKind::Arithmetic;
         command.span = command.arithmetic = {open.span.begin, pos_};

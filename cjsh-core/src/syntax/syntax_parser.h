@@ -125,6 +125,7 @@ class Parser {
     void check_interrupt();
     void skip_blanks();
     size_t skip_continuations(size_t pos) const;
+    size_t paren_at(size_t pos) const;
     std::string_view match_operator(size_t& end);
     Word scan_word();
     static void append_literal(Word& word, size_t begin, size_t end);

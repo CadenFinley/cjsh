@@ -400,11 +400,24 @@ void test_line_continuations() {
              "echo a |\\\n| echo b",
              "if true; then :; f\\\ni",
              "whi\\\nle false; do :; do\\\nne",
+             "echo $((1 + (2))\\\n)",
          }) {
         for (const auto& rules : {native(), posix()}) {
             const std::string error = error_of(source, rules);
             expect(error.empty(), std::string("continuation: ") + source + " (" + error + ")");
         }
+    }
+}
+
+// The native extensions read a ( after line continuations too, as bash does.
+void test_native_line_continuations() {
+    for (const char* source : {
+             "(\\\n(1 + (2)))",
+             "for (\\\n(i = 0; i < 1; i++)); do :; done",
+             "cat <\\\n(echo) >\\\n(cat)",
+         }) {
+        const std::string error = error_of(source, native());
+        expect(error.empty(), std::string("native continuation: ") + source + " (" + error + ")");
     }
 }
 
@@ -450,6 +463,7 @@ int main() {
     test_dialect_rules();
     test_nested_arithmetic_retries();
     test_line_continuations();
+    test_native_line_continuations();
     test_interrupts();
     if (failures != 0) {
         (void)std::fprintf(stderr, "%zu of %zu syntax parser checks failed\n", failures, checks);
