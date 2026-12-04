@@ -27,12 +27,13 @@
 */
 
 #include "validation_common.h"
+#include "syntax_tree.h"
+#include "word_scanner.h"
 
 #include "error_out.h"
 #include "interpreter.h"
 #include "interpreter_utils.h"
 #include "parser_utils.h"
-#include "quote_state.h"
 #include "shell_dialect.h"
 #include "string_utils.h"
 
@@ -40,9 +41,11 @@
 #include <cctype>
 #include <cstddef>
 #include <cstdint>
+#include <initializer_list>
 #include <iterator>
 #include <locale>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -56,41 +59,6 @@ namespace {
 
 bool is_comment_token(const std::string& token) {
     return !token.empty() && token[0] == '#';
-}
-
-template <typename Predicate>
-size_t find_char_skipping_escapes(const std::string& text, size_t start_index, Predicate pred) {
-    bool escaped = false;
-
-    for (size_t i = start_index; i < text.size(); ++i) {
-        char ch = text[i];
-
-        if (escaped) {
-            escaped = false;
-            continue;
-        }
-
-        if (ch == '\\') {
-            escaped = true;
-            continue;
-        }
-
-        if (pred(ch)) {
-            return i;
-        }
-    }
-
-    return std::string::npos;
-}
-
-size_t find_matching_backtick_for_validation_impl(const std::string& text, size_t start_index) {
-    return find_char_skipping_escapes(text, start_index, [](char ch) { return ch == '`'; });
-}
-
-bool find_matching_command_substitution_end_for_validation_impl(const std::string& text,
-                                                                size_t start_index,
-                                                                size_t& end_out) {
-    return parser_find_matching_command_substitution_end(text, start_index, end_out);
 }
 
 size_t find_marker(const std::string& text, size_t start_pos,
@@ -117,115 +85,116 @@ size_t find_marker(const std::string& text, size_t start_pos,
 
 }  // namespace
 
+QuoteState quote_state_at(const syntax::QuoteMap& quotes, size_t i) {
+    switch (quotes.quote(i)) {
+        case syntax::Quote::Single:
+        case syntax::Quote::DollarSingle:
+            return {true, '\''};
+        case syntax::Quote::Double:
+            return {true, '"'};
+        default:
+            return {};
+    }
+}
+
+bool is_effective_char(const syntax::QuoteMap& quotes, std::string_view line, size_t i,
+                       bool ignore_single_quotes, bool process_escaped_chars,
+                       bool ignore_double_quotes) {
+    if (quotes.mark(i)) {
+        return i < line.size() && line[i] == '`';
+    }
+    if (quotes.escaped(i)) {
+        return process_escaped_chars;
+    }
+    const QuoteState state = quote_state_at(quotes, i);
+    return !state.in_quotes ||
+           (state.quote_char == '\'' ? !ignore_single_quotes : !ignore_double_quotes);
+}
+
+// The lexer region that starts at begin and has one of the kinds, or nullptr.
+const syntax::Region* region_at(const syntax::QuoteMap& quotes, size_t begin,
+                                std::initializer_list<syntax::RegionKind> kinds) {
+    for (const syntax::Region& region : quotes.scan().regions) {
+        if (region.span.begin == begin &&
+            std::find(kinds.begin(), kinds.end(), region.kind) != kinds.end()) {
+            return &region;
+        }
+    }
+    return nullptr;
+}
+
 size_t find_matching_backtick_for_validation(const std::string& text, size_t start_index) {
-    return find_matching_backtick_for_validation_impl(text, start_index);
+    const syntax::QuoteMap quotes(text);
+    const auto* region = start_index == 0
+                             ? nullptr
+                             : region_at(quotes, start_index - 1, {syntax::RegionKind::Backquote});
+    return region != nullptr && region->closed ? region->span.end - 1 : std::string::npos;
 }
 
 bool find_matching_command_substitution_end_for_validation(const std::string& text,
                                                            size_t start_index, size_t& end_out) {
-    return find_matching_command_substitution_end_for_validation_impl(text, start_index, end_out);
+    const syntax::QuoteMap quotes(text);
+    const auto* region =
+        start_index < 2
+            ? nullptr
+            : region_at(quotes, start_index - 2,
+                        {syntax::RegionKind::CommandSubstitution, syntax::RegionKind::Arithmetic});
+    if (region == nullptr || !region->closed) {
+        return false;
+    }
+    end_out = region->span.end - 1;
+    return true;
 }
 
+// Replace the body of each substitution with a placeholder. The lexer finds the
+// substitutions, so a quote or a case pattern inside one does not confuse the checks.
 std::string sanitize_command_substitutions_for_validation(const std::string& input) {
     if (input.empty()) {
         return input;
     }
 
     const std::string& placeholder = substitution_placeholder();
-    const std::string& literal_start = subst_literal_start();
-    const std::string& literal_end = subst_literal_end();
-    const std::string& noenv_start = ::noenv_start();
-    const std::string& noenv_end = ::noenv_end();
-
-    std::string output;
-    output.reserve(input.size());
-
-    utils::QuoteState quote_state;
-
-    size_t i = 0;
-    while (i < input.size()) {
-        if (!literal_start.empty() && input.compare(i, literal_start.size(), literal_start) == 0) {
-            i += literal_start.size();
-            while (i < input.size() && input.compare(i, literal_end.size(), literal_end) != 0) {
-                ++i;
-            }
-            if (i < input.size()) {
-                i += literal_end.size();
-            }
-            (void)output.append(placeholder);
-            continue;
-        }
-
-        if (!noenv_start.empty() && input.compare(i, noenv_start.size(), noenv_start) == 0) {
-            i += noenv_start.size();
-            while (i < input.size() && input.compare(i, noenv_end.size(), noenv_end) != 0) {
-                ++i;
-            }
-            if (i < input.size()) {
-                i += noenv_end.size();
-            }
-            (void)output.append(placeholder);
-            continue;
-        }
-
-        char c = input[i];
-
-        if (quote_state.escaped) {
-            output.push_back(c);
-            quote_state.escaped = false;
-            ++i;
-            continue;
-        }
-
-        if (c == '\\' && !quote_state.in_single_quote) {
-            quote_state.escaped = true;
-            output.push_back(c);
-            ++i;
-            continue;
-        }
-
-        if (c == '\'' && !quote_state.in_double_quote) {
-            quote_state.in_single_quote = !quote_state.in_single_quote;
-            output.push_back(c);
-            ++i;
-            continue;
-        }
-
-        if (c == '"' && !quote_state.in_single_quote) {
-            quote_state.in_double_quote = !quote_state.in_double_quote;
-            output.push_back(c);
-            ++i;
-            continue;
-        }
-
-        if (!quote_state.in_single_quote && c == '$' && i + 1 < input.size() &&
-            input[i + 1] == '(') {
-            size_t end_index = 0;
-            if (find_matching_command_substitution_end_for_validation_impl(input, i + 2,
-                                                                           end_index)) {
-                (void)output.append("$(");
-                (void)output.append(placeholder);
-                output.push_back(')');
-                i = end_index + 1;
-                continue;
+    std::string text;
+    text.reserve(input.size());
+    // First replace the literal markers of the old parser, also inside quotes.
+    const std::pair<const std::string*, const std::string*> markers[] = {
+        {&subst_literal_start(), &subst_literal_end()}, {&noenv_start(), &noenv_end()}};
+    for (size_t i = 0; i < input.size();) {
+        bool replaced = false;
+        for (const auto& [start, end] : markers) {
+            if (!start->empty() && input.compare(i, start->size(), *start) == 0) {
+                const size_t close = input.find(*end, i + start->size());
+                i = close == std::string::npos ? input.size() : close + end->size();
+                text += placeholder;
+                replaced = true;
+                break;
             }
         }
-
-        if (!quote_state.in_single_quote && c == '`') {
-            size_t end_index = find_matching_backtick_for_validation_impl(input, i + 1);
-            if (end_index != std::string::npos) {
-                output.push_back('`');
-                (void)output.append(placeholder);
-                output.push_back('`');
-                i = end_index + 1;
-                continue;
-            }
+        if (!replaced) {
+            text.push_back(input[i++]);
         }
-
-        output.push_back(c);
-        ++i;
     }
 
+    const syntax::QuoteMap quotes(text);
+    std::string output;
+    output.reserve(text.size());
+    size_t copied = 0;
+    for (const syntax::Region& region : quotes.scan().regions) {
+        const bool substitution =
+            region.kind == syntax::RegionKind::CommandSubstitution ||
+            region.kind == syntax::RegionKind::Backquote ||
+            (region.kind == syntax::RegionKind::Arithmetic && text[region.span.begin] == '$');
+        if (!substitution || !region.closed || region.span.begin < copied) {
+            continue;
+        }
+        const bool backquote = region.kind == syntax::RegionKind::Backquote;
+        output.append(text, copied, region.span.begin - copied);
+        output += backquote ? "`" : "$(";
+        output += placeholder;
+        output += backquote ? '`' : ')';
+        copied = region.span.end;
+    }
+    output.append(text, copied, std::string::npos);
     return output;
 }
 
@@ -338,38 +307,6 @@ std::string get_last_non_comment_token(const std::vector<std::string>& tokens) {
     }
 
     return last;
-}
-
-bool should_process_char(QuoteState& state, char c, bool ignore_single_quotes,
-                         bool process_escaped_chars, bool ignore_double_quotes) {
-    if (state.escaped) {
-        state.escaped = false;
-        return process_escaped_chars;
-    }
-
-    if (c == '\\' && (!state.in_quotes || state.quote_char != '\'')) {
-        state.escaped = true;
-        return false;
-    }
-
-    if (!state.in_quotes && (c == '"' || c == '\'')) {
-        state.in_quotes = true;
-        state.quote_char = c;
-        return false;
-    }
-
-    if (state.in_quotes && c == state.quote_char) {
-        state.in_quotes = false;
-        state.quote_char = '\0';
-        return false;
-    }
-
-    if (state.in_quotes && ((state.quote_char == '\'' && ignore_single_quotes) ||
-                            (state.quote_char == '"' && ignore_double_quotes))) {
-        return false;
-    }
-
-    return true;
 }
 
 bool extract_trimmed_line(const std::string& line, std::string& trimmed_line,
@@ -541,32 +478,10 @@ ForLoopCheckResult analyze_for_loop_syntax(const std::vector<std::string>& token
         std::string c_style_expr = trimmed_line.substr(content_start, content_end - content_start);
         int semicolon_count = 0;
         int paren_depth = 0;
-        bool in_single = false;
-        bool in_double = false;
-        bool escaped = false;
-
-        for (char ch : c_style_expr) {
-            if (escaped) {
-                escaped = false;
-                continue;
-            }
-
-            if (ch == '\\' && !in_single) {
-                escaped = true;
-                continue;
-            }
-
-            if (!in_double && ch == '\'') {
-                in_single = !in_single;
-                continue;
-            }
-
-            if (!in_single && ch == '"') {
-                in_double = !in_double;
-                continue;
-            }
-
-            if (in_single || in_double) {
+        const syntax::QuoteMap quotes(c_style_expr);
+        for (size_t i = 0; i < c_style_expr.size(); ++i) {
+            const char ch = c_style_expr[i];
+            if (quotes.quoted(i)) {
                 continue;
             }
 

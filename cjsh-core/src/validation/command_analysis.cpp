@@ -28,6 +28,7 @@
 
 #include "command_analysis.h"
 
+#include <algorithm>
 #include <cctype>
 #include <cstddef>
 #include <filesystem>
@@ -41,16 +42,36 @@
 #include "builtin.h"
 #include "cjsh_filesystem.h"
 #include "command_lookup.h"
-#include "interpreter_utils.h"
-#include "parser_utils.h"
 #include "quote_info.h"
-#include "quote_state.h"
 #include "shell.h"
 #include "shell_env.h"
+#include "syntax_tree.h"
 #include "token_classifier.h"
 #include "tokenizer.h"
+#include "word_scanner.h"
 
 namespace command_analysis {
+
+namespace {
+
+// The end of each substitution, parameter, and arithmetic region, at its start
+// offset. A command does not end inside one, so a ; or ;; in $( ... ) is not a separator.
+std::vector<size_t> region_ends(const syntax::QuoteMap& quotes) {
+    std::vector<size_t> ends(quotes.size() + 1, 0);
+    for (const syntax::Region& region : quotes.scan().regions) {
+        using syntax::RegionKind;
+        const RegionKind kind = region.kind;
+        if ((kind == RegionKind::CommandSubstitution || kind == RegionKind::ProcessSubstitution ||
+             kind == RegionKind::Arithmetic || kind == RegionKind::Parameter ||
+             kind == RegionKind::ArrayLiteral || kind == RegionKind::ExtendedGlob) &&
+            region.span.begin < ends.size() && ends[region.span.begin] == 0) {
+            ends[region.span.begin] = region.span.end;
+        }
+    }
+    return ends;
+}
+
+}  // namespace
 
 bool extract_next_token(const std::string& cmd, size_t& cursor, size_t& token_start,
                         size_t& token_end) {
@@ -64,11 +85,34 @@ bool extract_next_token(const std::string& cmd, size_t& cursor, size_t& token_st
         return false;
     }
 
-    size_t start = cursor;
-    cursor = find_token_end_with_quotes(cmd, start, len, "", true);
+    // The callers read the tokens of one text in order, so keep the scan of the last text.
+    struct Scan {
+        std::string text;
+        syntax::QuoteMap quotes{std::string_view()};
+        std::vector<size_t> ends;
+    };
+    static thread_local Scan scan;
+    if (scan.text != cmd) {
+        scan.text = cmd;
+        scan.quotes = syntax::QuoteMap(cmd);
+        scan.ends = region_ends(scan.quotes);
+    }
 
-    token_start = start;
-    token_end = cursor;
+    // A token ends at an unquoted blank that is not inside a substitution.
+    size_t end = cursor;
+    while (end < len) {
+        if (scan.ends[end] > end) {
+            end = scan.ends[end];
+        } else if (!scan.quotes.quoted(end) &&
+                   std::isspace(static_cast<unsigned char>(cmd[end])) != 0) {
+            break;
+        } else {
+            ++end;
+        }
+    }
+
+    token_start = cursor;
+    token_end = cursor = std::min(end, len);
     return true;
 }
 
@@ -169,37 +213,27 @@ bool is_known_command_token(const std::string& token, size_t absolute_cmd_start,
 
 std::string sanitize_input_for_analysis(const std::string& input,
                                         std::vector<CommentRange>* comment_ranges) {
+    return sanitize_input_for_analysis(input, syntax::QuoteMap(input), comment_ranges);
+}
+
+std::string sanitize_input_for_analysis(const std::string& input, const syntax::QuoteMap& quotes,
+                                        std::vector<CommentRange>* comment_ranges) {
     std::string sanitized = input;
-    const size_t len = input.size();
-    size_t line_start = 0;
-    while (line_start < len) {
-        size_t line_end = line_start;
-        while (line_end < len && input[line_end] != '\n' && input[line_end] != '\r') {
-            ++line_end;
+    for (const syntax::Region& region : quotes.scan().regions) {
+        if (region.kind != syntax::RegionKind::Comment) {
+            continue;
         }
-
-        size_t comment_start = shell_script_interpreter::detail::find_inline_comment_start(
-            input, line_start, line_end);
-        if (comment_start != std::string::npos) {
-            for (size_t i = comment_start; i < line_end; ++i) {
-                sanitized[i] = ' ';
-            }
-            if (comment_ranges != nullptr && line_end > comment_start) {
-                comment_ranges->push_back({comment_start, line_end});
-            }
+        const size_t begin = region.span.begin;
+        size_t end = std::min(region.span.end, input.size());
+        if (end > begin && input[end - 1] == '\r') {
+            --end;
         }
-
-        if (line_end >= len) {
-            break;
-        }
-
-        if (input[line_end] == '\r' && line_end + 1 < len && input[line_end + 1] == '\n') {
-            line_start = line_end + 2;
-        } else {
-            line_start = line_end + 1;
+        std::fill(sanitized.begin() + static_cast<std::ptrdiff_t>(begin),
+                  sanitized.begin() + static_cast<std::ptrdiff_t>(end), ' ');
+        if (comment_ranges != nullptr && end > begin) {
+            comment_ranges->push_back({begin, end});
         }
     }
-
     return sanitized;
 }
 
@@ -276,51 +310,47 @@ bool separator_is_redirection_operator(const std::string& analysis, size_t separ
            analysis[separator_start + 1] == '>';
 }
 
-size_t find_command_end(const std::string& analysis, size_t start) {
+namespace {
+
+size_t find_command_end(const std::string& analysis, const syntax::QuoteMap& quotes,
+                        const std::vector<size_t>& ends, size_t start) {
     const size_t len = analysis.size();
     size_t cmd_end = start;
-    utils::QuoteState cmd_quote_state;
-    int arithmetic_context_depth = 0;
     while (cmd_end < len) {
-        char current = analysis[cmd_end];
-        auto action = cmd_quote_state.consume_forward(current);
-        if (action == utils::QuoteAdvanceResult::Process && !cmd_quote_state.inside_quotes()) {
-            if (cmd_end + 1 < len && analysis.compare(cmd_end, 2, "((") == 0) {
-                ++arithmetic_context_depth;
-                cmd_end += 2;
-                continue;
-            }
-
-            if (cmd_end + 1 < len && arithmetic_context_depth > 0 &&
-                analysis.compare(cmd_end, 2, "))") == 0) {
-                --arithmetic_context_depth;
-                cmd_end += 2;
-                continue;
-            }
-
-            if (arithmetic_context_depth == 0) {
-                auto separator = scan_command_separator(analysis, cmd_end);
-                if (separator.length > 0) {
-                    break;
-                }
-            }
+        if (cmd_end < ends.size() && ends[cmd_end] > cmd_end) {
+            cmd_end = ends[cmd_end];
+            continue;
+        }
+        if (!quotes.quoted(cmd_end) && scan_command_separator(analysis, cmd_end).length > 0) {
+            break;
         }
         cmd_end++;
     }
+    return std::min(cmd_end, len);
+}
 
-    return cmd_end;
+}  // namespace
+
+size_t find_command_end(const std::string& analysis, size_t start) {
+    const syntax::QuoteMap quotes(analysis);
+    return find_command_end(analysis, quotes, region_ends(quotes), start);
 }
 
 bool visit_command_ranges(
     const std::string& analysis,
     const std::function<bool(size_t command_start, size_t command_end)>& visit_command,
-    const std::function<void(size_t separator_start, const CommandSeparator&)>& visit_separator) {
+    const std::function<void(size_t separator_start, const CommandSeparator&)>& visit_separator,
+    const syntax::QuoteMap* source_quotes) {
     const size_t length = analysis.size();
+    const syntax::QuoteMap own_quotes(source_quotes == nullptr ? std::string_view(analysis)
+                                                               : std::string_view());
+    const syntax::QuoteMap& quotes = source_quotes == nullptr ? own_quotes : *source_quotes;
+    const std::vector<size_t> ends = region_ends(quotes);
     size_t position = 0;
     bool next_range_is_redirection_operand = false;
 
     while (position < length) {
-        const size_t command_end = find_command_end(analysis, position);
+        const size_t command_end = find_command_end(analysis, quotes, ends, position);
         size_t command_start = position;
         while (command_start < command_end &&
                std::isspace(static_cast<unsigned char>(analysis[command_start])) != 0) {

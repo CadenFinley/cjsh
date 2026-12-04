@@ -34,8 +34,8 @@
 
 #include "interpreter_utils.h"
 #include "parser_utils.h"
-#include "quote_state.h"
 #include "validation_common.h"
+#include "word_scanner.h"
 
 #include <cctype>
 #include <cstdint>
@@ -125,6 +125,7 @@ std::vector<TokenInfo> tokenize_shell_segment(const std::string& text, size_t st
         return tokens;
     }
 
+    const syntax::QuoteMap quotes(text);
     size_t i = start;
     while (i < end) {
         while (i < end && text[i] != '\n' &&
@@ -161,19 +162,19 @@ std::vector<TokenInfo> tokenize_shell_segment(const std::string& text, size_t st
         }
 
         size_t token_start = i;
-        utils::ShellQuoteState state;
         while (i < end) {
             const char c = text[i];
+            const syntax::Quote quote = quotes.quote(i);
             // Expansions are part of a word; their operators cannot start a new command here.
-            if (!state.escaped && !state.in_single_quote && c == '$' && i + 1 < end &&
+            if (!quotes.escaped(i) && !quotes.mark(i) && quote != syntax::Quote::Single &&
+                quote != syntax::Quote::DollarSingle && c == '$' && i + 1 < end &&
                 (text[i + 1] == '(' || text[i + 1] == '{')) {
                 const size_t close = text[i + 1] == '(' ? find_matching_paren(text, i + 1)
                                                         : find_matching_brace(text, i + 1);
                 i = close == std::string::npos ? end : std::min(close + 1, end);
                 continue;
             }
-            if (state.consume_forward(c) == utils::QuoteAdvanceResult::Process &&
-                !state.inside_quotes() &&
+            if (!quotes.quoted(i) &&
                 (std::isspace(static_cast<unsigned char>(c)) != 0 || c == ';' || c == '|' ||
                  c == '&' || c == '(' || c == ')' || c == '{' || c == '}')) {
                 break;
@@ -508,11 +509,11 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
             collect_read_variable_definitions(tokens, original_line, display_line, defined_vars);
         }
 
-        QuoteState quote_state;
+        const syntax::QuoteMap quotes(line_without_comments);
         for (size_t i = 0; i < line_without_comments.length(); ++i) {
             char c = line_without_comments[i];
 
-            if (!should_process_char(quote_state, c, true)) {
+            if (!is_effective_char(quotes, line_without_comments, i, true)) {
                 continue;
             }
 

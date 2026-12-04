@@ -32,6 +32,7 @@
 #include "parser_utils.h"
 #include "shell_dialect.h"
 #include "validation_common.h"
+#include "word_scanner.h"
 
 #include <cctype>
 #include <cstddef>
@@ -303,17 +304,17 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
 
                 size_t paren_count = 1;
                 size_t j = i + 1;
-                QuoteState nested_state;
+                const syntax::QuoteMap quotes(line);
 
                 while (j < line.length() && paren_count > 0) {
                     char inner_char = line[j];
 
-                    if (!should_process_char(nested_state, inner_char, false)) {
+                    if (!is_effective_char(quotes, line, j, false)) {
                         ++j;
                         continue;
                     }
 
-                    if (!nested_state.in_quotes) {
+                    if (!quote_state_at(quotes, j).in_quotes) {
                         if (inner_char == '(') {
                             paren_count++;
                         } else if (inner_char == ')') {

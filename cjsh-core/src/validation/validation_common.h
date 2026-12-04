@@ -30,6 +30,7 @@
 #define CJSH_CORE_SRC_VALIDATION_VALIDATION_COMMON_H
 
 #include "interpreter.h"
+#include "word_scanner.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -45,11 +46,21 @@ namespace shell_validation::internal {
 
 using SyntaxError = ShellScriptInterpreter::SyntaxError;
 
+// The quote around one byte of a line, as the lexer reads it. Backquotes are not
+// quotes here: the checks find unclosed backquotes themselves.
 struct QuoteState {
     bool in_quotes = false;
     char quote_char = '\0';
-    bool escaped = false;
 };
+
+QuoteState quote_state_at(const syntax::QuoteMap& quotes, size_t i);
+
+// A validation loop reads byte i of line: not a quote character or an escaping
+// backslash, an escaped byte only when process_escaped_chars is true, and a quoted
+// byte only when its quote is not ignored.
+bool is_effective_char(const syntax::QuoteMap& quotes, std::string_view line, size_t i,
+                       bool ignore_single_quotes, bool process_escaped_chars = true,
+                       bool ignore_double_quotes = false);
 
 enum class IterationAction : std::uint8_t {
     Continue,
@@ -69,22 +80,20 @@ bool is_do_token(const std::string& token);
 bool is_done_token(const std::string& token);
 std::string get_last_non_comment_token(const std::vector<std::string>& tokens);
 
-bool should_process_char(QuoteState& state, char c, bool ignore_single_quotes,
-                         bool process_escaped_chars = true, bool ignore_double_quotes = false);
-
 template <typename Callback>
 void for_each_effective_char(const std::string& line, bool ignore_single_quotes,
                              bool process_escaped_chars, Callback&& callback,
                              bool ignore_double_quotes = false) {
-    QuoteState state;
+    const syntax::QuoteMap quotes(line);
     size_t index = 0;
     while (index < line.size()) {
         char c = line[index];
-        if (!should_process_char(state, c, ignore_single_quotes, process_escaped_chars,
-                                 ignore_double_quotes)) {
+        if (!is_effective_char(quotes, line, index, ignore_single_quotes, process_escaped_chars,
+                               ignore_double_quotes)) {
             ++index;
             continue;
         }
+        const QuoteState state = quote_state_at(quotes, index);
         size_t next_index = index;
         if (callback(index, c, state, next_index) == IterationAction::Break) {
             break;

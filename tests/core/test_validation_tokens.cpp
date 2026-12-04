@@ -26,6 +26,7 @@
   SOFTWARE.
 */
 
+#include <algorithm>
 #include <array>
 #include <cstdio>
 #include <locale>
@@ -34,6 +35,7 @@
 #include <utility>
 #include <vector>
 
+#include "command_analysis.h"
 #include "error_out.h"
 #include "interpreter.h"
 #include "parser_utils.h"
@@ -408,6 +410,29 @@ bool test_unexpected_then() {
 
 }  // namespace
 
+// The lexer decides the quotes in validation, so these inputs are not errors.
+bool test_lexer_quotes() {
+    auto* interpreter = shell->get_interpreter();
+    const auto has_code = [](const auto& errors, const std::string& code) {
+        return std::any_of(errors.begin(), errors.end(),
+                           [&code](const auto& error) { return error.error_code == code; });
+    };
+    bool ok = expect(!has_code(interpreter->validate_script_syntax({"echo $'it\\'s'"}), "SYN001"),
+                     "\\' does not end a $'...' string");
+    ok = expect(interpreter->validate_heredoc_syntax({"echo $((1 << 2)) # x <<E"}).empty(),
+                "a << in a comment starts no here-document") &&
+         ok;
+    ok = expect(command_analysis::find_command_end("echo $(a; b); c", 0) == 12,
+                "a ; inside $( ) does not end the command") &&
+         ok;
+    std::vector<command_analysis::CommentRange> comments;
+    (void)command_analysis::sanitize_input_for_analysis("echo \"a # b\" c # it's", &comments);
+    ok = expect(comments.size() == 1 && comments.front().start == 15,
+                "a # in quotes starts no comment") &&
+         ok;
+    return ok;
+}
+
 int main() {
     test_support::initialize_shell(shell);
     const bool tokens_ok = test_whitespace_and_locale();
@@ -418,15 +443,16 @@ int main() {
     const bool control_ok = test_control_validator_filter();
     const bool literal_keywords_ok = test_literal_control_keywords();
     const bool unexpected_then_ok = test_unexpected_then();
+    const bool lexer_quotes_ok = test_lexer_quotes();
     shell.reset();
     if (tokens_ok && diagnostics_ok && execution_ok && assignments_ok && prime_loop_ok &&
-        control_ok && literal_keywords_ok && unexpected_then_ok) {
-        std::puts("All 8 validation token tests passed");
+        control_ok && literal_keywords_ok && unexpected_then_ok && lexer_quotes_ok) {
+        std::puts("All 9 validation token tests passed");
         return 0;
     }
-    (void)std::fprintf(stderr, "%d/8 validation token tests failed\n",
+    (void)std::fprintf(stderr, "%d/9 validation token tests failed\n",
                        !tokens_ok + !diagnostics_ok + !execution_ok + !assignments_ok +
                            !prime_loop_ok + !control_ok + !literal_keywords_ok +
-                           !unexpected_then_ok);
+                           !unexpected_then_ok + !lexer_quotes_ok);
     return 1;
 }

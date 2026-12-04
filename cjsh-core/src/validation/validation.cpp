@@ -34,7 +34,9 @@
 #include "shell_dialect.h"
 #include "shell_env.h"
 
+#include "syntax_tree.h"
 #include "validation_common.h"
+#include "word_scanner.h"
 
 #include <algorithm>
 #include <cctype>
@@ -60,11 +62,12 @@ namespace validation_internal = shell_validation::internal;
 using validation_internal::analyze_case_syntax;
 using validation_internal::extract_trimmed_line;
 using validation_internal::for_each_effective_char;
+using validation_internal::is_effective_char;
 using validation_internal::IterationAction;
+using validation_internal::quote_state_at;
 using validation_internal::QuoteState;
 using validation_internal::sanitize_command_substitutions_for_validation;
 using validation_internal::sanitize_lines_for_validation;
-using validation_internal::should_process_char;
 using validation_internal::starts_with_keyword_token;
 using validation_internal::tokenize_whitespace;
 
@@ -671,14 +674,19 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
         std::string line_without_comments = strip_inline_comment(line);
         std::string sanitized_line_without_comments =
             sanitize_command_substitutions_for_validation(line_without_comments);
-        QuoteState quote_state;
-
-        for (char c : sanitized_line_without_comments) {
-            (void)should_process_char(quote_state, c, false, false);
+        const syntax::QuoteMap line_quotes(sanitized_line_without_comments);
+        // The innermost quote that the line leaves open, also around an open $(.
+        char missing = '\0';
+        for (const syntax::Region& region : line_quotes.scan().regions) {
+            if (!region.closed && (region.kind == syntax::RegionKind::SingleQuoted ||
+                                   region.kind == syntax::RegionKind::DollarSingleQuoted)) {
+                missing = '\'';
+            } else if (!region.closed && region.kind == syntax::RegionKind::DoubleQuoted) {
+                missing = '"';
+            }
         }
 
-        if (quote_state.in_quotes) {
-            char missing = quote_state.quote_char == '\0' ? '"' : quote_state.quote_char;
+        if (missing != '\0') {
             std::string message = "Unclosed quote: missing closing ";
             message.push_back(missing);
             std::string suggestion = "Close the opening ";
@@ -717,7 +725,6 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
         }
 
         int paren_balance = 0;
-        quote_state = QuoteState{};
         bool in_case_block = false;
 
         for (const auto& stack_item : control_stack) {
@@ -751,11 +758,12 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
             for (size_t i = 0; i < sanitized_line_without_comments.length(); ++i) {
                 char c = sanitized_line_without_comments[i];
 
-                if (!should_process_char(quote_state, c, false, false)) {
+                if (!is_effective_char(line_quotes, sanitized_line_without_comments, i, false,
+                                       false)) {
                     continue;
                 }
 
-                if (!quote_state.in_quotes) {
+                if (!quote_state_at(line_quotes, i).in_quotes) {
                     if (c == '(') {
                         paren_balance++;
                     } else if (c == ')') {
@@ -799,7 +807,6 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
                                              suggestion));
             };
 
-            QuoteState posix_state;
             bool reported_double_bracket = false;
             bool reported_pipe_amp = false;
             bool reported_amp_caret = false;
@@ -807,13 +814,9 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
             bool reported_case_fallthrough = false;
 
             for (size_t i = 0; i + 1 < sanitized_line_without_comments.size(); ++i) {
-                char c = sanitized_line_without_comments[i];
-
-                if (!should_process_char(posix_state, c, false, false)) {
-                    continue;
-                }
-
-                if (posix_state.in_quotes) {
+                if (!is_effective_char(line_quotes, sanitized_line_without_comments, i, false,
+                                       false) ||
+                    quote_state_at(line_quotes, i).in_quotes) {
                     continue;
                 }
 

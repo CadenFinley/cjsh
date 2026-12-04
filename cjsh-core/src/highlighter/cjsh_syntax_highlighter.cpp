@@ -598,7 +598,7 @@ void SyntaxHighlighter::highlight(ic_highlight_env_t* henv, const char* input, v
 
     std::vector<command_analysis::CommentRange> comment_ranges;
     std::string sanitized_input =
-        command_analysis::sanitize_input_for_analysis(raw_input, &comment_ranges);
+        command_analysis::sanitize_input_for_analysis(raw_input, quotes, &comment_ranges);
 
     if (config::history_expansion_enabled) {
         highlight_history_expansions(henv, input, quotes, len);
@@ -649,7 +649,8 @@ void SyntaxHighlighter::highlight(ic_highlight_env_t* henv, const char* input, v
                 ic_highlight(henv, static_cast<long>(separator_start),
                              static_cast<long>(separator.length), "cjsh-operator");
             }
-        });
+        },
+        &quotes);
 
     size_t scan_start = 0;
     for (const auto& range : comment_ranges) {

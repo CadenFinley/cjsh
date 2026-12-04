@@ -1764,9 +1764,16 @@ static bool test_lexer_quotes_and_substitutions() {
         return false;
     }
     // A quote inside a braced parameter does not end the parameter.
-    return expect_input_style(test_name, "echo ${x:-'}'} y", "${x:-'}'}", "cjsh-variable",
-                              "failed to locate the parameter",
-                              "a quoted } should stay inside the parameter");
+    if (!expect_input_style(test_name, "echo ${x:-'}'} y", "${x:-'}'}", "cjsh-variable",
+                            "failed to locate the parameter",
+                            "a quoted } should stay inside the parameter")) {
+        return false;
+    }
+    // A case pattern ) and a ;; do not end the command substitution.
+    return expect_command_substitution_style(
+        test_name, "echo $(case x in a) echo hi;; esac) x",
+        "failed to locate the command substitution",
+        "a case pattern should not end the command substitution highlight");
 }
 
 static const test_case_t kTests[] = {

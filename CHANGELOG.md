@@ -49,6 +49,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - History expansion reads quotes and words with the lexer of `cjsh -n`. A `!` after an escaped backslash, as in `echo \\!!`, now expands. A `!` in a comment stays literal, as in bash. Word designators such as `!:2` count a command substitution as one word.
 - Syntax highlighting reads quotes, substitutions, parameters, comments, and here-documents with the lexer of `cjsh -n`. A `$'…'` string with `\'` is one string, and a quoted `}` stays inside `${…}`.
 - Completion reads quotes and words with the lexer of `cjsh -n`. After `cmd "$(echo ")"`, the next word starts a new completion. A quote in a comment no longer opens a quote.
+- Syntax validation, the status line, and the command split of the highlighter read quotes, comments, and substitutions with the lexer of `cjsh -n`. A `;`, `;;`, or blank inside `$( … )` no longer splits a command or an argument. A `<<` in a comment starts no here-document check.
 
 ## [1.5.15] - 2026-12-03
 
