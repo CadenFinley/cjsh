@@ -240,6 +240,7 @@ set_tests_properties(parser_multiline_parse_tests PROPERTIES TIMEOUT 30)
 if(Python3_Interpreter_FOUND)
     add_executable(parser_shadow_probe "${CMAKE_CURRENT_SOURCE_DIR}/rebuild/parser_shadow_probe.cpp")
     target_link_libraries(parser_shadow_probe PRIVATE cjsh_core)
+    target_include_directories(parser_shadow_probe PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/core")
     cjsh_add_test(
         NAME parser_shadow_tests
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/rebuild/test_parser_shadow.py"
