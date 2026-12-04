@@ -1,0 +1,192 @@
+/*
+  syntax_parser.h
+
+  This file is part of cjsh, CJ's Shell
+
+  MIT License
+
+  Copyright (c) 2026 Caden Finley
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.
+*/
+
+#ifndef CJSH_CORE_SRC_SYNTAX_SYNTAX_PARSER_H
+#define CJSH_CORE_SRC_SYNTAX_SYNTAX_PARSER_H
+
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "grammar_rules.h"
+#include "syntax_tree.h"
+
+namespace syntax {
+
+class SyntaxError : public std::runtime_error {
+   public:
+    SyntaxError(const std::string& message, size_t offset)
+        : std::runtime_error(message), offset_(offset) {
+    }
+    size_t offset() const {
+        return offset_;
+    }
+
+   private:
+    size_t offset_;
+};
+
+// The interrupt check returned true. The parse stopped before the end of the input.
+class ParseInterrupted : public std::runtime_error {
+   public:
+    ParseInterrupted() : std::runtime_error("parse interrupted") {
+    }
+};
+
+// One lexer and recursive-descent parser for the shell grammar. Each byte of the
+// source is read a constant number of times, except that a $(( that is not
+// arithmetic is read again as a command substitution.
+class Parser {
+   public:
+    using InterruptCheck = std::function<bool()>;
+
+    Parser(std::string_view source, GrammarRules rules, InterruptCheck interrupted = {});
+
+    // Parse the next complete command: the list up to the next unquoted newline,
+    // with the bodies of its here-documents. Return std::nullopt at the end of the
+    // source. Throw SyntaxError or ParseInterrupted.
+    std::optional<List> next_complete_command();
+
+    // The 1-based line number of a source offset.
+    size_t line_of(size_t offset) const;
+
+    // The number of calls to the interrupt check.
+    size_t interrupt_checks() const {
+        return interrupt_checks_;
+    }
+
+   private:
+    enum class TokenKind : std::uint8_t {
+        Word,
+        Operator,
+        Newline,
+        End
+    };
+
+    struct Token {
+        TokenKind kind = TokenKind::End;
+        Span span;
+        std::string_view text;  // the operator, or the text of a word without quotes
+        bool literal = false;   // the word has only unquoted characters
+        Word word;
+    };
+
+    // Decrements the nesting depth at the end of a scope.
+    struct DepthGuard {
+        size_t* depth;
+        DepthGuard(const DepthGuard&) = delete;
+        DepthGuard& operator=(const DepthGuard&) = delete;
+        ~DepthGuard() {
+            --*depth;
+        }
+    };
+
+    Parser(std::string_view source, const GrammarRules& rules, InterruptCheck interrupted,
+           size_t depth);
+
+    // Lexer.
+    const Token& peek();
+    Token next();
+    Token lex();
+    void tick();
+    void check_interrupt();
+    void skip_blanks();
+    std::string_view match_operator();
+    Word scan_word();
+    static void append_literal(Word& word, size_t begin, size_t end);
+    WordPart scan_single_quoted(size_t begin, WordPartKind kind);
+    WordPart scan_double_quoted();
+    std::optional<WordPart> scan_dollar(bool in_double_quotes);
+    void scan_nested_construct(std::vector<WordPart>& parts, bool in_double_quotes);
+    WordPart scan_braced_parameter(size_t begin, bool in_double_quotes);
+    bool scan_arithmetic();
+    WordPart scan_backquote(bool in_double_quotes);
+    WordPart scan_nested_list(size_t begin, size_t body_begin, WordPartKind kind);
+    WordPart scan_array_literal(size_t begin);
+    WordPart scan_extended_glob(size_t begin);
+    void read_here_documents();
+    void read_here_document(HereDocument& document);
+
+    // Parser.
+    List parse_list(bool top_level);
+    List parse_compound_list(std::string_view closer);
+    AndOr parse_and_or();
+    Pipeline parse_pipeline();
+    Command parse_command();
+    Command parse_simple_command();
+    bool is_assignment(const Word& word) const;
+    void reject_array_literal(const Word& word) const;
+    Redirection parse_redirection();
+    Command parse_function(size_t begin, const Token& name, bool keyword);
+    Command parse_subshell();
+    Command parse_group();
+    Command parse_if();
+    void parse_do_group(Command& command);
+    Command parse_loop(CommandKind kind);
+    Command parse_for(CommandKind kind);
+    Command parse_case();
+    Command parse_test();
+    std::optional<Command> parse_arithmetic_command();
+    void skip_newlines();
+    bool peek_keyword(std::string_view keyword);
+    bool peek_operator(std::string_view op);
+    size_t expect_keyword(std::string_view keyword);
+    size_t expect_operator(std::string_view op);
+    bool at_list_end();
+    bool at_redirection();
+    bool is_reserved(std::string_view word) const;
+    [[noreturn]] void unexpected(const Token& token, const std::string& expected = {});
+    [[noreturn]] void fail(const std::string& message, size_t offset) const;
+    [[noreturn]] void not_available(const std::string& what, size_t offset) const;
+    void check_posix_parameter(size_t begin) const;
+    DepthGuard enter(size_t offset);
+
+    std::string_view source_;
+    GrammarRules rules_;
+    InterruptCheck interrupted_;
+    size_t pos_ = 0;
+    size_t depth_ = 0;
+    bool in_double_bracket_ = false;
+    size_t ticks_ = 0;
+    size_t interrupt_checks_ = 0;
+    std::optional<Token> peeked_;
+    std::vector<std::shared_ptr<HereDocument>> pending_here_documents_;
+};
+
+// Parse the whole source. Throw SyntaxError.
+List parse_program(std::string_view source, const GrammarRules& rules);
+
+}  // namespace syntax
+
+#endif

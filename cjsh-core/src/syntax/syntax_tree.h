@@ -1,0 +1,157 @@
+/*
+  syntax_tree.h
+
+  This file is part of cjsh, CJ's Shell
+
+  MIT License
+
+  Copyright (c) 2026 Caden Finley
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.
+*/
+
+#ifndef CJSH_CORE_SRC_SYNTAX_SYNTAX_TREE_H
+#define CJSH_CORE_SRC_SYNTAX_SYNTAX_TREE_H
+
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace syntax {
+
+// A byte range [begin, end) in the parsed source.
+struct Span {
+    size_t begin = 0;
+    size_t end = 0;
+};
+
+struct List;
+struct Word;
+
+enum class WordPartKind : std::uint8_t {
+    Literal,              // unquoted characters
+    Escape,               // backslash and the next character
+    SingleQuoted,         // '...'
+    DollarSingleQuoted,   // $'...'
+    DoubleQuoted,         // "..." (parts holds its expansions)
+    Parameter,            // $name, $1, $@, and ${...} (parts holds nested expansions)
+    CommandSubstitution,  // $( list )
+    Backquote,            // `list`
+    Arithmetic,           // $(( expression ))
+    ProcessSubstitution,  // <( list ) and >( list )
+    ArrayLiteral,         // ( words ) after name= (elements holds the words)
+    ExtendedGlob,         // @( patterns ) and the other extglob groups
+};
+
+struct WordPart {
+    WordPartKind kind = WordPartKind::Literal;
+    Span span;
+    std::vector<WordPart> parts;
+    std::vector<Word> elements;
+    // The commands of a substitution. Spans in a backquote body are offsets in unescaped_text.
+    std::shared_ptr<List> body;
+    std::string unescaped_text;
+};
+
+struct Word {
+    Span span;
+    std::vector<WordPart> parts;
+};
+
+struct HereDocument {
+    std::string delimiter;
+    bool quoted = false;      // the delimiter has a quote, so the body is not expanded
+    bool strip_tabs = false;  // <<- removes leading tabs
+    Span body;                // the body lines, without the delimiter line
+};
+
+struct Redirection {
+    Span span;
+    int fd = -1;              // -1 when the operator has no descriptor number
+    std::string fd_variable;  // the name in {name}>file
+    std::string op;           // <, >, >>, <&, >&, <>, >|, <<, <<-, <<<, &>, &>>
+    Word target;              // file, descriptor, word, or here-document delimiter
+    std::shared_ptr<HereDocument> here_document;
+};
+
+enum class CommandKind : std::uint8_t {
+    Simple,
+    Subshell,       // ( list )
+    Group,          // { list; }
+    If,             // lists: condition, body, [condition, body]..., [else body]
+    While,          // lists: condition, body
+    Until,          // lists: condition, body
+    For,            // name, words, lists: body
+    ArithmeticFor,  // arithmetic, lists: body
+    Select,         // name, words, lists: body
+    Case,           // words: subject, items
+    Function,       // name, children: body
+    Arithmetic,     // (( expression ))
+    Test,           // [[ words ]]
+};
+
+struct CaseItem {
+    std::vector<Word> patterns;
+    std::shared_ptr<List> body;
+    std::string terminator;  // ;;, ;&, ;;&, or empty before esac
+};
+
+struct Command {
+    CommandKind kind = CommandKind::Simple;
+    Span span;
+    std::string name;     // loop variable or function name
+    bool has_in = false;  // for and select: the words come from an in clause
+    std::vector<Word> assignments;
+    std::vector<Word> words;
+    std::vector<Redirection> redirections;
+    std::vector<List> lists;
+    std::vector<CaseItem> items;
+    std::vector<Command> children;
+    Span arithmetic;
+};
+
+struct Pipeline {
+    Span span;
+    bool negated = false;
+    std::vector<Command> commands;
+    std::vector<std::string> operators;  // | or |& between commands
+};
+
+struct AndOr {
+    Span span;
+    std::vector<Pipeline> pipelines;
+    std::vector<std::string> operators;  // && or || between pipelines
+};
+
+struct ListItem {
+    Span span;
+    AndOr and_or;
+    bool background = false;
+};
+
+struct List {
+    Span span;
+    std::vector<ListItem> items;
+};
+
+}  // namespace syntax
+
+#endif

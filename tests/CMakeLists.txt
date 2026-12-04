@@ -199,6 +199,8 @@ target_link_libraries(validation_token_tests PRIVATE cjsh_core cjsh_isocline)
 add_executable(pattern_endpoint_tests "${CMAKE_CURRENT_SOURCE_DIR}/core/test_pattern_endpoints.cpp")
 target_link_libraries(pattern_endpoint_tests PRIVATE cjsh_core cjsh_isocline)
 
+add_executable(syntax_parser_tests "${CMAKE_CURRENT_SOURCE_DIR}/core/test_syntax_parser.cpp")
+target_link_libraries(syntax_parser_tests PRIVATE cjsh_core)
 add_executable(parser_dispatch_tests "${CMAKE_CURRENT_SOURCE_DIR}/core/test_parser_dispatch.cpp")
 target_link_libraries(parser_dispatch_tests PRIVATE cjsh_core cjsh_isocline)
 
@@ -219,6 +221,7 @@ cjsh_add_test(NAME command_lookup_tests COMMAND command_lookup_tests)
 cjsh_add_test(NAME variable_lookup_tests COMMAND variable_lookup_tests)
 cjsh_add_test(NAME validation_token_tests COMMAND validation_token_tests)
 cjsh_add_test(NAME parser_dispatch_tests COMMAND parser_dispatch_tests)
+cjsh_add_test(NAME syntax_parser_tests COMMAND syntax_parser_tests)
 cjsh_add_test(NAME pattern_endpoint_tests COMMAND pattern_endpoint_tests)
 
 cjsh_add_test(

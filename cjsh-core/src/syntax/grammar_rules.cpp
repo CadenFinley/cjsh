@@ -1,0 +1,69 @@
+/*
+  grammar_rules.cpp
+
+  This file is part of cjsh, CJ's Shell
+
+  MIT License
+
+  Copyright (c) 2026 Caden Finley
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.
+*/
+
+#include "grammar_rules.h"
+
+#include "shell_dialect.h"
+#include "shell_env.h"
+
+namespace syntax {
+
+GrammarRules grammar_rules(config::ShellDialect dialect, bool extended_glob) {
+    GrammarRules rules;
+    if (dialect == config::ShellDialect::Posix) {
+        return rules;
+    }
+    rules.double_bracket_test = true;
+    rules.function_keyword = true;
+    rules.arithmetic_command = true;
+    rules.select_loop = true;
+    rules.array_assignment = true;
+    rules.here_string = true;
+    rules.pipe_stderr = true;
+    rules.redirect_output_and_error = true;
+    rules.process_substitution = true;
+    rules.case_fallthrough = true;
+    rules.repeated_bang = true;
+    rules.any_function_name = true;
+    rules.reject_in_loop_variable = true;
+    rules.extended_glob = extended_glob;
+    rules.time_keyword = true;
+    rules.auto_background = true;
+    rules.bash_parameter_operators = true;
+    rules.named_descriptor = true;
+    rules.quotes_in_double_quoted_parameter = true;
+    rules.reject_special_builtin_function = false;
+    rules.control_escape_takes_quote = false;
+    return rules;
+}
+
+GrammarRules current_grammar_rules() {
+    return grammar_rules(config::shell_dialect(), config::extglob_enabled);
+}
+
+}  // namespace syntax
