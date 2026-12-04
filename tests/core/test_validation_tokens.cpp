@@ -40,6 +40,7 @@
 #include "interpreter.h"
 #include "parser_utils.h"
 #include "shell.h"
+#include "shell_dialect.h"
 #include "shell_env.h"
 #include "test_support.h"
 #include "validation_common.h"
@@ -435,6 +436,25 @@ bool test_lexer_quotes() {
     ok = expect(has_code(interpreter->validate_parameter_expansions({"echo $(date"}), "SYN005") &&
                     has_code(interpreter->validate_parameter_expansions({"echo `date"}), "SYN006"),
                 "an open substitution is still an error") &&
+         ok;
+    // The token cache of extract_next_token keys on the dialect rules too.
+    const auto tokens_of = [](const std::string& text) {
+        std::vector<std::string> tokens;
+        size_t cursor = 0;
+        size_t start = 0;
+        size_t end = 0;
+        while (command_analysis::extract_next_token(text, cursor, start, end)) {
+            tokens.push_back(text.substr(start, end - start));
+        }
+        return tokens;
+    };
+    const std::string array = "x a=(1 2)";
+    const auto native_tokens = tokens_of(array);
+    config::set_shell_dialect(config::ShellDialect::Posix);
+    const auto posix_tokens = tokens_of(array);
+    config::set_shell_dialect(config::ShellDialect::Cjsh);
+    ok = expect(native_tokens.size() == 2 && posix_tokens.size() == 3,
+                "a dialect change reads the same text again") &&
          ok;
     std::vector<command_analysis::CommentRange> comments;
     (void)command_analysis::sanitize_input_for_analysis("echo \"a # b\" c # it's", &comments);

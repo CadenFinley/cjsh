@@ -44,6 +44,7 @@
 #include "command_lookup.h"
 #include "quote_info.h"
 #include "shell.h"
+#include "shell_dialect.h"
 #include "shell_env.h"
 #include "syntax_tree.h"
 #include "token_classifier.h"
@@ -85,15 +86,21 @@ bool extract_next_token(const std::string& cmd, size_t& cursor, size_t& token_st
         return false;
     }
 
-    // The callers read the tokens of one text in order, so keep the scan of the last text.
+    // The callers read the tokens of one text in order, so keep the scan of the last
+    // text. The dialect and extglob decide the scan, so they are part of the key.
     struct Scan {
         std::string text;
+        config::ShellDialect dialect = config::ShellDialect::Cjsh;
+        bool extended_glob = false;
         syntax::QuoteMap quotes{std::string_view()};
         std::vector<size_t> ends;
     };
     static thread_local Scan scan;
-    if (scan.text != cmd) {
+    if (scan.text != cmd || scan.dialect != config::shell_dialect() ||
+        scan.extended_glob != config::extglob_enabled || scan.ends.empty()) {
         scan.text = cmd;
+        scan.dialect = config::shell_dialect();
+        scan.extended_glob = config::extglob_enabled;
         scan.quotes = syntax::QuoteMap(cmd);
         scan.ends = region_ends(scan.quotes);
     }
