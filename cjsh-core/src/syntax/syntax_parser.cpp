@@ -139,13 +139,12 @@ std::string here_document_delimiter(std::string_view text, bool& quoted) {
     std::string delimiter;
     for (size_t i = 0; i < text.size(); ++i) {
         const char ch = text[i];
-        if (ch == '\\') {
+        if (ch == '\\' && i + 1 < text.size() && text[i + 1] == '\n') {
+            ++i;  // A line continuation is not a quote.
+        } else if (ch == '\\') {
             quoted = true;
             if (i + 1 < text.size()) {
-                ++i;
-                if (text[i] != '\n') {
-                    delimiter += text[i];
-                }
+                delimiter += text[++i];
             }
         } else if (ch == '\'') {
             quoted = true;

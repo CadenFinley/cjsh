@@ -169,6 +169,18 @@ void test_here_documents() {
                text(joined, first_redirection(joined_program, 0).here_document->body) == "x\\\nE\n",
            "a backslash-newline joins an unquoted body line with the next line");
 
+    const std::string split = "cat <<EO\\\nF\nx\\\nEOF\n(\nEOF\necho after\n";
+    const std::string split_error = error_of(split, posix());
+    expect(split_error.empty(),
+           "a line continuation in a delimiter does not quote it (" + split_error + ")");
+    if (split_error.empty()) {
+        const syntax::List split_program = syntax::parse_program(split, posix());
+        const auto& split_document = *first_redirection(split_program, 0).here_document;
+        expect(split_document.delimiter == "EOF" && !split_document.quoted &&
+                   text(split, split_document.body) == "x\\\nEOF\n(\n",
+               "the split delimiter is EOF, without quotes");
+    }
+
     const std::string nested = "x=$(cat <<E\nhi\nE\n)\necho \"$x\"\n";
     expect(syntax::parse_program(nested, posix()).items.size() == 2,
            "a here-document inside a command substitution");
