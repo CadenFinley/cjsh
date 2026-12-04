@@ -687,14 +687,14 @@ Configure an executor in `~/.cjshrc`:
 
 ```bash
 cjshopt agent-mode set \
-  --trigger-prefix ': ' \
+  --trigger-prefix '@@ ' \
   --system-prompt 'Prefer portable commands and flag destructive behavior.' \
   --command 'copilot --reasoning-effort low --prompt'
 ```
 
-With that example, type `: describe what the command should do` and press `Enter`. The trigger
+With that example, type `@@ describe what the command should do` and press `Enter`. The trigger
 prefix is removed before the request is sent. You can also ask a general question, such as
-`: what is the difference between a process and a thread?`. Text answers appear below the request,
+`@@ what is the difference between a process and a thread?`. Text answers appear below the request,
 followed by a fresh, empty prompt, without opening a command menu. While an enabled trigger prefix
 matches, the syntax highlighter styles the prefix and the remaining natural-language request with
 `agent-prefix` and `agent-request`; it does not interpret request punctuation as shell syntax. Both styles can be
@@ -707,15 +707,23 @@ results or an error are displayed (or when the request is canceled).
 Use `Up`/`Down` to select a suggestion. Press `Tab` or `Enter` to load it into the editor for review.
 Press `Esc` to keep the original buffer.
 
+CJSH keeps pending keys for a text reply. For suggestions or errors, CJSH discards pending keys
+and shows a notice.
+
 Invoking the agent activation key with an empty or whitespace-only buffer, or pressing `Enter`
 after typing only a configured prefix and optional whitespace, does not start the executor. It
 submits an empty editor buffer and immediately advances to a fresh prompt.
 
 CJSH parses the executor command as an executable and arguments.
 CJSH appends the protocol, configured instructions, and current request as a single argument.
+Other local users can read this argument, and thus the request, with `ps` while the executor runs.
+If the argument is too long for the system, CJSH reports `agent request too long` on stderr.
 The embedded prompt takes precedence and requires one JSON response.
 For command requests, the executor prints an array of one to three suggestions. The parser tolerates
-surrounding explanatory text or a Markdown fence:
+surrounding explanatory text or a Markdown fence. CJSH rejects the response if a command contains a
+control character other than newline and tab. In descriptions, answers, errors, and executor stderr,
+newline and tab stay unchanged. CJSH shows the other control characters with the glyphs of the command
+line (see [Control Characters](#control-characters)): `^[` for ESC and `<9b>` for a C1 control.
 
 ```json
 [
@@ -758,7 +766,7 @@ cjshopt agent-mode on
 cjshopt agent-mode off
 cjshopt agent-mode key default
 cjshopt agent-mode key off
-cjshopt agent-mode clear --trigger-prefix ': '
+cjshopt agent-mode clear --trigger-prefix '@@ '
 cjshopt agent-mode clear --default
 cjshopt agent-mode clear --all
 cjshopt agent-mode reset

@@ -620,10 +620,17 @@ ic_private bool tty_replay_typeahead(tty_t* tty, const uint8_t* data, size_t len
         sbuf_delete_from_to(tty->typeahead_replay, 0, tty->typeahead_replay_pos);
         tty->typeahead_replay_pos = 0;
     }
-    const ssize_t old_len = sbuf_len(tty->typeahead_replay);
-    const ssize_t new_len =
-        sbuf_append_n(tty->typeahead_replay, (const char*)data, (ssize_t)length);
-    return (new_len == old_len + (ssize_t)length);
+    return sbuf_append_bytes(tty->typeahead_replay, data, length);
+}
+
+ic_private bool tty_discard_pushback(tty_t* tty) {
+    if (tty == NULL) {
+        return false;
+    }
+    const bool pending = tty->push_count > 0 || tty->cpush_count > 0;
+    tty->push_count = 0;
+    tty->cpush_count = 0;
+    return pending;
 }
 
 ic_private void tty_clear_typeahead_replay(tty_t* tty) {

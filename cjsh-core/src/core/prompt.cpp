@@ -32,8 +32,10 @@
 #include <pwd.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <charconv>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
@@ -65,6 +67,7 @@
 #include "shell_env.h"
 #include "string_utils.h"
 #include "token_constants.h"
+#include "unicode.h"
 #include "version_command.h"
 
 namespace prompt {
@@ -77,11 +80,24 @@ thread_local std::string g_transient_final_right_prompt;
 }  // namespace
 namespace {
 
+// Show a value from outside the prompt template as literal text, without markup or control bytes.
+std::string literal_prompt_text(const std::string& text) {
+    char* escaped = ic_escape_bbcode(caret_notation(text, false).c_str());
+    if (escaped == nullptr) {
+        return {};
+    }
+    std::string result(escaped);
+    ic_free(escaped);
+    return result;
+}
+
 enum class PromptContext : uint8_t {
     Primary,
     Right,
     Secondary,
     Final,
+    // PS4 goes to stderr without markup processing.
+    Trace,
 };
 
 struct GitDirInfo {
@@ -130,7 +146,7 @@ std::string format_git_branch_segment(const std::string& branch_name) {
     segment.reserve(branch_name.size() + 32);
     segment += "[b color=ansi-blue]git:([/]";
     segment += "[color=#ff6b6b]";
-    segment += branch_name;
+    segment += literal_prompt_text(branch_name);
     segment += "[/]";
     segment += "[color=ansi-blue])[/]";
     return segment;
@@ -490,10 +506,54 @@ std::string read_git_head(const std::filesystem::path& git_dir) {
     return line;
 }
 
+// git status can run programs from the repository's configuration: a filter driver
+// on a changed file, a Git LFS extension that a trusted LFS filter runs, and a fetch
+// of missing objects in a partial clone. -c options
+// cannot turn these off by name. Reading the configuration runs no code. Settings
+// from the user's global or system configuration are trusted. A setting from the
+// repository's own configuration, or a failed check, skips the status check.
+bool repository_config_runs_programs(const std::string& directory) {
+    const auto filters = exec_utils::execute_command_vector_for_output(
+        {"git", "-C", directory, "--no-optional-locks", "config", "--show-scope", "--get-regexp",
+         R"(^(filter\..*\.(clean|process)|lfs\.extension\..*|extensions\.partialclone|remote\..*\.promisor)$)"});
+    if (filters.exit_code == 1) {
+        return false;  // no such setting
+    }
+    if (filters.exit_code != 0) {
+        return true;
+    }
+    std::string_view rest = filters.output;
+    while (!rest.empty()) {
+        const size_t end = rest.find('\n');
+        const std::string_view line = rest.substr(0, end);
+        const std::string_view scope = line.substr(0, line.find('\t'));
+        if (!line.empty() && scope != "global" && scope != "system" && scope != "command") {
+            return true;
+        }
+        rest = end == std::string_view::npos ? std::string_view() : rest.substr(end + 1);
+    }
+    return false;
+}
+
 bool git_has_changes(const std::filesystem::path& workdir) {
-    std::vector<std::string> args = {
-        "git",    "-C",          workdir.empty() ? "." : workdir.string(),
-        "status", "--porcelain", "--untracked-files=normal"};
+    const std::string directory = workdir.empty() ? "." : workdir.string();
+    if (repository_config_runs_programs(directory)) {
+        return false;
+    }
+    // Command-line -c values override the repository's configuration, which must not run code.
+    // A submodule has its own configuration. "dirty" compares its commit without running git in it.
+    std::vector<std::string> args = {"git",
+                                     "-C",
+                                     directory,
+                                     "--no-optional-locks",
+                                     "-c",
+                                     "core.fsmonitor=false",
+                                     "-c",
+                                     "core.hooksPath=/dev/null",
+                                     "status",
+                                     "--porcelain",
+                                     "--untracked-files=normal",
+                                     "--ignore-submodules=dirty"};
     auto output = exec_utils::execute_command_vector_for_output(args);
     return !output.output.empty();
 }
@@ -769,7 +829,7 @@ void append_git_segment(std::string& builder, PromptContext context) {
     if (config::minimal_mode || config::secure_mode) {
         return;
     }
-    if (context == PromptContext::Primary) {
+    if (context == PromptContext::Primary || context == PromptContext::Trace) {
         git_prompt_async_manager().append_segment(builder);
     } else {
         builder += render_git_segment_now();
@@ -844,6 +904,25 @@ char to_ascii(std::uint8_t value) {
 std::string expand_prompt_string(const std::string& templ, PromptContext context) {
     std::string result;
     result.reserve(templ.size() + 16);
+    const bool trace = context == PromptContext::Trace;
+    // A trace prompt gets variable expansion at the end. Outside text, such as a
+    // directory name, must not take part in it: a placeholder stands in for the
+    // text during expansion, and the text replaces the placeholder afterwards.
+    constexpr char kOutsideMark = '\x1D';
+    std::vector<std::string> outside_texts;
+    auto append_outside = [&](std::string text) {
+        result.push_back(kOutsideMark);
+        result += std::to_string(outside_texts.size());
+        result.push_back(kOutsideMark);
+        outside_texts.push_back(std::move(text));
+    };
+    auto append_path = [&](const std::string& value) {
+        if (trace) {
+            append_outside(caret_notation(value, false));
+        } else {
+            result += literal_prompt_text(value);
+        }
+    };
 
     for (size_t i = 0; i < templ.size(); ++i) {
         char ch = templ[i];
@@ -934,19 +1013,25 @@ std::string expand_prompt_string(const std::string& templ, PromptContext context
                 result += get_version_full();
                 break;
             case 'w':
-                result += get_cwd(true, false);
+                append_path(get_cwd(true, false));
                 break;
             case 'W':
-                result += get_cwd(true, true);
+                append_path(get_cwd(true, true));
                 break;
             case 'p':
-                result += get_abbreviated_cwd();
+                append_path(get_abbreviated_cwd());
                 break;
             case 'S':
                 result += status_symbol();
                 break;
             case 'g':
-                append_git_segment(result, context);
+                if (trace) {
+                    std::string git_text;
+                    append_git_segment(git_text, context);
+                    append_outside(std::move(git_text));
+                } else {
+                    append_git_segment(result, context);
+                }
                 break;
             case '$':
                 result.push_back(prompt_dollar());
@@ -982,7 +1067,31 @@ std::string expand_prompt_string(const std::string& templ, PromptContext context
         }
     }
 
-    return result;
+    if (!trace) {
+        return result;
+    }
+    if (shell != nullptr) {
+        if (Parser* parser = shell->get_parser()) {
+            parser->expand_env_vars(result);
+        }
+    }
+    std::string trace_text;
+    trace_text.reserve(result.size());
+    for (size_t i = 0; i < result.size(); ++i) {
+        const size_t close =
+            result[i] == kOutsideMark ? result.find(kOutsideMark, i + 1) : std::string::npos;
+        size_t index = 0;
+        if (close != std::string::npos && close > i + 1 &&
+            std::from_chars(result.data() + i + 1, result.data() + close, index).ptr ==
+                result.data() + close &&
+            index < outside_texts.size()) {
+            trace_text += outside_texts[index];
+            i = close;
+        } else {
+            trace_text.push_back(result[i]);
+        }
+    }
+    return trace_text;
 }
 
 std::string get_ps(const char* name, const std::string& fallback) {
@@ -1035,14 +1144,7 @@ std::string render_prompt_eol_mark() {
 }
 
 std::string render_trace_prompt() {
-    std::string ps4 = get_ps("PS4", "+ ");
-    std::string trace_prompt = expand_prompt_string(ps4, PromptContext::Primary);
-    if (shell != nullptr) {
-        if (Parser* parser = shell->get_parser()) {
-            parser->expand_env_vars(trace_prompt);
-        }
-    }
-    return trace_prompt;
+    return expand_prompt_string(get_ps("PS4", "+ "), PromptContext::Trace);
 }
 
 std::string render_right_prompt() {
@@ -1211,7 +1313,8 @@ void apply_terminal_window_title() {
         return;
     }
 
-    (void)std::fprintf(output, "\033]0;%s\007", title.c_str());
+    // The title is not markup, but control bytes in it can end the sequence early.
+    (void)std::fprintf(output, "\033]0;%s\007", caret_notation(title, false).c_str());
     (void)std::fflush(output);
 }
 
@@ -1236,5 +1339,40 @@ bool handle_async_prompt_refresh() {
 
 void set_prompt_refresh_allowed(bool allowed) {
     g_prompt_refresh_allowed.store(allowed, std::memory_order_release);
+}
+
+std::string caret_notation(std::string_view text, bool keep_line_breaks) {
+    constexpr std::string_view hex = "0123456789abcdef";
+    std::string result;
+    result.reserve(text.size());
+    while (!text.empty()) {
+        const auto first = static_cast<uint8_t>(text.front());
+        unicode_codepoint_t codepoint = first;
+        ssize_t length = 1;
+        if (codepoint >= 0x80) {
+            const auto* bytes = reinterpret_cast<const uint8_t*>(text.data());
+            (void)unicode_decode_utf8(bytes, static_cast<ssize_t>(std::min(text.size(), size_t{4})),
+                                      &codepoint, &length);
+            if (!unicode_is_valid_codepoint(codepoint)) {
+                codepoint = first;
+                length = 1;
+            }
+        }
+        if (!unicode_is_control_codepoint(codepoint) ||
+            (keep_line_breaks && (codepoint == '\n' || codepoint == '\t'))) {
+            result.append(text.substr(0, static_cast<size_t>(length)));
+        } else if (codepoint < 0x80) {
+            result.push_back('^');
+            result.push_back(static_cast<char>(codepoint ^ 0x40));
+        } else {
+            // The same glyph as the command line, such as <9b>.
+            result.push_back('<');
+            result.push_back(hex[codepoint >> 4]);
+            result.push_back(hex[codepoint & 0x0F]);
+            result.push_back('>');
+        }
+        text.remove_prefix(static_cast<size_t>(length));
+    }
+    return result;
 }
 }  // namespace prompt

@@ -26,6 +26,7 @@
   SOFTWARE.
 */
 
+#include <pwd.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -155,6 +156,34 @@ bool test_interactive_path_cache(const std::filesystem::path& root, test_support
     return ok;
 }
 
+// A missing or empty HOME uses the account home, never a shared directory.
+bool test_home_lookup_without_home() {
+    const char* saved = getenv("HOME");
+    const std::string saved_home = saved != nullptr ? saved : "";
+    const struct passwd* pw = getpwuid(getuid());
+    const std::filesystem::path account = pw != nullptr ? pw->pw_dir : "";
+    bool ok = true;
+    auto expect_home = [&](const std::filesystem::path& actual, const char* message) {
+        if (actual == account && actual != "/tmp") {
+            return;
+        }
+        (void)std::fprintf(stderr, "[FAIL] %s\nExpected: %s\nActual: %s\n", message,
+                           account.c_str(), actual.c_str());
+        ok = false;
+    };
+    (void)unsetenv("HOME");
+    expect_home(cjsh_filesystem::g_user_home_path(), "an unset HOME should use the account home");
+    expect_home(cjsh_filesystem::find_user_home(), "an unset HOME should use the account home");
+    (void)setenv("HOME", "", 1);
+    expect_home(cjsh_filesystem::find_user_home(), "an empty HOME should use the account home");
+    if (saved != nullptr) {
+        (void)setenv("HOME", saved_home.c_str(), 1);
+    } else {
+        (void)unsetenv("HOME");
+    }
+    return ok;
+}
+
 }  // namespace
 
 int main() {
@@ -168,7 +197,8 @@ int main() {
     const std::string file = (root / "paths").string();
     const std::string directory = (root / "paths.d").string();
     auto setup = [&] { cjsh_env::setup_path_variables(file, directory); };
-    bool ok = true;
+    // Run first: g_user_home_path() keeps the first value that it finds.
+    bool ok = test_home_lookup_without_home();
 
     (void)unsetenv("PATH");
     setup();

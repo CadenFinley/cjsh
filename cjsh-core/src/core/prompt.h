@@ -30,6 +30,7 @@
 #define CJSH_CORE_SRC_PROMPT_PROMPT_H
 
 #include <string>
+#include <string_view>
 
 namespace prompt {
 
@@ -68,6 +69,11 @@ void apply_terminal_window_title();
 bool handle_async_prompt_refresh();
 
 void set_prompt_refresh_allowed(bool allowed);
+
+// Show C0 controls and DEL in caret notation, such as "^[" for ESC, and C1 controls
+// as their hexadecimal code, such as "<9b>", as the command line shows them.
+// When keep_line_breaks is true, newline and tab stay unchanged.
+std::string caret_notation(std::string_view text, bool keep_line_breaks);
 
 }  // namespace prompt
 

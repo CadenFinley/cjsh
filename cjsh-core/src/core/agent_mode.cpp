@@ -31,10 +31,12 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <cerrno>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <iomanip>
 #include <iostream>
 #include <optional>
@@ -120,6 +122,11 @@ std::string trim_copy(std::string value) {
     return std::string(first, last);
 }
 
+// A control byte other than newline and tab can hide text or change the terminal.
+bool has_unsafe_control(std::string_view text) {
+    return prompt::caret_notation(text, true) != text;
+}
+
 void set_parse_error(std::string* destination, const std::string& message) {
     if (destination != nullptr) {
         *destination = message;
@@ -145,6 +152,10 @@ class JsonCursor {
             if (!parse_suggestion_object(&suggestion)) {
                 return false;
             }
+            if (has_unsafe_control(suggestion.command)) {
+                return fail("a command contains a control character");
+            }
+            suggestion.description = prompt::caret_notation(suggestion.description, true);
             if (!trim_copy(suggestion.command).empty() && suggestions->size() < kMaxSuggestions) {
                 suggestion.command = trim_copy(std::move(suggestion.command));
                 suggestion.description = trim_copy(std::move(suggestion.description));
@@ -573,7 +584,13 @@ std::string one_line_preview(const std::string& text, size_t max_length = 160) {
     return preview;
 }
 
-bool print_agent_message(const std::string& message, bool is_error) {
+// A warning from the current request. print_agent_message prints it below the
+// message, after the editor leaves the prompt line.
+std::string g_pending_warning;
+
+bool print_agent_message(const std::string& raw_message, bool is_error) {
+    // Executor text must not send terminal control sequences.
+    const std::string message = prompt::caret_notation(raw_message, true);
     if (!prompt::advance_with_transient_final_prompt("")) {
         return false;
     }
@@ -590,6 +607,14 @@ bool print_agent_message(const std::string& message, bool is_error) {
             std::cout << '\n';
         }
         std::cout.flush();
+    }
+    if (!g_pending_warning.empty()) {
+        print_error({ErrorType::RUNTIME_ERROR,
+                     ErrorSeverity::WARNING,
+                     "agent-mode",
+                     g_pending_warning,
+                     {}});
+        g_pending_warning.clear();
     }
     if (terminal_suspended) {
         (void)ic_resume_readline_terminal();
@@ -696,29 +721,35 @@ bool restore_agent_request(const std::string& buffer) {
     return ic_set_buffer(buffer.c_str()) && ic_set_cursor_pos(buffer.size());
 }
 
-bool agent_interrupt_requested() {
-    if (SignalHandler::take_pending_sigint()) {
-        return true;
-    }
+// Read all pending input. Keep every byte other than Ctrl-C in typeahead.
+bool agent_interrupt_requested(std::string* typeahead) {
+    bool interrupted = SignalHandler::take_pending_sigint();
 
 #ifdef FIONREAD
     int available = 0;
-    if (ioctl(STDIN_FILENO, FIONREAD, &available) == 0 && available > 0) {
+    while (ioctl(STDIN_FILENO, FIONREAD, &available) == 0 && available > 0) {
         std::array<char, 64> input{};
         const ssize_t bytes_read = read(STDIN_FILENO, input.data(),
                                         std::min(input.size(), static_cast<size_t>(available)));
+        if (bytes_read <= 0) {
+            break;
+        }
         for (ssize_t index = 0; index < bytes_read; ++index) {
-            if (input[static_cast<size_t>(index)] == '\x03') {
-                return true;
+            const char ch = input[static_cast<size_t>(index)];
+            if (ch == '\x03') {
+                interrupted = true;
+            } else {
+                typeahead->push_back(ch);
             }
         }
     }
 #endif
 
-    return false;
+    return interrupted;
 }
 
 bool run_agent(bool require_prefix) {
+    g_pending_warning.clear();
     const char* raw_buffer = ic_get_buffer();
     if (raw_buffer == nullptr) {
         return false;
@@ -747,23 +778,49 @@ bool run_agent(bool require_prefix) {
 
     exec_utils::CommandOutput output;
     bool request_cancelled = false;
+    std::string typeahead;
     {
         ScopedWaitingStatus waiting_status(resolved->executor->command_display);
         output = exec_utils::execute_command_vector_for_output_with_progress(
             executor_args, [&waiting_status] { waiting_status.advance(); }, kWaitingFrameIntervalMs,
-            [&request_cancelled] {
+            [&request_cancelled, &typeahead] {
                 if (!request_cancelled) {
-                    request_cancelled = agent_interrupt_requested();
+                    request_cancelled = agent_interrupt_requested(&typeahead);
                 }
                 return request_cancelled;
             });
     }
-    if (request_cancelled) {
+    // Keys typed just before the executor ended are still in the terminal.
+    const bool final_interrupt = agent_interrupt_requested(&typeahead);
+    // Ctrl-C restores the request without the typed keys.
+    if (request_cancelled || final_interrupt) {
+        (void)ic_typeahead_discard();
         return restore_agent_request(buffer);
     }
     Response response;
     std::string parse_error;
     const bool parsed = parse_response(output.output, &response, &parse_error);
+    const bool opens_menu = output.success && parsed && response.type == ResponseType::Suggestions;
+    const bool replay_keys = output.success && parsed && response.type == ResponseType::Text;
+    constexpr const char* kDroppedKeys = "agent mode discarded pending keys";
+    bool keys_dropped = false;
+    if (replay_keys &&
+        !ic_push_raw_input(reinterpret_cast<const uint8_t*>(typeahead.data()), typeahead.size())) {
+        g_pending_warning = kDroppedKeys;
+    }
+    if (!replay_keys) {
+        const bool queued_keys = ic_typeahead_discard();
+        keys_dropped = queued_keys || !typeahead.empty();
+        if (keys_dropped && !opens_menu) {
+            g_pending_warning = kDroppedKeys;
+        }
+    }
+    // The child reports a failed execve with status 127 and the strerror text.
+    if (output.exit_code == 127 &&
+        output.error_output.find(std::string("execution failed: ") + std::strerror(E2BIG)) !=
+            std::string::npos) {
+        return print_agent_message("agent request too long", true);
+    }
     if (!output.success) {
         std::string message =
             "Executor failed with exit status " + std::to_string(output.exit_code);
@@ -799,8 +856,24 @@ bool run_agent(bool require_prefix) {
              suggestion.description.empty() ? nullptr : suggestion.description.c_str()});
     }
 
+    if (agent_interrupt_requested(&typeahead)) {
+        (void)ic_typeahead_discard();
+        return restore_agent_request(buffer);
+    }
+    const bool queued_keys = ic_typeahead_discard();
+    keys_dropped = keys_dropped || queued_keys || !typeahead.empty();
     size_t selected = 0;
-    if (!ic_show_menu("agent command: ", menu_items.data(), menu_items.size(), &selected)) {
+    if (keys_dropped) {
+        status_line::set_transient_status_message(std::string("[ic-info]") + kDroppedKeys + "[/]");
+        (void)ic_current_loop_refresh_status();
+    }
+    const bool chosen =
+        ic_show_menu("agent command: ", menu_items.data(), menu_items.size(), &selected);
+    if (keys_dropped) {
+        status_line::clear_transient_status_message();
+        (void)ic_current_loop_refresh_status();
+    }
+    if (!chosen) {
         return true;
     }
     if (selected >= suggestions.size()) {
@@ -844,7 +917,7 @@ void print_usage() {
         "  Press Enter again in the editor to run the command.",
         "",
         "Example:",
-        "  cjshopt agent-mode set --trigger-prefix ': ' \\",
+        "  cjshopt agent-mode set --trigger-prefix '@@ ' \\",
         "    --system-prompt 'Prefer portable commands and flag destructive behavior.' \\",
         "    --command 'copilot --reasoning-effort low --prompt'",
     };

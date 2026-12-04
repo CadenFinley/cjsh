@@ -54,6 +54,10 @@ int firstboot_command(const std::vector<std::string>& args) {
         return 2;
     }
 
+    if (cjsh_filesystem::g_user_home_path().empty()) {
+        print_error({ErrorType::RUNTIME_ERROR, "firstboot", "Cannot find the home directory.", {}});
+        return 1;
+    }
     const auto& marker_path = cjsh_filesystem::g_cjsh_first_boot_path();
     std::error_code directory_error;
     (void)std::filesystem::create_directories(marker_path.parent_path(), directory_error);

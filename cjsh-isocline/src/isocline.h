@@ -352,7 +352,9 @@ ic_mouse_clicking_mode_t ic_get_mouse_clicking_mode(void);
 bool ic_push_key_sequence(const ic_keycode_t* keys, size_t count);
 
 /// Queue raw terminal bytes (including escape sequences) for processing.
-/// Returns `false` if the readline environment is not yet initialized.
+/// The bytes are read in order, after bytes queued earlier and before new terminal input.
+/// Returns `false` if the readline environment is not yet initialized or allocation fails.
+/// On `false`, no bytes are queued.
 bool ic_push_raw_input(const uint8_t* data, size_t length);
 
 /// Callback that decides if isocline may opportunistically capture currently
@@ -381,6 +383,9 @@ bool ic_typeahead_capture_available_input(void);
 
 /// Clear all pending typeahead state.
 void ic_typeahead_clear(void);
+
+/// Discard queued typeahead. Return true if this function discards typeahead.
+bool ic_typeahead_discard(void);
 
 /// Read heredoc content with full editing capabilities.
 /// Reads lines from the user until the specified delimiter is encountered on a line by itself.
@@ -1597,6 +1602,12 @@ void* ic_malloc(size_t sz);
 
 /// Duplicate a string using the current memory allocator.
 const char* ic_strdup(const char* s);
+
+/// Escape text for literal display in bbcode markup.
+/// Put a backslash before each `[` and `\`. Replace C0 and DEL bytes with spaces.
+/// Return a new string to release with ic_free().
+/// Return NULL if text is NULL or memory allocation fails.
+char* ic_escape_bbcode(const char* text);
 
 /// \}
 

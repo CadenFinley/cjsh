@@ -78,7 +78,8 @@ Powered by the embedded [isocline](https://github.com/cadenfinley/isocline) edit
     `cjshopt agent-mode`, select their JSON command suggestions in an isocline menu, and review the
     result before execution. `Enter` and `Tab` both load the selected suggestion for review in the
     editor. General questions receive text answers on stdout; errors use CJSH's
-    standard error reporting on stderr. CJSH does not manage provider credentials.
+    standard error reporting on stderr. CJSH does not manage provider credentials. CJSH gives the
+    request to the executor as an argument, so other local users can read it with `ps`.
 - **Browser search** – Choose **Open buffer in browser** from the command palette. Bind it to `Alt+O`
     with `cjshopt keybind ext set alt+o 'cjsh-widget open-browser'`. A launcher failure preserves
     the original edit buffer.

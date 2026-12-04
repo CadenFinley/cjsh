@@ -41,6 +41,7 @@
 #include <optional>
 #include <sstream>
 #include <string>
+#include <system_error>
 #include <vector>
 
 #include <unistd.h>
@@ -209,7 +210,15 @@ std::string get_editor() {
 int edit_and_execute_content(const std::string& initial_content, const std::string& editor,
                              Shell* shell) {
     (void)cjsh_filesystem::initialize_cjsh_directories();
-    const auto& temp_dir = cjsh_filesystem::g_cjsh_cache_path();
+    std::filesystem::path temp_dir = cjsh_filesystem::g_cjsh_cache_path();
+    if (temp_dir.empty()) {
+        // No home directory. Never create the file in the working directory.
+        std::error_code temp_error;
+        temp_dir = std::filesystem::temp_directory_path(temp_error);
+        if (temp_error) {
+            temp_dir = "/tmp";
+        }
+    }
     std::string temp_template = (temp_dir / "fc_edit_XXXXXX").string();
     std::vector<char> temp_template_buffer(temp_template.begin(), temp_template.end());
     temp_template_buffer.push_back('\0');

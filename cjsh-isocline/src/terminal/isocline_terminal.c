@@ -223,10 +223,8 @@ ic_public bool ic_push_raw_input(const uint8_t* data, size_t length) {
     if (data == NULL) {
         return false;
     }
-    for (size_t i = length; i > 0; --i) {
-        tty_cpush_char(env->tty, data[i - 1]);
-    }
-    return true;
+    // The replay queue has no size limit, unlike the small parser pushback buffer.
+    return tty_replay_typeahead(env->tty, data, length);
 }
 
 ic_public void ic_term_done(void) {

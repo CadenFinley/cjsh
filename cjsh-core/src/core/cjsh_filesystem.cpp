@@ -31,6 +31,7 @@
 
 #include <fcntl.h>
 #include <limits.h>
+#include <pwd.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
@@ -75,21 +76,23 @@ enum class CacheUsage : std::uint8_t;
 std::string resolve_command_with_cache(const std::string& name, CacheUsage usage);
 }  // namespace
 
-// capture HOME lazily for persistent shell paths. later variable changes do not
-// relocate already selected storage; an unset or empty HOME falls back to /tmp.
-const std::filesystem::path& g_user_home_path() {
-    static const std::filesystem::path path = [] {
-        std::string home = cjsh_env::get_shell_variable_value("HOME");
-        if (home.empty()) {
-            print_error({ErrorType::UNKNOWN_ERROR,
-                         ErrorSeverity::WARNING,
-                         "filesystem",
-                         "HOME environment variable not set or empty. Using /tmp as fallback.",
-                         {}});
-            return std::filesystem::path("/tmp");
+// an unset or empty HOME uses the account database. an empty result means that
+// the session has no home: startup files, history, and caches are not used.
+std::filesystem::path find_user_home() {
+    std::string home = cjsh_env::get_shell_variable_value("HOME");
+    if (home.empty()) {
+        const struct passwd* pw = getpwuid(getuid());
+        if (pw != nullptr && pw->pw_dir != nullptr) {
+            home = pw->pw_dir;
         }
-        return std::filesystem::path(home);
-    }();
+    }
+    return home;
+}
+
+// capture the home lazily for persistent shell paths. later variable changes do
+// not relocate already selected storage.
+const std::filesystem::path& g_user_home_path() {
+    static const std::filesystem::path path = find_user_home();
     return path;
 }
 
@@ -98,6 +101,10 @@ namespace {
 // overrides are not command text and do not perform general word expansion.
 std::filesystem::path expand_leading_tilde_path(std::string_view raw_value) {
     std::filesystem::path candidate;
+    // Without a home directory, "~" stays empty, never relative to the working directory.
+    if (g_user_home_path().empty() && (raw_value == "~" || raw_value.rfind("~/", 0) == 0)) {
+        return candidate;
+    }
 
     if (raw_value == "~") {
         candidate = g_user_home_path();
@@ -175,6 +182,9 @@ std::filesystem::path normalize_override_path(std::string_view raw_value) {
     }
 
     std::filesystem::path candidate = expand_leading_tilde_path(raw_value);
+    if (candidate.empty()) {
+        return {};
+    }
 
     std::error_code abs_ec;
     if (!candidate.is_absolute()) {
@@ -187,66 +197,72 @@ std::filesystem::path normalize_override_path(std::string_view raw_value) {
     return candidate.lexically_normal();
 }
 
+namespace {
+// Without a home directory, a path under it stays empty. A relative path would put
+// files in the working directory.
+std::filesystem::path join_nonempty(const std::filesystem::path& base, const char* tail) {
+    return base.empty() ? std::filesystem::path() : base / tail;
+}
+}  // namespace
+
 // cjsh.cpp settles command-line and environment override precedence before these
 // first-use caches are consulted. the default config and cache roots are separate;
 // changing the configuration directory does not relocate cache storage.
 const std::filesystem::path& g_cjsh_config_path() {
-    static const std::filesystem::path path = config::config_directory.empty()
-                                                  ? g_user_home_path() / ".config" / "cjsh"
-                                                  : std::filesystem::path(config::config_directory);
+    static const std::filesystem::path path =
+        config::config_directory.empty() ? join_nonempty(g_user_home_path(), ".config/cjsh")
+                                         : std::filesystem::path(config::config_directory);
     return path;
 }
 
 const std::filesystem::path& g_cjsh_cache_path() {
-    static const std::filesystem::path path = g_user_home_path() / ".cache" / "cjsh";
+    static const std::filesystem::path path = join_nonempty(g_user_home_path(), ".cache/cjsh");
     return path;
 }
 
 // native startup files prefer HOME by default, with the config root as fallback.
 // an explicit config directory makes primary and alternate paths share that root.
 const std::filesystem::path& g_cjsh_profile_path() {
-    static const std::filesystem::path path =
-        (config::config_directory.empty() ? g_user_home_path() : g_cjsh_config_path()) /
-        ".cjprofile";
+    static const std::filesystem::path path = join_nonempty(
+        config::config_directory.empty() ? g_user_home_path() : g_cjsh_config_path(), ".cjprofile");
     return path;
 }
 
 const std::filesystem::path& g_cjsh_env_path() {
-    static const std::filesystem::path path =
-        (config::config_directory.empty() ? g_user_home_path() : g_cjsh_config_path()) / ".cjshenv";
+    static const std::filesystem::path path = join_nonempty(
+        config::config_directory.empty() ? g_user_home_path() : g_cjsh_config_path(), ".cjshenv");
     return path;
 }
 
 const std::filesystem::path& g_cjsh_source_path() {
-    static const std::filesystem::path path =
-        (config::config_directory.empty() ? g_user_home_path() : g_cjsh_config_path()) / ".cjshrc";
+    static const std::filesystem::path path = join_nonempty(
+        config::config_directory.empty() ? g_user_home_path() : g_cjsh_config_path(), ".cjshrc");
     return path;
 }
 
 const std::filesystem::path& g_cjsh_logout_path() {
-    static const std::filesystem::path path =
-        (config::config_directory.empty() ? g_user_home_path() : g_cjsh_config_path()) /
-        ".cjlogout";
+    static const std::filesystem::path path = join_nonempty(
+        config::config_directory.empty() ? g_user_home_path() : g_cjsh_config_path(), ".cjlogout");
     return path;
 }
 
 const std::filesystem::path& g_cjsh_profile_alt_path() {
-    static const std::filesystem::path path = g_cjsh_config_path() / ".cjprofile";
+    static const std::filesystem::path path = join_nonempty(g_cjsh_config_path(), ".cjprofile");
     return path;
 }
 
 const std::filesystem::path& g_cjsh_env_alt_path() {
-    static const std::filesystem::path path = g_cjsh_config_path() / ".cjshenv";
+    static const std::filesystem::path path = join_nonempty(g_cjsh_config_path(), ".cjshenv");
     return path;
 }
 
 const std::filesystem::path& g_cjsh_source_alt_path() {
-    static const std::filesystem::path path = g_cjsh_config_path() / ".cjshrc";
+    static const std::filesystem::path path = join_nonempty(g_cjsh_config_path(), ".cjshrc");
     return path;
 }
 
 const std::filesystem::path& g_cjsh_logout_alt_path() {
-    static const std::filesystem::path path = g_cjsh_config_path() / ".cjlogout";
+    static const std::filesystem::path path = join_nonempty(g_cjsh_config_path(), ".cjlogout");
     return path;
 }
 
@@ -267,6 +283,10 @@ HistoryPathState& history_path_state() {
 // startup. after finalization, retain an already selected path; if history was
 // never consulted, its first later use still performs the initial lookup lazily.
 const std::filesystem::path& g_cjsh_history_path() {
+    if (g_user_home_path().empty()) {
+        static const std::filesystem::path no_history;
+        return no_history;
+    }
     auto& state = history_path_state();
     if (!state.override_value || !state.finalized) {
         std::string custom_history = cjsh_env::get_shell_variable_value("CJSH_HISTORY_FILE");
@@ -289,12 +309,13 @@ void finalize_history_path() {
 }
 
 const std::filesystem::path& g_cjsh_first_boot_path() {
-    static const std::filesystem::path path = g_cjsh_cache_path() / ".first_boot";
+    static const std::filesystem::path path = join_nonempty(g_cjsh_cache_path(), ".first_boot");
     return path;
 }
 
 const std::filesystem::path& g_cjsh_generated_completions_path() {
-    static const std::filesystem::path path = g_cjsh_cache_path() / "generated_completions";
+    static const std::filesystem::path path =
+        join_nonempty(g_cjsh_cache_path(), "generated_completions");
     return path;
 }
 
@@ -1399,6 +1420,21 @@ bool initialize_cjsh_directories() {
     }
     initialized = true;
 
+    // without a home, keep all storage disabled. only an interactive shell shows a warning.
+    if (g_user_home_path().empty()) {
+        config::cache_persistence_enabled = false;
+        config::completion_learning_enabled = false;
+        if (config::interactive_mode) {
+            print_error({ErrorType::RUNTIME_ERROR,
+                         ErrorSeverity::WARNING,
+                         "filesystem",
+                         "cannot find the home directory. Startup files, history, and caches "
+                         "are off for this session.",
+                         {}});
+        }
+        return true;
+    }
+
     // never create a missing HOME as a side effect of starting a shell.
     const bool home_exists = path_is_directory(g_user_home_path());
     const bool cache_ok = home_exists && prepare_persistence_directory(g_cjsh_cache_path());
@@ -1425,6 +1461,10 @@ void initialize_history_storage() {
     }
     (void)initialize_cjsh_directories();
     const auto& path = g_cjsh_history_path();
+    if (path.empty()) {
+        config::history_persistence_enabled = false;
+        return;
+    }
     static std::optional<std::filesystem::path> prepared_path;
     if (prepared_path && *prepared_path == path) {
         return;
@@ -1634,7 +1674,7 @@ bool create_default_startup_file(const std::filesystem::path& target_path,
 // configuration too, and an interrupted startup must not resume at a later file.
 bool startup_files_disabled() {
     return config::secure_mode || config::no_config || config::no_exec ||
-           SignalHandler::startup_interrupted();
+           g_user_home_path().empty() || SignalHandler::startup_interrupted();
 }
 }  // namespace
 

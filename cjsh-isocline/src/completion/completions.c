@@ -97,11 +97,9 @@ ic_private void completions_free(completions_t* cms) {
     mem_free(cms->mem, cms);  // free ourselves
 }
 
-// Escape bbcode control characters so completion metadata cannot inject styles.
-static char* completions_escape_bbcode(alloc_t* mem, const char* text) {
-    if (text != NULL && *text == IC_COMPLETION_DISPLAY_TRUSTED_PREFIX) {
-        return mem_strdup(mem, text + 1);
-    }
+// Escape bbcode control characters so outside text cannot inject styles. Completion text
+// without `[` or `\` keeps its control bytes: menus show multiline candidates.
+static char* escape_bbcode(alloc_t* mem, const char* text, bool replace_all_controls) {
     if (text == NULL) {
         return NULL;
     }
@@ -111,14 +109,17 @@ static char* completions_escape_bbcode(alloc_t* mem, const char* text) {
     }
 
     ssize_t extra = 0;
+    bool has_control = false;
     for (ssize_t i = 0; i < len; i++) {
-        char ch = text[i];
-        if (ch == '[' || ch == '\\') {
+        const unsigned char uch = (unsigned char)text[i];
+        if (uch == '[' || uch == '\\') {
             extra++;
+        } else if (uch < 0x20 || uch == 0x7F) {
+            has_control = true;
         }
     }
 
-    if (extra == 0) {
+    if (extra == 0 && !(replace_all_controls && has_control)) {
         return mem_strdup(mem, text);
     }
 
@@ -141,6 +142,18 @@ static char* completions_escape_bbcode(alloc_t* mem, const char* text) {
     }
     *dest = '\0';
     return escaped;
+}
+
+ic_public char* ic_escape_bbcode(const char* text) {
+    ic_env_t* env = ic_get_env();
+    return (env == NULL ? NULL : escape_bbcode(env->mem, text, true));
+}
+
+static char* completions_escape_bbcode(alloc_t* mem, const char* text) {
+    if (text != NULL && *text == IC_COMPLETION_DISPLAY_TRUSTED_PREFIX) {
+        return mem_strdup(mem, text + 1);
+    }
+    return escape_bbcode(mem, text, false);
 }
 
 ic_private void completions_clear(completions_t* cms) {

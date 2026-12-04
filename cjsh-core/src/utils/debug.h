@@ -66,7 +66,8 @@ static inline void close_debug_log_file() {
 
 static inline FILE* cjsh_get_debug_log_file() {
     std::call_once(cjsh_debug_detail::g_log_init_flag, [] {
-        if (!cjsh_filesystem::initialize_cjsh_directories()) {
+        if (!cjsh_filesystem::initialize_cjsh_directories() ||
+            cjsh_filesystem::g_user_home_path().empty()) {
             return;
         }
 

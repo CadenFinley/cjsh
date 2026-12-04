@@ -39,6 +39,20 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ## [Unreleased]
 
+### Fixed
+
+- Keep keys typed while an agent executor runs when the reply is plain text. Discard pending keys for suggestions and errors.
+- Use `@@ ` as the example agent trigger prefix in the usage text and the documentation. The old example `: ` also matches the shell `:` command.
+
+### Security
+
+- Run the Git status check in the prompt with options that turn off repository hooks and fsmonitor, and without running Git in submodules. Skip the check when the configuration of the repository defines a filter driver or a Git LFS extension, or makes it a partial clone.
+- Use the account home directory when `HOME` is unset or empty. Never use a shared directory as the home directory. When cjsh finds no home directory, it writes no startup, history, or cache files.
+- Reject agent command suggestions that contain control characters. Show control characters other than newline and tab in suggestion descriptions with the glyphs of the command line.
+- Show control characters other than newline and tab in agent answers, errors, and executor stderr with the glyphs of the command line.
+- Document that other local users can read an agent request while the executor runs. Report `agent request too long` when the request does not fit in the executor arguments.
+- Show directory names, Git branch names, and the window title in the prompt and in `PS4` trace lines as literal text. Limit the `[width=N]` markup to the terminal width.
+
 ## [1.5.14] - 2026-12-03
 
 ### Added

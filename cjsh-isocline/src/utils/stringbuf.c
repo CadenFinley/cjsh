@@ -948,6 +948,19 @@ ic_private ssize_t sbuf_append_n(stringbuf_t* sbuf, const char* s, ssize_t n) {
     return sbuf_insert_at_n(sbuf, s, n, sbuf_len(sbuf));
 }
 
+ic_private bool sbuf_append_bytes(stringbuf_t* sbuf, const uint8_t* data, size_t length) {
+    if (length == 0) {
+        return true;
+    }
+    if (data == NULL || length > SIZE_MAX / 2 || !sbuf_ensure_extra(sbuf, (ssize_t)length)) {
+        return false;
+    }
+    ic_memcpy(sbuf->buf + sbuf->count, data, (ssize_t)length);
+    sbuf->count += (ssize_t)length;
+    sbuf->buf[sbuf->count] = 0;
+    return true;
+}
+
 ic_private ssize_t sbuf_append(stringbuf_t* sbuf, const char* s) {
     return sbuf_insert_at(sbuf, s, sbuf_len(sbuf));
 }
