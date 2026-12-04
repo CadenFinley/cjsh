@@ -113,7 +113,11 @@ void QuoteMap::paint(std::string_view text) {
                 fill(begin, end, Quote::Comment);
                 break;
             case RegionKind::HereDocumentBody:
-                fill(begin, end, Quote::HereDocument);
+                // Before the newline of the command line, no body has started yet.
+                if (region.closed || begin < text.size() ||
+                    (!text.empty() && text.back() == '\n')) {
+                    fill(begin, end, Quote::HereDocument);
+                }
                 break;
             default:
                 break;

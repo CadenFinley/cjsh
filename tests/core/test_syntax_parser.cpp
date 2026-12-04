@@ -528,6 +528,8 @@ void test_word_scanner() {
     };
     expect(here_documents("cat <<'E") == 0 && here_documents("cat <<'E'\nx\nE") == 2,
            "a delimiter with an unclosed quote starts no here-document");
+    expect(open_at_end("cat <<E") == Quote::None && open_at_end("cat <<E\n") == Quote::HereDocument,
+           "a here-document body starts after the newline");
     const std::string here = "cat <<E\n'body\nE\necho \"x";
     const syntax::QuoteMap here_map(here, native());
     expect(at(here_map, here, "'body") == Quote::HereDocument &&
