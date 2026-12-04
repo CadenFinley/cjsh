@@ -333,6 +333,14 @@ void test_nested_arithmetic_retries() {
     const auto elapsed = std::chrono::steady_clock::now() - start;
     expect(error.empty(), "nested $(( command substitutions parse (" + error + ")");
     expect(elapsed < std::chrono::seconds(1), "nested $(( retries take less than 1 second");
+
+    // Arithmetic has no comments or here-documents. A quote in either one ends
+    // the attempt, and the text is read again as subshells, as in dash.
+    for (const char* text : {"((echo a # it's\n) )", "((cat <<EOF\nit's\nEOF\n))"}) {
+        const std::string message = error_of(text, posix());
+        expect(message.empty(),
+               std::string("subshells after a failed (( attempt: ") + text + " (" + message + ")");
+    }
 }
 
 void test_interrupts() {

@@ -627,9 +627,17 @@ bool Parser::try_arithmetic(size_t begin, size_t body) {
         return false;
     }
     const size_t pending = pending_here_documents_.size();
+    const bool in_double_bracket = in_double_bracket_;
     pos_ = body;
-    if (scan_arithmetic()) {
-        return true;
+    try {
+        if (scan_arithmetic()) {
+            return true;
+        }
+    } catch (const SyntaxError&) {
+        // Arithmetic has no comments or here-documents, so a quote in one of
+        // them can end the attempt with an error. Read the text again instead.
+        peeked_.reset();
+        in_double_bracket_ = in_double_bracket;
     }
     not_arithmetic_.insert(begin);
     pending_here_documents_.resize(pending);
