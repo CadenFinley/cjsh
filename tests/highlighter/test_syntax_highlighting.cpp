@@ -1752,8 +1752,26 @@ using test_case_t = struct test_case_s {
     test_fn_t fn;
 };
 
+static bool test_lexer_quotes_and_substitutions() {
+    const char* test_name = "lexer_quotes_and_substitutions";
+    // In $'...', \' does not end the string, so the !! after it is plain syntax.
+    const std::string dollar_single = "echo $'it\\'s' !!";
+    if (!expect_input_style(test_name, dollar_single, "$'it\\'s'", "cjsh-string",
+                            "failed to locate the $' string",
+                            "$'...' with an escaped quote should be one string") ||
+        !expect_input_style(test_name, dollar_single, "!!", "cjsh-history-expansion",
+                            "failed to locate !!", "!! after $'...' should be highlighted")) {
+        return false;
+    }
+    // A quote inside a braced parameter does not end the parameter.
+    return expect_input_style(test_name, "echo ${x:-'}'} y", "${x:-'}'}", "cjsh-variable",
+                              "failed to locate the parameter",
+                              "a quoted } should stay inside the parameter");
+}
+
 static const test_case_t kTests[] = {
     {"many_file_arguments_between_redraws", test_many_file_arguments_between_redraws},
+    {"lexer_quotes_and_substitutions", test_lexer_quotes_and_substitutions},
     {"command_membership_changes_between_redraws", test_command_membership_changes_between_redraws},
     {"variable_assignment_highlighting", test_variable_assignment_highlighting},
     {"comment_highlighting", test_comment_highlighting},
