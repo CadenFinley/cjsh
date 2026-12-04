@@ -325,6 +325,12 @@ static bool test_lexer_decides_quotes_and_words() {
         return false;
     }
 
+    // A backslash in the backquote body does not hide the quotes in it.
+    const auto escaped_body =
+        HistoryExpansion::expand("echo `printf %s 'hi!zzq' \\$HOME`", history, false);
+    EXPECT_FALSE(escaped_body.has_error || escaped_body.was_expanded, test_name,
+                 "! in quotes inside a backquote with a backslash stays literal");
+
     // A command substitution is one word, as in bash.
     const std::vector<std::string> substitution = {"echo $(printf '%s' a b) c"};
     const auto second = HistoryExpansion::expand("!:2", substitution, false);

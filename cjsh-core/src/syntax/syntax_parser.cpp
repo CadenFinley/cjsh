@@ -797,20 +797,20 @@ WordPart Parser::scan_backquote(bool in_double_quotes) {
     record(RegionKind::Backquote, part.span, closed);
     try {
         if (scan_ != nullptr) {
-            // When no backslash changed the body, its offsets are source offsets
-            // after the backquote. Read it, so that its quotes are regions too.
+            // Read the source text of the body, so that its quotes are regions too.
+            // Its offsets are source offsets after the backquote. An escaped
+            // backquote inside it reads as an escape, not as a nested substitution.
             const size_t body = begin + 1;
-            if (text.size() == (closed ? pos_ - 1 : pos_) - body) {
-                WordScan nested;
-                Parser inner(text, rules_, {}, depth_ + 1);
-                inner.scan_ = &nested;
-                inner.scan_tokens(nullptr, false);
-                for (Region region : nested.regions) {
-                    // An unclosed region would reach past the closing backquote.
-                    if (region.closed || !closed) {
-                        region.span = {region.span.begin + body, region.span.end + body};
-                        scan_->regions.push_back(region);
-                    }
+            WordScan nested;
+            Parser inner(source_.substr(body, (closed ? pos_ - 1 : pos_) - body), rules_, {},
+                         depth_ + 1);
+            inner.scan_ = &nested;
+            inner.scan_tokens(nullptr, false);
+            for (Region region : nested.regions) {
+                // An unclosed region would reach past the closing backquote.
+                if (region.closed || !closed) {
+                    region.span = {region.span.begin + body, region.span.end + body};
+                    scan_->regions.push_back(region);
                 }
             }
             return part;

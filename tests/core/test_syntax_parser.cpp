@@ -512,6 +512,10 @@ void test_word_scanner() {
     expect(syntax::QuoteMap(backquoted, native()).quote(backquoted.find("a b")) == Quote::Single &&
                syntax::QuoteMap(backquoted, native()).plain(backquoted.find(" c")),
            "a quote inside a closed backquote");
+    const std::string escaped_body = "echo `echo 'a b' \\$x` c";
+    expect(
+        syntax::QuoteMap(escaped_body, native()).quote(escaped_body.find("a b")) == Quote::Single,
+        "a quote inside a backquote with a backslash");
     expect(open_at_end("echo $(ls \"a") == Quote::Double, "a quote in an unclosed substitution");
     expect(open_at_end("echo \"$(ls ") == Quote::None, "an unclosed substitution in quotes");
     expect(syntax::QuoteMap("echo a\\", native()).escaped(7), "a backslash at the end");
