@@ -44,6 +44,31 @@ check() {
         printf '%s\t%s\n' "$name" "$result"
         return
     fi
+    # --parse checks that "cjsh -n" accepts the script and prints nothing. Without
+    # its last line, the script has an open $( and "cjsh -n" must reject it.
+    if [ "$test_mode" = --parse ]; then
+        sed '$d' "$work/script.sh" > "$work/open.sh"
+        for mode in file stdin; do
+            for input in script open; do
+                if [ "$mode" = file ]; then
+                    actual=$("$CJSH" --no-config -n "$@" "$work/$input.sh" 2>&1)
+                else
+                    actual=$("$CJSH" --no-config -n "$@" < "$work/$input.sh" 2>&1)
+                fi
+                status=$?
+                if [ "$input" = script ] && [ "$status" -eq 0 ] && [ -z "$actual" ]; then
+                    passed=$((passed + 1))
+                elif [ "$input" = open ] && [ "$status" -eq 2 ]; then
+                    passed=$((passed + 1))
+                else
+                    printf 'FAIL: %s (%s, %s, status %s)\n%s\n' \
+                        "$name" "$mode" "$input" "$status" "$actual"
+                    failed=$((failed + 1))
+                fi
+            done
+        done
+        return
+    fi
     for mode in file stdin; do
         if [ "$mode" = file ]; then
             actual=$("$CJSH" --no-config --no-system-paths "$@" "$work/script.sh" 2>&1)

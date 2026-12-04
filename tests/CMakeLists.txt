@@ -77,7 +77,7 @@ if(CJSH_BUILD_FUZZERS)
     target_link_options(parser_fuzzer PRIVATE -fsanitize=fuzzer)
 endif()
 
-# The validation fuzzer runs the syntax validation path that `cjsh -n` uses.
+# The validation fuzzer runs the `cjsh -n` parser and the legacy syntax validation.
 add_library(validation_fuzz_driver OBJECT "${CMAKE_CURRENT_SOURCE_DIR}/fuzz/validation_fuzzer.cpp")
 target_link_libraries(validation_fuzz_driver PRIVATE cjsh_core)
 if(CJSH_BUILD_FUZZERS)
@@ -230,6 +230,12 @@ cjsh_add_test(
             $<TARGET_FILE:cjsh> --ratchet
 )
 set_tests_properties(parser_multiline_acceptance_tests PROPERTIES TIMEOUT 30)
+cjsh_add_test(
+    NAME parser_multiline_parse_tests
+    COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/rebuild/test_multiline_command_substitution.sh"
+            $<TARGET_FILE:cjsh> --parse
+)
+set_tests_properties(parser_multiline_parse_tests PROPERTIES TIMEOUT 30)
 
 if(Python3_Interpreter_FOUND)
     add_executable(parser_shadow_probe "${CMAKE_CURRENT_SOURCE_DIR}/rebuild/parser_shadow_probe.cpp")
