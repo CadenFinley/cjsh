@@ -583,10 +583,12 @@ void test_word_scanner() {
     const double seconds =
         std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     expect(!deep.complete, "deep input ends the scan without an exception");
-    expect(unclosed_map.quote(unclosed.size()) == Quote::Double,
-           "nested unclosed substitutions and quotes");
+    expect(unclosed_map.scan().complete && unclosed_map.quote(unclosed.size()) == Quote::Double,
+           "nested unclosed substitutions and quotes below the nesting limit");
+    // A failed grammar attempt is not tried again. Without that record, the 60
+    // levels did not finish in 30 seconds. The nesting limit caps the input.
     expect(seconds < 1.0,
-           "nested unclosed substitutions scan in linear time (" + std::to_string(seconds) + " s)");
+           "deep unclosed input scans within one second (" + std::to_string(seconds) + " s)");
 }
 
 }  // namespace
