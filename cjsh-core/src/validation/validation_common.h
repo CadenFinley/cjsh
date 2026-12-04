@@ -36,6 +36,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -73,9 +74,15 @@ std::vector<std::string> sanitize_lines_for_validation(const std::vector<std::st
 bool starts_with_keyword_token(const std::string& line, const std::string& keyword);
 std::string extract_identifier_from_token(const std::string& token);
 bool is_keyword_token(const std::string& token, const std::string& keyword);
-size_t find_matching_backtick_for_validation(const std::string& text, size_t start_index);
-bool find_matching_command_substitution_end_for_validation(const std::string& text,
-                                                           size_t start_index, size_t& end_out);
+// The $( ... ), $(( ... )), or backquote substitution that starts at byte begin of
+// text: whether it is closed, and the index of its last byte. std::nullopt when no
+// substitution starts there, for example after a backslash or in a comment.
+struct SubstitutionEnd {
+    bool closed = false;
+    size_t last = 0;
+};
+std::optional<SubstitutionEnd> find_substitution_for_validation(const std::string& text,
+                                                                size_t begin);
 bool is_do_token(const std::string& token);
 bool is_done_token(const std::string& token);
 std::string get_last_non_comment_token(const std::vector<std::string>& tokens);

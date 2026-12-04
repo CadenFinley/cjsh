@@ -44,6 +44,7 @@
 #include <initializer_list>
 #include <iterator>
 #include <locale>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -123,27 +124,16 @@ const syntax::Region* region_at(const syntax::QuoteMap& quotes, size_t begin,
     return nullptr;
 }
 
-size_t find_matching_backtick_for_validation(const std::string& text, size_t start_index) {
+std::optional<SubstitutionEnd> find_substitution_for_validation(const std::string& text,
+                                                                size_t begin) {
     const syntax::QuoteMap quotes(text);
-    const auto* region = start_index == 0
-                             ? nullptr
-                             : region_at(quotes, start_index - 1, {syntax::RegionKind::Backquote});
-    return region != nullptr && region->closed ? region->span.end - 1 : std::string::npos;
-}
-
-bool find_matching_command_substitution_end_for_validation(const std::string& text,
-                                                           size_t start_index, size_t& end_out) {
-    const syntax::QuoteMap quotes(text);
-    const auto* region =
-        start_index < 2
-            ? nullptr
-            : region_at(quotes, start_index - 2,
-                        {syntax::RegionKind::CommandSubstitution, syntax::RegionKind::Arithmetic});
-    if (region == nullptr || !region->closed) {
-        return false;
+    const auto* region = region_at(quotes, begin,
+                                   {syntax::RegionKind::CommandSubstitution,
+                                    syntax::RegionKind::Arithmetic, syntax::RegionKind::Backquote});
+    if (region == nullptr) {
+        return std::nullopt;
     }
-    end_out = region->span.end - 1;
-    return true;
+    return SubstitutionEnd{region->closed, region->closed ? region->span.end - 1 : text.size() - 1};
 }
 
 // Replace the body of each substitution with a placeholder. The lexer finds the

@@ -425,6 +425,17 @@ bool test_lexer_quotes() {
     ok = expect(command_analysis::find_command_end("echo $(a; b); c", 0) == 12,
                 "a ; inside $( ) does not end the command") &&
          ok;
+    for (const char* line :
+         {"echo hi # $(this)", "echo hi # `date", "echo \"price: \\$(cost)\"", "echo \\`date"}) {
+        const auto errors = interpreter->validate_parameter_expansions({line});
+        ok = expect(!has_code(errors, "SYN005") && !has_code(errors, "SYN006"),
+                    "an escaped or commented $( or ` is no substitution") &&
+             ok;
+    }
+    ok = expect(has_code(interpreter->validate_parameter_expansions({"echo $(date"}), "SYN005") &&
+                    has_code(interpreter->validate_parameter_expansions({"echo `date"}), "SYN006"),
+                "an open substitution is still an error") &&
+         ok;
     std::vector<command_analysis::CommentRange> comments;
     (void)command_analysis::sanitize_input_for_analysis("echo \"a # b\" c # it's", &comments);
     ok = expect(comments.size() == 1 && comments.front().start == 15,

@@ -141,36 +141,23 @@ ShellScriptInterpreter::validate_parameter_expansions(const std::vector<std::str
             }
         }
 
-        if (c == '$' && i + 1 < line.length() && line[i + 1] == '(') {
-            size_t start = i;
-            size_t end = 0;
-            bool closed = find_matching_command_substitution_end_for_validation(line, i + 2, end);
-            size_t j = closed ? end + 1 : line.length();
-
-            if (!closed) {
-                line_errors.push_back(SyntaxError({display_line, start, j}, ErrorSeverity::ERROR,
-                                                  ErrorCategory::SYNTAX, "SYN005",
-                                                  "Unclosed command substitution $() - missing ')'",
-                                                  line, "Add closing parenthesis"));
+        // The lexer decides where a substitution starts: not after a backslash or in a comment.
+        const bool dollar = c == '$' && i + 1 < line.length() && line[i + 1] == '(';
+        if (dollar || (c == '`' && !state.in_quotes)) {
+            if (const auto substitution = find_substitution_for_validation(line, i)) {
+                if (!substitution->closed) {
+                    line_errors.push_back(
+                        dollar ? SyntaxError({display_line, i, line.length()}, ErrorSeverity::ERROR,
+                                             ErrorCategory::SYNTAX, "SYN005",
+                                             "Unclosed command substitution $() - missing ')'",
+                                             line, "Add closing parenthesis")
+                               : SyntaxError({display_line, i, line.length()}, ErrorSeverity::ERROR,
+                                             ErrorCategory::SYNTAX, "SYN006",
+                                             "Unclosed backtick command substitution - missing '`'",
+                                             line, "Add closing backtick"));
+                }
+                next_index = substitution->last;
             }
-
-            next_index = j - 1;
-        }
-
-        if (c == '`' && !state.in_quotes) {
-            size_t start = i;
-            size_t closing = find_matching_backtick_for_validation(line, i + 1);
-            bool found_closing = closing != std::string::npos;
-            size_t j = found_closing ? closing + 1 : line.length();
-
-            if (!found_closing) {
-                line_errors.push_back(SyntaxError(
-                    {display_line, start, j}, ErrorSeverity::ERROR, ErrorCategory::SYNTAX, "SYN006",
-                    "Unclosed backtick command substitution - missing '`'", line,
-                    "Add closing backtick"));
-            }
-
-            next_index = j - 1;
         }
 
         if (!state.in_quotes && c == '=' && i > 0) {
