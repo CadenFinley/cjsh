@@ -46,6 +46,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - One set of grammar rules defines the differences between native and `--posix` mode for `cjsh -n`. In `--posix` mode, `cjsh -n` reports each bash extension, such as `[[ … ]]` or `${x:1}`, as not available in POSIX mode.
 - `cjsh -n` reads all of standard input before it checks the syntax. A 2,000-line function on standard input takes about 0.01 seconds. Execution of piped scripts still uses the old parser.
 - SIGINT and SIGTERM stop a long `cjsh -n` check within one second. Before this change, cjsh ignored both signals until the check ended.
+- History expansion reads quotes and words with the lexer of `cjsh -n`. A `!` after an escaped backslash, as in `echo \\!!`, now expands. A `!` in a comment stays literal, as in bash. Word designators such as `!:2` count a command substitution as one word.
 
 ## [1.5.15] - 2026-12-03
 

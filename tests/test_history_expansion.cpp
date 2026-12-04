@@ -303,6 +303,33 @@ static bool test_history_file_rejects_malformed_entries() {
     return true;
 }
 
+static bool test_lexer_decides_quotes_and_words() {
+    const char* test_name = "lexer_decides_quotes_and_words";
+    const std::vector<std::string> history = {"echo $(printf '%s' a b) c", "x"};
+
+    // The second backslash is escaped, so the ! is not.
+    const auto after_escaped_backslash = HistoryExpansion::expand("echo \\\\!!", history, false);
+    if (!expect_streq(after_escaped_backslash.expanded_command, "echo \\\\x", test_name,
+                      "an escaped backslash does not escape the next !")) {
+        return false;
+    }
+    const auto escaped = HistoryExpansion::expand("echo \\!! '!!' \"!!\"", history, false);
+    EXPECT_FALSE(escaped.was_expanded, test_name, "escaped and quoted ! stay literal");
+    const auto comment = HistoryExpansion::expand("echo x # !!", history, false);
+    EXPECT_FALSE(comment.was_expanded, test_name, "a comment is not expanded, as in bash");
+
+    // A command substitution is one word, as in bash.
+    const std::vector<std::string> substitution = {"echo $(printf '%s' a b) c"};
+    const auto second = HistoryExpansion::expand("!:2", substitution, false);
+    if (!expect_streq(second.expanded_command, "c", test_name,
+                      "!:2 counts a command substitution as one word")) {
+        return false;
+    }
+    const auto first = HistoryExpansion::expand("!^", substitution, false);
+    return expect_streq(first.expanded_command, "$(printf '%s' a b)", test_name,
+                        "!^ keeps the command substitution");
+}
+
 int main() {
     using TestFunction = bool (*)();
     const TestFunction tests[] = {
@@ -319,6 +346,7 @@ int main() {
         test_literal_history_syntax_is_not_reexpanded,
         test_history_file_decodes_entries,
         test_history_file_rejects_malformed_entries,
+        test_lexer_decides_quotes_and_words,
     };
 
     const std::size_t test_count = sizeof(tests) / sizeof(tests[0]);

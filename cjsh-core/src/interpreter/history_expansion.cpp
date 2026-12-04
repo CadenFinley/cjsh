@@ -34,10 +34,9 @@
 #include <vector>
 
 #include "cjsh_filesystem.h"
-#include "command_line_utils.h"
 #include "history_file_utils.h"
-#include "quote_info.h"
 #include "string_utils.h"
+#include "word_scanner.h"
 
 namespace {
 
@@ -83,7 +82,7 @@ bool HistoryExpansion::is_word_char(char c) {
 }
 
 std::vector<std::string> HistoryExpansion::split_into_words(const std::string& command) {
-    return command_line_utils::tokenize_shell_words(command, true);
+    return syntax::split_words(command, false);
 }
 
 std::string HistoryExpansion::get_word_from_command(const std::string& command, int word_index) {
@@ -433,19 +432,14 @@ bool HistoryExpansion::contains_history_expansion(const std::string& command) {
         }
     }
 
+    const syntax::QuoteMap quotes(command);
     for (size_t i = 0; i < command.length(); ++i) {
-        if (command[i] == '!' && !is_inside_quotes(command, i)) {
-            if (i > 0 && command[i - 1] == '\\') {
-                continue;
-            }
+        if (command[i] == '!' && quotes.plain(i) && i + 1 < command.length()) {
+            char next = command[i + 1];
 
-            if (i + 1 < command.length()) {
-                char next = command[i + 1];
-
-                if (next == '!' || next == '$' || next == '^' || next == '*' || next == ':' ||
-                    std::isdigit(next) || next == '-' || std::isalpha(next) || next == '?') {
-                    return true;
-                }
+            if (next == '!' || next == '$' || next == '^' || next == '*' || next == ':' ||
+                std::isdigit(next) || next == '-' || std::isalpha(next) || next == '?') {
+                return true;
             }
         }
     }
@@ -492,18 +486,10 @@ HistoryExpansion::ExpansionResult HistoryExpansion::expand(
     std::string result;
     result.reserve(command.length() * 2);
 
+    // The lexer decides which ! is plain syntax: not quoted, escaped, or in a comment.
+    const syntax::QuoteMap quotes(command);
     for (size_t i = 0; i < command.length(); ++i) {
-        if (is_inside_quotes(command, i)) {
-            result += command[i];
-            continue;
-        }
-
-        if (i > 0 && command[i - 1] == '\\' && command[i] == '!') {
-            result += command[i];
-            continue;
-        }
-
-        if (command[i] == '!') {
+        if (command[i] == '!' && quotes.plain(i)) {
             std::string error;
             bool expanded = false;
 
