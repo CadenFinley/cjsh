@@ -39,6 +39,8 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ## [Unreleased]
 
+## [1.5.15] - 2026-12-03
+
 ### Fixed
 
 - Keep keys typed while an agent executor runs when the reply is plain text. Discard pending keys for suggestions and errors.
@@ -1209,7 +1211,8 @@ The v1.5.11 release did not complete. This release includes all changes since v1
 - Included JSON prompt themes, a shared-library plugin engine, and an optional built-in AI assistant.
 - Included CMake builds, installation helpers, and shell compatibility tests.
 
-[Unreleased]: https://github.com/CadenFinley/cjsh/compare/v1.5.14...HEAD
+[Unreleased]: https://github.com/CadenFinley/cjsh/compare/v1.5.15...HEAD
+[1.5.15]: https://github.com/CadenFinley/cjsh/compare/v1.5.14...v1.5.15
 [1.5.14]: https://github.com/CadenFinley/cjsh/compare/v1.5.13...v1.5.14
 [1.5.13]: https://github.com/CadenFinley/cjsh/compare/v1.5.12...v1.5.13
 [1.5.12]: https://github.com/CadenFinley/cjsh/compare/v1.5.10...v1.5.12
