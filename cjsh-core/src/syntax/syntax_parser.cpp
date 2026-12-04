@@ -658,7 +658,7 @@ bool Parser::try_arithmetic(size_t begin, size_t body) {
     if (not_arithmetic_.count(begin) != 0) {
         return false;
     }
-    const size_t pending = pending_here_documents_.size();
+    auto pending = pending_here_documents_;
     const bool in_double_bracket = in_double_bracket_;
     pos_ = body;
     try {
@@ -672,7 +672,7 @@ bool Parser::try_arithmetic(size_t begin, size_t body) {
         in_double_bracket_ = in_double_bracket;
     }
     not_arithmetic_.insert(begin);
-    pending_here_documents_.resize(pending);
+    pending_here_documents_ = std::move(pending);
     return false;
 }
 
@@ -751,12 +751,21 @@ WordPart Parser::scan_backquote(bool in_double_quotes) {
 WordPart Parser::scan_nested_list(size_t begin, size_t body_begin, WordPartKind kind) {
     const DepthGuard guard = enter(begin);
     const bool in_double_bracket = std::exchange(in_double_bracket_, false);
+    // A newline inside the substitution reads only the here-documents that
+    // start inside it. The body of an earlier here-document on the enclosing
+    // line starts after the line that ends the enclosing command, as in dash.
+    auto enclosing = std::exchange(pending_here_documents_, {});
     pos_ = body_begin;
     WordPart part;
     part.kind = kind;
     part.body = std::make_shared<List>(parse_list(false));
     part.span = {begin, expect_operator(")")};
     in_double_bracket_ = in_double_bracket;
+    // A here-document on the last line of the substitution has its body after
+    // the enclosing line, too.
+    enclosing.insert(enclosing.end(), pending_here_documents_.begin(),
+                     pending_here_documents_.end());
+    pending_here_documents_ = std::move(enclosing);
     return part;
 }
 

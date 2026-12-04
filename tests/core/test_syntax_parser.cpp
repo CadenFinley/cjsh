@@ -184,6 +184,28 @@ void test_here_documents() {
     const std::string nested = "x=$(cat <<E\nhi\nE\n)\necho \"$x\"\n";
     expect(syntax::parse_program(nested, posix()).items.size() == 2,
            "a here-document inside a command substitution");
+    // The body of a here-document starts after the line that ends its command,
+    // even when a substitution on that line spans several lines.
+    for (const char* source : {
+             "cat <<EOF; echo $(echo 1\n)\nbody\nEOF\n",
+             "cat <<EOF; echo $(( $(echo 1\n) ))\nbody\nEOF\n",
+             "cat <<EOF; ( ( $(echo 1\n) ) )\nbody\nEOF\n",
+             "cat <<EOF; (( $(echo 1\n) ) )\nbody\nEOF\n",
+             "cat <<A; echo $(cat <<B)\na\nA\nb\nB\n",
+         }) {
+        for (const auto& rules : {native(), posix()}) {
+            const std::string error = error_of(source, rules);
+            expect(error.empty(), std::string("here-document after a multiline substitution: ") +
+                                      source + " (" + error + ")");
+        }
+    }
+    const std::string after = "cat <<EOF; echo $(echo 1\n)\nbody\nEOF\n";
+    if (error_of(after, posix()).empty()) {
+        const syntax::List program = syntax::parse_program(after, posix());
+        expect(text(after, first_redirection(program, 0).here_document->body) == "body\n",
+               "the body follows the substitution");
+    }
+
     expect(error_of("cat <<E\nno delimiter\n", posix()).empty(),
            "a body can end at the end of the input");
     expect(!error_of("cat <<\n", posix()).empty(), "<< needs a delimiter");
