@@ -1243,7 +1243,8 @@ POSIX, Bash, or Zsh behavior is not identical.</p>
     <code>cjshopt agent-mode</code>, select their JSON command suggestions in an isocline menu, and review the
     result before execution. <code>Enter</code> and <code>Tab</code> both load the selected suggestion for review in the
     editor. General questions receive text answers on stdout; errors use CJSH's
-    standard error reporting on stderr. CJSH does not manage provider credentials.</li>
+    standard error reporting on stderr. CJSH does not manage provider credentials. CJSH gives the
+    request to the executor as an argument, so other local users can read it with <code>ps</code>.</li>
 <li><strong>Browser search</strong> – Choose <strong>Open buffer in browser</strong> from the command palette. Bind it to <code>Alt+O</code>
     with <code>cjshopt keybind ext set alt+o 'cjsh-widget open-browser'</code>. A launcher failure preserves
     the original edit buffer.</li>

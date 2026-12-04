@@ -2260,13 +2260,13 @@ visible on the preceding prompt line. If <code>PS1_FINAL</code> or <code>RPS1_FI
 restyle the preserved request. The generated command uses the normal active <code>PS1</code> and <code>RPS1</code>.</p>
 <p>Configure an executor in <code>~/.cjshrc</code>:</p>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-18-1"><a id="__codelineno-18-1" name="__codelineno-18-1" href="#__codelineno-18-1"></a>cjshopt<span class="w"> </span>agent-mode<span class="w"> </span><span class="nb">set</span><span class="w"> </span><span class="se">\</span>
-</span><span id="__span-18-2"><a id="__codelineno-18-2" name="__codelineno-18-2" href="#__codelineno-18-2"></a><span class="w">  </span>--trigger-prefix<span class="w"> </span><span class="s1">': '</span><span class="w"> </span><span class="se">\</span>
+</span><span id="__span-18-2"><a id="__codelineno-18-2" name="__codelineno-18-2" href="#__codelineno-18-2"></a><span class="w">  </span>--trigger-prefix<span class="w"> </span><span class="s1">'@@ '</span><span class="w"> </span><span class="se">\</span>
 </span><span id="__span-18-3"><a id="__codelineno-18-3" name="__codelineno-18-3" href="#__codelineno-18-3"></a><span class="w">  </span>--system-prompt<span class="w"> </span><span class="s1">'Prefer portable commands and flag destructive behavior.'</span><span class="w"> </span><span class="se">\</span>
 </span><span id="__span-18-4"><a id="__codelineno-18-4" name="__codelineno-18-4" href="#__codelineno-18-4"></a><span class="w">  </span>--command<span class="w"> </span><span class="s1">'copilot --reasoning-effort low --prompt'</span>
 </span></code></pre></div>
-<p>With that example, type <code>: describe what the command should do</code> and press <code>Enter</code>. The trigger
+<p>With that example, type <code>@@ describe what the command should do</code> and press <code>Enter</code>. The trigger
 prefix is removed before the request is sent. You can also ask a general question, such as
-<code>: what is the difference between a process and a thread?</code>. Text answers appear below the request,
+<code>@@ what is the difference between a process and a thread?</code>. Text answers appear below the request,
 followed by a fresh, empty prompt, without opening a command menu. While an enabled trigger prefix
 matches, the syntax highlighter styles the prefix and the remaining natural-language request with
 <code>agent-prefix</code> and <code>agent-request</code>; it does not interpret request punctuation as shell syntax. Both styles can be
@@ -2278,14 +2278,21 @@ timer updates remain. The timer and shimmer restart for each request, and the st
 results or an error are displayed (or when the request is canceled).
 Use <code>Up</code>/<code>Down</code> to select a suggestion. Press <code>Tab</code> or <code>Enter</code> to load it into the editor for review.
 Press <code>Esc</code> to keep the original buffer.</p>
+<p>CJSH keeps pending keys for a text reply. For suggestions or errors, CJSH discards pending keys
+and shows a notice.</p>
 <p>Invoking the agent activation key with an empty or whitespace-only buffer, or pressing <code>Enter</code>
 after typing only a configured prefix and optional whitespace, does not start the executor. It
 submits an empty editor buffer and immediately advances to a fresh prompt.</p>
 <p>CJSH parses the executor command as an executable and arguments.
 CJSH appends the protocol, configured instructions, and current request as a single argument.
+Other local users can read this argument, and thus the request, with <code>ps</code> while the executor runs.
+If the argument is too long for the system, CJSH reports <code>agent request too long</code> on stderr.
 The embedded prompt takes precedence and requires one JSON response.
 For command requests, the executor prints an array of one to three suggestions. The parser tolerates
-surrounding explanatory text or a Markdown fence:</p>
+surrounding explanatory text or a Markdown fence. CJSH rejects the response if a command contains a
+control character other than newline and tab. In descriptions, answers, errors, and executor stderr,
+newline and tab stay unchanged. CJSH shows the other control characters with the glyphs of the command
+line (see <a href="#control-characters">Control Characters</a>): <code>^[</code> for ESC and <code>&lt;9b&gt;</code> for a C1 control.</p>
 <div class="language-json highlight"><pre><span></span><code><span id="__span-19-1"><a id="__codelineno-19-1" name="__codelineno-19-1" href="#__codelineno-19-1"></a><span class="p">[</span>
 </span><span id="__span-19-2"><a id="__codelineno-19-2" name="__codelineno-19-2" href="#__codelineno-19-2"></a><span class="w">  </span><span class="p">{</span><span class="nt">"command"</span><span class="p">:</span><span class="w"> </span><span class="s2">"find . -name '*.log' -delete"</span><span class="p">,</span><span class="w"> </span><span class="nt">"description"</span><span class="p">:</span><span class="w"> </span><span class="s2">"Delete log files recursively"</span><span class="p">},</span>
 </span><span id="__span-19-3"><a id="__codelineno-19-3" name="__codelineno-19-3" href="#__codelineno-19-3"></a><span class="w">  </span><span class="p">{</span><span class="nt">"command"</span><span class="p">:</span><span class="w"> </span><span class="s2">"find . -name '*.log' -print"</span><span class="p">,</span><span class="w"> </span><span class="nt">"description"</span><span class="p">:</span><span class="w"> </span><span class="s2">"Preview matching log files"</span><span class="p">}</span>
@@ -2315,7 +2322,7 @@ An explicit <code>cjshopt keybind ext</code> command on the same key takes prece
 </span><span id="__span-22-3"><a id="__codelineno-22-3" name="__codelineno-22-3" href="#__codelineno-22-3"></a>cjshopt<span class="w"> </span>agent-mode<span class="w"> </span>off
 </span><span id="__span-22-4"><a id="__codelineno-22-4" name="__codelineno-22-4" href="#__codelineno-22-4"></a>cjshopt<span class="w"> </span>agent-mode<span class="w"> </span>key<span class="w"> </span>default
 </span><span id="__span-22-5"><a id="__codelineno-22-5" name="__codelineno-22-5" href="#__codelineno-22-5"></a>cjshopt<span class="w"> </span>agent-mode<span class="w"> </span>key<span class="w"> </span>off
-</span><span id="__span-22-6"><a id="__codelineno-22-6" name="__codelineno-22-6" href="#__codelineno-22-6"></a>cjshopt<span class="w"> </span>agent-mode<span class="w"> </span>clear<span class="w"> </span>--trigger-prefix<span class="w"> </span><span class="s1">': '</span>
+</span><span id="__span-22-6"><a id="__codelineno-22-6" name="__codelineno-22-6" href="#__codelineno-22-6"></a>cjshopt<span class="w"> </span>agent-mode<span class="w"> </span>clear<span class="w"> </span>--trigger-prefix<span class="w"> </span><span class="s1">'@@ '</span>
 </span><span id="__span-22-7"><a id="__codelineno-22-7" name="__codelineno-22-7" href="#__codelineno-22-7"></a>cjshopt<span class="w"> </span>agent-mode<span class="w"> </span>clear<span class="w"> </span>--default
 </span><span id="__span-22-8"><a id="__codelineno-22-8" name="__codelineno-22-8" href="#__codelineno-22-8"></a>cjshopt<span class="w"> </span>agent-mode<span class="w"> </span>clear<span class="w"> </span>--all
 </span><span id="__span-22-9"><a id="__codelineno-22-9" name="__codelineno-22-9" href="#__codelineno-22-9"></a>cjshopt<span class="w"> </span>agent-mode<span class="w"> </span>reset

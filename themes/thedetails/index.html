@@ -1301,7 +1301,7 @@ tags freely; the parser keeps a stack so <code>[b][color=hotpink]...[/color][/b]
 <li><code>\p</code> abbreviated working directory: <code>$HOME</code> becomes <code>~</code>, parent directories shorten to their
   first character (after any leading dot), and the final directory remains in full</li>
 <li><code>\S</code> status arrow used by the default theme (green when <code>$?</code> is zero, red otherwise)</li>
-<li><code>\g</code> Git segment that renders <code>git:(branch)</code> plus a dirty marker; empty outside Git repos</li>
+<li><code>\g</code> Git segment that renders <code>git:(branch)</code> plus a dirty marker; empty outside Git repos. The dirty check runs no code from the repository. When the configuration of the repository defines a filter driver or a Git LFS extension, or makes it a partial clone, the segment shows no dirty marker</li>
 <li><code>\$</code> <code>#</code> for root, otherwise <code>$</code></li>
 <li><code>\?</code> exit status of last command</li>
 <li><code>\\</code> literal backslash, <code>\[</code> and <code>\]</code> for zero-width control regions</li>
