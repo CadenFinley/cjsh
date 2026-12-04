@@ -221,6 +221,13 @@ cjsh_add_test(NAME validation_token_tests COMMAND validation_token_tests)
 cjsh_add_test(NAME parser_dispatch_tests COMMAND parser_dispatch_tests)
 cjsh_add_test(NAME pattern_endpoint_tests COMMAND pattern_endpoint_tests)
 
+cjsh_add_test(
+    NAME parser_multiline_acceptance_tests
+    COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/rebuild/test_multiline_command_substitution.sh"
+            $<TARGET_FILE:cjsh> --ratchet
+)
+set_tests_properties(parser_multiline_acceptance_tests PROPERTIES TIMEOUT 30)
+
 if(Python3_Interpreter_FOUND)
     add_executable(parser_shadow_probe "${CMAKE_CURRENT_SOURCE_DIR}/rebuild/parser_shadow_probe.cpp")
     target_link_libraries(parser_shadow_probe PRIVATE cjsh_core)

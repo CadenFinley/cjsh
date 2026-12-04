@@ -28,17 +28,18 @@
 
 # A $( ... ) that spans lines runs as one command, in a script file and on standard input.
 CJSH=${1:-./build/release/cjsh}
-shadow=${2:-}
+test_mode=${2:-}
 passed=0
 failed=0
+skipped=0
 work=$(mktemp -d "${TMPDIR:-/tmp}/cjsh-multiline-cmdsub.XXXXXX") || exit 1
 trap 'rm -rf "$work"' EXIT
 export HOME="$work" CJSH_HISTORY_FILE="$work/history"
 check() {
-    name=$1 expected=$2 script=$3
-    shift 3
+    baseline=$1 name=$2 expected=$3 script=$4
+    shift 4
     printf '%s\n' "$script" > "$work/script.sh"
-    if [ "$shadow" = --shadow ]; then
+    if [ "$test_mode" = --shadow ]; then
         result=$("$CJSH" "$@" < "$work/script.sh") || exit 1
         printf '%s\t%s\n' "$name" "$result"
         return
@@ -52,6 +53,9 @@ check() {
         status=$?
         if [ "$status" -eq 0 ] && [ "$actual" = "$expected" ]; then
             passed=$((passed + 1))
+        elif [ "$test_mode" = --ratchet ] && [ "$baseline" = fail ] && [ "$status" -eq 0 ]; then
+            printf 'KNOWN_FAIL: %s (%s)\n' "$name" "$mode"
+            skipped=$((skipped + 1))
         else
             printf 'FAIL: %s (%s, status %s)\nexpected: <%s>\nactual: <%s>\n' \
                 "$name" "$mode" "$status" "$expected" "$actual"
@@ -61,31 +65,31 @@ check() {
 }
 for dialect in "" --posix; do
     label=${dialect:-native}
-    check "$label: two lines" 'x=[a b]' 'x=$(
+    check fail "$label: two lines" 'x=[a b]' 'x=$(
 echo a
 echo b
 ); echo "x=[$(echo $x)]"' $dialect
-    check "$label: status of the last command" 's=7' 'x=$(
+    check fail "$label: status of the last command" 's=7' 'x=$(
 sh -c "exit 7"
 ); echo "s=$?"' $dialect
-    check "$label: here-document inside" 'x=[hi]' 'x=$(
+    check fail "$label: here-document inside" 'x=[hi]' 'x=$(
 cat <<\END
 hi
 END
 ); echo "x=[$x]"' $dialect
-    check "$label: inside double quotes" 'x=[a]' 'x="$(
+    check pass "$label: inside double quotes" 'x=[a]' 'x="$(
 echo a
 )"; echo "x=[$x]"' $dialect
-    check "$label: nested" 'x=[a]' 'x=$(echo $(
+    check fail "$label: nested" 'x=[a]' 'x=$(echo $(
 echo a
 )); echo "x=[$x]"' $dialect
-    check "$label: parenthesis in a quoted string" 'x=[)]' 'x=$(
+    check fail "$label: parenthesis in a quoted string" 'x=[)]' 'x=$(
 echo ")"
 ); echo "x=[$x]"' $dialect
-    check "$label: case pattern" 'x=[yes]' 'x=$(
+    check fail "$label: case pattern" 'x=[yes]' 'x=$(
 case a in a) echo yes;; esac
 ); echo "x=[$x]"' $dialect
 done
-[ "$shadow" = --shadow ] && exit 0
-printf 'CJSH_TEST_COUNTS passed=%s failed=%s skipped=0\n' "$passed" "$failed"
+[ "$test_mode" = --shadow ] && exit 0
+printf 'CJSH_TEST_COUNTS passed=%s failed=%s skipped=%s\n' "$passed" "$failed" "$skipped"
 [ "$failed" -eq 0 ]

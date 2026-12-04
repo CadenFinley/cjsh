@@ -195,9 +195,10 @@ The rebuild uses the shell suites, the Oils and yash pass lists, and
 78-script corpus.
 
 `parser_shadow_tests` compares line boundaries in the legacy parser and the
-candidate parser. The probe parses the same input with both parsers. It never
-executes the input. The candidate supports simple commands, ordinary quotes,
-and command substitutions. The probe counts unsupported inputs as skipped.
+candidate parser. The probe reads the same input with both parsers. It never executes the input.
+The C0 candidate checks line boundaries for simple commands, ordinary quotes,
+and command substitutions. C1 adds the lexer and syntax tree. The probe counts
+unsupported inputs as skipped.
 A difference report gives the line count for each parser and the first line
 that differs.
 
@@ -206,9 +207,11 @@ ctest --preset release -R '^parser_shadow_tests$' -V
 build/release/tests/parser_shadow_probe --posix < script.sh
 ```
 
-The CTest suite uses the seven multiline substitution inputs in both dialects.
-The same fixture also checks execution from a script file and standard input.
-Run it directly with a cjsh binary to check those 28 cases.
+The shadow test uses the seven multiline substitution inputs in both dialects.
+`parser_multiline_acceptance_tests` runs the 28 execution checks from files and
+standard input. It requires the four checks that pass in v1.5.15 to keep passing.
+It counts the other known failures as skipped and fails on an unexpected exit
+status. Run the fixture directly to require all 28 checks to pass.
 
 ```sh
 sh tests/rebuild/test_multiline_command_substitution.sh build/release/cjsh
