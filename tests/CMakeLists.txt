@@ -222,6 +222,14 @@ cjsh_add_test(NAME parser_dispatch_tests COMMAND parser_dispatch_tests)
 cjsh_add_test(NAME pattern_endpoint_tests COMMAND pattern_endpoint_tests)
 
 if(Python3_Interpreter_FOUND)
+    add_executable(parser_shadow_probe "${CMAKE_CURRENT_SOURCE_DIR}/rebuild/parser_shadow_probe.cpp")
+    target_link_libraries(parser_shadow_probe PRIVATE cjsh_core)
+    cjsh_add_test(
+        NAME parser_shadow_tests
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/rebuild/test_parser_shadow.py"
+                $<TARGET_FILE:parser_shadow_probe>
+    )
+
     cjsh_add_test(
         NAME lint_tooling_tests
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tooling/test_lint.py"

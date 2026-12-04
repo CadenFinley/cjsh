@@ -188,6 +188,32 @@ To raise the ratchet after a fix:
 3. Check `git diff tests/conformance/baseline/`. It must contain only added lines.
 4. Commit the new lists with the change that made the cases pass.
 
+## Parser rebuild acceptance tests
+
+The rebuild uses the shell suites, the Oils and yash pass lists, and
+`completion_round_trip_tests` as acceptance tests. The local gate also runs a
+78-script corpus.
+
+`parser_shadow_tests` compares line boundaries in the legacy parser and the
+candidate parser. The probe parses the same input with both parsers. It never
+executes the input. The candidate supports simple commands, ordinary quotes,
+and command substitutions. The probe counts unsupported inputs as skipped.
+A difference report gives the line count for each parser and the first line
+that differs.
+
+```sh
+ctest --preset release -R '^parser_shadow_tests$' -V
+build/release/tests/parser_shadow_probe --posix < script.sh
+```
+
+The CTest suite uses the seven multiline substitution inputs in both dialects.
+The same fixture also checks execution from a script file and standard input.
+Run it directly with a cjsh binary to check those 28 cases.
+
+```sh
+sh tests/rebuild/test_multiline_command_substitution.sh build/release/cjsh
+```
+
 ## Sanitizers and fuzzing
 
 CI runs the full suite with the `ci-linux-clang-debug` preset, which enables
