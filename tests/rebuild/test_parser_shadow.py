@@ -43,6 +43,7 @@ def main():
     fixture = Path(__file__).with_name("test_multiline_command_substitution.sh")
     env = dict(os.environ, LC_ALL="C")
 
+    checked = 0
     for dialect in ([], ["--posix"]):
         for source, expected in (
             ("echo one\necho two", (1, 0, 0)),
@@ -55,6 +56,7 @@ def main():
                                     capture_output=True, timeout=10, check=True)
             if counts(result.stdout) != expected:
                 raise AssertionError((dialect, source, expected, result.stdout))
+            checked += 1
 
     result = subprocess.run(["sh", str(fixture), probe, "--shadow"], env=env, text=True,
                             capture_output=True, timeout=30, check=True)
@@ -64,6 +66,7 @@ def main():
     print(result.stdout, end="")
     compared, differences, skipped = map(sum, zip(*records))
     print(f"Shadow totals: {compared} compared, {differences} different, {skipped} skipped.")
+    print(f"CJSH_TEST_COUNTS passed={checked + compared} failed=0 skipped={skipped}")
 
 
 if __name__ == "__main__":
