@@ -1,0 +1,495 @@
+/*
+  test_syntax_parser.cpp
+
+  This file is part of cjsh, CJ's Shell
+
+  MIT License
+
+  Copyright (c) 2026 Caden Finley
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.
+*/
+
+#include <chrono>
+#include <cstdio>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "grammar_rules.h"
+#include "shell.h"
+#include "shell_dialect.h"
+#include "syntax_parser.h"
+#include "syntax_tree.h"
+
+std::unique_ptr<Shell> shell;
+
+namespace {
+
+size_t checks = 0;
+size_t failures = 0;
+
+void expect(bool condition, const std::string& message) {
+    ++checks;
+    if (!condition) {
+        ++failures;
+        (void)std::fprintf(stderr, "[FAIL] %s\n", message.c_str());
+    }
+}
+
+syntax::GrammarRules native() {
+    return syntax::grammar_rules(config::ShellDialect::Cjsh, false);
+}
+
+syntax::GrammarRules posix() {
+    return syntax::grammar_rules(config::ShellDialect::Posix, false);
+}
+
+// The error message, or an empty string when the source parses.
+std::string error_of(std::string_view source, const syntax::GrammarRules& rules) {
+    try {
+        (void)syntax::parse_program(source, rules);
+    } catch (const syntax::SyntaxError& error) {
+        return error.what();
+    }
+    return {};
+}
+
+std::string text(std::string_view source, syntax::Span span) {
+    return std::string(source.substr(span.begin, span.end - span.begin));
+}
+
+void test_tree() {
+    const std::string source =
+        "a=1 b=2 cmd x 2>err <in && ! c | d &\n"
+        "if t; then u; elif v; then w; else x; fi >out\n";
+    const syntax::List program = syntax::parse_program(source, native());
+    expect(program.items.size() == 2, "two complete commands");
+    if (program.items.size() != 2) {
+        return;
+    }
+    const syntax::ListItem& first = program.items[0];
+    expect(first.background, "& runs the list in the background");
+    expect(first.and_or.operators == std::vector<std::string>{"&&"}, "and-or operator");
+    const syntax::Command& simple = first.and_or.pipelines[0].commands[0];
+    expect(simple.kind == syntax::CommandKind::Simple, "simple command");
+    expect(simple.assignments.size() == 2 && text(source, simple.assignments[1].span) == "b=2",
+           "assignments before the command name");
+    expect(simple.words.size() == 2 && text(source, simple.words[0].span) == "cmd",
+           "command name and argument");
+    expect(simple.redirections.size() == 2 && simple.redirections[0].fd == 2 &&
+               simple.redirections[0].op == ">" &&
+               text(source, simple.redirections[0].target.span) == "err" &&
+               simple.redirections[1].fd == -1 && simple.redirections[1].op == "<",
+           "redirections with and without a descriptor");
+    const syntax::Pipeline& pipeline = first.and_or.pipelines[1];
+    expect(pipeline.negated && pipeline.commands.size() == 2 &&
+               pipeline.operators == std::vector<std::string>{"|"},
+           "negated pipeline");
+
+    const syntax::Command& conditional = program.items[1].and_or.pipelines[0].commands[0];
+    expect(conditional.kind == syntax::CommandKind::If && conditional.lists.size() == 5,
+           "if, elif, and else lists");
+    expect(conditional.redirections.size() == 1 && conditional.redirections[0].op == ">",
+           "redirection after a compound command");
+    expect(text(source, conditional.span) == "if t; then u; elif v; then w; else x; fi >out",
+           "compound command span");
+}
+
+void test_word_parts() {
+    const std::string source = "echo 'a b'\"c $x $(d e) `f` $((1+(2))) ${g:-h}\" $'i\\'j' \\k";
+    const syntax::List program = syntax::parse_program(source, native());
+    const auto& words = program.items[0].and_or.pipelines[0].commands[0].words;
+    expect(words.size() == 4, "four words");
+    if (words.size() != 4) {
+        return;
+    }
+    using Kind = syntax::WordPartKind;
+    const auto& parts = words[1].parts;
+    expect(parts.size() == 2 && parts[0].kind == Kind::SingleQuoted &&
+               parts[1].kind == Kind::DoubleQuoted,
+           "quote spans");
+    if (parts.size() == 2) {
+        const auto& inner = parts[1].parts;
+        expect(inner.size() == 5 && inner[0].kind == Kind::Parameter &&
+                   inner[1].kind == Kind::CommandSubstitution && inner[2].kind == Kind::Backquote &&
+                   inner[3].kind == Kind::Arithmetic && inner[4].kind == Kind::Parameter &&
+                   text(source, inner[4].span) == "${g:-h}",
+               "expansions inside double quotes");
+        if (inner.size() == 5) {
+            const auto& substitution = inner[1].body->items[0].and_or.pipelines[0].commands[0];
+            expect(substitution.words.size() == 2, "command substitution body");
+            expect(inner[2].unescaped_text == "f" && inner[2].body->items.size() == 1,
+                   "backquote body");
+        }
+    }
+    expect(words[2].parts.size() == 1 && words[2].parts[0].kind == Kind::DollarSingleQuoted,
+           "$'...' with an escaped quote");
+    expect(words[3].parts.size() == 1 && words[3].parts[0].kind == Kind::Escape, "backslash");
+}
+
+const syntax::Redirection& first_redirection(const syntax::List& program, size_t item,
+                                             size_t index = 0) {
+    return program.items[item].and_or.pipelines[0].commands[0].redirections[index];
+}
+
+void test_here_documents() {
+    const std::string source = "cat <<A <<-'B'; echo two\nbody a\nA\n\tbody b\n\tB\necho after\n";
+    const syntax::List program = syntax::parse_program(source, native());
+    expect(program.items.size() == 3, "here-documents end at their delimiters");
+    if (program.items.size() == 3) {
+        const auto& first = *first_redirection(program, 0, 0).here_document;
+        const auto& second = *first_redirection(program, 0, 1).here_document;
+        expect(text(source, first.body) == "body a\n" && !first.quoted, "unquoted body");
+        expect(second.delimiter == "B" && second.quoted && second.strip_tabs &&
+                   text(source, second.body) == "\tbody b\n",
+               "<<- body with a quoted delimiter");
+    }
+
+    const std::string joined = "cat <<E\nx\\\nE\nE\necho after\n";
+    const syntax::List joined_program = syntax::parse_program(joined, posix());
+    expect(joined_program.items.size() == 2 &&
+               text(joined, first_redirection(joined_program, 0).here_document->body) == "x\\\nE\n",
+           "a backslash-newline joins an unquoted body line with the next line");
+
+    const std::string split = "cat <<EO\\\nF\nx\\\nEOF\n(\nEOF\necho after\n";
+    const std::string split_error = error_of(split, posix());
+    expect(split_error.empty(),
+           "a line continuation in a delimiter does not quote it (" + split_error + ")");
+    if (split_error.empty()) {
+        const syntax::List split_program = syntax::parse_program(split, posix());
+        const auto& split_document = *first_redirection(split_program, 0).here_document;
+        expect(split_document.delimiter == "EOF" && !split_document.quoted &&
+                   text(split, split_document.body) == "x\\\nEOF\n(\n",
+               "the split delimiter is EOF, without quotes");
+    }
+
+    expect(!error_of("cat <<\"E\\\nOF\"\nx\nEOF\n)\n", posix()).empty(),
+           "a line continuation inside a quoted delimiter is removed, so EOF ends the body");
+
+    const std::string nested = "x=$(cat <<E\nhi\nE\n)\necho \"$x\"\n";
+    expect(syntax::parse_program(nested, posix()).items.size() == 2,
+           "a here-document inside a command substitution");
+    // The body of a here-document starts after the line that ends its command,
+    // even when a substitution on that line spans several lines.
+    for (const char* source : {
+             "cat <<EOF; echo $(echo 1\n)\nbody\nEOF\n",
+             "cat <<EOF; echo $(( $(echo 1\n) ))\nbody\nEOF\n",
+             "cat <<EOF; ( ( $(echo 1\n) ) )\nbody\nEOF\n",
+             "cat <<EOF; (( $(echo 1\n) ) )\nbody\nEOF\n",
+             "cat <<A; echo $(cat <<B)\na\nA\nb\nB\n",
+         }) {
+        for (const auto& rules : {native(), posix()}) {
+            const std::string error = error_of(source, rules);
+            expect(error.empty(), std::string("here-document after a multiline substitution: ") +
+                                      source + " (" + error + ")");
+        }
+    }
+    const std::string after = "cat <<EOF; echo $(echo 1\n)\nbody\nEOF\n";
+    if (error_of(after, posix()).empty()) {
+        const syntax::List program = syntax::parse_program(after, posix());
+        expect(text(after, first_redirection(program, 0).here_document->body) == "body\n",
+               "the body follows the substitution");
+    }
+
+    expect(error_of("cat <<E\nno delimiter\n", posix()).empty(),
+           "a body can end at the end of the input");
+    expect(!error_of("cat <<\n", posix()).empty(), "<< needs a delimiter");
+}
+
+// Rows from the brief 06 snapshot. bash and dash parse each one.
+void test_brief_rows() {
+    for (const char* source : {
+             "x=`echo a; echo b`; echo \"$x\"",
+             "echo `echo -n l; echo -n s`",
+             "x=$(case a in a) echo A;; esac); echo \"$x\"",
+             "echo $(foo=a; case $foo in [0-9]) echo number;; [a-z]) echo letter ;; esac)",
+             "echo $(echo a # comment )\n)",
+             "echo $(<<EOF tac\none\ntwo\nEOF\n)",
+             "echo \"x `echo \\\"hi\\\"`\"",
+             "cat 0<<EOF\none\nEOF",
+             "cat <<EOF \\\n; echo two\none\nEOF",
+             "cat <<EOF; echo \"two\nthree\"\none\nEOF",
+             "<<EOF1 cat <<EOF2\nhello\nEOF1\nthere\nEOF2",
+             "case x in\n  x)\n\tcat > d.c <<EOF\n\tint main() {\n\t  if (1) return 0;\n\t}\nEOF\n"
+             "\tif true\n\tthen\n\t\techo ok\n\tfi\n\t;;\nesac\n",
+             "true && {\n  false ||\n    echo inner\n}\necho ok\n",
+             "echo hi >&\"2\"",
+             "x=2; /bin/echo C >&\"$x\"",
+             "{ $doit $mvcmd -f x y 2>/dev/null \\\n  || {\n  :\n  }\n  }\\\n  || { :; }\n",
+         }) {
+        for (const auto& rules : {native(), posix()}) {
+            const std::string error = error_of(source, rules);
+            expect(error.empty(), std::string("parses: ") + source + " (" + error + ")");
+        }
+    }
+    for (const char* source : {"echo hi; while", "echo hi; for", "echo hi; if"}) {
+        expect(!error_of(source, posix()).empty(), std::string("rejects: ") + source);
+    }
+}
+
+void test_errors() {
+    struct Case {
+        const char* source;
+        const char* message;
+        size_t line;
+    };
+    for (const Case& item : {
+             Case{"f [ 1 ]; then echo; fi", "'then' without matching 'if'", 1},
+             Case{"for i n one; do :; done", "unexpected token 'n' (expected 'do')", 1},
+             Case{"if true; then\necho x\n", "unexpected end of file (expected 'fi')", 3},
+             Case{"echo 'abc", "unterminated single quote", 1},
+             Case{"echo ok\necho \"abc", "unterminated double quote", 2},
+             Case{"echo `abc", "unterminated backquote", 1},
+             Case{"echo ${abc", "unterminated parameter expansion: missing '}'", 1},
+             Case{"for bad-name in a; do :; done", "invalid loop variable 'bad-name'", 1},
+             Case{"{ }", "unexpected token '}' (expected a command)", 1},
+             Case{"echo `echo )`", "unexpected token ')' in backquote substitution", 1},
+             Case{"true |", "unexpected end of file", 1},
+             Case{"f() echo hi",
+                  "unexpected token 'echo' (expected a compound command for "
+                  "the function body)",
+                  1},
+         }) {
+        syntax::Parser parser(item.source, posix());
+        std::string message;
+        size_t line = 0;
+        try {
+            while (parser.next_complete_command()) {
+            }
+        } catch (const syntax::SyntaxError& error) {
+            message = error.what();
+            line = parser.line_of(error.offset());
+        }
+        expect(message == item.message && line == item.line,
+               std::string(item.source) + " reports '" + message + "' on line " +
+                   std::to_string(line));
+    }
+
+    std::string nested;
+    for (int i = 0; i < 1000; ++i) {
+        nested += "$(";
+    }
+    expect(error_of(nested, native()) == "commands are nested too deeply",
+           "deep nesting is a syntax error, not a stack overflow");
+}
+
+void test_dialect_rules() {
+    struct Case {
+        const char* source;
+        bool native;
+        bool posix;
+    };
+    for (const Case& item : {
+             Case{"[[ ( -n x ) && y < z ]]", true, false},
+             Case{"function f { :; }", true, false},
+             Case{"for ((i = 0; i < 2; i++)); do :; done", true, false},
+             Case{"select x in a; do :; done", true, false},
+             Case{"a=(1 2) b[1]=(3) c+=(4)", true, false},
+             Case{"declare -a d=(1 2)", true, false},
+             Case{"ls e=(1 2)", false, false},
+             Case{"a=( inside=() )", false, false},
+             Case{"[[ a =~ a=(x) ]]", true, false},
+             Case{"x+=1", true, false},
+             Case{"x+=$y", true, false},
+             Case{"a[0]=1", true, false},
+             Case{"echo ${a[0]} ${#a[1]}", true, false},
+             Case{"echo ${x:1:2} ${x/a/b} ${x^^} ${x,,} ${x@Q} ${!x}", true, false},
+             Case{"echo ${x:-a} ${x#a} ${#x} ${#} ${!} ${10} ${@} ${x:+'b'}", true, true},
+             Case{"sleep 1 &^", true, false},
+             Case{"cat <<< word", true, false},
+             Case{"a |& b", true, false},
+             Case{"cat <(echo) >(cat)", true, false},
+             Case{"case a in a) :;& b) :;;& esac", true, false},
+             Case{"! ! true", true, false},
+             Case{"foo-bar() { :; }", true, false},
+             Case{"eval() { :; }", true, false},
+             Case{"for in in a; do :; done", false, true},
+             Case{"time -p { :; }", true, false},
+             Case{"time", true, true},
+             Case{"true && time -p; time &", true, true},
+             Case{"time | cat", false, true},
+             Case{"if true; then time fi", false, false},
+             Case{"{ time }", false, false},
+             Case{"(time)", false, true},
+             Case{"time && echo", false, true},
+             Case{"time &^", true, false},
+             Case{"{ :; } {fd}>x", true, false},
+             Case{"echo \"${x:-'}\"", false, true},
+             Case{"echo \"${x%'}'}\"", true, true},
+             Case{"echo \"${x%d'}\"", false, false},
+             Case{"echo $'\\c''", false, true},
+             Case{"((x = 1 + (2)))", true, false},
+             Case{"((x = 1))", true, false},
+             Case{"x=$((1 + (2)))", true, true},
+             Case{"x=$( (echo a); (echo b) )", true, true},
+             Case{"x=$((echo a); (echo b))", true, true},
+             Case{"((cd x) && y)", true, true},
+             Case{"a &> b", true, false},
+         }) {
+        expect(error_of(item.source, native()).empty() == item.native,
+               std::string("native: ") + item.source);
+        expect(error_of(item.source, posix()).empty() == item.posix,
+               std::string("POSIX: ") + item.source);
+    }
+
+    const syntax::List native_program = syntax::parse_program("a &> b", native());
+    expect(native_program.items.size() == 1 && first_redirection(native_program, 0).op == "&>",
+           "native &> redirects output and errors");
+    for (const char* source : {"[[ -n x ]]", "function f { :; }", "((x = 1))", "a=(1)",
+                               "cat <(echo)", "a &> b", "echo ${x:1}"}) {
+        const std::string error = error_of(source, posix());
+        expect(error.find("is not available in POSIX mode") != std::string::npos,
+               std::string("POSIX reports the extension: ") + source + " (" + error + ")");
+    }
+
+    expect(error_of("echo @(a|b)", syntax::grammar_rules(config::ShellDialect::Cjsh, true)).empty(),
+           "extglob groups with the option");
+    expect(!error_of("echo @(a|b)", native()).empty(), "no extglob groups without the option");
+}
+
+// Each nested $(( that is not arithmetic is read again as a command
+// substitution. The parse must stay linear: 24 levels took about 20 seconds.
+void test_nested_arithmetic_retries() {
+    std::string source = "true";
+    for (int level = 0; level < 24; ++level) {
+        source.insert(0, "$((echo ");
+        source += ") )";
+    }
+    source = "echo " + source;
+    const auto start = std::chrono::steady_clock::now();
+    const std::string error = error_of(source, native());
+    const auto elapsed = std::chrono::steady_clock::now() - start;
+    expect(error.empty(), "nested $(( command substitutions parse (" + error + ")");
+    expect(elapsed < std::chrono::seconds(1), "nested $(( retries take less than 1 second");
+
+    // Each attempt saves the size of the pending here-document list, not a copy.
+    std::string many = "cat";
+    for (int i = 0; i < 30000; ++i) {
+        many += " <<E";
+    }
+    many += "; echo";
+    for (int i = 0; i < 30000; ++i) {
+        many += " $((1))";
+    }
+    many += "\nE\n";
+    const auto many_start = std::chrono::steady_clock::now();
+    const std::string many_error = error_of(many, native());
+    const auto many_elapsed = std::chrono::steady_clock::now() - many_start;
+    expect(many_error.empty() && many_elapsed < std::chrono::seconds(1),
+           "30,000 here-documents and 30,000 $(( on one line parse in less than 1 second");
+
+    // Arithmetic has no comments or here-documents. A quote in either one ends
+    // the attempt, and the text is read again as subshells, as in dash.
+    for (const char* text : {"((echo a # it's\n) )", "((cat <<EOF\nit's\nEOF\n))"}) {
+        const std::string message = error_of(text, posix());
+        expect(message.empty(),
+               std::string("subshells after a failed (( attempt: ") + text + " (" + message + ")");
+    }
+    for (const auto& rules : {native(), posix()}) {
+        expect(error_of("echo $((echo a # it's\n) )", rules) == "unterminated single quote",
+               "a $(( substitution keeps the error, as in dash and bash");
+    }
+}
+
+// POSIX removes each backslash-newline before it reads an operator or the
+// character after $. dash and bash accept each line.
+void test_line_continuations() {
+    for (const char* source : {
+             "echo $\\\n(echo hi)",
+             "echo $\\\n(\\\n(1 + 2))",
+             "echo $\\\n{x} $\\\nx",
+             "cat <\\\n<EOF\nx\nEOF\n",
+             "echo a &\\\n& echo b",
+             "echo a |\\\n| echo b",
+             "if true; then :; f\\\ni",
+             "whi\\\nle false; do :; do\\\nne",
+             "echo $((1 + (2))\\\n)",
+         }) {
+        for (const auto& rules : {native(), posix()}) {
+            const std::string error = error_of(source, rules);
+            expect(error.empty(), std::string("continuation: ") + source + " (" + error + ")");
+        }
+    }
+}
+
+// The native extensions read a ( after line continuations too, as bash does.
+void test_native_line_continuations() {
+    for (const char* source : {
+             "(\\\n(1 + (2)))",
+             "for (\\\n(i = 0; i < 1; i++)); do :; done",
+             "cat <\\\n(echo) >\\\n(cat)",
+         }) {
+        const std::string error = error_of(source, native());
+        expect(error.empty(), std::string("native continuation: ") + source + " (" + error + ")");
+    }
+}
+
+void test_interrupts() {
+    std::string source;
+    for (int i = 0; i < 25000; ++i) {
+        source += "x=" + std::to_string(i) + "\n";
+    }
+    syntax::Parser lines(source, native(), [] { return false; });
+    while (lines.next_complete_command()) {
+    }
+    expect(lines.interrupt_checks() >= 25000 / 10000, "one check for each 10,000 lines");
+
+    const std::string here_document = "cat <<E\n" + source + "E\n";
+    syntax::Parser body(here_document, native(), [] { return false; });
+    while (body.next_complete_command()) {
+    }
+    expect(body.interrupt_checks() >= 25000 / 10000,
+           "one check for each 10,000 here-document lines");
+
+    size_t calls = 0;
+    syntax::Parser stopped(source, native(), [&calls] { return ++calls == 1; });
+    size_t commands = 0;
+    bool interrupted = false;
+    try {
+        while (stopped.next_complete_command()) {
+            ++commands;
+        }
+    } catch (const syntax::ParseInterrupted&) {
+        interrupted = true;
+    }
+    expect(interrupted && calls == 1 && commands < 25000, "a true check stops the parse");
+}
+
+}  // namespace
+
+int main() {
+    test_tree();
+    test_word_parts();
+    test_here_documents();
+    test_brief_rows();
+    test_errors();
+    test_dialect_rules();
+    test_nested_arithmetic_retries();
+    test_line_continuations();
+    test_native_line_continuations();
+    test_interrupts();
+    if (failures != 0) {
+        (void)std::fprintf(stderr, "%zu of %zu syntax parser checks failed\n", failures, checks);
+        return 1;
+    }
+    std::printf("All %zu syntax parser checks passed\n", checks);
+    return 0;
+}

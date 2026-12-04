@@ -77,7 +77,7 @@ if(CJSH_BUILD_FUZZERS)
     target_link_options(parser_fuzzer PRIVATE -fsanitize=fuzzer)
 endif()
 
-# The validation fuzzer runs the syntax validation path that `cjsh -n` uses.
+# The validation fuzzer runs the `cjsh -n` parser and the legacy syntax validation.
 add_library(validation_fuzz_driver OBJECT "${CMAKE_CURRENT_SOURCE_DIR}/fuzz/validation_fuzzer.cpp")
 target_link_libraries(validation_fuzz_driver PRIVATE cjsh_core)
 if(CJSH_BUILD_FUZZERS)
@@ -199,6 +199,8 @@ target_link_libraries(validation_token_tests PRIVATE cjsh_core cjsh_isocline)
 add_executable(pattern_endpoint_tests "${CMAKE_CURRENT_SOURCE_DIR}/core/test_pattern_endpoints.cpp")
 target_link_libraries(pattern_endpoint_tests PRIVATE cjsh_core cjsh_isocline)
 
+add_executable(syntax_parser_tests "${CMAKE_CURRENT_SOURCE_DIR}/core/test_syntax_parser.cpp")
+target_link_libraries(syntax_parser_tests PRIVATE cjsh_core)
 add_executable(parser_dispatch_tests "${CMAKE_CURRENT_SOURCE_DIR}/core/test_parser_dispatch.cpp")
 target_link_libraries(parser_dispatch_tests PRIVATE cjsh_core cjsh_isocline)
 
@@ -219,6 +221,7 @@ cjsh_add_test(NAME command_lookup_tests COMMAND command_lookup_tests)
 cjsh_add_test(NAME variable_lookup_tests COMMAND variable_lookup_tests)
 cjsh_add_test(NAME validation_token_tests COMMAND validation_token_tests)
 cjsh_add_test(NAME parser_dispatch_tests COMMAND parser_dispatch_tests)
+cjsh_add_test(NAME syntax_parser_tests COMMAND syntax_parser_tests)
 cjsh_add_test(NAME pattern_endpoint_tests COMMAND pattern_endpoint_tests)
 
 cjsh_add_test(
@@ -227,10 +230,17 @@ cjsh_add_test(
             $<TARGET_FILE:cjsh> --ratchet
 )
 set_tests_properties(parser_multiline_acceptance_tests PROPERTIES TIMEOUT 30)
+cjsh_add_test(
+    NAME parser_multiline_parse_tests
+    COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/rebuild/test_multiline_command_substitution.sh"
+            $<TARGET_FILE:cjsh> --parse
+)
+set_tests_properties(parser_multiline_parse_tests PROPERTIES TIMEOUT 30)
 
 if(Python3_Interpreter_FOUND)
     add_executable(parser_shadow_probe "${CMAKE_CURRENT_SOURCE_DIR}/rebuild/parser_shadow_probe.cpp")
     target_link_libraries(parser_shadow_probe PRIVATE cjsh_core)
+    target_include_directories(parser_shadow_probe PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/core")
     cjsh_add_test(
         NAME parser_shadow_tests
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/rebuild/test_parser_shadow.py"

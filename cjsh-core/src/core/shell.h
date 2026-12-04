@@ -210,6 +210,8 @@ class Shell {
     std::unique_ptr<Exec> executor;
 
    private:
+    int check_syntax(const std::string& script);
+
     bool interactive_mode = false;
     pid_t shell_pid;
     bool interactive_input_started = false;

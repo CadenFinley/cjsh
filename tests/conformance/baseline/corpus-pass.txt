@@ -1,3 +1,16 @@
 # Scripts that must pass "cjsh -n" in 2 seconds. The list only grows.
-# Brief 06 adds gen:autoconf-25000, gen:function-2000-stdin and the Oils scripts that it fixes.
+# Rebuild checkpoint C1 added the generated scripts and the Oils scripts.
+gen:autoconf-25000
+gen:function-2000-stdin
+oils:Python-2.7.13/Modules/_ctypes/libffi/config.guess
+oils:Python-2.7.13/Modules/_ctypes/libffi/configure
+oils:Python-2.7.13/Modules/_ctypes/libffi/install-sh
+oils:Python-2.7.13/Modules/_ctypes/libffi/ltmain.sh
+oils:Python-2.7.13/Modules/zlib/configure
+oils:Python-2.7.13/config.guess
+oils:Python-2.7.13/configure
+oils:benchmarks/testdata/Build.sh
+oils:benchmarks/testdata/configure
+oils:benchmarks/testdata/t4014-format-patch.sh
+oils:benchmarks/testdata/t9300-fast-import.sh
 oils:configure

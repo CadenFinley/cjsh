@@ -975,7 +975,9 @@ int handle_non_interactive_mode(const std::string& script_file) {
                 break;
             }
             script_content += byte;
-            if (byte != '\n' || has_line_continuation_suffix(script_content, true)) {
+            // noexec runs nothing, so it reads all input and parses it once at the end.
+            if (byte != '\n' || shell->get_shell_option(ShellOption::Noexec) ||
+                has_line_continuation_suffix(script_content, true)) {
                 continue;
             }
             // retain our own prepared lines while completeness checks inspect

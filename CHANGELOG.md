@@ -39,6 +39,14 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ## [Unreleased]
 
+### Changed
+
+- `cjsh -n` reads scripts with a new lexer, syntax tree, and parser. All 78 scripts of the release corpus pass, each in less than 0.2 seconds. This includes `configure` scripts with 59,000 lines. Before this change, 28 of these scripts took more than 20 seconds, and 36 failed with a syntax error.
+- `cjsh -n` reports the first syntax error with its line number and exits with status 2, as dash does. It now rejects a `$( … )`, a quote, or a compound command that the script does not close.
+- One set of grammar rules defines the differences between native and `--posix` mode for `cjsh -n`. In `--posix` mode, `cjsh -n` reports each bash extension, such as `[[ … ]]` or `${x:1}`, as not available in POSIX mode.
+- `cjsh -n` reads all of standard input before it checks the syntax. A 2,000-line function on standard input takes about 0.01 seconds. Execution of piped scripts still uses the old parser.
+- SIGINT and SIGTERM stop a long `cjsh -n` check within one second. Before this change, cjsh ignored both signals until the check ended.
+
 ## [1.5.15] - 2026-12-03
 
 ### Fixed

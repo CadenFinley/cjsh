@@ -28,107 +28,132 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <fstream>
+#include <iomanip>
 #include <iostream>
 #include <iterator>
 #include <memory>
-#include <optional>
+#include <sstream>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
+#include "grammar_rules.h"
+#include "interpreter.h"
 #include "parser.h"
 #include "shell.h"
 #include "shell_dialect.h"
+#include "syntax_parser.h"
+#include "test_support.h"
 
 std::unique_ptr<Shell> shell;
 
 namespace {
 
-// shortcut: Compare line boundaries for simple commands. Extend the grammar in C1.
-std::optional<std::vector<std::string_view>> shadow_lines(std::string_view source) {
-    if (source.find_first_of("#`\r") != std::string_view::npos ||
-        source.find('\0') != std::string_view::npos ||
-        source.find("<<") != std::string_view::npos ||
-        source.find("${") != std::string_view::npos ||
-        source.find("$'") != std::string_view::npos) {
-        return std::nullopt;
-    }
+struct ParseResult {
+    bool accepted = true;
+    std::vector<std::string> lines;
+    std::string error;
+};
 
-    std::vector<std::string_view> lines;
-    std::vector<char> enclosing_quotes;
-    char quote = '\0';
-    size_t start = 0;
-    for (size_t i = 0; i < source.size(); ++i) {
-        const char ch = source[i];
-        const char next = i + 1 < source.size() ? source[i + 1] : '\0';
-        if (quote == '\'') {
-            if (ch == quote) {
-                quote = '\0';
-            }
-        } else if (ch == '\\') {
-            if (next == '\n' || next == '\0') {
-                return std::nullopt;
-            }
-            ++i;
-        } else if (ch == '"') {
-            quote = quote == '"' ? '\0' : '"';
-        } else if (ch == '$' && next == '$') {
-            ++i;
-        } else if (ch == '$' && next == '(') {
-            enclosing_quotes.push_back(quote);
-            quote = '\0';
-            ++i;
-        } else if (quote == '\0') {
-            if (ch == '\'') {
-                quote = ch;
-            } else if (ch == ')' && !enclosing_quotes.empty()) {
-                quote = enclosing_quotes.back();
-                enclosing_quotes.pop_back();
-            } else if (std::string_view("(){}").find(ch) != std::string_view::npos) {
-                return std::nullopt;
-            } else if (ch == '\n' && enclosing_quotes.empty()) {
-                lines.push_back(source.substr(start, i - start));
-                start = i + 1;
-            }
+std::string trimmed(std::string_view text) {
+    const size_t begin = text.find_first_not_of(" \t\r\n");
+    if (begin == std::string_view::npos) {
+        return {};
+    }
+    const size_t end = text.find_last_not_of(" \t\r\n");
+    return std::string(text.substr(begin, end - begin + 1));
+}
+
+// The legacy parser splits the input into lines. Its validator gives the verdict.
+ParseResult legacy_result(const std::string& source) {
+    ParseResult result;
+    const auto lines = shell->get_parser()->parse_into_lines(source);
+    result.accepted = !shell->get_interpreter()->has_syntax_errors(lines, false);
+    for (const auto& line : lines) {
+        if (std::string text = trimmed(line); !text.empty()) {
+            result.lines.push_back(std::move(text));
         }
     }
+    return result;
+}
 
-    if (quote != '\0' || !enclosing_quotes.empty()) {
-        return std::nullopt;
+// The syntax tree parser gives one line for each complete command.
+ParseResult candidate_result(const std::string& source) {
+    ParseResult result;
+    syntax::Parser parser(source, syntax::current_grammar_rules());
+    try {
+        while (auto command = parser.next_complete_command()) {
+            result.lines.push_back(trimmed(std::string_view(source).substr(
+                command->span.begin, command->span.end - command->span.begin)));
+        }
+    } catch (const syntax::SyntaxError& error) {
+        result.accepted = false;
+        result.error =
+            "line " + std::to_string(parser.line_of(error.offset())) + ": " + error.what();
     }
-    if (start < source.size()) {
-        lines.push_back(source.substr(start));
+    return result;
+}
+
+const char* verdict(bool accepted) {
+    return accepted ? "accept" : "reject";
+}
+
+void report(const std::string& source) {
+    const ParseResult legacy = legacy_result(source);
+    const ParseResult candidate = candidate_result(source);
+    const auto mismatch = std::mismatch(legacy.lines.begin(), legacy.lines.end(),
+                                        candidate.lines.begin(), candidate.lines.end());
+    const bool lines_differ =
+        mismatch.first != legacy.lines.end() || mismatch.second != candidate.lines.end();
+    const bool differs =
+        legacy.accepted != candidate.accepted || (candidate.accepted && lines_differ);
+    std::cout << "compared=1 differences=" << (differs ? 1 : 0) << " skipped=0"
+              << " legacy=" << verdict(legacy.accepted)
+              << " candidate=" << verdict(candidate.accepted)
+              << " legacy_lines=" << legacy.lines.size()
+              << " candidate_lines=" << candidate.lines.size();
+    if (candidate.accepted && lines_differ) {
+        std::cout << " first_difference=" << (mismatch.first - legacy.lines.begin() + 1);
     }
-    return lines;
+    if (!candidate.accepted) {
+        std::cout << " candidate_error=" << std::quoted(candidate.error);
+    }
+    std::cout << '\n';
+}
+
+int run(int argc, char** argv) {
+    int first_file = 1;
+    if (argc > 1 && std::string_view(argv[1]) == "--posix") {
+        config::set_shell_dialect(config::ShellDialect::Posix);
+        first_file = 2;
+    }
+    if (first_file == argc) {
+        report(std::string{std::istreambuf_iterator<char>(std::cin),
+                           std::istreambuf_iterator<char>()});
+        return 0;
+    }
+    for (int i = first_file; i < argc; ++i) {
+        std::ifstream input(argv[i], std::ios::binary);
+        if (!input) {
+            std::cerr << "parser_shadow_probe: cannot read " << argv[i] << '\n';
+            return 2;
+        }
+        std::ostringstream text;
+        text << input.rdbuf();
+        std::cout << argv[i] << '\t';
+        report(text.str());
+    }
+    return 0;
 }
 
 }  // namespace
 
 int main(int argc, char** argv) {
-    if (argc == 2 && std::string_view(argv[1]) == "--posix") {
-        config::set_shell_dialect(config::ShellDialect::Posix);
-    } else if (argc != 1) {
-        std::cerr << "Use parser_shadow_probe [--posix] with shell text on standard input.\n";
-        return 2;
-    }
-
-    const std::string source{std::istreambuf_iterator<char>(std::cin),
-                             std::istreambuf_iterator<char>()};
-    Parser parser;
-    const auto legacy = parser.parse_into_lines(source);
-    const auto candidate = shadow_lines(source);
-    if (!candidate) {
-        std::cout << "compared=0 differences=0 skipped=1\n";
-        return 0;
-    }
-
-    const auto mismatch =
-        std::mismatch(legacy.begin(), legacy.end(), candidate->begin(), candidate->end());
-    const bool differs = mismatch.first != legacy.end() || mismatch.second != candidate->end();
-    std::cout << "compared=1 differences=" << (differs ? 1 : 0) << " skipped=0";
-    if (differs) {
-        std::cout << " legacy_lines=" << legacy.size() << " candidate_lines=" << candidate->size()
-                  << " first_difference=" << (mismatch.first - legacy.begin() + 1);
-    }
-    std::cout << '\n';
+    test_support::initialize_shell(shell);
+    const int status = run(argc, argv);
+    // Destroy the shell before the static objects that its destructor uses.
+    shell.reset();
+    return status;
 }

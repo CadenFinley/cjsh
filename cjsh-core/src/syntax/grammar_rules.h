@@ -1,0 +1,76 @@
+/*
+  grammar_rules.h
+
+  This file is part of cjsh, CJ's Shell
+
+  MIT License
+
+  Copyright (c) 2026 Caden Finley
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.
+*/
+
+#ifndef CJSH_CORE_SRC_SYNTAX_GRAMMAR_RULES_H
+#define CJSH_CORE_SRC_SYNTAX_GRAMMAR_RULES_H
+
+#include "shell_dialect.h"
+
+namespace syntax {
+
+// The grammar differences between the native and POSIX dialects. Keep each
+// dialect rule here. The parser reads these flags and does not check the dialect.
+// When the flag for an extension is off, the parser finds the extension and reports
+// that it is not available in POSIX mode.
+struct GrammarRules {
+    bool double_bracket_test = false;        // [[ expression ]]
+    bool function_keyword = false;           // function name { list; }
+    bool arithmetic_command = false;         // (( expression )) and for (( ...; ...; ... ))
+    bool select_loop = false;                // select name in words; do list; done
+    bool array_assignment = false;           // name=( words ), name+=value, name[i]=value
+    bool here_string = false;                // <<< word
+    bool pipe_stderr = false;                // |&
+    bool redirect_output_and_error = false;  // &> and &>>
+    bool process_substitution = false;       // <( list ) and >( list )
+    bool case_fallthrough = false;           // ;& and ;;&
+    bool auto_background = false;            // &^ and &^! after a command
+    // ${a[0]}, ${x:1:2}, ${x/a/b}, ${!x}, ${x^^}, ${x,,}, and ${x@Q}
+    bool bash_parameter_operators = false;
+    bool repeated_bang = false;            // ! ! pipeline
+    bool any_function_name = false;        // name-with-dashes() ... (POSIX requires a name)
+    bool reject_in_loop_variable = false;  // for in in words: a likely typo
+    bool extended_glob = false;            // @( ... ) and the other extglob groups
+    bool time_keyword = false;             // time [-p] pipeline
+    bool named_descriptor = false;         // {name}>file
+    // In "${name-word}", a single quote is a quote character. POSIX quotes only
+    // after the pattern operators # and %.
+    bool quotes_in_double_quoted_parameter = false;
+    // A function name must not be a special builtin, such as eval() { ...; }.
+    bool reject_special_builtin_function = true;
+    // In $'...', \c takes the next character, even a quote: $'\c'' is one string (dash).
+    bool control_escape_takes_quote = true;
+};
+
+GrammarRules grammar_rules(config::ShellDialect dialect, bool extended_glob);
+
+// The rules for the current dialect and extglob option.
+GrammarRules current_grammar_rules();
+
+}  // namespace syntax
+
+#endif
