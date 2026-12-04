@@ -51,6 +51,10 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Completion reads quotes and words with the lexer of `cjsh -n`. After `cmd "$(echo ")"`, the next word starts a new completion. A quote in a comment no longer opens a quote.
 - Syntax validation, the status line, and the command split of the highlighter read quotes, comments, and substitutions with the lexer of `cjsh -n`. A `;`, `;;`, or blank inside `$( … )` no longer splits a command or an argument. A `<<` in a comment starts no here-document check.
 
+### Fixed
+
+- An escaped `~`, as in `\~tt`, is literal in native mode. Before this change, native mode expanded it to a path in the working directory.
+
 ## [1.5.15] - 2026-12-03
 
 ### Fixed

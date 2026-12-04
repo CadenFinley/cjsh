@@ -156,7 +156,8 @@ std::vector<std::string> Tokenizer::tokenize_command(const std::string& cmdline)
                     current_token += '\\';
                 }
                 // Keep escaped whitespace protected until field splitting has finished.
-                if (is_whitespace(c) || c == '*' || c == '?' || c == '[' || c == ']') {
+                // An escaped ~ is literal: no tilde expansion.
+                if (is_whitespace(c) || c == '*' || c == '?' || c == '[' || c == ']' || c == '~') {
                     current_token += '\x1F';
                 }
                 current_token += c;
