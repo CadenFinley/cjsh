@@ -330,6 +330,7 @@ void test_dialect_rules() {
              Case{"{ time }", false, false},
              Case{"(time)", false, true},
              Case{"time && echo", false, true},
+             Case{"time &^", true, false},
              Case{"{ :; } {fd}>x", true, false},
              Case{"echo \"${x:-'}\"", false, true},
              Case{"echo \"${x%'}'}\"", true, true},

@@ -1082,10 +1082,10 @@ Pipeline Parser::parse_pipeline() {
             pipeline.span.end = next().span.end;
         }
         // bash accepts time without a command only at the end of a list item,
-        // as in "time; echo".
+        // as in "time; echo". The cjsh terminators &^ and &^! end an item too.
         const TokenKind kind = peek().kind;
         if (kind == TokenKind::End || kind == TokenKind::Newline || peek_operator(";") ||
-            peek_operator("&")) {
+            peek_operator("&") || peek_operator("&^") || peek_operator("&^!")) {
             return pipeline;
         }
     }
