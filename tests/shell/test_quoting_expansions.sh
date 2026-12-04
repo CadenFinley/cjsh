@@ -97,14 +97,14 @@ else
   echo "PASS: sourced file with zoxide-style assignment"
 fi
 
-# An escaped ~ is literal in both dialects, also in an assignment.
+# An escaped ~ is literal, also in an assignment, and ~/ keeps its slash.
 for DIALECT in "" --posix; do
-  TILDE_OUTPUT=$(HOME=/tilde-home "$CJSH_PATH" $DIALECT -c 'printf "<%s>" \~tt ~/a; x=\~y; printf "<%s>" "$x"')
-  if [ "$TILDE_OUTPUT" != "<~tt></tilde-home/a><~y>" ]; then
-    echo "FAIL: escaped tilde ${DIALECT:-native} (got '$TILDE_OUTPUT')"
+  TILDE_OUTPUT=$(HOME=/tilde-home "$CJSH_PATH" $DIALECT -c 'printf "<%s>" \~tt ~/a ~/; x=\~y; printf "<%s>" "$x"')
+  if [ "$TILDE_OUTPUT" != "<~tt></tilde-home/a></tilde-home/><~y>" ]; then
+    echo "FAIL: tilde forms ${DIALECT:-native} (got '$TILDE_OUTPUT')"
     exit 1
   else
-    echo "PASS: escaped tilde ${DIALECT:-native}"
+    echo "PASS: tilde forms ${DIALECT:-native}"
   fi
 done
 
