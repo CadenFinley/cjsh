@@ -559,7 +559,7 @@ std::optional<WordPart> Parser::scan_dollar(bool in_double_quotes) {
         const size_t second = skip_continuations(after + 1);
         if (second < source_.size() && source_[second] == '(') {
             const DepthGuard guard = enter(begin);
-            if (try_arithmetic(begin, second + 1)) {
+            if (try_arithmetic(begin, second + 1, false)) {
                 part.kind = WordPartKind::Arithmetic;
                 part.span = {begin, pos_};
                 return part;
@@ -654,7 +654,7 @@ WordPart Parser::scan_braced_parameter(size_t begin, size_t body, bool in_double
 // Read the text after (( as arithmetic if it ends with )). Remember a failure:
 // an enclosing attempt that fails reads the same text again, and without the
 // record each nested level would double the time.
-bool Parser::try_arithmetic(size_t begin, size_t body) {
+bool Parser::try_arithmetic(size_t begin, size_t body, bool command) {
     if (not_arithmetic_.count(begin) != 0) {
         return false;
     }
@@ -667,7 +667,11 @@ bool Parser::try_arithmetic(size_t begin, size_t body) {
         }
     } catch (const SyntaxError&) {
         // Arithmetic has no comments or here-documents, so a quote in one of
-        // them can end the attempt with an error. Read the text again instead.
+        // them can end the attempt with an error. dash reads such a (( command
+        // again as subshells. dash and bash reject such a $(( substitution.
+        if (!command) {
+            throw;
+        }
         peeked_.reset();
         in_double_bracket_ = in_double_bracket;
     }
@@ -1449,7 +1453,7 @@ Command Parser::parse_test() {
 std::optional<Command> Parser::parse_arithmetic_command() {
     Token open = std::move(*peeked_);
     peeked_.reset();
-    if (try_arithmetic(open.span.begin, open.span.end + 1)) {
+    if (try_arithmetic(open.span.begin, open.span.end + 1, true)) {
         Command command;
         command.kind = CommandKind::Arithmetic;
         command.span = command.arithmetic = {open.span.begin, pos_};

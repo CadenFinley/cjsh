@@ -382,6 +382,10 @@ void test_nested_arithmetic_retries() {
         expect(message.empty(),
                std::string("subshells after a failed (( attempt: ") + text + " (" + message + ")");
     }
+    for (const auto& rules : {native(), posix()}) {
+        expect(error_of("echo $((echo a # it's\n) )", rules) == "unterminated single quote",
+               "a $(( substitution keeps the error, as in dash and bash");
+    }
 }
 
 // POSIX removes each backslash-newline before it reads an operator or the
