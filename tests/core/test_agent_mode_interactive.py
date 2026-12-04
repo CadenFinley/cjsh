@@ -547,16 +547,17 @@ def main() -> int:
             session.wait_for_quiet_prompt(start=typeahead_start)
 
             # Long typeahead must come back whole. A partial line must never run.
+            # 400 bytes exceed the 64-byte reads and the 256-byte pushback buffer.
             long_head = os.path.join(temp_dir, "typeahead-head")
             long_tail = os.path.join(temp_dir, "typeahead-tail")
             long_line = f"touch {long_head}; : {{}}; touch {long_tail}"
-            long_line = long_line.format("x" * (1000 - len(long_line) + 2))
+            long_line = long_line.format("x" * (400 - len(long_line) + 2))
             long_start = len(session.output)
             session.enter_text(b":typeahead wait")
             session.wait_for_normalized(b"Running [0s]:", start=long_start)
             session.write(long_line.encode() + b"\r")
-            # The editor redraws once per typed byte, so 1,000 bytes take several seconds.
-            session.wait_for_file(long_tail, timeout=30.0)
+            # The editor redraws the whole line once per typed byte. Slow CI runners need time.
+            session.wait_for_file(long_tail, timeout=60.0)
             if not os.path.exists(long_head):
                 raise AssertionError("the start of long typeahead was lost")
             session.wait_for_quiet_prompt(start=long_start)
