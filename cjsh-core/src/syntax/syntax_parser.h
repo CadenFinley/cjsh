@@ -123,14 +123,15 @@ class Parser {
     void tick();
     void check_interrupt();
     void skip_blanks();
-    std::string_view match_operator();
+    size_t skip_continuations(size_t pos) const;
+    std::string_view match_operator(size_t& end);
     Word scan_word();
     static void append_literal(Word& word, size_t begin, size_t end);
     WordPart scan_single_quoted(size_t begin, WordPartKind kind);
     WordPart scan_double_quoted();
     std::optional<WordPart> scan_dollar(bool in_double_quotes);
     void scan_nested_construct(std::vector<WordPart>& parts, bool in_double_quotes);
-    WordPart scan_braced_parameter(size_t begin, bool in_double_quotes);
+    WordPart scan_braced_parameter(size_t begin, size_t body, bool in_double_quotes);
     bool try_arithmetic(size_t begin, size_t body);
     bool scan_arithmetic();
     WordPart scan_backquote(bool in_double_quotes);
@@ -171,7 +172,7 @@ class Parser {
     [[noreturn]] void unexpected(const Token& token, const std::string& expected = {});
     [[noreturn]] void fail(const std::string& message, size_t offset) const;
     [[noreturn]] void not_available(const std::string& what, size_t offset) const;
-    void check_posix_parameter(size_t begin) const;
+    void check_posix_parameter(size_t begin, size_t body) const;
     DepthGuard enter(size_t offset);
 
     std::string_view source_;

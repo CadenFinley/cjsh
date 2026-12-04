@@ -343,6 +343,24 @@ void test_nested_arithmetic_retries() {
     }
 }
 
+// POSIX removes each backslash-newline before it reads an operator or the
+// character after $. dash and bash accept each line.
+void test_line_continuations() {
+    for (const char* source : {
+             "echo $\\\n(echo hi)",
+             "echo $\\\n(\\\n(1 + 2))",
+             "echo $\\\n{x} $\\\nx",
+             "cat <\\\n<EOF\nx\nEOF\n",
+             "echo a &\\\n& echo b",
+             "echo a |\\\n| echo b",
+         }) {
+        for (const auto& rules : {native(), posix()}) {
+            const std::string error = error_of(source, rules);
+            expect(error.empty(), std::string("continuation: ") + source + " (" + error + ")");
+        }
+    }
+}
+
 void test_interrupts() {
     std::string source;
     for (int i = 0; i < 25000; ++i) {
@@ -384,6 +402,7 @@ int main() {
     test_errors();
     test_dialect_rules();
     test_nested_arithmetic_retries();
+    test_line_continuations();
     test_interrupts();
     if (failures != 0) {
         (void)std::fprintf(stderr, "%zu of %zu syntax parser checks failed\n", failures, checks);

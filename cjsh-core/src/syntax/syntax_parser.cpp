@@ -219,8 +219,8 @@ void Parser::not_available(const std::string& what, size_t offset) const {
 }
 
 // POSIX has ${name}, ${#name}, and the -, =, ?, +, #, and % operators.
-void Parser::check_posix_parameter(size_t begin) const {
-    size_t pos = begin + 2;
+void Parser::check_posix_parameter(size_t begin, size_t body) const {
+    size_t pos = body;
     const auto at = [this, &pos](std::string_view chars) {
         return pos < source_.size() && chars.find(source_[pos]) != std::string_view::npos;
     };
@@ -299,13 +299,31 @@ void Parser::skip_blanks() {
     }
 }
 
-std::string_view Parser::match_operator() {
+// The position after the line continuations at pos. POSIX removes each
+// backslash-newline before it reads operators and the character after $.
+size_t Parser::skip_continuations(size_t pos) const {
+    while (pos + 1 < source_.size() && source_[pos] == '\\' && source_[pos + 1] == '\n') {
+        pos += 2;
+    }
+    return pos;
+}
+
+std::string_view Parser::match_operator(size_t& end) {
     static constexpr std::string_view kOperators[] = {
         ";;&", "<<<", "<<-", "&>>", "&^!", "&&", "||", ";;", ";&", "|&", "<<", "<&", "<>",
         ">>",  ">&",  ">|",  "&>",  "&^",  "&",  ";",  "|",  "<",  ">",  "(",  ")"};
-    const std::string_view rest = source_.substr(pos_);
     for (const std::string_view op : kOperators) {
-        if (rest.compare(0, op.size(), op) != 0) {
+        end = pos_;
+        bool matches = true;
+        for (const char ch : op) {
+            end = skip_continuations(end);
+            if (end >= source_.size() || source_[end] != ch) {
+                matches = false;
+                break;
+            }
+            ++end;
+        }
+        if (!matches) {
             continue;
         }
         if (((op == ";;&" || op == ";&") && !rules_.case_fallthrough) ||
@@ -349,9 +367,10 @@ Parser::Token Parser::lex() {
         not_available("process substitution", pos_);
     }
     if (!process_substitution) {
-        const std::string_view op = match_operator();
+        size_t end = 0;
+        const std::string_view op = match_operator(end);
         if (!op.empty()) {
-            pos_ += op.size();
+            pos_ = end;
             token.kind = TokenKind::Operator;
             token.text = op;
             token.span.end = pos_;
@@ -519,38 +538,40 @@ WordPart Parser::scan_double_quoted() {
 
 std::optional<WordPart> Parser::scan_dollar(bool in_double_quotes) {
     const size_t begin = pos_;
-    if (pos_ + 1 >= source_.size()) {
+    const size_t after = skip_continuations(pos_ + 1);
+    if (after >= source_.size()) {
         return std::nullopt;
     }
-    const char ch = source_[pos_ + 1];
+    const char ch = source_[after];
     WordPart part;
     if (ch == '(') {
-        if (pos_ + 2 < source_.size() && source_[pos_ + 2] == '(') {
+        const size_t second = skip_continuations(after + 1);
+        if (second < source_.size() && source_[second] == '(') {
             const DepthGuard guard = enter(begin);
-            if (try_arithmetic(begin, begin + 3)) {
+            if (try_arithmetic(begin, second + 1)) {
                 part.kind = WordPartKind::Arithmetic;
                 part.span = {begin, pos_};
                 return part;
             }
             // Not arithmetic: read $( ( ... ) ... ) again as a command substitution.
         }
-        return scan_nested_list(begin, begin + 2, WordPartKind::CommandSubstitution);
+        return scan_nested_list(begin, after + 1, WordPartKind::CommandSubstitution);
     }
     if (ch == '{') {
         const DepthGuard guard = enter(begin);
-        return scan_braced_parameter(begin, in_double_quotes);
+        return scan_braced_parameter(begin, after + 1, in_double_quotes);
     }
     if (ch == '\'' && !in_double_quotes) {
-        ++pos_;
+        pos_ = after;
         return scan_single_quoted(begin, WordPartKind::DollarSingleQuoted);
     }
     if (is_name_start(ch)) {
-        pos_ += 2;
+        pos_ = after + 1;
         while (pos_ < source_.size() && is_name_char(source_[pos_])) {
             ++pos_;
         }
     } else if (is_digit(ch) || std::string_view("@*#?-$!").find(ch) != std::string_view::npos) {
-        pos_ += 2;
+        pos_ = after + 1;
     } else {
         return std::nullopt;
     }
@@ -580,10 +601,10 @@ void Parser::scan_nested_construct(std::vector<WordPart>& parts, bool in_double_
     }
 }
 
-WordPart Parser::scan_braced_parameter(size_t begin, bool in_double_quotes) {
+WordPart Parser::scan_braced_parameter(size_t begin, size_t body, bool in_double_quotes) {
     WordPart part;
     part.kind = WordPartKind::Parameter;
-    pos_ = begin + 2;
+    pos_ = body;
     size_t op = pos_;
     if (op < source_.size() && is_name_start(source_[op])) {
         while (op < source_.size() && is_name_char(source_[op])) {
@@ -594,7 +615,7 @@ WordPart Parser::scan_braced_parameter(size_t begin, bool in_double_quotes) {
     }
     const bool pattern = op < source_.size() && (source_[op] == '#' || source_[op] == '%');
     if (!rules_.bash_parameter_operators) {
-        check_posix_parameter(begin);
+        check_posix_parameter(begin, body);
     }
     const bool quotes_literal =
         in_double_quotes && !pattern && !rules_.quotes_in_double_quoted_parameter;
