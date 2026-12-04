@@ -378,6 +378,22 @@ void test_nested_arithmetic_retries() {
     expect(error.empty(), "nested $(( command substitutions parse (" + error + ")");
     expect(elapsed < std::chrono::seconds(1), "nested $(( retries take less than 1 second");
 
+    // Each attempt saves the size of the pending here-document list, not a copy.
+    std::string many = "cat";
+    for (int i = 0; i < 30000; ++i) {
+        many += " <<E";
+    }
+    many += "; echo";
+    for (int i = 0; i < 30000; ++i) {
+        many += " $((1))";
+    }
+    many += "\nE\n";
+    const auto many_start = std::chrono::steady_clock::now();
+    const std::string many_error = error_of(many, native());
+    const auto many_elapsed = std::chrono::steady_clock::now() - many_start;
+    expect(many_error.empty() && many_elapsed < std::chrono::seconds(1),
+           "30,000 here-documents and 30,000 $(( on one line parse in less than 1 second");
+
     // Arithmetic has no comments or here-documents. A quote in either one ends
     // the attempt, and the text is read again as subshells, as in dash.
     for (const char* text : {"((echo a # it's\n) )", "((cat <<EOF\nit's\nEOF\n))"}) {

@@ -669,7 +669,7 @@ bool Parser::try_arithmetic(size_t begin, size_t body, bool command) {
     if (not_arithmetic_.count(begin) != 0) {
         return false;
     }
-    auto pending = pending_here_documents_;
+    const size_t pending = pending_here_documents_.size();
     const bool in_double_bracket = in_double_bracket_;
     pos_ = body;
     try {
@@ -687,7 +687,12 @@ bool Parser::try_arithmetic(size_t begin, size_t body, bool command) {
         in_double_bracket_ = in_double_bracket;
     }
     not_arithmetic_.insert(begin);
-    pending_here_documents_ = std::move(pending);
+    // Remove the here-documents that start inside the attempt. A substitution
+    // restores the enclosing list even when it throws, so none is missing.
+    pending_here_documents_.erase(
+        pending_here_documents_.begin() +
+            static_cast<std::ptrdiff_t>(std::min(pending, pending_here_documents_.size())),
+        pending_here_documents_.end());
     return false;
 }
 
@@ -774,8 +779,13 @@ WordPart Parser::scan_nested_list(size_t begin, size_t body_begin, WordPartKind 
     pos_ = body_begin;
     WordPart part;
     part.kind = kind;
-    part.body = std::make_shared<List>(parse_list(false));
-    part.span = {begin, expect_operator(")")};
+    try {
+        part.body = std::make_shared<List>(parse_list(false));
+        part.span = {begin, expect_operator(")")};
+    } catch (...) {
+        pending_here_documents_ = std::move(enclosing);
+        throw;
+    }
     in_double_bracket_ = in_double_bracket;
     // A here-document on the last line of the substitution has its body after
     // the enclosing line, too.
