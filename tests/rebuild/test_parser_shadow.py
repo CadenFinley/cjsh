@@ -63,8 +63,10 @@ def main():
     records = [counts(line.split("\t", 1)[1]) for line in result.stdout.splitlines()]
     if len(records) != 14 or any(compared + skipped != 1 for compared, _, skipped in records):
         raise AssertionError(result.stdout)
-    print(result.stdout, end="")
     compared, differences, skipped = map(sum, zip(*records))
+    if compared < 10:
+        raise AssertionError(f"Compare at least 10 multiline inputs.\n{result.stdout}")
+    print(result.stdout, end="")
     print(f"Shadow totals: {compared} compared, {differences} different, {skipped} skipped.")
     print(f"CJSH_TEST_COUNTS passed={checked + compared} failed=0 skipped={skipped}")
 
