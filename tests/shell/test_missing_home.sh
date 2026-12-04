@@ -112,10 +112,13 @@ if ${CC:-cc} -shared -fPIC -o "$NOPW" "$TEST_DIR/nopw.c" 2>/dev/null; then
         # fc -c needs no history. The editor records the path of the file that it gets.
         printf '#!/bin/sh\necho "$1" >> "%s/editor.log"\n' "$TEST_DIR" >"$TEST_DIR/editor"
         chmod +x "$TEST_DIR/editor"
-        (cd "$WORK" && no_account -c "fc -e '$TEST_DIR/editor' -c ':'" >/dev/null 2>&1)
+        FC_ERR=$( (cd "$WORK" && no_account -c "fc -e '$TEST_DIR/editor' -c ':'") 2>&1 >/dev/null)
+        FC_STATUS=$?
         case $(cat "$TEST_DIR/editor.log" 2>/dev/null) in
             /*) ;;
-            *) LEFT="fc-file:$(cat "$TEST_DIR/editor.log" 2>/dev/null) " ;;
+            *)
+                LEFT="fc-file:$(cat "$TEST_DIR/editor.log" 2>/dev/null) (fc status $FC_STATUS: $FC_ERR) "
+                ;;
         esac
         LEFT="$LEFT$(cd "$WORK" && find . -mindepth 1 | head -5 | tr '\n' ' ')"
         if [ "$FIRSTBOOT_STATUS" -eq 1 ] && [ -z "$LEFT" ]; then
