@@ -49,30 +49,10 @@
 #include "syntax_tree.h"
 #include "token_classifier.h"
 #include "tokenizer.h"
+#include "validation_common.h"
 #include "word_scanner.h"
 
 namespace command_analysis {
-
-namespace {
-
-// The end of each substitution, parameter, and arithmetic region, at its start
-// offset. A command does not end inside one, so a ; or ;; in $( ... ) is not a separator.
-std::vector<size_t> region_ends(const syntax::QuoteMap& quotes) {
-    std::vector<size_t> ends(quotes.size() + 1, 0);
-    for (const syntax::Region& region : quotes.scan().regions) {
-        using syntax::RegionKind;
-        const RegionKind kind = region.kind;
-        if ((kind == RegionKind::CommandSubstitution || kind == RegionKind::ProcessSubstitution ||
-             kind == RegionKind::Arithmetic || kind == RegionKind::Parameter ||
-             kind == RegionKind::ArrayLiteral || kind == RegionKind::ExtendedGlob) &&
-            region.span.begin < ends.size() && ends[region.span.begin] == 0) {
-            ends[region.span.begin] = region.span.end;
-        }
-    }
-    return ends;
-}
-
-}  // namespace
 
 bool extract_next_token(const std::string& cmd, size_t& cursor, size_t& token_start,
                         size_t& token_end) {
@@ -102,7 +82,7 @@ bool extract_next_token(const std::string& cmd, size_t& cursor, size_t& token_st
         scan.dialect = config::shell_dialect();
         scan.extended_glob = config::extglob_enabled;
         scan.quotes = syntax::QuoteMap(cmd);
-        scan.ends = region_ends(scan.quotes);
+        scan.ends = shell_validation::internal::substitution_ends(scan.quotes);
     }
 
     // A token ends at an unquoted blank that is not inside a substitution.
@@ -340,7 +320,8 @@ size_t find_command_end(const std::string& analysis, const syntax::QuoteMap& quo
 
 size_t find_command_end(const std::string& analysis, size_t start) {
     const syntax::QuoteMap quotes(analysis);
-    return find_command_end(analysis, quotes, region_ends(quotes), start);
+    return find_command_end(analysis, quotes, shell_validation::internal::substitution_ends(quotes),
+                            start);
 }
 
 bool visit_command_ranges(
@@ -352,7 +333,7 @@ bool visit_command_ranges(
     const syntax::QuoteMap own_quotes(source_quotes == nullptr ? std::string_view(analysis)
                                                                : std::string_view());
     const syntax::QuoteMap& quotes = source_quotes == nullptr ? own_quotes : *source_quotes;
-    const std::vector<size_t> ends = region_ends(quotes);
+    const std::vector<size_t> ends = shell_validation::internal::substitution_ends(quotes);
     size_t position = 0;
     bool next_range_is_redirection_operand = false;
 

@@ -124,6 +124,22 @@ const syntax::Region* region_at(const syntax::QuoteMap& quotes, size_t begin,
     return nullptr;
 }
 
+std::vector<size_t> substitution_ends(const syntax::QuoteMap& quotes) {
+    std::vector<size_t> ends(quotes.size() + 1, 0);
+    for (const syntax::Region& region : quotes.scan().regions) {
+        using syntax::RegionKind;
+        const RegionKind kind = region.kind;
+        if ((kind == RegionKind::CommandSubstitution || kind == RegionKind::ProcessSubstitution ||
+             kind == RegionKind::Backquote || kind == RegionKind::Arithmetic ||
+             kind == RegionKind::Parameter || kind == RegionKind::ArrayLiteral ||
+             kind == RegionKind::ExtendedGlob) &&
+            region.span.begin < ends.size() && ends[region.span.begin] == 0) {
+            ends[region.span.begin] = region.span.end;
+        }
+    }
+    return ends;
+}
+
 std::optional<SubstitutionEnd> find_substitution_for_validation(const std::string& text,
                                                                 size_t begin) {
     const syntax::QuoteMap quotes(text);

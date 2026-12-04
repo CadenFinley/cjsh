@@ -37,6 +37,7 @@
 #include "validation_common.h"
 #include "word_scanner.h"
 
+#include <algorithm>
 #include <cctype>
 #include <cstddef>
 #include <string>
@@ -146,14 +147,23 @@ ShellScriptInterpreter::validate_redirection_syntax(const std::vector<std::strin
                         return;
                     }
 
-                    // The target ends at a blank that the lexer reads as unquoted.
+                    // The target ends at a blank that the lexer reads as unquoted, and
+                    // not inside a substitution.
                     const syntax::QuoteMap quotes(line);
+                    const std::vector<size_t> ends = substitution_ends(quotes);
                     size_t target_end = target_start;
-                    while (target_end < line.length() &&
-                           (quotes.quoted(target_end) ||
-                            std::isspace(static_cast<unsigned char>(line[target_end])) == 0)) {
-                        target_end++;
+                    while (target_end < line.length()) {
+                        if (ends[target_end] > target_end) {
+                            target_end = ends[target_end];
+                        } else if (!quotes.quoted(target_end) &&
+                                   std::isspace(static_cast<unsigned char>(line[target_end])) !=
+                                       0) {
+                            break;
+                        } else {
+                            target_end++;
+                        }
                     }
+                    target_end = std::min(target_end, line.length());
 
                     const std::string target = line.substr(target_start, target_end - target_start);
 

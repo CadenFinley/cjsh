@@ -126,6 +126,7 @@ std::vector<TokenInfo> tokenize_shell_segment(const std::string& text, size_t st
     }
 
     const syntax::QuoteMap quotes(text);
+    const std::vector<size_t> ends = substitution_ends(quotes);
     size_t i = start;
     while (i < end) {
         while (i < end && text[i] != '\n' &&
@@ -172,6 +173,11 @@ std::vector<TokenInfo> tokenize_shell_segment(const std::string& text, size_t st
                 const size_t close = text[i + 1] == '(' ? find_matching_paren(text, i + 1)
                                                         : find_matching_brace(text, i + 1);
                 i = close == std::string::npos ? end : std::min(close + 1, end);
+                continue;
+            }
+            // A backquote is part of a word, as $( ) is.
+            if (c == '`' && ends[i] > i) {
+                i = std::min(ends[i], end);
                 continue;
             }
             if (!quotes.quoted(i) &&

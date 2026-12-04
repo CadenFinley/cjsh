@@ -426,6 +426,9 @@ bool test_lexer_quotes() {
     ok = expect(command_analysis::find_command_end("echo $(a; b); c", 0) == 12,
                 "a ; inside $( ) does not end the command") &&
          ok;
+    ok = expect(command_analysis::find_command_end("echo `a; b`; c", 0) == 11,
+                "a ; inside a backquote does not end the command") &&
+         ok;
     for (const char* line :
          {"echo hi # $(this)", "echo hi # `date", "echo \"price: \\$(cost)\"", "echo \\`date"}) {
         const auto errors = interpreter->validate_parameter_expansions({line});
@@ -456,6 +459,7 @@ bool test_lexer_quotes() {
     ok = expect(native_tokens.size() == 2 && posix_tokens.size() == 3,
                 "a dialect change reads the same text again") &&
          ok;
+    ok = expect(tokens_of("echo `a b` c").size() == 3, "a backquote is one token") && ok;
     std::vector<command_analysis::CommentRange> comments;
     (void)command_analysis::sanitize_input_for_analysis("echo \"a # b\" c # it's", &comments);
     ok = expect(comments.size() == 1 && comments.front().start == 15,

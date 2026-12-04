@@ -1769,6 +1769,12 @@ static bool test_lexer_quotes_and_substitutions() {
                             "a quoted } should stay inside the parameter")) {
         return false;
     }
+    // A ; inside a backquote does not end the command.
+    if (!expect_input_style(test_name, "echo `date; lsxyz` x", "`date; lsxyz`",
+                            "cjsh-command-substitution", "failed to locate the backquote",
+                            "a ; inside a backquote should not split the command")) {
+        return false;
+    }
     // A case pattern ) and a ;; do not end the command substitution.
     return expect_command_substitution_style(
         test_name, "echo $(case x in a) echo hi;; esac) x",

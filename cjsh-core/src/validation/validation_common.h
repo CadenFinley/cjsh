@@ -77,6 +77,11 @@ bool is_keyword_token(const std::string& token, const std::string& keyword);
 // The $( ... ), $(( ... )), or backquote substitution that starts at byte begin of
 // text: whether it is closed, and the index of its last byte. std::nullopt when no
 // substitution starts there, for example after a backslash or in a comment.
+// The end of each substitution, backquote, parameter, and arithmetic region, at its
+// start offset, and 0 elsewhere. A command or a word does not end inside one, so a
+// ; or a blank in $( ... ) or `...` is not a separator.
+std::vector<size_t> substitution_ends(const syntax::QuoteMap& quotes);
+
 struct SubstitutionEnd {
     bool closed = false;
     size_t last = 0;
