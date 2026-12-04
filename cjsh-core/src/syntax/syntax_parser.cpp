@@ -154,6 +154,10 @@ std::string here_document_delimiter(std::string_view text, bool& quoted) {
         } else if (ch == '"') {
             quoted = true;
             for (++i; i < text.size() && text[i] != '"'; ++i) {
+                if (text[i] == '\\' && i + 1 < text.size() && text[i + 1] == '\n') {
+                    ++i;  // A line continuation inside double quotes.
+                    continue;
+                }
                 if (text[i] == '\\' && i + 1 < text.size() &&
                     std::string_view("\\\"$`").find(text[i + 1]) != std::string_view::npos) {
                     ++i;

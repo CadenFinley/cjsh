@@ -181,6 +181,9 @@ void test_here_documents() {
                "the split delimiter is EOF, without quotes");
     }
 
+    expect(!error_of("cat <<\"E\\\nOF\"\nx\nEOF\n)\n", posix()).empty(),
+           "a line continuation inside a quoted delimiter is removed, so EOF ends the body");
+
     const std::string nested = "x=$(cat <<E\nhi\nE\n)\necho \"$x\"\n";
     expect(syntax::parse_program(nested, posix()).items.size() == 2,
            "a here-document inside a command substitution");
