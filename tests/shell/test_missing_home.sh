@@ -110,8 +110,21 @@ if ${CC:-cc} -shared -fPIC -o "$NOPW" "$TEST_DIR/nopw.c" 2>/dev/null; then
         (cd "$WORK" && env -u HOME CJSH_CONFIG_HOME='~/x' LD_PRELOAD="$NOPW" \
             DYLD_INSERT_LIBRARIES="$NOPW" "$CJSH_PATH" -c 'cjshopt generate-rc' >/dev/null 2>&1)
         # fc -c needs no history. The editor records the path of the file that it gets.
-        printf '#!/bin/sh\necho "$1" >> "%s/editor.log"\n' "$TEST_DIR" >"$TEST_DIR/editor"
-        chmod +x "$TEST_DIR/editor"
+        # It is a C program from the same compiler as the library: a script would run
+        # /bin/sh, which can have another architecture (arm64e) and fail to load it.
+        cat >"$TEST_DIR/editor.c" <<'EOF_C'
+#include <stdio.h>
+#include <stdlib.h>
+int main(int argc, char** argv) {
+    FILE* log = fopen(getenv("EDITOR_LOG"), "a");
+    if (log == NULL) return 1;
+    fprintf(log, "%s\n", argc > 1 ? argv[1] : "");
+    return fclose(log) == 0 ? 0 : 1;
+}
+EOF_C
+        ${CC:-cc} -o "$TEST_DIR/editor" "$TEST_DIR/editor.c"
+        EDITOR_LOG="$TEST_DIR/editor.log"
+        export EDITOR_LOG
         FC_ERR=$( (cd "$WORK" && no_account -c "fc -e '$TEST_DIR/editor' -c ':'") 2>&1 >/dev/null)
         FC_STATUS=$?
         case $(cat "$TEST_DIR/editor.log" 2>/dev/null) in
