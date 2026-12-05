@@ -377,5 +377,17 @@ else
     FAILED=$((FAILED + 1))
 fi
 
+# A legacy syntax error counts its lines from the start of the script, also in
+# the text of the message.
+printf 'echo a\necho b\nif then\necho c\n' > "$work/lines.sh"
+actual=$("$CJSH_PATH" --no-config "$work/lines.sh" 2>&1)
+case $actual in
+    *"from line 3"*"started on line 3"*) PASSED=$((PASSED + 1)) ;;
+    *)
+        printf 'FAIL: legacy error lines: <%s>\n' "$actual"
+        FAILED=$((FAILED + 1))
+        ;;
+esac
+
 printf 'CJSH_TEST_COUNTS passed=%s failed=%s skipped=0\n' "$PASSED" "$FAILED"
 [ "$FAILED" -eq 0 ]

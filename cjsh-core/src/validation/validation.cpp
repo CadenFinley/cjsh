@@ -597,7 +597,7 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
         std::string msg = "Unclosed '";
         msg += control_token_name(opening_statement);
         msg += "' from line ";
-        msg += std::to_string(opening_line);
+        msg += std::to_string(opening_line + block_line_base);
         msg += " - missing ";
         if (expected_close == ControlToken::Done) {
             msg += "closing '";
@@ -613,18 +613,20 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
         if (opening_statement == ControlToken::BraceOpen ||
             opening_statement == ControlToken::Function) {
             syn_err.error_code = "SYN007";
-            syn_err.suggestion =
-                "Add closing '}' to match the opening on line " + std::to_string(opening_line);
+            syn_err.suggestion = "Add closing '}' to match the opening on line " +
+                                 std::to_string(opening_line + block_line_base);
         } else {
             syn_err.error_code = "SYN001";
             std::string close_name = control_token_name(expected_close);
             syn_err.suggestion = "Add '" + close_name + "' to close the '" +
                                  std::string(control_token_name(opening_statement)) +
-                                 "' that started on line " + std::to_string(opening_line);
+                                 "' that started on line " +
+                                 std::to_string(opening_line + block_line_base);
             if (close_name == "done") {
-                syn_err.message =
-                    "Unclosed '" + std::string(control_token_name(opening_statement)) +
-                    "' from line " + std::to_string(opening_line) + " - missing 'done'";
+                syn_err.message = "Unclosed '" +
+                                  std::string(control_token_name(opening_statement)) +
+                                  "' from line " + std::to_string(opening_line + block_line_base) +
+                                  " - missing 'done'";
             }
             if (encountered_unclosed_quote && syn_err.error_code != "SYN007") {
                 syn_err.related_info.push_back(
