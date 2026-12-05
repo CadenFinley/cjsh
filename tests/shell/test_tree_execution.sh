@@ -27,7 +27,7 @@
 # SOFTWARE.
 
 # The syntax tree decides where each command ends, and runs lists, pipelines, and
-# redirections. Compound commands run on the legacy path.
+# redirections. C3b moves the compound commands to the tree, one kind at a time.
 if [ -n "$CJSH" ]; then CJSH_PATH="$CJSH"; else CJSH_PATH="$(cd "$(dirname "$0")/../../build/release" && pwd)/cjsh"; fi
 work=$(mktemp -d "${TMPDIR:-/tmp}/cjsh-tree-execution.XXXXXX") || exit 1
 trap 'rm -rf "$work"' EXIT
@@ -424,6 +424,44 @@ else
     printf 'FAIL: <<- with a joined line: <%s>\n' "$actual"
     FAILED=$((FAILED + 1))
 fi
+
+# check_tree NAME EXPECTED SCRIPT: run SCRIPT with -c in both dialects. The output
+# must be EXPECTED, and each complete command must run on the tree path.
+check_tree() {
+    for dialect in "" --posix; do
+        rm -f "$work/paths.log"
+        actual=$(CJSH_EXECUTION_PATH_LOG="$work/paths.log" "$CJSH_PATH" --no-config $dialect -c "$3" 2>&1)
+        paths=$(sort -u "$work/paths.log" | tr '\n' ' ')
+        if [ "$actual" = "$2" ] && [ "$paths" = "tree " ]; then
+            PASSED=$((PASSED + 1))
+        else
+            printf 'FAIL: %s (%s, paths <%s>)\nexpected: <%s>\nactual: <%s>\n' "$1" \
+                "${dialect:-native}" "$paths" "$2" "$actual"
+            FAILED=$((FAILED + 1))
+        fi
+    done
+}
+
+# C3b: groups and subshells run from the tree.
+check_tree "a group runs in the current shell" "a
+2" '{ echo a; x=2; }; echo $x'
+check_tree "a subshell keeps its variables" "1
+[]" '( x=1; echo $x ); echo "[$x]"'
+check_tree "a group with a redirection" "b
+a" '{ echo a; } > "$HOME/group.out"; echo b; cat "$HOME/group.out"'
+check_tree "a group in a pipeline" "X
+Y" '{ echo x; echo y; } | tr a-z A-Z'
+check_tree "a subshell reads the pipe" "got q" 'echo q | ( read v; echo got $v )'
+check_tree "a group with a here-document" "here" '{ cat; } <<E
+here
+E'
+check_tree "a group in the background" "bg
+done" '{ echo bg; } & wait; echo done'
+check_tree "a negated group" "0" '! { false; }; echo $?'
+check_tree "errexit ignores the status of a group" "x1" 'set -e; { false && true; }; echo x1'
+check_tree "errexit applies to the status of a subshell" "" 'set -e; (false && true); echo x2'
+check_tree "errexit stops in a group" "" 'set -e; { false; echo no; }; echo no2'
+check_tree "errexit stops in a redirected group" "" 'set -e; { false; echo no; } 2>&1; echo no2'
 
 printf 'CJSH_TEST_COUNTS passed=%s failed=%s skipped=0\n' "$PASSED" "$FAILED"
 [ "$FAILED" -eq 0 ]

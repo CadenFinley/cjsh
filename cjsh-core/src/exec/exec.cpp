@@ -365,6 +365,10 @@ std::string job_display_text(const Command& cmd) {
     if (cmd.args.size() == 2 && cmd.args[0] == "__INTERNAL_BRACE_GROUP__") {
         return "{ " + cmd.args[1] + "; }";
     }
+    if (cmd.args.size() == 2 && cmd.args[0] == "__CJSH_TREE_COMMAND__" && shell &&
+        shell->get_interpreter() != nullptr) {
+        return shell->get_interpreter()->tree_node_text(cmd.args[1]);
+    }
     return join_arguments(cmd.args);
 }
 

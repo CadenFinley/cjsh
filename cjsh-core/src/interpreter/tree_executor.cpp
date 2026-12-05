@@ -321,17 +321,85 @@ std::string render(std::string_view source, size_t begin, size_t end,
     return text;
 }
 
-bool only_simple_commands(const syntax::List& list) {
+// True when the tree path runs this kind of command.
+bool runs_kind_on_tree(syntax::CommandKind kind) {
+    switch (kind) {
+        case syntax::CommandKind::Simple:
+        case syntax::CommandKind::Group:
+        case syntax::CommandKind::Subshell:
+            return true;
+        default:
+            return false;
+    }
+}
+
+// True when the command is a compound command that runs from the tree, not as text.
+bool is_tree_compound(const syntax::Command& command) {
+    return command.kind != syntax::CommandKind::Simple &&
+           command.kind != syntax::CommandKind::Arithmetic &&
+           command.kind != syntax::CommandKind::Test;
+}
+
+// True when the first word of the simple command is an alias name.
+bool starts_with_alias(const syntax::Command& command, std::string_view source) {
+    const auto& aliases = shell->get_aliases();
+    if (aliases.empty() || command.kind != syntax::CommandKind::Simple || command.words.empty()) {
+        return false;
+    }
+    // Line continuations split a literal word into parts. A word with a quote is
+    // never an alias name.
+    std::string name;
+    for (const auto& part : command.words.front().parts) {
+        if (part.kind != syntax::WordPartKind::Literal) {
+            return false;
+        }
+        name.append(source.substr(part.span.begin, part.span.end - part.span.begin));
+    }
+    return aliases.count(name) != 0;
+}
+
+bool list_runs_on_tree(const syntax::List& list, std::string_view source);
+
+bool command_runs_on_tree(const syntax::Command& command, std::string_view source) {
+    if (!runs_kind_on_tree(command.kind) || starts_with_alias(command, source)) {
+        return false;
+    }
+    return std::all_of(command.lists.begin(), command.lists.end(),
+                       [&](const syntax::List& list) { return list_runs_on_tree(list, source); }) &&
+           std::all_of(command.items.begin(), command.items.end(),
+                       [&](const syntax::CaseItem& item) {
+                           return !item.body || list_runs_on_tree(*item.body, source);
+                       }) &&
+           std::all_of(
+               command.children.begin(), command.children.end(),
+               [&](const syntax::Command& child) { return command_runs_on_tree(child, source); });
+}
+
+bool list_runs_on_tree(const syntax::List& list, std::string_view source) {
     for (const auto& item : list.items) {
         for (const auto& pipeline : item.and_or.pipelines) {
             for (const auto& command : pipeline.commands) {
-                if (command.kind != syntax::CommandKind::Simple) {
+                if (!command_runs_on_tree(command, source)) {
                     return false;
                 }
             }
         }
     }
     return true;
+}
+
+// True when a pipeline of the list has a compound command, also [[ ]] or (( )).
+bool list_has_compound(const syntax::List& list) {
+    return std::any_of(list.items.begin(), list.items.end(), [](const syntax::ListItem& item) {
+        return std::any_of(item.and_or.pipelines.begin(), item.and_or.pipelines.end(),
+                           [](const syntax::Pipeline& pipeline) {
+                               return std::any_of(
+                                   pipeline.commands.begin(), pipeline.commands.end(),
+                                   [](const syntax::Command& command) {
+                                       return command.kind != syntax::CommandKind::Simple;
+                                   });
+                           });
+    });
 }
 
 // The terminator of a list item that runs in the background: &, &^, or &^!.
@@ -349,42 +417,26 @@ std::string_view background_terminator(const syntax::ListItem& item, std::string
 // True when the tree path runs the list. Otherwise, the legacy path keeps the
 // behavior that the tree path does not have yet.
 bool runs_on_tree(const syntax::List& list, std::string_view source) {
-    if (!only_simple_commands(list)) {
-        return false;
-    }
     std::vector<Edit> edits;
     EditCollector collector(source, edits);
     collector.list(list);
     if (collector.ambiguous_arithmetic) {
         return false;
     }
-    const auto& aliases = shell->get_aliases();
     for (const auto& item : list.items) {
         // The legacy executor runs only the last pipeline of "a && b &" in the background.
         if (!background_terminator(item, source).empty() && item.and_or.pipelines.size() > 1) {
             return false;
         }
-        for (const auto& pipeline : item.and_or.pipelines) {
-            for (const auto& command : pipeline.commands) {
-                // An alias can change the grammar, so the legacy path expands it first.
-                if (!aliases.empty() && !command.words.empty()) {
-                    // Line continuations split a literal word into parts. A word with
-                    // a quote is never an alias name.
-                    std::string name;
-                    bool literal = true;
-                    for (const auto& part : command.words.front().parts) {
-                        literal = literal && part.kind == syntax::WordPartKind::Literal;
-                        name.append(
-                            source.substr(part.span.begin, part.span.end - part.span.begin));
-                    }
-                    if (literal && aliases.count(name) != 0) {
-                        return false;
-                    }
-                }
-            }
-        }
     }
-    return true;
+    // An alias can change the grammar, so the legacy path expands it first.
+    return list_runs_on_tree(list, source);
+}
+
+// The number of newlines in source between begin and end.
+size_t count_lines(std::string_view source, size_t begin, size_t end) {
+    return static_cast<size_t>(std::count(source.begin() + static_cast<std::ptrdiff_t>(begin),
+                                          source.begin() + static_cast<std::ptrdiff_t>(end), '\n'));
 }
 
 // Append the path of one complete command to the file in CJSH_EXECUTION_PATH_LOG.
@@ -415,7 +467,8 @@ int ShellScriptInterpreter::execute_legacy_text(const std::string& text, size_t 
 // Run the lists and and-or lists of a complete command as the legacy line loop
 // does. Each pipeline goes to the legacy executor as one line of text.
 int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::string_view source,
-                                              size_t begin, size_t line) {
+                                              size_t begin, size_t line,
+                                              const std::string* validation) {
     std::vector<Edit> edits;
     EditCollector(source, edits).list(list);
     // Each here-document becomes "< placeholder", with its body in the legacy parser.
@@ -466,8 +519,16 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
 
     // The legacy executor validated each line of input as a whole. The first
     // pipeline validates the whole complete command, and the others validate nothing.
-    next_block_validation =
-        std::vector<std::string>{render(source, list.span.begin, list.span.end, edits)};
+    // A command with only simple commands is one line, as a $( ) may span lines. The
+    // legacy validator reads a compound command in the lines of the legacy parser.
+    if (validation == nullptr) {
+        next_block_validation = std::vector<std::string>{};
+    } else if (list_has_compound(list)) {
+        next_block_validation = parse_into_lines(*validation);
+    } else {
+        next_block_validation =
+            std::vector<std::string>{render(source, list.span.begin, list.span.end, edits)};
+    }
     struct ValidationScope {
         std::optional<std::vector<std::string>>& value;
         ~ValidationScope() {
@@ -495,6 +556,50 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
                 }
             }
             const auto& pipeline = and_or.pipelines[i];
+            // A failure in a pipeline before && or || is a tested result, not an errexit.
+            Shell::ErrexitScope scope(shell.get(), i + 1 < and_or.pipelines.size());
+            input_stop_depth = 0;
+            // A compound command alone runs here. Its own commands apply errexit.
+            if (pipeline.commands.size() == 1 && terminator.empty() && !pipeline.negated &&
+                pipeline.span.begin == pipeline.commands.front().span.begin &&
+                is_tree_compound(pipeline.commands.front()) &&
+                pipeline.commands.front().kind != syntax::CommandKind::Subshell &&
+                pipeline.commands.front().redirections.empty()) {
+                const syntax::Command& command = pipeline.commands.front();
+                // An empty block runs only the pending validation of this complete command.
+                if (next_block_validation && !next_block_validation->empty()) {
+                    next_block_line_base = line_at(pipeline.span.begin);
+                    last_code = execute_block({}, false, true);
+                    if (input_stop_depth == block_depth() + 1) {
+                        return last_code;
+                    }
+                }
+                next_block_validation = std::vector<std::string>{};
+                if (shell->get_shell_option(ShellOption::Noexec)) {
+                    return 0;
+                }
+                last_code =
+                    set_last_status(execute_compound(command, source, line_at(command.span.begin)));
+                if (control_flow.pending() || cjsh_env::exit_requested() ||
+                    input_stop_depth == block_depth() + 1 ||
+                    shell_script_interpreter::detail::is_terminating_signal_exit_code(last_code) ||
+                    parameter_expansion_failed()) {
+                    return last_code;
+                }
+                continue;
+            }
+            const size_t pipeline_line = line_at(pipeline.span.begin);
+            // Each compound stage becomes "__CJSH_TREE_COMMAND__ ID" with its redirections.
+            std::vector<size_t> nodes;
+            struct NodeScope {
+                std::unordered_map<size_t, TreeNode>& table;
+                std::vector<size_t>& ids;
+                ~NodeScope() {
+                    for (const size_t id : ids) {
+                        (void)table.erase(id);
+                    }
+                }
+            } node_scope{tree_nodes, nodes};
             std::string text;
             if (pipeline.commands.empty()) {
                 text = render(source, pipeline.span.begin, pipeline.span.end, edits);
@@ -506,6 +611,18 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
                         text += " " + pipeline.operators[c - 1] + " ";
                     }
                     const syntax::Command& command = pipeline.commands[c];
+                    if (is_tree_compound(command)) {
+                        const size_t id = next_tree_node++;
+                        tree_nodes[id] = {&command, source, line_at(command.span.begin)};
+                        nodes.push_back(id);
+                        text += "__CJSH_TREE_COMMAND__ " + std::to_string(id);
+                        for (const auto& redirection : command.redirections) {
+                            text += ' ';
+                            text +=
+                                render(source, redirection.span.begin, redirection.span.end, edits);
+                        }
+                        continue;
+                    }
                     text += render(source, command.span.begin, command.span.end, edits);
                     // The legacy line executor trims blanks at the end of a line, also
                     // an escaped one. A quoted blank has the same meaning.
@@ -523,12 +640,9 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
                 text += ' ';
                 text += terminator;
             }
-            // A failure in a pipeline before && or || is a tested result, not an errexit.
-            Shell::ErrexitScope scope(shell.get(), i + 1 < and_or.pipelines.size());
-            next_block_line_base = line_at(pipeline.span.begin);
+            next_block_line_base = pipeline_line;
             // The dispatch sent a command whose first word is an alias to the legacy
             // path. In POSIX mode, an alias from earlier in this command does not expand.
-            input_stop_depth = 0;
             last_code = execute_block({text}, false, true);
             next_block_validation = std::vector<std::string>{};
             if (control_flow.pending() || cjsh_env::exit_requested() ||
@@ -599,7 +713,8 @@ int ShellScriptInterpreter::execute_source(const std::string& source) {
         input_stop_depth = 0;
         if (!legacy_only && runs_on_tree(*command, view)) {
             log_execution_path("tree");
-            status = execute_tree_list(*command, view, begin - base, text_line);
+            const std::string text = source.substr(begin, end - begin);
+            status = execute_tree_list(*command, view, begin - base, text_line, &text);
         } else {
             status = execute_legacy_text(source.substr(begin, end - begin), text_line);
         }
@@ -618,4 +733,44 @@ int ShellScriptInterpreter::execute_source(const std::string& source) {
             tree.emplace(std::string_view(source).substr(base), rules);
         }
     }
+}
+
+int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
+                                             std::string_view source, size_t line) {
+    // Run a nested list of this command. Its lines count from the command.
+    const auto run = [&](const syntax::List& list) {
+        return execute_tree_list(list, source, command.span.begin, line, nullptr);
+    };
+    switch (command.kind) {
+        case syntax::CommandKind::Group:
+            return run(command.lists.front());
+        case syntax::CommandKind::Subshell:
+            return execute_subshell_body([&] { return run(command.lists.front()); });
+        default:
+            return 1;
+    }
+}
+
+int ShellScriptInterpreter::run_tree_node(const std::string& id) {
+    const auto it = tree_nodes.find(static_cast<size_t>(std::strtoull(id.c_str(), nullptr, 10)));
+    if (it == tree_nodes.end()) {
+        return 1;
+    }
+    const TreeNode node = it->second;
+    int status = execute_compound(*node.command, node.source, node.line);
+    tree_status_exempt = node.command->kind != syntax::CommandKind::Subshell;
+    // Errexit in the body stops the input of the block that runs this command.
+    if (input_stop_depth == block_depth() + 1) {
+        status = stop_input(status);
+    }
+    return status;
+}
+
+std::string ShellScriptInterpreter::tree_node_text(const std::string& id) const {
+    const auto it = tree_nodes.find(static_cast<size_t>(std::strtoull(id.c_str(), nullptr, 10)));
+    if (it == tree_nodes.end()) {
+        return id;
+    }
+    const syntax::Span span = it->second.command->span;
+    return std::string(it->second.source.substr(span.begin, span.end - span.begin));
 }

@@ -34,6 +34,8 @@
 #include "double_bracket_command.h"
 #include "error_out.h"
 #include "internal_subshell_command.h"
+#include "interpreter.h"
+#include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
 
@@ -41,7 +43,7 @@ namespace runtime_commands {
 
 bool is_runtime_command_name(std::string_view command_name) {
     return command_name == "[[" || command_name == "__INTERNAL_SUBSHELL__" ||
-           command_name == "__INTERNAL_BRACE_GROUP__";
+           command_name == "__INTERNAL_BRACE_GROUP__" || command_name == "__CJSH_TREE_COMMAND__";
 }
 
 int execute_runtime_command(const std::vector<std::string>& command_args, Shell* shell) {
@@ -67,6 +69,10 @@ int execute_runtime_command(const std::vector<std::string>& command_args, Shell*
     }
     if (command_name == "__INTERNAL_BRACE_GROUP__") {
         return internal_brace_group_command(command_args, shell);
+    }
+    if (command_name == "__CJSH_TREE_COMMAND__" && command_args.size() == 2 &&
+        shell->get_interpreter() != nullptr) {
+        return shell->get_interpreter()->run_tree_node(command_args[1]);
     }
 
     return 1;

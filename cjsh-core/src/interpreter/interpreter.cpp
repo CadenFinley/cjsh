@@ -599,6 +599,12 @@ VariableManager& ShellScriptInterpreter::get_variable_manager() {
 // its status, not variable or directory mutations made while running the body.
 int ShellScriptInterpreter::execute_subshell(const std::string& subshell_content,
                                              bool preexpanded) {
+    return execute_subshell_body([&] {
+        return execute_block(parser->parse_into_lines(subshell_content), true, preexpanded);
+    });
+}
+
+int ShellScriptInterpreter::execute_subshell_body(cjsh::FunctionRef<int()> body) {
     pid_t pid = fork();
     if (pid == 0) {
         // without job control, stay in the shell's group so a group SIGINT reaches us.
@@ -609,8 +615,7 @@ int ShellScriptInterpreter::execute_subshell(const std::string& subshell_content
 
         int exit_code = 0;
         try {
-            exit_code =
-                execute_block(parser->parse_into_lines(subshell_content), true, preexpanded);
+            exit_code = body();
         } catch (...) {
             // Run the EXIT trap below, as bash and dash do after an error.
             exit_code = exec_utils::exception_exit_status();
@@ -2069,7 +2074,13 @@ int ShellScriptInterpreter::execute_block(const std::vector<std::string>& lines,
                                 (!cmd_text.empty() && cmd_text[0] == '!' &&
                                  (cmd_text.size() == 1 ||
                                   std::isspace(static_cast<unsigned char>(cmd_text[1])))));
+                        tree_status_exempt = false;
                         code = execute_simple_or_pipeline_impl(cmd_text, true);
+                        // A compound command from the tree applied errexit to its commands.
+                        if (std::exchange(tree_status_exempt, false)) {
+                            last_result_errexit_exempt = true;
+                            last_result_err_trap_handled = true;
+                        }
                     } catch (const std::runtime_error&) {
                         code = 1;
                     }
