@@ -265,6 +265,27 @@ Parser::DepthGuard Parser::enter(size_t offset) {
     return DepthGuard{&depth_};
 }
 
+bool Parser::resume_at(size_t offset, ResumeKind kind) {
+    if (resume_ == nullptr) {
+        return false;
+    }
+    const auto found = resume_->offsets.find(offset * 4 + static_cast<size_t>(kind));
+    if (found == resume_->offsets.end()) {
+        return false;
+    }
+    peeked_.reset();
+    pos_ = found->second;
+    return true;
+}
+
+// More text cannot change the construct before position, unless a here-document
+// body is open or waits for its line.
+void Parser::save_resume(size_t offset, ResumeKind kind, size_t position) {
+    if (resume_ != nullptr && !open_here_document_ && pending_here_documents_.empty()) {
+        resume_->offsets[offset * 4 + static_cast<size_t>(kind)] = position;
+    }
+}
+
 void Parser::check_interrupt() {
     ++interrupt_checks_;
     if (interrupted_ && interrupted_()) {
@@ -1026,6 +1047,9 @@ void Parser::read_here_document(HereDocument& document) {
     }
     // dash and bash accept a body that ends at the end of the input.
     open_here_document_ = true;
+    open_delimiter_ = document.delimiter;
+    open_strip_tabs_ = document.strip_tabs;
+    open_quoted_ = document.quoted;
     document.body.end = pos_;
     record(RegionKind::HereDocumentBody, document.body, false);
 }
@@ -1275,14 +1299,9 @@ List Parser::parse_list(bool top_level) {
     // A completeness check does not read the complete lines of this list again.
     // It does not use the tree, so the list gets one empty item for those lines.
     const size_t key = list.span.begin;
-    if (resume_ != nullptr && !top_level) {
-        const auto found = resume_->find(key);
-        if (found != resume_->end()) {
-            peeked_.reset();
-            pos_ = found->second;
-            list.items.emplace_back();
-            skip_newlines();
-        }
+    if (!top_level && resume_at(key, ResumeKind::List)) {
+        list.items.emplace_back();
+        skip_newlines();
     }
     while ((!top_level || peek().kind != TokenKind::Newline) && !at_list_end()) {
         ListItem item;
@@ -1300,9 +1319,7 @@ List Parser::parse_list(bool top_level) {
         if (!top_level && peek().kind == TokenKind::Newline) {
             // The lexer read the newline and its here-document bodies. More text
             // cannot change the lines before pos_, unless a body is still open.
-            if (resume_ != nullptr && !open_here_document_) {
-                (*resume_)[key] = pos_;
-            }
+            save_resume(key, ResumeKind::List, pos_);
             skip_newlines();
             more = true;
         }
@@ -1325,9 +1342,19 @@ List Parser::parse_compound_list(std::string_view closer) {
 
 AndOr Parser::parse_and_or() {
     AndOr and_or;
+    const size_t key = peek().span.begin;
+    if (resume_at(key, ResumeKind::AndOr)) {
+        // A completeness check jumps over the pipelines before the last && or ||.
+        and_or.pipelines.emplace_back();
+        and_or.operators.emplace_back("&&");
+        skip_newlines();
+    }
     and_or.pipelines.push_back(parse_pipeline());
     while (peek_operator("&&") || peek_operator("||")) {
         and_or.operators.emplace_back(next().text);
+        if (peek().kind == TokenKind::Newline) {
+            save_resume(key, ResumeKind::AndOr, pos_);
+        }
         skip_newlines();
         and_or.pipelines.push_back(parse_pipeline());
     }
@@ -1338,7 +1365,13 @@ AndOr Parser::parse_and_or() {
 Pipeline Parser::parse_pipeline() {
     Pipeline pipeline;
     pipeline.span.begin = peek().span.begin;
-    if (rules_.time_keyword && peek_keyword("time")) {
+    const size_t key = pipeline.span.begin;
+    if (resume_at(key, ResumeKind::Pipeline)) {
+        // A completeness check jumps over the commands before the last |.
+        pipeline.commands.emplace_back();
+        pipeline.operators.emplace_back("|");
+        skip_newlines();
+    } else if (rules_.time_keyword && peek_keyword("time")) {
         pipeline.span.end = next().span.end;
         if (peek_keyword("-p")) {
             pipeline.span.end = next().span.end;
@@ -1359,10 +1392,13 @@ Pipeline Parser::parse_pipeline() {
         ++bangs;
         next();
     }
-    pipeline.negated = bangs % 2 == 1;
+    pipeline.negated = pipeline.negated || bangs % 2 == 1;
     pipeline.commands.push_back(parse_command());
     while (peek_operator("|") || peek_operator("|&")) {
         pipeline.operators.emplace_back(next().text);
+        if (peek().kind == TokenKind::Newline) {
+            save_resume(key, ResumeKind::Pipeline, pos_);
+        }
         skip_newlines();
         pipeline.commands.push_back(parse_command());
     }
@@ -1426,6 +1462,13 @@ Command Parser::parse_command() {
 Command Parser::parse_simple_command() {
     Command command;
     command.span = {peek().span.begin, peek().span.begin};
+    const size_t key = command.span.begin;
+    if (resume_at(key, ResumeKind::Command)) {
+        // A completeness check jumps over the words before the last line continuation.
+        // The first word decides how the parser reads array assignments.
+        command.words.push_back(resume_->first_words[key]);
+        command.words.emplace_back();
+    }
     for (;;) {
         if (at_redirection()) {
             command.redirections.push_back(parse_redirection());
@@ -1460,6 +1503,15 @@ Command Parser::parse_simple_command() {
         }
         command.span.end = word.span.end;
         command.words.push_back(std::move(word.word));
+        // A line continuation between two words. One word can still start a function.
+        if (resume_ != nullptr && command.words.size() >= 2) {
+            const size_t next_begin = peek().span.begin;
+            if (source_.substr(command.span.end, next_begin - command.span.end).find('\n') !=
+                std::string_view::npos) {
+                resume_->first_words[key] = command.words.front();
+                save_resume(key, ResumeKind::Command, next_begin);
+            }
+        }
     }
     if (command.words.empty() && command.assignments.empty() && command.redirections.empty()) {
         unexpected(peek());
@@ -1744,6 +1796,23 @@ std::optional<Command> Parser::parse_arithmetic_command() {
     return std::nullopt;
 }
 
+namespace {
+
+// True when an unquoted here-document line ends with a line continuation: an odd
+// number of backslashes before the newline.
+bool ends_with_continuation(std::string_view text, bool quoted) {
+    if (quoted || text.empty() || text.back() != '\n') {
+        return false;
+    }
+    size_t backslashes = 0;
+    while (backslashes + 1 < text.size() && text[text.size() - 2 - backslashes] == '\\') {
+        ++backslashes;
+    }
+    return backslashes % 2 == 1;
+}
+
+}  // namespace
+
 bool CompletenessCheck::complete(std::string_view text, const GrammarRules& rules) {
     if (rules_ && std::memcmp(&*rules_, &rules, sizeof(GrammarRules)) != 0) {
         reset();
@@ -1754,6 +1823,22 @@ bool CompletenessCheck::complete(std::string_view text, const GrammarRules& rule
     // the rest of the command with the native rules.
     const GrammarRules effective =
         extended_ ? grammar_rules(config::ShellDialect::Cjsh, rules.extended_glob) : rules;
+    // Inside an open here-document body, only the delimiter line can end the body.
+    if (open_document_ && text.size() > open_document_->size) {
+        std::string_view line = text.substr(open_document_->size);
+        if (line.find('\n') == line.size() - 1 &&
+            !ends_with_continuation(line, open_document_->quoted)) {
+            line.remove_suffix(1);
+            if (open_document_->strip_tabs) {
+                line.remove_prefix(std::min(line.find_first_not_of('\t'), line.size()));
+            }
+            if (line != open_document_->delimiter) {
+                open_document_->size = text.size();
+                return false;
+            }
+        }
+    }
+    open_document_.reset();
     Parser parser(text, effective);
     parser.resume_ = &resume_;
     empty_ = true;
@@ -1764,7 +1849,7 @@ bool CompletenessCheck::complete(std::string_view text, const GrammarRules& rule
     } catch (const SyntaxError& error) {
         if (parser.not_available_ && !extended_) {
             extended_ = true;
-            resume_.clear();
+            resume_ = {};
             return complete(text, rules);
         }
         empty_ = false;
@@ -1772,8 +1857,16 @@ bool CompletenessCheck::complete(std::string_view text, const GrammarRules& rule
         // unexpected newline is such an error, also when it ends the text.
         return parser.pos_ < text.size() || parser.newline_error_ == error.offset();
     }
+    if (parser.open_here_document_) {
+        // A continued last line can join the next line into the delimiter.
+        if (!ends_with_continuation(text, parser.open_quoted_)) {
+            open_document_ = OpenDocument{text.size(), parser.open_delimiter_,
+                                          parser.open_strip_tabs_, parser.open_quoted_};
+        }
+        return false;
+    }
     // A line continuation at the end joins the next line to this one.
-    return !parser.open_here_document_ && parser.continuation_end_ != text.size();
+    return parser.continuation_end_ != text.size();
 }
 
 List parse_program(std::string_view source, const GrammarRules& rules) {

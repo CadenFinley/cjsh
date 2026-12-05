@@ -67,6 +67,14 @@ class ParseInterrupted : public std::runtime_error {
     }
 };
 
+// The places where a completeness check starts to read again. Each key is an offset
+// and a kind (list, and-or list, pipeline, or simple command). Each value is the
+// offset after the last line of that construct that more text cannot change.
+struct ResumePoints {
+    std::unordered_map<size_t, size_t> offsets;
+    std::unordered_map<size_t, Word> first_words;  // the first word of a simple command
+};
+
 // One lexer and recursive-descent parser for the shell grammar. Each byte of the
 // source is read a constant number of times, except that a $(( that is not
 // arithmetic is read again as a command substitution.
@@ -219,9 +227,19 @@ class Parser {
     // The text of literal words split by line continuations. A deque keeps each
     // string at the same address, so a token can keep a view of it.
     std::deque<std::string> joined_words_;
-    // A completeness check reads these. For each open compound list, by the
-    // offset of the list, resume_ holds the offset after its last complete line.
-    std::unordered_map<size_t, size_t>* resume_ = nullptr;
+    // A completeness check reads these.
+    enum class ResumeKind : std::uint8_t {
+        List,
+        AndOr,
+        Pipeline,
+        Command
+    };
+    bool resume_at(size_t offset, ResumeKind kind);
+    void save_resume(size_t offset, ResumeKind kind, size_t position);
+    ResumePoints* resume_ = nullptr;
+    std::string open_delimiter_;  // the delimiter of the body that ended at the end
+    bool open_strip_tabs_ = false;
+    bool open_quoted_ = false;
     bool open_here_document_ = false;      // a here-document body ended at the end of the source
     mutable bool not_available_ = false;   // the rules rejected an extension
     size_t continuation_end_ = 0;          // the offset after the last line continuation
@@ -244,13 +262,24 @@ class CompletenessCheck {
 
     // Forget the last text. Call this before the text of a new command.
     void reset() {
-        resume_.clear();
+        resume_ = {};
         extended_ = false;
+        open_document_.reset();
     }
 
    private:
-    std::unordered_map<size_t, size_t> resume_;
+    ResumePoints resume_;
     std::optional<GrammarRules> rules_;
+    // After a check that ended inside a here-document body: the size of the text,
+    // the delimiter, <<-, and a quoted delimiter. A line that cannot end the body
+    // needs no new parse.
+    struct OpenDocument {
+        size_t size = 0;
+        std::string delimiter;
+        bool strip_tabs = false;
+        bool quoted = false;
+    };
+    std::optional<OpenDocument> open_document_;
     bool empty_ = true;
     bool extended_ = false;  // the text has an extension that the rules reject
 };

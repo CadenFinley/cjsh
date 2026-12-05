@@ -509,13 +509,15 @@ std::string verdicts(std::string_view source, const syntax::GrammarRules& rules)
     return result;
 }
 
-// The time to check a function of n lines after each line.
-double completeness_time(size_t lines) {
-    std::string source = "f() {\n";
+// The time to check a text after each line. The text has a first line, lines
+// copies of line, and a last line.
+double completeness_time(const std::string& first, const std::string& line, size_t lines,
+                         const std::string& last) {
+    std::string source = first;
     for (size_t i = 0; i < lines; ++i) {
-        source += "  x=" + std::to_string(i) + "\n";
+        source += line;
     }
-    source += "}\n";
+    source += last;
     return fastest_run([&source] {
         syntax::CompletenessCheck check;
         size_t complete = 0;
@@ -524,7 +526,7 @@ double completeness_time(size_t lines) {
             complete +=
                 check.complete(std::string_view(source).substr(0, end + 1), native()) ? 1 : 0;
         }
-        expect(complete == 1, "the function is complete only after its last line");
+        expect(complete == 1, "the text is complete only after its last line");
     });
 }
 
@@ -548,6 +550,13 @@ void test_completeness() {
              Row{"echo a |\ncat\n", ".C"},
              Row{"echo a &&\necho b\n", ".C"},
              Row{"case a in\na) echo a;;\nesac\n", "..C"},
+             // The check jumps over the lines before the last &&, |, or continuation.
+             Row{"a &&\nb ||\nc\n", "..C"},
+             Row{"a |\nb |\nc\n", "..C"},
+             Row{"echo a \\\n'b' \\\nc\n", "..C"},
+             Row{"declare x \\\ny \\\na=(1 2)\n", "..C"},
+             Row{"cat <<EOF\nx\nEO\\\nF\n", "...C"},
+             Row{"cat <<-E\nx\n\tE\n", "..C"},
              // An extension that POSIX mode rejects does not end the command.
              Row{"case a in\na) echo a;&\nb) echo b;;\nesac\n", "...C"},
              // An error that more input cannot correct ends the command.
@@ -569,11 +578,25 @@ void test_completeness() {
     // A check after each line reads each line a constant number of times. For
     // 8 times the lines, that takes about 8 times as long. A new parse of the
     // whole text after each line takes about 28 times as long.
-    const double small = completeness_time(250);
-    const double large = completeness_time(2000);
-    expect(large < small * 16, "completeness checks of 2,000 lines take " +
-                                   std::to_string(large / small) +
-                                   " times as long as 250 lines (limit 16)");
+    struct Growth {
+        const char* name;
+        std::string first;
+        std::string line;
+        std::string last;
+    };
+    for (const Growth& growth : {
+             Growth{"a function", "f() {\n", "  x=1\n", "}\n"},
+             Growth{"line continuations", ":", " \"a\" \\\n", " end\n"},
+             Growth{"an && list", "", "true &&\n", "true\n"},
+             Growth{"a pipeline", "", "cat |\n", "cat\n"},
+             Growth{"a here-document", "cat <<E\n", "body\n", "E\n"},
+         }) {
+        const double small = completeness_time(growth.first, growth.line, 250, growth.last);
+        const double large = completeness_time(growth.first, growth.line, 2000, growth.last);
+        expect(large < small * 16, std::string("completeness checks of 2,000 lines of ") +
+                                       growth.name + " take " + std::to_string(large / small) +
+                                       " times as long as 250 lines (limit 16)");
+    }
 }
 
 void test_word_scanner() {
