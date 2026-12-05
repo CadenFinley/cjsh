@@ -31,6 +31,7 @@
 #include <algorithm>
 #include <climits>
 #include <cstddef>
+#include <cstring>
 #include <deque>
 #include <initializer_list>
 #include <iterator>
@@ -38,11 +39,13 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
 
 #include "grammar_rules.h"
+#include "shell_dialect.h"
 #include "syntax_tree.h"
 
 namespace syntax {
@@ -219,6 +222,7 @@ void Parser::fail(const std::string& message, size_t offset) const {
 }
 
 void Parser::not_available(const std::string& what, size_t offset) const {
+    not_available_ = true;
     fail(what + " is not available in POSIX mode", offset);
 }
 
@@ -299,6 +303,7 @@ void Parser::skip_blanks() {
         } else if (ch == '\\' && pos_ + 1 < source_.size() && source_[pos_ + 1] == '\n') {
             record(RegionKind::Escape, {pos_, pos_ + 2});
             pos_ += 2;
+            continuation_end_ = pos_;
         } else {
             break;
         }
@@ -474,6 +479,7 @@ Word Parser::scan_word() {
                        pos_ + 1 < source_.size());
                 if (pos_ + 1 < source_.size() && source_[pos_ + 1] == '\n') {
                     pos_ += 2;
+                    continuation_end_ = pos_;
                 } else {
                     WordPart part;
                     part.kind = WordPartKind::Escape;
@@ -1019,6 +1025,7 @@ void Parser::read_here_document(HereDocument& document) {
         }
     }
     // dash and bash accept a body that ends at the end of the input.
+    open_here_document_ = true;
     document.body.end = pos_;
     record(RegionKind::HereDocumentBody, document.body, false);
 }
@@ -1262,6 +1269,18 @@ List Parser::parse_list(bool top_level) {
         skip_newlines();
     }
     list.span = {peek().span.begin, peek().span.begin};
+    // A completeness check does not read the complete lines of this list again.
+    // It does not use the tree, so the list gets one empty item for those lines.
+    const size_t key = list.span.begin;
+    if (resume_ != nullptr && !top_level) {
+        const auto found = resume_->find(key);
+        if (found != resume_->end()) {
+            peeked_.reset();
+            pos_ = found->second;
+            list.items.emplace_back();
+            skip_newlines();
+        }
+    }
     while ((!top_level || peek().kind != TokenKind::Newline) && !at_list_end()) {
         ListItem item;
         item.and_or = parse_and_or();
@@ -1276,6 +1295,11 @@ List Parser::parse_list(bool top_level) {
         list.span.end = item.span.end;
         list.items.push_back(std::move(item));
         if (!top_level && peek().kind == TokenKind::Newline) {
+            // The lexer read the newline and its here-document bodies. More text
+            // cannot change the lines before pos_, unless a body is still open.
+            if (resume_ != nullptr && !open_here_document_) {
+                (*resume_)[key] = pos_;
+            }
             skip_newlines();
             more = true;
         }
@@ -1715,6 +1739,37 @@ std::optional<Command> Parser::parse_arithmetic_command() {
     pos_ = open.span.end;
     peeked_ = std::move(open);
     return std::nullopt;
+}
+
+bool CompletenessCheck::complete(std::string_view text, const GrammarRules& rules) {
+    if (rules_ && std::memcmp(&*rules_, &rules, sizeof(GrammarRules)) != 0) {
+        reset();
+    }
+    rules_ = rules;
+    // The legacy path runs some extensions in POSIX mode, such as ;& in case. An
+    // extension that the rules reject does not end the command, so the check reads
+    // the rest of the command with the native rules.
+    const GrammarRules effective =
+        extended_ ? grammar_rules(config::ShellDialect::Cjsh, rules.extended_glob) : rules;
+    Parser parser(text, effective);
+    parser.resume_ = &resume_;
+    empty_ = true;
+    try {
+        while (parser.next_complete_command()) {
+            empty_ = false;
+        }
+    } catch (const SyntaxError&) {
+        if (parser.not_available_ && !extended_) {
+            extended_ = true;
+            resume_.clear();
+            return complete(text, rules);
+        }
+        empty_ = false;
+        // An error before the end of the text stays when more lines come.
+        return parser.pos_ < text.size();
+    }
+    // A line continuation at the end joins the next line to this one.
+    return !parser.open_here_document_ && parser.continuation_end_ != text.size();
 }
 
 List parse_program(std::string_view source, const GrammarRules& rules) {

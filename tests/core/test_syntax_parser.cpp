@@ -498,6 +498,80 @@ void test_interrupts() {
     expect(interrupted && calls == 1 && commands < 25000, "a true check stops the parse");
 }
 
+// The verdict after each line of a text that grows one line at a time.
+std::string verdicts(std::string_view source, const syntax::GrammarRules& rules) {
+    syntax::CompletenessCheck check;
+    std::string result;
+    for (size_t end = source.find('\n'); end != std::string_view::npos;
+         end = source.find('\n', end + 1)) {
+        result += check.complete(source.substr(0, end + 1), rules) ? 'C' : '.';
+    }
+    return result;
+}
+
+// The time to check a function of n lines after each line.
+double completeness_time(size_t lines) {
+    std::string source = "f() {\n";
+    for (size_t i = 0; i < lines; ++i) {
+        source += "  x=" + std::to_string(i) + "\n";
+    }
+    source += "}\n";
+    return fastest_run([&source] {
+        syntax::CompletenessCheck check;
+        size_t complete = 0;
+        for (size_t end = source.find('\n'); end != std::string::npos;
+             end = source.find('\n', end + 1)) {
+            complete +=
+                check.complete(std::string_view(source).substr(0, end + 1), native()) ? 1 : 0;
+        }
+        expect(complete == 1, "the function is complete only after its last line");
+    });
+}
+
+void test_completeness() {
+    struct Row {
+        const char* source;
+        const char* verdicts;  // C: complete after this line, .: more input
+    };
+    for (const Row& row : {
+             Row{"echo a\n", "C"},
+             Row{"if true\nthen echo a\nfi\n", "..C"},
+             Row{"f() {\n  echo a\n\n  echo b\n}\n", "....C"},
+             Row{"while :\ndo\n  if x; then\n    y\n  fi\ndone\n", ".....C"},
+             Row{"cat <<E\nbody\nE\n", "..C"},
+             Row{"cat <<E; cat <<F\nx\nE\ny\nF\n", "....C"},
+             Row{"echo a \\\nb\n", ".C"},
+             Row{"echo a\\\\\n", "C"},
+             Row{"# comment \\\necho b\n", "CC"},
+             Row{"echo 'a\nb'\n", ".C"},
+             Row{"x=$(\necho a\n)\n", "..C"},
+             Row{"echo a |\ncat\n", ".C"},
+             Row{"echo a &&\necho b\n", ".C"},
+             Row{"case a in\na) echo a;;\nesac\n", "..C"},
+             // An extension that POSIX mode rejects does not end the command.
+             Row{"case a in\na) echo a;&\nb) echo b;;\nesac\n", "...C"},
+             // An error that more input cannot correct ends the command.
+             Row{"fi\n", "C"},
+             Row{"echo )\n", "C"},
+             Row{"if true; then fi\n", "C"},
+         }) {
+        for (const auto& rules : {native(), posix()}) {
+            const std::string actual = verdicts(row.source, rules);
+            expect(actual == row.verdicts, std::string("completeness of ") + row.source + ": " +
+                                               actual + " (expected " + row.verdicts + ")");
+        }
+    }
+
+    // A check after each line reads each line a constant number of times. For
+    // 8 times the lines, that takes about 8 times as long. A new parse of the
+    // whole text after each line takes about 28 times as long.
+    const double small = completeness_time(250);
+    const double large = completeness_time(2000);
+    expect(large < small * 16, "completeness checks of 2,000 lines take " +
+                                   std::to_string(large / small) +
+                                   " times as long as 250 lines (limit 16)");
+}
+
 void test_word_scanner() {
     using syntax::Quote;
     const auto at = [](const syntax::QuoteMap& map, std::string_view source, std::string_view what,
@@ -695,6 +769,7 @@ int main() {
     test_line_continuations();
     test_native_line_continuations();
     test_interrupts();
+    test_completeness();
     test_word_scanner();
     if (failures != 0) {
         (void)std::fprintf(stderr, "%zu of %zu syntax parser checks failed\n", failures, checks);

@@ -1,0 +1,118 @@
+#!/usr/bin/env sh
+
+# test_tree_execution.sh
+#
+# This file is part of cjsh, CJ's Shell
+#
+# MIT License
+#
+# Copyright (c) 2026 Caden Finley
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
+# The syntax tree decides where each command ends, and runs lists, pipelines, and
+# redirections. Compound commands run on the legacy path.
+if [ -n "$CJSH" ]; then CJSH_PATH="$CJSH"; else CJSH_PATH="$(cd "$(dirname "$0")/../../build/release" && pwd)/cjsh"; fi
+work=$(mktemp -d "${TMPDIR:-/tmp}/cjsh-tree-execution.XXXXXX") || exit 1
+trap 'rm -rf "$work"' EXIT
+export HOME="$work" CJSH_HISTORY_FILE="$work/history"
+PASSED=0
+FAILED=0
+
+# check NAME EXPECTED SCRIPT MODES: run SCRIPT in both dialects from each mode
+# (file, stdin, command). Standard error goes to the output.
+check() {
+    name=$1 expected=$2 script=$3 modes=$4
+    printf '%s\n' "$script" > "$work/script.sh"
+    for dialect in "" --posix; do
+        for mode in $modes; do
+            case $mode in
+                file) actual=$("$CJSH_PATH" --no-config $dialect "$work/script.sh" 2>&1) ;;
+                stdin) actual=$("$CJSH_PATH" --no-config $dialect < "$work/script.sh" 2>&1) ;;
+                command) actual=$("$CJSH_PATH" --no-config $dialect -c "$script" 2>&1) ;;
+            esac
+            if [ "$actual" = "$expected" ]; then
+                PASSED=$((PASSED + 1))
+            else
+                printf 'FAIL: %s (%s %s)\nexpected: <%s>\nactual: <%s>\n' "$name" \
+                    "${dialect:-native}" "$mode" "$expected" "$actual"
+                FAILED=$((FAILED + 1))
+            fi
+        done
+    done
+}
+
+# The fastest of three runs of cjsh with FILE on standard input, in seconds.
+fastest_stdin_run() {
+    python3 -c '
+import subprocess, sys, time
+best = None
+for _ in range(3):
+    with open(sys.argv[2], "rb") as source:
+        start = time.perf_counter()
+        subprocess.run([sys.argv[1], "--no-config"], stdin=source, stdout=subprocess.DEVNULL)
+        elapsed = time.perf_counter() - start
+    best = elapsed if best is None else min(best, elapsed)
+print(best)' "$CJSH_PATH" "$1"
+}
+
+# Standard input: the tree decides when the text holds a complete command.
+check "a comment that ends in a backslash" "d" '# c \
+echo d' stdin
+check "a command reads the line after a here-document" "body
+[next]" 'cat <<E; read y; echo "[$y]"
+body
+E
+next' stdin
+check "a line continuation joins the next line" "a b" 'echo a \
+b' stdin
+check "a POSIX extension does not end a command" "a
+b" 'case a in
+a) echo a;&
+b) echo b;;
+esac' stdin
+
+# The completeness check reads each line of an open function a constant number
+# of times. A new parse of the whole text after each line takes about 16 times
+# as long for 4 times the lines.
+for lines in 250 1000; do
+    {
+        echo 'big() {'
+        i=0
+        while [ "$i" -lt "$lines" ]; do
+            echo "  x=$i"
+            i=$((i + 1))
+        done
+        echo '}'
+        echo 'big; echo "$x"'
+    } > "$work/big$lines.sh"
+done
+small=$(fastest_stdin_run "$work/big250.sh")
+large=$(fastest_stdin_run "$work/big1000.sh")
+if python3 -c 'import sys; sys.exit(0 if float(sys.argv[2]) < 8 * float(sys.argv[1]) else 1)' \
+    "$small" "$large"; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: a piped function of 1,000 lines took %s s, and 250 lines %s s (limit 8 times)\n' \
+        "$large" "$small"
+    FAILED=$((FAILED + 1))
+fi
+
+printf 'CJSH_TEST_COUNTS passed=%s failed=%s skipped=0\n' "$PASSED" "$FAILED"
+[ "$FAILED" -eq 0 ]

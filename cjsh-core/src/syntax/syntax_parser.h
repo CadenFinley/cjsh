@@ -95,6 +95,8 @@ class Parser {
     static WordScan scan(std::string_view source, const GrammarRules& rules);
 
    private:
+    friend class CompletenessCheck;
+
     enum class TokenKind : std::uint8_t {
         Word,
         Operator,
@@ -210,6 +212,39 @@ class Parser {
     // The text of literal words split by line continuations. A deque keeps each
     // string at the same address, so a token can keep a view of it.
     std::deque<std::string> joined_words_;
+    // A completeness check reads these. For each open compound list, by the
+    // offset of the list, resume_ holds the offset after its last complete line.
+    std::unordered_map<size_t, size_t>* resume_ = nullptr;
+    bool open_here_document_ = false;     // a here-document body ended at the end of the source
+    mutable bool not_available_ = false;  // the rules rejected an extension
+    size_t continuation_end_ = 0;         // the offset after the last line continuation
+};
+
+// Tells when a text that grows one line at a time holds complete commands. Each
+// check reads the new lines and jumps over the complete lines of each open list,
+// so the total time stays linear in the text.
+class CompletenessCheck {
+   public:
+    // True when the text holds only complete commands, or has a syntax error that
+    // more input cannot correct. The text must start with the text of the last check.
+    bool complete(std::string_view text, const GrammarRules& rules);
+
+    // True when the text of the last check has no command, only blanks and comments.
+    bool empty() const {
+        return empty_;
+    }
+
+    // Forget the last text. Call this before the text of a new command.
+    void reset() {
+        resume_.clear();
+        extended_ = false;
+    }
+
+   private:
+    std::unordered_map<size_t, size_t> resume_;
+    std::optional<GrammarRules> rules_;
+    bool empty_ = true;
+    bool extended_ = false;  // the text has an extension that the rules reject
 };
 
 // Parse the whole source. Throw SyntaxError.

@@ -45,6 +45,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - `cjsh -n` reports the first syntax error with its line number and exits with status 2, as dash does. It now rejects a `$( … )`, a quote, or a compound command that the script does not close.
 - One set of grammar rules defines the differences between native and `--posix` mode for `cjsh -n`. In `--posix` mode, `cjsh -n` reports each bash extension, such as `[[ … ]]` or `${x:1}`, as not available in POSIX mode.
 - `cjsh -n` reads all of standard input before it checks the syntax. A 2,000-line function on standard input takes about 0.01 seconds. Execution of piped scripts still uses the old parser.
+- Piped standard input finds the end of each command with the syntax tree parser. Each check reads only the new line, so a 1,000-line function on standard input takes about 0.1 seconds. Before this change, it took 11 seconds. A backslash at the end of a comment no longer joins the next line to the comment.
 - SIGINT and SIGTERM stop a long `cjsh -n` check within one second. Before this change, cjsh ignored both signals until the check ended.
 - History expansion reads quotes and words with the lexer of `cjsh -n`. A `!` in a comment stays literal, as in bash. Word designators such as `!:2` count a command substitution as one word.
 - Syntax highlighting reads quotes, substitutions, parameters, comments, and here-documents with the lexer of `cjsh -n`. A `$'…'` string with `\'` is one string, and a quoted `}` stays inside `${…}`.
