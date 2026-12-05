@@ -343,6 +343,7 @@ bool runs_kind_on_tree(syntax::CommandKind kind) {
         case syntax::CommandKind::For:
         case syntax::CommandKind::ArithmeticFor:
         case syntax::CommandKind::Select:
+        case syntax::CommandKind::Case:
             return true;
         default:
             return false;
@@ -936,6 +937,64 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
                 if (loop_ends(status)) {
                     return status;
                 }
+            }
+            return status;
+        }
+        case syntax::CommandKind::Case: {
+            // The text of words with the edits of the tree path, and its command
+            // substitutions run.
+            const auto expand_text = [&](const std::vector<syntax::Word>& words,
+                                         const char* separator) {
+                std::vector<Edit> edits;
+                EditCollector(source, edits).words(words);
+                std::sort(edits.begin(), edits.end(),
+                          [](const Edit& a, const Edit& b) { return a.begin < b.begin; });
+                std::string text;
+                for (const auto& word : words) {
+                    if (!text.empty()) {
+                        text += separator;
+                    }
+                    text += render(source, word.span.begin, word.span.end, edits);
+                }
+                if (text.find("$(") != std::string::npos || text.find('`') != std::string::npos) {
+                    const auto run_body = [this](const std::string& body) {
+                        return execute_source(body);
+                    };
+                    text = expand_all_substitutions(text, run_body);
+                }
+                return text;
+            };
+            // The subject loses its outer quotes and markers, as in the legacy case evaluator.
+            std::string value = expand_text(command.words, " ");
+            if (value.size() >= 2 && (value.front() == '"' || value.front() == '\'') &&
+                value.back() == value.front()) {
+                value = value.substr(1, value.size() - 2);
+            }
+            (void)strip_subst_literal_markers(value);
+            if (!value.empty()) {
+                parser->expand_env_vars_selective(value);
+            }
+            value = strip_noenv_sentinels(value).first;
+            if (parameter_expansion_failed()) {
+                return 1;
+            }
+            int status = 0;
+            bool fall_through = false;  // the last body ended with ;&
+            for (const auto& item : command.items) {
+                if (!fall_through) {
+                    std::string pattern = expand_text(item.patterns, "|");
+                    parser->expand_env_vars(pattern);
+                    (void)strip_subst_literal_markers(pattern);
+                    pattern = strip_noenv_sentinels(pattern).first;
+                    if (!pattern_matcher.matches_pattern(value, pattern, true)) {
+                        continue;
+                    }
+                }
+                status = item.body ? run(*item.body) : 0;
+                if (stopped(status) || item.terminator != ";&" && item.terminator != ";;&") {
+                    return status;
+                }
+                fall_through = item.terminator == ";&";
             }
             return status;
         }

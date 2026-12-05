@@ -533,5 +533,30 @@ else
     FAILED=$((FAILED + 1))
 fi
 
+# C3b: case runs from the tree.
+check_tree "case patterns from substitutions" "y
+g
+lit
+ok" 'case b in $(echo b)) echo y;; esac; case ab in $(echo "a*")) echo g;; esac; case "a*" in "$(echo "a*")") echo lit;; esac; case ab in "$(echo "a*")") echo no;; *) echo ok;; esac'
+check_tree "a quoted case pattern is literal" "glob
+quoted" 'x="a*"; case abc in $x) echo glob;; esac; case abc in "$x") echo no;; *) echo quoted;; esac'
+check_tree "case without a match gives 0" "0" 'false; case z in a) echo 1;; esac; echo $?'
+check_tree "case gives the status of its body" "4" 'case a in a) (exit 4);; esac; echo $?'
+check_tree "errexit stops in a case body" "" 'set -e; case a in a) false; echo no;; esac; echo no2'
+check_tree "continue in a case in a loop" "b" 'for w in a b; do case $w in a) continue;; esac; echo $w; done'
+check_tree "a case on several lines" "multi" 'case a in
+  a)
+    echo multi
+    ;;
+esac'
+rm -f "$work/paths.log"
+actual=$(CJSH_EXECUTION_PATH_LOG="$work/paths.log" "$CJSH_PATH" --no-config -c 'case a in a) echo 1;& b) echo 2;; c) echo 3;; esac; case a in a) false;;& *) echo 4;; esac; echo $?' 2>&1)
+if [ "$actual" = "$(printf '1\n2\n4\n0')" ] && [ "$(sort -u "$work/paths.log")" = "tree" ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: case with ;& and ;;&: <%s>\n' "$actual"
+    FAILED=$((FAILED + 1))
+fi
+
 printf 'CJSH_TEST_COUNTS passed=%s failed=%s skipped=0\n' "$PASSED" "$FAILED"
 [ "$FAILED" -eq 0 ]
