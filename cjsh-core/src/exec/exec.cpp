@@ -2145,6 +2145,11 @@ namespace exec_utils {
 
 namespace {
 
+// The capture child and its parent, set in the child after fork. A later fork
+// from the capture child has another pid, so the check does not apply to it.
+pid_t g_capture_child = 0;
+pid_t g_capture_parent = 0;
+
 // capture a private child independently of interactive job tables. drain output
 // while the child runs so pipe capacity cannot block completion; polling additionally
 // supports progress, separate stderr, and interactive startup cancellation.
@@ -2187,6 +2192,8 @@ CommandOutput execute_with_stdout_capture_impl(const std::function<int()>& child
     }
 
     if (pid == 0) {
+        g_capture_child = getpid();
+        g_capture_parent = getppid();
         cjsh_filesystem::safe_close(pipefd[0]);
         cjsh_filesystem::safe_close(stderr_pipefd[0]);
         if (private_group) {
@@ -2376,6 +2383,12 @@ CommandOutput execute_args_for_output_impl(const std::vector<std::string>& args,
 }
 
 }  // namespace
+
+void exit_if_capture_parent_gone() {
+    if (g_capture_child != 0 && getppid() != g_capture_parent && getpid() == g_capture_child) {
+        _exit(128 + SIGHUP);
+    }
+}
 
 int exception_exit_status() noexcept {
     if (SignalHandler::termination_signal() != 0) {

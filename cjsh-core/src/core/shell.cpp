@@ -625,6 +625,7 @@ int read_exit_code_or(int fallback) {
 // traps and child notifications may disturb the terminal, so invalidate recovery
 // before handing control to the signal subsystem.
 SignalProcessingResult Shell::process_pending_signals(bool reap_children) {
+    exec_utils::exit_if_capture_parent_gone();
     if (!signal_handler) {
         return {};
     }

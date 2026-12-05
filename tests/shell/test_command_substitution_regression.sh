@@ -508,4 +508,32 @@ else
   exit 1
 fi
 
+# Test 44: A substitution child ends when its parent shell is killed
+"$CJSH_PATH" -c 'x=$(while :; do :; done); echo "$x"' >/dev/null 2>&1 &
+ORPHAN_PARENT=$!
+ORPHAN_CHILD=""
+tries=0
+while [ -z "$ORPHAN_CHILD" ] && [ $tries -lt 50 ]; do
+  ORPHAN_CHILD=$(ps -A -o pid= -o ppid= | awk -v p="$ORPHAN_PARENT" '$2 == p { print $1; exit }')
+  [ -z "$ORPHAN_CHILD" ] && sleep 0.1
+  tries=$((tries + 1))
+done
+kill -9 "$ORPHAN_PARENT" 2>/dev/null
+wait "$ORPHAN_PARENT" 2>/dev/null
+tries=0
+while [ -n "$ORPHAN_CHILD" ] && kill -0 "$ORPHAN_CHILD" 2>/dev/null && [ $tries -lt 50 ]; do
+  sleep 0.1
+  tries=$((tries + 1))
+done
+if [ -z "$ORPHAN_CHILD" ]; then
+  echo "FAIL: no command substitution child found"
+  exit 1
+elif kill -0 "$ORPHAN_CHILD" 2>/dev/null; then
+  kill -9 "$ORPHAN_CHILD" 2>/dev/null
+  echo "FAIL: command substitution child kept running after its parent was killed"
+  exit 1
+else
+  echo "PASS: command substitution child ends with its parent"
+fi
+
 exit 0
