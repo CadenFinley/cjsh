@@ -59,6 +59,7 @@ check() {
 }
 
 # The fastest of three runs of cjsh with FILE on standard input, in seconds.
+# With "file" as the second argument, cjsh reads FILE as a script instead.
 fastest_stdin_run() {
     python3 -c '
 import subprocess, sys, time
@@ -66,10 +67,27 @@ best = None
 for _ in range(3):
     with open(sys.argv[2], "rb") as source:
         start = time.perf_counter()
-        subprocess.run([sys.argv[1], "--no-config"], stdin=source, stdout=subprocess.DEVNULL)
+        if sys.argv[3] == "file":
+            subprocess.run([sys.argv[1], "--no-config", sys.argv[2]], stdout=subprocess.DEVNULL)
+        else:
+            subprocess.run([sys.argv[1], "--no-config"], stdin=source, stdout=subprocess.DEVNULL)
         elapsed = time.perf_counter() - start
     best = elapsed if best is None else min(best, elapsed)
-print(best)' "$CJSH_PATH" "$1"
+print(best)' "$CJSH_PATH" "$1" "${2:-stdin}"
+}
+
+# Write a script to FILE that defines a function of LINES lines and calls it.
+write_function_script() {
+    {
+        echo 'big() {'
+        i=0
+        while [ "$i" -lt "$2" ]; do
+            echo "  x=$i"
+            i=$((i + 1))
+        done
+        echo '}'
+        echo 'big; echo "$x"'
+    } > "$1"
 }
 
 # Standard input: the tree decides when the text holds a complete command.
@@ -92,16 +110,7 @@ esac' stdin
 # of times. A new parse of the whole text after each line takes about 16 times
 # as long for 4 times the lines.
 for lines in 250 1000; do
-    {
-        echo 'big() {'
-        i=0
-        while [ "$i" -lt "$lines" ]; do
-            echo "  x=$i"
-            i=$((i + 1))
-        done
-        echo '}'
-        echo 'big; echo "$x"'
-    } > "$work/big$lines.sh"
+    write_function_script "$work/big$lines.sh" "$lines"
 done
 small=$(fastest_stdin_run "$work/big250.sh")
 large=$(fastest_stdin_run "$work/big1000.sh")
@@ -301,6 +310,21 @@ check "an alias name split by line continuations" "ok" 'alias eeee=echo
 ee\
 e\
 e ok' "file stdin"
+
+# The legacy path finds the end of a function definition with one scan. A scan
+# after each added line took about 50 times as long for 8 times the lines.
+write_function_script "$work/def1000.sh" 1000
+write_function_script "$work/def8000.sh" 8000
+small=$(fastest_stdin_run "$work/def1000.sh" file)
+large=$(fastest_stdin_run "$work/def8000.sh" file)
+if python3 -c 'import sys; sys.exit(0 if float(sys.argv[2]) < 24 * float(sys.argv[1]) else 1)' \
+    "$small" "$large"; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: a function file of 8,000 lines took %s s, and 1,000 lines %s s (limit 24 times)\n' \
+        "$large" "$small"
+    FAILED=$((FAILED + 1))
+fi
 
 printf 'CJSH_TEST_COUNTS passed=%s failed=%s skipped=0\n' "$PASSED" "$FAILED"
 [ "$FAILED" -eq 0 ]
