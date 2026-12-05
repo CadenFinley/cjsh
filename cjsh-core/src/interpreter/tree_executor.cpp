@@ -36,11 +36,13 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "grammar_rules.h"
 #include "interpreter.h"
 #include "interpreter_utils.h"
+#include "parser.h"
 #include "parser_utils.h"
 #include "shell.h"
 #include "shell_env.h"
@@ -53,7 +55,8 @@
 //
 // The tree path runs the lists and and-or lists. It gives the text of each pipeline
 // to the legacy line executor as a bridge, which expands the words and runs the
-// pipeline. C4 replaces the expansion, and C5 removes the bridge.
+// pipeline. Each here-document body goes to the legacy parser under a placeholder.
+// C4 replaces the expansion, and C5 removes the bridge.
 
 namespace {
 
@@ -92,6 +95,11 @@ class EditCollector {
         }
         for (const auto& redirection : command.redirections) {
             parts(redirection.target.parts, false);
+            // A body inside a substitution stays as written. Its command reads it.
+            if (redirection.here_document && nested_) {
+                const syntax::Span body = redirection.here_document->body;
+                edits_.push_back({body.begin, body.end, true, {}});
+            }
         }
         for (const auto& nested : command.lists) {
             list(nested);
@@ -133,7 +141,9 @@ class EditCollector {
                 case syntax::WordPartKind::CommandSubstitution:
                 case syntax::WordPartKind::ProcessSubstitution:
                     if (part.body) {
+                        const bool nested = std::exchange(nested_, true);
                         list(*part.body);
+                        nested_ = nested;
                     }
                     break;
                 case syntax::WordPartKind::ArrayLiteral:
@@ -154,7 +164,37 @@ class EditCollector {
 
     std::string_view source_;
     std::vector<Edit>& edits_;
+    bool nested_ = false;  // in the body of a substitution
 };
+
+// The body of a here-document in the format of the legacy executor. <<- removes
+// the leading tabs of each line. An unquoted body joins a line that ends with a
+// line continuation to the next line, and gets a marker for its expansion.
+std::string here_document_body(std::string_view source, const syntax::HereDocument& document) {
+    std::string body = document.quoted ? "" : "__EXPAND__";
+    std::string_view rest =
+        source.substr(document.body.begin, document.body.end - document.body.begin);
+    while (!rest.empty()) {
+        const size_t newline = rest.find('\n');
+        std::string_view line =
+            rest.substr(0, newline == std::string_view::npos ? rest.size() : newline + 1);
+        rest.remove_prefix(line.size());
+        if (document.strip_tabs) {
+            line.remove_prefix(std::min(line.find_first_not_of('\t'), line.size()));
+        }
+        body.append(line);
+        if (!document.quoted && body.size() >= 2 && body.back() == '\n') {
+            size_t backslashes = 0;
+            while (backslashes + 1 < body.size() && body[body.size() - 2 - backslashes] == '\\') {
+                ++backslashes;
+            }
+            if (backslashes % 2 == 1) {
+                body.resize(body.size() - 2);
+            }
+        }
+    }
+    return body;
+}
 
 // The text of [begin, end) for the legacy executor. It applies the edits and
 // removes each line continuation outside the kept parts.
@@ -241,11 +281,6 @@ bool runs_on_tree(const syntax::List& list, std::string_view source) {
                         return false;
                     }
                 }
-                for (const auto& redirection : command.redirections) {
-                    if (redirection.here_document) {
-                        return false;
-                    }
-                }
             }
         }
     }
@@ -283,6 +318,40 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
                                               size_t begin, size_t line) {
     std::vector<Edit> edits;
     EditCollector(source, edits).list(list);
+    // Each here-document becomes "< placeholder", with its body in the legacy parser.
+    std::vector<std::string> placeholders;
+    struct PlaceholderScope {
+        Parser* parser;
+        std::vector<std::string>& names;
+        ~PlaceholderScope() {
+            for (const auto& name : names) {
+                (void)parser->here_documents().erase(name);
+            }
+        }
+    } placeholder_scope{parser, placeholders};
+    for (const auto& item : list.items) {
+        for (const auto& pipeline : item.and_or.pipelines) {
+            for (const auto& command : pipeline.commands) {
+                for (const auto& redirection : command.redirections) {
+                    if (!redirection.here_document) {
+                        continue;
+                    }
+                    static size_t next_id = 0;
+                    std::string name = "HEREDOC_PLACEHOLDER_TREE_" + std::to_string(next_id++);
+                    std::string replacement = !redirection.fd_variable.empty()
+                                                  ? "{" + redirection.fd_variable + "}"
+                                              : redirection.fd >= 0 ? std::to_string(redirection.fd)
+                                                                    : "";
+                    replacement += "< " + name;
+                    parser->here_documents()[name] =
+                        here_document_body(source, *redirection.here_document);
+                    placeholders.push_back(std::move(name));
+                    edits.push_back({redirection.span.begin, redirection.span.end, false,
+                                     std::move(replacement)});
+                }
+            }
+        }
+    }
     std::sort(edits.begin(), edits.end(),
               [](const Edit& a, const Edit& b) { return a.begin < b.begin; });
     // The line of the source offset counted, for error line numbers.

@@ -202,5 +202,41 @@ else
     FAILED=$((FAILED + 1))
 fi
 
+# Here-document bodies come from the tree. An unquoted body joins a line that ends
+# with a line continuation to the next line, as in bash and dash.
+check "here-documents" "ab x
+q\\
+r \$y
+lit
+after
+x=[hi]" 'y=x
+cat <<E
+a\
+b $y
+E
+cat <<-"F"
+	q\
+	r $y
+	F
+cat <<'"'E'"' && echo after
+lit
+E
+x=$(
+cat <<\END
+hi
+END
+); echo "x=[$x]"' command
+rm -f "$log"
+CJSH_EXECUTION_PATH_LOG=$log "$CJSH_PATH" --no-config -c 'cat <<E
+x
+E' > /dev/null 2>&1
+paths=$(tr '\n' ' ' < "$log")
+if [ "$paths" = "tree " ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: the path log for a here-document is <%s>\n' "$paths"
+    FAILED=$((FAILED + 1))
+fi
+
 printf 'CJSH_TEST_COUNTS passed=%s failed=%s skipped=0\n' "$PASSED" "$FAILED"
 [ "$FAILED" -eq 0 ]
