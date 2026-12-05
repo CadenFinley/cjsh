@@ -87,6 +87,15 @@ else
     fail_test "mixed quotes and variables in an extended glob"
 fi
 
+comparison_dir=$(mktemp -d) || exit 1
+if LC_ALL=C "$CJSH_PATH" --no-config -c 'cd "$1" && [[ a < z ]] && [[ z > a ]] && ! [[ z < a ]] && ! [[ a > z ]] && ! [[ a < a ]] && ! [[ a > a ]]' script "$comparison_dir" &&
+   [ ! -e "$comparison_dir/a" ] && [ ! -e "$comparison_dir/z" ]; then
+    pass_test "double bracket string ordering"
+else
+    fail_test "double bracket string ordering"
+fi
+rm -rf "$comparison_dir"
+
 if "$CJSH_PATH" -c '[[ "hello" == h* ]]'; then
     pass_test "double bracket pattern matching with *"
 else
