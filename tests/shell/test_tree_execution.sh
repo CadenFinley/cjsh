@@ -254,5 +254,18 @@ a\
 b
 E'"'" "command file stdin"
 
+# A substitution body with a newline runs one complete command at a time.
+check "two commands in a substitution" "x=[a
+b]
+y=[)
+c]" 'x="$(
+echo a
+echo b
+)"; echo "x=[$x]"
+y="$(
+echo ")"
+if true; then echo c; fi
+)"; echo "y=[$y]"' "command file stdin"
+
 printf 'CJSH_TEST_COUNTS passed=%s failed=%s skipped=0\n' "$PASSED" "$FAILED"
 [ "$FAILED" -eq 0 ]
