@@ -348,5 +348,10 @@ for mode in command file stdin; do
     fi
 done
 
+# $'...' inside an unquoted backquote is decoded, as the legacy path did.
+check "\$'...' in a backquote" "q
+[a	b]" "x=\`echo \$'q'\`; echo \"\$x\"
+x=\`printf '[%s]' \$'a\\tb'\`; echo \"\$x\"" "command file stdin"
+
 printf 'CJSH_TEST_COUNTS passed=%s failed=%s skipped=0\n' "$PASSED" "$FAILED"
 [ "$FAILED" -eq 0 ]

@@ -159,12 +159,41 @@ class EditCollector {
                     }
                     break;
                 case syntax::WordPartKind::Backquote:
-                    // The spans of a backquote body are offsets in its unescaped text.
-                    edits_.push_back({part.span.begin, part.span.end, true, {}});
+                    // The spans of a backquote body are offsets in its unescaped text,
+                    // so read the raw text as the legacy line splitter did.
+                    if (in_double_quotes) {
+                        edits_.push_back({part.span.begin, part.span.end, true, {}});
+                    } else {
+                        backquote(part.span);
+                    }
                     break;
                 default:
                     this->parts(part.parts, in_double_quotes);
                     break;
+            }
+        }
+    }
+
+    // Decode each $'...' outside quotes in the raw text of a backquote.
+    void backquote(syntax::Span span) {
+        char quote = '\0';
+        for (size_t i = span.begin + 1; i + 1 < span.end; ++i) {
+            const char ch = source_[i];
+            if (ch == '\\' && quote != '\'') {
+                ++i;
+            } else if (quote != '\0') {
+                quote = ch == quote ? '\0' : quote;
+            } else if (ch == '\'' || ch == '"') {
+                quote = ch;
+            } else if (ch == '$' && source_[i + 1] == '\'') {
+                size_t end = 0;
+                std::string quoted;
+                if (decode_dollar_single_quote(source_, i, end, quoted) && end < span.end) {
+                    edits_.push_back({i, end, false, std::move(quoted)});
+                    i = end - 1;
+                }
+            } else if (ch == '$' && source_[i + 1] == '$') {
+                ++i;
             }
         }
     }
