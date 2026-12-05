@@ -67,11 +67,11 @@ class ShellScriptInterpreter {
                       function_evaluator::SyntaxValidationCache* syntax_cache = nullptr);
     std::vector<std::string> parse_into_lines(const std::string& script);
     // Run each complete command of the source in turn. The syntax tree decides
-    // where each one ends. A command with a compound command runs on the legacy path.
+    // where each one ends and which branches to execute.
     // FIRST_LINE counts the lines before source, for error line numbers. With
     // ALIASES_EXPANDED, the text of its complete commands has its aliases expanded.
     int execute_source(const std::string& source, size_t first_line = 0,
-                       bool aliases_expanded = false);
+                       bool aliases_expanded = false, bool skip_validation = false);
     // Run the compound command that a pipeline stage names as __CJSH_TREE_COMMAND__ ID.
     int run_tree_node(const std::string& id);
     // The source text of that compound command, for job lists.
@@ -223,6 +223,16 @@ class ShellScriptInterpreter {
     std::optional<int> last_substitution_exit_status;
     std::optional<int> pending_assignment_exit_status;
 
+    struct ValidationScope {
+        bool& mode;
+        bool previous;
+        ValidationScope(bool& mode, bool skip) : mode(mode), previous(mode) {
+            mode = mode || skip;
+        }
+        ~ValidationScope() {
+            mode = previous;
+        }
+    };
     bool skip_validation_mode = false;
     bool aliases_preexpanded = false;
     std::string error_source;

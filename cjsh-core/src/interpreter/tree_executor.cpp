@@ -817,7 +817,8 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
 }
 
 int ShellScriptInterpreter::execute_source(const std::string& source, size_t first_line,
-                                           bool aliases_expanded) {
+                                           bool aliases_expanded, bool skip_validation) {
+    ValidationScope validation_scope(skip_validation_mode, skip_validation);
     syntax::GrammarRules rules = syntax::current_grammar_rules();
     size_t base = 0;  // the offset in source of the text that the parser reads
     std::optional<syntax::Parser> tree;

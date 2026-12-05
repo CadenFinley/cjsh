@@ -348,18 +348,16 @@ int Shell::execute(const std::string& script, bool skip_validation) {
         return skip_validation ? 0 : check_syntax(script);
     }
 
-    // preserve shell-aware line boundaries rather than splitting blindly on newlines.
-    std::vector<std::string> lines = parser->parse_into_lines(script);
-
-    if (interpreter) {
-        // remember the submitted text after evaluation so nested execution cannot
-        // leave last_command pointing at an inner command instead.
-        int exit_code = interpreter->execute_block(lines, skip_validation, false);
-        last_command = script;
-        return exit_code;
+    if (!interpreter) {
+        print_error(ErrorInfo{ErrorType::FATAL_ERROR, "", "shell not initialized properly", {}});
+        return 1;
     }
-    print_error(ErrorInfo{ErrorType::FATAL_ERROR, "", "shell not initialized properly", {}});
-    return 1;
+    const int status =
+        legacy_execution()
+            ? interpreter->execute_block(parser->parse_into_lines(script), skip_validation, false)
+            : interpreter->execute_source(script, 0, false, skip_validation);
+    last_command = script;
+    return status;
 }
 
 bool Shell::legacy_execution() {
@@ -368,23 +366,7 @@ bool Shell::legacy_execution() {
 }
 
 int Shell::execute_commands(const std::string& script) {
-    if (legacy_execution()) {
-        return execute(script);
-    }
-    mark_terminal_dirty();
-    if (script.empty()) {
-        return 0;
-    }
-    if (get_shell_option(ShellOption::Noexec)) {
-        return check_syntax(script);
-    }
-    if (!interpreter) {
-        print_error(ErrorInfo{ErrorType::FATAL_ERROR, "", "shell not initialized properly", {}});
-        return 1;
-    }
-    int exit_code = interpreter->execute_source(script);
-    last_command = script;
-    return exit_code;
+    return execute(script);
 }
 
 // noexec reads the text with the syntax tree parser and runs nothing. A pending

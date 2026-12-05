@@ -795,7 +795,10 @@ int ShellScriptInterpreter::execute_cjsh_script(const std::string& path) {
     }
     std::stringstream buffer;
     buffer << file.rdbuf();
-    return execute_block(parser->parse_into_lines(buffer.str()));
+    if (Shell::legacy_execution()) {
+        return execute_block(parser->parse_into_lines(buffer.str()));
+    }
+    return execute_source(buffer.str());
 }
 
 // bypass pipeline construction only for text without compound-command syntax.
@@ -980,20 +983,7 @@ int ShellScriptInterpreter::execute_block(const std::vector<std::string>& lines,
     if (preexpanded) {
         aliases_preexpanded = *preexpanded;
     }
-    struct ValidationScope {
-        ShellScriptInterpreter* self;
-        bool previous;
-        ValidationScope(ShellScriptInterpreter* s, bool skip)
-            : self(s), previous(s->skip_validation_mode) {
-            if (skip) {
-                self->skip_validation_mode = true;
-            }
-        }
-
-        ~ValidationScope() {
-            self->skip_validation_mode = previous;
-        }
-    } validation_scope(this, skip_validation);
+    ValidationScope validation_scope(skip_validation_mode, skip_validation);
 
     if (shell) {
         shell->mark_terminal_dirty();

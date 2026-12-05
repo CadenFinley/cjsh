@@ -263,6 +263,9 @@ int coproc_script_command(const std::string& command_text, Shell* shell) {
     }
 
     return launch_coprocess(variable_name, "coproc " + remainder, shell, [shell, script] {
-        return shell->get_interpreter()->execute_block({script});
+        if (Shell::legacy_execution()) {
+            return shell->get_interpreter()->execute_block({script});
+        }
+        return shell->get_interpreter()->execute_source(script);
     });
 }

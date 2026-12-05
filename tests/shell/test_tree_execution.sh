@@ -225,6 +225,19 @@ case $actual in
     *) PASSED=$((PASSED + 1)) ;;
 esac
 
+# Each nested source contributes a second complete command to the path log.
+printf '%s\n' 'if true; then echo child; fi' > "$work/nested.cjsh"
+for script in '"$NESTED_SCRIPT"' 'cat <(if true; then echo child; fi)'; do
+    : > "$log"
+    actual=$(NESTED_SCRIPT="$work/nested.cjsh" CJSH_EXECUTION_PATH_LOG="$log" "$CJSH_PATH" --no-config -c "$script" 2>&1)
+    if [ "$actual" = child ] && [ "$(tr '\n' ' ' < "$log")" = "tree tree " ]; then
+        PASSED=$((PASSED + 1))
+    else
+        printf 'FAIL: nested command %s produced <%s> with path <%s>\n' "$script" "$actual" "$(cat "$log")"
+        FAILED=$((FAILED + 1))
+    fi
+done
+
 # A complete command with an alias and "a && b &" run on the tree path.
 rm -f "$log"
 CJSH_EXECUTION_PATH_LOG=$log "$CJSH_PATH" --no-config -c 'alias say=echo
