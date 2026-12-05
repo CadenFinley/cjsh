@@ -278,6 +278,9 @@ class ShellScriptInterpreter {
     // True after run_tree_node ran a compound command other than a subshell. Its
     // commands applied errexit and the ERR trap, so the status does not again.
     bool tree_status_exempt = false;
+    // True when the next execute_block call gets one pipeline of the tree. It does
+    // not split its text again at ;, &&, ||, or &.
+    bool next_block_single_pipeline = false;
     // True while a POSIX command runs whose alias the text expansion did not expand.
     bool runtime_aliases = false;
     // The number of source lines before the text of the next execute_block call.

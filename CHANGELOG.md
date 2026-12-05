@@ -64,6 +64,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - `cjsh -n` and the syntax tree reject a `[[ … ]]` command whose parentheses do not balance, such as `[[ x =~ ^)a ]]`, as bash does.
 - `getopts` keeps a readonly `OPTIND` and reports it. With a readonly NAME, it reports the variable and returns 2, as bash does. Before this change, `getopts` changed readonly variables.
 - In `--posix` mode, an alias in an `if`, a loop, or a function body expands, as in bash. Before this change, `alias x="echo hi"` followed by `if true; then x; fi` reported `x: command not found`.
+- A `;` or `&&` in a backquote substitution no longer splits the command, so `` echo `true; echo a` `` prints `a`. Before this change, it printed `` `true `` and `` a` ``.
 - Command substitution drops each NUL byte from its output and prints a warning, as bash does. Before this change, the value kept the NUL byte, and `${a#?}` could not remove it, so a loop that removed one character at a time did not end.
 - A command substitution child that runs shell commands ends when its parent shell is gone. Before this change, the child of a killed shell could run for hours.
 

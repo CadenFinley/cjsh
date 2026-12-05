@@ -653,5 +653,11 @@ else
     FAILED=$((FAILED + 1))
 fi
 
+# C3b: the legacy executor gets each pipeline of the tree as one pipeline. A ;
+# or && in a backquote does not split it.
+check_tree "; and && in a backquote" "a
+p q
+b" 'echo `true; echo a`; x=`echo p; echo q`; echo $x; echo `false && echo no; echo b`'
+
 printf 'CJSH_TEST_COUNTS passed=%s failed=%s skipped=0\n' "$PASSED" "$FAILED"
 [ "$FAILED" -eq 0 ]

@@ -968,6 +968,7 @@ int ShellScriptInterpreter::execute_block(const std::vector<std::string>& lines,
     // A nested block counts its own lines and validates its own lines.
     block_line_base = std::exchange(next_block_line_base, 0);
     const auto validation = std::exchange(next_block_validation, std::nullopt);
+    const bool single_pipeline = std::exchange(next_block_single_pipeline, false);
     const std::vector<std::string>& validated_lines = validation ? *validation : lines;
     struct AliasScope {
         bool& value;
@@ -1070,8 +1071,12 @@ int ShellScriptInterpreter::execute_block(const std::vector<std::string>& lines,
         return evaluate_logical_condition_internal(condition, execute_simple_or_pipeline);
     };
 
+    // True for the next call of the line loop with a pipeline of the tree. Other
+    // calls, such as for a substitution body, split their text.
+    bool whole_pipeline = false;
     execute_simple_or_pipeline_impl = [&](const std::string& cmd_text,
                                           bool allow_semicolon_split) -> int {
+        const bool split_lists = !std::exchange(whole_pipeline, false);
         if (control_flow.pending()) {
             return control_flow.status();
         }
@@ -1098,7 +1103,7 @@ int ShellScriptInterpreter::execute_block(const std::vector<std::string>& lines,
             return !command.redirection_order.empty();
         };
 
-        if (parser &&
+        if (parser && split_lists &&
             (text.find("&&") != std::string::npos || text.find("||") != std::string::npos)) {
             std::vector<LogicalCommand> logical_cmds = parser->parse_logical_commands(text);
             bool has_logical_op = false;
@@ -1151,7 +1156,8 @@ int ShellScriptInterpreter::execute_block(const std::vector<std::string>& lines,
             }
         }
 
-        if (allow_semicolon_split && parser && text.find_first_of(";&") != std::string::npos) {
+        if (allow_semicolon_split && split_lists && parser &&
+            text.find_first_of(";&") != std::string::npos) {
             auto semicolon_commands = parser->parse_semicolon_commands(text);
 
             if (semicolon_commands.size() > 1) {
@@ -1813,7 +1819,9 @@ int ShellScriptInterpreter::execute_block(const std::vector<std::string>& lines,
             line += lines[++line_index];
         }
 
-        std::vector<LogicalCommand> lcmds = parser->parse_logical_commands(line);
+        std::vector<LogicalCommand> lcmds = single_pipeline
+                                                ? std::vector<LogicalCommand>{{line, ""}}
+                                                : parser->parse_logical_commands(line);
         if (lcmds.empty()) {
             continue;
         }
@@ -1885,14 +1893,17 @@ int ShellScriptInterpreter::execute_block(const std::vector<std::string>& lines,
                 continue;
             }
 
-            auto semis = parser->parse_semicolon_commands(lc.command);
+            auto semis = single_pipeline ? std::vector<std::string>{lc.command}
+                                         : parser->parse_semicolon_commands(lc.command);
             if (semis.empty()) {
                 last_code = 0;
                 continue;
             }
             for (size_t k = 0; k < semis.size(); ++k) {
                 const std::string& semi = semis[k];
-                auto segs = shell_script_interpreter::detail::split_ampersand(semi);
+                auto segs = single_pipeline
+                                ? std::vector<std::string>{semi}
+                                : shell_script_interpreter::detail::split_ampersand(semi);
                 if (segs.empty()) {
                     segs.push_back(semi);
                 }
@@ -2061,6 +2072,7 @@ int ShellScriptInterpreter::execute_block(const std::vector<std::string>& lines,
                                  (cmd_text.size() == 1 ||
                                   std::isspace(static_cast<unsigned char>(cmd_text[1])))));
                         tree_status_exempt = false;
+                        whole_pipeline = single_pipeline;
                         code = execute_simple_or_pipeline_impl(cmd_text, true);
                         // A compound command from the tree applied errexit to its commands.
                         if (std::exchange(tree_status_exempt, false)) {

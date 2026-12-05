@@ -680,6 +680,7 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
             tree_nodes[id] = {&group, source, line_at(and_or.span.begin)};
             next_block_line_base = line;
             input_stop_depth = 0;
+            next_block_single_pipeline = true;
             last_code = execute_block(
                 {"__CJSH_TREE_COMMAND__ " + std::to_string(id) + " " + std::string(terminator)},
                 false, true);
@@ -795,6 +796,7 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
             next_block_line_base = pipeline_line;
             // The dispatch sent a command whose first word is an alias to the legacy
             // path. In POSIX mode, an alias from earlier in this command does not expand.
+            next_block_single_pipeline = true;
             last_code = execute_block({text}, false, !runtime_aliases);
             next_block_validation = std::vector<std::string>{};
             if (control_flow.pending() || cjsh_env::exit_requested() ||
