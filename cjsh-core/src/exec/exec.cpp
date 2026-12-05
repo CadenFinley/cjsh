@@ -2188,6 +2188,7 @@ CommandOutput execute_with_stdout_capture_impl(const std::function<int()>& child
     // without job control, $(...) stays in the shell's group so a group SIGINT reaches it.
     const bool private_group =
         (shell && shell->is_job_control_enabled()) || static_cast<bool>(cancellation_callback);
+    const pid_t parent_pid = getpid();
     pid_t pid = fork();
     if (pid == -1) {
         cjsh_filesystem::close_pipe(pipefd);
@@ -2197,7 +2198,7 @@ CommandOutput execute_with_stdout_capture_impl(const std::function<int()>& child
 
     if (pid == 0) {
         g_capture_child = getpid();
-        g_capture_parent = getppid();
+        g_capture_parent = parent_pid;
         cjsh_filesystem::safe_close(pipefd[0]);
         cjsh_filesystem::safe_close(stderr_pipefd[0]);
         if (private_group) {
