@@ -473,5 +473,26 @@ check_tree "an if condition with two commands" "c
 n" 'if echo c; false; then echo y; else echo n; fi'
 check_tree "an if in a pipeline" "UP" 'if true; then echo up; fi | tr a-z A-Z'
 
+# C3b: while and until run from the tree.
+check_tree "a while loop" "0
+1
+2" 'i=0; while [ $i -lt 3 ]; do echo $i; i=$((i+1)); done'
+check_tree "an until loop gives 0" "0
+1
+0" 'i=0; until [ $i -ge 2 ]; do echo $i; i=$((i+1)); done; echo $?'
+check_tree "a loop that never runs gives 0" "0" 'false; while false; do :; done; echo $?'
+check_tree "continue in a while loop" "3" 'i=0; while true; do i=$((i+1)); [ $i -lt 3 ] && continue; echo $i; break; done'
+check_tree "break 2 leaves both loops" "out" 'while true; do while true; do break 2; done; echo no; done; echo out'
+check_tree "continue 2 continues the outer loop" "2" 'i=0; while [ $i -lt 2 ]; do i=$((i+1)); while true; do continue 2; done; done; echo $i'
+check_tree "errexit stops in a loop body" "" 'set -e; while true; do false; echo no; done; echo no2'
+check_tree "a while loop reads a pipe" "<a>
+<b>" 'printf "a\nb\n" | while read l; do echo "<$l>"; done'
+check_tree "a while loop reads a here-document" "[x]
+[y]" 'while read l; do echo "[$l]"; done <<E
+x
+y
+E'
+check_tree "break gives the loop status 0" "0" 'while true; do (exit 7); break; done; echo $?'
+
 printf 'CJSH_TEST_COUNTS passed=%s failed=%s skipped=0\n' "$PASSED" "$FAILED"
 [ "$FAILED" -eq 0 ]

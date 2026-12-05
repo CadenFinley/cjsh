@@ -88,6 +88,7 @@
 #include "variable_manager.h"
 #include "wait_status_utils.h"
 
+using shell_script_interpreter::detail::collect_pending_signal_exit_code;
 using shell_script_interpreter::detail::compound_pipeline_stage_end;
 using shell_script_interpreter::detail::contains_token;
 using shell_script_interpreter::detail::control_flow_pending;
@@ -113,25 +114,6 @@ thread_local bool g_parameter_expansion_fatal_error = false;
 thread_local int g_block_depth = 0;
 
 constexpr std::string_view kSignalExitExceptionPrefix = "__CJSH_SIGNAL_EXIT__:";
-
-// dispatch pending signals at evaluation boundaries and preserve an explicit exit
-// override. no value means evaluation may continue, not a successful command result.
-std::optional<int> collect_pending_signal_exit_code() {
-    if (!shell) {
-        return std::nullopt;
-    }
-
-    SignalProcessingResult pending = shell->process_pending_signals();
-    int exit_code = shell_script_interpreter::detail::pending_signal_exit_code(pending);
-    if (cjsh_env::exit_requested()) {
-        return numeric_utils::parse_exit_status_or(cjsh_env::get_shell_variable_value("EXIT_CODE"),
-                                                   exit_code < 0 ? 0 : exit_code, false);
-    }
-    if (exit_code < 0) {
-        return std::nullopt;
-    }
-    return exit_code;
-}
 
 // string-returning expansion paths use an internal exception to unwind on signal
 // exit. the runtime-error boundary recognizes it without emitting a syntax error.

@@ -328,6 +328,8 @@ bool runs_kind_on_tree(syntax::CommandKind kind) {
         case syntax::CommandKind::Group:
         case syntax::CommandKind::Subshell:
         case syntax::CommandKind::If:
+        case syntax::CommandKind::While:
+        case syntax::CommandKind::Until:
             return true;
         default:
             return false;
@@ -754,6 +756,24 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
         Shell::ErrexitScope scope(shell.get());
         return run(list);
     };
+    // After a list of a loop: consume break and continue for this loop. True when
+    // the loop ends, with status set to the status of the loop.
+    const auto loop_ends = [&](int& status) {
+        if (control_flow.pending()) {
+            const int flow_status = control_flow.status();
+            switch (control_flow.consume_loop()) {
+                case ControlFlowKind::Continue:
+                    status = 0;
+                    return false;
+                case ControlFlowKind::Break:
+                    status = flow_status;
+                    return true;
+                default:
+                    return true;  // return unwinds through the loop
+            }
+        }
+        return stopped(status);
+    };
     switch (command.kind) {
         case syntax::CommandKind::Group:
             return run(command.lists.front());
@@ -773,6 +793,34 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
                 }
             }
             return i < lists.size() ? run(lists[i]) : 0;
+        }
+        case syntax::CommandKind::While:
+        case syntax::CommandKind::Until: {
+            LoopScope loop_scope(*this);
+            int status = 0;
+            for (;;) {
+                if (auto signal =
+                        shell_script_interpreter::detail::collect_pending_signal_exit_code()) {
+                    return set_last_status(*signal);
+                }
+                int condition = test(command.lists[0]);
+                if (control_flow.pending()) {
+                    if (loop_ends(condition)) {
+                        return condition;
+                    }
+                    continue;
+                }
+                if (stopped(condition)) {
+                    return condition;
+                }
+                if ((condition == 0) != (command.kind == syntax::CommandKind::While)) {
+                    return status;
+                }
+                status = run(command.lists[1]);
+                if (loop_ends(status)) {
+                    return status;
+                }
+            }
         }
         default:
             return 1;

@@ -43,6 +43,7 @@
 #include <vector>
 
 #include "interpreter.h"
+#include "numeric_utils.h"
 #include "parser_utils.h"
 #include "shell.h"
 #include "shell_env.h"
@@ -299,6 +300,25 @@ int pending_signal_exit_code(const SignalProcessingResult& result) {
     }
 #endif
     return -1;
+}
+
+// dispatch pending signals at evaluation boundaries and preserve an explicit exit
+// override. no value means evaluation may continue, not a successful command result.
+std::optional<int> collect_pending_signal_exit_code() {
+    if (!shell) {
+        return std::nullopt;
+    }
+
+    SignalProcessingResult pending = shell->process_pending_signals();
+    int exit_code = pending_signal_exit_code(pending);
+    if (cjsh_env::exit_requested()) {
+        return numeric_utils::parse_exit_status_or(cjsh_env::get_shell_variable_value("EXIT_CODE"),
+                                                   exit_code < 0 ? 0 : exit_code, false);
+    }
+    if (exit_code < 0) {
+        return std::nullopt;
+    }
+    return exit_code;
 }
 
 bool is_terminating_signal_exit_code(int exit_code) {
