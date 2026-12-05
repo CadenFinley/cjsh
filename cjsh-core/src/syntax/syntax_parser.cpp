@@ -280,23 +280,26 @@ bool Parser::resume_at(size_t offset, ResumeKind kind) {
 
 // More text cannot change the construct before position, unless a here-document
 // body is open or waits for its line.
-void Parser::save_resume(size_t offset, ResumeKind kind, size_t position) {
-    if (resume_ != nullptr && !open_here_document_ && pending_here_documents_.empty()) {
-        resume_->offsets[offset * 8 + static_cast<size_t>(kind)] = position;
+bool Parser::save_resume(size_t offset, ResumeKind kind, size_t position) {
+    if (resume_ == nullptr || open_here_document_ || !pending_here_documents_.empty()) {
+        return false;
     }
+    resume_->offsets[offset * 8 + static_cast<size_t>(kind)] = position;
+    return true;
 }
 
 // A newline between end and the next token, from a line continuation or a newline
 // token, starts a line that more text cannot change.
-void Parser::save_resume_after_continuation(size_t offset, ResumeKind kind, size_t end) {
-    if (resume_ == nullptr) {
-        return;
+bool Parser::save_resume_after_continuation(size_t offset, ResumeKind kind, size_t end) {
+    // The next token can be a newline that reads the bodies of waiting here-documents.
+    // A resume after them would skip their operators.
+    if (resume_ == nullptr || !pending_here_documents_.empty()) {
+        return false;
     }
     const size_t next_begin = peek().span.begin;
-    if (next_begin > end &&
-        source_.substr(end, next_begin - end).find('\n') != std::string_view::npos) {
-        save_resume(offset, kind, next_begin);
-    }
+    return next_begin > end &&
+           source_.substr(end, next_begin - end).find('\n') != std::string_view::npos &&
+           save_resume(offset, kind, next_begin);
 }
 
 void Parser::check_interrupt() {
@@ -1493,8 +1496,10 @@ Command Parser::parse_simple_command() {
             if (!command.redirections.empty()) {
                 state.redirections.emplace_back();
             }
-            resume_->commands[key] = std::move(state);
-            save_resume_after_continuation(key, ResumeKind::Command, command.span.end);
+            // The state belongs to the saved offset, so keep it only with a new offset.
+            if (save_resume_after_continuation(key, ResumeKind::Command, command.span.end)) {
+                resume_->commands[key] = std::move(state);
+            }
         }
     };
     for (;;) {

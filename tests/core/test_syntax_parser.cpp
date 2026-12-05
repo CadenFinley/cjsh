@@ -561,6 +561,9 @@ void test_completeness() {
              Row{"a=1 \\\n>/dev/null \\\nb\n", "..C"},
              Row{"for i in 1 \\\n2\ndo :; done\n", "..C"},
              Row{"f \\\n() {\n:\n}\n", "...C"},
+             // A resume restores the command as it was at the saved line.
+             Row{">/dev/null \\\nb=(1 2) eval \"echo x\necho y\n\"\n", "...C"},
+             Row{"a=1 \\\nb=(1 2) cat <<E \\\n\nbody\nE\n", "....C"},
              // An extension that POSIX mode rejects does not end the command.
              Row{"case a in\na) echo a;&\nb) echo b;;\nesac\n", "...C"},
              // An error that more input cannot correct ends the command.

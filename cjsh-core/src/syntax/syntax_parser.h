@@ -244,8 +244,8 @@ class Parser {
         ForWords
     };
     bool resume_at(size_t offset, ResumeKind kind);
-    void save_resume(size_t offset, ResumeKind kind, size_t position);
-    void save_resume_after_continuation(size_t offset, ResumeKind kind, size_t end);
+    bool save_resume(size_t offset, ResumeKind kind, size_t position);
+    bool save_resume_after_continuation(size_t offset, ResumeKind kind, size_t end);
     void read_for_words(Command& command);
     ResumePoints* resume_ = nullptr;
     std::string open_delimiter_;  // the delimiter of the body that ended at the end
