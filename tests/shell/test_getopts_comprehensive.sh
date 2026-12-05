@@ -295,6 +295,17 @@ else
 fi
 rm -f /tmp/test_getopts12.sh
 
+# A readonly OPTIND keeps its value with an error. A readonly NAME gives status 2 (bash 5.3).
+OUT=$("$CJSH_PATH" -c 'OPTIND=1; readonly OPTIND; getopts a opt -a; echo "g=$? O=$OPTIND opt=$opt"' 2>&1)
+OUT2=$("$CJSH_PATH" -c 'readonly opt; getopts a opt -a; echo "g=$?"' 2>&1)
+if [ "$OUT" = "cjsh: getopts: invalid argument: OPTIND: readonly variable
+g=0 O=1 opt=a" ] && [ "$OUT2" = "cjsh: getopts: invalid argument: opt: readonly variable
+g=2" ]; then
+    pass_test "getopts with readonly variables"
+else
+    fail_test "getopts with readonly variables (got: $OUT / $OUT2)"
+fi
+
 echo ""
 echo "Getopts Comprehensive Tests Summary:"
 echo "Passed: $TESTS_PASSED"

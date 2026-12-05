@@ -32,16 +32,25 @@
 
 #include <cstdlib>
 #include <string>
+#include <utility>
 #include <vector>
 #include "error_out.h"
 #include "flags.h"
 #include "interpreter.h"
+#include "readonly_command.h"
 #include "shell.h"
 #include "shell_env.h"
 
 namespace {
 
+// A readonly variable keeps its value, and getopts reports it, as in bash 5.3.
+bool g_readonly_name = false;
+
 void set_special_var(Shell* shell, const std::string& key, const std::string& value) {
+    if (!readonly_manager_can_assign(key, "getopts")) {
+        g_readonly_name = g_readonly_name || key != "OPTIND";
+        return;
+    }
     (void)cjsh_env::set_shell_or_local_variable_value(shell, key, value);
 }
 
@@ -59,7 +68,16 @@ void set_getopts_pos(int value) {
 
 }  // namespace
 
+int getopts_parse(const std::vector<std::string>& args, Shell* shell);
+
 int getopts_command(const std::vector<std::string>& args, Shell* shell) {
+    g_readonly_name = false;
+    const int status = getopts_parse(args, shell);
+    // bash 5.3 gives status 2 when NAME or OPTARG is readonly.
+    return std::exchange(g_readonly_name, false) ? 2 : status;
+}
+
+int getopts_parse(const std::vector<std::string>& args, Shell* shell) {
     if (builtin_handle_help(args,
                             {"Usage: getopts OPTSTRING NAME [ARG ...]",
                              "Parse positional parameters as options, storing results in NAME.",
