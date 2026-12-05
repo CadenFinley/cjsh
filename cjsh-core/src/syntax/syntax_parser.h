@@ -174,7 +174,7 @@ class Parser {
     WordPart scan_array_literal(size_t begin);
     WordPart scan_extended_glob(size_t begin);
     void read_here_documents();
-    void read_here_document(HereDocument& document);
+    bool read_here_document(HereDocument& document);
 
     // Tolerant scan.
     void record(RegionKind kind, Span span, bool closed = true);
@@ -251,9 +251,9 @@ class Parser {
     bool save_resume_after_continuation(size_t offset, ResumeKind kind, size_t end);
     void read_for_words(Command& command);
     ResumePoints* resume_ = nullptr;
-    std::string open_delimiter_;  // the delimiter of the body that ended at the end
-    bool open_strip_tabs_ = false;
-    bool open_quoted_ = false;
+    // The here-documents that wait for their bodies at the end of the source, in order.
+    // The first one ended at the end of the source, and the others have no body yet.
+    std::vector<HereDocument> open_bodies_;
     bool open_here_document_ = false;      // a here-document body ended at the end of the source
     mutable bool not_available_ = false;   // the rules rejected an extension
     size_t continuation_end_ = 0;          // the offset after the last line continuation
@@ -284,14 +284,13 @@ class CompletenessCheck {
    private:
     ResumePoints resume_;
     std::optional<GrammarRules> rules_;
-    // After a check that ended inside a here-document body: the size of the text,
-    // the delimiter, <<-, and a quoted delimiter. A line that cannot end the body
-    // needs no new parse.
+    // After a check that ended inside a here-document body: the size of the text, the
+    // here-documents that wait, and the index of the one that reads the next line. A
+    // line that cannot end the last body needs no new parse.
     struct OpenDocument {
         size_t size = 0;
-        std::string delimiter;
-        bool strip_tabs = false;
-        bool quoted = false;
+        std::vector<HereDocument> bodies;
+        size_t index = 0;
     };
     std::optional<OpenDocument> open_document_;
     bool empty_ = true;

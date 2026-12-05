@@ -307,13 +307,34 @@ bool Parser::save_resume_after_continuation(size_t offset, ResumeKind kind, size
     if (resume_ == nullptr) {
         return false;
     }
+    if (peeked_) {
+        const size_t next_begin = peeked_->span.begin;
+        return next_begin > end &&
+               source_.substr(end, next_begin - end).find('\n') != std::string_view::npos &&
+               save_resume(offset, kind, next_begin, pending_here_documents_);
+    }
+    // Only a line continuation before the next token puts a newline in the gap. Without
+    // one, no resume point follows, so the waiting here-documents need no copy.
+    size_t scan = pos_;
+    bool continued = false;
+    while (scan < source_.size()) {
+        if (source_[scan] == ' ' || source_[scan] == '\t') {
+            ++scan;
+        } else if (source_.compare(scan, 2, "\\\n") == 0) {
+            continued = true;
+            scan += 2;
+        } else {
+            break;
+        }
+    }
+    if (!continued) {
+        return false;
+    }
     // The next token can be a newline that reads the bodies of waiting here-documents.
     // The resume starts before that newline, so it waits for the same here-documents.
     const auto pending = pending_here_documents_;
     const size_t next_begin = peek().span.begin;
-    return next_begin > end &&
-           source_.substr(end, next_begin - end).find('\n') != std::string_view::npos &&
-           save_resume(offset, kind, next_begin, pending);
+    return next_begin > end && save_resume(offset, kind, next_begin, pending);
 }
 
 void Parser::check_interrupt() {
@@ -1020,12 +1041,22 @@ void Parser::add_here_document(const std::string& op, const Word& target) {
 void Parser::read_here_documents() {
     auto pending = std::move(pending_here_documents_);
     pending_here_documents_.clear();
-    for (const auto& document : pending) {
-        read_here_document(*document);
+    bool recorded = false;
+    for (size_t i = 0; i < pending.size(); ++i) {
+        if (!read_here_document(*pending[i]) && !recorded) {
+            // A new batch replaces the record, so a parse that reads a batch again
+            // does not add the same here-documents twice.
+            recorded = true;
+            open_bodies_.clear();
+            for (size_t open = i; open < pending.size(); ++open) {
+                open_bodies_.push_back(*pending[open]);
+            }
+        }
     }
 }
 
-void Parser::read_here_document(HereDocument& document) {
+// Return false when the body ends at the end of the source, without its delimiter.
+bool Parser::read_here_document(HereDocument& document) {
     document.body.begin = pos_;
     size_t lines = 0;
     std::string joined;
@@ -1072,16 +1103,14 @@ void Parser::read_here_document(HereDocument& document) {
                 ++marker;
             }
             record(RegionKind::HereDocumentDelimiter, {marker, line_end});
-            return;
+            return true;
         }
     }
     // dash and bash accept a body that ends at the end of the input.
     open_here_document_ = true;
-    open_delimiter_ = document.delimiter;
-    open_strip_tabs_ = document.strip_tabs;
-    open_quoted_ = document.quoted;
     document.body.end = pos_;
     record(RegionKind::HereDocumentBody, document.body, false);
+    return false;
 }
 
 // ---------------------------------------------------------------------------
@@ -1880,14 +1909,17 @@ bool CompletenessCheck::complete(std::string_view text, const GrammarRules& rule
         extended_ ? grammar_rules(config::ShellDialect::Cjsh, rules.extended_glob) : rules;
     // Inside an open here-document body, only the delimiter line can end the body.
     if (open_document_ && text.size() > open_document_->size) {
+        const HereDocument& body = open_document_->bodies[open_document_->index];
         std::string_view line = text.substr(open_document_->size);
-        if (line.find('\n') == line.size() - 1 &&
-            !ends_with_continuation(line, open_document_->quoted)) {
+        if (line.find('\n') == line.size() - 1 && !ends_with_continuation(line, body.quoted)) {
             line.remove_suffix(1);
-            if (open_document_->strip_tabs) {
+            if (body.strip_tabs) {
                 line.remove_prefix(std::min(line.find_first_not_of('\t'), line.size()));
             }
-            if (line != open_document_->delimiter) {
+            // The delimiter of a body before the last one starts the next body.
+            if (line != body.delimiter ||
+                open_document_->index + 1 < open_document_->bodies.size()) {
+                open_document_->index += line == body.delimiter ? 1 : 0;
                 open_document_->size = text.size();
                 return false;
             }
@@ -1914,9 +1946,9 @@ bool CompletenessCheck::complete(std::string_view text, const GrammarRules& rule
     }
     if (parser.open_here_document_) {
         // A continued last line can join the next line into the delimiter.
-        if (!ends_with_continuation(text, parser.open_quoted_)) {
-            open_document_ = OpenDocument{text.size(), parser.open_delimiter_,
-                                          parser.open_strip_tabs_, parser.open_quoted_};
+        if (!parser.open_bodies_.empty() &&
+            !ends_with_continuation(text, parser.open_bodies_.front().quoted)) {
+            open_document_ = OpenDocument{text.size(), parser.open_bodies_, 0};
         }
         return false;
     }

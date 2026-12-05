@@ -530,6 +530,25 @@ double completeness_time(const std::string& first, const std::string& line, size
     });
 }
 
+// The time to check k here-documents that wait on one line, after each line.
+double waiting_documents_time(size_t documents) {
+    std::string source;
+    for (size_t i = 0; i < documents; ++i) {
+        source += ": <<E && ";
+    }
+    source += ":\n";
+    for (size_t i = 0; i < documents; ++i) {
+        source += "b\nE\n";
+    }
+    return fastest_run([&source] {
+        syntax::CompletenessCheck check;
+        for (size_t end = source.find('\n'); end != std::string::npos;
+             end = source.find('\n', end + 1)) {
+            (void)check.complete(std::string_view(source).substr(0, end + 1), native());
+        }
+    });
+}
+
 void test_completeness() {
     struct Row {
         const char* source;
@@ -565,6 +584,12 @@ void test_completeness() {
              Row{">/dev/null \\\nb=(1 2) eval \"echo x\necho y\n\"\n", "...C"},
              Row{"a=1 \\\nb=(1 2) cat <<E \\\n\nbody\nE\n", "....C"},
              Row{"cat <<E \\\nw \\\n&& cat <<F\nbody\nE\nf\nF\n", "......C"},
+             // Several bodies wait on one line. Each delimiter ends one body in order.
+             Row{"cat <<A <<B\nx\nA\ny\nB\n", "....C"},
+             Row{": <<E && : <<E\nb\nE\nb\nE\n", "....C"},
+             Row{"cat <<A <<B\nB\nA\nB\n", "...C"},
+             Row{"cat <<-A <<'B'\n\tx\n\tA\n\tB\nB\n", "....C"},
+             Row{"cat <<A <<B\nA\\\nx\nA\nB\n", "....C"},
              // An extension that POSIX mode rejects does not end the command.
              Row{"case a in\na) echo a;&\nb) echo b;;\nesac\n", "...C"},
              // An error that more input cannot correct ends the command.
@@ -611,6 +636,11 @@ void test_completeness() {
                                        growth.name + " take " + std::to_string(large / small) +
                                        " times as long as 250 lines (limit 16)");
     }
+    // A resume point copies the waiting here-documents only when it is saved.
+    const double few = waiting_documents_time(250);
+    const double many = waiting_documents_time(2000);
+    expect(many < few * 16, "completeness checks of 2,000 waiting here-documents take " +
+                                std::to_string(many / few) + " times as long as 250 (limit 16)");
 }
 
 void test_word_scanner() {
