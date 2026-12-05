@@ -68,7 +68,10 @@ class ShellScriptInterpreter {
     std::vector<std::string> parse_into_lines(const std::string& script);
     // Run each complete command of the source in turn. The syntax tree decides
     // where each one ends. A command with a compound command runs on the legacy path.
-    int execute_source(const std::string& source);
+    // FIRST_LINE counts the lines before source, for error line numbers. With
+    // ALIASES_EXPANDED, the text of its complete commands has its aliases expanded.
+    int execute_source(const std::string& source, size_t first_line = 0,
+                       bool aliases_expanded = false);
     // Run the compound command that a pipeline stage names as __CJSH_TREE_COMMAND__ ID.
     int run_tree_node(const std::string& id);
     // The source text of that compound command, for job lists.
@@ -275,6 +278,8 @@ class ShellScriptInterpreter {
     // True after run_tree_node ran a compound command other than a subshell. Its
     // commands applied errexit and the ERR trap, so the status does not again.
     bool tree_status_exempt = false;
+    // True while a POSIX command runs whose alias the text expansion did not expand.
+    bool runtime_aliases = false;
     // The number of source lines before the text of the next execute_block call.
     // The tree dispatch sets it. Error line numbers count from it.
     size_t next_block_line_base = 0;

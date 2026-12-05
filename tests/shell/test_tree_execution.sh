@@ -218,15 +218,14 @@ case $actual in
     *) PASSED=$((PASSED + 1)) ;;
 esac
 
-# A complete command with an alias runs on the legacy path. "a && b &" runs on the
-# tree path.
+# A complete command with an alias and "a && b &" run on the tree path.
 rm -f "$log"
 CJSH_EXECUTION_PATH_LOG=$log "$CJSH_PATH" --no-config -c 'alias say=echo
 say hi
 true && sleep 0 &
 wait' > /dev/null 2>&1
 paths=$(tr '\n' ' ' < "$log")
-if [ "$paths" = "tree legacy tree tree " ]; then
+if [ "$paths" = "tree tree tree tree " ]; then
     PASSED=$((PASSED + 1))
 else
     printf 'FAIL: the path log for an alias and "a && b &" is <%s>\n' "$paths"
@@ -631,6 +630,28 @@ check_tree "a command substitution that starts with \$((" "a
 hi there
 i1
 i2" 'echo $((echo a) ); x=$((echo hi); echo there); echo $x; for i in $((echo 1; echo 2) ); do echo i$i; done'
+
+# C3b: POSIX mode expands aliases in the text of a complete command, as bash
+# does, also in compound commands and function bodies.
+rm -f "$work/paths.log"
+actual=$(CJSH_EXECUTION_PATH_LOG="$work/paths.log" "$CJSH_PATH" --no-config --posix -c 'alias x="echo hi" a="echo A; echo B" q=b b="echo bb" ls="ls -d" y="ls "
+if true; then x; fi
+f() { x; }; f
+a
+q
+y /' 2>&1 < /dev/null)
+expected='hi
+hi
+A
+B
+bb
+/'
+if [ "$actual" = "$expected" ] && [ "$(sort -u "$work/paths.log")" = "tree" ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: POSIX aliases on the tree path: <%s>\n' "$actual"
+    FAILED=$((FAILED + 1))
+fi
 
 printf 'CJSH_TEST_COUNTS passed=%s failed=%s skipped=0\n' "$PASSED" "$FAILED"
 [ "$FAILED" -eq 0 ]

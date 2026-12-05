@@ -331,29 +331,6 @@ std::string render(std::string_view source, size_t begin, size_t end,
     return text;
 }
 
-// True when the tree path runs this kind of command.
-bool runs_kind_on_tree(syntax::CommandKind kind) {
-    switch (kind) {
-        case syntax::CommandKind::Simple:
-        case syntax::CommandKind::Group:
-        case syntax::CommandKind::Subshell:
-        case syntax::CommandKind::If:
-        case syntax::CommandKind::While:
-        case syntax::CommandKind::Until:
-        case syntax::CommandKind::For:
-        case syntax::CommandKind::ArithmeticFor:
-        case syntax::CommandKind::Select:
-        case syntax::CommandKind::Case:
-        case syntax::CommandKind::Function:
-        // [[ ]] and (( )) go to the legacy line executor as text, as a simple command does.
-        case syntax::CommandKind::Test:
-        case syntax::CommandKind::Arithmetic:
-            return true;
-        default:
-            return false;
-    }
-}
-
 // True when the command is a compound command that runs from the tree, not as text.
 bool is_tree_compound(const syntax::Command& command) {
     return command.kind != syntax::CommandKind::Simple &&
@@ -379,34 +356,33 @@ bool starts_with_alias(const syntax::Command& command, std::string_view source) 
     return aliases.count(name) != 0;
 }
 
-bool list_runs_on_tree(const syntax::List& list, std::string_view source);
+bool list_has_alias(const syntax::List& list, std::string_view source);
 
-bool command_runs_on_tree(const syntax::Command& command, std::string_view source) {
-    if (!runs_kind_on_tree(command.kind) || starts_with_alias(command, source)) {
-        return false;
-    }
-    return std::all_of(command.lists.begin(), command.lists.end(),
-                       [&](const syntax::List& list) { return list_runs_on_tree(list, source); }) &&
-           std::all_of(command.items.begin(), command.items.end(),
+bool command_has_alias(const syntax::Command& command, std::string_view source) {
+    return starts_with_alias(command, source) ||
+           std::any_of(command.lists.begin(), command.lists.end(),
+                       [&](const syntax::List& list) { return list_has_alias(list, source); }) ||
+           std::any_of(command.items.begin(), command.items.end(),
                        [&](const syntax::CaseItem& item) {
-                           return !item.body || list_runs_on_tree(*item.body, source);
-                       }) &&
-           std::all_of(
+                           return item.body && list_has_alias(*item.body, source);
+                       }) ||
+           std::any_of(
                command.children.begin(), command.children.end(),
-               [&](const syntax::Command& child) { return command_runs_on_tree(child, source); });
+               [&](const syntax::Command& child) { return command_has_alias(child, source); });
 }
 
-bool list_runs_on_tree(const syntax::List& list, std::string_view source) {
+// True when a command of the list, at any depth, starts with an alias name.
+bool list_has_alias(const syntax::List& list, std::string_view source) {
     for (const auto& item : list.items) {
         for (const auto& pipeline : item.and_or.pipelines) {
             for (const auto& command : pipeline.commands) {
-                if (!command_runs_on_tree(command, source)) {
-                    return false;
+                if (command_has_alias(command, source)) {
+                    return true;
                 }
             }
         }
     }
-    return true;
+    return false;
 }
 
 // True when a pipeline of the list has a compound command, also [[ ]] or (( )).
@@ -433,13 +409,6 @@ std::string_view background_terminator(const syntax::ListItem& item, std::string
         }
     }
     return {};
-}
-
-// True when the tree path runs the list. Otherwise, the legacy path keeps the
-// behavior that the tree path does not have yet.
-bool runs_on_tree(const syntax::List& list, std::string_view source) {
-    // An alias can change the grammar, so the legacy path expands it first.
-    return list_runs_on_tree(list, source);
 }
 
 // The number of newlines in source between begin and end.
@@ -826,7 +795,7 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
             next_block_line_base = pipeline_line;
             // The dispatch sent a command whose first word is an alias to the legacy
             // path. In POSIX mode, an alias from earlier in this command does not expand.
-            last_code = execute_block({text}, false, true);
+            last_code = execute_block({text}, false, !runtime_aliases);
             next_block_validation = std::vector<std::string>{};
             if (control_flow.pending() || cjsh_env::exit_requested() ||
                 input_stop_depth == block_depth() + 1 ||
@@ -845,13 +814,14 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
     return last_code;
 }
 
-int ShellScriptInterpreter::execute_source(const std::string& source) {
+int ShellScriptInterpreter::execute_source(const std::string& source, size_t first_line,
+                                           bool aliases_expanded) {
     syntax::GrammarRules rules = syntax::current_grammar_rules();
     size_t base = 0;  // the offset in source of the text that the parser reads
     std::optional<syntax::Parser> tree;
     tree.emplace(std::string_view(source), rules);
     size_t begin = 0;
-    size_t line = 0;  // the number of source lines before begin
+    size_t line = first_line;  // the number of source lines before begin
     int status = 0;
     for (;;) {
         std::optional<syntax::List> command;
@@ -893,12 +863,24 @@ int ShellScriptInterpreter::execute_source(const std::string& source) {
                                                source.begin() + static_cast<std::ptrdiff_t>(end),
                                                '\n'));
         input_stop_depth = 0;
-        if (runs_on_tree(*command, view)) {
-            log_execution_path("tree");
-            const std::string text = source.substr(begin, end - begin);
-            status = execute_tree_list(*command, view, begin - command_base, text_line, &text);
+        const std::string text = source.substr(begin, end - begin);
+        // POSIX mode expands aliases in the text of a command before it runs, as bash
+        // does. An alias can change the grammar, so the expanded text is read again.
+        // Native mode expands the alias of each simple command when it runs.
+        std::string expanded;
+        if (!aliases_expanded && config::is_posix_mode() && !shell->get_aliases().empty() &&
+            list_has_alias(*command, view)) {
+            expanded = parser->expand_aliases(text);
+        }
+        if (!expanded.empty() && expanded != text) {
+            status = execute_source(expanded, text_line, true);
         } else {
-            status = execute_legacy_text(source.substr(begin, end - begin), text_line);
+            // The text expansion does not read an alias name with a line continuation.
+            // Then the legacy executor expands the alias of each pipeline, as before.
+            const bool runtime = std::exchange(runtime_aliases, !expanded.empty());
+            log_execution_path("tree");
+            status = execute_tree_list(*command, view, begin - command_base, text_line, &text);
+            runtime_aliases = runtime;
         }
         begin = end;
         if (control_flow.pending() || cjsh_env::exit_requested() ||
