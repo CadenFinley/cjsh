@@ -36,6 +36,7 @@
 
 #include <cctype>
 #include <cstddef>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -127,7 +128,10 @@ ShellScriptInterpreter::validate_arithmetic_expressions(const std::vector<std::s
 
 std::vector<ShellScriptInterpreter::SyntaxError>
 ShellScriptInterpreter::validate_parameter_expansions(const std::vector<std::string>& lines) {
-    return validate_char_iteration_ignore_single_quotes(lines, [](CharIterationContext& ctx) {
+    // One scan for each line. The callback sees the bytes of one line in order.
+    const std::string* scanned_line = nullptr;
+    std::optional<syntax::QuoteMap> quotes;
+    return validate_char_iteration_ignore_single_quotes(lines, [&](CharIterationContext& ctx) {
         const auto& [line_errors, line, display_line, i, c, state, next_index] = ctx;
 
         if (config::is_posix_mode() && c == '$' && i + 1 < line.size() && line[i + 1] == '{') {
@@ -144,7 +148,11 @@ ShellScriptInterpreter::validate_parameter_expansions(const std::vector<std::str
         // The lexer decides where a substitution starts: not after a backslash or in a comment.
         const bool dollar = c == '$' && i + 1 < line.length() && line[i + 1] == '(';
         if (dollar || (c == '`' && !state.in_quotes)) {
-            if (const auto substitution = find_substitution_for_validation(line, i)) {
+            if (scanned_line != &line) {
+                quotes.emplace(line);
+                scanned_line = &line;
+            }
+            if (const auto substitution = find_substitution_for_validation(*quotes, i)) {
                 if (!substitution->closed) {
                     line_errors.push_back(
                         dollar ? SyntaxError({display_line, i, line.length()}, ErrorSeverity::ERROR,

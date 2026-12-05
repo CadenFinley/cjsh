@@ -115,10 +115,14 @@ bool is_effective_char(const syntax::QuoteMap& quotes, std::string_view line, si
 // The lexer region that starts at begin and has one of the kinds, or nullptr.
 const syntax::Region* region_at(const syntax::QuoteMap& quotes, size_t begin,
                                 std::initializer_list<syntax::RegionKind> kinds) {
-    for (const syntax::Region& region : quotes.scan().regions) {
-        if (region.span.begin == begin &&
-            std::find(kinds.begin(), kinds.end(), region.kind) != kinds.end()) {
-            return &region;
+    // The regions are ordered by begin.
+    const auto& regions = quotes.scan().regions;
+    auto region = std::lower_bound(
+        regions.begin(), regions.end(), begin,
+        [](const syntax::Region& left, size_t offset) { return left.span.begin < offset; });
+    for (; region != regions.end() && region->span.begin == begin; ++region) {
+        if (std::find(kinds.begin(), kinds.end(), region->kind) != kinds.end()) {
+            return &*region;
         }
     }
     return nullptr;
@@ -140,16 +144,16 @@ std::vector<size_t> substitution_ends(const syntax::QuoteMap& quotes) {
     return ends;
 }
 
-std::optional<SubstitutionEnd> find_substitution_for_validation(const std::string& text,
+std::optional<SubstitutionEnd> find_substitution_for_validation(const syntax::QuoteMap& quotes,
                                                                 size_t begin) {
-    const syntax::QuoteMap quotes(text);
     const auto* region = region_at(quotes, begin,
                                    {syntax::RegionKind::CommandSubstitution,
                                     syntax::RegionKind::Arithmetic, syntax::RegionKind::Backquote});
     if (region == nullptr) {
         return std::nullopt;
     }
-    return SubstitutionEnd{region->closed, region->closed ? region->span.end - 1 : text.size() - 1};
+    return SubstitutionEnd{region->closed,
+                           region->closed ? region->span.end - 1 : quotes.size() - 1};
 }
 
 // Replace the body of each substitution with a placeholder. The lexer finds the

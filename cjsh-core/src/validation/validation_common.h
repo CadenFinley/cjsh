@@ -74,19 +74,20 @@ std::vector<std::string> sanitize_lines_for_validation(const std::vector<std::st
 bool starts_with_keyword_token(const std::string& line, const std::string& keyword);
 std::string extract_identifier_from_token(const std::string& token);
 bool is_keyword_token(const std::string& token, const std::string& keyword);
-// The $( ... ), $(( ... )), or backquote substitution that starts at byte begin of
-// text: whether it is closed, and the index of its last byte. std::nullopt when no
-// substitution starts there, for example after a backslash or in a comment.
 // The end of each substitution, backquote, parameter, and arithmetic region, at its
 // start offset, and 0 elsewhere. A command or a word does not end inside one, so a
 // ; or a blank in $( ... ) or `...` is not a separator.
 std::vector<size_t> substitution_ends(const syntax::QuoteMap& quotes);
 
+// The $( ... ), $(( ... )), or backquote substitution that starts at byte begin of
+// the text of quotes: whether it is closed, and the index of its last byte.
+// std::nullopt when no substitution starts there, for example after a backslash or
+// in a comment.
 struct SubstitutionEnd {
     bool closed = false;
     size_t last = 0;
 };
-std::optional<SubstitutionEnd> find_substitution_for_validation(const std::string& text,
+std::optional<SubstitutionEnd> find_substitution_for_validation(const syntax::QuoteMap& quotes,
                                                                 size_t begin);
 bool is_do_token(const std::string& token);
 bool is_done_token(const std::string& token);

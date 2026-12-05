@@ -28,6 +28,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdio>
 #include <locale>
 #include <memory>
@@ -436,6 +437,16 @@ bool test_lexer_quotes() {
                     "an escaped or commented $( or ` is no substitution") &&
              ok;
     }
+    // One scan for each line: 3,000 escaped $( do not scan the line 3,000 times.
+    std::string escaped = "true";
+    for (int i = 0; i < 3000; ++i) {
+        escaped += " \\$(a";
+    }
+    const auto start = std::chrono::steady_clock::now();
+    (void)interpreter->validate_parameter_expansions({escaped});
+    const double seconds =
+        std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    ok = expect(seconds < 0.5, "escaped substitutions validate in less than 0.5 s") && ok;
     ok = expect(has_code(interpreter->validate_parameter_expansions({"echo $(date"}), "SYN005") &&
                     has_code(interpreter->validate_parameter_expansions({"echo `date"}), "SYN006"),
                 "an open substitution is still an error") &&
