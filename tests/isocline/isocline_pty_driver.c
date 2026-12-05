@@ -407,6 +407,14 @@ static bool apply_transient_prompt_on_submit(const char* input_buffer, void* arg
     return true;
 }
 
+static int g_prompt_refresh_ticks = 0;
+
+static void pty_prompt_refresh(void* arg) {
+    (void)arg;
+    g_prompt_refresh_ticks++;
+    (void)ic_current_loop_reset(NULL, "tick> ", NULL);
+}
+
 static int run_readline_status_case(const char* scenario) {
     if (scenario == NULL) {
         return 2;
@@ -429,8 +437,11 @@ static int run_readline_status_case(const char* scenario) {
     const bool idle_history_menu = (strcmp(scenario, "idle_history_menu") == 0);
     const bool idle_command_palette = (strcmp(scenario, "idle_command_palette") == 0);
     const bool idle_custom_menu = (strcmp(scenario, "idle_custom_menu") == 0);
-    const bool idle_case = (strcmp(scenario, "idle") == 0 || idle_completion_menu ||
-                            idle_history_menu || idle_command_palette || idle_custom_menu);
+    // Prompt refresh ticks must not count as input, so the idle timeout still fires.
+    const bool idle_refresh = (strcmp(scenario, "idle_refresh") == 0);
+    const bool idle_case =
+        (strcmp(scenario, "idle") == 0 || idle_completion_menu || idle_history_menu ||
+         idle_command_palette || idle_custom_menu || idle_refresh);
     if (strcmp(scenario, "stop_event") == 0) {
         if (!ic_push_key_event(IC_KEY_EVENT_STOP)) {
             emit_result("ERR:queue-stop-event");
@@ -438,9 +449,12 @@ static int run_readline_status_case(const char* scenario) {
         }
     } else if (idle_case) {
         (void)ic_set_idle_timeout(idle_completion_menu || idle_history_menu ||
-                                          idle_command_palette || idle_custom_menu
+                                          idle_command_palette || idle_custom_menu || idle_refresh
                                       ? 250
                                       : 75);
+        if (idle_refresh) {
+            ic_set_prompt_refresh(20, pty_prompt_refresh, NULL);
+        }
         if (idle_completion_menu) {
             g_completion_mode = COMPLETION_MODE_MANY;
             ic_set_default_completer(pty_completion_dispatcher, NULL);
@@ -475,12 +489,17 @@ static int run_readline_status_case(const char* scenario) {
         (idle_case ? ic_readline_with_status_at_cursor("pty", NULL, idle_input, idle_cursor)
                    : ic_readline_with_status("pty", NULL, NULL));
 
+    ic_set_prompt_refresh(0, NULL, NULL);
+
     const char* line = (result.input == NULL ? "" : result.input);
     char payload[512];
     if (idle_case) {
-        (void)snprintf(payload, sizeof(payload), "%s|%s|cursor=%zu|tty=%d|lost=%d",
+        (void)snprintf(payload, sizeof(payload), "%s|%s|cursor=%zu|tty=%d|lost=%d%s",
                        ic_readline_disposition_name(result.disposition), line, result.cursor_pos,
-                       (result.tty_active ? 1 : 0), (result.tty_lost ? 1 : 0));
+                       (result.tty_active ? 1 : 0), (result.tty_lost ? 1 : 0),
+                       (!idle_refresh                 ? ""
+                        : g_prompt_refresh_ticks >= 3 ? "|ticks=ok"
+                                                      : "|ticks=few"));
     } else {
         (void)snprintf(payload, sizeof(payload), "%s|%s|tty=%d|lost=%d",
                        ic_readline_disposition_name(result.disposition), line,

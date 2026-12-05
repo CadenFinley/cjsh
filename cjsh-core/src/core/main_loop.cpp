@@ -318,6 +318,12 @@ std::optional<std::string> get_next_command() {
         }
         (void)ic_set_idle_timeout(idle_timeout_ms);
 
+        const bool live_prompt =
+            !config::is_posix_mode() && !config::secure_mode && config::prompt_refresh_seconds > 0;
+        ic_set_prompt_refresh(live_prompt ? config::prompt_refresh_seconds * 1000 : 0,
+                              prompt::refresh_live_prompt, nullptr);
+        prompt::set_live_prompt_baseline(prompt_state.prompt_text, prompt_state.inline_right_text);
+
         // commands or idle hooks may change bindings, paths, or the working
         // directory. refresh editor-facing state before handing control back.
         refresh_command_palette_entries();

@@ -113,6 +113,8 @@ for full details.
     output does not end in a newline before the next prompt.
 - **Right prompt cursor tracking** – `cjshopt right-prompt-follow-cursor` keeps the inline right
     prompt aligned with the current cursor row instead of pinning it to the first line.
+- **Live prompt refresh** – `cjshopt prompt-refresh` redraws `PS1` and `RPROMPT` at an interval
+    while you edit, for clocks and current Git status. It is off by default.
 - **`cjshopt style_def`** redefines syntax-highlighter styles (`unknown-command`, `ic-hint`, etc.),
     instantly applying to both inline highlighting and prompt markup tags that reference them.
 
@@ -130,7 +132,7 @@ for full details.
          `cjshopt status-hints`, `cjshopt status-line`, `cjshopt status-reporting`,
          `cjshopt visible-whitespace`
      - `cjshopt mouse-clicking`, `cjshopt mouse-clicking-status-line`
-     - `cjshopt prompt-newline`, `cjshopt right-prompt-follow-cursor`
+     - `cjshopt prompt-newline`, `cjshopt right-prompt-follow-cursor`, `cjshopt prompt-refresh`
      - `cjshopt exit-confirmation smart|always|never` controls when exiting requires a
          consecutive confirmation
      - `cjshopt agent-mode …` for user-provided command-writing executors

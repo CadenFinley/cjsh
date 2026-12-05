@@ -159,8 +159,11 @@ struct ic_env_s {
     size_t history_menu_max_line_count;
     size_t command_palette_max_line_count;
     size_t custom_menu_max_line_count;
-    long hint_delay;    // delay before displaying a hint in milliseconds
-    long idle_timeout;  // inactivity timeout in milliseconds (0 disables)
+    long hint_delay;               // delay before displaying a hint in milliseconds
+    long idle_timeout;             // inactivity timeout in milliseconds (0 disables)
+    long prompt_refresh_interval;  // milliseconds between refreshes (0 disables)
+    ic_prompt_refresh_fun_t* prompt_refresh_callback;  // repaints the prompt between keys
+    void* prompt_refresh_arg;
 
     ic_key_binding_entry_t* key_bindings;  // dynamic array of custom key bindings
     ssize_t key_binding_count;

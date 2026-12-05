@@ -174,6 +174,7 @@ Use `cjshopt` to control how the prompt behaves after command execution:
 ```bash
 cjshopt prompt-newline on|off                 # Always print a blank line after commands
 cjshopt right-prompt-follow-cursor on|off     # Make the inline right prompt follow the cursor row
+cjshopt prompt-refresh <seconds|off>          # Redraw the prompt while you edit, such as for \t
 ```
 
 Each toggle prints guidance on how to persist the setting. Add the chosen command to `~/.cjshrc`

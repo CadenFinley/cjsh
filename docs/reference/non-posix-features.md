@@ -69,6 +69,8 @@ See [Prompt Markup and Styling](../themes/thedetails.md) for the full markup ref
   present in POSIX shells.
 - **Idle hooks** – `cjshopt idle-timeout` can pause the editor after terminal inactivity and run a
   registered `idle` hook in the foreground, then restore the pending buffer and cursor.
+- **Live prompt refresh** – `cjshopt prompt-refresh` redraws the prompt at an interval while you
+  edit. POSIX shells expand the prompt only once for each command line.
 
 ## POSIX+ Scripting Syntax
 

@@ -1141,6 +1141,13 @@ long ic_get_hint_delay(void);
 /// Zero disables idle timeouts. Returns the previous timeout.
 long ic_set_idle_timeout(long timeout_ms);
 
+typedef void(ic_prompt_refresh_fun_t)(void* arg);
+/// Call `callback` every `interval_ms` while the editor waits for a key.
+/// The callback runs on the readline thread. It can call `ic_current_loop_reset` to replace the
+/// prompt. Ticks do not count as input, and they wait while a menu is open or input is queued.
+/// Set `interval_ms` to zero or `callback` to NULL to disable refreshes.
+void ic_set_prompt_refresh(long interval_ms, ic_prompt_refresh_fun_t* callback, void* arg);
+
 /// Disable or enable syntax highlighting (enabled by default).
 /// This applies regardless whether a syntax highlighter callback was set
 /// (`ic_set_highlighter`) Returns the previous setting.

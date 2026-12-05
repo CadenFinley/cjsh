@@ -2893,6 +2893,20 @@ def main() -> int:
             f"disposition, got {status_idle!r}"
         )
 
+    # Refresh ticks repaint the prompt but are not input, so the idle timeout still fires.
+    idle_refresh, idle_refresh_output = run_case(
+        binary, "status_idle_refresh", b"", capture_output=True
+    )
+    if idle_refresh != "idle|abc\n|cursor=1|tty=1|lost=0|ticks=ok":
+        raise AssertionError(
+            "status_idle_refresh should tick, keep the buffer and cursor, and still go idle, "
+            f"got {idle_refresh!r}"
+        )
+    if "tick> " not in idle_refresh_output:
+        raise AssertionError(
+            f"status_idle_refresh did not repaint the prompt: {idle_refresh_output!r}"
+        )
+
     idle_menu_cases = [
         (
             "status_idle_completion_menu",

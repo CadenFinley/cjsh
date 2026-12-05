@@ -840,6 +840,7 @@ Available subcommands:
 - `auto-tab` - Configure automatic tab completion
 - `prompt-newline` - Force a blank line after each command
 - `right-prompt-follow-cursor` - Keep the inline right prompt aligned with the active cursor row
+- `prompt-refresh` - Redraw the prompt at an interval while you edit (`<seconds|off|status>`, default: off)
 - `agent-mode` - Configure user-provided executors for agent assistance
 - `keybind` - Inspect or modify key bindings (changes apply immediately; add to `~/.cjshrc` to persist)
 - `generate-env` - Create or overwrite ~/.cjshenv (use `--alt` for `~/.config/cjsh/.cjshenv`)
@@ -1775,3 +1776,28 @@ cjshopt right-prompt-follow-cursor status
 ```
 
 Enabling the toggle keeps status blocks such as clocks or Git metadata aligned with the active input line, which is especially helpful for long pipelines that wrap across multiple rows.
+
+#### prompt-refresh
+
+Redraw the prompt at a fixed interval while you edit. Use it for clocks such as `\t` or to keep the
+`\g` Git segment current. The feature is disabled by default.
+
+```bash
+cjshopt prompt-refresh <seconds|off|status>
+```
+
+Examples:
+
+```bash
+cjshopt prompt-refresh 1       # Redraw every second
+cjshopt prompt-refresh off     # Disable live refresh
+cjshopt prompt-refresh status  # Show the current interval
+```
+
+At each interval, cjsh expands `PS1` and `RPS1`/`RPROMPT` again. It redraws only when the text
+changed, and it keeps your pending input and cursor. The refresh does not run `PROMPT_COMMAND` or
+`precmd` hooks. While a menu is open or input is queued, the refresh waits.
+
+The Git segment shows the last known status at once. When that status is old, a background
+`git status` updates it for the next refresh. In large repositories, use a longer interval.
+The setting is ignored in non-interactive, `--secure`, and `--posix` sessions.

@@ -167,6 +167,62 @@ class IdleHookSession:
         raise AssertionError("cjsh did not exit after the idle-hook test")
 
 
+LIVE_STAMP_RE = re.compile(rb"live-(\d+)> ")
+
+
+def check_live_prompt_refresh(binary: str, home: str) -> None:
+    # A seconds clock in PS1 must redraw while input is pending and keep that input.
+    session = IdleHookSession(
+        binary, home, ["--no-completions", "--no-syntax-highlighting", "--no-history"]
+    )
+    try:
+        session.wait_for_prompt(0)
+        session.run_command(b"PS1='live-\\D{%s}> '")
+        session.run_command(b"cjshopt prompt-refresh 1")
+        edit_start = len(session.output)
+        shown = LIVE_STAMP_RE.findall(normalize_terminal_output(bytes(session.output)))
+        if not shown:
+            raise AssertionError(f"PS1 clock is missing: {bytes(session.output)!r}")
+        baseline = int(shown[-1])
+
+        session.write(b"echo LIVE-INPUT")
+        deadline = time.monotonic() + 4.0
+        refreshed = False
+        while not refreshed and time.monotonic() < deadline:
+            session.pump()
+            output = normalize_terminal_output(bytes(session.output[edit_start:]))
+            refreshed = any(
+                int(match.group(1)) > baseline
+                for match in re.finditer(rb"live-(\d+)> echo LIVE-INPUT", output)
+            )
+        if not refreshed:
+            raise AssertionError(
+                "prompt-refresh did not redraw the clock with the pending input: "
+                f"{bytes(session.output[edit_start:])!r}"
+            )
+
+        submit_start = len(session.output)
+        session.write(b"\r")
+        session.wait_for_prompt(submit_start, command_completed=True)
+        if b"\nLIVE-INPUT\n" not in normalize_terminal_output(bytes(session.output[submit_start:])):
+            raise AssertionError(
+                f"refreshed prompt lost the pending input: {bytes(session.output[submit_start:])!r}"
+            )
+
+        session.run_command(b"cjshopt prompt-refresh off")
+        disabled_start = len(session.output)
+        session.pump(2.2)
+        if LIVE_STAMP_RE.search(normalize_terminal_output(bytes(session.output[disabled_start:]))):
+            raise AssertionError("the prompt redrew after prompt-refresh was disabled")
+
+        session.write(b"exit --force\r")
+        result = session.wait_for_exit()
+        if result != 0:
+            raise AssertionError(f"cjsh exited with {result}, expected 0")
+    finally:
+        session.close()
+
+
 def main() -> int:
     if len(sys.argv) != 2:
         print(f"usage: {sys.argv[0]} <cjsh>", file=sys.stderr)
@@ -310,6 +366,8 @@ def main() -> int:
                 raise AssertionError(f"cjsh exited with {result}, expected 0")
         finally:
             session.close()
+
+        check_live_prompt_refresh(binary, home)
 
     print("Interactive idle-hook integration test passed")
     return 0

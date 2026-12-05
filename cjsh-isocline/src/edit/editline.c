@@ -157,6 +157,7 @@ typedef struct editor_s {
     bool force_linear_line_numbers;     // final render should drop relative numbering styling
     int64_t last_activity_ms;           // last non-resize input, including input handled by menus
     int64_t idle_deadline_ms;           // shared idle deadline for the editor and nested menus
+    int64_t refresh_deadline_ms;        // next prompt refresh tick
     ssize_t history_idx;                // current index in the history
     bool last_arg_yank_active;          // whether yank-last-arg is cycling through history
     ssize_t last_arg_yank_history_idx;  // history index currently used for yank-last-arg
@@ -544,6 +545,29 @@ static void edit_note_input_activity(ic_env_t* env, editor_t* eb) {
     }
     eb->last_activity_ms = edit_monotonic_time_ms();
     eb->idle_deadline_ms = edit_deadline_after(eb->last_activity_ms, env->idle_timeout);
+}
+
+static bool edit_prompt_refresh_enabled(const ic_env_t* env) {
+    return env->prompt_refresh_interval > 0 && env->prompt_refresh_callback != NULL;
+}
+
+// Run a due prompt refresh tick. Return false while the tick is not due or must wait.
+static bool edit_run_prompt_refresh(ic_env_t* env, editor_t* eb) {
+    if (edit_milliseconds_until(eb->refresh_deadline_ms) > 0) {
+        return false;
+    }
+    // Read queued input first. The tick stays due, so the next wait does not block.
+    if (tty_input_pending(env->tty)) {
+        return false;
+    }
+    eb->refresh_deadline_ms =
+        edit_deadline_after(edit_monotonic_time_ms(), env->prompt_refresh_interval);
+    // A repaint would erase a native terminal selection, so skip this tick.
+    if (eb->mouse_terminal_selection_suspended) {
+        return false;
+    }
+    env->prompt_refresh_callback(env->prompt_refresh_arg);
+    return true;
 }
 
 // Menus run nested input loops, so they must share the editor's idle deadline instead of
@@ -4367,6 +4391,8 @@ static char* edit_line(ic_env_t* env, const char* prompt_text, const char* inlin
     bool idle_timeout_received = false;
     bool hint_delay_satisfied = false;
     edit_note_input_activity(env, &eb);
+    eb.refresh_deadline_ms =
+        edit_deadline_after(edit_monotonic_time_ms(), env->prompt_refresh_interval);
 
 edit_loop_entry:
     if (!initial_requests_submit) {
@@ -4408,9 +4434,12 @@ edit_loop_entry:
                     eb.input_scrollbar_cursor_query_attempted = true;
                     (void)edit_query_screen_cursor_pos(env, &eb);
                 }
-                if (env->idle_timeout > 0) {
+                if (env->idle_timeout > 0 || edit_prompt_refresh_enabled(env)) {
                     while (true) {
-                        long idle_remaining = edit_milliseconds_until(eb.idle_deadline_ms);
+                        // A negative wait blocks until input arrives.
+                        long idle_remaining =
+                            (env->idle_timeout > 0 ? edit_milliseconds_until(eb.idle_deadline_ms)
+                                                   : -1);
                         if (idle_remaining == 0) {
                             idle_timeout_received = true;
                             c = KEY_NONE;
@@ -4428,8 +4457,18 @@ edit_loop_entry:
                                 hint_delay_satisfied = true;
                                 continue;
                             }
-                            if (hint_remaining < wait_ms) {
+                            if (wait_ms < 0 || hint_remaining < wait_ms) {
                                 wait_ms = hint_remaining;
+                            }
+                        }
+                        if (edit_prompt_refresh_enabled(env)) {
+                            if (edit_run_prompt_refresh(env, &eb)) {
+                                continue;
+                            }
+                            long refresh_remaining =
+                                edit_milliseconds_until(eb.refresh_deadline_ms);
+                            if (wait_ms < 0 || refresh_remaining < wait_ms) {
+                                wait_ms = refresh_remaining;
                             }
                         }
 
@@ -4445,7 +4484,8 @@ edit_loop_entry:
                             break;
                         }
 
-                        if (edit_milliseconds_until(eb.idle_deadline_ms) == 0) {
+                        if (env->idle_timeout > 0 &&
+                            edit_milliseconds_until(eb.idle_deadline_ms) == 0) {
                             idle_timeout_received = true;
                             c = KEY_NONE;
                             break;
@@ -4453,6 +4493,10 @@ edit_loop_entry:
                         if (waiting_for_hint && edit_milliseconds_until(hint_deadline_ms) == 0) {
                             edit_refresh(env, &eb);
                             hint_delay_satisfied = true;
+                            continue;
+                        }
+                        if (edit_prompt_refresh_enabled(env) &&
+                            edit_milliseconds_until(eb.refresh_deadline_ms) == 0) {
                             continue;
                         }
 
