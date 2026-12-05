@@ -656,21 +656,11 @@ LoopCommandOutcome handle_loop_command_result(int rc, bool allow_error_continue)
                 break;
         }
     }
-#ifdef SIGINT
-    if (rc == 128 + SIGINT) {
+    // a status alone does not stop the loop. this shell's own SIGTERM or SIGHUP requests
+    // an exit, which the loop checks separately.
+    if (shell_script_interpreter::detail::is_terminating_signal_exit_code(rc)) {
         return {LoopFlow::BREAK, rc};
     }
-#endif
-#ifdef SIGTERM
-    if (rc == 128 + SIGTERM) {
-        return {LoopFlow::BREAK, rc};
-    }
-#endif
-#ifdef SIGHUP
-    if (rc == 128 + SIGHUP) {
-        return {LoopFlow::BREAK, rc};
-    }
-#endif
     if (rc != 0) {
         if (shell && shell->should_abort_on_nonzero_exit()) {
             return {LoopFlow::BREAK, rc};

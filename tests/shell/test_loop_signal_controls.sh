@@ -141,9 +141,11 @@ run_sigtstp_loop_test() {
 run_sigint_abort_multicommand_loop_body_test() {
     test_name="$1"
 
+    # A terminal Ctrl-C reaches the shell and its child. bash, dash, and cjsh stop the script
+    # only when the child also dies from SIGINT, so send SIGINT to both.
     script_text='i=0
 while [ $i -lt 5 ]; do
-  sh -c '\''kill -INT $$'\''
+  sh -c '\''kill -INT $PPID; kill -INT $$'\''
   echo body-$i
   i=$((i+1))
 done

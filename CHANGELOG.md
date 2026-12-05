@@ -57,6 +57,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ### Fixed
 
+- A script continues after a child returns status 130. Ctrl-C still stops the active command line.
 - An escaped `~`, as in `\~tt`, is literal in native mode. Before this change, native mode expanded it to a path in the working directory.
 - An escaped brace, as in `x\{a,b\}`, is literal in native mode. Before this change, native mode used it for brace expansion.
 - `~/` expands to the home directory with the slash in native mode, as in bash. Before this change, native mode dropped the slash.
