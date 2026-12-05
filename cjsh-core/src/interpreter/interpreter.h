@@ -32,6 +32,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -274,6 +275,8 @@ class ShellScriptInterpreter {
                           size_t line, const std::string* validation);
     // Run a compound command without its redirections. LINE counts the source
     // lines before the command.
+    static int handle_runtime_exception(const std::string& text, const std::runtime_error& error,
+                                        size_t line);
     int execute_compound(const syntax::Command& command, std::string_view source, size_t line);
     int execute_subshell_body(cjsh::FunctionRef<int()> body);
     // The compound commands that pipeline stages name, by ID. Each entry lives while

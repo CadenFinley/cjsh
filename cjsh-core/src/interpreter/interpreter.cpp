@@ -396,10 +396,13 @@ std::vector<std::string> build_command_suggestions(const std::string& command_na
     return suggestion_utils::generate_command_suggestions_if_enabled(command_name);
 }
 
-// translate expansion and evaluation failures into shell diagnostics and statuses.
+}  // namespace
+
+// Translate expansion and evaluation failures into shell diagnostics and statuses.
 // preserve signal-unwind results before classifying ordinary runtime messages.
-int handle_runtime_exception(const std::string& text, const std::runtime_error& e,
-                             size_t line_number) {
+int ShellScriptInterpreter::handle_runtime_exception(const std::string& text,
+                                                     const std::runtime_error& e,
+                                                     size_t line_number) {
     const std::string raw_message = e.what() ? std::string(e.what()) : "runtime error";
 
     if (auto signal_exit = parse_signal_exit_exception(raw_message)) {
@@ -455,7 +458,9 @@ int handle_runtime_exception(const std::string& text, const std::runtime_error& 
                                       suggestions, 2);
     }
 
-    if (message.find("parameter expansion error:") != std::string::npos) {
+    if (message.find("parameter expansion error:") != std::string::npos ||
+        (shell && shell->get_shell_option(ShellOption::Nounset) &&
+         message.find(": parameter not set") != std::string::npos)) {
         g_parameter_expansion_fatal_error = true;
         (void)cjsh_env::parameter_error_exit();
     }
@@ -471,6 +476,8 @@ int handle_runtime_exception(const std::string& text, const std::runtime_error& 
     return report_error_with_code(ErrorType::RUNTIME_ERROR, ErrorSeverity::ERROR, "", message,
                                   suggestions, 2);
 }
+
+namespace {
 
 // The value of ${...} goes back into the command text, where its quotes are still
 // syntax. Its words are already expanded, so an operator outside quotes is data.

@@ -891,7 +891,7 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
 }
 
 int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
-                                             std::string_view source, size_t line) {
+                                             std::string_view source, size_t line) try {
     // Run a nested list of this command. Its lines count from the command.
     const auto run = [&](const syntax::List& list) {
         return execute_tree_list(list, source, command.span.begin, line, nullptr);
@@ -1195,6 +1195,9 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
         default:
             return 1;
     }
+} catch (const std::runtime_error& error) {
+    const auto text = source.substr(command.span.begin, command.span.end - command.span.begin);
+    return handle_runtime_exception(std::string(text), error, line + 1);
 }
 
 int ShellScriptInterpreter::run_tree_node(const std::string& id) {

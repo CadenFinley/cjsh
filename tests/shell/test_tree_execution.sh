@@ -607,6 +607,21 @@ check_tree "a recursive function" "55" 'fib() { if [ $1 -le 1 ]; then echo $1; e
 check_tree "a function defined in a function" "inner" 'f() { g() { echo inner; }; }; f; g'
 check_tree "errexit applies to a function status" "" 'set -e; f() { false && true; }; f; echo x'
 
+# An unset case pattern stops the command with the dialect's parameter error.
+for dialect in native posix; do
+    set -- --no-config
+    expected=127
+    if [ "$dialect" = posix ]; then set -- "$@" --posix; expected=2; fi
+    "$CJSH_PATH" "$@" -c 'unset unset_pattern; set -u; case q in $unset_pattern) :;; esac; echo after' >"$work/out" 2>"$work/err"
+    status=$?
+    if [ "$status" -eq "$expected" ] && [ ! -s "$work/out" ] && grep -q unset_pattern "$work/err"; then
+        PASSED=$((PASSED + 1))
+    else
+        printf 'FAIL: unset case pattern (%s) returned %s\n' "$dialect" "$status"
+        FAILED=$((FAILED + 1))
+    fi
+done
+
 # C3b: [[ ]] and (( )) run on the tree path (native only).
 rm -f "$work/paths.log"
 actual=$(CJSH_EXECUTION_PATH_LOG="$work/paths.log" "$CJSH_PATH" --no-config -c 'x=5; (( x > 3 )) && echo big; i=0; while (( i < 3 )); do (( i++ )); done; echo $i; if [[ ab == a* ]]; then echo glob; fi; set -e; [[ a == b ]] || echo or' 2>&1)
