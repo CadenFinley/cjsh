@@ -362,6 +362,27 @@ int Shell::execute(const std::string& script, bool skip_validation) {
     return 1;
 }
 
+int Shell::execute_commands(const std::string& script) {
+    const char* legacy = std::getenv("CJSH_LEGACY_EXECUTION");
+    if (legacy != nullptr && *legacy != '\0') {
+        return execute(script);
+    }
+    mark_terminal_dirty();
+    if (script.empty()) {
+        return 0;
+    }
+    if (get_shell_option(ShellOption::Noexec)) {
+        return check_syntax(script);
+    }
+    if (!interpreter) {
+        print_error(ErrorInfo{ErrorType::FATAL_ERROR, "", "shell not initialized properly", {}});
+        return 1;
+    }
+    int exit_code = interpreter->execute_source(script);
+    last_command = script;
+    return exit_code;
+}
+
 // noexec reads the text with the syntax tree parser and runs nothing. A pending
 // terminating signal stops a long parse.
 int Shell::check_syntax(const std::string& script) {

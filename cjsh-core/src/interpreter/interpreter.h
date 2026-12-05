@@ -63,6 +63,9 @@ class ShellScriptInterpreter {
                       std::optional<bool> aliases_preexpanded = std::nullopt,
                       function_evaluator::SyntaxValidationCache* syntax_cache = nullptr);
     std::vector<std::string> parse_into_lines(const std::string& script);
+    // Run each complete command of the source in turn. The syntax tree decides
+    // where each one ends. A command with a compound command runs on the legacy path.
+    int execute_source(const std::string& source);
     bool needs_additional_input(const std::vector<std::string>& lines);
 
     enum class ErrorCategory : std::uint8_t {
@@ -242,6 +245,13 @@ class ShellScriptInterpreter {
         cjsh::FunctionRef<int(const std::vector<std::string>&, size_t&)> handle_case_block);
 
     int loop_depth = 0;
+    // True after a fatal parameter expansion error. The script stops then.
+    static bool parameter_expansion_failed();
+    int execute_legacy_text(const std::string& text, size_t line_base);
+    // The number of source lines before the text of the next execute_block call.
+    // The tree dispatch sets it. Error line numbers count from it.
+    size_t next_block_line_base = 0;
+    size_t block_line_base = 0;
 };
 
 #endif  // CJSH_CORE_SRC_INTERPRETER_INTERPRETER_H

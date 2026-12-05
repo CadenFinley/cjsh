@@ -509,6 +509,10 @@ const std::string& ShellScriptInterpreter::get_error_source() const {
     return error_source;
 }
 
+bool ShellScriptInterpreter::parameter_expansion_failed() {
+    return g_parameter_expansion_fatal_error;
+}
+
 std::vector<std::string> ShellScriptInterpreter::parse_into_lines(const std::string& script) {
     if (!parser) {
         return {};
@@ -916,6 +920,15 @@ int ShellScriptInterpreter::execute_block(const std::vector<std::string>& lines,
         DepthScope(const DepthScope&) = delete;
         DepthScope& operator=(const DepthScope&) = delete;
     } depth_scope;
+    struct LineBaseScope {
+        size_t& value;
+        size_t previous;
+        ~LineBaseScope() {
+            value = previous;
+        }
+    } line_base_scope{block_line_base, block_line_base};
+    // A nested block counts its own lines.
+    block_line_base = std::exchange(next_block_line_base, 0);
     struct AliasScope {
         bool& value;
         bool previous;
@@ -1684,7 +1697,7 @@ int ShellScriptInterpreter::execute_block(const std::vector<std::string>& lines,
         if (control_flow.pending()) {
             return control_flow.status();
         }
-        current_line_number = line_index + 1;
+        current_line_number = block_line_base + line_index + 1;
 
         if (auto pending_code = check_pending_signals()) {
             last_code = *pending_code;

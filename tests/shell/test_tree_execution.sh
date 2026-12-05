@@ -114,5 +114,46 @@ else
     FAILED=$((FAILED + 1))
 fi
 
+# -c runs one complete command at a time, as bash and dash do. The commands
+# before a syntax error run, and the error names its line in the source.
+for dialect in "" --posix; do
+    actual=$("$CJSH_PATH" --no-config $dialect -c 'echo a
+
+if' 2>&1)
+    status=$?
+    first=$(printf '%s\n' "$actual" | head -n 1)
+    if [ "$status" -eq 2 ] && [ "$first" = a ] && printf '%s' "$actual" | grep -q '(line 3'; then
+        PASSED=$((PASSED + 1))
+    else
+        printf 'FAIL: commands before a syntax error run (%s, status %s)\n%s\n' \
+            "${dialect:-native}" "$status" "$actual"
+        FAILED=$((FAILED + 1))
+    fi
+done
+
+# CJSH_EXECUTION_PATH_LOG gets one line for each complete command: "tree" for a
+# command with only simple commands, and "legacy" for the others.
+# CJSH_LEGACY_EXECUTION=1 runs the whole -c string on the legacy path.
+log="$work/path.log"
+CJSH_EXECUTION_PATH_LOG=$log "$CJSH_PATH" --no-config -c 'echo a
+if true; then echo b; fi
+echo c | cat' > /dev/null 2>&1
+paths=$(tr '\n' ' ' < "$log")
+if [ "$paths" = "tree legacy tree " ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: the path log for -c is <%s>\n' "$paths"
+    FAILED=$((FAILED + 1))
+fi
+rm -f "$log"
+actual=$(CJSH_LEGACY_EXECUTION=1 CJSH_EXECUTION_PATH_LOG=$log "$CJSH_PATH" --no-config -c 'echo a
+if' 2>&1)
+if [ "${actual#a}" = "$actual" ] && [ ! -e "$log" ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: CJSH_LEGACY_EXECUTION=1 runs the legacy path\n%s\n' "$actual"
+    FAILED=$((FAILED + 1))
+fi
+
 printf 'CJSH_TEST_COUNTS passed=%s failed=%s skipped=0\n' "$PASSED" "$FAILED"
 [ "$FAILED" -eq 0 ]

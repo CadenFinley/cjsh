@@ -84,6 +84,13 @@ class Parser {
     // The 1-based line number of a source offset.
     size_t line_of(size_t offset) const;
 
+    // The offset where the text of the next complete command starts. After
+    // next_complete_command, it is after the newline and here-document bodies
+    // of the command.
+    size_t offset() const {
+        return peeked_ ? peeked_->span.begin : pos_;
+    }
+
     // The number of calls to the interrupt check.
     size_t interrupt_checks() const {
         return interrupt_checks_;

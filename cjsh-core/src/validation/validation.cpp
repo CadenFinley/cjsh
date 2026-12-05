@@ -1216,6 +1216,9 @@ bool ShellScriptInterpreter::has_syntax_errors(const std::vector<std::string>& l
         for (const auto& error : errors) {
             if (is_blocking_error(error)) {
                 blocking_errors.push_back(error);
+                if (blocking_errors.back().position.line_number > 0) {
+                    blocking_errors.back().position.line_number += block_line_base;
+                }
             }
         }
         if (!blocking_errors.empty()) {
