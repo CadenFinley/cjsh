@@ -363,6 +363,12 @@ check "\$'...' in a backquote" "q
 x=\`printf '[%s]' \$'a\\tb'\`; echo \"\$x\"" "command file stdin"
 # A << that is not a here-document does not stop the decoding (bash 5.3).
 check "\$'...' in a backquote with <<" "a b 4 x y <<" "echo \`echo \$'a\\tb' \$((1<<2)) \$'x\\ty' \"<<\"\`" "command file stdin"
+# A here-document body in a backquote keeps its $'...', as in bash 5.3, also in a
+# substitution inside the backquote.
+check "\$'...' in a here-document in a substitution in a backquote" "[a\$'b'c]" "x=\`echo \$(cat <<E
+a\$'b'c
+E
+)\`; echo \"[\$x]\"" "command file stdin"
 # A here-document body in a backquote keeps its $'...', as in bash 5.3.
 check "\$'...' in a here-document in a backquote" "[a\$'b'c]" "x=\`cat <<E
 a\$'b'c

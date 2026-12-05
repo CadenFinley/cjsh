@@ -177,33 +177,49 @@ class EditCollector {
     }
 
     // Decode each $'...' outside quotes in the raw text of a backquote.
-    // True when a command of the list has a here-document.
+    // True when the list has a here-document anywhere, also in a substitution.
     static bool has_here_document(const syntax::List& list) {
-        const auto command_has = [](const auto& self, const syntax::Command& command) -> bool {
-            return std::any_of(command.redirections.begin(), command.redirections.end(),
-                               [](const syntax::Redirection& redirection) {
-                                   return redirection.here_document != nullptr;
-                               }) ||
-                   std::any_of(
-                       command.lists.begin(), command.lists.end(),
-                       [](const syntax::List& nested) { return has_here_document(nested); }) ||
-                   std::any_of(command.items.begin(), command.items.end(),
-                               [](const syntax::CaseItem& item) {
-                                   return item.body && has_here_document(*item.body);
-                               }) ||
-                   std::any_of(command.children.begin(), command.children.end(),
-                               [&self](const syntax::Command& child) { return self(self, child); });
+        return std::any_of(list.items.begin(), list.items.end(), [](const syntax::ListItem& item) {
+            return std::any_of(item.and_or.pipelines.begin(), item.and_or.pipelines.end(),
+                               [](const syntax::Pipeline& pipeline) {
+                                   return std::any_of(pipeline.commands.begin(),
+                                                      pipeline.commands.end(),
+                                                      command_has_here_document);
+                               });
+        });
+    }
+
+    static bool command_has_here_document(const syntax::Command& command) {
+        const auto words_have = [](const std::vector<syntax::Word>& words) {
+            return std::any_of(words.begin(), words.end(), [](const syntax::Word& word) {
+                return parts_have_here_document(word.parts);
+            });
         };
-        for (const auto& item : list.items) {
-            for (const auto& pipeline : item.and_or.pipelines) {
-                for (const auto& command : pipeline.commands) {
-                    if (command_has(command_has, command)) {
-                        return true;
-                    }
-                }
-            }
-        }
-        return false;
+        return words_have(command.assignments) || words_have(command.words) ||
+               std::any_of(command.redirections.begin(), command.redirections.end(),
+                           [](const syntax::Redirection& redirection) {
+                               return redirection.here_document != nullptr ||
+                                      parts_have_here_document(redirection.target.parts);
+                           }) ||
+               std::any_of(command.lists.begin(), command.lists.end(), has_here_document) ||
+               std::any_of(command.items.begin(), command.items.end(),
+                           [&words_have](const syntax::CaseItem& item) {
+                               return words_have(item.patterns) ||
+                                      (item.body && has_here_document(*item.body));
+                           }) ||
+               std::any_of(command.children.begin(), command.children.end(),
+                           command_has_here_document);
+    }
+
+    static bool parts_have_here_document(const std::vector<syntax::WordPart>& parts) {
+        return std::any_of(parts.begin(), parts.end(), [](const syntax::WordPart& part) {
+            return (part.body && has_here_document(*part.body)) ||
+                   parts_have_here_document(part.parts) ||
+                   std::any_of(part.elements.begin(), part.elements.end(),
+                               [](const syntax::Word& element) {
+                                   return parts_have_here_document(element.parts);
+                               });
+        });
     }
 
     void backquote(syntax::Span span) {
