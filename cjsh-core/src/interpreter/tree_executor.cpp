@@ -327,6 +327,7 @@ bool runs_kind_on_tree(syntax::CommandKind kind) {
         case syntax::CommandKind::Simple:
         case syntax::CommandKind::Group:
         case syntax::CommandKind::Subshell:
+        case syntax::CommandKind::If:
             return true;
         default:
             return false;
@@ -741,11 +742,38 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
     const auto run = [&](const syntax::List& list) {
         return execute_tree_list(list, source, command.span.begin, line, nullptr);
     };
+    // True when the command must not go on after a list returned status.
+    const auto stopped = [&](int status) {
+        return control_flow.pending() || cjsh_env::exit_requested() ||
+               input_stop_depth == block_depth() + 1 ||
+               shell_script_interpreter::detail::is_terminating_signal_exit_code(status) ||
+               parameter_expansion_failed();
+    };
+    // A failure in a condition is a tested result, not an errexit.
+    const auto test = [&](const syntax::List& list) {
+        Shell::ErrexitScope scope(shell.get());
+        return run(list);
+    };
     switch (command.kind) {
         case syntax::CommandKind::Group:
             return run(command.lists.front());
         case syntax::CommandKind::Subshell:
             return execute_subshell_body([&] { return run(command.lists.front()); });
+        case syntax::CommandKind::If: {
+            // lists: condition, body, [condition, body]..., [else body]
+            const auto& lists = command.lists;
+            size_t i = 0;
+            for (; i + 1 < lists.size(); i += 2) {
+                const int condition = test(lists[i]);
+                if (stopped(condition)) {
+                    return condition;
+                }
+                if (condition == 0) {
+                    return run(lists[i + 1]);
+                }
+            }
+            return i < lists.size() ? run(lists[i]) : 0;
+        }
         default:
             return 1;
     }

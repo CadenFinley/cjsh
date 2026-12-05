@@ -153,14 +153,14 @@ if' 2>&1)
 done
 
 # CJSH_EXECUTION_PATH_LOG gets one line for each complete command: "tree" for a
-# command with only simple commands, and "legacy" for the others.
+# command that runs on the tree path, and "legacy" for the others.
 # CJSH_LEGACY_EXECUTION=1 runs the whole -c string on the legacy path.
 log="$work/path.log"
 CJSH_EXECUTION_PATH_LOG=$log "$CJSH_PATH" --no-config -c 'echo a
 if true; then echo b; fi
 echo c | cat' > /dev/null 2>&1
 paths=$(tr '\n' ' ' < "$log")
-if [ "$paths" = "tree legacy tree " ]; then
+if [ "$paths" = "tree tree tree " ]; then
     PASSED=$((PASSED + 1))
 else
     printf 'FAIL: the path log for -c is <%s>\n' "$paths"
@@ -462,6 +462,16 @@ check_tree "errexit ignores the status of a group" "x1" 'set -e; { false && true
 check_tree "errexit applies to the status of a subshell" "" 'set -e; (false && true); echo x2'
 check_tree "errexit stops in a group" "" 'set -e; { false; echo no; }; echo no2'
 check_tree "errexit stops in a redirected group" "" 'set -e; { false; echo no; } 2>&1; echo no2'
+
+# C3b: if runs from the tree.
+check_tree "if, elif, and else" "b" 'if false; then echo a; elif true; then echo b; else echo c; fi'
+check_tree "if without a taken branch gives 0" "0" 'if false; then :; fi; echo $?'
+check_tree "if gives the status of its branch" "3" 'if false; then :; else (exit 3); fi; echo $?'
+check_tree "errexit ignores an if condition" "x" 'set -e; if false; then :; fi; echo x'
+check_tree "errexit stops in an if body" "" 'set -e; if true; then false; echo no; fi; echo no2'
+check_tree "an if condition with two commands" "c
+n" 'if echo c; false; then echo y; else echo n; fi'
+check_tree "an if in a pipeline" "UP" 'if true; then echo up; fi | tr a-z A-Z'
 
 printf 'CJSH_TEST_COUNTS passed=%s failed=%s skipped=0\n' "$PASSED" "$FAILED"
 [ "$FAILED" -eq 0 ]
