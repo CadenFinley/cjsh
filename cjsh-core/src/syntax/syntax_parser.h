@@ -243,7 +243,9 @@ class Parser {
         AndOr,
         Pipeline,
         Command,
-        ForWords
+        ForWords,
+        CaseItems,  // before the next item of a case
+        IfBranches  // before an elif
     };
     bool resume_at(size_t offset, ResumeKind kind);
     bool save_resume(size_t offset, ResumeKind kind, size_t position,

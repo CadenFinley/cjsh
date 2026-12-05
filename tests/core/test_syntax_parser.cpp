@@ -648,6 +648,8 @@ void test_completeness() {
              Growth{"a for word list", "for i in 1", " \\\n2", "; do :; done\n"},
              Growth{"a waiting here-document", "cat <<E", " w \\\n", "\nbody\nE\n"},
              Growth{"&& after a waiting here-document", "cat <<E", " \\\n&& true", "\nbody\nE\n"},
+             Growth{"case items", "case x in\n", "a) :;;\n", "esac\n"},
+             Growth{"an elif chain", "if false; then :\n", "elif false; then :\n", "fi\n"},
          }) {
         const double small = completeness_time(growth.first, growth.line, 250, growth.last);
         const double large = completeness_time(growth.first, growth.line, 2000, growth.last);

@@ -1736,14 +1736,22 @@ Command Parser::parse_if() {
     Command command;
     command.kind = CommandKind::If;
     command.span.begin = next().span.begin;
-    command.lists.push_back(parse_compound_list("then"));
-    expect_keyword("then");
-    command.lists.push_back(parse_compound_list("fi"));
+    // A completeness check does not read the branches before the last elif again.
+    const size_t key = command.span.begin;
+    if (!resume_at(key, ResumeKind::IfBranches)) {
+        command.lists.push_back(parse_compound_list("then"));
+        expect_keyword("then");
+        command.lists.push_back(parse_compound_list("fi"));
+    }
     while (peek_keyword("elif")) {
         next();
         command.lists.push_back(parse_compound_list("then"));
         expect_keyword("then");
         command.lists.push_back(parse_compound_list("fi"));
+        if (peek_keyword("elif")) {
+            save_resume_after_continuation(key, ResumeKind::IfBranches,
+                                           command.lists.back().span.end);
+        }
     }
     if (peek_keyword("else")) {
         next();
@@ -1858,6 +1866,9 @@ Command Parser::parse_case() {
     skip_newlines();
     expect_keyword("in");
     skip_newlines();
+    // A completeness check does not read the items before the last line again.
+    const size_t key = command.span.begin;
+    (void)resume_at(key, ResumeKind::CaseItems);
     while (!peek_keyword("esac")) {
         CaseItem item;
         if (peek_operator("(")) {
@@ -1878,8 +1889,11 @@ Command Parser::parse_case() {
         expect_operator(")");
         item.body = std::make_shared<List>(parse_list(false));
         if (peek_operator(";;") || peek_operator(";&") || peek_operator(";;&")) {
-            item.terminator = std::string(next().text);
+            const Token terminator = next();
+            item.terminator = std::string(terminator.text);
             skip_newlines();
+            (void)peek();
+            save_resume_after_continuation(key, ResumeKind::CaseItems, terminator.span.end);
         } else if (!peek_keyword("esac")) {
             unexpected(peek(), "';;' or 'esac'");
         }
