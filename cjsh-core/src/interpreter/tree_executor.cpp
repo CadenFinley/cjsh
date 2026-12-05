@@ -51,8 +51,8 @@
 #include "function_evaluator.h"
 #include "grammar_rules.h"
 #include "interpreter.h"
-#include "loop_evaluator.h"
 #include "interpreter_utils.h"
+#include "loop_evaluator.h"
 #include "parser.h"
 #include "parser_utils.h"
 #include "readonly_command.h"
@@ -84,6 +84,10 @@ class EditCollector {
    public:
     EditCollector(std::string_view source, std::vector<Edit>& edits)
         : source_(source), edits_(edits) {
+    }
+
+    void word(const syntax::Word& value) {
+        parts(value.parts, false);
     }
 
     void words(const std::vector<syntax::Word>& words) {
@@ -1050,31 +1054,19 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
             return status;
         }
         case syntax::CommandKind::Case: {
-            // The text of words with the edits of the tree path, and its command
-            // substitutions run.
-            const auto expand_text = [&](const std::vector<syntax::Word>& words,
-                                         const char* separator) {
+            const auto expand_word = [&](const syntax::Word& word) {
                 std::vector<Edit> edits;
-                EditCollector(source, edits).words(words);
+                EditCollector(source, edits).word(word);
                 std::sort(edits.begin(), edits.end(),
                           [](const Edit& a, const Edit& b) { return a.begin < b.begin; });
-                std::string text;
-                for (const auto& word : words) {
-                    if (!text.empty()) {
-                        text += separator;
-                    }
-                    text += render(source, word.span.begin, word.span.end, edits);
+                const std::string text = render(source, word.span.begin, word.span.end, edits);
+                if (text.find_first_of("$`") == std::string::npos) {
+                    return text;
                 }
-                if (text.find("$(") != std::string::npos || text.find('`') != std::string::npos) {
-                    const auto run_body = [this](const std::string& body) {
-                        return execute_source(body);
-                    };
-                    text = expand_all_substitutions(text, run_body);
-                }
-                return text;
+                return expand_all_substitutions(
+                    text, [this](const std::string& body) { return execute_source(body); });
             };
-            // The subject loses its outer quotes and markers, as in the legacy case evaluator.
-            std::string value = expand_text(command.words, " ");
+            std::string value = expand_word(command.words.front());
             if (value.size() >= 2 && (value.front() == '"' || value.front() == '\'') &&
                 value.back() == value.front()) {
                 value = value.substr(1, value.size() - 2);
@@ -1091,11 +1083,14 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
             bool fall_through = false;  // the last body ended with ;&
             for (const auto& item : command.items) {
                 if (!fall_through) {
-                    std::string pattern = expand_text(item.patterns, "|");
-                    parser->expand_env_vars(pattern);
-                    (void)strip_subst_literal_markers(pattern);
-                    pattern = strip_noenv_sentinels(pattern).first;
-                    if (!pattern_matcher.matches_pattern(value, pattern, true)) {
+                    const auto matches = [&](const syntax::Word& word) {
+                        std::string pattern = expand_word(word);
+                        parser->expand_env_vars(pattern);
+                        (void)strip_subst_literal_markers(pattern);
+                        return pattern_matcher.matches_pattern(
+                            value, strip_noenv_sentinels(pattern).first, false);
+                    };
+                    if (!std::any_of(item.patterns.begin(), item.patterns.end(), matches)) {
                         continue;
                     }
                 }

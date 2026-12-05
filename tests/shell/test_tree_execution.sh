@@ -625,6 +625,12 @@ check_tree "a recursive function" "55" 'fib() { if [ $1 -le 1 ]; then echo $1; e
 check_tree "a function defined in a function" "inner" 'f() { g() { echo inner; }; }; f; g'
 check_tree "errexit applies to a function status" "" 'set -e; f() { false && true; }; f; echo x'
 
+check "case parameter expansion" "value
+pattern" 'x=yes
+case "${x:+present}" in present) echo value;; esac
+case present in "${x:+present}") echo pattern;; esac' "file stdin"
+check "case stops after the first matching pattern" "yes" 'case hi in hi|$(echo extra >&2)) echo yes;; esac' "file stdin"
+
 # An unset case pattern stops the command with the dialect's parameter error.
 for dialect in native posix; do
     set -- --no-config
