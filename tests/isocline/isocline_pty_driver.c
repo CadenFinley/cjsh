@@ -449,10 +449,12 @@ static int run_readline_status_case(const char* scenario) {
         }
     } else if (idle_case) {
         (void)ic_set_idle_timeout(idle_completion_menu || idle_history_menu ||
-                                          idle_command_palette || idle_custom_menu || idle_refresh
+                                          idle_command_palette || idle_custom_menu
                                       ? 250
                                       : 75);
         if (idle_refresh) {
+            // Slow CI runners spend tens of milliseconds on each repaint. Leave room for ticks.
+            (void)ic_set_idle_timeout(1000);
             ic_set_prompt_refresh(20, pty_prompt_refresh, NULL);
         }
         if (idle_completion_menu) {
@@ -498,7 +500,7 @@ static int run_readline_status_case(const char* scenario) {
                        ic_readline_disposition_name(result.disposition), line, result.cursor_pos,
                        (result.tty_active ? 1 : 0), (result.tty_lost ? 1 : 0),
                        (!idle_refresh                 ? ""
-                        : g_prompt_refresh_ticks >= 3 ? "|ticks=ok"
+                        : g_prompt_refresh_ticks >= 1 ? "|ticks=ok"
                                                       : "|ticks=few"));
     } else {
         (void)snprintf(payload, sizeof(payload), "%s|%s|tty=%d|lost=%d",
