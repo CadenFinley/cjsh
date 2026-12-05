@@ -346,12 +346,11 @@ for mode in command file stdin; do
     fi
 done
 
-# A $(( that the parser reads as a command substitution runs on the legacy path,
-# which rejects it, as dash and bash do.
+# Reject a $(( substitution with unbalanced parentheses before executing the command.
 printf '%s\n' 'echo $((cat <<EOF' '+(' 'EOF' '))' > "$work/ambiguous.sh"
 "$CJSH_PATH" --no-config --posix "$work/ambiguous.sh" > "$work/out" 2>&1
 status=$?
-if [ "$status" -ne 0 ] && ! grep -q '^\$' "$work/out"; then
+if [ "$status" -eq 2 ] && grep -q 'line 1: unexpected end of file' "$work/out"; then
     PASSED=$((PASSED + 1))
 else
     printf 'FAIL: an ambiguous $(( ran (status %s): %s\n' "$status" "$(cat "$work/out")"

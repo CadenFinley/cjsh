@@ -62,6 +62,12 @@ class SyntaxError : public std::runtime_error {
     size_t offset_;
 };
 
+// The parser rejected both interpretations of a $(( substitution.
+class InvalidSubstitution : public SyntaxError {
+   public:
+    using SyntaxError::SyntaxError;
+};
+
 // The interrupt check returned true. The parse stopped before the end of the input.
 class ParseInterrupted : public std::runtime_error {
    public:

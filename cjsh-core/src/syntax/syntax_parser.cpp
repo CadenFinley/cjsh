@@ -709,8 +709,8 @@ std::optional<WordPart> Parser::scan_dollar(bool in_double_quotes) {
                 scan_nested_list(begin, after + 1, WordPartKind::CommandSubstitution);
             // bash 5.3 counts the parentheses of such text raw, also in a here-document
             // body. When they do not balance, it reaches the end of the file.
-            if (!raw_parentheses_balance(source_.substr(after, pos_ - after))) {
-                unterminated("unexpected end of file (expected ')')", begin);
+            if (scan_ == nullptr && !raw_parentheses_balance(source_.substr(after, pos_ - after))) {
+                throw InvalidSubstitution("unexpected end of file (expected ')')", begin);
             }
             return substitution;
         }
