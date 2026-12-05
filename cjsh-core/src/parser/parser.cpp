@@ -1142,6 +1142,11 @@ std::string Parser::expand_aliases(const std::string& source) const {
         std::string output;
         for (size_t i = 0; i < input.size();) {
             const char c = input[i];
+            if (input.compare(i, 2, "\\\n") == 0) {
+                output.append(input, i, 2);
+                i += 2;
+                continue;
+            }
             if (std::isspace(static_cast<unsigned char>(c))) {
                 output += c;
                 ++i;
@@ -1182,11 +1187,17 @@ std::string Parser::expand_aliases(const std::string& source) const {
                 continue;
             }
             const size_t begin = i;
+            bool continued = false;
             bool quoted = false;
             char quote = '\0';
             for (; i < input.size(); ++i) {
                 const char ch = input[i];
                 if (ch == '\\' && quote != '\'') {
+                    if (i + 1 < input.size() && input[i + 1] == '\n') {
+                        continued = true;
+                        ++i;
+                        continue;
+                    }
                     quoted = true;
                     if (i + 1 < input.size()) {
                         ++i;
@@ -1223,7 +1234,18 @@ std::string Parser::expand_aliases(const std::string& source) const {
                     break;
                 }
             }
-            const std::string word = input.substr(begin, i - begin);
+            const std::string_view raw(input.data() + begin, i - begin);
+            std::string word(raw);
+            if (continued && !quoted) {
+                word.clear();
+                for (size_t k = 0; k < raw.size(); ++k) {
+                    if (raw[k] == '\\' && k + 1 < raw.size() && raw[k + 1] == '\n') {
+                        ++k;
+                    } else {
+                        word += raw[k];
+                    }
+                }
+            }
             const bool pattern = !cases.empty() && cases.back() == 1;
             const bool reserved =
                 !quoted && (word == "if" || word == "then" || word == "elif" || word == "else" ||
@@ -1245,7 +1267,7 @@ std::string Parser::expand_aliases(const std::string& source) const {
                              (alias->second.back() == ' ' || alias->second.back() == '\t');
                 continue;
             }
-            output += word;
+            output += raw;
             if (redirection_operand) {
                 redirection_operand = false;
                 continue;

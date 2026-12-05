@@ -238,6 +238,18 @@ for script in '"$NESTED_SCRIPT"' 'cat <(if true; then echo child; fi)'; do
     fi
 done
 
+actual=$("$CJSH_PATH" --no-config --posix -c 'alias say="echo "
+alias word="expanded "
+sa\
+y word \
+ word')
+if [ "$actual" = 'expanded expanded' ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: aliases across continued lines produced <%s>\n' "$actual"
+    FAILED=$((FAILED + 1))
+fi
+
 # A complete command with an alias and "a && b &" run on the tree path.
 rm -f "$log"
 CJSH_EXECUTION_PATH_LOG=$log "$CJSH_PATH" --no-config -c 'alias say=echo
