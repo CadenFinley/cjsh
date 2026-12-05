@@ -34,16 +34,21 @@
 #include <cstddef>
 #include <cstdlib>
 #include <cstring>
+#include <exception>
 #include <iostream>
 #include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
 #include "command_substitution_evaluator.h"
+#include "control_flow.h"
+#include "error_out.h"
 #include "flags.h"
+#include "function_evaluator.h"
 #include "grammar_rules.h"
 #include "interpreter.h"
 #include "interpreter_utils.h"
