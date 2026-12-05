@@ -546,13 +546,13 @@ double completeness_time(const std::string& first, const std::string& line, size
     });
 }
 
-// The time to check k here-documents that wait on one line, after each line.
-double waiting_documents_time(size_t documents) {
-    std::string source;
+// Measure the time to check each line while the here-documents wait for their bodies.
+double waiting_documents_time(size_t documents, bool continued) {
+    std::string source = continued ? "cat \\\n" : "";
     for (size_t i = 0; i < documents; ++i) {
-        source += ": <<E && ";
+        source += continued ? "<<E \\\n" : ": <<E && ";
     }
-    source += ":\n";
+    source += continued ? ">/dev/null\n" : ":\n";
     for (size_t i = 0; i < documents; ++i) {
         source += "b\nE\n";
     }
@@ -657,11 +657,15 @@ void test_completeness() {
                                        growth.name + " take " + std::to_string(large / small) +
                                        " times as long as 250 lines (limit 16)");
     }
-    // A resume point copies the waiting here-documents only when it is saved.
-    const double few = waiting_documents_time(250);
-    const double many = waiting_documents_time(2000);
-    expect(many < few * 16, "completeness checks of 2,000 waiting here-documents take " +
-                                std::to_string(many / few) + " times as long as 250 (limit 16)");
+    // Each saved position shares the list of waiting here-documents.
+    for (bool continued : {false, true}) {
+        const size_t small = continued ? 1000 : 250;
+        const double few = waiting_documents_time(small, continued);
+        const double many = waiting_documents_time(8 * small, continued);
+        const std::string layout = continued ? "on continued lines" : "on one line";
+        expect(many < few * 16, "8 times as many waiting here-documents " + layout + " take " +
+                                    std::to_string(many / few) + " times as long (limit 16)");
+    }
 }
 
 void test_word_scanner() {

@@ -287,7 +287,7 @@ bool Parser::resume_at(size_t offset, ResumeKind kind) {
 // pending holds the here-documents that wait for their bodies at position. An open
 // body can still grow, so no resume point follows it.
 bool Parser::save_resume(size_t offset, ResumeKind kind, size_t position,
-                         const std::vector<std::shared_ptr<HereDocument>>& pending) {
+                         const PendingDocuments& pending) {
     if (resume_ == nullptr || open_here_document_) {
         return false;
     }
@@ -442,7 +442,10 @@ Parser::Token Parser::lex() {
     Token token;
     token.span = {pos_, pos_};
     if (pos_ >= source_.size()) {
-        read_here_documents();
+        // A continued command line can add more redirections before the first body.
+        if (resume_ == nullptr || continuation_end_ != pos_) {
+            read_here_documents();
+        }
         return token;
     }
 
@@ -834,10 +837,7 @@ bool Parser::try_arithmetic(size_t begin, size_t body, bool command) {
     }
     // Remove the here-documents that start inside the attempt. A substitution
     // restores the enclosing list even when it throws, so none is missing.
-    pending_here_documents_.erase(
-        pending_here_documents_.begin() +
-            static_cast<std::ptrdiff_t>(std::min(pending, pending_here_documents_.size())),
-        pending_here_documents_.end());
+    pending_here_documents_.truncate(pending);
     return false;
 }
 
@@ -989,8 +989,7 @@ WordPart Parser::scan_nested_list(size_t begin, size_t body_begin, WordPartKind 
     in_double_bracket_ = in_double_bracket;
     // A here-document on the last line of the substitution has its body after
     // the enclosing line, too.
-    enclosing.insert(enclosing.end(), pending_here_documents_.begin(),
-                     pending_here_documents_.end());
+    enclosing.append(pending_here_documents_);
     pending_here_documents_ = std::move(enclosing);
     return part;
 }

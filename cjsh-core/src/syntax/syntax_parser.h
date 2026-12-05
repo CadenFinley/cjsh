@@ -29,6 +29,7 @@
 #ifndef CJSH_CORE_SRC_SYNTAX_SYNTAX_PARSER_H
 #define CJSH_CORE_SRC_SYNTAX_SYNTAX_PARSER_H
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -40,6 +41,7 @@
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 #include "grammar_rules.h"
@@ -67,6 +69,53 @@ class ParseInterrupted : public std::runtime_error {
     }
 };
 
+// The here-documents that wait for their bodies, in order. A copy shares the list,
+// so a resume point saves and restores it in constant time. Only an append to a
+// list that another copy already made longer copies the elements.
+class PendingDocuments {
+   public:
+    using Item = std::shared_ptr<HereDocument>;
+
+    size_t size() const {
+        return size_;
+    }
+    bool empty() const {
+        return size_ == 0;
+    }
+    const Item& operator[](size_t index) const {
+        return (*items_)[index];
+    }
+    const Item& back() const {
+        return (*items_)[size_ - 1];
+    }
+    void push_back(Item item) {
+        if (!items_) {
+            items_ = std::make_shared<std::vector<Item>>();
+        } else if (items_->size() != size_) {
+            items_ = std::make_shared<std::vector<Item>>(
+                items_->begin(), items_->begin() + static_cast<std::ptrdiff_t>(size_));
+        }
+        items_->push_back(std::move(item));
+        ++size_;
+    }
+    void append(const PendingDocuments& other) {
+        for (size_t i = 0; i < other.size(); ++i) {
+            push_back(other[i]);
+        }
+    }
+    // Keep only the first count elements.
+    void truncate(size_t count) {
+        size_ = std::min(size_, count);
+    }
+    void clear() {
+        *this = {};
+    }
+
+   private:
+    std::shared_ptr<std::vector<Item>> items_;
+    size_t size_ = 0;
+};
+
 // The places where a completeness check starts to read again. Each key is an offset
 // and a kind (list, and-or list, pipeline, simple command, or for word list). Each
 // value is the offset after the last line of that construct that more text cannot
@@ -77,7 +126,7 @@ struct ResumePoints {
     // for its redirections, when it has them. They decide how the next words read.
     std::unordered_map<size_t, Command> commands;
     // The here-documents that wait for their bodies at each resume offset.
-    std::unordered_map<size_t, std::vector<std::shared_ptr<HereDocument>>> pending;
+    std::unordered_map<size_t, PendingDocuments> pending;
 };
 
 // One lexer and recursive-descent parser for the shell grammar. Each byte of the
@@ -225,7 +274,7 @@ class Parser {
     size_t ticks_ = 0;
     size_t interrupt_checks_ = 0;
     std::optional<Token> peeked_;
-    std::vector<std::shared_ptr<HereDocument>> pending_here_documents_;
+    PendingDocuments pending_here_documents_;
     std::unordered_set<size_t> not_arithmetic_;  // offsets of (( that are not arithmetic
     // A tolerant scan records regions here. A strict parse leaves it null.
     WordScan* scan_ = nullptr;
@@ -249,7 +298,7 @@ class Parser {
     };
     bool resume_at(size_t offset, ResumeKind kind);
     bool save_resume(size_t offset, ResumeKind kind, size_t position,
-                     const std::vector<std::shared_ptr<HereDocument>>& pending);
+                     const PendingDocuments& pending);
     bool save_resume_after_continuation(size_t offset, ResumeKind kind, size_t end);
     void read_for_words(Command& command);
     ResumePoints* resume_ = nullptr;
