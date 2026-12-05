@@ -995,7 +995,7 @@ int handle_non_interactive_mode(const std::string& script_file) {
                 script_content.clear();
                 continue;
             }
-            status = shell->execute(script_content);
+            status = shell->execute_commands(script_content);
             if (shell_script_interpreter::detail::is_terminating_signal_exit_code(status)) {
                 return read_exit_code_or(status);
             }
@@ -1004,7 +1004,7 @@ int handle_non_interactive_mode(const std::string& script_file) {
         // submit a final unterminated line at EOF too. the interpreter owns any
         // syntax error for an incomplete construct left in the final buffer.
         if (!script_content.empty()) {
-            status = shell->execute(script_content);
+            status = shell->execute_commands(script_content);
         }
         return read_exit_code_or(status);
     }

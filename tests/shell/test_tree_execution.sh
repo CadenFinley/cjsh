@@ -159,13 +159,13 @@ fi
 # tree. A $( ) that spans lines stays in one command.
 check "the status of a substitution that spans lines" "s=7" 'x=$(
 sh -c "exit 7"
-); echo "s=$?"' "command file"
+); echo "s=$?"' "command file stdin"
 check "a nested substitution that spans lines" "x=[a]" 'x=$(echo $(
 echo a
-)); echo "x=[$x]"' "command file"
+)); echo "x=[$x]"' "command file stdin"
 check "a parenthesis in a quoted string" "x=[)]" 'x=$(
 echo ")"
-); echo "x=[$x]"' "command file"
+); echo "x=[$x]"' "command file stdin"
 check "and-or lists" "yes
 no" 'false && echo no || echo yes
 true || echo yes && echo no' command
@@ -225,7 +225,7 @@ x=$(
 cat <<\END
 hi
 END
-); echo "x=[$x]"' "command file"
+); echo "x=[$x]"' "command file stdin"
 rm -f "$log"
 CJSH_EXECUTION_PATH_LOG=$log "$CJSH_PATH" --no-config -c 'cat <<E
 x
