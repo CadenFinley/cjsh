@@ -50,6 +50,13 @@ std::unique_ptr<Shell> shell;
 
 namespace {
 
+// The debug build has sanitizers, so a time limit there is 10 times as long.
+#ifdef NDEBUG
+constexpr double kTimeScale = 1.0;
+#else
+constexpr double kTimeScale = 10.0;
+#endif
+
 bool expect(bool condition, const char* message) {
     if (!condition) {
         (void)std::fprintf(stderr, "[FAIL] %s\n", message);
@@ -446,7 +453,8 @@ bool test_lexer_quotes() {
     (void)interpreter->validate_parameter_expansions({escaped});
     const double seconds =
         std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-    ok = expect(seconds < 0.5, "escaped substitutions validate in less than 0.5 s") && ok;
+    ok = expect(seconds < 0.5 * kTimeScale, "escaped substitutions validate in less than 0.5 s") &&
+         ok;
     std::string redirections = "true";
     std::string arrays = "true";
     for (int i = 0; i < 3000; ++i) {
@@ -458,7 +466,7 @@ bool test_lexer_quotes() {
     (void)interpreter->validate_array_syntax({arrays});
     const double redirection_seconds =
         std::chrono::duration<double>(std::chrono::steady_clock::now() - redirection_start).count();
-    ok = expect(redirection_seconds < 0.5,
+    ok = expect(redirection_seconds < 0.5 * kTimeScale,
                 "3,000 redirections and array literals validate in less than 0.5 s") &&
          ok;
     ok = expect(has_code(interpreter->validate_parameter_expansions({"echo $(date"}), "SYN005") &&

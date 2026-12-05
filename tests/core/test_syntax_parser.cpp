@@ -45,6 +45,13 @@ std::unique_ptr<Shell> shell;
 
 namespace {
 
+// The debug build has sanitizers, so a time limit there is 10 times as long.
+#ifdef NDEBUG
+constexpr double kTimeScale = 1.0;
+#else
+constexpr double kTimeScale = 10.0;
+#endif
+
 size_t checks = 0;
 size_t failures = 0;
 
@@ -608,8 +615,8 @@ void test_word_scanner() {
     }
     const double backquote_seconds =
         std::chrono::duration<double>(std::chrono::steady_clock::now() - backquote_start).count();
-    expect(backquote_seconds < 0.5, "ten scans of deep input with 240 backquotes (" +
-                                        std::to_string(backquote_seconds) + " s)");
+    expect(backquote_seconds < 0.5 * kTimeScale, "ten scans of deep input with 240 backquotes (" +
+                                                     std::to_string(backquote_seconds) + " s)");
 }
 
 }  // namespace
