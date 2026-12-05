@@ -61,6 +61,11 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - An escaped brace, as in `x\{a,b\}`, is literal in native mode. Before this change, native mode used it for brace expansion.
 - `~/` expands to the home directory with the slash in native mode, as in bash. Before this change, native mode dropped the slash.
 
+### Security
+
+- The output of an unquoted command substitution is data. Before this change, cjsh ran output that had a `|` as a pipeline, so `echo $(echo "a | echo X")` ran `echo X`.
+- The value of `${name:-word}` and the other parameter operators is data. Before this change, cjsh read a `|`, `>`, `<`, `&`, `;`, or parenthesis in the value as shell syntax. So `${x:-$y}` could run a command or create a file from the value of `y`.
+
 ## [1.5.15] - 2026-12-03
 
 ### Fixed

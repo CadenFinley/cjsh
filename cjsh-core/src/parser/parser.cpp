@@ -1580,6 +1580,22 @@ std::vector<Command> Parser::parse_pipeline(const std::string& command) {
 
     for (size_t i = 0; i < command.length(); ++i) {
         const char ch = command[i];
+        // Substitution output is data. A | in it does not split the pipeline.
+        if (ch == '\x1E' && !delimiters.in_quotes) {
+            const std::string* end_marker = nullptr;
+            if (command.compare(i, subst_literal_start().size(), subst_literal_start()) == 0) {
+                end_marker = &subst_literal_end();
+            } else if (command.compare(i, noenv_start().size(), noenv_start()) == 0) {
+                end_marker = &noenv_end();
+            }
+            const size_t end =
+                end_marker != nullptr ? command.find(*end_marker, i + 1) : std::string::npos;
+            if (end != std::string::npos) {
+                current.append(command, i, end + end_marker->size() - i);
+                i = end + end_marker->size() - 1;
+                continue;
+            }
+        }
         if (delimiters.update_quote(ch) || delimiters.in_quotes) {
             current += ch;
             continue;

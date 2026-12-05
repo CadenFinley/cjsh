@@ -458,4 +458,43 @@ else
   exit 1
 fi
 
+
+# Test 41: Substitution output with | must not run as a pipeline
+INJECT_PIPE=$("$CJSH_PATH" -c 'echo $(echo "a | echo INJECTED"); x=$(echo "b | echo INJECTED"); echo $x' 2>&1)
+EXPECTED_INJECT_PIPE='a | echo INJECTED
+b | echo INJECTED'
+if [ "$INJECT_PIPE" = "$EXPECTED_INJECT_PIPE" ]; then
+  echo "PASS: substitution output with | stays data"
+else
+  echo "FAIL: substitution output ran as a pipeline (got: $INJECT_PIPE)"
+  exit 1
+fi
+
+# Test 41b: An extglob group in the value of ${x:-word} stays a pattern
+GLOB_DIR=$(mktemp -d "${TMPDIR:-/tmp}/cjsh_glob.XXXXXX")
+GLOB_DEFAULT=$(cd "$GLOB_DIR" && touch foo.py bar.py spam.py && "$CJSH_PATH" -c 'shopt -s extglob
+echo ${undef:-@(foo|bar).py}' 2>&1)
+rm -rf "$GLOB_DIR"
+if [ "$GLOB_DEFAULT" = "bar.py foo.py" ]; then
+  echo "PASS: extglob group in a parameter default value"
+else
+  echo "FAIL: extglob group in a parameter default value (got: $GLOB_DEFAULT)"
+  exit 1
+fi
+
+# Test 42: The value of ${x:-word} must not run as a pipeline or redirect
+INJECT_DIR=$(mktemp -d "${TMPDIR:-/tmp}/cjsh_inject.XXXXXX")
+INJECT_DEFAULT=$(cd "$INJECT_DIR" && "$CJSH_PATH" -c 'y="a | echo INJECTED"; echo ${x:-$y}; echo ${x:-$(echo "b > created")}; printf "<%s>" ${x:-c|d} ${x:-"e f"}; echo' 2>&1)
+EXPECTED_INJECT_DEFAULT='a | echo INJECTED
+b > created
+<c|d><e f>'
+if [ "$INJECT_DEFAULT" = "$EXPECTED_INJECT_DEFAULT" ] && [ ! -e "$INJECT_DIR/created" ]; then
+  echo "PASS: parameter default value stays data"
+else
+  echo "FAIL: parameter default value ran as syntax (got: $INJECT_DEFAULT)"
+  rm -rf "$INJECT_DIR"
+  exit 1
+fi
+rm -rf "$INJECT_DIR"
+
 exit 0

@@ -490,6 +490,44 @@ int handle_runtime_exception(const std::string& text, const std::runtime_error& 
                                   suggestions, 2);
 }
 
+// The value of ${...} goes back into the command text, where its quotes are still
+// syntax. Its words are already expanded, so an operator outside quotes is data.
+std::string escape_unquoted_operators(const std::string& value) {
+    std::string out;
+    out.reserve(value.size());
+    char quote = '\0';
+    int group_depth = 0;
+    for (size_t i = 0; i < value.size(); ++i) {
+        const char ch = value[i];
+        if (ch == '\\' && quote != '\'' && i + 1 < value.size()) {
+            out.append(value, i, 2);
+            ++i;
+            continue;
+        }
+        // An extglob group keeps its parentheses and | as a pattern.
+        const bool opens_group =
+            ch == '(' && i > 0 && std::strchr("?*+@!", value[i - 1]) != nullptr;
+        if (quote != '\0') {
+            quote = ch == quote ? '\0' : quote;
+        } else if (ch == '\'' || ch == '"') {
+            quote = ch;
+        } else if (opens_group || (group_depth > 0 && (ch == '(' || ch == '|'))) {
+            ++group_depth;
+            group_depth -= ch == '|' ? 1 : 0;
+        } else if (group_depth > 0 && ch == ')') {
+            --group_depth;
+        } else if (std::strchr("|&;<>()", ch) != nullptr) {
+            // The legacy tokenizer reads an escaped > as a redirection, but not a quoted one.
+            out += '\'';
+            out += ch;
+            out += '\'';
+            continue;
+        }
+        out += ch;
+    }
+    return out;
+}
+
 }  // namespace
 
 ShellScriptInterpreter::ShellScriptInterpreter() : parser(nullptr) {
@@ -2780,7 +2818,8 @@ std::string ShellScriptInterpreter::expand_all_substitutions(
                         CommandSubstitutionEvaluator::append_substitution_result(expanded_result,
                                                                                  in_quotes, out);
                     } else {
-                        out += expanded_result;
+                        out += in_quotes ? expanded_result
+                                         : escape_unquoted_operators(expanded_result);
                     }
                     i = j;
                     continue;
