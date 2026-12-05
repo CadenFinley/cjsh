@@ -1086,6 +1086,13 @@ bool Parser::read_here_document(HereDocument& document) {
             joined.append(source_.substr(segment, line_end - 1 - segment));
             segment = line_end + 1;
         }
+        // In a completeness check, a line continuation at the end of the text waits for
+        // its next line, so the joined line cannot be the delimiter yet. At the true end
+        // of the input, bash 5.3 compares the joined line with the delimiter.
+        if (continued && segment >= source_.size() && resume_ != nullptr) {
+            pos_ = source_.size();
+            break;
+        }
         std::string_view line = source_.substr(line_begin, line_end - line_begin);
         if (continued) {
             joined.append(source_.substr(segment, line_end - segment));

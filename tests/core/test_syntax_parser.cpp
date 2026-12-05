@@ -590,6 +590,9 @@ void test_completeness() {
              Row{"cat <<A <<B\nB\nA\nB\n", "...C"},
              Row{"cat <<-A <<'B'\n\tx\n\tA\n\tB\nB\n", "....C"},
              Row{"cat <<A <<B\nA\\\nx\nA\nB\n", "....C"},
+             // A continued body line at the end waits for the line that it joins.
+             Row{"cat <<A\nA\\\nx\nA\n", "...C"},
+             Row{"cat <<A <<B\na\nA\nB\\\nx\nB\n", ".....C"},
              // An extension that POSIX mode rejects does not end the command.
              Row{"case a in\na) echo a;&\nb) echo b;;\nesac\n", "...C"},
              // An error that more input cannot correct ends the command.

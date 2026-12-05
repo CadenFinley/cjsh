@@ -100,6 +100,18 @@ E
 next' stdin
 check "a line continuation joins the next line" "a b" 'echo a \
 b' stdin
+check "a continued body line before the delimiter" "Ax
+after" 'cat <<A
+A\
+x
+A
+echo after' "stdin file"
+# At the true end of the input, the joined line is the delimiter, as in bash 5.3.
+# A -c string has no newline after the backslash, so there it is not a continuation.
+check "a continued delimiter line at the end of the input" "after" 'cat <<A; echo after
+A\' "stdin file"
+check "a backslash at the end of a -c string" 'A\after' 'cat <<A; echo after
+A\' command
 check "a POSIX extension does not end a command" "a
 b" 'case a in
 a) echo a;&
