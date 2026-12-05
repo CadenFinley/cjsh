@@ -498,6 +498,154 @@ void test_interrupts() {
     expect(interrupted && calls == 1 && commands < 25000, "a true check stops the parse");
 }
 
+// The verdict after each line of a text that grows one line at a time.
+std::string verdicts(std::string_view source, const syntax::GrammarRules& rules) {
+    syntax::CompletenessCheck check;
+    std::string result;
+    for (size_t end = source.find('\n'); end != std::string_view::npos;
+         end = source.find('\n', end + 1)) {
+        result += check.complete(source.substr(0, end + 1), rules) ? 'C' : '.';
+    }
+    return result;
+}
+
+// The time to check a text after each line. The text has a first line, lines
+// copies of line, and a last line.
+double completeness_time(const std::string& first, const std::string& line, size_t lines,
+                         const std::string& last) {
+    std::string source = first;
+    for (size_t i = 0; i < lines; ++i) {
+        source += line;
+    }
+    source += last;
+    return fastest_run([&source] {
+        syntax::CompletenessCheck check;
+        size_t complete = 0;
+        for (size_t end = source.find('\n'); end != std::string::npos;
+             end = source.find('\n', end + 1)) {
+            complete +=
+                check.complete(std::string_view(source).substr(0, end + 1), native()) ? 1 : 0;
+        }
+        expect(complete == 1, "the text is complete only after its last line");
+    });
+}
+
+// The time to check k here-documents that wait on one line, after each line.
+double waiting_documents_time(size_t documents) {
+    std::string source;
+    for (size_t i = 0; i < documents; ++i) {
+        source += ": <<E && ";
+    }
+    source += ":\n";
+    for (size_t i = 0; i < documents; ++i) {
+        source += "b\nE\n";
+    }
+    return fastest_run([&source] {
+        syntax::CompletenessCheck check;
+        for (size_t end = source.find('\n'); end != std::string::npos;
+             end = source.find('\n', end + 1)) {
+            (void)check.complete(std::string_view(source).substr(0, end + 1), native());
+        }
+    });
+}
+
+void test_completeness() {
+    struct Row {
+        const char* source;
+        const char* verdicts;  // C: complete after this line, .: more input
+    };
+    for (const Row& row : {
+             Row{"echo a\n", "C"},
+             Row{"if true\nthen echo a\nfi\n", "..C"},
+             Row{"f() {\n  echo a\n\n  echo b\n}\n", "....C"},
+             Row{"while :\ndo\n  if x; then\n    y\n  fi\ndone\n", ".....C"},
+             Row{"cat <<E\nbody\nE\n", "..C"},
+             Row{"cat <<E; cat <<F\nx\nE\ny\nF\n", "....C"},
+             Row{"echo a \\\nb\n", ".C"},
+             Row{"echo a\\\\\n", "C"},
+             Row{"# comment \\\necho b\n", "CC"},
+             Row{"echo 'a\nb'\n", ".C"},
+             Row{"x=$(\necho a\n)\n", "..C"},
+             Row{"echo a |\ncat\n", ".C"},
+             Row{"echo a &&\necho b\n", ".C"},
+             Row{"case a in\na) echo a;;\nesac\n", "..C"},
+             // The check jumps over the lines before the last &&, |, or continuation.
+             Row{"a &&\nb ||\nc\n", "..C"},
+             Row{"a |\nb |\nc\n", "..C"},
+             Row{"echo a \\\n'b' \\\nc\n", "..C"},
+             Row{"declare x \\\ny \\\na=(1 2)\n", "..C"},
+             Row{"cat <<EOF\nx\nEO\\\nF\n", "...C"},
+             Row{"cat <<-E\nx\n\tE\n", "..C"},
+             Row{"true \\\n&& false \\\n|| true\n", "..C"},
+             Row{"a=1 \\\n>/dev/null \\\nb\n", "..C"},
+             Row{"for i in 1 \\\n2\ndo :; done\n", "..C"},
+             Row{"f \\\n() {\n:\n}\n", "...C"},
+             // A resume restores the command as it was at the saved line.
+             Row{">/dev/null \\\nb=(1 2) eval \"echo x\necho y\n\"\n", "...C"},
+             Row{"a=1 \\\nb=(1 2) cat <<E \\\n\nbody\nE\n", "....C"},
+             Row{"cat <<E \\\nw \\\n&& cat <<F\nbody\nE\nf\nF\n", "......C"},
+             // Several bodies wait on one line. Each delimiter ends one body in order.
+             Row{"cat <<A <<B\nx\nA\ny\nB\n", "....C"},
+             Row{": <<E && : <<E\nb\nE\nb\nE\n", "....C"},
+             Row{"cat <<A <<B\nB\nA\nB\n", "...C"},
+             Row{"cat <<-A <<'B'\n\tx\n\tA\n\tB\nB\n", "....C"},
+             Row{"cat <<A <<B\nA\\\nx\nA\nB\n", "....C"},
+             // A continued body line at the end waits for the line that it joins.
+             Row{"cat <<A\nA\\\nx\nA\n", "...C"},
+             Row{"cat <<A <<B\na\nA\nB\\\nx\nB\n", ".....C"},
+             // An extension that POSIX mode rejects does not end the command.
+             Row{"case a in\na) echo a;&\nb) echo b;;\nesac\n", "...C"},
+             // An error that more input cannot correct ends the command.
+             Row{"fi\n", "C"},
+             Row{"echo )\n", "C"},
+             Row{"if true; then fi\n", "C"},
+             // An unexpected newline at the end of the text is an error, as in bash.
+             Row{"echo <\necho next\n", "CC"},
+             Row{"for\n", "C"},
+             Row{"cat <<\n", "C"},
+         }) {
+        for (const auto& rules : {native(), posix()}) {
+            const std::string actual = verdicts(row.source, rules);
+            expect(actual == row.verdicts, std::string("completeness of ") + row.source + ": " +
+                                               actual + " (expected " + row.verdicts + ")");
+        }
+    }
+
+    // A check after each line reads each line a constant number of times. For
+    // 8 times the lines, that takes about 8 times as long. A new parse of the
+    // whole text after each line takes about 28 times as long.
+    struct Growth {
+        const char* name;
+        std::string first;
+        std::string line;
+        std::string last;
+    };
+    for (const Growth& growth : {
+             Growth{"a function", "f() {\n", "  x=1\n", "}\n"},
+             Growth{"line continuations", ":", " \"a\" \\\n", " end\n"},
+             Growth{"an && list", "", "true &&\n", "true\n"},
+             Growth{"a pipeline", "", "cat |\n", "cat\n"},
+             Growth{"a here-document", "cat <<E\n", "body\n", "E\n"},
+             Growth{"&& after a continuation", "true", " \\\n&& true", "\n"},
+             Growth{"continued redirections", "echo a", " \\\n>/dev/null", "\n"},
+             Growth{"continued assignments", "a=1", " \\\nb=1", " true\n"},
+             Growth{"a for word list", "for i in 1", " \\\n2", "; do :; done\n"},
+             Growth{"a waiting here-document", "cat <<E", " w \\\n", "\nbody\nE\n"},
+             Growth{"&& after a waiting here-document", "cat <<E", " \\\n&& true", "\nbody\nE\n"},
+         }) {
+        const double small = completeness_time(growth.first, growth.line, 250, growth.last);
+        const double large = completeness_time(growth.first, growth.line, 2000, growth.last);
+        expect(large < small * 16, std::string("completeness checks of 2,000 lines of ") +
+                                       growth.name + " take " + std::to_string(large / small) +
+                                       " times as long as 250 lines (limit 16)");
+    }
+    // A resume point copies the waiting here-documents only when it is saved.
+    const double few = waiting_documents_time(250);
+    const double many = waiting_documents_time(2000);
+    expect(many < few * 16, "completeness checks of 2,000 waiting here-documents take " +
+                                std::to_string(many / few) + " times as long as 250 (limit 16)");
+}
+
 void test_word_scanner() {
     using syntax::Quote;
     const auto at = [](const syntax::QuoteMap& map, std::string_view source, std::string_view what,
@@ -695,6 +843,7 @@ int main() {
     test_line_continuations();
     test_native_line_continuations();
     test_interrupts();
+    test_completeness();
     test_word_scanner();
     if (failures != 0) {
         (void)std::fprintf(stderr, "%zu of %zu syntax parser checks failed\n", failures, checks);

@@ -47,23 +47,35 @@ fail_test() {
     TESTS_FAILED=$((TESTS_FAILED + 1))
 }
 
+# An unmatched closer stops the commands of its own line. The commands on earlier
+# lines run first, because the shell runs one complete command at a time, as
+# bash 5.3 and dash do.
 assert_unmatched_closer_blocks_execution() {
     closer_token=$1
     expected_message=$2
-    multiline_script=$(printf '%s\n%s' 'echo hello' "$closer_token")
-    command_output=$("$CJSH_PATH" -c "$multiline_script" 2>&1)
-    command_exit=$?
-    printf '%s\n' "$command_output" | grep -q "$expected_message"
-    has_expected_message=$?
-    printf '%s\n' "$command_output" | grep -q '^hello$'
-    has_hello_output=$?
+    for layout in line lines; do
+        if [ "$layout" = line ]; then
+            script="echo hello; $closer_token"
+            hello_expected=1
+        else
+            script=$(printf '%s\n%s' 'echo hello' "$closer_token")
+            hello_expected=0
+        fi
+        command_output=$("$CJSH_PATH" -c "$script" 2>&1)
+        command_exit=$?
+        printf '%s\n' "$command_output" | grep -q "$expected_message"
+        has_expected_message=$?
+        printf '%s\n' "$command_output" | grep -q '^hello$'
+        has_hello_output=$?
 
-    if [ $command_exit -ne 0 ] && [ $has_expected_message -eq 0 ] && [ $has_hello_output -ne 0 ]; then
-        pass_test "unmatched $closer_token blocks execution"
-    else
-        fail_test "unmatched $closer_token should stop earlier commands in the same submission"
-        printf '%s\n' "$command_output"
-    fi
+        if [ $command_exit -ne 0 ] && [ $has_expected_message -eq 0 ] &&
+           [ $has_hello_output -eq $hello_expected ]; then
+            pass_test "unmatched $closer_token blocks execution ($layout)"
+        else
+            fail_test "unmatched $closer_token: wrong result ($layout)"
+            printf '%s\n' "$command_output"
+        fi
+    done
 }
 
 echo "Testing empty command handling..."

@@ -343,14 +343,15 @@ else
     fail "Expected '256', got '$result'"
 fi
 
-log_test "Here-document error handling"
-"$SHELL_TO_TEST" -c 'cat << EOF
-missing delimiter' >/dev/null 2>&1
+# bash 5.3 and dash use a body that ends at the end of the input.
+log_test "Here-document without its delimiter"
+output=$("$SHELL_TO_TEST" -c 'cat << EOF
+missing delimiter' 2>/dev/null)
 exit_code=$?
-if [ $exit_code -ne 0 ]; then
+if [ $exit_code -eq 0 ] && [ "$output" = "missing delimiter" ]; then
     pass
 else
-    fail "Expected error for missing delimiter"
+    fail "Expected the body and status 0, got status $exit_code and '$output'"
 fi
 
 echo

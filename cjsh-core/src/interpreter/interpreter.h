@@ -33,6 +33,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "control_flow.h"
@@ -41,6 +42,7 @@
 #include "function_ref.h"
 #include "parser.h"
 #include "pattern_matcher.h"
+#include "syntax_tree.h"
 #include "variable_manager.h"
 
 class ShellScriptInterpreter {
@@ -63,6 +65,9 @@ class ShellScriptInterpreter {
                       std::optional<bool> aliases_preexpanded = std::nullopt,
                       function_evaluator::SyntaxValidationCache* syntax_cache = nullptr);
     std::vector<std::string> parse_into_lines(const std::string& script);
+    // Run each complete command of the source in turn. The syntax tree decides
+    // where each one ends. A command with a compound command runs on the legacy path.
+    int execute_source(const std::string& source);
     bool needs_additional_input(const std::vector<std::string>& lines);
 
     enum class ErrorCategory : std::uint8_t {
@@ -242,6 +247,23 @@ class ShellScriptInterpreter {
         cjsh::FunctionRef<int(const std::vector<std::string>&, size_t&)> handle_case_block);
 
     int loop_depth = 0;
+    // True after a fatal parameter expansion error. The script stops then.
+    static bool parameter_expansion_failed();
+    int execute_legacy_text(const std::string& text, size_t line_base);
+    int execute_tree_list(const syntax::List& list, std::string_view source, size_t begin,
+                          size_t line);
+    // The number of source lines before the text of the next execute_block call.
+    // The tree dispatch sets it. Error line numbers count from it.
+    size_t next_block_line_base = 0;
+    size_t block_line_base = 0;
+    // The lines that the next execute_block call validates instead of its own.
+    // The tree path validates each complete command once, as one line.
+    std::optional<std::vector<std::string>> next_block_validation;
+    // The depth of the last block that errexit or a syntax error ended. The tree
+    // path stops the rest of its input only after a block that it called itself.
+    int input_stop_depth = 0;
+    int stop_input(int status);
+    static int block_depth();
 };
 
 #endif  // CJSH_CORE_SRC_INTERPRETER_INTERPRETER_H

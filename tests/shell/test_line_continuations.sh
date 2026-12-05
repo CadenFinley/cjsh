@@ -64,13 +64,14 @@ else
     fail_test "basic printf continuation (got '$OUT')"
 fi
 
-# 2. Continuations tolerate trailing whitespace after the backslash
+# 2. A backslash before blanks quotes a blank and is not a continuation, as in
+# bash 5.3 and dash. The next line is a new command.
 OUT=$("$CJSH_PATH" -c 'printf "%s" "left" \    
-"right"')
-if [ "$OUT" = "leftright" ]; then
-    pass_test "continuation with trailing spaces"
+"right"' 2>/dev/null)
+if [ "$OUT" = "left " ]; then
+    pass_test "backslash before trailing spaces"
 else
-    fail_test "continuation with trailing spaces (got '$OUT')"
+    fail_test "backslash before trailing spaces (got '$OUT')"
 fi
 
 # 3. Continuations inside script files (mirrors regression case)

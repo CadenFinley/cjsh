@@ -67,6 +67,19 @@ class ParseInterrupted : public std::runtime_error {
     }
 };
 
+// The places where a completeness check starts to read again. Each key is an offset
+// and a kind (list, and-or list, pipeline, simple command, or for word list). Each
+// value is the offset after the last line of that construct that more text cannot
+// change.
+struct ResumePoints {
+    std::unordered_map<size_t, size_t> offsets;
+    // For a simple command: its first word, and one entry for its assignments and one
+    // for its redirections, when it has them. They decide how the next words read.
+    std::unordered_map<size_t, Command> commands;
+    // The here-documents that wait for their bodies at each resume offset.
+    std::unordered_map<size_t, std::vector<std::shared_ptr<HereDocument>>> pending;
+};
+
 // One lexer and recursive-descent parser for the shell grammar. Each byte of the
 // source is read a constant number of times, except that a $(( that is not
 // arithmetic is read again as a command substitution.
@@ -84,6 +97,18 @@ class Parser {
     // The 1-based line number of a source offset.
     size_t line_of(size_t offset) const;
 
+    // The offset where the text of the next complete command starts. After
+    // next_complete_command, it is after the newline and here-document bodies
+    // of the command.
+    size_t offset() const {
+        return peeked_ ? peeked_->span.begin : pos_;
+    }
+
+    // True when the last syntax error rejected an extension that the rules leave out.
+    bool rejected_extension() const {
+        return not_available_;
+    }
+
     // The number of calls to the interrupt check.
     size_t interrupt_checks() const {
         return interrupt_checks_;
@@ -95,6 +120,8 @@ class Parser {
     static WordScan scan(std::string_view source, const GrammarRules& rules);
 
    private:
+    friend class CompletenessCheck;
+
     enum class TokenKind : std::uint8_t {
         Word,
         Operator,
@@ -147,7 +174,7 @@ class Parser {
     WordPart scan_array_literal(size_t begin);
     WordPart scan_extended_glob(size_t begin);
     void read_here_documents();
-    void read_here_document(HereDocument& document);
+    bool read_here_document(HereDocument& document);
 
     // Tolerant scan.
     void record(RegionKind kind, Span span, bool closed = true);
@@ -210,6 +237,64 @@ class Parser {
     // The text of literal words split by line continuations. A deque keeps each
     // string at the same address, so a token can keep a view of it.
     std::deque<std::string> joined_words_;
+    // A completeness check reads these.
+    enum class ResumeKind : std::uint8_t {
+        List,
+        AndOr,
+        Pipeline,
+        Command,
+        ForWords
+    };
+    bool resume_at(size_t offset, ResumeKind kind);
+    bool save_resume(size_t offset, ResumeKind kind, size_t position,
+                     const std::vector<std::shared_ptr<HereDocument>>& pending);
+    bool save_resume_after_continuation(size_t offset, ResumeKind kind, size_t end);
+    void read_for_words(Command& command);
+    ResumePoints* resume_ = nullptr;
+    // The here-documents that wait for their bodies at the end of the source, in order.
+    // The first one ended at the end of the source, and the others have no body yet.
+    std::vector<HereDocument> open_bodies_;
+    bool open_here_document_ = false;      // a here-document body ended at the end of the source
+    mutable bool not_available_ = false;   // the rules rejected an extension
+    size_t continuation_end_ = 0;          // the offset after the last line continuation
+    std::optional<size_t> newline_error_;  // the offset of an unexpected newline
+};
+
+// Tells when a text that grows one line at a time holds complete commands. Each
+// check reads the new lines and jumps over the complete lines of each open list,
+// so the total time stays linear in the text.
+class CompletenessCheck {
+   public:
+    // True when the text holds only complete commands, or has a syntax error that
+    // more input cannot correct. The text must start with the text of the last check.
+    bool complete(std::string_view text, const GrammarRules& rules);
+
+    // True when the text of the last check has no command, only blanks and comments.
+    bool empty() const {
+        return empty_;
+    }
+
+    // Forget the last text. Call this before the text of a new command.
+    void reset() {
+        resume_ = {};
+        extended_ = false;
+        open_document_.reset();
+    }
+
+   private:
+    ResumePoints resume_;
+    std::optional<GrammarRules> rules_;
+    // After a check that ended inside a here-document body: the size of the text, the
+    // here-documents that wait, and the index of the one that reads the next line. A
+    // line that cannot end the last body needs no new parse.
+    struct OpenDocument {
+        size_t size = 0;
+        std::vector<HereDocument> bodies;
+        size_t index = 0;
+    };
+    std::optional<OpenDocument> open_document_;
+    bool empty_ = true;
+    bool extended_ = false;  // the text has an extension that the rules reject
 };
 
 // Parse the whole source. Throw SyntaxError.

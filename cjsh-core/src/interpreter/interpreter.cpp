@@ -509,6 +509,19 @@ const std::string& ShellScriptInterpreter::get_error_source() const {
     return error_source;
 }
 
+int ShellScriptInterpreter::stop_input(int status) {
+    input_stop_depth = g_block_depth;
+    return status;
+}
+
+int ShellScriptInterpreter::block_depth() {
+    return g_block_depth;
+}
+
+bool ShellScriptInterpreter::parameter_expansion_failed() {
+    return g_parameter_expansion_fatal_error;
+}
+
 std::vector<std::string> ShellScriptInterpreter::parse_into_lines(const std::string& script) {
     if (!parser) {
         return {};
@@ -892,7 +905,7 @@ std::optional<int> ShellScriptInterpreter::try_execute_simple_block(
     }
     run_err_trap(code);
     if (code != 0 && shell->should_abort_on_nonzero_exit(code)) {
-        return cjsh_env::script_error_exit(code);
+        return stop_input(cjsh_env::script_error_exit(code));
     }
     return code;
 }
@@ -916,6 +929,17 @@ int ShellScriptInterpreter::execute_block(const std::vector<std::string>& lines,
         DepthScope(const DepthScope&) = delete;
         DepthScope& operator=(const DepthScope&) = delete;
     } depth_scope;
+    struct LineBaseScope {
+        size_t& value;
+        size_t previous;
+        ~LineBaseScope() {
+            value = previous;
+        }
+    } line_base_scope{block_line_base, block_line_base};
+    // A nested block counts its own lines and validates its own lines.
+    block_line_base = std::exchange(next_block_line_base, 0);
+    const auto validation = std::exchange(next_block_validation, std::nullopt);
+    const std::vector<std::string>& validated_lines = validation ? *validation : lines;
     struct AliasScope {
         bool& value;
         bool previous;
@@ -965,16 +989,17 @@ int ShellScriptInterpreter::execute_block(const std::vector<std::string>& lines,
     // reuse only a matching function-body validation result, not runtime expansions.
     const auto syntax_options =
         std::make_pair(static_cast<int>(config::shell_dialect()), config::extglob_enabled);
-    if (!effective_skip && (!syntax_cache || syntax_cache->validated_options != syntax_options)) {
-        if (has_syntax_errors(lines)) {
+    if (!effective_skip && !validated_lines.empty() &&
+        (!syntax_cache || syntax_cache->validated_options != syntax_options)) {
+        if (has_syntax_errors(validated_lines)) {
             std::vector<std::string> empty_suggestions;
             ErrorInfo error(ErrorType::SYNTAX_ERROR, ErrorSeverity::CRITICAL, "",
                             "Critical syntax errors detected in script block, process aborted",
                             empty_suggestions);
             print_error(error);
             // a syntax error ends a script. in eval, only POSIX mode ends it, as in dash.
-            return g_block_depth == 1 ? cjsh_env::script_error_exit(2)
-                                      : cjsh_env::posix_error_exit(2);
+            return stop_input(g_block_depth == 1 ? cjsh_env::script_error_exit(2)
+                                                 : cjsh_env::posix_error_exit(2));
         }
         // this skips only this immutable body's syntax pass. nested eval/source
         // calls retain their own validation and every command still runs checks.
@@ -1684,7 +1709,7 @@ int ShellScriptInterpreter::execute_block(const std::vector<std::string>& lines,
         if (control_flow.pending()) {
             return control_flow.status();
         }
-        current_line_number = line_index + 1;
+        current_line_number = block_line_base + line_index + 1;
 
         if (auto pending_code = check_pending_signals()) {
             last_code = *pending_code;
@@ -2039,7 +2064,7 @@ int ShellScriptInterpreter::execute_block(const std::vector<std::string>& lines,
                     }
                     if (shell && shell->should_abort_on_nonzero_exit(code) && code != 0 &&
                         !is_nonfinal_logical_command && !last_result_errexit_exempt) {
-                        return cjsh_env::script_error_exit(code);
+                        return stop_input(cjsh_env::script_error_exit(code));
                     }
                 }
             }
@@ -2054,7 +2079,7 @@ int ShellScriptInterpreter::execute_block(const std::vector<std::string>& lines,
 
         if (last_code == exit_command_not_found) {
             if (shell && shell->should_abort_on_nonzero_exit(last_code)) {
-                return cjsh_env::script_error_exit(last_code);
+                return stop_input(cjsh_env::script_error_exit(last_code));
             }
         } else if (last_code != 0) {
             continue;
@@ -2517,6 +2542,10 @@ std::string ShellScriptInterpreter::expand_all_substitutions(
     auto substitution_executor = [&](const std::string& command) {
         if (shell && shell->get_shell_option(ShellOption::Errtrace)) {
             return shell->execute(command);
+        }
+        // A body with a newline can hold more than one complete command.
+        if (command.find('\n') != std::string::npos && !Shell::legacy_execution()) {
+            return execute_source(command);
         }
         return executor(command);
     };

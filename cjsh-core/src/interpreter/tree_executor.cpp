@@ -1,0 +1,621 @@
+/*
+  tree_executor.cpp
+
+  This file is part of cjsh, CJ's Shell
+
+  MIT License
+
+  Copyright (c) 2026 Caden Finley
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.
+*/
+
+#include <fcntl.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdlib>
+#include <cstring>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "grammar_rules.h"
+#include "interpreter.h"
+#include "interpreter_utils.h"
+#include "parser.h"
+#include "parser_utils.h"
+#include "shell.h"
+#include "shell_dialect.h"
+#include "shell_env.h"
+#include "syntax_parser.h"
+#include "syntax_tree.h"
+
+// The syntax tree decides where each complete command ends. A complete command
+// that has only simple commands runs on the tree path. Any other complete command
+// runs on the legacy path, as a whole, from its source text.
+//
+// The tree path runs the lists and and-or lists. It gives the text of each pipeline
+// to the legacy line executor as a bridge, which expands the words and runs the
+// pipeline. Each here-document body goes to the legacy parser under a placeholder.
+// C4 replaces the expansion, and C5 removes the bridge.
+
+namespace {
+
+// A change to the source text of a pipeline before it goes to the legacy executor.
+// With keep set, the text stays as written. Otherwise, it becomes replacement.
+struct Edit {
+    size_t begin = 0;
+    size_t end = 0;
+    bool keep = false;
+    std::string replacement;
+};
+
+class EditCollector {
+   public:
+    EditCollector(std::string_view source, std::vector<Edit>& edits)
+        : source_(source), edits_(edits) {
+    }
+
+    bool ambiguous_arithmetic = false;
+
+    void list(const syntax::List& list) {
+        for (const auto& item : list.items) {
+            for (const auto& pipeline : item.and_or.pipelines) {
+                for (const auto& command : pipeline.commands) {
+                    this->command(command);
+                }
+            }
+        }
+    }
+
+   private:
+    void command(const syntax::Command& command) {
+        for (const auto& word : command.assignments) {
+            parts(word.parts, false);
+        }
+        for (const auto& word : command.words) {
+            parts(word.parts, false);
+        }
+        for (const auto& redirection : command.redirections) {
+            parts(redirection.target.parts, false);
+            // A body inside a substitution stays as written. Its command reads it.
+            if (redirection.here_document && nested_) {
+                const syntax::Span body = redirection.here_document->body;
+                edits_.push_back({body.begin, body.end, true, {}});
+            }
+        }
+        for (const auto& nested : command.lists) {
+            list(nested);
+        }
+        for (const auto& item : command.items) {
+            for (const auto& pattern : item.patterns) {
+                parts(pattern.parts, false);
+            }
+            if (item.body) {
+                list(*item.body);
+            }
+        }
+        for (const auto& child : command.children) {
+            this->command(child);
+        }
+    }
+
+    void parts(const std::vector<syntax::WordPart>& parts, bool in_double_quotes) {
+        for (const auto& part : parts) {
+            switch (part.kind) {
+                case syntax::WordPartKind::SingleQuoted:
+                    edits_.push_back({part.span.begin, part.span.end, true, {}});
+                    break;
+                case syntax::WordPartKind::DollarSingleQuoted: {
+                    // The legacy line splitter wrote $'...' as a single-quoted string.
+                    size_t end = 0;
+                    std::string quoted;
+                    const bool decoded =
+                        !in_double_quotes &&
+                        decode_dollar_single_quote(source_, part.span.begin, end, quoted) &&
+                        end == part.span.end;
+                    edits_.push_back({part.span.begin, part.span.end, !decoded,
+                                      decoded ? std::move(quoted) : std::string()});
+                    break;
+                }
+                case syntax::WordPartKind::DoubleQuoted:
+                    this->parts(part.parts, true);
+                    break;
+                case syntax::WordPartKind::CommandSubstitution:
+                case syntax::WordPartKind::ProcessSubstitution:
+                    // The parser read this $(( as a command substitution. dash and bash
+                    // reject such text, and the legacy path does too.
+                    if (source_.compare(part.span.begin, 3, "$((") == 0) {
+                        ambiguous_arithmetic = true;
+                    }
+                    if (part.body) {
+                        const bool nested = std::exchange(nested_, true);
+                        list(*part.body);
+                        nested_ = nested;
+                    }
+                    break;
+                case syntax::WordPartKind::ArrayLiteral:
+                    for (const auto& element : part.elements) {
+                        this->parts(element.parts, false);
+                    }
+                    break;
+                case syntax::WordPartKind::Backquote:
+                    // The spans of a backquote body are offsets in its unescaped text,
+                    // so read the raw text as the legacy line splitter did.
+                    if (in_double_quotes || (part.body && has_here_document(*part.body))) {
+                        // A here-document body is not shell text, so it keeps its $'...'.
+                        edits_.push_back({part.span.begin, part.span.end, true, {}});
+                    } else {
+                        backquote(part.span);
+                    }
+                    break;
+                default:
+                    this->parts(part.parts, in_double_quotes);
+                    break;
+            }
+        }
+    }
+
+    // Decode each $'...' outside quotes in the raw text of a backquote.
+    // True when the list has a here-document anywhere, also in a substitution.
+    static bool has_here_document(const syntax::List& list) {
+        return std::any_of(list.items.begin(), list.items.end(), [](const syntax::ListItem& item) {
+            return std::any_of(item.and_or.pipelines.begin(), item.and_or.pipelines.end(),
+                               [](const syntax::Pipeline& pipeline) {
+                                   return std::any_of(pipeline.commands.begin(),
+                                                      pipeline.commands.end(),
+                                                      command_has_here_document);
+                               });
+        });
+    }
+
+    static bool command_has_here_document(const syntax::Command& command) {
+        const auto words_have = [](const std::vector<syntax::Word>& words) {
+            return std::any_of(words.begin(), words.end(), [](const syntax::Word& word) {
+                return parts_have_here_document(word.parts);
+            });
+        };
+        return words_have(command.assignments) || words_have(command.words) ||
+               std::any_of(command.redirections.begin(), command.redirections.end(),
+                           [](const syntax::Redirection& redirection) {
+                               return redirection.here_document != nullptr ||
+                                      parts_have_here_document(redirection.target.parts);
+                           }) ||
+               std::any_of(command.lists.begin(), command.lists.end(), has_here_document) ||
+               std::any_of(command.items.begin(), command.items.end(),
+                           [&words_have](const syntax::CaseItem& item) {
+                               return words_have(item.patterns) ||
+                                      (item.body && has_here_document(*item.body));
+                           }) ||
+               std::any_of(command.children.begin(), command.children.end(),
+                           command_has_here_document);
+    }
+
+    static bool parts_have_here_document(const std::vector<syntax::WordPart>& parts) {
+        return std::any_of(parts.begin(), parts.end(), [](const syntax::WordPart& part) {
+            return (part.body && has_here_document(*part.body)) ||
+                   parts_have_here_document(part.parts) ||
+                   std::any_of(part.elements.begin(), part.elements.end(),
+                               [](const syntax::Word& element) {
+                                   return parts_have_here_document(element.parts);
+                               });
+        });
+    }
+
+    void backquote(syntax::Span span) {
+        char quote = '\0';
+        for (size_t i = span.begin + 1; i + 1 < span.end; ++i) {
+            const char ch = source_[i];
+            if (ch == '\\' && quote != '\'') {
+                ++i;
+            } else if (quote != '\0') {
+                quote = ch == quote ? '\0' : quote;
+            } else if (ch == '\'' || ch == '"') {
+                quote = ch;
+            } else if (ch == '$' && source_[i + 1] == '\'') {
+                size_t end = 0;
+                std::string quoted;
+                if (decode_dollar_single_quote(source_, i, end, quoted) && end < span.end) {
+                    edits_.push_back({i, end, false, std::move(quoted)});
+                    i = end - 1;
+                }
+            } else if (ch == '$' && source_[i + 1] == '$') {
+                ++i;
+            }
+        }
+    }
+
+    std::string_view source_;
+    std::vector<Edit>& edits_;
+    bool nested_ = false;  // in the body of a substitution
+};
+
+// The body of a here-document in the format of the legacy executor. <<- removes
+// the leading tabs of each line. An unquoted body joins a line that ends with a
+// line continuation to the next line, and gets a marker for its expansion.
+std::string here_document_body(std::string_view source, const syntax::HereDocument& document) {
+    std::string body = document.quoted ? "" : "__EXPAND__";
+    std::string_view rest =
+        source.substr(document.body.begin, document.body.end - document.body.begin);
+    bool joined = false;  // a line continuation joined this line to the last one
+    while (!rest.empty()) {
+        const size_t newline = rest.find('\n');
+        std::string_view line =
+            rest.substr(0, newline == std::string_view::npos ? rest.size() : newline + 1);
+        rest.remove_prefix(line.size());
+        // <<- removes the tabs at the start of a line, not of a joined line (bash 5.3).
+        if (document.strip_tabs && !joined) {
+            line.remove_prefix(std::min(line.find_first_not_of('\t'), line.size()));
+        }
+        body.append(line);
+        joined = false;
+        if (!document.quoted && body.size() >= 2 && body.back() == '\n') {
+            size_t backslashes = 0;
+            while (backslashes + 1 < body.size() && body[body.size() - 2 - backslashes] == '\\') {
+                ++backslashes;
+            }
+            if (backslashes % 2 == 1) {
+                body.resize(body.size() - 2);
+                joined = true;
+            }
+        }
+    }
+    return body;
+}
+
+// The text of [begin, end) for the legacy executor. It applies the edits and
+// removes each line continuation outside the kept parts.
+std::string render(std::string_view source, size_t begin, size_t end,
+                   const std::vector<Edit>& edits) {
+    std::string text;
+    text.reserve(end - begin);
+    auto edit = std::lower_bound(edits.begin(), edits.end(), begin,
+                                 [](const Edit& e, size_t offset) { return e.begin < offset; });
+    size_t pos = begin;
+    while (pos < end) {
+        if (edit != edits.end() && edit->begin == pos && edit->end <= end) {
+            if (edit->keep) {
+                text.append(source.substr(edit->begin, edit->end - edit->begin));
+            } else {
+                text += edit->replacement;
+            }
+            pos = edit->end;
+            ++edit;
+            continue;
+        }
+        const size_t next = edit != edits.end() ? std::min(edit->begin, end) : end;
+        while (pos < next) {
+            if (source[pos] == '\\' && pos + 1 < end) {
+                if (source[pos + 1] != '\n') {
+                    text.append(source.substr(pos, 2));
+                }
+                pos += 2;
+                continue;
+            }
+            text += source[pos++];
+        }
+        if (pos > next && edit != edits.end() && edit->begin < pos) {
+            ++edit;  // an escape ended after the start of this edit
+        }
+    }
+    return text;
+}
+
+bool only_simple_commands(const syntax::List& list) {
+    for (const auto& item : list.items) {
+        for (const auto& pipeline : item.and_or.pipelines) {
+            for (const auto& command : pipeline.commands) {
+                if (command.kind != syntax::CommandKind::Simple) {
+                    return false;
+                }
+            }
+        }
+    }
+    return true;
+}
+
+// The terminator of a list item that runs in the background: &, &^, or &^!.
+std::string_view background_terminator(const syntax::ListItem& item, std::string_view source) {
+    std::string_view rest =
+        source.substr(item.and_or.span.end, item.span.end - item.and_or.span.end);
+    for (const std::string_view op : {"&^!", "&^", "&"}) {
+        if (rest.find(op) != std::string_view::npos) {
+            return op;
+        }
+    }
+    return {};
+}
+
+// True when the tree path runs the list. Otherwise, the legacy path keeps the
+// behavior that the tree path does not have yet.
+bool runs_on_tree(const syntax::List& list, std::string_view source) {
+    if (!only_simple_commands(list)) {
+        return false;
+    }
+    std::vector<Edit> edits;
+    EditCollector collector(source, edits);
+    collector.list(list);
+    if (collector.ambiguous_arithmetic) {
+        return false;
+    }
+    const auto& aliases = shell->get_aliases();
+    for (const auto& item : list.items) {
+        // The legacy executor runs only the last pipeline of "a && b &" in the background.
+        if (!background_terminator(item, source).empty() && item.and_or.pipelines.size() > 1) {
+            return false;
+        }
+        for (const auto& pipeline : item.and_or.pipelines) {
+            for (const auto& command : pipeline.commands) {
+                // An alias can change the grammar, so the legacy path expands it first.
+                if (!aliases.empty() && !command.words.empty()) {
+                    // Line continuations split a literal word into parts. A word with
+                    // a quote is never an alias name.
+                    std::string name;
+                    bool literal = true;
+                    for (const auto& part : command.words.front().parts) {
+                        literal = literal && part.kind == syntax::WordPartKind::Literal;
+                        name.append(
+                            source.substr(part.span.begin, part.span.end - part.span.begin));
+                    }
+                    if (literal && aliases.count(name) != 0) {
+                        return false;
+                    }
+                }
+            }
+        }
+    }
+    return true;
+}
+
+// Append the path of one complete command to the file in CJSH_EXECUTION_PATH_LOG.
+// The share of the tree path is measured from these lines.
+void log_execution_path(const char* path) {
+    const char* log = std::getenv("CJSH_EXECUTION_PATH_LOG");
+    if (log == nullptr || *log == '\0') {
+        return;
+    }
+    const int fd = open(log, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
+    if (fd < 0) {
+        return;
+    }
+    const std::string line = std::string(path) + "\n";
+    (void)!write(fd, line.data(), line.size());
+    (void)close(fd);
+}
+
+}  // namespace
+
+int ShellScriptInterpreter::execute_legacy_text(const std::string& text, size_t line_base) {
+    log_execution_path("legacy");
+    std::vector<std::string> lines = parse_into_lines(text);
+    next_block_line_base = line_base;
+    return execute_block(lines, false, false);
+}
+
+// Run the lists and and-or lists of a complete command as the legacy line loop
+// does. Each pipeline goes to the legacy executor as one line of text.
+int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::string_view source,
+                                              size_t begin, size_t line) {
+    std::vector<Edit> edits;
+    EditCollector(source, edits).list(list);
+    // Each here-document becomes "< placeholder", with its body in the legacy parser.
+    std::vector<std::string> placeholders;
+    struct PlaceholderScope {
+        Parser* parser;
+        std::vector<std::string>& names;
+        ~PlaceholderScope() {
+            for (const auto& name : names) {
+                (void)parser->here_documents().erase(name);
+            }
+        }
+    } placeholder_scope{parser, placeholders};
+    for (const auto& item : list.items) {
+        for (const auto& pipeline : item.and_or.pipelines) {
+            for (const auto& command : pipeline.commands) {
+                for (const auto& redirection : command.redirections) {
+                    if (!redirection.here_document) {
+                        continue;
+                    }
+                    static size_t next_id = 0;
+                    std::string name = "HEREDOC_PLACEHOLDER_TREE_" + std::to_string(next_id++);
+                    std::string replacement = !redirection.fd_variable.empty()
+                                                  ? "{" + redirection.fd_variable + "}"
+                                              : redirection.fd >= 0 ? std::to_string(redirection.fd)
+                                                                    : "";
+                    replacement += "< " + name;
+                    parser->here_documents()[name] =
+                        here_document_body(source, *redirection.here_document);
+                    placeholders.push_back(std::move(name));
+                    edits.push_back({redirection.span.begin, redirection.span.end, false,
+                                     std::move(replacement)});
+                }
+            }
+        }
+    }
+    std::sort(edits.begin(), edits.end(),
+              [](const Edit& a, const Edit& b) { return a.begin < b.begin; });
+    // The line of the source offset counted, for error line numbers.
+    size_t counted = begin;
+    const auto line_at = [&](size_t offset) {
+        line += static_cast<size_t>(
+            std::count(source.begin() + static_cast<std::ptrdiff_t>(counted),
+                       source.begin() + static_cast<std::ptrdiff_t>(offset), '\n'));
+        counted = offset;
+        return line;
+    };
+
+    // The legacy executor validated each line of input as a whole. The first
+    // pipeline validates the whole complete command, and the others validate nothing.
+    next_block_validation =
+        std::vector<std::string>{render(source, list.span.begin, list.span.end, edits)};
+    struct ValidationScope {
+        std::optional<std::vector<std::string>>& value;
+        ~ValidationScope() {
+            value.reset();
+        }
+    } validation_scope{next_block_validation};
+    int last_code = 0;
+    for (const auto& item : list.items) {
+        const auto& and_or = item.and_or;
+        const std::string_view terminator = background_terminator(item, source);
+        for (size_t i = 0; i < and_or.pipelines.size(); ++i) {
+            if (control_flow.pending()) {
+                return control_flow.status();
+            }
+            if (i > 0) {
+                const bool is_control_flow = control_flow.pending();
+                if (and_or.operators[i - 1] == "&&" && last_code != 0 && !is_control_flow) {
+                    continue;
+                }
+                if (and_or.operators[i - 1] == "||" && last_code == 0) {
+                    continue;
+                }
+                if (is_control_flow) {
+                    break;
+                }
+            }
+            const auto& pipeline = and_or.pipelines[i];
+            std::string text;
+            if (pipeline.commands.empty()) {
+                text = render(source, pipeline.span.begin, pipeline.span.end, edits);
+            } else {
+                text = render(source, pipeline.span.begin, pipeline.commands.front().span.begin,
+                              edits);
+                for (size_t c = 0; c < pipeline.commands.size(); ++c) {
+                    if (c > 0) {
+                        text += " " + pipeline.operators[c - 1] + " ";
+                    }
+                    const syntax::Command& command = pipeline.commands[c];
+                    text += render(source, command.span.begin, command.span.end, edits);
+                    // The legacy line executor trims blanks at the end of a line, also
+                    // an escaped one. A quoted blank has the same meaning.
+                    if (!command.words.empty() &&
+                        command.words.back().span.end == command.span.end &&
+                        command.words.back().parts.back().kind == syntax::WordPartKind::Escape &&
+                        (text.back() == ' ' || text.back() == '\t')) {
+                        const char blank = text.back();
+                        text.resize(text.size() - 2);
+                        text += std::string("'") + blank + "'";
+                    }
+                }
+            }
+            if (!terminator.empty()) {
+                text += ' ';
+                text += terminator;
+            }
+            // A failure in a pipeline before && or || is a tested result, not an errexit.
+            Shell::ErrexitScope scope(shell.get(), i + 1 < and_or.pipelines.size());
+            next_block_line_base = line_at(pipeline.span.begin);
+            // The dispatch sent a command whose first word is an alias to the legacy
+            // path. In POSIX mode, an alias from earlier in this command does not expand.
+            input_stop_depth = 0;
+            last_code = execute_block({text}, false, true);
+            next_block_validation = std::vector<std::string>{};
+            if (control_flow.pending() || cjsh_env::exit_requested() ||
+                input_stop_depth == block_depth() + 1 ||
+                shell_script_interpreter::detail::is_terminating_signal_exit_code(last_code) ||
+                parameter_expansion_failed()) {
+                return last_code;
+            }
+        }
+    }
+    // The legacy line loop stops a script after a command that is not found, also
+    // when it ran before && or ||.
+    if (last_code == exit_command_not_found && shell->should_abort_on_nonzero_exit(last_code)) {
+        input_stop_depth = block_depth() + 1;
+        return cjsh_env::script_error_exit(last_code);
+    }
+    return last_code;
+}
+
+int ShellScriptInterpreter::execute_source(const std::string& source) {
+    syntax::GrammarRules rules = syntax::current_grammar_rules();
+    size_t base = 0;  // the offset in source of the text that the parser reads
+    std::optional<syntax::Parser> tree;
+    tree.emplace(std::string_view(source), rules);
+    size_t begin = 0;
+    size_t line = 0;  // the number of source lines before begin
+    int status = 0;
+    for (;;) {
+        std::optional<syntax::List> command;
+        size_t end = 0;
+        bool legacy_only = false;  // the tree parser rejected this command
+        try {
+            command = tree->next_complete_command();
+            end = base + tree->offset();
+        } catch (const syntax::SyntaxError&) {
+            // The rules rejected an extension that the legacy path can run, such as
+            // [[ ]] in POSIX mode. The native rules find where that command ends, and
+            // only that command runs on the legacy path.
+            std::optional<syntax::List> native_command;
+            if (tree->rejected_extension()) {
+                syntax::Parser native(
+                    std::string_view(source).substr(begin),
+                    syntax::grammar_rules(config::ShellDialect::Cjsh, rules.extended_glob));
+                try {
+                    native_command = native.next_complete_command();
+                    end = begin + native.offset();
+                } catch (const syntax::SyntaxError&) {
+                    native_command.reset();
+                }
+            }
+            if (!native_command) {
+                // The legacy path reports the error, or runs what it accepts.
+                return execute_legacy_text(source.substr(begin), line);
+            }
+            legacy_only = true;
+            // The parser stopped inside the command, so a new one reads the rest.
+            base = end;
+            tree.emplace(std::string_view(source).substr(base), rules);
+        }
+        if (!command && !legacy_only) {
+            return status;
+        }
+        const std::string_view view = std::string_view(source).substr(base);
+        const size_t text_line = line;
+        line += static_cast<size_t>(std::count(source.begin() + static_cast<std::ptrdiff_t>(begin),
+                                               source.begin() + static_cast<std::ptrdiff_t>(end),
+                                               '\n'));
+        input_stop_depth = 0;
+        if (!legacy_only && runs_on_tree(*command, view)) {
+            log_execution_path("tree");
+            status = execute_tree_list(*command, view, begin - base, text_line);
+        } else {
+            status = execute_legacy_text(source.substr(begin, end - begin), text_line);
+        }
+        begin = end;
+        if (control_flow.pending() || cjsh_env::exit_requested() ||
+            input_stop_depth == block_depth() + 1 ||
+            shell_script_interpreter::detail::is_terminating_signal_exit_code(status) ||
+            parameter_expansion_failed()) {
+            return status;
+        }
+        // A command such as set -o posix or shopt -s extglob changes the grammar.
+        const syntax::GrammarRules current = syntax::current_grammar_rules();
+        if (std::memcmp(&current, &rules, sizeof(rules)) != 0) {
+            rules = current;
+            base = begin;
+            tree.emplace(std::string_view(source).substr(base), rules);
+        }
+    }
+}

@@ -90,14 +90,14 @@ check() {
 }
 for dialect in "" --posix; do
     label=${dialect:-native}
-    check fail "$label: two lines" 'x=[a b]' 'x=$(
+    check pass "$label: two lines" 'x=[a b]' 'x=$(
 echo a
 echo b
 ); echo "x=[$(echo $x)]"' $dialect
-    check fail "$label: status of the last command" 's=7' 'x=$(
+    check pass "$label: status of the last command" 's=7' 'x=$(
 sh -c "exit 7"
 ); echo "s=$?"' $dialect
-    check fail "$label: here-document inside" 'x=[hi]' 'x=$(
+    check pass "$label: here-document inside" 'x=[hi]' 'x=$(
 cat <<\END
 hi
 END
@@ -105,13 +105,13 @@ END
     check pass "$label: inside double quotes" 'x=[a]' 'x="$(
 echo a
 )"; echo "x=[$x]"' $dialect
-    check fail "$label: nested" 'x=[a]' 'x=$(echo $(
+    check pass "$label: nested" 'x=[a]' 'x=$(echo $(
 echo a
 )); echo "x=[$x]"' $dialect
-    check fail "$label: parenthesis in a quoted string" 'x=[)]' 'x=$(
+    check pass "$label: parenthesis in a quoted string" 'x=[)]' 'x=$(
 echo ")"
 ); echo "x=[$x]"' $dialect
-    check fail "$label: case pattern" 'x=[yes]' 'x=$(
+    check pass "$label: case pattern" 'x=[yes]' 'x=$(
 case a in a) echo yes;; esac
 ); echo "x=[$x]"' $dialect
 done
