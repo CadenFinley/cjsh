@@ -632,6 +632,7 @@ class AsyncGitPromptManager {
     void finalize_render(const std::string& prompt_snapshot);
     void append_segment(std::string& builder);
     void append_live_segment(std::string& builder);
+    bool refresh_ready();
     std::optional<std::string> consume_ready_prompt();
 
    private:
@@ -787,6 +788,12 @@ void AsyncGitPromptManager::finalize_render(const std::string& prompt_snapshot) 
     if (should_notify && g_prompt_refresh_allowed.load(std::memory_order_acquire)) {
         (void)ic_push_key_event(IC_KEY_EVENT_PROMPT_REFRESH);
     }
+}
+
+bool AsyncGitPromptManager::refresh_ready() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return async_enabled_cached_ && refresh_pending_ && result_ready_ && prompt_snapshot_ready_ &&
+           pending_prompt_request_id_ == result_request_id_ && !placeholder_offsets_.empty();
 }
 
 std::optional<std::string> AsyncGitPromptManager::consume_ready_prompt() {
@@ -1427,6 +1434,10 @@ bool handle_async_prompt_refresh() {
 
 void set_prompt_refresh_allowed(bool allowed) {
     g_prompt_refresh_allowed.store(allowed, std::memory_order_release);
+    // A git result can arrive before refreshes are allowed. Its worker sent no event.
+    if (allowed && git_prompt_async_manager().refresh_ready()) {
+        (void)ic_push_key_event(IC_KEY_EVENT_PROMPT_REFRESH);
+    }
 }
 
 std::string caret_notation(std::string_view text, bool keep_line_breaks) {
