@@ -586,10 +586,9 @@ else
     FAILED=$((FAILED + 1))
 fi
 
-# C3b: in POSIX mode, a command with an extension runs from its native tree. Its
-# legacy validation reports the extension, or accepts it, as on the legacy path.
+# Runtime validation accepts this function name. POSIX mode permits the loop variable in.
 rm -f "$work/paths.log"
-actual=$(CJSH_EXECUTION_PATH_LOG="$work/paths.log" "$CJSH_PATH" --no-config --posix -c 'foo-bar() { echo d; }
+actual=$(CJSH_EXECUTION_PATH_LOG="$work/paths.log" "$CJSH_PATH" --no-config --posix -c 'foo-bar() { for in in d; do echo "$in"; done; }
 foo-bar
 echo a; [[ x == x ]] && echo no' 2>&1)
 case $actual in
@@ -598,7 +597,7 @@ cjsh: syntax error: [POSIX001]"*)
         if [ "$(sort -u "$work/paths.log")" = "tree" ]; then
             PASSED=$((PASSED + 1))
         else
-            printf 'FAIL: POSIX extensions run from the native tree (paths %s)\n' "$(tr '\n' ' ' < "$work/paths.log")"
+            printf 'FAIL: POSIX extensions run from the tree (paths %s)\n' "$(tr '\n' ' ' < "$work/paths.log")"
             FAILED=$((FAILED + 1))
         fi
         ;;

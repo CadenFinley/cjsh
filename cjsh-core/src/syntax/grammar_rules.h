@@ -68,6 +68,10 @@ struct GrammarRules {
 
 GrammarRules grammar_rules(config::ShellDialect dialect, bool extended_glob);
 
+// Execution recognizes extensions so the runtime validator can report them.
+// The dialect still determines quoting and the meaning of ordinary words.
+GrammarRules with_runtime_extensions(GrammarRules rules);
+
 // The rules for the current dialect and extglob option.
 GrammarRules current_grammar_rules();
 

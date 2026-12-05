@@ -153,11 +153,6 @@ class Parser {
         return peeked_ ? peeked_->span.begin : pos_;
     }
 
-    // True when the last syntax error rejected an extension that the rules leave out.
-    bool rejected_extension() const {
-        return not_available_;
-    }
-
     // The number of calls to the interrupt check.
     size_t interrupt_checks() const {
         return interrupt_checks_;
@@ -307,7 +302,6 @@ class Parser {
     std::vector<HereDocument> open_bodies_;
     std::optional<std::string> open_body_line_;
     bool open_here_document_ = false;      // a here-document body ended at the end of the source
-    mutable bool not_available_ = false;   // the rules rejected an extension
     size_t continuation_end_ = 0;          // the offset after the last line continuation
     std::optional<size_t> newline_error_;  // the offset of an unexpected newline
 };
@@ -329,7 +323,6 @@ class CompletenessCheck {
     // Forget the last text. Call this before the text of a new command.
     void reset() {
         resume_ = {};
-        extended_ = false;
         open_document_.reset();
     }
 
@@ -347,7 +340,6 @@ class CompletenessCheck {
     };
     std::optional<OpenDocument> open_document_;
     bool empty_ = true;
-    bool extended_ = false;  // the text has an extension that the rules reject
 };
 
 // Parse the whole source. Throw SyntaxError.

@@ -821,45 +821,23 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
     syntax::GrammarRules rules = syntax::current_grammar_rules();
     size_t base = 0;  // the offset in source of the text that the parser reads
     std::optional<syntax::Parser> tree;
-    tree.emplace(std::string_view(source), rules);
+    tree.emplace(std::string_view(source), syntax::with_runtime_extensions(rules));
     size_t begin = 0;
     size_t line = first_line;  // the number of source lines before begin
     int status = 0;
     for (;;) {
         std::optional<syntax::List> command;
         size_t end = 0;
-        size_t command_base = base;  // the offset in source that the spans of command index
         try {
             command = tree->next_complete_command();
             end = base + tree->offset();
         } catch (const syntax::SyntaxError&) {
-            // The rules rejected an extension, such as [[ ]] in POSIX mode. The native
-            // rules find where that command ends. It runs from the native tree, and its
-            // legacy validation reports the extension, as on the legacy path.
-            if (tree->rejected_extension()) {
-                syntax::Parser native(
-                    std::string_view(source).substr(begin),
-                    syntax::grammar_rules(config::ShellDialect::Cjsh, rules.extended_glob));
-                try {
-                    command = native.next_complete_command();
-                    end = begin + native.offset();
-                } catch (const syntax::SyntaxError&) {
-                    command.reset();
-                }
-            }
-            if (!command) {
-                // The legacy path reports the error, or runs what it accepts.
-                return execute_legacy_text(source.substr(begin), line);
-            }
-            command_base = begin;
-            // The parser stopped inside the command, so a new one reads the rest.
-            base = end;
-            tree.emplace(std::string_view(source).substr(base), rules);
+            return execute_legacy_text(source.substr(begin), line);
         }
         if (!command) {
             return status;
         }
-        const std::string_view view = std::string_view(source).substr(command_base);
+        const std::string_view view = std::string_view(source).substr(base);
         const size_t text_line = line;
         line += static_cast<size_t>(std::count(source.begin() + static_cast<std::ptrdiff_t>(begin),
                                                source.begin() + static_cast<std::ptrdiff_t>(end),
@@ -881,7 +859,7 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
             // Then the legacy executor expands the alias of each pipeline, as before.
             const bool runtime = std::exchange(runtime_aliases, !expanded.empty());
             log_execution_path("tree");
-            status = execute_tree_list(*command, view, begin - command_base, text_line, &text);
+            status = execute_tree_list(*command, view, begin - base, text_line, &text);
             runtime_aliases = runtime;
         }
         begin = end;
@@ -896,7 +874,8 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
         if (std::memcmp(&current, &rules, sizeof(rules)) != 0) {
             rules = current;
             base = begin;
-            tree.emplace(std::string_view(source).substr(base), rules);
+            tree.emplace(std::string_view(source).substr(base),
+                         syntax::with_runtime_extensions(rules));
         }
     }
 }

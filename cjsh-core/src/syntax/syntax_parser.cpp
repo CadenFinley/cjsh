@@ -222,7 +222,6 @@ void Parser::fail(const std::string& message, size_t offset) const {
 }
 
 void Parser::not_available(const std::string& what, size_t offset) const {
-    not_available_ = true;
     fail(what + " is not available in POSIX mode", offset);
 }
 
@@ -1487,7 +1486,6 @@ Pipeline Parser::parse_pipeline() {
     size_t bangs = 0;
     while (peek_keyword("!")) {
         if (bangs > 0 && !rules_.repeated_bang) {
-            not_available_ = true;  // native mode accepts it
             unexpected(peek());
         }
         ++bangs;
@@ -1695,7 +1693,6 @@ Command Parser::parse_function(size_t begin, const Token& name, bool keyword) {
         (!rules_.any_function_name && !is_name(name.text)) ||
         (rules_.reject_special_builtin_function && is_special_builtin(name.text))) {
         // Native mode accepts any other name, also a special builtin.
-        not_available_ = name.literal && !is_reserved(name.text);
         fail("invalid function name '" + text + "'", name.span.begin);
     }
     Command function;
@@ -1976,11 +1973,6 @@ bool CompletenessCheck::complete(std::string_view text, const GrammarRules& rule
         reset();
     }
     rules_ = rules;
-    // The legacy path runs some extensions in POSIX mode, such as ;& in case. An
-    // extension that the rules reject does not end the command, so the check reads
-    // the rest of the command with the native rules.
-    const GrammarRules effective =
-        extended_ ? grammar_rules(config::ShellDialect::Cjsh, rules.extended_glob) : rules;
     // Inside an open here-document body, only the delimiter line can end the body.
     if (open_document_ && text.size() > open_document_->size) {
         OpenDocument& open = *open_document_;
@@ -2013,7 +2005,7 @@ bool CompletenessCheck::complete(std::string_view text, const GrammarRules& rule
         }
     }
     open_document_.reset();
-    Parser parser(text, effective);
+    Parser parser(text, with_runtime_extensions(rules));
     parser.resume_ = &resume_;
     empty_ = true;
     try {
@@ -2021,11 +2013,6 @@ bool CompletenessCheck::complete(std::string_view text, const GrammarRules& rule
             empty_ = false;
         }
     } catch (const SyntaxError& error) {
-        if (parser.not_available_ && !extended_) {
-            extended_ = true;
-            resume_ = {};
-            return complete(text, rules);
-        }
         empty_ = false;
         // An error before the end of the text stays when more lines come. An
         // unexpected newline is such an error, also when it ends the text.
