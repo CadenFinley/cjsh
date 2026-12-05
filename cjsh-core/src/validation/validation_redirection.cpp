@@ -40,6 +40,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstddef>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -69,7 +70,11 @@ ShellScriptInterpreter::SyntaxError create_pipe_error(size_t display_line, size_
 
 std::vector<ShellScriptInterpreter::SyntaxError>
 ShellScriptInterpreter::validate_redirection_syntax(const std::vector<std::string>& lines) {
-    return validate_default_char_iteration_with_context(lines, [](CharIterationContext& ctx) {
+    // One scan for each line. The callback sees the bytes of one line in order.
+    const std::string* scanned_line = nullptr;
+    std::optional<syntax::QuoteMap> quotes;
+    std::vector<size_t> ends;
+    return validate_default_char_iteration_with_context(lines, [&](CharIterationContext& ctx) {
         const auto& [line_errors, line, display_line, i, c, state, next_index] = ctx;
 
         if (state.in_quotes) {
@@ -149,13 +154,16 @@ ShellScriptInterpreter::validate_redirection_syntax(const std::vector<std::strin
 
                     // The target ends at a blank that the lexer reads as unquoted, and
                     // not inside a substitution.
-                    const syntax::QuoteMap quotes(line);
-                    const std::vector<size_t> ends = substitution_ends(quotes);
+                    if (scanned_line != &line) {
+                        quotes.emplace(line);
+                        ends = substitution_ends(*quotes);
+                        scanned_line = &line;
+                    }
                     size_t target_end = target_start;
                     while (target_end < line.length()) {
                         if (ends[target_end] > target_end) {
                             target_end = ends[target_end];
-                        } else if (!quotes.quoted(target_end) &&
+                        } else if (!quotes->quoted(target_end) &&
                                    std::isspace(static_cast<unsigned char>(line[target_end])) !=
                                        0) {
                             break;

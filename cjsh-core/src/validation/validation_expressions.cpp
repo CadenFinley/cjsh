@@ -278,7 +278,10 @@ ShellScriptInterpreter::validate_parameter_expansions(const std::vector<std::str
 
 std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validate_array_syntax(
     const std::vector<std::string>& lines) {
-    return validate_default_char_iteration_with_context(lines, [](CharIterationContext& ctx) {
+    // One scan for each line. The callback sees the bytes of one line in order.
+    const std::string* scanned_line = nullptr;
+    std::optional<syntax::QuoteMap> quotes;
+    return validate_default_char_iteration_with_context(lines, [&](CharIterationContext& ctx) {
         const auto& [line_errors, line, display_line, i, c, state, next_index] = ctx;
 
         if (!state.in_quotes && c == '(' && i > 0) {
@@ -299,17 +302,20 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
 
                 size_t paren_count = 1;
                 size_t j = i + 1;
-                const syntax::QuoteMap quotes(line);
+                if (scanned_line != &line) {
+                    quotes.emplace(line);
+                    scanned_line = &line;
+                }
 
                 while (j < line.length() && paren_count > 0) {
                     char inner_char = line[j];
 
-                    if (!is_effective_char(quotes, line, j, false)) {
+                    if (!is_effective_char(*quotes, line, j, false)) {
                         ++j;
                         continue;
                     }
 
-                    if (!quote_state_at(quotes, j).in_quotes) {
+                    if (!quote_state_at(*quotes, j).in_quotes) {
                         if (inner_char == '(') {
                             paren_count++;
                         } else if (inner_char == ')') {
