@@ -38,6 +38,7 @@
 #include <iostream>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -1059,7 +1060,7 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
                 EditCollector(source, edits).word(word);
                 std::sort(edits.begin(), edits.end(),
                           [](const Edit& a, const Edit& b) { return a.begin < b.begin; });
-                const std::string text = render(source, word.span.begin, word.span.end, edits);
+                std::string text = render(source, word.span.begin, word.span.end, edits);
                 if (text.find_first_of("$`") == std::string::npos) {
                     return text;
                 }
