@@ -48,6 +48,11 @@ bool begin_history_event(const std::string& command, size_t& pos, size_t& start)
     return true;
 }
 
+// bash 5.3 keeps a ! after any backslash literal, also after an escaped backslash.
+bool after_backslash(const std::string& command, size_t i) {
+    return i > 0 && command[i - 1] == '\\';
+}
+
 bool parse_number(const std::string& str, size_t& pos, int& number) {
     size_t start = pos;
     bool negative = false;
@@ -434,7 +439,8 @@ bool HistoryExpansion::contains_history_expansion(const std::string& command) {
 
     const syntax::QuoteMap quotes(command);
     for (size_t i = 0; i < command.length(); ++i) {
-        if (command[i] == '!' && quotes.plain(i) && i + 1 < command.length()) {
+        if (command[i] == '!' && quotes.plain(i) && !after_backslash(command, i) &&
+            i + 1 < command.length()) {
             char next = command[i + 1];
 
             if (next == '!' || next == '$' || next == '^' || next == '*' || next == ':' ||
@@ -489,7 +495,7 @@ HistoryExpansion::ExpansionResult HistoryExpansion::expand(
     // The lexer decides which ! is plain syntax: not quoted, escaped, or in a comment.
     const syntax::QuoteMap quotes(command);
     for (size_t i = 0; i < command.length(); ++i) {
-        if (command[i] == '!' && quotes.plain(i)) {
+        if (command[i] == '!' && quotes.plain(i) && !after_backslash(command, i)) {
             std::string error;
             bool expanded = false;
 

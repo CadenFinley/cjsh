@@ -307,12 +307,10 @@ static bool test_lexer_decides_quotes_and_words() {
     const char* test_name = "lexer_decides_quotes_and_words";
     const std::vector<std::string> history = {"echo $(printf '%s' a b) c", "x"};
 
-    // The second backslash is escaped, so the ! is not.
+    // bash 5.3 keeps a ! after any backslash literal, also after an escaped one.
     const auto after_escaped_backslash = HistoryExpansion::expand("echo \\\\!!", history, false);
-    if (!expect_streq(after_escaped_backslash.expanded_command, "echo \\\\x", test_name,
-                      "an escaped backslash does not escape the next !")) {
-        return false;
-    }
+    EXPECT_FALSE(after_escaped_backslash.was_expanded, test_name,
+                 "a ! after a backslash stays literal, as in bash 5.3");
     const auto escaped = HistoryExpansion::expand("echo \\!! '!!' \"!!\"", history, false);
     EXPECT_FALSE(escaped.was_expanded, test_name, "escaped and quoted ! stay literal");
     const auto comment = HistoryExpansion::expand("echo x # !!", history, false);
