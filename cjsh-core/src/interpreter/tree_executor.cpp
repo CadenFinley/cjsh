@@ -30,15 +30,19 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdlib>
 #include <cstring>
+#include <iostream>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
+#include "command_substitution_evaluator.h"
+#include "flags.h"
 #include "grammar_rules.h"
 #include "interpreter.h"
 #include "interpreter_utils.h"
@@ -77,6 +81,12 @@ class EditCollector {
     }
 
     bool ambiguous_arithmetic = false;
+
+    void words(const std::vector<syntax::Word>& words) {
+        for (const auto& word : words) {
+            parts(word.parts, false);
+        }
+    }
 
     void list(const syntax::List& list) {
         for (const auto& item : list.items) {
@@ -330,6 +340,9 @@ bool runs_kind_on_tree(syntax::CommandKind kind) {
         case syntax::CommandKind::If:
         case syntax::CommandKind::While:
         case syntax::CommandKind::Until:
+        case syntax::CommandKind::For:
+        case syntax::CommandKind::ArithmeticFor:
+        case syntax::CommandKind::Select:
             return true;
         default:
             return false;
@@ -440,6 +453,33 @@ bool runs_on_tree(const syntax::List& list, std::string_view source) {
 size_t count_lines(std::string_view source, size_t begin, size_t end) {
     return static_cast<size_t>(std::count(source.begin() + static_cast<std::ptrdiff_t>(begin),
                                           source.begin() + static_cast<std::ptrdiff_t>(end), '\n'));
+}
+
+// Set the variable of a for or select loop, as the legacy loop evaluator did.
+void assign_loop_variable(const std::string& name, const std::string& value) {
+    if (!cjsh_env::set_shell_or_local_variable_value(shell.get(), name, value)) {
+        (void)cjsh_env::set_shell_variable_value(name, value);
+    }
+}
+
+// Split the text inside (( )) of an arithmetic for loop at each ; outside parentheses.
+bool split_arithmetic_for(std::string_view text, std::array<std::string, 3>& parts) {
+    size_t part = 0;
+    int depth = 0;
+    for (const char ch : text) {
+        if (ch == '(') {
+            ++depth;
+        } else if (ch == ')') {
+            --depth;
+        } else if (ch == ';' && depth == 0) {
+            if (++part == parts.size()) {
+                return false;
+            }
+            continue;
+        }
+        parts[part] += ch;
+    }
+    return part == 2;
 }
 
 // Append the path of one complete command to the file in CJSH_EXECUTION_PATH_LOG.
@@ -819,6 +859,139 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
                 status = run(command.lists[1]);
                 if (loop_ends(status)) {
                     return status;
+                }
+            }
+        }
+        case syntax::CommandKind::For:
+        case syntax::CommandKind::Select: {
+            const bool is_for = command.kind == syntax::CommandKind::For;
+            std::vector<std::string> items;
+            if (!command.has_in) {
+                items = flags::get_positional_parameters();
+            } else if (!command.words.empty()) {
+                std::vector<Edit> edits;
+                EditCollector(source, edits).words(command.words);
+                std::sort(edits.begin(), edits.end(),
+                          [](const Edit& a, const Edit& b) { return a.begin < b.begin; });
+                const std::string text = render(source, command.words.front().span.begin,
+                                                command.words.back().span.end, edits);
+                const auto run_body = [this](const std::string& body) {
+                    return execute_source(body);
+                };
+                CommandSubstitutionEvaluator evaluator(
+                    CommandSubstitutionEvaluator::create_command_executor(run_body));
+                // A fixed command prefix keeps the words out of alias and assignment handling.
+                const std::string prefix = (is_for ? "for " : "select ") + command.name + " in ";
+                auto tokens =
+                    parser->parse_command(prefix + evaluator.expand_substitutions(text).text);
+                if (tokens.size() >= 3) {
+                    items.assign(tokens.begin() + 3, tokens.end());
+                }
+            }
+            if (parameter_expansion_failed()) {
+                return 1;
+            }
+            LoopScope loop_scope(*this);
+            int status = 0;
+            bool show_menu = true;
+            for (size_t i = 0; is_for ? i < items.size() : !items.empty(); ++i) {
+                if (auto signal =
+                        shell_script_interpreter::detail::collect_pending_signal_exit_code()) {
+                    return set_last_status(*signal);
+                }
+                if (is_for) {
+                    assign_loop_variable(command.name, items[i]);
+                } else {
+                    if (show_menu) {
+                        for (size_t n = 0; n < items.size(); ++n) {
+                            std::cerr << (n + 1) << ") " << items[n] << '\n';
+                        }
+                        show_menu = false;
+                    }
+                    std::cerr << (cjsh_env::shell_variable_is_set("PS3")
+                                      ? cjsh_env::get_shell_variable_value("PS3")
+                                      : std::string("#? "))
+                              << std::flush;
+                    std::string reply;
+                    if (!std::getline(std::cin, reply)) {
+                        std::cerr << '\n';
+                        return 1;
+                    }
+                    assign_loop_variable("REPLY", reply);
+                    if (reply.empty()) {
+                        show_menu = true;
+                        continue;
+                    }
+                    // A number outside the list selects nothing.
+                    const size_t choice =
+                        reply.find_first_not_of("0123456789") == std::string::npos &&
+                                reply.size() < 19
+                            ? static_cast<size_t>(std::stoull(reply))
+                            : 0;
+                    assign_loop_variable(command.name, choice >= 1 && choice <= items.size()
+                                                           ? items[choice - 1]
+                                                           : std::string());
+                }
+                status = run(command.lists.front());
+                if (loop_ends(status)) {
+                    return status;
+                }
+            }
+            return status;
+        }
+        case syntax::CommandKind::ArithmeticFor: {
+            const syntax::Span span = command.arithmetic;
+            std::array<std::string, 3> parts;
+            if (span.end - span.begin < 4 ||
+                !split_arithmetic_for(source.substr(span.begin + 2, span.end - span.begin - 4),
+                                      parts)) {
+                print_error({ErrorType::SYNTAX_ERROR,
+                             "for",
+                             "invalid C-style loop header; expected ((init; condition; update))",
+                             {}});
+                return 2;
+            }
+            // An empty expression is true. A failed evaluation ends the loop with status 1.
+            const auto evaluate = [&](const std::string& expression, long long& value) {
+                if (expression.find_first_not_of(" \t\n") == std::string::npos) {
+                    value = 1;
+                    return true;
+                }
+                try {
+                    value = evaluate_arithmetic_expression(expression);
+                    return true;
+                } catch (const std::exception& e) {
+                    print_error(
+                        {ErrorType::RUNTIME_ERROR,
+                         "for",
+                         std::string("failed to evaluate arithmetic expression: ") + e.what(),
+                         {}});
+                    return false;
+                }
+            };
+            LoopScope loop_scope(*this);
+            long long value = 0;
+            if (!evaluate(parts[0], value)) {
+                return 1;
+            }
+            int status = 0;
+            for (;;) {
+                if (auto signal =
+                        shell_script_interpreter::detail::collect_pending_signal_exit_code()) {
+                    return set_last_status(*signal);
+                }
+                if (!evaluate(parts[1], value)) {
+                    return 1;
+                }
+                if (value == 0) {
+                    return status;
+                }
+                status = run(command.lists.front());
+                if (loop_ends(status)) {
+                    return status;
+                }
+                if (!evaluate(parts[2], value)) {
+                    return 1;
                 }
             }
         }

@@ -494,5 +494,44 @@ y
 E'
 check_tree "break gives the loop status 0" "0" 'while true; do (exit 7); break; done; echo $?'
 
+# C3b: for and select run from the tree. The arithmetic for loop is native only.
+check_tree "a for loop expands its words" "<a b>
+<c*nomatch>
+<x>
+<y>
+<z>" 'for i in "a b" c*nomatch $(echo x y) `echo z`; do echo "<$i>"; done'
+check_tree "a for loop without in reads the parameters" "p
+q" 'set -- p q; for i; do echo $i; done'
+check_tree "a for loop with no words gives 0" "0" 'false; for i in; do echo no; done; echo $?'
+check_tree "break 2 in nested for loops" "1a
+1" 'for i in 1 2; do for j in a b; do [ $j = b ] && break 2; echo $i$j; done; done; echo $i'
+check_tree "a for loop in a pipeline" "A
+B" 'for i in a b; do echo $i; done | tr a-z A-Z'
+check_tree "errexit stops in a for loop" "" 'set -e; for i in 1 2; do false; echo no; done; echo no2'
+rm -f "$work/paths.log"
+actual=$(CJSH_EXECUTION_PATH_LOG="$work/paths.log" "$CJSH_PATH" --no-config -c 'n=2; for ((i=0; i<$n; i++)); do echo $i; done; for ((;;)); do break; done; echo $?' 2>&1)
+if [ "$actual" = "$(printf '0\n1\n0')" ] && [ "$(sort -u "$work/paths.log")" = "tree" ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: an arithmetic for loop: <%s>\n' "$actual"
+    FAILED=$((FAILED + 1))
+fi
+rm -f "$work/paths.log"
+actual=$(printf '2\n\n9\n' | CJSH_EXECUTION_PATH_LOG="$work/paths.log" "$CJSH_PATH" --no-config -c 'PS3="pick: "; select v in red green; do echo "v=$v r=$REPLY"; done; echo end=$?' 2>&1)
+expected='1) red
+2) green
+pick: v=green r=2
+pick: 1) red
+2) green
+pick: v= r=9
+pick: 
+end=1'
+if [ "$actual" = "$expected" ] && [ "$(sort -u "$work/paths.log")" = "tree" ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: a select loop: <%s>\n' "$actual"
+    FAILED=$((FAILED + 1))
+fi
+
 printf 'CJSH_TEST_COUNTS passed=%s failed=%s skipped=0\n' "$PASSED" "$FAILED"
 [ "$FAILED" -eq 0 ]
