@@ -418,8 +418,18 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
                     if (c > 0) {
                         text += " " + pipeline.operators[c - 1] + " ";
                     }
-                    const syntax::Span span = pipeline.commands[c].span;
-                    text += render(source, span.begin, span.end, edits);
+                    const syntax::Command& command = pipeline.commands[c];
+                    text += render(source, command.span.begin, command.span.end, edits);
+                    // The legacy line executor trims blanks at the end of a line, also
+                    // an escaped one. A quoted blank has the same meaning.
+                    if (!command.words.empty() &&
+                        command.words.back().span.end == command.span.end &&
+                        command.words.back().parts.back().kind == syntax::WordPartKind::Escape &&
+                        (text.back() == ' ' || text.back() == '\t')) {
+                        const char blank = text.back();
+                        text.resize(text.size() - 2);
+                        text += std::string("'") + blank + "'";
+                    }
                 }
             }
             if (!terminator.empty()) {
