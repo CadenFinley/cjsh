@@ -639,6 +639,17 @@ void test_word_scanner() {
     }
     const double backquote_seconds =
         std::chrono::duration<double>(std::chrono::steady_clock::now() - backquote_start).count();
+    // The here-document check reads only the regions of the delimiter word.
+    std::string many_operators;
+    for (int i = 0; i < 20000; ++i) {
+        many_operators += "<<a \"x\" ";
+    }
+    const auto here_start = std::chrono::steady_clock::now();
+    (void)syntax::QuoteMap(many_operators, native());
+    const double here_seconds =
+        std::chrono::duration<double>(std::chrono::steady_clock::now() - here_start).count();
+    expect(here_seconds < 0.05 * kTimeScale,
+           "20,000 here-document operators (" + std::to_string(here_seconds) + " s)");
     expect(backquote_seconds < 0.5 * kTimeScale, "ten scans of deep input with 240 backquotes (" +
                                                      std::to_string(backquote_seconds) + " s)");
 }

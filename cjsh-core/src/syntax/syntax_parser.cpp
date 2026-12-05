@@ -1055,11 +1055,18 @@ bool Parser::scan_tokens(std::vector<ScanToken>* tokens, bool substitution) {
             return false;
         }
         // A delimiter with an unclosed quote starts no here-document.
+        // The regions of the word are the last ones that the lexer recorded.
         const auto open_quote = [&] {
             const auto& regions = scan_->regions;
-            return std::any_of(regions.rbegin(), regions.rend(), [&](const Region& region) {
-                return region.span.begin >= token.span.begin && !region.closed;
-            });
+            for (auto it = regions.rbegin(); it != regions.rend(); ++it) {
+                if (it->span.begin < token.span.begin) {
+                    return false;
+                }
+                if (!it->closed) {
+                    return true;
+                }
+            }
+            return false;
         };
         if (!here_document_op.empty() && token.kind == TokenKind::Word && !open_quote()) {
             add_here_document(here_document_op, token.word);

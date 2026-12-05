@@ -1782,9 +1782,38 @@ static bool test_lexer_quotes_and_substitutions() {
         "a case pattern should not end the command substitution highlight");
 }
 
+// Each argument reads only the regions inside it.
+static bool test_many_variable_arguments() {
+    const char* test_name = "many_variable_arguments";
+    std::string input = "echo";
+    for (int i = 0; i < 40000; ++i) {
+        input += " $x";
+    }
+    const auto start = std::chrono::steady_clock::now();
+    attrbuf_t* attrs = highlight_input(input, test_name);
+    const double seconds =
+        std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    if (attrs == nullptr) {
+        return false;
+    }
+    attrbuf_free(attrs);
+#ifdef NDEBUG
+    const double limit = 0.4;
+#else
+    const double limit = 4.0;  // The debug build has sanitizers.
+#endif
+    if (seconds >= limit) {
+        (void)std::fprintf(stderr, "[FAIL] %s: 40,000 variable arguments took %f s\n", test_name,
+                           seconds);
+        return false;
+    }
+    return true;
+}
+
 static const test_case_t kTests[] = {
     {"many_file_arguments_between_redraws", test_many_file_arguments_between_redraws},
     {"lexer_quotes_and_substitutions", test_lexer_quotes_and_substitutions},
+    {"many_variable_arguments", test_many_variable_arguments},
     {"command_membership_changes_between_redraws", test_command_membership_changes_between_redraws},
     {"variable_assignment_highlighting", test_variable_assignment_highlighting},
     {"comment_highlighting", test_comment_highlighting},

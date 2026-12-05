@@ -28,6 +28,7 @@
 
 #include "highlight_helpers.h"
 
+#include <algorithm>
 #include <cctype>
 #include <cstring>
 #include <string>
@@ -169,7 +170,13 @@ void highlight_quotes_and_variables(ic_highlight_env_t* henv, const syntax::Quot
     using syntax::RegionKind;
     const size_t end = start + length;
     size_t covered = 0;
-    for (const syntax::Region& region : quotes.scan().regions) {
+    // The regions are ordered by begin, so start at the first one in the range.
+    const auto& regions = quotes.scan().regions;
+    auto first = std::lower_bound(
+        regions.begin(), regions.end(), start,
+        [](const syntax::Region& region, size_t offset) { return region.span.begin < offset; });
+    for (auto it = first; it != regions.end() && it->span.begin < end; ++it) {
+        const syntax::Region& region = *it;
         const syntax::Span span = region.span;
         if (span.begin < start || span.end > end || span.begin < covered || !region.closed) {
             continue;
