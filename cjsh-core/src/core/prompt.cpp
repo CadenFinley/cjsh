@@ -77,6 +77,13 @@ namespace {
 std::atomic<bool> g_prompt_refresh_allowed{false};
 thread_local std::string g_transient_final_right_prompt;
 
+// Live refresh renders git status from the cache instead of waiting for a worker.
+bool g_live_render = false;
+std::string g_live_prompt;
+// The editor keeps a pointer to the right prompt, so the previous slot must stay alive.
+std::string g_live_right_slots[2];
+size_t g_live_right_slot = 0;
+
 }  // namespace
 namespace {
 
@@ -199,6 +206,12 @@ class GitPromptCache {
             return entry.status_segment;
         }
         return std::nullopt;
+    }
+
+    std::string last_status_segment(const GitRepositoryContext& ctx) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        auto& entry = entries_[cache_key(ctx)];
+        return entry.status_valid ? entry.status_segment : std::string();
     }
 
     void store_status_result(const GitRepositoryContext& ctx, bool dirty,
@@ -618,6 +631,8 @@ class AsyncGitPromptManager {
     void begin_render();
     void finalize_render(const std::string& prompt_snapshot);
     void append_segment(std::string& builder);
+    void append_live_segment(std::string& builder);
+    bool refresh_ready();
     std::optional<std::string> consume_ready_prompt();
 
    private:
@@ -726,6 +741,33 @@ void AsyncGitPromptManager::append_segment(std::string& builder) {
     placeholder_offsets_.push_back(status_insert_offset);
 }
 
+// Show the last known status at once. When it is stale, a worker updates the cache, and
+// the next refresh tick shows the result. Request 0 never matches an active render.
+void AsyncGitPromptManager::append_live_segment(std::string& builder) {
+    auto context = detect_git_context();
+    if (!context) {
+        return;
+    }
+    std::string branch_text = git_prompt_cache().branch_segment(*context);
+    if (branch_text.empty()) {
+        return;
+    }
+    builder += branch_text;
+
+    GitStatusSnapshot snapshot = capture_git_status_snapshot(*context);
+    auto now = std::chrono::steady_clock::now();
+    if (auto cached_status = git_prompt_cache().status_segment_if_fresh(*context, snapshot, now)) {
+        builder += *cached_status;
+    } else {
+        builder += git_prompt_cache().last_status_segment(*context);
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!worker_running_) {
+            start_worker_locked(0, *context);
+        }
+    }
+    builder.push_back(' ');
+}
+
 void AsyncGitPromptManager::finalize_render(const std::string& prompt_snapshot) {
     std::unique_lock<std::mutex> lock(mutex_);
     if (!async_enabled_cached_ || !awaiting_async_result_ || placeholder_offsets_.empty()) {
@@ -746,6 +788,12 @@ void AsyncGitPromptManager::finalize_render(const std::string& prompt_snapshot) 
     if (should_notify && g_prompt_refresh_allowed.load(std::memory_order_acquire)) {
         (void)ic_push_key_event(IC_KEY_EVENT_PROMPT_REFRESH);
     }
+}
+
+bool AsyncGitPromptManager::refresh_ready() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return async_enabled_cached_ && refresh_pending_ && result_ready_ && prompt_snapshot_ready_ &&
+           pending_prompt_request_id_ == result_request_id_ && !placeholder_offsets_.empty();
 }
 
 std::optional<std::string> AsyncGitPromptManager::consume_ready_prompt() {
@@ -829,7 +877,9 @@ void append_git_segment(std::string& builder, PromptContext context) {
     if (config::minimal_mode || config::secure_mode) {
         return;
     }
-    if (context == PromptContext::Primary || context == PromptContext::Trace) {
+    if (g_live_render) {
+        git_prompt_async_manager().append_live_segment(builder);
+    } else if (context == PromptContext::Primary || context == PromptContext::Trace) {
         git_prompt_async_manager().append_segment(builder);
     } else {
         builder += render_git_segment_now();
@@ -1122,13 +1172,58 @@ std::string default_command_palette_prompt_template() {
     return "command palette: ";
 }
 
+namespace {
+
+std::string primary_prompt_template() {
+    return config::prompt_vars_enabled ? get_ps("PS1", default_primary_prompt_template())
+                                       : std::string("cjsh> ");
+}
+
+}  // namespace
+
 std::string render_primary_prompt() {
-    std::string ps1 = config::prompt_vars_enabled ? get_ps("PS1", default_primary_prompt_template())
-                                                  : std::string("cjsh> ");
+    std::string ps1 = primary_prompt_template();
     git_prompt_async_manager().begin_render();
     std::string prompt_text = expand_prompt_string(ps1, PromptContext::Primary);
     git_prompt_async_manager().finalize_render(prompt_text);
     return prompt_text;
+}
+
+void set_live_prompt_baseline(const std::string& prompt_text, const std::string& right_text) {
+    g_live_prompt = prompt_text;
+    g_live_right_slots[g_live_right_slot] = right_text;
+}
+
+// Re-expand PS1 and RPROMPT, and repaint only when the text changed. PROMPT_COMMAND and
+// precmd hooks do not run, so a tick has no side effects except a git status check.
+void refresh_live_prompt(void*) {
+    if (!g_prompt_refresh_allowed.load(std::memory_order_acquire)) {
+        return;
+    }
+    g_live_render = true;
+    std::string prompt_text =
+        expand_prompt_string(primary_prompt_template(), PromptContext::Primary);
+    std::string right_text = render_right_prompt();
+    g_live_render = false;
+
+    const std::string& shown_right = g_live_right_slots[g_live_right_slot];
+    if (prompt_text == g_live_prompt && right_text == shown_right) {
+        return;
+    }
+    // A null right prompt keeps the current one. The editor never points at the next slot.
+    const size_t next_slot = 1 - g_live_right_slot;
+    const bool right_changed = right_text != shown_right;
+    const char* next_right = nullptr;
+    if (right_changed) {
+        g_live_right_slots[next_slot] = std::move(right_text);
+        next_right = g_live_right_slots[next_slot].c_str();
+    }
+    if (ic_current_loop_reset(nullptr, prompt_text.c_str(), next_right)) {
+        g_live_prompt = std::move(prompt_text);
+        if (right_changed) {
+            g_live_right_slot = next_slot;
+        }
+    }
 }
 
 std::string render_prompt_eol_mark() {
@@ -1339,6 +1434,10 @@ bool handle_async_prompt_refresh() {
 
 void set_prompt_refresh_allowed(bool allowed) {
     g_prompt_refresh_allowed.store(allowed, std::memory_order_release);
+    // A git result can arrive before refreshes are allowed. Its worker sent no event.
+    if (allowed && git_prompt_async_manager().refresh_ready()) {
+        (void)ic_push_key_event(IC_KEY_EVENT_PROMPT_REFRESH);
+    }
 }
 
 std::string caret_notation(std::string_view text, bool keep_line_breaks) {

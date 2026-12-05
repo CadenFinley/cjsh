@@ -39,6 +39,10 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ## [Unreleased]
 
+### Added
+
+- Add `cjshopt prompt-refresh` to redraw `PS1` and `RPROMPT` at an interval while you edit. It keeps clocks and the Git segment current, and it is off by default.
+
 ### Changed
 
 - `cjsh -n` reads scripts with a new lexer, syntax tree, and parser. All 78 scripts of the release corpus pass, each in less than 0.2 seconds. This includes `configure` scripts with 59,000 lines. Before this change, 28 of these scripts took more than 20 seconds, and 36 failed with a syntax error.
@@ -61,6 +65,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - An escaped `~`, as in `\~tt`, is literal in native mode. Before this change, native mode expanded it to a path in the working directory.
 - An escaped brace, as in `x\{a,b\}`, is literal in native mode. Before this change, native mode used it for brace expansion.
 - `~/` expands to the home directory with the slash in native mode, as in bash. Before this change, native mode dropped the slash.
+- Lock the editor's key event queue. The async Git prompt worker thread and the editor thread could change it at the same time.
 - `cjsh -n --posix` and the syntax tree accept `;&` in a `case` command, as POSIX.1-2024 specifies. Only `;;&` is an extension. Before this change, both were reported as not available in POSIX mode.
 - `cjsh -n` and the syntax tree reject a `[[ … ]]` command whose parentheses do not balance, such as `[[ x =~ ^)a ]]`, as bash does.
 - `getopts` keeps a readonly `OPTIND` and reports it. If the destination name or `OPTARG` is readonly, `getopts` reports the variable and returns 2. Before this change, `getopts` changed readonly variables.

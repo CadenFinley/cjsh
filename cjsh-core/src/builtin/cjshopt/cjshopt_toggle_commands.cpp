@@ -887,6 +887,60 @@ int idle_timeout_command(const std::vector<std::string>& args) {
     return 0;
 }
 
+int prompt_refresh_command(const std::vector<std::string>& args) {
+    static const std::vector<std::string> usage_lines = {
+        cjshopt_subcommand_usage("prompt-refresh"),
+        "Examples:", "  prompt-refresh 1       Redraw the prompt every second, such as for \\t",
+        "  prompt-refresh off     Disable live prompt refresh",
+        "  prompt-refresh status  Show the current interval"};
+
+    if (auto result = handle_option_help_or_invalid_args(args, "prompt-refresh",
+                                                         "Missing interval value", usage_lines)) {
+        return *result;
+    }
+
+    const std::string normalized = normalize_option(args[1]);
+    if (handle_status_query(normalized, [&] {
+            if (config::prompt_refresh_seconds <= 0) {
+                std::cout << "Live prompt refresh is disabled.\n";
+            } else {
+                std::cout << "The prompt refreshes every " << config::prompt_refresh_seconds
+                          << (config::prompt_refresh_seconds == 1 ? " second" : " seconds")
+                          << ".\n";
+            }
+        })) {
+        return 0;
+    }
+
+    long interval_seconds = 0;
+    if (normalized != "off" && normalized != "disable" && normalized != "disabled" &&
+        normalized != "0") {
+        if (!numeric_utils::parse_long_strict(args[1], interval_seconds) || interval_seconds < 1 ||
+            interval_seconds > LONG_MAX / 1000) {
+            print_error({ErrorType::INVALID_ARGUMENT, "prompt-refresh",
+                         "Interval must be a positive whole number of seconds or 'off'",
+                         usage_lines});
+            return 1;
+        }
+    }
+
+    // The next readline call applies the interval.
+    config::prompt_refresh_seconds = interval_seconds;
+
+    if (!cjsh_env::startup_active()) {
+        if (interval_seconds == 0) {
+            std::cout << "Live prompt refresh disabled.\n";
+        } else {
+            std::cout << "The prompt will refresh every " << interval_seconds
+                      << (interval_seconds == 1 ? " second" : " seconds") << ".\n";
+        }
+        std::cout << "Add `cjshopt prompt-refresh "
+                  << (interval_seconds == 0 ? "off" : std::to_string(interval_seconds))
+                  << "` to your ~/.cjshrc to persist this change.\n";
+    }
+    return 0;
+}
+
 int multiline_start_lines_command(const std::vector<std::string>& args) {
     static const std::vector<std::string> usage_lines = {
         cjshopt_subcommand_usage("multiline-start-lines"),

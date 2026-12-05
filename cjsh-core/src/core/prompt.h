@@ -70,6 +70,12 @@ bool handle_async_prompt_refresh();
 
 void set_prompt_refresh_allowed(bool allowed);
 
+// Record the prompt that the next readline call shows, for live refresh comparisons.
+void set_live_prompt_baseline(const std::string& prompt_text, const std::string& right_text);
+
+// Prompt refresh callback for isocline. See `cjshopt prompt-refresh`.
+void refresh_live_prompt(void* arg);
+
 // Show C0 controls and DEL in caret notation, such as "^[" for ESC, and C1 controls
 // as their hexadecimal code, such as "<9b>", as the command line shows them.
 // When keep_line_breaks is true, newline and tab stay unchanged.

@@ -891,6 +891,17 @@ ic_public long ic_set_idle_timeout(long timeout_ms) {
     return prev;
 }
 
+ic_public void ic_set_prompt_refresh(long interval_ms, ic_prompt_refresh_fun_t* callback,
+                                     void* arg) {
+    ic_env_t* env = ic_get_env();
+    if (env == NULL) {
+        return;
+    }
+    env->prompt_refresh_interval = (interval_ms < 0 || callback == NULL ? 0 : interval_ms);
+    env->prompt_refresh_callback = callback;
+    env->prompt_refresh_arg = arg;
+}
+
 ic_public void ic_set_tty_esc_delay(long initial_delay_ms, long followup_delay_ms) {
     ic_env_t* env = ic_get_env();
     if (env == NULL) {

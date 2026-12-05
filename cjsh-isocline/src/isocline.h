@@ -158,6 +158,8 @@ const char* ic_readline_disposition_name(ic_readline_disposition_t disposition);
 
 /// Queue a single key event so it is processed before the next read.
 /// Returns `false` if the readline environment is not yet initialized.
+/// After the environment exists, you can call this from another thread.
+/// Do not call it from a signal handler. It takes a lock.
 bool ic_push_key_event(ic_keycode_t key);
 
 /// Notify isocline that the terminal resized.
@@ -1145,6 +1147,13 @@ long ic_get_hint_delay(void);
 /// Set the inactivity timeout for the active readline loop in milliseconds.
 /// Zero disables idle timeouts. Returns the previous timeout.
 long ic_set_idle_timeout(long timeout_ms);
+
+typedef void(ic_prompt_refresh_fun_t)(void* arg);
+/// Call `callback` every `interval_ms` while the editor waits for a key.
+/// The callback runs on the readline thread. It can call `ic_current_loop_reset` to replace the
+/// prompt. Ticks do not count as input, and they wait while a menu is open or input is queued.
+/// Set `interval_ms` to zero or `callback` to NULL to disable refreshes.
+void ic_set_prompt_refresh(long interval_ms, ic_prompt_refresh_fun_t* callback, void* arg);
 
 /// Disable or enable syntax highlighting (enabled by default).
 /// This applies regardless whether a syntax highlighter callback was set

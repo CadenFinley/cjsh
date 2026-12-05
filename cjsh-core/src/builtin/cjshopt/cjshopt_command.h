@@ -62,6 +62,7 @@ int line_numbers_replace_prompt_command(const std::vector<std::string>& args);
 int current_line_number_highlight_command(const std::vector<std::string>& args);
 int hint_delay_command(const std::vector<std::string>& args);
 int idle_timeout_command(const std::vector<std::string>& args);
+int prompt_refresh_command(const std::vector<std::string>& args);
 int completion_preview_command(const std::vector<std::string>& args);
 int completion_auto_menu_command(const std::vector<std::string>& args);
 int completion_click_accept_command(const std::vector<std::string>& args);

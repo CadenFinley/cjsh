@@ -59,6 +59,7 @@ WINBASEAPI ULONGLONG WINAPI GetTickCount64(VOID);
 #else
 #include <errno.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <signal.h>
 #include <sys/ioctl.h>
 #include <sys/select.h>  // IWYU pragma: keep
@@ -71,6 +72,17 @@ WINBASEAPI ULONGLONG WINAPI GetTickCount64(VOID);
 
 #define TTY_PUSH_MAX (32)
 #define TTY_CPUSH_MAX (256)
+
+// ic_push_key_event can run on a worker thread, so lock the key pushback queue.
+// A file-scope lock keeps tty_s unchanged for the tests that mirror its fields.
+#if defined(_WIN32)
+#define tty_push_lock() ((void)0)
+#define tty_push_unlock() ((void)0)
+#else
+static pthread_mutex_t tty_push_mutex = PTHREAD_MUTEX_INITIALIZER;
+#define tty_push_lock() ((void)pthread_mutex_lock(&tty_push_mutex))
+#define tty_push_unlock() ((void)pthread_mutex_unlock(&tty_push_mutex))
+#endif
 
 struct tty_s {
     int fd_in;
@@ -287,6 +299,7 @@ static code_t tty_read_utf8(tty_t* tty, uint8_t c0) {
 }
 
 static bool tty_code_pop(tty_t* tty, code_t* code);
+static bool tty_code_pending(const tty_t* tty);
 
 static bool tty_read_timeout_code(tty_t* tty, long timeout_ms, code_t* code);
 
@@ -365,7 +378,7 @@ static bool tty_read_timeout_code(tty_t* tty, long timeout_ms, code_t* code) {
                 // tty_readc_noblock can return false on wake-up notifications used
                 // by tty_code_pushback while still keeping the terminal active.
                 // Keep waiting unless the terminal was actually lost.
-                if (tty->push_count > 0 || !tty->lost_terminal) {
+                if (tty_code_pending(tty) || !tty->lost_terminal) {
                     continue;
                 }
 
@@ -555,22 +568,35 @@ rejected:
 // High level code pushback
 //-------------------------------------------------------------
 
+static bool tty_code_pending(const tty_t* tty) {
+    tty_push_lock();
+    const bool pending = tty->push_count > 0;
+    tty_push_unlock();
+    return pending;
+}
+
 static bool tty_code_pop(tty_t* tty, code_t* code) {
-    if (tty->push_count <= 0) {
-        return false;
+    tty_push_lock();
+    const bool popped = tty->push_count > 0;
+    if (popped) {
+        tty->push_count--;
+        *code = tty->pushbuf[tty->push_count];
     }
-    tty->push_count--;
-    *code = tty->pushbuf[tty->push_count];
-    return true;
+    tty_push_unlock();
+    return popped;
 }
 
 ic_private void tty_code_pushback(tty_t* tty, code_t c) {
-    if (tty->push_count >= TTY_PUSH_MAX) {
-        return;
+    tty_push_lock();
+    const bool pushed = tty->push_count < TTY_PUSH_MAX;
+    if (pushed) {
+        tty->pushbuf[tty->push_count] = c;
+        tty->push_count++;
     }
-    tty->pushbuf[tty->push_count] = c;
-    tty->push_count++;
-    tty_wakeup(tty);
+    tty_push_unlock();
+    if (pushed) {
+        tty_wakeup(tty);
+    }
 }
 
 //-------------------------------------------------------------
@@ -627,8 +653,10 @@ ic_private bool tty_discard_pushback(tty_t* tty) {
     if (tty == NULL) {
         return false;
     }
+    tty_push_lock();
     const bool pending = tty->push_count > 0 || tty->cpush_count > 0;
     tty->push_count = 0;
+    tty_push_unlock();
     tty->cpush_count = 0;
     return pending;
 }
@@ -796,7 +824,7 @@ ic_private bool tty_input_pending(const tty_t* tty) {
     if (tty == NULL) {
         return false;
     }
-    if (tty->push_count > 0 || tty->cpush_count > 0 || tty_typeahead_replay_count(tty) > 0) {
+    if (tty_code_pending(tty) || tty->cpush_count > 0 || tty_typeahead_replay_count(tty) > 0) {
         return true;
     }
 #if defined(FIONREAD)

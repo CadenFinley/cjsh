@@ -2450,6 +2450,9 @@ def main() -> int:
     for scenario, live_keys, expected in typeahead_cases:
         assert_case(binary, scenario, scenario, live_keys, expected)
 
+    # A worker thread pushes key events while the editor thread pops them.
+    assert_case(binary, "cross_thread_events", "cross_thread_events", b"", "events received=20")
+
     region_result, region_output = run_case(
         binary, "region_marking", b"ok\r", capture_output=True
     )
@@ -2910,6 +2913,20 @@ def main() -> int:
         raise AssertionError(
             "status_idle should preserve the buffer and cursor while returning an idle "
             f"disposition, got {status_idle!r}"
+        )
+
+    # Refresh ticks repaint the prompt but are not input, so the idle timeout still fires.
+    idle_refresh, idle_refresh_output = run_case(
+        binary, "status_idle_refresh", b"", capture_output=True
+    )
+    if idle_refresh != "idle|abc\n|cursor=1|tty=1|lost=0|ticks=ok":
+        raise AssertionError(
+            "status_idle_refresh should tick, keep the buffer and cursor, and still go idle, "
+            f"got {idle_refresh!r}"
+        )
+    if "tick> " not in idle_refresh_output:
+        raise AssertionError(
+            f"status_idle_refresh did not repaint the prompt: {idle_refresh_output!r}"
         )
 
     idle_menu_cases = [
