@@ -33,6 +33,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "control_flow.h"
@@ -41,6 +42,7 @@
 #include "function_ref.h"
 #include "parser.h"
 #include "pattern_matcher.h"
+#include "syntax_tree.h"
 #include "variable_manager.h"
 
 class ShellScriptInterpreter {
@@ -248,6 +250,8 @@ class ShellScriptInterpreter {
     // True after a fatal parameter expansion error. The script stops then.
     static bool parameter_expansion_failed();
     int execute_legacy_text(const std::string& text, size_t line_base);
+    int execute_tree_list(const syntax::List& list, std::string_view source, size_t begin,
+                          size_t line);
     // The number of source lines before the text of the next execute_block call.
     // The tree dispatch sets it. Error line numbers count from it.
     size_t next_block_line_base = 0;

@@ -155,5 +155,52 @@ else
     FAILED=$((FAILED + 1))
 fi
 
+# Simple commands, and-or lists, pipelines, and background items run from the
+# tree. A $( ) that spans lines stays in one command.
+check "the status of a substitution that spans lines" "s=7" 'x=$(
+sh -c "exit 7"
+); echo "s=$?"' command
+check "a nested substitution that spans lines" "x=[a]" 'x=$(echo $(
+echo a
+)); echo "x=[$x]"' command
+check "a parenthesis in a quoted string" "x=[)]" 'x=$(
+echo ")"
+); echo "x=[$x]"' command
+check "and-or lists" "yes
+no" 'false && echo no || echo yes
+true || echo yes && echo no' command
+check "a pipeline, negation, and a background command" "2
+neg=0
+bg" 'printf "%s\n" one two | wc -l | tr -d " "
+! false; echo neg=$?
+sleep 0 & wait; echo bg' command
+check "\$'...' and a line continuation" "a	b \$'x' c" "echo \$'a\\tb' \"\$'x'\" \\
+c" command
+
+# In POSIX mode, an alias that an earlier part of the same command defines does
+# not expand, as in dash and the legacy path.
+actual=$("$CJSH_PATH" --no-config --posix -c 'alias x=echo; x hi' 2>&1)
+case $actual in
+    *hi*)
+        printf 'FAIL: a POSIX alias from the same command expanded: <%s>\n' "$actual"
+        FAILED=$((FAILED + 1))
+        ;;
+    *) PASSED=$((PASSED + 1)) ;;
+esac
+
+# A complete command with an alias, or with "a && b &", runs on the legacy path.
+rm -f "$log"
+CJSH_EXECUTION_PATH_LOG=$log "$CJSH_PATH" --no-config -c 'alias say=echo
+say hi
+true && sleep 0 &
+wait' > /dev/null 2>&1
+paths=$(tr '\n' ' ' < "$log")
+if [ "$paths" = "tree legacy legacy tree " ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: the path log for an alias and "a && b &" is <%s>\n' "$paths"
+    FAILED=$((FAILED + 1))
+fi
+
 printf 'CJSH_TEST_COUNTS passed=%s failed=%s skipped=0\n' "$PASSED" "$FAILED"
 [ "$FAILED" -eq 0 ]
