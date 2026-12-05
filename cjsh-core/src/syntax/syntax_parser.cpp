@@ -269,7 +269,7 @@ bool Parser::resume_at(size_t offset, ResumeKind kind) {
     if (resume_ == nullptr) {
         return false;
     }
-    const auto found = resume_->offsets.find(offset * 4 + static_cast<size_t>(kind));
+    const auto found = resume_->offsets.find(offset * 8 + static_cast<size_t>(kind));
     if (found == resume_->offsets.end()) {
         return false;
     }
@@ -282,7 +282,20 @@ bool Parser::resume_at(size_t offset, ResumeKind kind) {
 // body is open or waits for its line.
 void Parser::save_resume(size_t offset, ResumeKind kind, size_t position) {
     if (resume_ != nullptr && !open_here_document_ && pending_here_documents_.empty()) {
-        resume_->offsets[offset * 4 + static_cast<size_t>(kind)] = position;
+        resume_->offsets[offset * 8 + static_cast<size_t>(kind)] = position;
+    }
+}
+
+// A newline between end and the next token, from a line continuation or a newline
+// token, starts a line that more text cannot change.
+void Parser::save_resume_after_continuation(size_t offset, ResumeKind kind, size_t end) {
+    if (resume_ == nullptr) {
+        return;
+    }
+    const size_t next_begin = peek().span.begin;
+    if (next_begin > end &&
+        source_.substr(end, next_begin - end).find('\n') != std::string_view::npos) {
+        save_resume(offset, kind, next_begin);
     }
 }
 
@@ -1351,11 +1364,10 @@ AndOr Parser::parse_and_or() {
     }
     and_or.pipelines.push_back(parse_pipeline());
     while (peek_operator("&&") || peek_operator("||")) {
+        const size_t end = and_or.pipelines.back().span.end;
         and_or.operators.emplace_back(next().text);
-        if (peek().kind == TokenKind::Newline) {
-            save_resume(key, ResumeKind::AndOr, pos_);
-        }
         skip_newlines();
+        save_resume_after_continuation(key, ResumeKind::AndOr, end);
         and_or.pipelines.push_back(parse_pipeline());
     }
     and_or.span = {and_or.pipelines.front().span.begin, and_or.pipelines.back().span.end};
@@ -1395,11 +1407,10 @@ Pipeline Parser::parse_pipeline() {
     pipeline.negated = pipeline.negated || bangs % 2 == 1;
     pipeline.commands.push_back(parse_command());
     while (peek_operator("|") || peek_operator("|&")) {
+        const size_t end = pipeline.commands.back().span.end;
         pipeline.operators.emplace_back(next().text);
-        if (peek().kind == TokenKind::Newline) {
-            save_resume(key, ResumeKind::Pipeline, pos_);
-        }
         skip_newlines();
+        save_resume_after_continuation(key, ResumeKind::Pipeline, end);
         pipeline.commands.push_back(parse_command());
     }
     pipeline.span.end = pipeline.commands.back().span.end;
@@ -1464,15 +1475,33 @@ Command Parser::parse_simple_command() {
     command.span = {peek().span.begin, peek().span.begin};
     const size_t key = command.span.begin;
     if (resume_at(key, ResumeKind::Command)) {
-        // A completeness check jumps over the words before the last line continuation.
-        // The first word decides how the parser reads array assignments.
-        command.words.push_back(resume_->first_words[key]);
-        command.words.emplace_back();
+        // A completeness check jumps over the elements before the last continuation.
+        command = resume_->commands[key];
     }
+    // One word can still start a function definition, so it gets no resume point.
+    const auto save_command = [&] {
+        if (resume_ != nullptr && (command.words.size() != 1 || !command.assignments.empty() ||
+                                   !command.redirections.empty())) {
+            Command state;
+            state.span = command.span;
+            if (!command.words.empty()) {
+                state.words.push_back(command.words.front());
+            }
+            if (!command.assignments.empty()) {
+                state.assignments.emplace_back();
+            }
+            if (!command.redirections.empty()) {
+                state.redirections.emplace_back();
+            }
+            resume_->commands[key] = std::move(state);
+            save_resume_after_continuation(key, ResumeKind::Command, command.span.end);
+        }
+    };
     for (;;) {
         if (at_redirection()) {
             command.redirections.push_back(parse_redirection());
             command.span.end = command.redirections.back().span.end;
+            save_command();
             continue;
         }
         const Token& token = peek();
@@ -1491,6 +1520,7 @@ Command Parser::parse_simple_command() {
         if (command.words.empty() && is_assignment(token.word)) {
             command.assignments.push_back(next().word);
             command.span.end = command.assignments.back().span.end;
+            save_command();
             continue;
         }
         Token word = next();
@@ -1503,15 +1533,7 @@ Command Parser::parse_simple_command() {
         }
         command.span.end = word.span.end;
         command.words.push_back(std::move(word.word));
-        // A line continuation between two words. One word can still start a function.
-        if (resume_ != nullptr && command.words.size() >= 2) {
-            const size_t next_begin = peek().span.begin;
-            if (source_.substr(command.span.end, next_begin - command.span.end).find('\n') !=
-                std::string_view::npos) {
-                resume_->first_words[key] = command.words.front();
-                save_resume(key, ResumeKind::Command, next_begin);
-            }
-        }
+        save_command();
     }
     if (command.words.empty() && command.assignments.empty() && command.redirections.empty()) {
         unexpected(peek());
@@ -1659,6 +1681,14 @@ Command Parser::parse_for(CommandKind kind) {
     Command command;
     command.kind = kind;
     command.span.begin = next().span.begin;
+    if (resume_at(command.span.begin, ResumeKind::ForWords)) {
+        // A completeness check jumps over the words before the last continuation.
+        command.has_in = true;
+        read_for_words(command);
+        skip_newlines();
+        parse_do_group(command);
+        return command;
+    }
 
     if (kind == CommandKind::For && peek_operator("(") &&
         paren_at(peek().span.end) != std::string_view::npos) {
@@ -1699,20 +1729,26 @@ Command Parser::parse_for(CommandKind kind) {
         if (peek_keyword("in")) {
             next();
             command.has_in = true;
-            while (peek().kind == TokenKind::Word) {
-                command.words.push_back(next().word);
-                reject_array_literal(command.words.back());
-            }
-            if (peek_operator(";")) {
-                next();
-            } else if (peek().kind != TokenKind::Newline) {
-                unexpected(peek(), "'do'");
-            }
+            read_for_words(command);
         }
     }
     skip_newlines();
     parse_do_group(command);
     return command;
+}
+
+void Parser::read_for_words(Command& command) {
+    while (peek().kind == TokenKind::Word) {
+        command.words.push_back(next().word);
+        reject_array_literal(command.words.back());
+        save_resume_after_continuation(command.span.begin, ResumeKind::ForWords,
+                                       command.words.back().span.end);
+    }
+    if (peek_operator(";")) {
+        next();
+    } else if (peek().kind != TokenKind::Newline) {
+        unexpected(peek(), "'do'");
+    }
 }
 
 Command Parser::parse_case() {

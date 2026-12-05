@@ -68,11 +68,14 @@ class ParseInterrupted : public std::runtime_error {
 };
 
 // The places where a completeness check starts to read again. Each key is an offset
-// and a kind (list, and-or list, pipeline, or simple command). Each value is the
-// offset after the last line of that construct that more text cannot change.
+// and a kind (list, and-or list, pipeline, simple command, or for word list). Each
+// value is the offset after the last line of that construct that more text cannot
+// change.
 struct ResumePoints {
     std::unordered_map<size_t, size_t> offsets;
-    std::unordered_map<size_t, Word> first_words;  // the first word of a simple command
+    // For a simple command: its first word, and one entry for its assignments and one
+    // for its redirections, when it has them. They decide how the next words read.
+    std::unordered_map<size_t, Command> commands;
 };
 
 // One lexer and recursive-descent parser for the shell grammar. Each byte of the
@@ -237,10 +240,13 @@ class Parser {
         List,
         AndOr,
         Pipeline,
-        Command
+        Command,
+        ForWords
     };
     bool resume_at(size_t offset, ResumeKind kind);
     void save_resume(size_t offset, ResumeKind kind, size_t position);
+    void save_resume_after_continuation(size_t offset, ResumeKind kind, size_t end);
+    void read_for_words(Command& command);
     ResumePoints* resume_ = nullptr;
     std::string open_delimiter_;  // the delimiter of the body that ended at the end
     bool open_strip_tabs_ = false;

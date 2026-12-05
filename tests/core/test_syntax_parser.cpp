@@ -557,6 +557,10 @@ void test_completeness() {
              Row{"declare x \\\ny \\\na=(1 2)\n", "..C"},
              Row{"cat <<EOF\nx\nEO\\\nF\n", "...C"},
              Row{"cat <<-E\nx\n\tE\n", "..C"},
+             Row{"true \\\n&& false \\\n|| true\n", "..C"},
+             Row{"a=1 \\\n>/dev/null \\\nb\n", "..C"},
+             Row{"for i in 1 \\\n2\ndo :; done\n", "..C"},
+             Row{"f \\\n() {\n:\n}\n", "...C"},
              // An extension that POSIX mode rejects does not end the command.
              Row{"case a in\na) echo a;&\nb) echo b;;\nesac\n", "...C"},
              // An error that more input cannot correct ends the command.
@@ -590,6 +594,10 @@ void test_completeness() {
              Growth{"an && list", "", "true &&\n", "true\n"},
              Growth{"a pipeline", "", "cat |\n", "cat\n"},
              Growth{"a here-document", "cat <<E\n", "body\n", "E\n"},
+             Growth{"&& after a continuation", "true", " \\\n&& true", "\n"},
+             Growth{"continued redirections", "echo a", " \\\n>/dev/null", "\n"},
+             Growth{"continued assignments", "a=1", " \\\nb=1", " true\n"},
+             Growth{"a for word list", "for i in 1", " \\\n2", "; do :; done\n"},
          }) {
         const double small = completeness_time(growth.first, growth.line, 250, growth.last);
         const double large = completeness_time(growth.first, growth.line, 2000, growth.last);
