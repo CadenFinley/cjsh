@@ -395,5 +395,15 @@ case $actual in
         ;;
 esac
 
+# <<- keeps the tabs of a line that a line continuation joins (bash 5.3, dash).
+printf 'cat <<-X\n\ttab \\\n\tX\n\tX\n' > "$work/striptabs.sh"
+actual=$("$CJSH_PATH" --no-config "$work/striptabs.sh" 2>&1)
+if [ "$actual" = "$(printf 'tab \tX')" ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: <<- with a joined line: <%s>\n' "$actual"
+    FAILED=$((FAILED + 1))
+fi
+
 printf 'CJSH_TEST_COUNTS passed=%s failed=%s skipped=0\n' "$PASSED" "$FAILED"
 [ "$FAILED" -eq 0 ]
