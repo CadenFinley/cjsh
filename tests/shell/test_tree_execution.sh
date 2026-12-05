@@ -659,5 +659,27 @@ check_tree "; and && in a backquote" "a
 p q
 b" 'echo `true; echo a`; x=`echo p; echo q`; echo $x; echo `false && echo no; echo b`'
 
+# C3b: a compound body with a waiting here-document and a continued line runs
+# from the tree. The legacy executor ran the body as commands, or rejected it.
+check "a group with a here-document and a continued line" "body
+b" '{ cat <<E && \
+echo b
+body
+E
+}' "command file stdin"
+check "an if with a here-document and a continued line" "body
+b" 'if true; then cat <<E && \
+echo b
+body
+E
+fi' "command file stdin"
+# The second here-document replaces the first on standard input (bash 5.3).
+check "an if with two here-documents" "b" 'if true; then cat <<A <<B
+a
+A
+b
+B
+fi' "command file stdin"
+
 printf 'CJSH_TEST_COUNTS passed=%s failed=%s skipped=0\n' "$PASSED" "$FAILED"
 [ "$FAILED" -eq 0 ]
