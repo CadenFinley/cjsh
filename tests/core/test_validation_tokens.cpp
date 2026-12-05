@@ -50,17 +50,25 @@ std::unique_ptr<Shell> shell;
 
 namespace {
 
-// The shortest of three runs of function, in seconds. A time check compares two
-// runs on the same machine, so that a slow test machine does not change the result.
+// The time of one call of function, in seconds. A time check compares two inputs
+// on the same machine, so that a slow test machine does not change the result.
+// Each batch repeats the call for at least 10 ms, and the shortest of three
+// batches counts, so that a short call or one pause does not decide the check.
 template <typename Function>
 double fastest_run(Function&& function) {
     double best = 0;
-    for (int run = 0; run < 3; ++run) {
+    for (int batch = 0; batch < 3; ++batch) {
         const auto start = std::chrono::steady_clock::now();
-        function();
-        const double seconds =
-            std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-        best = run == 0 ? seconds : std::min(best, seconds);
+        size_t calls = 0;
+        double seconds = 0;
+        do {
+            function();
+            ++calls;
+            seconds =
+                std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+        } while (seconds < 0.01);
+        const double per_call = seconds / static_cast<double>(calls);
+        best = batch == 0 ? per_call : std::min(best, per_call);
     }
     return best;
 }
@@ -490,7 +498,7 @@ bool test_lexer_quotes() {
                     has_code(interpreter->validate_parameter_expansions({"echo `date"}), "SYN006"),
                 "an open substitution is still an error") &&
          ok;
-    // The token cache of extract_next_token keys on the dialect rules too.
+    // extract_next_token reads the tokens with the rules of the current dialect.
     const auto tokens_of = [](const std::string& text) {
         std::vector<std::string> tokens;
         size_t cursor = 0;

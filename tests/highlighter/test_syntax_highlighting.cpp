@@ -1784,6 +1784,8 @@ static bool test_lexer_quotes_and_substitutions() {
 
 // Each argument reads only the regions inside it. 4 times as many arguments must
 // take less than 8 times as long. A walk over all regions takes about 14 times as long.
+// The shortest of three highlights of input, in seconds, or a negative value when
+// the highlight fails. One highlight of 10,000 arguments takes more than 10 ms.
 static double fastest_highlight(const std::string& input, const char* test_name) {
     double best = 0;
     for (int run = 0; run < 3; ++run) {
@@ -1791,9 +1793,10 @@ static double fastest_highlight(const std::string& input, const char* test_name)
         attrbuf_t* attrs = highlight_input(input, test_name);
         const double seconds =
             std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-        if (attrs != nullptr) {
-            attrbuf_free(attrs);
+        if (attrs == nullptr) {
+            return -1;
         }
+        attrbuf_free(attrs);
         best = run == 0 ? seconds : std::min(best, seconds);
     }
     return best;
@@ -1810,6 +1813,9 @@ static bool test_many_variable_arguments() {
     };
     const double few = fastest_highlight(arguments(10000), test_name);
     const double many = fastest_highlight(arguments(40000), test_name);
+    if (few < 0 || many < 0) {
+        return false;
+    }
     if (many >= 8 * few) {
         (void)std::fprintf(stderr, "[FAIL] %s: 10,000 arguments took %f s, 40,000 took %f s\n",
                            test_name, few, many);
