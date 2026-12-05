@@ -614,5 +614,17 @@ check_tree "a background and-or list" "first
 second" 'true && sleep 0.2 && echo second & echo first; wait'
 check_tree "the status of a background and-or list" "3" 'true && (exit 3) & wait $!; echo $?'
 
+# A line continuation in a loop variable or a function name is not part of it.
+check "line continuations in loop and function names" "1
+2
+fn" 'f\
+o\
+r i\
+ i\
+n 1 2; do echo $i; done
+f\
+n() { echo fn; }
+fn' "file stdin"
+
 printf 'CJSH_TEST_COUNTS passed=%s failed=%s skipped=0\n' "$PASSED" "$FAILED"
 [ "$FAILED" -eq 0 ]

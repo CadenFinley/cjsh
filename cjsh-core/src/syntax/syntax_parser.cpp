@@ -1665,7 +1665,7 @@ Command Parser::parse_function(size_t begin, const Token& name, bool keyword) {
     }
     Command function;
     function.kind = CommandKind::Function;
-    function.name = text;
+    function.name = std::string(name.text);  // without line continuations
     skip_newlines();
     const Token& body = peek();
     const bool compound = (body.kind == TokenKind::Operator && body.text == "(") ||
@@ -1775,10 +1775,13 @@ Command Parser::parse_for(CommandKind kind) {
     if (rules_.reject_in_loop_variable && name.literal && name.text == "in") {
         fail("unexpected 'in' where a loop variable was expected", name.span.begin);
     }
-    command.name = std::string(source_.substr(name.span.begin, name.span.end - name.span.begin));
     if (!name.literal || !is_name(name.text)) {
-        fail("invalid loop variable '" + command.name + "'", name.span.begin);
+        fail("invalid loop variable '" +
+                 std::string(source_.substr(name.span.begin, name.span.end - name.span.begin)) +
+                 "'",
+             name.span.begin);
     }
+    command.name = std::string(name.text);  // without line continuations
 
     if (peek_operator(";")) {
         next();
