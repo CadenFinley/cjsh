@@ -83,6 +83,23 @@ class ControlFlowInteractiveTests(unittest.TestCase):
         session.write(b"exit 3\r")
         self.assertEqual(session.wait_for_exit(), 3)
 
+    def test_status_130_is_ordinary_but_interrupt_stops_the_line(self) -> None:
+        session = self.session()
+        start = session.run_command(b'sh -c "exit 130"; echo after-$?')
+        self.assertIn(b"after-130", self.output_since(session, start))
+        start = len(session.output)
+        session.write(b"sh -c 'echo ready; exec sleep 5'; echo NOT-REACHED\r")
+        session.wait_for(b"\x1b]133;C", start)
+        mark = session.output.index(b"\x1b]133;C", start)
+        session.wait_for(b"ready", mark)
+        session.write(b"\x03")
+        session.wait_for_prompt(start, command_completed=True)
+        output = self.output_since(session, start)
+        # The terminal echoes the command before the command-start marker.
+        self.assertNotIn(b"NOT-REACHED", output[output.index(b"\x1b]133;C"):])
+        start = session.run_command(b"f() { return 130; }; f; echo after-$?")
+        self.assertIn(b"after-130", self.output_since(session, start))
+
 
 if __name__ == "__main__":
     ControlFlowInteractiveTests.binary = os.path.abspath(sys.argv.pop(1))

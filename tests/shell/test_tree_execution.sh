@@ -27,7 +27,7 @@
 # SOFTWARE.
 
 # The syntax tree decides where each command ends, and runs lists, pipelines, and
-# redirections. Compound commands run on the legacy path.
+# redirections. C3b moves the compound commands to the tree, one kind at a time.
 if [ -n "$CJSH" ]; then CJSH_PATH="$CJSH"; else CJSH_PATH="$(cd "$(dirname "$0")/../../build/release" && pwd)/cjsh"; fi
 work=$(mktemp -d "${TMPDIR:-/tmp}/cjsh-tree-execution.XXXXXX") || exit 1
 trap 'rm -rf "$work"' EXIT
@@ -153,14 +153,14 @@ if' 2>&1)
 done
 
 # CJSH_EXECUTION_PATH_LOG gets one line for each complete command: "tree" for a
-# command with only simple commands, and "legacy" for the others.
+# command that runs on the tree path, and "legacy" for the others.
 # CJSH_LEGACY_EXECUTION=1 runs the whole -c string on the legacy path.
 log="$work/path.log"
 CJSH_EXECUTION_PATH_LOG=$log "$CJSH_PATH" --no-config -c 'echo a
 if true; then echo b; fi
 echo c | cat' > /dev/null 2>&1
 paths=$(tr '\n' ' ' < "$log")
-if [ "$paths" = "tree legacy tree " ]; then
+if [ "$paths" = "tree tree tree " ]; then
     PASSED=$((PASSED + 1))
 else
     printf 'FAIL: the path log for -c is <%s>\n' "$paths"
@@ -207,6 +207,13 @@ sleep 0 & wait; echo bg' command
 check "\$'...' and a line continuation" "a	b \$'x' c" "echo \$'a\\tb' \"\$'x'\" \\
 c" command
 
+check "verbose input prints each substitution once" 'echo $(echo inner)
+inner
+echo outer
+outer' 'set -v
+echo $(echo inner)
+echo outer' "command file stdin"
+
 # In POSIX mode, an alias that an earlier part of the same command defines does
 # not expand, as in dash and the legacy path.
 actual=$("$CJSH_PATH" --no-config --posix -c 'alias x=echo; x hi' 2>&1)
@@ -218,14 +225,39 @@ case $actual in
     *) PASSED=$((PASSED + 1)) ;;
 esac
 
-# A complete command with an alias, or with "a && b &", runs on the legacy path.
+# Each nested source contributes a second complete command to the path log.
+printf '%s\n' 'if true; then echo child; fi' > "$work/nested.cjsh"
+for script in '"$NESTED_SCRIPT"' 'cat <(if true; then echo child; fi)'; do
+    : > "$log"
+    actual=$(NESTED_SCRIPT="$work/nested.cjsh" CJSH_EXECUTION_PATH_LOG="$log" "$CJSH_PATH" --no-config -c "$script" 2>&1)
+    if [ "$actual" = child ] && [ "$(tr '\n' ' ' < "$log")" = "tree tree " ]; then
+        PASSED=$((PASSED + 1))
+    else
+        printf 'FAIL: nested command %s produced <%s> with path <%s>\n' "$script" "$actual" "$(cat "$log")"
+        FAILED=$((FAILED + 1))
+    fi
+done
+
+actual=$("$CJSH_PATH" --no-config --posix -c 'alias say="echo "
+alias word="expanded "
+sa\
+y word \
+ word')
+if [ "$actual" = 'expanded expanded' ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: aliases across continued lines produced <%s>\n' "$actual"
+    FAILED=$((FAILED + 1))
+fi
+
+# A complete command with an alias and "a && b &" run on the tree path.
 rm -f "$log"
 CJSH_EXECUTION_PATH_LOG=$log "$CJSH_PATH" --no-config -c 'alias say=echo
 say hi
 true && sleep 0 &
 wait' > /dev/null 2>&1
 paths=$(tr '\n' ' ' < "$log")
-if [ "$paths" = "tree legacy legacy tree " ]; then
+if [ "$paths" = "tree tree tree tree " ]; then
     PASSED=$((PASSED + 1))
 else
     printf 'FAIL: the path log for an alias and "a && b &" is <%s>\n' "$paths"
@@ -314,12 +346,11 @@ for mode in command file stdin; do
     fi
 done
 
-# A $(( that the parser reads as a command substitution runs on the legacy path,
-# which rejects it, as dash and bash do.
+# Reject a $(( substitution with unbalanced parentheses before executing the command.
 printf '%s\n' 'echo $((cat <<EOF' '+(' 'EOF' '))' > "$work/ambiguous.sh"
 "$CJSH_PATH" --no-config --posix "$work/ambiguous.sh" > "$work/out" 2>&1
 status=$?
-if [ "$status" -ne 0 ] && ! grep -q '^\$' "$work/out"; then
+if [ "$status" -eq 2 ] && grep -q 'line 1: unexpected end of file' "$work/out"; then
     PASSED=$((PASSED + 1))
 else
     printf 'FAIL: an ambiguous $(( ran (status %s): %s\n' "$status" "$(cat "$work/out")"
@@ -388,15 +419,13 @@ E
 \`
 echo \"[\$x]\"" "command file stdin"
 
-# POSIX mode: the legacy path runs a case with ;&, which the tree rules reject.
-# Only that command runs there. The next command and its substitution body run
-# from the tree again.
+# POSIX mode: ;& is in POSIX.1-2024, so the tree rules accept it.
 printf '%s\n' 'case a in' 'a) echo a;&' 'b) echo b;;' 'esac' 'x=$(' 'echo two' '); echo "$x"' \
     > "$work/fallthrough.sh"
 rm -f "$log"
 actual=$(CJSH_EXECUTION_PATH_LOG=$log "$CJSH_PATH" --no-config --posix "$work/fallthrough.sh" 2>&1)
 paths=$(tr '\n' ' ' < "$log")
-if [ "$actual" = "$(printf 'a\nb\ntwo')" ] && [ "$paths" = "legacy tree tree " ]; then
+if [ "$actual" = "$(printf 'a\nb\ntwo')" ] && [ "$paths" = "tree tree tree " ]; then
     PASSED=$((PASSED + 1))
 else
     printf 'FAIL: a POSIX case with ;& (paths <%s>)\n%s\n' "$paths" "$actual"
@@ -422,6 +451,337 @@ if [ "$actual" = "$(printf 'tab \tX')" ]; then
     PASSED=$((PASSED + 1))
 else
     printf 'FAIL: <<- with a joined line: <%s>\n' "$actual"
+    FAILED=$((FAILED + 1))
+fi
+
+# check_tree NAME EXPECTED SCRIPT: run SCRIPT with -c in both dialects. The output
+# must be EXPECTED, and each complete command must run on the tree path.
+check_tree() {
+    for dialect in "" --posix; do
+        rm -f "$work/paths.log"
+        actual=$(CJSH_EXECUTION_PATH_LOG="$work/paths.log" "$CJSH_PATH" --no-config $dialect -c "$3" 2>&1 < /dev/null)
+        paths=$(sort -u "$work/paths.log" | tr '\n' ' ')
+        if [ "$actual" = "$2" ] && [ "$paths" = "tree " ]; then
+            PASSED=$((PASSED + 1))
+        else
+            printf 'FAIL: %s (%s, paths <%s>)\nexpected: <%s>\nactual: <%s>\n' "$1" \
+                "${dialect:-native}" "$paths" "$2" "$actual"
+            FAILED=$((FAILED + 1))
+        fi
+    done
+}
+
+# C3b: groups and subshells run from the tree.
+check_tree "a group runs in the current shell" "a
+2" '{ echo a; x=2; }; echo $x'
+check_tree "a subshell keeps its variables" "1
+[]" '( x=1; echo $x ); echo "[$x]"'
+check_tree "a group with a redirection" "b
+a" '{ echo a; } > "$HOME/group.out"; echo b; cat "$HOME/group.out"'
+check_tree "a group in a pipeline" "X
+Y" '{ echo x; echo y; } | tr a-z A-Z'
+check_tree "a subshell reads the pipe" "got q" 'echo q | ( read v; echo got $v )'
+check_tree "a group with a here-document" "here" '{ cat; } <<E
+here
+E'
+check_tree "a group in the background" "bg
+done" '{ echo bg; } & wait; echo done'
+check_tree "a negated group" "0" '! { false; }; echo $?'
+check_tree "errexit ignores the status of a group" "x1" 'set -e; { false && true; }; echo x1'
+check_tree "errexit applies to the status of a subshell" "" 'set -e; (false && true); echo x2'
+check_tree "errexit stops in a group" "" 'set -e; { false; echo no; }; echo no2'
+check_tree "errexit stops in a redirected group" "" 'set -e; { false; echo no; } 2>&1; echo no2'
+
+# C3b: if runs from the tree.
+check_tree "if, elif, and else" "b" 'if false; then echo a; elif true; then echo b; else echo c; fi'
+check_tree "if without a taken branch gives 0" "0" 'if false; then :; fi; echo $?'
+check_tree "if gives the status of its branch" "3" 'if false; then :; else (exit 3); fi; echo $?'
+check_tree "errexit ignores an if condition" "x" 'set -e; if false; then :; fi; echo x'
+check_tree "errexit stops in an if body" "" 'set -e; if true; then false; echo no; fi; echo no2'
+check_tree "an if condition with two commands" "c
+n" 'if echo c; false; then echo y; else echo n; fi'
+check_tree "an if in a pipeline" "UP" 'if true; then echo up; fi | tr a-z A-Z'
+
+# C3b: while and until run from the tree.
+check_tree "a while loop" "0
+1
+2" 'i=0; while [ $i -lt 3 ]; do echo $i; i=$((i+1)); done'
+check_tree "an until loop gives 0" "0
+1
+0" 'i=0; until [ $i -ge 2 ]; do echo $i; i=$((i+1)); done; echo $?'
+check_tree "a loop that never runs gives 0" "0" 'false; while false; do :; done; echo $?'
+check_tree "continue in a while loop" "3" 'i=0; while true; do i=$((i+1)); [ $i -lt 3 ] && continue; echo $i; break; done'
+check_tree "break 2 leaves both loops" "out" 'while true; do while true; do break 2; done; echo no; done; echo out'
+check_tree "continue 2 continues the outer loop" "2" 'i=0; while [ $i -lt 2 ]; do i=$((i+1)); while true; do continue 2; done; done; echo $i'
+check_tree "errexit stops in a loop body" "" 'set -e; while true; do false; echo no; done; echo no2'
+check_tree "a while loop reads a pipe" "<a>
+<b>" 'printf "a\nb\n" | while read l; do echo "<$l>"; done'
+check_tree "a while loop reads a here-document" "[x]
+[y]" 'while read l; do echo "[$l]"; done <<E
+x
+y
+E'
+check_tree "break gives the loop status 0" "0" 'while true; do (exit 7); break; done; echo $?'
+
+# C3b: for and select run from the tree. The arithmetic for loop is native only.
+check_tree "a for loop expands its words" "<a b>
+<c*nomatch>
+<x>
+<y>
+<z>" 'for i in "a b" c*nomatch $(echo x y) `echo z`; do echo "<$i>"; done'
+check_tree "a for loop without in reads the parameters" "p
+q" 'set -- p q; for i; do echo $i; done'
+check_tree "a for loop with no words gives 0" "0" 'false; for i in; do echo no; done; echo $?'
+check_tree "break 2 in nested for loops" "1a
+1" 'for i in 1 2; do for j in a b; do [ $j = b ] && break 2; echo $i$j; done; done; echo $i'
+check_tree "a for loop in a pipeline" "A
+B" 'for i in a b; do echo $i; done | tr a-z A-Z'
+check_tree "errexit stops in a for loop" "" 'set -e; for i in 1 2; do false; echo no; done; echo no2'
+rm -f "$work/paths.log"
+actual=$(CJSH_EXECUTION_PATH_LOG="$work/paths.log" "$CJSH_PATH" --no-config -c 'n=2; for ((i=0; i<$n; i++)); do echo $i; done; for ((;;)); do break; done; echo $?' 2>&1)
+if [ "$actual" = "$(printf '0\n1\n0')" ] && [ "$(sort -u "$work/paths.log")" = "tree" ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: an arithmetic for loop: <%s>\n' "$actual"
+    FAILED=$((FAILED + 1))
+fi
+rm -f "$work/paths.log"
+actual=$(printf '2\n\n9\n' | CJSH_EXECUTION_PATH_LOG="$work/paths.log" "$CJSH_PATH" --no-config -c 'PS3="pick: "; select v in red green; do echo "v=$v r=$REPLY"; done; echo end=$?' 2>&1)
+expected='1) red
+2) green
+pick: v=green r=2
+pick: 1) red
+2) green
+pick: v= r=9
+pick: 
+end=1'
+if [ "$actual" = "$expected" ] && [ "$(sort -u "$work/paths.log")" = "tree" ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: a select loop: <%s>\n' "$actual"
+    FAILED=$((FAILED + 1))
+fi
+actual=$(printf " 2 \n" | "$CJSH_PATH" --no-config -c 'select v in red green; do echo "v=$v r=$REPLY"; break; done' 2>&1)
+if [ "$actual" = "1) red
+2) green
+#? v=green r= 2 " ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: select accepts surrounding whitespace: <%s>\n' "$actual"
+    FAILED=$((FAILED + 1))
+fi
+actual=$(printf '00000000000000000002\n' | "$CJSH_PATH" --no-config -c 'select v in red green; do echo "v=$v r=$REPLY"; break; done' 2>&1)
+if [ "$actual" = '1) red
+2) green
+#? v=green r=00000000000000000002' ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: select accepts long zero-padded numbers: <%s>\n' "$actual"
+    FAILED=$((FAILED + 1))
+fi
+
+# C3b: case runs from the tree.
+check_tree "case patterns from substitutions" "y
+g
+lit
+ok" 'case b in $(echo b)) echo y;; esac; case ab in $(echo "a*")) echo g;; esac; case "a*" in "$(echo "a*")") echo lit;; esac; case ab in "$(echo "a*")") echo no;; *) echo ok;; esac'
+check_tree "a quoted case pattern is literal" "glob
+quoted" 'x="a*"; case abc in $x) echo glob;; esac; case abc in "$x") echo no;; *) echo quoted;; esac'
+check_tree "case without a match gives 0" "0" 'false; case z in a) echo 1;; esac; echo $?'
+check_tree "case gives the status of its body" "4" 'case a in a) (exit 4);; esac; echo $?'
+check_tree "errexit stops in a case body" "" 'set -e; case a in a) false; echo no;; esac; echo no2'
+check_tree "continue in a case in a loop" "b" 'for w in a b; do case $w in a) continue;; esac; echo $w; done'
+check_tree "a case on several lines" "multi" 'case a in
+  a)
+    echo multi
+    ;;
+esac'
+rm -f "$work/paths.log"
+actual=$(CJSH_EXECUTION_PATH_LOG="$work/paths.log" "$CJSH_PATH" --no-config -c 'case a in a) echo 1;& b) echo 2;; c) echo 3;; esac; case a in a) false;;& *) echo 4;; esac; echo $?' 2>&1)
+if [ "$actual" = "$(printf '1\n2\n4\n0')" ] && [ "$(sort -u "$work/paths.log")" = "tree" ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: case with ;& and ;;&: <%s>\n' "$actual"
+    FAILED=$((FAILED + 1))
+fi
+
+# C3b: function definitions and calls run from the tree.
+check_tree "a function gets its arguments" "2:a
+0" 'f() { echo "$#:$1"; }; f a b; echo "$#"'
+check_tree "a function with a redirection" "out" 'f() { echo in; } > /dev/null; f; echo out'
+check_tree "a function with a here-document" "hd
+hd" 'f() { cat; } <<E
+hd
+E
+f; f'
+check_tree "a here-document in a function body" "arg body" 'f() { cat <<E
+$1 body
+E
+}; f arg'
+check_tree "a subshell function body" "1
+[]" 'f() ( x=1; echo $x ); f; echo "[$x]"'
+check_tree "return leaves a loop in a function" "5" 'f() { for i in 1 2; do [ $i = 2 ] && return 5; done; }; f; echo $?'
+check_tree "a recursive function" "55" 'fib() { if [ $1 -le 1 ]; then echo $1; else echo $(( $(fib $(($1-1))) + $(fib $(($1-2))) )); fi; }; fib 10'
+check_tree "a function defined in a function" "inner" 'f() { g() { echo inner; }; }; f; g'
+check_tree "errexit applies to a function status" "" 'set -e; f() { false && true; }; f; echo x'
+
+check "case parameter expansion" "value
+pattern" 'x=yes
+case "${x:+present}" in present) echo value;; esac
+case present in "${x:+present}") echo pattern;; esac' "file stdin"
+check "case stops after the first matching pattern" "yes" 'case hi in hi|$(echo extra >&2)) echo yes;; esac' "file stdin"
+
+# An unset case pattern stops the command with the dialect's parameter error.
+for dialect in native posix; do
+    set -- --no-config
+    expected=127
+    if [ "$dialect" = posix ]; then set -- "$@" --posix; expected=2; fi
+    "$CJSH_PATH" "$@" -c 'unset unset_pattern; set -u; case q in $unset_pattern) :;; esac; echo after' >"$work/out" 2>"$work/err"
+    status=$?
+    if [ "$status" -eq "$expected" ] && [ ! -s "$work/out" ] && grep -q unset_pattern "$work/err"; then
+        PASSED=$((PASSED + 1))
+    else
+        printf 'FAIL: unset case pattern (%s) returned %s\n' "$dialect" "$status"
+        FAILED=$((FAILED + 1))
+    fi
+done
+
+actual=$("$CJSH_PATH" --no-config -c 'x=0; ((x=4)) >"$1"; printf "%s:%s\n" "$?" "$x"; printf x | (( 1 )); echo $?; [[ one == o* ]] >"$1"; echo $?' script "$work/result" 2>&1)
+if [ "$actual" = "$(printf '0:4\n0\n0')" ] && [ -f "$work/result" ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: redirected and piped expressions produced <%s>\n' "$actual"
+    FAILED=$((FAILED + 1))
+fi
+
+# C3b: [[ ]] and (( )) run on the tree path (native only).
+rm -f "$work/paths.log"
+actual=$(CJSH_EXECUTION_PATH_LOG="$work/paths.log" "$CJSH_PATH" --no-config -c 'x=5; (( x > 3 )) && echo big; i=0; while (( i < 3 )); do (( i++ )); done; echo $i; if [[ ab == a* ]]; then echo glob; fi; set -e; [[ a == b ]] || echo or' 2>&1)
+if [ "$actual" = "$(printf 'big\n3\nglob\nor')" ] && [ "$(sort -u "$work/paths.log")" = "tree" ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: [[ ]] and (( )) on the tree path: <%s>\n' "$actual"
+    FAILED=$((FAILED + 1))
+fi
+
+# Runtime validation accepts this function name. POSIX mode permits the loop variable in.
+rm -f "$work/paths.log"
+actual=$(CJSH_EXECUTION_PATH_LOG="$work/paths.log" "$CJSH_PATH" --no-config --posix -c 'foo-bar() { for in in d; do echo "$in"; done; }
+foo-bar
+echo a; [[ x == x ]] && echo no' 2>&1)
+case $actual in
+    "d
+cjsh: syntax error: [POSIX001]"*)
+        if [ "$(sort -u "$work/paths.log")" = "tree" ]; then
+            PASSED=$((PASSED + 1))
+        else
+            printf 'FAIL: POSIX extensions run from the tree (paths %s)\n' "$(tr '\n' ' ' < "$work/paths.log")"
+            FAILED=$((FAILED + 1))
+        fi
+        ;;
+    *)
+        printf 'FAIL: POSIX extensions: <%s>\n' "$actual"
+        FAILED=$((FAILED + 1))
+        ;;
+esac
+
+# C3b: "a && b &" runs the whole and-or list in the background, as bash does.
+check_tree "a background and-or list" "first
+second" 'true && sleep 0.2 && echo second & echo first; wait'
+check_tree "the status of a background and-or list" "3" 'true && (exit 3) & wait $!; echo $?'
+
+# A line continuation in a loop variable or a function name is not part of it.
+check "line continuations in loop and function names" "1
+2
+fn" 'f\
+o\
+r i\
+ i\
+n 1 2; do echo $i; done
+f\
+n() { echo fn; }
+fn' "file stdin"
+
+# C3b: a $(( that the parser reads as a command substitution runs on the tree path.
+check_tree "a command substitution that starts with \$((" "a
+hi there
+i1
+i2" 'echo $((echo a) ); x=$((echo hi); echo there); echo $x; for i in $((echo 1; echo 2) ); do echo i$i; done'
+
+# C3b: POSIX mode expands aliases in the text of a complete command, as bash
+# does, also in compound commands and function bodies.
+rm -f "$work/paths.log"
+actual=$(CJSH_EXECUTION_PATH_LOG="$work/paths.log" "$CJSH_PATH" --no-config --posix -c 'alias x="echo hi" a="echo A; echo B" q=b b="echo bb" ls="ls -d" y="ls "
+if true; then x; fi
+f() { x; }; f
+a
+q
+y /' 2>&1 < /dev/null)
+expected='hi
+hi
+A
+B
+bb
+/'
+if [ "$actual" = "$expected" ] && [ "$(sort -u "$work/paths.log")" = "tree" ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: POSIX aliases on the tree path: <%s>\n' "$actual"
+    FAILED=$((FAILED + 1))
+fi
+
+# C3b: the legacy executor gets each pipeline of the tree as one pipeline. A ;
+# or && in a backquote does not split it.
+check_tree "; and && in a backquote" "a
+p q
+b" 'echo `true; echo a`; x=`echo p; echo q`; echo $x; echo `false && echo no; echo b`'
+
+# C3b: a compound body with a waiting here-document and a continued line runs
+# from the tree. The legacy executor ran the body as commands, or rejected it.
+check "a group with a here-document and a continued line" "body
+b" '{ cat <<E && \
+echo b
+body
+E
+}' "command file stdin"
+check "an if with a here-document and a continued line" "body
+b" 'if true; then cat <<E && \
+echo b
+body
+E
+fi' "command file stdin"
+# The second here-document replaces the first on standard input (bash 5.3).
+check "an if with two here-documents" "b" 'if true; then cat <<A <<B
+a
+A
+b
+B
+fi' "command file stdin"
+
+# C3b: the body of a backquote loses the backslash before $, `, and \, so a nested
+# backquote with a here-document runs (bash 5.3).
+check "a nested backquote with a here-document" "[inner] [$HOME] [a\\b]" 'x=`echo \`cat <<E
+inner
+E
+\``; y=`echo \$HOME`; z=`printf %s a\\\\b`; printf "[%s] [%s] [%s]\\n" "$x" "$y" "$z"' "command file stdin"
+
+# C3b: each substitution body runs from the tree. A process substitution in a
+# backquote hung on the legacy path. Run it in its own process group with a limit.
+actual=$(python3 -c '
+import os, signal, subprocess, sys
+p = subprocess.Popen([sys.argv[1], "--no-config", "-c", sys.argv[2]], stdin=subprocess.DEVNULL,
+                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+try:
+    print(p.communicate(timeout=10)[0].decode(), end="")
+except subprocess.TimeoutExpired:
+    os.killpg(p.pid, signal.SIGKILL)
+    p.wait()
+    print("TIMEOUT")' "$CJSH_PATH" 'x=`cat <(echo hi); echo q`; echo "[$x]"')
+if [ "$actual" = "[hi
+q]" ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: a process substitution in a backquote: <%s>\n' "$actual"
     FAILED=$((FAILED + 1))
 fi
 

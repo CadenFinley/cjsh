@@ -314,6 +314,21 @@ void test_errors() {
     }
     expect(error_of(nested, native()) == "commands are nested too deeply",
            "deep nesting is a syntax error, not a stack overflow");
+
+    // bash 5.3 counts raw parentheses in $(( text that is not arithmetic.
+    expect(error_of("echo $((cat <<EOF\n+(\nEOF\n))\n", native()) ==
+               "unexpected end of file (expected ')')",
+           "$(( with an unbalanced here-document body is a syntax error");
+    expect(error_of("echo $((echo ')') )\n", native()).empty(),
+           "$(( as a command substitution with a quoted )");
+
+    // The parentheses in [[ ]] must balance, also in a regular expression (bash 5.3).
+    expect(error_of("[[ 'a b' =~ ^)a\\ b($ ]]", native()) == "unexpected token ')'",
+           "[[ ]] rejects an unbalanced ')'");
+    expect(error_of("[[ ( a == a ]]", native()) == "unexpected token ']]' (expected ')')",
+           "[[ ]] rejects an unclosed '('");
+    expect(error_of("[[ x =~ ^(a|x)$ ]] && [[ ( a == a ) && ( b ) ]]", native()).empty(),
+           "[[ ]] accepts balanced parentheses");
 }
 
 void test_dialect_rules() {
@@ -342,7 +357,8 @@ void test_dialect_rules() {
              Case{"cat <<< word", true, false},
              Case{"a |& b", true, false},
              Case{"cat <(echo) >(cat)", true, false},
-             Case{"case a in a) :;& b) :;;& esac", true, false},
+             Case{"case a in a) :;& b) :;; esac", true, true},
+             Case{"case a in a) :;;& b) :;; esac", true, false},
              Case{"! ! true", true, false},
              Case{"foo-bar() { :; }", true, false},
              Case{"eval() { :; }", true, false},
@@ -530,13 +546,13 @@ double completeness_time(const std::string& first, const std::string& line, size
     });
 }
 
-// The time to check k here-documents that wait on one line, after each line.
-double waiting_documents_time(size_t documents) {
-    std::string source;
+// Measure the time to check each line while the here-documents wait for their bodies.
+double waiting_documents_time(size_t documents, bool continued) {
+    std::string source = continued ? "cat \\\n" : "";
     for (size_t i = 0; i < documents; ++i) {
-        source += ": <<E && ";
+        source += continued ? "<<E \\\n" : ": <<E && ";
     }
-    source += ":\n";
+    source += continued ? ">/dev/null\n" : ":\n";
     for (size_t i = 0; i < documents; ++i) {
         source += "b\nE\n";
     }
@@ -569,6 +585,7 @@ void test_completeness() {
              Row{"echo a |\ncat\n", ".C"},
              Row{"echo a &&\necho b\n", ".C"},
              Row{"case a in\na) echo a;;\nesac\n", "..C"},
+             Row{"case x in a) :;;\n\n# next item\nx) :;;\n\nesac\n", ".....C"},
              // The check jumps over the lines before the last &&, |, or continuation.
              Row{"a &&\nb ||\nc\n", "..C"},
              Row{"a |\nb |\nc\n", "..C"},
@@ -593,8 +610,10 @@ void test_completeness() {
              // A continued body line at the end waits for the line that it joins.
              Row{"cat <<A\nA\\\nx\nA\n", "...C"},
              Row{"cat <<A <<B\na\nA\nB\\\nx\nB\n", ".....C"},
+             Row{"cat <<-A\n\\\n\tA\n", "..C"},
+             Row{"cat <<-AB\nA\\\n\tB\nAB\n", "...C"},
              // An extension that POSIX mode rejects does not end the command.
-             Row{"case a in\na) echo a;&\nb) echo b;;\nesac\n", "...C"},
+             Row{"case a in\na) echo a;;&\nb) echo b;;\nesac\n", "...C"},
              // An error that more input cannot correct ends the command.
              Row{"fi\n", "C"},
              Row{"echo )\n", "C"},
@@ -625,6 +644,7 @@ void test_completeness() {
              Growth{"line continuations", ":", " \"a\" \\\n", " end\n"},
              Growth{"an && list", "", "true &&\n", "true\n"},
              Growth{"a pipeline", "", "cat |\n", "cat\n"},
+             Growth{"a continued here-document body", "cat <<E\n", "body\\\n", "x\nE\n"},
              Growth{"a here-document", "cat <<E\n", "body\n", "E\n"},
              Growth{"&& after a continuation", "true", " \\\n&& true", "\n"},
              Growth{"continued redirections", "echo a", " \\\n>/dev/null", "\n"},
@@ -632,6 +652,8 @@ void test_completeness() {
              Growth{"a for word list", "for i in 1", " \\\n2", "; do :; done\n"},
              Growth{"a waiting here-document", "cat <<E", " w \\\n", "\nbody\nE\n"},
              Growth{"&& after a waiting here-document", "cat <<E", " \\\n&& true", "\nbody\nE\n"},
+             Growth{"case items", "case x in\n", "a) :;;\n", "esac\n"},
+             Growth{"an elif chain", "if false; then :\n", "elif false; then :\n", "fi\n"},
          }) {
         const double small = completeness_time(growth.first, growth.line, 250, growth.last);
         const double large = completeness_time(growth.first, growth.line, 2000, growth.last);
@@ -639,11 +661,15 @@ void test_completeness() {
                                        growth.name + " take " + std::to_string(large / small) +
                                        " times as long as 250 lines (limit 16)");
     }
-    // A resume point copies the waiting here-documents only when it is saved.
-    const double few = waiting_documents_time(250);
-    const double many = waiting_documents_time(2000);
-    expect(many < few * 16, "completeness checks of 2,000 waiting here-documents take " +
-                                std::to_string(many / few) + " times as long as 250 (limit 16)");
+    // Each saved position shares the list of waiting here-documents.
+    for (bool continued : {false, true}) {
+        const size_t small = continued ? 1000 : 250;
+        const double few = waiting_documents_time(small, continued);
+        const double many = waiting_documents_time(8 * small, continued);
+        const std::string layout = continued ? "on continued lines" : "on one line";
+        expect(many < few * 16, "8 times as many waiting here-documents " + layout + " take " +
+                                    std::to_string(many / few) + " times as long (limit 16)");
+    }
 }
 
 void test_word_scanner() {

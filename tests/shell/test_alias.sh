@@ -85,6 +85,27 @@ else
   pass_test "alias expands with redirection"
 fi
 
+OUT_HEREDOC=$("$CJSH_PATH" --no-config --posix -c 'alias mark="echo expanded" END="echo delimiter" reader=cat
+{
+    <<END reader
+mark
+END
+    { reader <<FIRST <<-"END"
+ignored
+FIRST
+	mark
+	END
+    mark
+    }
+}' 2>&1)
+if [ "$?" -eq 0 ] && [ "$OUT_HEREDOC" = "mark
+mark
+expanded" ]; then
+  pass_test "POSIX aliases preserve here-document text"
+else
+  fail_test "POSIX aliases changed here-document text or command output (got '$OUT_HEREDOC')"
+fi
+
 echo ""
 echo "Alias Tests Summary:"
 echo "Passed: $TESTS_PASSED"

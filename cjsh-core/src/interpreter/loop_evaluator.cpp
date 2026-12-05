@@ -229,7 +229,7 @@ void print_select_menu(const std::vector<std::string>& items) {
     }
 }
 
-std::optional<size_t> parse_select_choice(const std::string& reply, size_t item_count) {
+std::optional<size_t> parse_select_choice_impl(const std::string& reply, size_t item_count) {
     std::string candidate = trim(reply);
     if (candidate.empty()) {
         return std::nullopt;
@@ -641,6 +641,10 @@ int handle_loop_block(const std::vector<std::string>& src_lines, size_t& idx,
 
 }  // namespace
 
+std::optional<size_t> parse_select_choice(const std::string& reply, size_t item_count) {
+    return parse_select_choice_impl(reply, item_count);
+}
+
 LoopCommandOutcome handle_loop_command_result(int rc, bool allow_error_continue) {
     if (shell && shell->get_interpreter()) {
         auto& control = shell->get_interpreter()->control_flow_state();
@@ -656,21 +660,11 @@ LoopCommandOutcome handle_loop_command_result(int rc, bool allow_error_continue)
                 break;
         }
     }
-#ifdef SIGINT
-    if (rc == 128 + SIGINT) {
+    // a status alone does not stop the loop. this shell's own SIGTERM or SIGHUP requests
+    // an exit, which the loop checks separately.
+    if (shell_script_interpreter::detail::is_terminating_signal_exit_code(rc)) {
         return {LoopFlow::BREAK, rc};
     }
-#endif
-#ifdef SIGTERM
-    if (rc == 128 + SIGTERM) {
-        return {LoopFlow::BREAK, rc};
-    }
-#endif
-#ifdef SIGHUP
-    if (rc == 128 + SIGHUP) {
-        return {LoopFlow::BREAK, rc};
-    }
-#endif
     if (rc != 0) {
         if (shell && shell->should_abort_on_nonzero_exit()) {
             return {LoopFlow::BREAK, rc};

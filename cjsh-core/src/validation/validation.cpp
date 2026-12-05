@@ -815,6 +815,15 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
             bool reported_amp_gt = false;
             bool reported_case_fallthrough = false;
 
+            for (const auto& token : line_quotes.scan().tokens) {
+                if (token.kind == syntax::ScanTokenKind::Arithmetic) {
+                    add_posix_error(
+                        "POSIX015", token.span.begin, token.span.begin + 2,
+                        "Arithmetic commands and C-style loops are disabled in POSIX mode",
+                        "Use arithmetic expansion and a POSIX loop");
+                }
+            }
+
             for (size_t i = 0; i + 1 < sanitized_line_without_comments.size(); ++i) {
                 if (!is_effective_char(line_quotes, sanitized_line_without_comments, i, false,
                                        false) ||
@@ -830,13 +839,6 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
                         continue;
                     }
                 }
-                if (sanitized_line_without_comments.compare(i, 2, "((") == 0) {
-                    add_posix_error(
-                        "POSIX015", i, i + 2,
-                        "Arithmetic commands and C-style loops are disabled in POSIX mode",
-                        "Use arithmetic expansion and a POSIX loop");
-                }
-
                 if (!reported_double_bracket &&
                     sanitized_line_without_comments.compare(i, 2, "[[") == 0 &&
                     (i == 0 ||

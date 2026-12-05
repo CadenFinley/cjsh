@@ -121,6 +121,8 @@ run_expect_literal() {
     fi
 }
 
+run_expect_literal "adjacent subshells" '(((echo nested); :); :)' "nested"
+run_expect_posix_code "arithmetic command disabled" '((1 + (2)))' "POSIX015"
 run_expect_posix_code "[[ forbidden" "[[ 1 == 1 ]]" "POSIX001"
 run_expect_posix_code "function keyword disabled" "function foo { :; }; foo" "POSIX002"
 run_expect_posix_code "array assignment disabled" "arr=(1 2)" "POSIX005"

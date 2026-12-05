@@ -61,6 +61,7 @@ class Exec {
     bool owns_shell_terminal = false;
     bool shell_is_interactive;
     int last_exit_code = 0;
+    bool last_foreground_sigint = false;
     std::vector<int> last_pipeline_statuses;
     ErrorInfo last_error;
 
@@ -116,6 +117,14 @@ class Exec {
     void print_last_error();
     void print_error_if_needed(int exit_code);
     const std::vector<int>& get_last_pipeline_statuses() const;
+    void clear_foreground_interrupt() {
+        last_foreground_sigint = false;
+    }
+
+    // True when SIGINT killed the last foreground job of this command line.
+    bool foreground_job_interrupted() const {
+        return last_foreground_sigint;
+    }
 };
 
 namespace exec_utils {
@@ -131,6 +140,10 @@ CommandOutput execute_with_stdout_capture(const std::function<int()>& child_exec
                                           bool capture_stderr = false, bool suppress_stderr = true);
 
 CommandOutput execute_command_for_output(const std::string& command);
+
+// End this process when it is a capture child whose parent shell is gone. A killed
+// parent cannot read the output, so the child must not run on. Call at safe points.
+void exit_if_capture_parent_gone();
 
 // Wait for a child of a foreground command. Retry after a signal, but return -1 with
 // errno EINTR when an untrapped signal ends the shell.

@@ -88,6 +88,7 @@
 #include "variable_manager.h"
 #include "wait_status_utils.h"
 
+using shell_script_interpreter::detail::collect_pending_signal_exit_code;
 using shell_script_interpreter::detail::compound_pipeline_stage_end;
 using shell_script_interpreter::detail::contains_token;
 using shell_script_interpreter::detail::control_flow_pending;
@@ -113,25 +114,6 @@ thread_local bool g_parameter_expansion_fatal_error = false;
 thread_local int g_block_depth = 0;
 
 constexpr std::string_view kSignalExitExceptionPrefix = "__CJSH_SIGNAL_EXIT__:";
-
-// dispatch pending signals at evaluation boundaries and preserve an explicit exit
-// override. no value means evaluation may continue, not a successful command result.
-std::optional<int> collect_pending_signal_exit_code() {
-    if (!shell) {
-        return std::nullopt;
-    }
-
-    SignalProcessingResult pending = shell->process_pending_signals();
-    int exit_code = shell_script_interpreter::detail::pending_signal_exit_code(pending);
-    if (cjsh_env::exit_requested()) {
-        return numeric_utils::parse_exit_status_or(cjsh_env::get_shell_variable_value("EXIT_CODE"),
-                                                   exit_code < 0 ? 0 : exit_code, false);
-    }
-    if (exit_code < 0) {
-        return std::nullopt;
-    }
-    return exit_code;
-}
 
 // string-returning expansion paths use an internal exception to unwind on signal
 // exit. the runtime-error boundary recognizes it without emitting a syntax error.
@@ -414,10 +396,17 @@ std::vector<std::string> build_command_suggestions(const std::string& command_na
     return suggestion_utils::generate_command_suggestions_if_enabled(command_name);
 }
 
-// translate expansion and evaluation failures into shell diagnostics and statuses.
+}  // namespace
+
+// Translate expansion and evaluation failures into shell diagnostics and statuses.
 // preserve signal-unwind results before classifying ordinary runtime messages.
-int handle_runtime_exception(const std::string& text, const std::runtime_error& e,
-                             size_t line_number) {
+int ShellScriptInterpreter::handle_runtime_exception(const std::string& text,
+                                                     const std::runtime_error& e,
+                                                     size_t line_number) {
+    if (const auto* reported = dynamic_cast<const Parser::ReportedExpansionError*>(&e)) {
+        g_parameter_expansion_fatal_error = true;
+        return reported->status;
+    }
     const std::string raw_message = e.what() ? std::string(e.what()) : "runtime error";
 
     if (auto signal_exit = parse_signal_exit_exception(raw_message)) {
@@ -473,7 +462,9 @@ int handle_runtime_exception(const std::string& text, const std::runtime_error& 
                                       suggestions, 2);
     }
 
-    if (message.find("parameter expansion error:") != std::string::npos) {
+    if (message.find("parameter expansion error:") != std::string::npos ||
+        (shell && shell->get_shell_option(ShellOption::Nounset) &&
+         message.find(": parameter not set") != std::string::npos)) {
         g_parameter_expansion_fatal_error = true;
         (void)cjsh_env::parameter_error_exit();
     }
@@ -490,7 +481,65 @@ int handle_runtime_exception(const std::string& text, const std::runtime_error& 
                                   suggestions, 2);
 }
 
+namespace {
+
+// The value of ${...} goes back into the command text, where its quotes are still
+// syntax. Its words are already expanded, so an operator outside quotes is data.
+std::string escape_unquoted_operators(const std::string& value) {
+    std::string out;
+    out.reserve(value.size());
+    char quote = '\0';
+    int group_depth = 0;
+    for (size_t i = 0; i < value.size(); ++i) {
+        const char ch = value[i];
+        if (ch == '\\' && quote != '\'' && i + 1 < value.size()) {
+            out.append(value, i, 2);
+            ++i;
+            continue;
+        }
+        // An extglob group keeps its parentheses and | as a pattern.
+        const bool opens_group =
+            ch == '(' && i > 0 && std::strchr("?*+@!", value[i - 1]) != nullptr;
+        if (quote != '\0') {
+            quote = ch == quote ? '\0' : quote;
+        } else if (ch == '\'' || ch == '"') {
+            quote = ch;
+        } else if (opens_group || (group_depth > 0 && (ch == '(' || ch == '|'))) {
+            ++group_depth;
+            group_depth -= ch == '|' ? 1 : 0;
+        } else if (group_depth > 0 && ch == ')') {
+            --group_depth;
+        } else if (std::strchr("|&;<>()", ch) != nullptr) {
+            // The legacy tokenizer reads an escaped > as a redirection, but not a quoted one.
+            out += '\'';
+            out += ch;
+            out += '\'';
+            continue;
+        }
+        out += ch;
+    }
+    return out;
+}
+
 }  // namespace
+
+int ShellScriptInterpreter::execute_arithmetic_command(
+    const std::string& expression, bool negate,
+    cjsh::FunctionRef<int(const std::string&)> executor) {
+    if (config::is_posix_mode()) {
+        print_error({ErrorType::SYNTAX_ERROR,
+                     "arithmetic",
+                     "arithmetic commands are disabled in POSIX mode",
+                     {}});
+        return cjsh_env::posix_error_exit(2);
+    }
+    std::string expanded = expand_all_substitutions(expression, executor);
+    if (parser != nullptr) {
+        parser->expand_env_vars(expanded);
+    }
+    const bool nonzero = evaluate_arithmetic_expression(expanded) != 0;
+    return set_last_status(nonzero != negate ? 0 : 1);
+}
 
 ShellScriptInterpreter::ShellScriptInterpreter() : parser(nullptr) {
 }
@@ -561,6 +610,12 @@ VariableManager& ShellScriptInterpreter::get_variable_manager() {
 // its status, not variable or directory mutations made while running the body.
 int ShellScriptInterpreter::execute_subshell(const std::string& subshell_content,
                                              bool preexpanded) {
+    return execute_subshell_body([&] {
+        return execute_block(parser->parse_into_lines(subshell_content), true, preexpanded);
+    });
+}
+
+int ShellScriptInterpreter::execute_subshell_body(cjsh::FunctionRef<int()> body) {
     pid_t pid = fork();
     if (pid == 0) {
         // without job control, stay in the shell's group so a group SIGINT reaches us.
@@ -571,8 +626,7 @@ int ShellScriptInterpreter::execute_subshell(const std::string& subshell_content
 
         int exit_code = 0;
         try {
-            exit_code =
-                execute_block(parser->parse_into_lines(subshell_content), true, preexpanded);
+            exit_code = body();
         } catch (...) {
             // Run the EXIT trap below, as bash and dash do after an error.
             exit_code = exec_utils::exception_exit_status();
@@ -639,7 +693,11 @@ int ShellScriptInterpreter::execute_function_call(const std::vector<std::string>
     flags::set_positional_parameters(func_params);
 
     int exit_code = 0;
-    if (function_definition->uses_subshell_body) {
+    if (function_definition->tree_list) {
+        exit_code =
+            execute_tree_list(*function_definition->tree_list, *function_definition->tree_source, 0,
+                              function_definition->tree_line, nullptr);
+    } else if (function_definition->uses_subshell_body) {
         std::ostringstream body_stream;
         for (size_t body_line_index = 0; body_line_index < function_definition->body_lines.size();
              ++body_line_index) {
@@ -766,7 +824,10 @@ int ShellScriptInterpreter::execute_cjsh_script(const std::string& path) {
     }
     std::stringstream buffer;
     buffer << file.rdbuf();
-    return execute_block(parser->parse_into_lines(buffer.str()));
+    if (Shell::legacy_execution()) {
+        return execute_block(parser->parse_into_lines(buffer.str()));
+    }
+    return execute_source(buffer.str());
 }
 
 // bypass pipeline construction only for text without compound-command syntax.
@@ -939,6 +1000,7 @@ int ShellScriptInterpreter::execute_block(const std::vector<std::string>& lines,
     // A nested block counts its own lines and validates its own lines.
     block_line_base = std::exchange(next_block_line_base, 0);
     const auto validation = std::exchange(next_block_validation, std::nullopt);
+    const bool single_pipeline = std::exchange(next_block_single_pipeline, false);
     const std::vector<std::string>& validated_lines = validation ? *validation : lines;
     struct AliasScope {
         bool& value;
@@ -950,20 +1012,7 @@ int ShellScriptInterpreter::execute_block(const std::vector<std::string>& lines,
     if (preexpanded) {
         aliases_preexpanded = *preexpanded;
     }
-    struct ValidationScope {
-        ShellScriptInterpreter* self;
-        bool previous;
-        ValidationScope(ShellScriptInterpreter* s, bool skip)
-            : self(s), previous(s->skip_validation_mode) {
-            if (skip) {
-                self->skip_validation_mode = true;
-            }
-        }
-
-        ~ValidationScope() {
-            self->skip_validation_mode = previous;
-        }
-    } validation_scope(this, skip_validation);
+    ValidationScope validation_scope(skip_validation_mode, skip_validation);
 
     if (shell) {
         shell->mark_terminal_dirty();
@@ -1041,8 +1090,12 @@ int ShellScriptInterpreter::execute_block(const std::vector<std::string>& lines,
         return evaluate_logical_condition_internal(condition, execute_simple_or_pipeline);
     };
 
+    // True for the next call of the line loop with a pipeline of the tree. Other
+    // calls, such as for a substitution body, split their text.
+    bool whole_pipeline = false;
     execute_simple_or_pipeline_impl = [&](const std::string& cmd_text,
                                           bool allow_semicolon_split) -> int {
+        const bool split_lists = !std::exchange(whole_pipeline, false);
         if (control_flow.pending()) {
             return control_flow.status();
         }
@@ -1069,7 +1122,7 @@ int ShellScriptInterpreter::execute_block(const std::vector<std::string>& lines,
             return !command.redirection_order.empty();
         };
 
-        if (parser &&
+        if (parser && split_lists &&
             (text.find("&&") != std::string::npos || text.find("||") != std::string::npos)) {
             std::vector<LogicalCommand> logical_cmds = parser->parse_logical_commands(text);
             bool has_logical_op = false;
@@ -1122,7 +1175,8 @@ int ShellScriptInterpreter::execute_block(const std::vector<std::string>& lines,
             }
         }
 
-        if (allow_semicolon_split && parser && text.find_first_of(";&") != std::string::npos) {
+        if (allow_semicolon_split && split_lists && parser &&
+            text.find_first_of(";&") != std::string::npos) {
             auto semicolon_commands = parser->parse_semicolon_commands(text);
 
             if (semicolon_commands.size() > 1) {
@@ -1175,26 +1229,10 @@ int ShellScriptInterpreter::execute_block(const std::vector<std::string>& lines,
         std::string arithmetic_command_expression;
         if (parser_parse_arithmetic_command_form(trimmed_text, negate_arithmetic_status,
                                                  arithmetic_command_expression)) {
-            if (config::is_posix_mode()) {
-                print_error({ErrorType::SYNTAX_ERROR,
-                             "arithmetic",
-                             "arithmetic commands are disabled in POSIX mode",
-                             {}});
-                return cjsh_env::posix_error_exit(2);
-            }
             try {
-                std::string expanded_expression = expand_all_substitutions(
-                    arithmetic_command_expression, execute_simple_or_pipeline);
-                if (parser != nullptr) {
-                    parser->expand_env_vars(expanded_expression);
-                }
-
-                long long result = evaluate_arithmetic_expression(expanded_expression);
-                int arithmetic_status = (result != 0) ? 0 : 1;
-                if (negate_arithmetic_status) {
-                    arithmetic_status = (arithmetic_status == 0) ? 1 : 0;
-                }
-                return set_last_status(arithmetic_status);
+                return execute_arithmetic_command(arithmetic_command_expression,
+                                                  negate_arithmetic_status,
+                                                  execute_simple_or_pipeline);
             } catch (const std::runtime_error& e) {
                 return handle_runtime_exception(text, e, current_line_number);
             }
@@ -1784,7 +1822,9 @@ int ShellScriptInterpreter::execute_block(const std::vector<std::string>& lines,
             line += lines[++line_index];
         }
 
-        std::vector<LogicalCommand> lcmds = parser->parse_logical_commands(line);
+        std::vector<LogicalCommand> lcmds = single_pipeline
+                                                ? std::vector<LogicalCommand>{{line, ""}}
+                                                : parser->parse_logical_commands(line);
         if (lcmds.empty()) {
             continue;
         }
@@ -1856,14 +1896,17 @@ int ShellScriptInterpreter::execute_block(const std::vector<std::string>& lines,
                 continue;
             }
 
-            auto semis = parser->parse_semicolon_commands(lc.command);
+            auto semis = single_pipeline ? std::vector<std::string>{lc.command}
+                                         : parser->parse_semicolon_commands(lc.command);
             if (semis.empty()) {
                 last_code = 0;
                 continue;
             }
             for (size_t k = 0; k < semis.size(); ++k) {
                 const std::string& semi = semis[k];
-                auto segs = shell_script_interpreter::detail::split_ampersand(semi);
+                auto segs = single_pipeline
+                                ? std::vector<std::string>{semi}
+                                : shell_script_interpreter::detail::split_ampersand(semi);
                 if (segs.empty()) {
                     segs.push_back(semi);
                 }
@@ -2031,7 +2074,14 @@ int ShellScriptInterpreter::execute_block(const std::vector<std::string>& lines,
                                 (!cmd_text.empty() && cmd_text[0] == '!' &&
                                  (cmd_text.size() == 1 ||
                                   std::isspace(static_cast<unsigned char>(cmd_text[1])))));
+                        tree_status_exempt = false;
+                        whole_pipeline = single_pipeline;
                         code = execute_simple_or_pipeline_impl(cmd_text, true);
+                        // A compound command from the tree applied errexit to its commands.
+                        if (std::exchange(tree_status_exempt, false)) {
+                            last_result_errexit_exempt = true;
+                            last_result_err_trap_handled = true;
+                        }
                     } catch (const std::runtime_error&) {
                         code = 1;
                     }
@@ -2543,8 +2593,8 @@ std::string ShellScriptInterpreter::expand_all_substitutions(
         if (shell && shell->get_shell_option(ShellOption::Errtrace)) {
             return shell->execute(command);
         }
-        // A body with a newline can hold more than one complete command.
-        if (command.find('\n') != std::string::npos && !Shell::legacy_execution()) {
+        // The syntax tree reads the body, as it reads a script.
+        if (!Shell::legacy_execution()) {
             return execute_source(command);
         }
         return executor(command);
@@ -2780,7 +2830,8 @@ std::string ShellScriptInterpreter::expand_all_substitutions(
                         CommandSubstitutionEvaluator::append_substitution_result(expanded_result,
                                                                                  in_quotes, out);
                     } else {
-                        out += expanded_result;
+                        out += in_quotes ? expanded_result
+                                         : escape_unquoted_operators(expanded_result);
                     }
                     i = j;
                     continue;

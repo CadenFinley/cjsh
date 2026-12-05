@@ -365,6 +365,10 @@ std::string job_display_text(const Command& cmd) {
     if (cmd.args.size() == 2 && cmd.args[0] == "__INTERNAL_BRACE_GROUP__") {
         return "{ " + cmd.args[1] + "; }";
     }
+    if (cmd.args.size() == 2 && cmd.args[0] == "__CJSH_TREE_COMMAND__" && shell &&
+        shell->get_interpreter() != nullptr) {
+        return shell->get_interpreter()->tree_node_text(cmd.args[1]);
+    }
     return join_arguments(cmd.args);
 }
 
@@ -2145,6 +2149,11 @@ namespace exec_utils {
 
 namespace {
 
+// The capture child and its parent, set in the child after fork. A later fork
+// from the capture child has another pid, so the check does not apply to it.
+pid_t g_capture_child = 0;
+pid_t g_capture_parent = 0;
+
 // capture a private child independently of interactive job tables. drain output
 // while the child runs so pipe capacity cannot block completion; polling additionally
 // supports progress, separate stderr, and interactive startup cancellation.
@@ -2179,6 +2188,7 @@ CommandOutput execute_with_stdout_capture_impl(const std::function<int()>& child
     // without job control, $(...) stays in the shell's group so a group SIGINT reaches it.
     const bool private_group =
         (shell && shell->is_job_control_enabled()) || static_cast<bool>(cancellation_callback);
+    const pid_t parent_pid = getpid();
     pid_t pid = fork();
     if (pid == -1) {
         cjsh_filesystem::close_pipe(pipefd);
@@ -2187,6 +2197,8 @@ CommandOutput execute_with_stdout_capture_impl(const std::function<int()>& child
     }
 
     if (pid == 0) {
+        g_capture_child = getpid();
+        g_capture_parent = parent_pid;
         cjsh_filesystem::safe_close(pipefd[0]);
         cjsh_filesystem::safe_close(stderr_pipefd[0]);
         if (private_group) {
@@ -2376,6 +2388,12 @@ CommandOutput execute_args_for_output_impl(const std::vector<std::string>& args,
 }
 
 }  // namespace
+
+void exit_if_capture_parent_gone() {
+    if (g_capture_child != 0 && getppid() != g_capture_parent && getpid() == g_capture_child) {
+        _exit(128 + SIGHUP);
+    }
+}
 
 int exception_exit_status() noexcept {
     if (SignalHandler::termination_signal() != 0) {

@@ -32,8 +32,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 #include "control_flow.h"
@@ -66,8 +68,15 @@ class ShellScriptInterpreter {
                       function_evaluator::SyntaxValidationCache* syntax_cache = nullptr);
     std::vector<std::string> parse_into_lines(const std::string& script);
     // Run each complete command of the source in turn. The syntax tree decides
-    // where each one ends. A command with a compound command runs on the legacy path.
-    int execute_source(const std::string& source);
+    // where each one ends and which branches to execute.
+    // FIRST_LINE counts the lines before source, for error line numbers. With
+    // ALIASES_EXPANDED, the text of its complete commands has its aliases expanded.
+    int execute_source(const std::string& source, size_t first_line = 0,
+                       bool aliases_expanded = false, bool skip_validation = false);
+    // Run the compound command that a pipeline stage names as __CJSH_TREE_COMMAND__ ID.
+    int run_tree_node(const std::string& id);
+    // The source text of that compound command, for job lists.
+    std::string tree_node_text(const std::string& id) const;
     bool needs_additional_input(const std::vector<std::string>& lines);
 
     enum class ErrorCategory : std::uint8_t {
@@ -215,6 +224,16 @@ class ShellScriptInterpreter {
     std::optional<int> last_substitution_exit_status;
     std::optional<int> pending_assignment_exit_status;
 
+    struct ValidationScope {
+        bool& mode;
+        bool previous;
+        ValidationScope(bool& mode, bool skip) : mode(mode), previous(mode) {
+            mode = mode || skip;
+        }
+        ~ValidationScope() {
+            mode = previous;
+        }
+    };
     bool skip_validation_mode = false;
     bool aliases_preexpanded = false;
     std::string error_source;
@@ -250,8 +269,35 @@ class ShellScriptInterpreter {
     // True after a fatal parameter expansion error. The script stops then.
     static bool parameter_expansion_failed();
     int execute_legacy_text(const std::string& text, size_t line_base);
+    // VALIDATION is the source text of the complete command, or null for the body
+    // of a compound command, which was validated with its complete command.
     int execute_tree_list(const syntax::List& list, std::string_view source, size_t begin,
-                          size_t line);
+                          size_t line, const std::string* validation);
+    // Run a compound command without its redirections. LINE counts the source
+    // lines before the command.
+    static int handle_runtime_exception(const std::string& text, const std::runtime_error& error,
+                                        size_t line);
+    int execute_arithmetic_command(const std::string& expression, bool negate,
+                                   cjsh::FunctionRef<int(const std::string&)> executor);
+    int execute_compound(const syntax::Command& command, std::string_view source, size_t line);
+    int execute_subshell_body(cjsh::FunctionRef<int()> body);
+    // The compound commands that pipeline stages name, by ID. Each entry lives while
+    // its pipeline runs. A forked child keeps a copy.
+    struct TreeNode {
+        const syntax::Command* command = nullptr;
+        std::string_view source;
+        size_t line = 0;
+    };
+    std::unordered_map<size_t, TreeNode> tree_nodes;
+    size_t next_tree_node = 0;
+    // True after run_tree_node ran a compound command other than a subshell. Its
+    // commands applied errexit and the ERR trap, so the status does not again.
+    bool tree_status_exempt = false;
+    // True when the next execute_block call gets one pipeline of the tree. It does
+    // not split its text again at ;, &&, ||, or &.
+    bool next_block_single_pipeline = false;
+    // True while a POSIX command runs whose alias the text expansion did not expand.
+    bool runtime_aliases = false;
     // The number of source lines before the text of the next execute_block call.
     // The tree dispatch sets it. Error line numbers count from it.
     size_t next_block_line_base = 0;

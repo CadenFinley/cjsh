@@ -42,7 +42,9 @@
 #include <utility>
 #include <vector>
 
+#include "exec.h"
 #include "interpreter.h"
+#include "numeric_utils.h"
 #include "parser_utils.h"
 #include "shell.h"
 #include "shell_env.h"
@@ -281,6 +283,18 @@ bool errexit_applies(int exit_code) {
     return errexit_stops(exit_code);
 }
 
+namespace {
+// Each interactive command starts with a fresh interrupt state.
+bool g_shell_interrupted = false;
+}  // namespace
+
+void clear_shell_interrupt() {
+    g_shell_interrupted = false;
+    if (shell && shell->executor) {
+        shell->executor->clear_foreground_interrupt();
+    }
+}
+
 int pending_signal_exit_code(const SignalProcessingResult& result) {
 #ifdef SIGTERM
     if (result.sigterm) {
@@ -295,14 +309,41 @@ int pending_signal_exit_code(const SignalProcessingResult& result) {
 #ifdef SIGINT
     if (result.sigint ||
         (SignalHandler::startup_interrupted() && !SignalHandler::executing_trap())) {
+        g_shell_interrupted = true;
         return 128 + SIGINT;
     }
 #endif
     return -1;
 }
 
+// dispatch pending signals at evaluation boundaries and preserve an explicit exit
+// override. no value means evaluation may continue, not a successful command result.
+std::optional<int> collect_pending_signal_exit_code() {
+    if (!shell) {
+        return std::nullopt;
+    }
+
+    SignalProcessingResult pending = shell->process_pending_signals();
+    int exit_code = pending_signal_exit_code(pending);
+    if (cjsh_env::exit_requested()) {
+        return numeric_utils::parse_exit_status_or(cjsh_env::get_shell_variable_value("EXIT_CODE"),
+                                                   exit_code < 0 ? 0 : exit_code, false);
+    }
+    if (exit_code < 0) {
+        return std::nullopt;
+    }
+    return exit_code;
+}
+
 bool is_terminating_signal_exit_code(int exit_code) {
-    return exit_code == 128 + SIGINT;
+    if (exit_code != 128 + SIGINT) {
+        return false;
+    }
+    if (g_shell_interrupted || SignalHandler::interrupt_pending()) {
+        return true;
+    }
+    return config::interactive_mode && shell && shell->is_job_control_enabled() &&
+           shell->executor && shell->executor->foreground_job_interrupted();
 }
 
 namespace {

@@ -28,12 +28,14 @@
 
 #include "command_substitution_evaluator.h"
 
+#include "error_out.h"
 #include "exec.h"
 #include "function_ref.h"
 #include "parser_utils.h"
 #include "shell.h"
 #include "string_utils.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <functional>
 #include <iostream>
@@ -49,6 +51,9 @@ std::pair<std::string, int> execute_command_for_substitution(
             (void)std::cout.flush();
             (void)fflush(nullptr);
 
+            if (shell) {
+                shell->set_shell_option(ShellOption::Verbose, false);
+            }
             int exit_code = read_exit_code_or(executor(command));
             (void)std::cout.flush();
             (void)std::cerr.flush();
@@ -58,6 +63,16 @@ std::pair<std::string, int> execute_command_for_substitution(
         },
         false, false);
 
+    // A shell string cannot hold a NUL byte. bash drops each one with a warning.
+    const auto nul = std::remove(output.output.begin(), output.output.end(), '\0');
+    if (nul != output.output.end()) {
+        output.output.erase(nul, output.output.end());
+        print_error({ErrorType::UNKNOWN_ERROR,
+                     ErrorSeverity::WARNING,
+                     "warning",
+                     "command substitution: ignored null byte in input",
+                     {}});
+    }
     std::string result = string_utils::trim_trailing_line_endings_copy(std::move(output.output));
     if (output.exit_code < 0) {
         return {"", 1};
@@ -225,7 +240,17 @@ bool CommandSubstitutionEvaluator::try_handle_backtick_substitution(const std::s
         return false;
     }
 
-    std::string cmd_content = input.substr(i + 1, backtick_end - i - 1);
+    // In a backquote, a backslash before $, `, or \ quotes it, and in double quotes
+    // also before ". The body is the text without those backslashes (POSIX, bash 5.3).
+    std::string cmd_content;
+    for (size_t k = i + 1; k < backtick_end; ++k) {
+        const char next = k + 1 < backtick_end ? input[k + 1] : '\0';
+        if (input[k] == '\\' &&
+            (next == '$' || next == '`' || next == '\\' || (in_double_quotes && next == '"'))) {
+            ++k;
+        }
+        cmd_content += input[k];
+    }
     auto [cmd_output, exit_code] = capture_command_output(cmd_content);
     result.outputs.push_back(cmd_output);
     result.exit_codes.push_back(exit_code);

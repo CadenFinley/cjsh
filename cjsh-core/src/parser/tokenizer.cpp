@@ -64,6 +64,7 @@ std::vector<std::string> Tokenizer::tokenize_command(const std::string& cmdline)
     int extglob_depth = 0;
     bool in_subst_literal = false;
 
+    const auto protect_single_quotes = [&] { return bracket_depth > 0 || config::is_posix_mode(); };
     bool token_saw_single = false;
     bool token_saw_double = false;
     bool token_saw_escape = false;
@@ -89,10 +90,10 @@ std::vector<std::string> Tokenizer::tokenize_command(const std::string& cmdline)
                     current_token = remove_escape_markers(current_token);
                 }
                 char quote_type =
-                    token_saw_double || (config::is_posix_mode() && token_saw_unquoted)
+                    token_saw_double || (protect_single_quotes() && token_saw_unquoted)
                         ? QUOTE_DOUBLE
                         : QUOTE_SINGLE;
-                if (config::is_posix_mode() && quote_type == QUOTE_SINGLE) {
+                if (protect_single_quotes() && quote_type == QUOTE_SINGLE) {
                     current_token = strip_noenv_sentinels(current_token).first;
                 }
                 tokens.push_back(create_quote_tag(quote_type, current_token));
@@ -172,14 +173,14 @@ std::vector<std::string> Tokenizer::tokenize_command(const std::string& cmdline)
             quote_char = c;
             if (c == '\'') {
                 token_saw_single = true;
-                if (config::is_posix_mode()) {
+                if (protect_single_quotes()) {
                     current_token += noenv_start();
                 }
             } else {
                 token_saw_double = true;
             }
         } else if (c == quote_char && in_quotes && !in_subst_literal) {
-            if (config::is_posix_mode() && quote_char == '\'') {
+            if (protect_single_quotes() && quote_char == '\'') {
                 current_token += noenv_end();
             }
             in_quotes = false;
@@ -293,8 +294,8 @@ std::vector<std::string> Tokenizer::tokenize_command(const std::string& cmdline)
 
             else if (c == ']' && i + 1 < cmdline_len && cmdline[i + 1] == ']' &&
                      bracket_depth > 0) {
-                bracket_depth--;
                 flush_current_token();
+                bracket_depth--;
                 tokens.push_back("]]");
                 i++;
             }

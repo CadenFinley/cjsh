@@ -66,8 +66,10 @@
 #include "shell_dialect.h"
 #include "shell_env.h"
 #include "string_utils.h"
+#include "syntax_tree.h"
 #include "tokenizer.h"
 #include "variable_expander.h"
+#include "word_scanner.h"
 
 // turn shell text into logical lines, expanded words, and command/redirection
 // records. parsing and expansion are interleaved here: execution-facing entry
@@ -1139,9 +1141,34 @@ std::string Parser::expand_aliases(const std::string& source) const {
     bool redirection_operand = false;
     std::vector<int> cases;
     std::function<std::string(const std::string&)> expand = [&](const std::string& input) {
+        std::vector<syntax::Span> documents;
+        if (input.find('<') != std::string::npos) {
+            for (const auto& region : syntax::scan_words(input).regions) {
+                if (region.kind == syntax::RegionKind::HereDocumentBody ||
+                    region.kind == syntax::RegionKind::HereDocumentDelimiter) {
+                    documents.push_back(region.span);
+                }
+            }
+        }
+        auto document = documents.begin();
         std::string output;
         for (size_t i = 0; i < input.size();) {
+            while (document != documents.end() && document->end <= i) {
+                ++document;
+            }
+            if (document != documents.end() && document->begin <= i) {
+                output.append(input, i, document->end - i);
+                i = document->end;
+                redirection_operand = false;
+                next_alias = false;
+                continue;
+            }
             const char c = input[i];
+            if (input.compare(i, 2, "\\\n") == 0) {
+                output.append(input, i, 2);
+                i += 2;
+                continue;
+            }
             if (std::isspace(static_cast<unsigned char>(c))) {
                 output += c;
                 ++i;
@@ -1182,11 +1209,17 @@ std::string Parser::expand_aliases(const std::string& source) const {
                 continue;
             }
             const size_t begin = i;
+            bool continued = false;
             bool quoted = false;
             char quote = '\0';
             for (; i < input.size(); ++i) {
                 const char ch = input[i];
                 if (ch == '\\' && quote != '\'') {
+                    if (i + 1 < input.size() && input[i + 1] == '\n') {
+                        continued = true;
+                        ++i;
+                        continue;
+                    }
                     quoted = true;
                     if (i + 1 < input.size()) {
                         ++i;
@@ -1223,7 +1256,18 @@ std::string Parser::expand_aliases(const std::string& source) const {
                     break;
                 }
             }
-            const std::string word = input.substr(begin, i - begin);
+            const std::string_view raw(input.data() + begin, i - begin);
+            std::string word(raw);
+            if (continued && !quoted) {
+                word.clear();
+                for (size_t k = 0; k < raw.size(); ++k) {
+                    if (raw[k] == '\\' && k + 1 < raw.size() && raw[k + 1] == '\n') {
+                        ++k;
+                    } else {
+                        word += raw[k];
+                    }
+                }
+            }
             const bool pattern = !cases.empty() && cases.back() == 1;
             const bool reserved =
                 !quoted && (word == "if" || word == "then" || word == "elif" || word == "else" ||
@@ -1245,7 +1289,7 @@ std::string Parser::expand_aliases(const std::string& source) const {
                              (alias->second.back() == ' ' || alias->second.back() == '\t');
                 continue;
             }
-            output += word;
+            output += raw;
             if (redirection_operand) {
                 redirection_operand = false;
                 continue;
@@ -1380,32 +1424,25 @@ std::vector<std::string> Parser::parse_command(const std::string& cmdline) {
 
     auto report_environment_expansion_error = [&](const std::runtime_error& error) {
         const std::string message = error.what();
-        if (config::is_posix_mode()) {
-            (void)cjsh_env::posix_error_exit(2);
-        }
         if (shell != nullptr && shell->get_shell_option(ShellOption::Nounset) &&
             message.find("parameter not set") != std::string::npos) {
-            if (!config::is_posix_mode()) {
-                (void)cjsh_env::parameter_error_exit();
-            }
             print_error({ErrorType::RUNTIME_ERROR,
                          ErrorSeverity::ERROR,
                          "parser",
                          message,
                          {"Disable 'set -u' or ensure all parameters are defined before "
                           "expansion."}});
-            return true;
+            throw ReportedExpansionError(message, cjsh_env::parameter_error_exit());
         }
         if (config::is_posix_mode()) {
             print_error({ErrorType::RUNTIME_ERROR, "parser", message, {}});
-            return true;
+            throw ReportedExpansionError(message, cjsh_env::posix_error_exit(2));
         }
         print_error({ErrorType::RUNTIME_ERROR,
                      ErrorSeverity::WARNING,
                      "parser",
                      "Error expanding environment variables: " + message,
                      {"Check that referenced variables are set or properly quoted."}});
-        return false;
     };
 
     auto expand_env_value = [&](const std::string& value) -> std::string {
@@ -1416,9 +1453,7 @@ std::vector<std::string> Parser::parse_command(const std::string& cmdline) {
                 try {
                     noenv_stripped = variableExpander->resolve_parameter_value(parameter_name);
                 } catch (const std::runtime_error& e) {
-                    if (report_environment_expansion_error(e)) {
-                        throw;
-                    }
+                    report_environment_expansion_error(e);
                 }
                 (void)strip_subst_literal_markers(noenv_stripped);
                 return noenv_stripped;
@@ -1431,9 +1466,7 @@ std::vector<std::string> Parser::parse_command(const std::string& cmdline) {
                     variableExpander->expand_env_vars(noenv_stripped);
                 }
             } catch (const std::runtime_error& e) {
-                if (report_environment_expansion_error(e)) {
-                    throw;
-                }
+                report_environment_expansion_error(e);
             }
             (void)strip_subst_literal_markers(noenv_stripped);
             return noenv_stripped;
@@ -1503,9 +1536,7 @@ std::vector<std::string> Parser::parse_command(const std::string& cmdline) {
             try {
                 variableExpander->expand_word(expanded_value, expanded_bytes[arg_index]);
             } catch (const std::runtime_error& error) {
-                if (report_environment_expansion_error(error)) {
-                    throw;
-                }
+                report_environment_expansion_error(error);
             }
         } else {
             expanded_value = expand_env_value(qi.value);
@@ -1580,6 +1611,22 @@ std::vector<Command> Parser::parse_pipeline(const std::string& command) {
 
     for (size_t i = 0; i < command.length(); ++i) {
         const char ch = command[i];
+        // Substitution output is data. A | in it does not split the pipeline.
+        if (ch == '\x1E' && !delimiters.in_quotes) {
+            const std::string* end_marker = nullptr;
+            if (command.compare(i, subst_literal_start().size(), subst_literal_start()) == 0) {
+                end_marker = &subst_literal_end();
+            } else if (command.compare(i, noenv_start().size(), noenv_start()) == 0) {
+                end_marker = &noenv_end();
+            }
+            const size_t end =
+                end_marker != nullptr ? command.find(*end_marker, i + 1) : std::string::npos;
+            if (end != std::string::npos) {
+                current.append(command, i, end + end_marker->size() - i);
+                i = end + end_marker->size() - 1;
+                continue;
+            }
+        }
         if (delimiters.update_quote(ch) || delimiters.in_quotes) {
             current += ch;
             continue;

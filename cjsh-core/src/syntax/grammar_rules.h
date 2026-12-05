@@ -47,7 +47,7 @@ struct GrammarRules {
     bool pipe_stderr = false;                // |&
     bool redirect_output_and_error = false;  // &> and &>>
     bool process_substitution = false;       // <( list ) and >( list )
-    bool case_fallthrough = false;           // ;& and ;;&
+    bool case_continue_matching = false;     // ;;& (;& is in POSIX.1-2024)
     bool auto_background = false;            // &^ and &^! after a command
     // ${a[0]}, ${x:1:2}, ${x/a/b}, ${!x}, ${x^^}, ${x,,}, and ${x@Q}
     bool bash_parameter_operators = false;
@@ -67,6 +67,10 @@ struct GrammarRules {
 };
 
 GrammarRules grammar_rules(config::ShellDialect dialect, bool extended_glob);
+
+// Execution recognizes extensions so the runtime validator can report them.
+// The dialect still determines quoting and the meaning of ordinary words.
+GrammarRules with_runtime_extensions(GrammarRules rules);
 
 // The rules for the current dialect and extglob option.
 GrammarRules current_grammar_rules();

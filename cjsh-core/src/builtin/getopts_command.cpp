@@ -32,16 +32,26 @@
 
 #include <cstdlib>
 #include <string>
+#include <utility>
 #include <vector>
 #include "error_out.h"
 #include "flags.h"
 #include "interpreter.h"
+#include "readonly_command.h"
 #include "shell.h"
 #include "shell_env.h"
 
 namespace {
 
-void set_special_var(Shell* shell, const std::string& key, const std::string& value) {
+// A readonly result variable keeps its value and makes getopts return status 2.
+bool g_readonly_destination = false;
+
+void set_special_var(Shell* shell, const std::string& key, const std::string& value,
+                     bool name_destination = false) {
+    if (!readonly_manager_can_assign(key, "getopts")) {
+        g_readonly_destination = g_readonly_destination || name_destination || key == "OPTARG";
+        return;
+    }
     (void)cjsh_env::set_shell_or_local_variable_value(shell, key, value);
 }
 
@@ -50,7 +60,11 @@ void set_special_var(Shell* shell, const std::string& key, int value) {
 }
 
 void unset_special_var(Shell* shell, const std::string& key) {
-    (void)cjsh_env::unset_shell_or_local_variable_value(shell, key);
+    if (readonly_manager_can_assign(key, "getopts")) {
+        (void)cjsh_env::unset_shell_or_local_variable_value(shell, key);
+    } else {
+        g_readonly_destination = true;
+    }
 }
 
 void set_getopts_pos(int value) {
@@ -59,7 +73,15 @@ void set_getopts_pos(int value) {
 
 }  // namespace
 
+int getopts_parse(const std::vector<std::string>& args, Shell* shell);
+
 int getopts_command(const std::vector<std::string>& args, Shell* shell) {
+    g_readonly_destination = false;
+    const int status = getopts_parse(args, shell);
+    return std::exchange(g_readonly_destination, false) ? 2 : status;
+}
+
+int getopts_parse(const std::vector<std::string>& args, Shell* shell) {
     if (builtin_handle_help(args,
                             {"Usage: getopts OPTSTRING NAME [ARG ...]",
                              "Parse positional parameters as options, storing results in NAME.",
@@ -156,7 +178,7 @@ int getopts_command(const std::vector<std::string>& args, Shell* shell) {
 
     size_t opt_pos = optstring.find(opt);
     if (opt_pos == std::string::npos) {
-        set_special_var(shell, name, "?");
+        set_special_var(shell, name, "?", true);
 
         std::string optarg_val(1, opt);
         set_special_var(shell, "OPTARG", optarg_val);
@@ -169,7 +191,7 @@ int getopts_command(const std::vector<std::string>& args, Shell* shell) {
         set_getopts_pos(char_index);
 
         if (!optstring.empty() && optstring[0] == ':') {
-            set_special_var(shell, name, "?");
+            set_special_var(shell, name, "?", true);
             return 0;
         }
 
@@ -179,7 +201,7 @@ int getopts_command(const std::vector<std::string>& args, Shell* shell) {
     }
 
     std::string opt_val(1, opt);
-    set_special_var(shell, name, opt_val);
+    set_special_var(shell, name, opt_val, true);
 
     if (opt_pos + 1 < optstring.size() && optstring[opt_pos + 1] == ':') {
         std::string optarg;
@@ -195,14 +217,14 @@ int getopts_command(const std::vector<std::string>& args, Shell* shell) {
                 optind++;
             } else {
                 if (!optstring.empty() && optstring[0] == ':') {
-                    set_special_var(shell, name, ":");
+                    set_special_var(shell, name, ":", true);
                     set_special_var(shell, "OPTARG", opt_val);
                 } else {
                     print_error({ErrorType::INVALID_ARGUMENT,
                                  "getopts",
                                  std::string("option requires an argument -- ") + opt,
                                  {}});
-                    set_special_var(shell, name, "?");
+                    set_special_var(shell, name, "?", true);
                     set_special_var(shell, "OPTARG", opt_val);
                 }
                 set_special_var(shell, "OPTIND", optind);

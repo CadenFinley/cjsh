@@ -96,6 +96,10 @@ int evaluate_expression(const std::vector<std::string>& tokens) {
                 return arg1 != arg2 ? 0 : 1;
             }
             return g_pattern_matcher.matches_pattern(arg1, arg2) ? 1 : 0;
+        } else if (op == "<") {
+            return std::strcoll(arg1.c_str(), arg2.c_str()) < 0 ? 0 : 1;
+        } else if (op == ">") {
+            return std::strcoll(arg1.c_str(), arg2.c_str()) > 0 ? 0 : 1;
         } else if (op == "=~") {
             try {
                 std::regex re(arg2);
@@ -120,9 +124,9 @@ int evaluate_expression(const std::vector<std::string>& tokens) {
 }
 
 bool is_binary_op(const std::string& op) {
-    return op == "=" || op == "==" || op == "!=" || op == "=~" || op == "-eq" || op == "-ne" ||
-           op == "-lt" || op == "-le" || op == "-gt" || op == "-ge" || op == "-ef" || op == "-nt" ||
-           op == "-ot";
+    return op == "=" || op == "==" || op == "!=" || op == "<" || op == ">" || op == "=~" ||
+           op == "-eq" || op == "-ne" || op == "-lt" || op == "-le" || op == "-gt" || op == "-ge" ||
+           op == "-ef" || op == "-nt" || op == "-ot";
 }
 
 }  // namespace

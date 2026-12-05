@@ -458,4 +458,82 @@ else
   exit 1
 fi
 
+
+# Test 41: Substitution output with | must not run as a pipeline
+INJECT_PIPE=$("$CJSH_PATH" -c 'echo $(echo "a | echo INJECTED"); x=$(echo "b | echo INJECTED"); echo $x' 2>&1)
+EXPECTED_INJECT_PIPE='a | echo INJECTED
+b | echo INJECTED'
+if [ "$INJECT_PIPE" = "$EXPECTED_INJECT_PIPE" ]; then
+  echo "PASS: substitution output with | stays data"
+else
+  echo "FAIL: substitution output ran as a pipeline (got: $INJECT_PIPE)"
+  exit 1
+fi
+
+# Test 41b: An extglob group in the value of ${x:-word} stays a pattern
+GLOB_DIR=$(mktemp -d "${TMPDIR:-/tmp}/cjsh_glob.XXXXXX")
+GLOB_DEFAULT=$(cd "$GLOB_DIR" && touch foo.py bar.py spam.py && "$CJSH_PATH" -c 'shopt -s extglob
+echo ${undef:-@(foo|bar).py}' 2>&1)
+rm -rf "$GLOB_DIR"
+if [ "$GLOB_DEFAULT" = "bar.py foo.py" ]; then
+  echo "PASS: extglob group in a parameter default value"
+else
+  echo "FAIL: extglob group in a parameter default value (got: $GLOB_DEFAULT)"
+  exit 1
+fi
+
+# Test 42: The value of ${x:-word} must not run as a pipeline or redirect
+INJECT_DIR=$(mktemp -d "${TMPDIR:-/tmp}/cjsh_inject.XXXXXX")
+INJECT_DEFAULT=$(cd "$INJECT_DIR" && "$CJSH_PATH" -c 'y="a | echo INJECTED"; echo ${x:-$y}; echo ${x:-$(echo "b > created")}; printf "<%s>" ${x:-c|d} ${x:-"e f"}; echo' 2>&1)
+EXPECTED_INJECT_DEFAULT='a | echo INJECTED
+b > created
+<c|d><e f>'
+if [ "$INJECT_DEFAULT" = "$EXPECTED_INJECT_DEFAULT" ] && [ ! -e "$INJECT_DIR/created" ]; then
+  echo "PASS: parameter default value stays data"
+else
+  echo "FAIL: parameter default value ran as syntax (got: $INJECT_DEFAULT)"
+  rm -rf "$INJECT_DIR"
+  exit 1
+fi
+rm -rf "$INJECT_DIR"
+
+
+# Test 43: Command substitution drops NUL bytes with a warning, as bash does
+NUL_OUT=$("$CJSH_PATH" -c 'a=$(printf "a\000b"); b=`printf ":\000:"`; echo "${#a} $a ${#b} $b"' 2>/dev/null)
+NUL_ERR=$("$CJSH_PATH" -c 'a=$(printf "a\000b")' 2>&1 >/dev/null)
+if [ "$NUL_OUT" = "2 ab 2 ::" ] && [ "$NUL_ERR" = "cjsh: warning: command substitution: ignored null byte in input" ]; then
+  echo "PASS: command substitution drops NUL bytes"
+else
+  echo "FAIL: NUL bytes in command substitution (got: $NUL_OUT / $NUL_ERR)"
+  exit 1
+fi
+
+# Test 44: A substitution child ends when its parent shell is killed
+"$CJSH_PATH" -c 'x=$(while :; do :; done); echo "$x"' >/dev/null 2>&1 &
+ORPHAN_PARENT=$!
+ORPHAN_CHILD=""
+tries=0
+while [ -z "$ORPHAN_CHILD" ] && [ $tries -lt 50 ]; do
+  ORPHAN_CHILD=$(ps -A -o pid= -o ppid= | awk -v p="$ORPHAN_PARENT" '$2 == p { print $1; exit }')
+  [ -z "$ORPHAN_CHILD" ] && sleep 0.1
+  tries=$((tries + 1))
+done
+kill -9 "$ORPHAN_PARENT" 2>/dev/null
+wait "$ORPHAN_PARENT" 2>/dev/null
+tries=0
+while [ -n "$ORPHAN_CHILD" ] && kill -0 "$ORPHAN_CHILD" 2>/dev/null && [ $tries -lt 50 ]; do
+  sleep 0.1
+  tries=$((tries + 1))
+done
+if [ -z "$ORPHAN_CHILD" ]; then
+  echo "FAIL: no command substitution child found"
+  exit 1
+elif kill -0 "$ORPHAN_CHILD" 2>/dev/null; then
+  kill -9 "$ORPHAN_CHILD" 2>/dev/null
+  echo "FAIL: command substitution child kept running after its parent was killed"
+  exit 1
+else
+  echo "PASS: command substitution child ends with its parent"
+fi
+
 exit 0
