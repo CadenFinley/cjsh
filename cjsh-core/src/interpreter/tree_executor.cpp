@@ -45,6 +45,7 @@
 #include "parser.h"
 #include "parser_utils.h"
 #include "shell.h"
+#include "shell_dialect.h"
 #include "shell_env.h"
 #include "syntax_parser.h"
 #include "syntax_tree.h"
@@ -507,23 +508,46 @@ int ShellScriptInterpreter::execute_source(const std::string& source) {
     int status = 0;
     for (;;) {
         std::optional<syntax::List> command;
+        size_t end = 0;
+        bool legacy_only = false;  // the tree parser rejected this command
         try {
             command = tree->next_complete_command();
+            end = base + tree->offset();
         } catch (const syntax::SyntaxError&) {
-            // The legacy path reports the error, or runs what it accepts.
-            return execute_legacy_text(source.substr(begin), line);
+            // The rules rejected an extension that the legacy path can run, such as
+            // [[ ]] in POSIX mode. The native rules find where that command ends, and
+            // only that command runs on the legacy path.
+            std::optional<syntax::List> native_command;
+            if (tree->rejected_extension()) {
+                syntax::Parser native(
+                    std::string_view(source).substr(begin),
+                    syntax::grammar_rules(config::ShellDialect::Cjsh, rules.extended_glob));
+                try {
+                    native_command = native.next_complete_command();
+                    end = begin + native.offset();
+                } catch (const syntax::SyntaxError&) {
+                    native_command.reset();
+                }
+            }
+            if (!native_command) {
+                // The legacy path reports the error, or runs what it accepts.
+                return execute_legacy_text(source.substr(begin), line);
+            }
+            legacy_only = true;
+            // The parser stopped inside the command, so a new one reads the rest.
+            base = end;
+            tree.emplace(std::string_view(source).substr(base), rules);
         }
-        if (!command) {
+        if (!command && !legacy_only) {
             return status;
         }
-        const size_t end = base + tree->offset();
         const std::string_view view = std::string_view(source).substr(base);
         const size_t text_line = line;
         line += static_cast<size_t>(std::count(source.begin() + static_cast<std::ptrdiff_t>(begin),
                                                source.begin() + static_cast<std::ptrdiff_t>(end),
                                                '\n'));
         input_stop_depth = 0;
-        if (runs_on_tree(*command, view)) {
+        if (!legacy_only && runs_on_tree(*command, view)) {
             log_execution_path("tree");
             status = execute_tree_list(*command, view, begin - base, text_line);
         } else {

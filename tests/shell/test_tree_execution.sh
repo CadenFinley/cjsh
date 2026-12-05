@@ -353,5 +353,20 @@ check "\$'...' in a backquote" "q
 [a	b]" "x=\`echo \$'q'\`; echo \"\$x\"
 x=\`printf '[%s]' \$'a\\tb'\`; echo \"\$x\"" "command file stdin"
 
+# POSIX mode: the legacy path runs a case with ;&, which the tree rules reject.
+# Only that command runs there. The next command and its substitution body run
+# from the tree again.
+printf '%s\n' 'case a in' 'a) echo a;&' 'b) echo b;;' 'esac' 'x=$(' 'echo two' '); echo "$x"' \
+    > "$work/fallthrough.sh"
+rm -f "$log"
+actual=$(CJSH_EXECUTION_PATH_LOG=$log "$CJSH_PATH" --no-config --posix "$work/fallthrough.sh" 2>&1)
+paths=$(tr '\n' ' ' < "$log")
+if [ "$actual" = "$(printf 'a\nb\ntwo')" ] && [ "$paths" = "legacy tree tree " ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: a POSIX case with ;& (paths <%s>)\n%s\n' "$paths" "$actual"
+    FAILED=$((FAILED + 1))
+fi
+
 printf 'CJSH_TEST_COUNTS passed=%s failed=%s skipped=0\n' "$PASSED" "$FAILED"
 [ "$FAILED" -eq 0 ]

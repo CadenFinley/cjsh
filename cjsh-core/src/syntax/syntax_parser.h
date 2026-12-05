@@ -99,6 +99,11 @@ class Parser {
         return peeked_ ? peeked_->span.begin : pos_;
     }
 
+    // True when the last syntax error rejected an extension that the rules leave out.
+    bool rejected_extension() const {
+        return not_available_;
+    }
+
     // The number of calls to the interrupt check.
     size_t interrupt_checks() const {
         return interrupt_checks_;
