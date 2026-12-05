@@ -66,6 +66,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - In `--posix` mode, an alias in an `if`, a loop, or a function body expands, as in bash. Before this change, `alias x="echo hi"` followed by `if true; then x; fi` reported `x: command not found`.
 - A `;` or `&&` in a backquote substitution no longer splits the command, so `` echo `true; echo a` `` prints `a`. Before this change, it printed `` `true `` and `` a` ``.
 - The body of a backquote substitution loses the backslash before `$`, `` ` ``, and `\`, and in double quotes before `"`, as POSIX specifies. A nested backquote with a here-document now runs.
+- Each command substitution body runs from the syntax tree, also a body on one line. `` x=`cat <(echo hi); echo q` `` no longer hangs.
 - Command substitution drops each NUL byte from its output and prints a warning, as bash does. Before this change, the value kept the NUL byte, and `${a#?}` could not remove it, so a loop that removed one character at a time did not end.
 - A command substitution child that runs shell commands ends when its parent shell is gone. Before this change, the child of a killed shell could run for hours.
 

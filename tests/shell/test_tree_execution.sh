@@ -688,5 +688,25 @@ inner
 E
 \``; y=`echo \$HOME`; z=`printf %s a\\\\b`; printf "[%s] [%s] [%s]\\n" "$x" "$y" "$z"' "command file stdin"
 
+# C3b: each substitution body runs from the tree. A process substitution in a
+# backquote hung on the legacy path. Run it in its own process group with a limit.
+actual=$(python3 -c '
+import os, signal, subprocess, sys
+p = subprocess.Popen([sys.argv[1], "--no-config", "-c", sys.argv[2]], stdin=subprocess.DEVNULL,
+                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+try:
+    print(p.communicate(timeout=10)[0].decode(), end="")
+except subprocess.TimeoutExpired:
+    os.killpg(p.pid, signal.SIGKILL)
+    p.wait()
+    print("TIMEOUT")' "$CJSH_PATH" 'x=`cat <(echo hi); echo q`; echo "[$x]"')
+if [ "$actual" = "[hi
+q]" ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: a process substitution in a backquote: <%s>\n' "$actual"
+    FAILED=$((FAILED + 1))
+fi
+
 printf 'CJSH_TEST_COUNTS passed=%s failed=%s skipped=0\n' "$PASSED" "$FAILED"
 [ "$FAILED" -eq 0 ]

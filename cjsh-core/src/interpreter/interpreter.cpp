@@ -2590,8 +2590,8 @@ std::string ShellScriptInterpreter::expand_all_substitutions(
         if (shell && shell->get_shell_option(ShellOption::Errtrace)) {
             return shell->execute(command);
         }
-        // A body with a newline can hold more than one complete command.
-        if (command.find('\n') != std::string::npos && !Shell::legacy_execution()) {
+        // The syntax tree reads the body, as it reads a script.
+        if (!Shell::legacy_execution()) {
             return execute_source(command);
         }
         return executor(command);
