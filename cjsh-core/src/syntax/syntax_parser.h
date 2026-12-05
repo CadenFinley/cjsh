@@ -222,9 +222,10 @@ class Parser {
     // A completeness check reads these. For each open compound list, by the
     // offset of the list, resume_ holds the offset after its last complete line.
     std::unordered_map<size_t, size_t>* resume_ = nullptr;
-    bool open_here_document_ = false;     // a here-document body ended at the end of the source
-    mutable bool not_available_ = false;  // the rules rejected an extension
-    size_t continuation_end_ = 0;         // the offset after the last line continuation
+    bool open_here_document_ = false;      // a here-document body ended at the end of the source
+    mutable bool not_available_ = false;   // the rules rejected an extension
+    size_t continuation_end_ = 0;          // the offset after the last line continuation
+    std::optional<size_t> newline_error_;  // the offset of an unexpected newline
 };
 
 // Tells when a text that grows one line at a time holds complete commands. Each

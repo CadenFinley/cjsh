@@ -554,6 +554,10 @@ void test_completeness() {
              Row{"fi\n", "C"},
              Row{"echo )\n", "C"},
              Row{"if true; then fi\n", "C"},
+             // An unexpected newline at the end of the text is an error, as in bash.
+             Row{"echo <\necho next\n", "CC"},
+             Row{"for\n", "C"},
+             Row{"cat <<\n", "C"},
          }) {
         for (const auto& rules : {native(), posix()}) {
             const std::string actual = verdicts(row.source, rules);

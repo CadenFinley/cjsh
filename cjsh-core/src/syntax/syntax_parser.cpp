@@ -1260,6 +1260,9 @@ void Parser::unexpected(const Token& token, const std::string& expected) {
     if (!expected.empty()) {
         message += " (expected " + expected + ")";
     }
+    if (token.kind == TokenKind::Newline) {
+        newline_error_ = token.span.begin;
+    }
     fail(message, token.span.begin);
 }
 
@@ -1758,15 +1761,16 @@ bool CompletenessCheck::complete(std::string_view text, const GrammarRules& rule
         while (parser.next_complete_command()) {
             empty_ = false;
         }
-    } catch (const SyntaxError&) {
+    } catch (const SyntaxError& error) {
         if (parser.not_available_ && !extended_) {
             extended_ = true;
             resume_.clear();
             return complete(text, rules);
         }
         empty_ = false;
-        // An error before the end of the text stays when more lines come.
-        return parser.pos_ < text.size();
+        // An error before the end of the text stays when more lines come. An
+        // unexpected newline is such an error, also when it ends the text.
+        return parser.pos_ < text.size() || parser.newline_error_ == error.offset();
     }
     // A line continuation at the end joins the next line to this one.
     return !parser.open_here_document_ && parser.continuation_end_ != text.size();
