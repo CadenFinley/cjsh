@@ -2348,6 +2348,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#prompt-refresh" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        prompt-refresh
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -3145,6 +3156,7 @@ without printing a literal newline).</p>
 - <code>auto-tab</code> - Configure automatic tab completion
 - <code>prompt-newline</code> - Force a blank line after each command
 - <code>right-prompt-follow-cursor</code> - Keep the inline right prompt aligned with the active cursor row
+- <code>prompt-refresh</code> - Redraw the prompt at an interval while you edit (<code>&lt;seconds|off|status&gt;</code>, default: off)
 - <code>agent-mode</code> - Configure user-provided executors for agent assistance
 - <code>keybind</code> - Inspect or modify key bindings (changes apply immediately; add to <code>~/.cjshrc</code> to persist)
 - <code>generate-env</code> - Create or overwrite ~/.cjshenv (use <code>--alt</code> for <code>~/.config/cjsh/.cjshenv</code>)
@@ -3794,6 +3806,22 @@ up to 50 history suggestions.</p>
 </span><span id="__span-144-3"><a id="__codelineno-144-3" name="__codelineno-144-3" href="#__codelineno-144-3"></a>cjshopt<span class="w"> </span>right-prompt-follow-cursor<span class="w"> </span>status
 </span></code></pre></div>
 <p>Enabling the toggle keeps status blocks such as clocks or Git metadata aligned with the active input line, which is especially helpful for long pipelines that wrap across multiple rows.</p>
+<h4 id="prompt-refresh">prompt-refresh</h4>
+<p>Redraw the prompt at a fixed interval while you edit. Use it for clocks such as <code>\t</code> or to keep the
+<code>\g</code> Git segment current. The feature is disabled by default.</p>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-145-1"><a id="__codelineno-145-1" name="__codelineno-145-1" href="#__codelineno-145-1"></a>cjshopt<span class="w"> </span>prompt-refresh<span class="w"> </span>&lt;seconds<span class="p">|</span>off<span class="p">|</span>status&gt;
+</span></code></pre></div>
+<p>Examples:</p>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-146-1"><a id="__codelineno-146-1" name="__codelineno-146-1" href="#__codelineno-146-1"></a>cjshopt<span class="w"> </span>prompt-refresh<span class="w"> </span><span class="m">1</span><span class="w">       </span><span class="c1"># Redraw every second</span>
+</span><span id="__span-146-2"><a id="__codelineno-146-2" name="__codelineno-146-2" href="#__codelineno-146-2"></a>cjshopt<span class="w"> </span>prompt-refresh<span class="w"> </span>off<span class="w">     </span><span class="c1"># Disable live refresh</span>
+</span><span id="__span-146-3"><a id="__codelineno-146-3" name="__codelineno-146-3" href="#__codelineno-146-3"></a>cjshopt<span class="w"> </span>prompt-refresh<span class="w"> </span>status<span class="w">  </span><span class="c1"># Show the current interval</span>
+</span></code></pre></div>
+<p>At each interval, cjsh expands <code>PS1</code> and <code>RPS1</code>/<code>RPROMPT</code> again. It redraws only when the text
+changed, and it keeps your pending input and cursor. The refresh does not run <code>PROMPT_COMMAND</code> or
+<code>precmd</code> hooks. While a menu is open or input is queued, the refresh waits.</p>
+<p>The Git segment shows the last known status at once. When that status is old, a background
+<code>git status</code> updates it for the next refresh. In large repositories, use a longer interval.
+The setting is ignored in non-interactive, <code>--secure</code>, and <code>--posix</code> sessions.</p>
 
 
 

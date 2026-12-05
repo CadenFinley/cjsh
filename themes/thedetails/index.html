@@ -1341,6 +1341,7 @@ tags freely; the parser keeps a stack so <code>[b][color=hotpink]...[/color][/b]
 <p>Use <code>cjshopt</code> to control how the prompt behaves after command execution:</p>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>cjshopt<span class="w"> </span>prompt-newline<span class="w"> </span>on<span class="p">|</span>off<span class="w">                 </span><span class="c1"># Always print a blank line after commands</span>
 </span><span id="__span-4-2"><a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a>cjshopt<span class="w"> </span>right-prompt-follow-cursor<span class="w"> </span>on<span class="p">|</span>off<span class="w">     </span><span class="c1"># Make the inline right prompt follow the cursor row</span>
+</span><span id="__span-4-3"><a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a>cjshopt<span class="w"> </span>prompt-refresh<span class="w"> </span>&lt;seconds<span class="p">|</span>off&gt;<span class="w">          </span><span class="c1"># Redraw the prompt while you edit, such as for \t</span>
 </span></code></pre></div>
 <p>Each toggle prints guidance on how to persist the setting. Add the chosen command to <code>~/.cjshrc</code>
 to make it stick.</p>
