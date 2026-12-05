@@ -50,12 +50,28 @@ std::unique_ptr<Shell> shell;
 
 namespace {
 
-// The debug build has sanitizers, so a time limit there is 10 times as long.
-#ifdef NDEBUG
-constexpr double kTimeScale = 1.0;
-#else
-constexpr double kTimeScale = 10.0;
-#endif
+// The time of one call of function, in seconds. A time check compares two inputs
+// on the same machine, so that a slow test machine does not change the result.
+// Each batch repeats the call for at least 10 ms, and the shortest of three
+// batches counts, so that a short call or one pause does not decide the check.
+template <typename Function>
+double fastest_run(Function&& function) {
+    double best = 0;
+    for (int batch = 0; batch < 3; ++batch) {
+        const auto start = std::chrono::steady_clock::now();
+        size_t calls = 0;
+        double seconds = 0;
+        do {
+            function();
+            ++calls;
+            seconds =
+                std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+        } while (seconds < 0.01);
+        const double per_call = seconds / static_cast<double>(calls);
+        best = batch == 0 ? per_call : std::min(best, per_call);
+    }
+    return best;
+}
 
 bool expect(bool condition, const char* message) {
     if (!condition) {
@@ -444,36 +460,45 @@ bool test_lexer_quotes() {
                     "an escaped or commented $( or ` is no substitution") &&
              ok;
     }
-    // One scan for each line: 3,000 escaped $( do not scan the line 3,000 times.
-    std::string escaped = "true";
-    for (int i = 0; i < 3000; ++i) {
-        escaped += " \\$(a";
-    }
-    const auto start = std::chrono::steady_clock::now();
-    (void)interpreter->validate_parameter_expansions({escaped});
-    const double seconds =
-        std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-    ok = expect(seconds < 0.5 * kTimeScale, "escaped substitutions validate in less than 0.5 s") &&
+    // One scan for each line. A line 4 times as long must take less than 8 times as
+    // long. A scan for each occurrence takes about 16 times as long.
+    const auto line_of = [](const char* item, int count) {
+        std::string line = "true";
+        for (int i = 0; i < count; ++i) {
+            line += item;
+        }
+        return line;
+    };
+    const auto grows_linearly = [&](const char* item, auto&& validate) {
+        const std::string small = line_of(item, 750);
+        const std::string large = line_of(item, 3000);
+        const double small_seconds = fastest_run([&] { (void)validate(small); });
+        const double large_seconds = fastest_run([&] { (void)validate(large); });
+        return large_seconds < 8 * small_seconds;
+    };
+    ok = expect(grows_linearly(" \\$(a",
+                               [&](const std::string& line) {
+                                   return interpreter->validate_parameter_expansions({line});
+                               }),
+                "escaped substitutions validate in linear time") &&
          ok;
-    std::string redirections = "true";
-    std::string arrays = "true";
-    for (int i = 0; i < 3000; ++i) {
-        redirections += " >/dev/null";
-        arrays += " a=(1)";
-    }
-    const auto redirection_start = std::chrono::steady_clock::now();
-    (void)interpreter->validate_redirection_syntax({redirections});
-    (void)interpreter->validate_array_syntax({arrays});
-    const double redirection_seconds =
-        std::chrono::duration<double>(std::chrono::steady_clock::now() - redirection_start).count();
-    ok = expect(redirection_seconds < 0.5 * kTimeScale,
-                "3,000 redirections and array literals validate in less than 0.5 s") &&
+    ok = expect(grows_linearly(" >/dev/null",
+                               [&](const std::string& line) {
+                                   return interpreter->validate_redirection_syntax({line});
+                               }),
+                "redirections validate in linear time") &&
+         ok;
+    ok = expect(grows_linearly(" a=(1)",
+                               [&](const std::string& line) {
+                                   return interpreter->validate_array_syntax({line});
+                               }),
+                "array literals validate in linear time") &&
          ok;
     ok = expect(has_code(interpreter->validate_parameter_expansions({"echo $(date"}), "SYN005") &&
                     has_code(interpreter->validate_parameter_expansions({"echo `date"}), "SYN006"),
                 "an open substitution is still an error") &&
          ok;
-    // The token cache of extract_next_token keys on the dialect rules too.
+    // extract_next_token reads the tokens with the rules of the current dialect.
     const auto tokens_of = [](const std::string& text) {
         std::vector<std::string> tokens;
         size_t cursor = 0;

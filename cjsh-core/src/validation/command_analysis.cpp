@@ -35,8 +35,10 @@
 #include <functional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 #include "builtin.h"
@@ -44,7 +46,6 @@
 #include "command_lookup.h"
 #include "quote_info.h"
 #include "shell.h"
-#include "shell_dialect.h"
 #include "shell_env.h"
 #include "syntax_tree.h"
 #include "token_classifier.h"
@@ -54,53 +55,47 @@
 
 namespace command_analysis {
 
+std::vector<std::pair<size_t, size_t>> split_tokens(const std::string& cmd) {
+    const syntax::QuoteMap quotes(cmd);
+    const std::vector<size_t> ends = shell_validation::internal::substitution_ends(quotes);
+    std::vector<std::pair<size_t, size_t>> tokens;
+    const size_t len = cmd.length();
+    size_t cursor = 0;
+    for (;;) {
+        while (cursor < len && (std::isspace(static_cast<unsigned char>(cmd[cursor])) != 0)) {
+            ++cursor;
+        }
+        if (cursor >= len) {
+            return tokens;
+        }
+        size_t end = cursor;
+        while (end < len) {
+            if (ends[end] > end) {
+                end = ends[end];
+            } else if (!quotes.quoted(end) &&
+                       std::isspace(static_cast<unsigned char>(cmd[end])) != 0) {
+                break;
+            } else {
+                ++end;
+            }
+        }
+        end = std::min(end, len);
+        tokens.emplace_back(cursor, end);
+        cursor = end;
+    }
+}
+
 bool extract_next_token(const std::string& cmd, size_t& cursor, size_t& token_start,
                         size_t& token_end) {
-    const size_t len = cmd.length();
-
-    while (cursor < len && (std::isspace(static_cast<unsigned char>(cmd[cursor])) != 0)) {
-        ++cursor;
-    }
-
-    if (cursor >= len) {
-        return false;
-    }
-
-    // The callers read the tokens of one text in order, so keep the scan of the last
-    // text. The dialect and extglob decide the scan, so they are part of the key.
-    struct Scan {
-        std::string text;
-        config::ShellDialect dialect = config::ShellDialect::Cjsh;
-        bool extended_glob = false;
-        syntax::QuoteMap quotes{std::string_view()};
-        std::vector<size_t> ends;
-    };
-    static thread_local Scan scan;
-    if (scan.text != cmd || scan.dialect != config::shell_dialect() ||
-        scan.extended_glob != config::extglob_enabled || scan.ends.empty()) {
-        scan.text = cmd;
-        scan.dialect = config::shell_dialect();
-        scan.extended_glob = config::extglob_enabled;
-        scan.quotes = syntax::QuoteMap(cmd);
-        scan.ends = shell_validation::internal::substitution_ends(scan.quotes);
-    }
-
-    // A token ends at an unquoted blank that is not inside a substitution.
-    size_t end = cursor;
-    while (end < len) {
-        if (scan.ends[end] > end) {
-            end = scan.ends[end];
-        } else if (!scan.quotes.quoted(end) &&
-                   std::isspace(static_cast<unsigned char>(cmd[end])) != 0) {
-            break;
-        } else {
-            ++end;
+    for (const auto& [begin, end] : split_tokens(cmd)) {
+        if (begin >= cursor) {
+            token_start = begin;
+            token_end = cursor = end;
+            return true;
         }
     }
-
-    token_start = cursor;
-    token_end = cursor = std::min(end, len);
-    return true;
+    cursor = cmd.size();
+    return false;
 }
 
 bool token_has_explicit_path_hint(const std::string& token) {

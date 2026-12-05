@@ -45,12 +45,28 @@ std::unique_ptr<Shell> shell;
 
 namespace {
 
-// The debug build has sanitizers, so a time limit there is 10 times as long.
-#ifdef NDEBUG
-constexpr double kTimeScale = 1.0;
-#else
-constexpr double kTimeScale = 10.0;
-#endif
+// The time of one call of function, in seconds. A time check compares two inputs
+// on the same machine, so that a slow test machine does not change the result.
+// Each batch repeats the call for at least 10 ms, and the shortest of three
+// batches counts, so that a short call or one pause does not decide the check.
+template <typename Function>
+double fastest_run(Function&& function) {
+    double best = 0;
+    for (int batch = 0; batch < 3; ++batch) {
+        const auto start = std::chrono::steady_clock::now();
+        size_t calls = 0;
+        double seconds = 0;
+        do {
+            function();
+            ++calls;
+            seconds =
+                std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+        } while (seconds < 0.01);
+        const double per_call = seconds / static_cast<double>(calls);
+        best = batch == 0 ? per_call : std::min(best, per_call);
+    }
+    return best;
+}
 
 size_t checks = 0;
 size_t failures = 0;
@@ -626,32 +642,44 @@ void test_word_scanner() {
            "deep unclosed input scans within one second (" + std::to_string(seconds) + " s)");
 
     // An enclosing retry reads each backquote body again. Keep the first result.
-    std::string backquotes = ": ";
-    for (int i = 0; i < 80; ++i) {
-        backquotes += "$(\"";
-    }
-    for (int i = 0; i < 240; ++i) {
-        backquotes += "`a $(b \"c` ";
-    }
-    const auto backquote_start = std::chrono::steady_clock::now();
-    for (int i = 0; i < 10; ++i) {
-        (void)syntax::QuoteMap(backquotes, posix());
-    }
+    // The control input has single-quoted strings in place of the backquotes. A
+    // new parse of each body for each retry takes about 50 times as long as it.
+    const auto deep_input = [](const char* item) {
+        std::string text = ": ";
+        for (int i = 0; i < 80; ++i) {
+            text += "$(\"";
+        }
+        for (int i = 0; i < 240; ++i) {
+            text += item;
+        }
+        return text;
+    };
+    const std::string backquotes = deep_input("`a $(b \"c` ");
+    const std::string control = deep_input("'a $(b \"c' ");
     const double backquote_seconds =
-        std::chrono::duration<double>(std::chrono::steady_clock::now() - backquote_start).count();
-    // The here-document check reads only the regions of the delimiter word.
-    std::string many_operators;
-    for (int i = 0; i < 20000; ++i) {
-        many_operators += "<<a \"x\" ";
-    }
-    const auto here_start = std::chrono::steady_clock::now();
-    (void)syntax::QuoteMap(many_operators, native());
-    const double here_seconds =
-        std::chrono::duration<double>(std::chrono::steady_clock::now() - here_start).count();
-    expect(here_seconds < 0.05 * kTimeScale,
-           "20,000 here-document operators (" + std::to_string(here_seconds) + " s)");
-    expect(backquote_seconds < 0.5 * kTimeScale, "ten scans of deep input with 240 backquotes (" +
-                                                     std::to_string(backquote_seconds) + " s)");
+        fastest_run([&] { (void)syntax::QuoteMap(backquotes, posix()); });
+    const double control_seconds = fastest_run([&] { (void)syntax::QuoteMap(control, posix()); });
+    expect(backquote_seconds < 15 * control_seconds,
+           "deep input with 240 backquotes against single quotes (" +
+               std::to_string(backquote_seconds) + " s, " + std::to_string(control_seconds) +
+               " s)");
+
+    // The here-document check reads only the regions of the delimiter word. Input 4
+    // times as long must take less than 8 times as long.
+    const auto operators = [](int count) {
+        std::string text;
+        for (int i = 0; i < count; ++i) {
+            text += "<<a \"x\" ";
+        }
+        return text;
+    };
+    const std::string few = operators(5000);
+    const std::string many = operators(20000);
+    const double few_seconds = fastest_run([&] { (void)syntax::QuoteMap(few, native()); });
+    const double many_seconds = fastest_run([&] { (void)syntax::QuoteMap(many, native()); });
+    expect(many_seconds < 8 * few_seconds, "here-document operators scan in linear time (" +
+                                               std::to_string(few_seconds) + " s, " +
+                                               std::to_string(many_seconds) + " s)");
 }
 
 }  // namespace
