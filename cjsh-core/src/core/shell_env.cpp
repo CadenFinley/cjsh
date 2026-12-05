@@ -1011,7 +1011,7 @@ int handle_non_interactive_mode(const std::string& script_file) {
 
     // An explicit exit in a script file takes precedence over the last command status.
     if (!script_content.empty()) {
-        int code = shell ? shell->execute(script_content) : 1;
+        int code = shell ? shell->execute_commands(script_content) : 1;
         return read_exit_code_or(code);
     }
 
