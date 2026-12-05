@@ -681,5 +681,12 @@ b
 B
 fi' "command file stdin"
 
+# C3b: the body of a backquote loses the backslash before $, `, and \, so a nested
+# backquote with a here-document runs (bash 5.3).
+check "a nested backquote with a here-document" "[inner] [$HOME] [a\\b]" 'x=`echo \`cat <<E
+inner
+E
+\``; y=`echo \$HOME`; z=`printf %s a\\\\b`; printf "[%s] [%s] [%s]\\n" "$x" "$y" "$z"' "command file stdin"
+
 printf 'CJSH_TEST_COUNTS passed=%s failed=%s skipped=0\n' "$PASSED" "$FAILED"
 [ "$FAILED" -eq 0 ]

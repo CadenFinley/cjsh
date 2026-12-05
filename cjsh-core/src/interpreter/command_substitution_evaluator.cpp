@@ -237,7 +237,17 @@ bool CommandSubstitutionEvaluator::try_handle_backtick_substitution(const std::s
         return false;
     }
 
-    std::string cmd_content = input.substr(i + 1, backtick_end - i - 1);
+    // In a backquote, a backslash before $, `, or \ quotes it, and in double quotes
+    // also before ". The body is the text without those backslashes (POSIX, bash 5.3).
+    std::string cmd_content;
+    for (size_t k = i + 1; k < backtick_end; ++k) {
+        const char next = k + 1 < backtick_end ? input[k + 1] : '\0';
+        if (input[k] == '\\' &&
+            (next == '$' || next == '`' || next == '\\' || (in_double_quotes && next == '"'))) {
+            ++k;
+        }
+        cmd_content += input[k];
+    }
     auto [cmd_output, exit_code] = capture_command_output(cmd_content);
     result.outputs.push_back(cmd_output);
     result.exit_codes.push_back(exit_code);
