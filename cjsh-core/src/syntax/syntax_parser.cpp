@@ -772,7 +772,6 @@ WordPart Parser::scan_backquote(bool in_double_quotes) {
             break;
         }
         if (ch == '\\' && pos_ + 1 < source_.size()) {
-            record(RegionKind::Escape, {pos_, pos_ + 2});
             const char escaped = source_[pos_ + 1];
             if (escaped == '\n') {
                 pos_ += 2;
@@ -797,7 +796,8 @@ WordPart Parser::scan_backquote(bool in_double_quotes) {
     record(RegionKind::Backquote, part.span, closed);
     try {
         if (scan_ != nullptr) {
-            // Read the source text of the body, so that its quotes are regions too.
+            // Read the source text of the body, so that its quotes and escapes are
+            // regions too.
             // Its offsets are source offsets after the backquote. An escaped
             // backquote inside it reads as an escape, not as a nested substitution.
             auto found = backquote_regions_.find(begin);

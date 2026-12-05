@@ -523,6 +523,9 @@ void test_word_scanner() {
     expect(
         syntax::QuoteMap(escaped_body, native()).quote(escaped_body.find("a b")) == Quote::Single,
         "a quote inside a backquote with a backslash");
+    const std::string single_in_body = "echo `printf '%s\\n' a` b";
+    expect(!syntax::QuoteMap(single_in_body, native()).escaped(single_in_body.find("n'")),
+           "a backslash in single quotes in a backquote body escapes nothing");
     // A quote that a closed backquote body leaves open ends with the body. The
     // command after the backquote is shell syntax, as for the grammar.
     const std::string after_body = "echo \"`echo \\\"it's\\\"`\" ; ls";
