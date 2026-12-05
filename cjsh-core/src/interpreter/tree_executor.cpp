@@ -364,6 +364,16 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
         return line;
     };
 
+    // The legacy executor validated each line of input as a whole. The first
+    // pipeline validates the whole complete command, and the others validate nothing.
+    next_block_validation =
+        std::vector<std::string>{render(source, list.span.begin, list.span.end, edits)};
+    struct ValidationScope {
+        std::optional<std::vector<std::string>>& value;
+        ~ValidationScope() {
+            value.reset();
+        }
+    } validation_scope{next_block_validation};
     int last_code = 0;
     for (const auto& item : list.items) {
         const auto& and_or = item.and_or;
@@ -409,6 +419,7 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
             // The dispatch sent a command whose first word is an alias to the legacy
             // path. In POSIX mode, an alias from earlier in this command does not expand.
             last_code = execute_block({text}, false, true);
+            next_block_validation = std::vector<std::string>{};
             if (control_flow.pending() || cjsh_env::exit_requested() ||
                 shell_script_interpreter::detail::is_terminating_signal_exit_code(last_code) ||
                 parameter_expansion_failed()) {

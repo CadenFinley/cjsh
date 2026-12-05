@@ -927,8 +927,10 @@ int ShellScriptInterpreter::execute_block(const std::vector<std::string>& lines,
             value = previous;
         }
     } line_base_scope{block_line_base, block_line_base};
-    // A nested block counts its own lines.
+    // A nested block counts its own lines and validates its own lines.
     block_line_base = std::exchange(next_block_line_base, 0);
+    const auto validation = std::exchange(next_block_validation, std::nullopt);
+    const std::vector<std::string>& validated_lines = validation ? *validation : lines;
     struct AliasScope {
         bool& value;
         bool previous;
@@ -978,8 +980,9 @@ int ShellScriptInterpreter::execute_block(const std::vector<std::string>& lines,
     // reuse only a matching function-body validation result, not runtime expansions.
     const auto syntax_options =
         std::make_pair(static_cast<int>(config::shell_dialect()), config::extglob_enabled);
-    if (!effective_skip && (!syntax_cache || syntax_cache->validated_options != syntax_options)) {
-        if (has_syntax_errors(lines)) {
+    if (!effective_skip && !validated_lines.empty() &&
+        (!syntax_cache || syntax_cache->validated_options != syntax_options)) {
+        if (has_syntax_errors(validated_lines)) {
             std::vector<std::string> empty_suggestions;
             ErrorInfo error(ErrorType::SYNTAX_ERROR, ErrorSeverity::CRITICAL, "",
                             "Critical syntax errors detected in script block, process aborted",

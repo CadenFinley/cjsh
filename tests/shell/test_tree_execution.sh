@@ -267,5 +267,22 @@ echo ")"
 if true; then echo c; fi
 )"; echo "y=[$y]"' "command file stdin"
 
+# The legacy validator reads each complete command as one line, as before. It
+# rejects a pipeline "a=()" alone as a function without a body.
+printf '%s\n' 'a=(x); a=(); echo "n=${#a[@]}"' > "$work/array.sh"
+for mode in command file stdin; do
+    case $mode in
+        command) actual=$("$CJSH_PATH" --no-config -c "$(cat "$work/array.sh")" 2>&1) ;;
+        file) actual=$("$CJSH_PATH" --no-config "$work/array.sh" 2>&1) ;;
+        stdin) actual=$("$CJSH_PATH" --no-config < "$work/array.sh" 2>&1) ;;
+    esac
+    if [ "$actual" = "n=0" ]; then
+        PASSED=$((PASSED + 1))
+    else
+        printf 'FAIL: an empty array assignment (%s): <%s>\n' "$mode" "$actual"
+        FAILED=$((FAILED + 1))
+    fi
+done
+
 printf 'CJSH_TEST_COUNTS passed=%s failed=%s skipped=0\n' "$PASSED" "$FAILED"
 [ "$FAILED" -eq 0 ]

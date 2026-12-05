@@ -256,6 +256,9 @@ class ShellScriptInterpreter {
     // The tree dispatch sets it. Error line numbers count from it.
     size_t next_block_line_base = 0;
     size_t block_line_base = 0;
+    // The lines that the next execute_block call validates instead of its own.
+    // The tree path validates each complete command once, as one line.
+    std::optional<std::vector<std::string>> next_block_validation;
 };
 
 #endif  // CJSH_CORE_SRC_INTERPRETER_INTERPRETER_H
