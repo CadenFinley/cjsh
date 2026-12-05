@@ -162,7 +162,8 @@ class EditCollector {
                 case syntax::WordPartKind::Backquote:
                     // The spans of a backquote body are offsets in its unescaped text,
                     // so read the raw text as the legacy line splitter did.
-                    if (in_double_quotes) {
+                    if (in_double_quotes || (part.body && has_here_document(*part.body))) {
+                        // A here-document body is not shell text, so it keeps its $'...'.
                         edits_.push_back({part.span.begin, part.span.end, true, {}});
                     } else {
                         backquote(part.span);
@@ -176,13 +177,36 @@ class EditCollector {
     }
 
     // Decode each $'...' outside quotes in the raw text of a backquote.
-    void backquote(syntax::Span span) {
-        // A here-document body is not shell text, so a body keeps its $'...'.
-        if (source_.substr(span.begin, span.end - span.begin).find("<<") !=
-            std::string_view::npos) {
-            edits_.push_back({span.begin, span.end, true, {}});
-            return;
+    // True when a command of the list has a here-document.
+    static bool has_here_document(const syntax::List& list) {
+        const auto command_has = [](const auto& self, const syntax::Command& command) -> bool {
+            return std::any_of(command.redirections.begin(), command.redirections.end(),
+                               [](const syntax::Redirection& redirection) {
+                                   return redirection.here_document != nullptr;
+                               }) ||
+                   std::any_of(
+                       command.lists.begin(), command.lists.end(),
+                       [](const syntax::List& nested) { return has_here_document(nested); }) ||
+                   std::any_of(command.items.begin(), command.items.end(),
+                               [](const syntax::CaseItem& item) {
+                                   return item.body && has_here_document(*item.body);
+                               }) ||
+                   std::any_of(command.children.begin(), command.children.end(),
+                               [&self](const syntax::Command& child) { return self(self, child); });
+        };
+        for (const auto& item : list.items) {
+            for (const auto& pipeline : item.and_or.pipelines) {
+                for (const auto& command : pipeline.commands) {
+                    if (command_has(command_has, command)) {
+                        return true;
+                    }
+                }
+            }
         }
+        return false;
+    }
+
+    void backquote(syntax::Span span) {
         char quote = '\0';
         for (size_t i = span.begin + 1; i + 1 < span.end; ++i) {
             const char ch = source_[i];
