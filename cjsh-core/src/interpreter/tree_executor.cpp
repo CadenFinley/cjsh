@@ -61,14 +61,11 @@
 #include "syntax_parser.h"
 #include "syntax_tree.h"
 
-// The syntax tree decides where each complete command ends. A complete command
-// that has only simple commands runs on the tree path. Any other complete command
-// runs on the legacy path, as a whole, from its source text.
-//
-// The tree path runs the lists and and-or lists. It gives the text of each pipeline
-// to the legacy line executor as a bridge, which expands the words and runs the
-// pipeline. Each here-document body goes to the legacy parser under a placeholder.
-// C4 replaces the expansion, and C5 removes the bridge.
+// The syntax tree finds each complete command and controls its command lists.
+// The tree executor runs compound commands from tree nodes. It sends pipeline text
+// through the legacy bridge for word expansion and pipeline execution. Here-document
+// bodies reach the legacy parser through placeholders. C4 replaces word expansion.
+// C5 removes the bridge.
 
 namespace {
 
@@ -799,8 +796,8 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
                 text += terminator;
             }
             next_block_line_base = pipeline_line;
-            // The dispatch sent a command whose first word is an alias to the legacy
-            // path. In POSIX mode, an alias from earlier in this command does not expand.
+            // The legacy bridge runs this pipeline. Native aliases expand in the bridge.
+            // POSIX aliases found by the scan expand before tree execution.
             next_block_single_pipeline = true;
             last_code = execute_block({text}, false, !runtime_aliases);
             next_block_validation = std::vector<std::string>{};
@@ -869,8 +866,7 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
         if (!expanded.empty() && expanded != text) {
             status = execute_source(expanded, text_line, true);
         } else {
-            // The text expansion does not read an alias name with a line continuation.
-            // Then the legacy executor expands the alias of each pipeline, as before.
+            // Allow runtime aliases when the scan found a name and the text stayed unchanged.
             const bool runtime = std::exchange(runtime_aliases, !expanded.empty());
             log_execution_path("tree");
             status = execute_tree_list(*command, view, begin - base, text_line, &text);
