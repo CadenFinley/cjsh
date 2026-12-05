@@ -277,6 +277,8 @@ class ShellScriptInterpreter {
     // lines before the command.
     static int handle_runtime_exception(const std::string& text, const std::runtime_error& error,
                                         size_t line);
+    int execute_arithmetic_command(const std::string& expression, bool negate,
+                                   cjsh::FunctionRef<int(const std::string&)> executor);
     int execute_compound(const syntax::Command& command, std::string_view source, size_t line);
     int execute_subshell_body(cjsh::FunctionRef<int()> body);
     // The compound commands that pipeline stages name, by ID. Each entry lives while

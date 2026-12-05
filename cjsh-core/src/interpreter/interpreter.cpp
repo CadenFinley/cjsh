@@ -519,6 +519,24 @@ std::string escape_unquoted_operators(const std::string& value) {
 
 }  // namespace
 
+int ShellScriptInterpreter::execute_arithmetic_command(
+    const std::string& expression, bool negate,
+    cjsh::FunctionRef<int(const std::string&)> executor) {
+    if (config::is_posix_mode()) {
+        print_error({ErrorType::SYNTAX_ERROR,
+                     "arithmetic",
+                     "arithmetic commands are disabled in POSIX mode",
+                     {}});
+        return cjsh_env::posix_error_exit(2);
+    }
+    std::string expanded = expand_all_substitutions(expression, executor);
+    if (parser != nullptr) {
+        parser->expand_env_vars(expanded);
+    }
+    const bool nonzero = evaluate_arithmetic_expression(expanded) != 0;
+    return set_last_status(nonzero != negate ? 0 : 1);
+}
+
 ShellScriptInterpreter::ShellScriptInterpreter() : parser(nullptr) {
 }
 
@@ -1207,26 +1225,10 @@ int ShellScriptInterpreter::execute_block(const std::vector<std::string>& lines,
         std::string arithmetic_command_expression;
         if (parser_parse_arithmetic_command_form(trimmed_text, negate_arithmetic_status,
                                                  arithmetic_command_expression)) {
-            if (config::is_posix_mode()) {
-                print_error({ErrorType::SYNTAX_ERROR,
-                             "arithmetic",
-                             "arithmetic commands are disabled in POSIX mode",
-                             {}});
-                return cjsh_env::posix_error_exit(2);
-            }
             try {
-                std::string expanded_expression = expand_all_substitutions(
-                    arithmetic_command_expression, execute_simple_or_pipeline);
-                if (parser != nullptr) {
-                    parser->expand_env_vars(expanded_expression);
-                }
-
-                long long result = evaluate_arithmetic_expression(expanded_expression);
-                int arithmetic_status = (result != 0) ? 0 : 1;
-                if (negate_arithmetic_status) {
-                    arithmetic_status = (arithmetic_status == 0) ? 1 : 0;
-                }
-                return set_last_status(arithmetic_status);
+                return execute_arithmetic_command(arithmetic_command_expression,
+                                                  negate_arithmetic_status,
+                                                  execute_simple_or_pipeline);
             } catch (const std::runtime_error& e) {
                 return handle_runtime_exception(text, e, current_line_number);
             }

@@ -622,6 +622,14 @@ for dialect in native posix; do
     fi
 done
 
+actual=$("$CJSH_PATH" --no-config -c 'x=0; ((x=4)) >"$1"; printf "%s:%s\n" "$?" "$x"; printf x | (( 1 )); echo $?; [[ one == o* ]] >"$1"; echo $?' script "$work/result" 2>&1)
+if [ "$actual" = "$(printf '0:4\n0\n0')" ] && [ -f "$work/result" ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: redirected and piped expressions produced <%s>\n' "$actual"
+    FAILED=$((FAILED + 1))
+fi
+
 # C3b: [[ ]] and (( )) run on the tree path (native only).
 rm -f "$work/paths.log"
 actual=$(CJSH_EXECUTION_PATH_LOG="$work/paths.log" "$CJSH_PATH" --no-config -c 'x=5; (( x > 3 )) && echo big; i=0; while (( i < 3 )); do (( i++ )); done; echo $i; if [[ ab == a* ]]; then echo glob; fi; set -e; [[ a == b ]] || echo or' 2>&1)

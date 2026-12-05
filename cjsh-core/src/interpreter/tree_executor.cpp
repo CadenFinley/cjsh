@@ -55,6 +55,7 @@
 #include "parser.h"
 #include "parser_utils.h"
 #include "readonly_command.h"
+#include "runtime_commands.h"
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
@@ -333,11 +334,10 @@ std::string render(std::string_view source, size_t begin, size_t end,
     return text;
 }
 
-// True when the command is a compound command that runs from the tree, not as text.
-bool is_tree_compound(const syntax::Command& command) {
-    return command.kind != syntax::CommandKind::Simple &&
-           command.kind != syntax::CommandKind::Arithmetic &&
-           command.kind != syntax::CommandKind::Test;
+// These commands apply errexit and ERR while executing their bodies.
+bool body_checks_status(syntax::CommandKind kind) {
+    return kind != syntax::CommandKind::Simple && kind != syntax::CommandKind::Subshell &&
+           kind != syntax::CommandKind::Test && kind != syntax::CommandKind::Arithmetic;
 }
 
 // True when the first word of the simple command is an alias name.
@@ -717,8 +717,7 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
             // A compound command alone runs here. Its own commands apply errexit.
             if (pipeline.commands.size() == 1 && terminator.empty() && !pipeline.negated &&
                 pipeline.span.begin == pipeline.commands.front().span.begin &&
-                is_tree_compound(pipeline.commands.front()) &&
-                pipeline.commands.front().kind != syntax::CommandKind::Subshell &&
+                body_checks_status(pipeline.commands.front().kind) &&
                 pipeline.commands.front().redirections.empty()) {
                 const syntax::Command& command = pipeline.commands.front();
                 // An empty block runs only the pending validation of this complete command.
@@ -766,7 +765,7 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
                         text += " " + pipeline.operators[c - 1] + " ";
                     }
                     const syntax::Command& command = pipeline.commands[c];
-                    if (is_tree_compound(command)) {
+                    if (command.kind != syntax::CommandKind::Simple) {
                         const size_t id = next_tree_node++;
                         tree_nodes[id] = {&command, source, line_at(command.span.begin)};
                         nodes.push_back(id);
@@ -1136,6 +1135,29 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
             functions[command.name] = std::move(definition);
             return 0;
         }
+        case syntax::CommandKind::Arithmetic: {
+            const auto span = command.arithmetic;
+            // Rendering joins a continued opening or closing parenthesis.
+            const std::string text = render(source, span.begin, span.end, {});
+            const std::string expression = text.substr(2, text.size() - 4);
+            return execute_arithmetic_command(expression, false, [this](const std::string& body) {
+                return execute_source(body);
+            });
+        }
+        case syntax::CommandKind::Test: {
+            std::vector<Edit> edits;
+            EditCollector(source, edits).words(command.words);
+            std::sort(edits.begin(), edits.end(),
+                      [](const Edit& a, const Edit& b) { return a.begin < b.begin; });
+            const size_t end = command.redirections.empty()
+                                   ? command.span.end
+                                   : command.redirections.front().span.begin;
+            const auto text = render(source, command.span.begin, end, edits);
+            const auto expanded = expand_all_substitutions(
+                text, [this](const std::string& body) { return execute_source(body); }, true);
+            return runtime_commands::execute_runtime_command(parser->parse_command(expanded),
+                                                             shell.get());
+        }
         case syntax::CommandKind::ArithmeticFor: {
             const syntax::Span span = command.arithmetic;
             std::array<std::string, 3> parts;
@@ -1207,7 +1229,7 @@ int ShellScriptInterpreter::run_tree_node(const std::string& id) {
     }
     const TreeNode node = it->second;
     int status = execute_compound(*node.command, node.source, node.line);
-    tree_status_exempt = node.command->kind != syntax::CommandKind::Subshell;
+    tree_status_exempt = body_checks_status(node.command->kind);
     // Errexit in the body stops the input of the block that runs this command.
     if (input_stop_depth == block_depth() + 1) {
         status = stop_input(status);
