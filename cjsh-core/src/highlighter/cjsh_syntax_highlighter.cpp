@@ -315,13 +315,13 @@ void highlight_command_range(ic_highlight_env_t* henv, const syntax::QuoteMap& q
 
     std::string cmd_str(analysis.c_str() + cmd_start, cmd_end - cmd_start);
 
-    size_t token_cursor = 0;
-    size_t first_token_start = 0;
-    size_t first_token_end = 0;
-    if (!command_analysis::extract_next_token(cmd_str, token_cursor, first_token_start,
-                                              first_token_end)) {
+    // One scan of the command gives all its tokens.
+    const auto tokens = command_analysis::split_tokens(cmd_str);
+    if (tokens.empty()) {
         return;
     }
+    const size_t first_token_start = tokens[0].first;
+    const size_t first_token_end = tokens[0].second;
 
     std::string token = cmd_str.substr(first_token_start, first_token_end - first_token_start);
     bool is_sudo_command = (token == "sudo");
@@ -334,32 +334,25 @@ void highlight_command_range(ic_highlight_env_t* henv, const syntax::QuoteMap& q
     bool highlight_split_unknown_second_token = false;
     size_t split_second_token_absolute_start = 0;
     size_t split_second_token_length = 0;
-    if (first_token_unknown) {
-        size_t split_cursor = token_cursor;
-        size_t second_token_start = 0;
-        size_t second_token_end = 0;
-        if (command_analysis::extract_next_token(cmd_str, split_cursor, second_token_start,
-                                                 second_token_end)) {
-            size_t third_token_start = 0;
-            size_t third_token_end = 0;
-            const bool has_third_token = command_analysis::extract_next_token(
-                cmd_str, split_cursor, third_token_start, third_token_end);
-            if (!has_third_token && command_lookup::token_allows_split_command_merge(token)) {
-                std::string second_token =
-                    cmd_str.substr(second_token_start, second_token_end - second_token_start);
-                if (command_lookup::token_allows_split_command_merge(second_token)) {
-                    const size_t absolute_second_token_start = cmd_start + second_token_start;
-                    const bool merged_token_known =
-                        paths.classify(token + second_token, absolute_token_start).known;
-                    const bool merged_token_near_match =
-                        !merged_token_known &&
-                        has_nearby_split_merge_candidate(token, second_token, paths);
+    if (first_token_unknown && tokens.size() >= 2) {
+        const size_t second_token_start = tokens[1].first;
+        const size_t second_token_end = tokens[1].second;
+        const bool has_third_token = tokens.size() >= 3;
+        if (!has_third_token && command_lookup::token_allows_split_command_merge(token)) {
+            std::string second_token =
+                cmd_str.substr(second_token_start, second_token_end - second_token_start);
+            if (command_lookup::token_allows_split_command_merge(second_token)) {
+                const size_t absolute_second_token_start = cmd_start + second_token_start;
+                const bool merged_token_known =
+                    paths.classify(token + second_token, absolute_token_start).known;
+                const bool merged_token_near_match =
+                    !merged_token_known &&
+                    has_nearby_split_merge_candidate(token, second_token, paths);
 
-                    if (merged_token_known || merged_token_near_match) {
-                        highlight_split_unknown_second_token = true;
-                        split_second_token_absolute_start = absolute_second_token_start;
-                        split_second_token_length = second_token_end - second_token_start;
-                    }
+                if (merged_token_known || merged_token_near_match) {
+                    highlight_split_unknown_second_token = true;
+                    split_second_token_absolute_start = absolute_second_token_start;
+                    split_second_token_length = second_token_end - second_token_start;
                 }
             }
         }
@@ -420,12 +413,10 @@ void highlight_command_range(ic_highlight_env_t* henv, const syntax::QuoteMap& q
     }
 
     bool is_cd_command = (token == "cd");
-    size_t arg_cursor = token_cursor;
     size_t arg_index = 0;
-    size_t arg_start = 0;
-    size_t arg_end = 0;
-
-    while (command_analysis::extract_next_token(cmd_str, arg_cursor, arg_start, arg_end)) {
+    for (size_t token_index = 1; token_index < tokens.size(); ++token_index) {
+        const size_t arg_start = tokens[token_index].first;
+        const size_t arg_end = tokens[token_index].second;
         size_t absolute_arg_start = cmd_start + arg_start;
         size_t arg_length = arg_end - arg_start;
         std::string arg = cmd_str.substr(arg_start, arg_length);
