@@ -218,14 +218,15 @@ case $actual in
     *) PASSED=$((PASSED + 1)) ;;
 esac
 
-# A complete command with an alias, or with "a && b &", runs on the legacy path.
+# A complete command with an alias runs on the legacy path. "a && b &" runs on the
+# tree path.
 rm -f "$log"
 CJSH_EXECUTION_PATH_LOG=$log "$CJSH_PATH" --no-config -c 'alias say=echo
 say hi
 true && sleep 0 &
 wait' > /dev/null 2>&1
 paths=$(tr '\n' ' ' < "$log")
-if [ "$paths" = "tree legacy legacy tree " ]; then
+if [ "$paths" = "tree legacy tree tree " ]; then
     PASSED=$((PASSED + 1))
 else
     printf 'FAIL: the path log for an alias and "a && b &" is <%s>\n' "$paths"
@@ -428,7 +429,7 @@ fi
 check_tree() {
     for dialect in "" --posix; do
         rm -f "$work/paths.log"
-        actual=$(CJSH_EXECUTION_PATH_LOG="$work/paths.log" "$CJSH_PATH" --no-config $dialect -c "$3" 2>&1)
+        actual=$(CJSH_EXECUTION_PATH_LOG="$work/paths.log" "$CJSH_PATH" --no-config $dialect -c "$3" 2>&1 < /dev/null)
         paths=$(sort -u "$work/paths.log" | tr '\n' ' ')
         if [ "$actual" = "$2" ] && [ "$paths" = "tree " ]; then
             PASSED=$((PASSED + 1))
@@ -607,6 +608,11 @@ cjsh: syntax error: [POSIX001]"*)
         FAILED=$((FAILED + 1))
         ;;
 esac
+
+# C3b: "a && b &" runs the whole and-or list in the background, as bash does.
+check_tree "a background and-or list" "first
+second" 'true && sleep 0.2 && echo second & echo first; wait'
+check_tree "the status of a background and-or list" "3" 'true && (exit 3) & wait $!; echo $?'
 
 printf 'CJSH_TEST_COUNTS passed=%s failed=%s skipped=0\n' "$PASSED" "$FAILED"
 [ "$FAILED" -eq 0 ]

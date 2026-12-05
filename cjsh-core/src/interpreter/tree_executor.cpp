@@ -446,12 +446,6 @@ bool runs_on_tree(const syntax::List& list, std::string_view source) {
     if (collector.ambiguous_arithmetic) {
         return false;
     }
-    for (const auto& item : list.items) {
-        // The legacy executor runs only the last pipeline of "a && b &" in the background.
-        if (!background_terminator(item, source).empty() && item.and_or.pipelines.size() > 1) {
-            return false;
-        }
-    }
     // An alias can change the grammar, so the legacy path expands it first.
     return list_runs_on_tree(list, source);
 }
@@ -708,6 +702,34 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
     for (const auto& item : list.items) {
         const auto& and_or = item.and_or;
         const std::string_view terminator = background_terminator(item, source);
+        // "a && b &" runs the whole and-or list in the background, as a group.
+        if (!terminator.empty() && and_or.pipelines.size() > 1) {
+            if (control_flow.pending()) {
+                return control_flow.status();
+            }
+            syntax::Command group;
+            group.kind = syntax::CommandKind::Group;
+            group.span = and_or.span;
+            group.lists.emplace_back();
+            group.lists.back().span = and_or.span;
+            group.lists.back().items.push_back(item);
+            group.lists.back().items.back().span = and_or.span;  // without the terminator
+            group.lists.back().items.back().background = false;
+            const size_t id = next_tree_node++;
+            tree_nodes[id] = {&group, source, line_at(and_or.span.begin)};
+            next_block_line_base = line;
+            input_stop_depth = 0;
+            last_code = execute_block(
+                {"__CJSH_TREE_COMMAND__ " + std::to_string(id) + " " + std::string(terminator)},
+                false, true);
+            (void)tree_nodes.erase(id);
+            next_block_validation = std::vector<std::string>{};
+            if (control_flow.pending() || cjsh_env::exit_requested() ||
+                input_stop_depth == block_depth() + 1) {
+                return last_code;
+            }
+            continue;
+        }
         for (size_t i = 0; i < and_or.pipelines.size(); ++i) {
             if (control_flow.pending()) {
                 return control_flow.status();
