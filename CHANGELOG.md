@@ -39,6 +39,10 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ## [Unreleased]
 
+### Fixed
+
+- Lock the editor's key event queue. The async Git prompt worker thread and the editor thread could change it at the same time.
+
 ## [1.5.15] - 2026-12-03
 
 ### Fixed

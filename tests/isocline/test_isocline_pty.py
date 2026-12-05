@@ -2450,6 +2450,9 @@ def main() -> int:
     for scenario, live_keys, expected in typeahead_cases:
         assert_case(binary, scenario, scenario, live_keys, expected)
 
+    # A worker thread pushes key events while the editor thread pops them.
+    assert_case(binary, "cross_thread_events", "cross_thread_events", b"", "events received=20")
+
     region_result, region_output = run_case(
         binary, "region_marking", b"ok\r", capture_output=True
     )

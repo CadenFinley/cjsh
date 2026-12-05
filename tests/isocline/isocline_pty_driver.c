@@ -41,6 +41,7 @@
 
 #if !defined(_WIN32)
 #include <errno.h>
+#include <pthread.h>
 #include <sys/select.h>  // IWYU pragma: keep
 #include <sys/time.h>    // IWYU pragma: keep
 #include <unistd.h>
@@ -580,6 +581,56 @@ static int run_paste_wakeup_case(void) {
     emit_result(ended ? "paste-ended" : "broken-end-marker");
     return 0;
 }
+
+// Stay below the 32-code pushback limit so that no event is dropped legitimately.
+enum {
+    CROSS_THREAD_EVENT_COUNT = 20
+};
+
+static void* push_cross_thread_events(void* arg) {
+    (void)arg;
+    for (int i = 0; i < CROSS_THREAD_EVENT_COUNT; ++i) {
+        (void)ic_push_key_event(IC_KEY_EVENT_PROMPT_REFRESH);
+    }
+    (void)ic_push_key_event(IC_KEY_EVENT_STOP);
+    return NULL;
+}
+
+// The async git prompt pushes events from a worker while the editor pops them.
+static int run_cross_thread_events_case(void) {
+    ic_env_t* env = ic_get_env();
+    if (env == NULL || env->tty == NULL || !tty_start_raw(env->tty)) {
+        return 9;
+    }
+
+    pthread_t worker;
+    if (pthread_create(&worker, NULL, push_cross_thread_events, NULL) != 0) {
+        tty_end_raw(env->tty);
+        return 9;
+    }
+    int received = 0;
+    bool unexpected = false;
+    code_t code;
+    while (tty_read_timeout(env->tty, -1, &code) && code != IC_KEY_EVENT_STOP) {
+        if (code == IC_KEY_EVENT_PROMPT_REFRESH) {
+            received++;
+        } else {
+            unexpected = true;
+        }
+    }
+    (void)pthread_join(worker, NULL);
+    // The queue is LIFO, so events pushed before the stop can remain under it.
+    while (tty_read_timeout(env->tty, 0, &code) && code == IC_KEY_EVENT_PROMPT_REFRESH) {
+        received++;
+    }
+    tty_end_raw(env->tty);
+
+    char result[64];
+    (void)snprintf(result, sizeof(result), "%s received=%d", unexpected ? "unexpected" : "events",
+                   received);
+    emit_result(result);
+    return 0;
+}
 #endif
 
 static int run_case(const char* scenario) {
@@ -613,6 +664,9 @@ static int run_case(const char* scenario) {
     }
     if (strcmp(scenario, "typeahead_capture_paste_wakeup") == 0) {
         return run_paste_wakeup_case();
+    }
+    if (strcmp(scenario, "cross_thread_events") == 0) {
+        return run_cross_thread_events_case();
     }
 #endif
 

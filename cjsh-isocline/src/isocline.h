@@ -158,6 +158,8 @@ const char* ic_readline_disposition_name(ic_readline_disposition_t disposition);
 
 /// Queue a single key event so it is processed before the next read.
 /// Returns `false` if the readline environment is not yet initialized.
+/// After the environment exists, you can call this from another thread.
+/// Do not call it from a signal handler. It takes a lock.
 bool ic_push_key_event(ic_keycode_t key);
 
 /// Notify isocline that the terminal resized.
