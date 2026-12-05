@@ -75,6 +75,8 @@ class EditCollector {
         : source_(source), edits_(edits) {
     }
 
+    bool ambiguous_arithmetic = false;
+
     void list(const syntax::List& list) {
         for (const auto& item : list.items) {
             for (const auto& pipeline : item.and_or.pipelines) {
@@ -140,6 +142,11 @@ class EditCollector {
                     break;
                 case syntax::WordPartKind::CommandSubstitution:
                 case syntax::WordPartKind::ProcessSubstitution:
+                    // The parser read this $(( as a command substitution. dash and bash
+                    // reject such text, and the legacy path does too.
+                    if (source_.compare(part.span.begin, 3, "$((") == 0) {
+                        ambiguous_arithmetic = true;
+                    }
                     if (part.body) {
                         const bool nested = std::exchange(nested_, true);
                         list(*part.body);
@@ -263,6 +270,12 @@ std::string_view background_terminator(const syntax::ListItem& item, std::string
 // behavior that the tree path does not have yet.
 bool runs_on_tree(const syntax::List& list, std::string_view source) {
     if (!only_simple_commands(list)) {
+        return false;
+    }
+    std::vector<Edit> edits;
+    EditCollector collector(source, edits);
+    collector.list(list);
+    if (collector.ambiguous_arithmetic) {
         return false;
     }
     const auto& aliases = shell->get_aliases();

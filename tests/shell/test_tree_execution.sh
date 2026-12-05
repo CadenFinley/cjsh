@@ -284,5 +284,17 @@ for mode in command file stdin; do
     fi
 done
 
+# A $(( that the parser reads as a command substitution runs on the legacy path,
+# which rejects it, as dash and bash do.
+printf '%s\n' 'echo $((cat <<EOF' '+(' 'EOF' '))' > "$work/ambiguous.sh"
+"$CJSH_PATH" --no-config --posix "$work/ambiguous.sh" > "$work/out" 2>&1
+status=$?
+if [ "$status" -ne 0 ] && ! grep -q '^\$' "$work/out"; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: an ambiguous $(( ran (status %s): %s\n' "$status" "$(cat "$work/out")"
+    FAILED=$((FAILED + 1))
+fi
+
 printf 'CJSH_TEST_COUNTS passed=%s failed=%s skipped=0\n' "$PASSED" "$FAILED"
 [ "$FAILED" -eq 0 ]
