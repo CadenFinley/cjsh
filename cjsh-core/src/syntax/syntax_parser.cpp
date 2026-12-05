@@ -1048,6 +1048,7 @@ bool Parser::scan_tokens(std::vector<ScanToken>* tokens, bool substitution) {
     size_t parens = 0;
     size_t cases = 0;  // A ) after a case pattern does not close the substitution.
     std::string here_document_op;
+    bool command_start = true;  // a case or esac word here is a reserved word
     for (;;) {
         Token token = lex();
         if (token.kind == TokenKind::End) {
@@ -1069,9 +1070,9 @@ bool Parser::scan_tokens(std::vector<ScanToken>* tokens, bool substitution) {
         if (token.kind == TokenKind::Newline) {
             scanned.kind = ScanTokenKind::Newline;
         } else if (token.kind == TokenKind::Word) {
-            if (token.literal && token.text == "case") {
+            if (command_start && token.literal && token.text == "case") {
                 ++cases;
-            } else if (token.literal && token.text == "esac" && cases > 0) {
+            } else if (command_start && token.literal && token.text == "esac" && cases > 0) {
                 --cases;
             }
             scanned.word = std::move(token.word);
@@ -1097,6 +1098,14 @@ bool Parser::scan_tokens(std::vector<ScanToken>* tokens, bool substitution) {
                 parens -= parens > 0 ? 1 : 0;
             }
         }
+        // The next word starts a command after a newline, a control operator, or a
+        // reserved word that a command follows.
+        command_start =
+            scanned.kind == ScanTokenKind::Newline ||
+            (scanned.kind == ScanTokenKind::Operator && !is_redirection_operator(token.text)) ||
+            (scanned.kind == ScanTokenKind::Word && token.literal &&
+             is_one_of(token.text,
+                       {"then", "do", "else", "elif", "{", "!", "if", "while", "until", "time"}));
         if (tokens != nullptr) {
             tokens->push_back(std::move(scanned));
         }

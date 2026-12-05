@@ -535,6 +535,22 @@ void test_word_scanner() {
     expect(open_at_end(closed) == Quote::None &&
                syntax::QuoteMap(closed, native()).quote(closed.size() - 2) == Quote::Single,
            "a case pattern does not close the substitution");
+    // The grammar rejects "|)", so the scan reads the tokens again. An argument
+    // case starts no case command there.
+    const auto substitution_closes = [](std::string_view source, size_t end) {
+        for (const auto& region : syntax::scan_words(source, native()).regions) {
+            if (region.kind == syntax::RegionKind::CommandSubstitution) {
+                return region.closed && region.span.end == end;
+            }
+        }
+        return false;
+    };
+    const std::string argument = "echo $(grep -e case -e x |) ; ls";
+    expect(substitution_closes(argument, argument.find(')') + 1),
+           "a word case as an argument does not keep the substitution open");
+    const std::string in_then = "x=$(if :; then case a in a) echo;; esac; fi |) ; ls";
+    expect(substitution_closes(in_then, in_then.rfind(')') + 1),
+           "a case command after then is still a case command");
 
     const auto here_documents = [](std::string_view source) {
         const auto regions = syntax::scan_words(source, native()).regions;
