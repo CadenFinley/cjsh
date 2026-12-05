@@ -842,48 +842,47 @@ int ShellScriptInterpreter::execute_source(const std::string& source) {
     for (;;) {
         std::optional<syntax::List> command;
         size_t end = 0;
-        bool legacy_only = false;  // the tree parser rejected this command
+        size_t command_base = base;  // the offset in source that the spans of command index
         try {
             command = tree->next_complete_command();
             end = base + tree->offset();
         } catch (const syntax::SyntaxError&) {
-            // The rules rejected an extension that the legacy path can run, such as
-            // [[ ]] in POSIX mode. The native rules find where that command ends, and
-            // only that command runs on the legacy path.
-            std::optional<syntax::List> native_command;
+            // The rules rejected an extension, such as [[ ]] in POSIX mode. The native
+            // rules find where that command ends. It runs from the native tree, and its
+            // legacy validation reports the extension, as on the legacy path.
             if (tree->rejected_extension()) {
                 syntax::Parser native(
                     std::string_view(source).substr(begin),
                     syntax::grammar_rules(config::ShellDialect::Cjsh, rules.extended_glob));
                 try {
-                    native_command = native.next_complete_command();
+                    command = native.next_complete_command();
                     end = begin + native.offset();
                 } catch (const syntax::SyntaxError&) {
-                    native_command.reset();
+                    command.reset();
                 }
             }
-            if (!native_command) {
+            if (!command) {
                 // The legacy path reports the error, or runs what it accepts.
                 return execute_legacy_text(source.substr(begin), line);
             }
-            legacy_only = true;
+            command_base = begin;
             // The parser stopped inside the command, so a new one reads the rest.
             base = end;
             tree.emplace(std::string_view(source).substr(base), rules);
         }
-        if (!command && !legacy_only) {
+        if (!command) {
             return status;
         }
-        const std::string_view view = std::string_view(source).substr(base);
+        const std::string_view view = std::string_view(source).substr(command_base);
         const size_t text_line = line;
         line += static_cast<size_t>(std::count(source.begin() + static_cast<std::ptrdiff_t>(begin),
                                                source.begin() + static_cast<std::ptrdiff_t>(end),
                                                '\n'));
         input_stop_depth = 0;
-        if (!legacy_only && runs_on_tree(*command, view)) {
+        if (runs_on_tree(*command, view)) {
             log_execution_path("tree");
             const std::string text = source.substr(begin, end - begin);
-            status = execute_tree_list(*command, view, begin - base, text_line, &text);
+            status = execute_tree_list(*command, view, begin - command_base, text_line, &text);
         } else {
             status = execute_legacy_text(source.substr(begin, end - begin), text_line);
         }

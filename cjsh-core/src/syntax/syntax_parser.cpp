@@ -1452,6 +1452,7 @@ Pipeline Parser::parse_pipeline() {
     size_t bangs = 0;
     while (peek_keyword("!")) {
         if (bangs > 0 && !rules_.repeated_bang) {
+            not_available_ = true;  // native mode accepts it
             unexpected(peek());
         }
         ++bangs;
@@ -1658,6 +1659,8 @@ Command Parser::parse_function(size_t begin, const Token& name, bool keyword) {
     if (!name.literal || is_reserved(name.text) ||
         (!rules_.any_function_name && !is_name(name.text)) ||
         (rules_.reject_special_builtin_function && is_special_builtin(name.text))) {
+        // Native mode accepts any other name, also a special builtin.
+        not_available_ = name.literal && !is_reserved(name.text);
         fail("invalid function name '" + text + "'", name.span.begin);
     }
     Command function;
