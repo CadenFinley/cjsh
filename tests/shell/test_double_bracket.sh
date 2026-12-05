@@ -78,6 +78,15 @@ else
     fail_test "double bracket string inequality"
 fi
 
+if "$CJSH_PATH" -c "shopt -s extglob
+prefix=no
+[[ --no-long-option == --@(help|\$prefix-@(long|short)-'option') ]] &&
+[[ 'no-\$tail' == @(\$prefix-'\$tail'|other) ]]"; then
+    pass_test "mixed quotes and variables in an extended glob"
+else
+    fail_test "mixed quotes and variables in an extended glob"
+fi
+
 if "$CJSH_PATH" -c '[[ "hello" == h* ]]'; then
     pass_test "double bracket pattern matching with *"
 else
