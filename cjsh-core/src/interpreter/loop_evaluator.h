@@ -56,6 +56,8 @@ struct LoopCommandOutcome {
     int code;
 };
 
+std::optional<std::size_t> parse_select_choice(const std::string& reply, std::size_t item_count);
+
 LoopCommandOutcome handle_loop_command_result(int rc, bool allow_error_continue);
 
 int handle_for_block(

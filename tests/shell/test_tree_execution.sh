@@ -561,6 +561,24 @@ else
     printf 'FAIL: a select loop: <%s>\n' "$actual"
     FAILED=$((FAILED + 1))
 fi
+actual=$(printf " 2 \n" | "$CJSH_PATH" --no-config -c 'select v in red green; do echo "v=$v r=$REPLY"; break; done' 2>&1)
+if [ "$actual" = "1) red
+2) green
+#? v=green r= 2 " ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: select accepts surrounding whitespace: <%s>\n' "$actual"
+    FAILED=$((FAILED + 1))
+fi
+actual=$(printf '00000000000000000002\n' | "$CJSH_PATH" --no-config -c 'select v in red green; do echo "v=$v r=$REPLY"; break; done' 2>&1)
+if [ "$actual" = '1) red
+2) green
+#? v=green r=00000000000000000002' ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: select accepts long zero-padded numbers: <%s>\n' "$actual"
+    FAILED=$((FAILED + 1))
+fi
 
 # C3b: case runs from the tree.
 check_tree "case patterns from substitutions" "y

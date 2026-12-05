@@ -229,7 +229,7 @@ void print_select_menu(const std::vector<std::string>& items) {
     }
 }
 
-std::optional<size_t> parse_select_choice(const std::string& reply, size_t item_count) {
+std::optional<size_t> parse_select_choice_impl(const std::string& reply, size_t item_count) {
     std::string candidate = trim(reply);
     if (candidate.empty()) {
         return std::nullopt;
@@ -640,6 +640,10 @@ int handle_loop_block(const std::vector<std::string>& src_lines, size_t& idx,
 }
 
 }  // namespace
+
+std::optional<size_t> parse_select_choice(const std::string& reply, size_t item_count) {
+    return parse_select_choice_impl(reply, item_count);
+}
 
 LoopCommandOutcome handle_loop_command_result(int rc, bool allow_error_continue) {
     if (shell && shell->get_interpreter()) {

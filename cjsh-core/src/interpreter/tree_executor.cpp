@@ -51,6 +51,7 @@
 #include "function_evaluator.h"
 #include "grammar_rules.h"
 #include "interpreter.h"
+#include "loop_evaluator.h"
 #include "interpreter_utils.h"
 #include "parser.h"
 #include "parser_utils.h"
@@ -1034,14 +1035,12 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
                         continue;
                     }
                     // A number outside the list selects nothing.
-                    const size_t choice =
-                        reply.find_first_not_of("0123456789") == std::string::npos &&
-                                reply.size() < 19
-                            ? static_cast<size_t>(std::stoull(reply))
-                            : 0;
-                    assign_loop_variable(command.name, choice >= 1 && choice <= items.size()
-                                                           ? items[choice - 1]
-                                                           : std::string());
+                    std::string selected_value;
+                    if (auto selected_index =
+                            loop_evaluator::parse_select_choice(reply, items.size())) {
+                        selected_value = items[*selected_index];
+                    }
+                    assign_loop_variable(command.name, selected_value);
                 }
                 status = run(command.lists.front());
                 if (loop_ends(status)) {
