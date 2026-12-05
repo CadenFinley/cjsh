@@ -304,8 +304,8 @@ OUT5=$("$CJSH_PATH" -c 'OPTIND=1; readonly OPTIND; getopts a OPTIND -a; echo "g=
 if [ "$OUT" = "cjsh: getopts: invalid argument: OPTIND: readonly variable
 g=0 O=1 opt=a" ] && [ "$OUT2" = "cjsh: getopts: invalid argument: opt: readonly variable
 g=2" ] && [ "$OUT3" = "cjsh: getopts: invalid argument: OPTARG: readonly variable
-g=0 A=keep opt=a O=2" ] && [ "$OUT4" = "cjsh: getopts: invalid argument: OPTARG: readonly variable
-g=0 A=keep opt=a O=3" ] && [ "$OUT5" = "cjsh: getopts: invalid argument: OPTIND: readonly variable
+g=2 A=keep opt=a O=2" ] && [ "$OUT4" = "cjsh: getopts: invalid argument: OPTARG: readonly variable
+g=2 A=keep opt=a O=3" ] && [ "$OUT5" = "cjsh: getopts: invalid argument: OPTIND: readonly variable
 cjsh: getopts: invalid argument: OPTIND: readonly variable
 g=2 O=1" ]; then
     pass_test "getopts with readonly variables"

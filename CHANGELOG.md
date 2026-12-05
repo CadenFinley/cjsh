@@ -63,7 +63,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - `~/` expands to the home directory with the slash in native mode, as in bash. Before this change, native mode dropped the slash.
 - `cjsh -n --posix` and the syntax tree accept `;&` in a `case` command, as POSIX.1-2024 specifies. Only `;;&` is an extension. Before this change, both were reported as not available in POSIX mode.
 - `cjsh -n` and the syntax tree reject a `[[ … ]]` command whose parentheses do not balance, such as `[[ x =~ ^)a ]]`, as bash does.
-- `getopts` keeps a readonly `OPTIND` and reports it. With a readonly NAME, it reports the variable and returns 2, as bash does. Before this change, `getopts` changed readonly variables.
+- `getopts` keeps a readonly `OPTIND` and reports it. If the destination name or `OPTARG` is readonly, `getopts` reports the variable and returns 2. Before this change, `getopts` changed readonly variables.
 - In `--posix` mode, an alias in an `if`, a loop, or a function body expands, as in bash. Before this change, `alias x="echo hi"` followed by `if true; then x; fi` reported `x: command not found`.
 - A `;` or `&&` in a backquote substitution no longer splits the command, so `` echo `true; echo a` `` prints `a`. Before this change, it printed `` `true `` and `` a` ``.
 - The body of a backquote substitution loses the backslash before `$`, `` ` ``, and `\`, and in double quotes before `"`, as POSIX specifies. A nested backquote with a here-document now runs.

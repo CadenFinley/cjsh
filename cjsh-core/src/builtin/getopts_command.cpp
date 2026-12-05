@@ -43,13 +43,13 @@
 
 namespace {
 
-// A readonly NAME keeps its value and makes getopts return status 2, as in bash 5.3.
-bool g_readonly_name = false;
+// A readonly result variable keeps its value and makes getopts return status 2.
+bool g_readonly_destination = false;
 
 void set_special_var(Shell* shell, const std::string& key, const std::string& value,
                      bool name_destination = false) {
     if (!readonly_manager_can_assign(key, "getopts")) {
-        g_readonly_name = g_readonly_name || name_destination;
+        g_readonly_destination = g_readonly_destination || name_destination || key == "OPTARG";
         return;
     }
     (void)cjsh_env::set_shell_or_local_variable_value(shell, key, value);
@@ -62,6 +62,8 @@ void set_special_var(Shell* shell, const std::string& key, int value) {
 void unset_special_var(Shell* shell, const std::string& key) {
     if (readonly_manager_can_assign(key, "getopts")) {
         (void)cjsh_env::unset_shell_or_local_variable_value(shell, key);
+    } else {
+        g_readonly_destination = true;
     }
 }
 
@@ -74,10 +76,9 @@ void set_getopts_pos(int value) {
 int getopts_parse(const std::vector<std::string>& args, Shell* shell);
 
 int getopts_command(const std::vector<std::string>& args, Shell* shell) {
-    g_readonly_name = false;
+    g_readonly_destination = false;
     const int status = getopts_parse(args, shell);
-    // bash 5.3 gives status 2 when NAME is readonly.
-    return std::exchange(g_readonly_name, false) ? 2 : status;
+    return std::exchange(g_readonly_destination, false) ? 2 : status;
 }
 
 int getopts_parse(const std::vector<std::string>& args, Shell* shell) {
