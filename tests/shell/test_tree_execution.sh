@@ -361,6 +361,12 @@ done
 check "\$'...' in a backquote" "q
 [a	b]" "x=\`echo \$'q'\`; echo \"\$x\"
 x=\`printf '[%s]' \$'a\\tb'\`; echo \"\$x\"" "command file stdin"
+# A here-document body in a backquote keeps its $'...', as in bash 5.3.
+check "\$'...' in a here-document in a backquote" "[a\$'b'c]" "x=\`cat <<E
+a\$'b'c
+E
+\`
+echo \"[\$x]\"" "command file stdin"
 
 # POSIX mode: the legacy path runs a case with ;&, which the tree rules reject.
 # Only that command runs there. The next command and its substitution body run

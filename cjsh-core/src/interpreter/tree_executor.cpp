@@ -177,6 +177,12 @@ class EditCollector {
 
     // Decode each $'...' outside quotes in the raw text of a backquote.
     void backquote(syntax::Span span) {
+        // A here-document body is not shell text, so a body keeps its $'...'.
+        if (source_.substr(span.begin, span.end - span.begin).find("<<") !=
+            std::string_view::npos) {
+            edits_.push_back({span.begin, span.end, true, {}});
+            return;
+        }
         char quote = '\0';
         for (size_t i = span.begin + 1; i + 1 < span.end; ++i) {
             const char ch = source_[i];
