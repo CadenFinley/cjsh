@@ -362,9 +362,13 @@ int Shell::execute(const std::string& script, bool skip_validation) {
     return 1;
 }
 
-int Shell::execute_commands(const std::string& script) {
+bool Shell::legacy_execution() {
     const char* legacy = std::getenv("CJSH_LEGACY_EXECUTION");
-    if (legacy != nullptr && *legacy != '\0') {
+    return legacy != nullptr && *legacy != '\0';
+}
+
+int Shell::execute_commands(const std::string& script) {
+    if (legacy_execution()) {
         return execute(script);
     }
     mark_terminal_dirty();
@@ -577,9 +581,13 @@ int Shell::execute_script_content(const std::string& content, const std::string&
     if (!interpreter) {
         print_error({ErrorType::FATAL_ERROR, "", "shell not initialized properly", {}});
     }
-    auto parsed_lines = interpreter->parse_into_lines(content);
-    if (parsed_lines.empty()) {
-        return 0;
+    const bool legacy = legacy_execution();
+    std::vector<std::string> parsed_lines;
+    if (legacy) {
+        parsed_lines = interpreter->parse_into_lines(content);
+        if (parsed_lines.empty()) {
+            return 0;
+        }
     }
 
     // nested source calls temporarily replace diagnostic context and establish a
@@ -587,7 +595,8 @@ int Shell::execute_script_content(const std::string& content, const std::string&
     const std::string previous_error_source = interpreter->get_error_source();
     interpreter->set_error_source(source_path);
     interpreter->push_source_scope();
-    int exit_code = interpreter->execute_block(parsed_lines, false, false);
+    int exit_code = legacy ? interpreter->execute_block(parsed_lines, false, false)
+                           : interpreter->execute_source(content);
     interpreter->pop_source_scope();
     interpreter->set_error_source(previous_error_source);
 

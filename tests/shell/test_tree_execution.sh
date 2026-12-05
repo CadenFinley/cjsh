@@ -238,5 +238,11 @@ else
     FAILED=$((FAILED + 1))
 fi
 
+# A sourced file runs one complete command at a time, from the tree.
+printf '%s\n' 'x=$(' 'sh -c "exit 7"' '); echo "s=$?"' 'cat <<E' 'a\' 'b' 'E' > "$work/sourced.sh"
+check "a sourced file" "s=7
+ab
+after" ". '$work/sourced.sh'; echo after" "command file stdin"
+
 printf 'CJSH_TEST_COUNTS passed=%s failed=%s skipped=0\n' "$PASSED" "$FAILED"
 [ "$FAILED" -eq 0 ]
