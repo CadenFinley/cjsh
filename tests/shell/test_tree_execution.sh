@@ -578,5 +578,15 @@ check_tree "a recursive function" "55" 'fib() { if [ $1 -le 1 ]; then echo $1; e
 check_tree "a function defined in a function" "inner" 'f() { g() { echo inner; }; }; f; g'
 check_tree "errexit applies to a function status" "" 'set -e; f() { false && true; }; f; echo x'
 
+# C3b: [[ ]] and (( )) run on the tree path (native only).
+rm -f "$work/paths.log"
+actual=$(CJSH_EXECUTION_PATH_LOG="$work/paths.log" "$CJSH_PATH" --no-config -c 'x=5; (( x > 3 )) && echo big; i=0; while (( i < 3 )); do (( i++ )); done; echo $i; if [[ ab == a* ]]; then echo glob; fi; set -e; [[ a == b ]] || echo or' 2>&1)
+if [ "$actual" = "$(printf 'big\n3\nglob\nor')" ] && [ "$(sort -u "$work/paths.log")" = "tree" ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: [[ ]] and (( )) on the tree path: <%s>\n' "$actual"
+    FAILED=$((FAILED + 1))
+fi
+
 printf 'CJSH_TEST_COUNTS passed=%s failed=%s skipped=0\n' "$PASSED" "$FAILED"
 [ "$FAILED" -eq 0 ]

@@ -347,6 +347,9 @@ bool runs_kind_on_tree(syntax::CommandKind kind) {
         case syntax::CommandKind::Select:
         case syntax::CommandKind::Case:
         case syntax::CommandKind::Function:
+        // [[ ]] and (( )) go to the legacy line executor as text, as a simple command does.
+        case syntax::CommandKind::Test:
+        case syntax::CommandKind::Arithmetic:
             return true;
         default:
             return false;
