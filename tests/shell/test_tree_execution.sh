@@ -163,6 +163,15 @@ else
     printf 'FAIL: CJSH_LEGACY_EXECUTION=1 runs the legacy path\n%s\n' "$actual"
     FAILED=$((FAILED + 1))
 fi
+# With CJSH_LEGACY_EXECUTION=1, piped standard input uses the legacy checks too:
+# a backslash at the end of a comment continues the line, as on master.
+actual=$(printf '# c \\\necho d\n' | CJSH_LEGACY_EXECUTION=1 "$CJSH_PATH" --no-config 2>&1)
+if [ -z "$actual" ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: CJSH_LEGACY_EXECUTION=1 uses the legacy input checks: <%s>\n' "$actual"
+    FAILED=$((FAILED + 1))
+fi
 
 # Simple commands, and-or lists, pipelines, and background items run from the
 # tree. A $( ) that spans lines stays in one command.
