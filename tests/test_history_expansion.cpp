@@ -331,6 +331,13 @@ static bool test_lexer_decides_quotes_and_words() {
     EXPECT_FALSE(escaped_body.has_error || escaped_body.was_expanded, test_name,
                  "! in quotes inside a backquote with a backslash stays literal");
 
+    // bash 5.3 reads the source text of a backquote body, so in double quotes the
+    // ' of it's and the ' of Bob's are one single-quoted string.
+    const auto double_quoted_body =
+        HistoryExpansion::expand("echo \"`echo \\\"it's\\\" !! \\\"Bob's\\\"`\"", history, false);
+    EXPECT_FALSE(double_quoted_body.was_expanded, test_name,
+                 "the source text of a quoted backquote body decides its quotes");
+
     // A command substitution is one word, as in bash.
     const std::vector<std::string> substitution = {"echo $(printf '%s' a b) c"};
     const auto second = HistoryExpansion::expand("!:2", substitution, false);

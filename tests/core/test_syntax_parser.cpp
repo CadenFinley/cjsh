@@ -523,6 +523,11 @@ void test_word_scanner() {
     expect(
         syntax::QuoteMap(escaped_body, native()).quote(escaped_body.find("a b")) == Quote::Single,
         "a quote inside a backquote with a backslash");
+    // A quote that a closed backquote body leaves open ends with the body. The
+    // command after the backquote is shell syntax, as for the grammar.
+    const std::string after_body = "echo \"`echo \\\"it's\\\"`\" ; ls";
+    expect(syntax::QuoteMap(after_body, native()).plain(after_body.find(';')),
+           "the command after a backquote with an open quote is shell syntax");
     expect(open_at_end("echo $(ls \"a") == Quote::Double, "a quote in an unclosed substitution");
     expect(open_at_end("echo \"$(ls ") == Quote::None, "an unclosed substitution in quotes");
     expect(syntax::QuoteMap("echo a\\", native()).escaped(7), "a backslash at the end");
