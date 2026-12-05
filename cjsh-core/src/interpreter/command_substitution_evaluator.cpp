@@ -28,12 +28,14 @@
 
 #include "command_substitution_evaluator.h"
 
+#include "error_out.h"
 #include "exec.h"
 #include "function_ref.h"
 #include "parser_utils.h"
 #include "shell.h"
 #include "string_utils.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <functional>
 #include <iostream>
@@ -58,6 +60,16 @@ std::pair<std::string, int> execute_command_for_substitution(
         },
         false, false);
 
+    // A shell string cannot hold a NUL byte. bash drops each one with a warning.
+    const auto nul = std::remove(output.output.begin(), output.output.end(), '\0');
+    if (nul != output.output.end()) {
+        output.output.erase(nul, output.output.end());
+        print_error({ErrorType::UNKNOWN_ERROR,
+                     ErrorSeverity::WARNING,
+                     "warning",
+                     "command substitution: ignored null byte in input",
+                     {}});
+    }
     std::string result = string_utils::trim_trailing_line_endings_copy(std::move(output.output));
     if (output.exit_code < 0) {
         return {"", 1};
