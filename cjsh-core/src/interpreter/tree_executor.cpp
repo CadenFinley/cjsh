@@ -35,6 +35,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -48,6 +49,7 @@
 #include "interpreter_utils.h"
 #include "parser.h"
 #include "parser_utils.h"
+#include "readonly_command.h"
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
@@ -344,6 +346,7 @@ bool runs_kind_on_tree(syntax::CommandKind kind) {
         case syntax::CommandKind::ArithmeticFor:
         case syntax::CommandKind::Select:
         case syntax::CommandKind::Case:
+        case syntax::CommandKind::Function:
             return true;
         default:
             return false;
@@ -454,6 +457,125 @@ bool runs_on_tree(const syntax::List& list, std::string_view source) {
 size_t count_lines(std::string_view source, size_t begin, size_t end) {
     return static_cast<size_t>(std::count(source.begin() + static_cast<std::ptrdiff_t>(begin),
                                           source.begin() + static_cast<std::ptrdiff_t>(end), '\n'));
+}
+
+// Move each span of a tree back by offset, for a copy of its source that starts
+// there. A backquote body keeps its spans, which index its unescaped text.
+void shift_spans(syntax::List& list, size_t offset);
+
+void shift_span(syntax::Span& span, size_t offset) {
+    span.begin -= offset;
+    span.end -= offset;
+}
+
+void shift_spans(syntax::Word& word, size_t offset);
+
+void shift_spans(syntax::WordPart& part, size_t offset) {
+    shift_span(part.span, offset);
+    for (auto& child : part.parts) {
+        shift_spans(child, offset);
+    }
+    for (auto& element : part.elements) {
+        shift_spans(element, offset);
+    }
+    if (part.body && part.kind != syntax::WordPartKind::Backquote) {
+        auto body = std::make_shared<syntax::List>(*part.body);
+        shift_spans(*body, offset);
+        part.body = std::move(body);
+    }
+}
+
+void shift_spans(syntax::Word& word, size_t offset) {
+    shift_span(word.span, offset);
+    for (auto& part : word.parts) {
+        shift_spans(part, offset);
+    }
+}
+
+void shift_spans(syntax::Command& command, size_t offset) {
+    shift_span(command.span, offset);
+    if (command.kind == syntax::CommandKind::Arithmetic ||
+        command.kind == syntax::CommandKind::ArithmeticFor) {
+        shift_span(command.arithmetic, offset);
+    }
+    for (auto* words : {&command.assignments, &command.words}) {
+        for (auto& word : *words) {
+            shift_spans(word, offset);
+        }
+    }
+    for (auto& redirection : command.redirections) {
+        shift_span(redirection.span, offset);
+        shift_spans(redirection.target, offset);
+        if (redirection.here_document) {
+            auto document = std::make_shared<syntax::HereDocument>(*redirection.here_document);
+            shift_span(document->body, offset);
+            redirection.here_document = std::move(document);
+        }
+    }
+    for (auto& list : command.lists) {
+        shift_spans(list, offset);
+    }
+    for (auto& item : command.items) {
+        for (auto& pattern : item.patterns) {
+            shift_spans(pattern, offset);
+        }
+        if (item.body) {
+            auto body = std::make_shared<syntax::List>(*item.body);
+            shift_spans(*body, offset);
+            item.body = std::move(body);
+        }
+    }
+    for (auto& child : command.children) {
+        shift_spans(child, offset);
+    }
+}
+
+void shift_spans(syntax::List& list, size_t offset) {
+    shift_span(list.span, offset);
+    for (auto& item : list.items) {
+        shift_span(item.span, offset);
+        shift_span(item.and_or.span, offset);
+        for (auto& pipeline : item.and_or.pipelines) {
+            shift_span(pipeline.span, offset);
+            for (auto& command : pipeline.commands) {
+                shift_spans(command, offset);
+            }
+        }
+    }
+}
+
+// The end of the last here-document body in the command, or end when it has none.
+size_t here_document_end(const syntax::Command& command, size_t end);
+
+size_t here_document_end(const syntax::List& list, size_t end) {
+    for (const auto& item : list.items) {
+        for (const auto& pipeline : item.and_or.pipelines) {
+            for (const auto& command : pipeline.commands) {
+                end = here_document_end(command, end);
+            }
+        }
+    }
+    return end;
+}
+
+size_t here_document_end(const syntax::Command& command, size_t end) {
+    for (const auto& redirection : command.redirections) {
+        if (redirection.here_document) {
+            end = std::max(end, redirection.here_document->body.end);
+        }
+    }
+    for (const auto& list : command.lists) {
+        end = here_document_end(list, end);
+    }
+    for (const auto& item : command.items) {
+        if (item.body) {
+            end = here_document_end(*item.body, end);
+        }
+    }
+    for (const auto& child : command.children) {
+        end = here_document_end(child, end);
+    }
+    return end;
 }
 
 // Set the variable of a for or select loop, as the legacy loop evaluator did.
@@ -997,6 +1119,33 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
                 fall_through = item.terminator == ";&";
             }
             return status;
+        }
+        case syntax::CommandKind::Function: {
+            if (readonly_function_manager_is(command.name)) {
+                print_error({ErrorType::INVALID_ARGUMENT,
+                             "readonly",
+                             command.name + ": readonly function",
+                             {}});
+                return 1;
+            }
+            // The function keeps a copy of the source of its body, with its here-documents.
+            const syntax::Command& body = command.children.front();
+            const size_t begin = body.span.begin;
+            auto definition = std::make_shared<function_evaluator::FunctionDefinition>();
+            definition->tree_source = std::make_shared<const std::string>(
+                source.substr(begin, here_document_end(body, body.span.end) - begin));
+            syntax::List list;
+            list.span = body.span;
+            list.items.emplace_back();
+            list.items.back().span = list.items.back().and_or.span = body.span;
+            list.items.back().and_or.pipelines.emplace_back();
+            list.items.back().and_or.pipelines.back().span = body.span;
+            list.items.back().and_or.pipelines.back().commands.push_back(body);
+            shift_spans(list, begin);
+            definition->tree_list = std::make_shared<const syntax::List>(std::move(list));
+            definition->tree_line = line + count_lines(source, command.span.begin, begin);
+            functions[command.name] = std::move(definition);
+            return 0;
         }
         case syntax::CommandKind::ArithmeticFor: {
             const syntax::Span span = command.arithmetic;

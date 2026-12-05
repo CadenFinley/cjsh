@@ -558,5 +558,25 @@ else
     FAILED=$((FAILED + 1))
 fi
 
+# C3b: function definitions and calls run from the tree.
+check_tree "a function gets its arguments" "2:a
+0" 'f() { echo "$#:$1"; }; f a b; echo "$#"'
+check_tree "a function with a redirection" "out" 'f() { echo in; } > /dev/null; f; echo out'
+check_tree "a function with a here-document" "hd
+hd" 'f() { cat; } <<E
+hd
+E
+f; f'
+check_tree "a here-document in a function body" "arg body" 'f() { cat <<E
+$1 body
+E
+}; f arg'
+check_tree "a subshell function body" "1
+[]" 'f() ( x=1; echo $x ); f; echo "[$x]"'
+check_tree "return leaves a loop in a function" "5" 'f() { for i in 1 2; do [ $i = 2 ] && return 5; done; }; f; echo $?'
+check_tree "a recursive function" "55" 'fib() { if [ $1 -le 1 ]; then echo $1; else echo $(( $(fib $(($1-1))) + $(fib $(($1-2))) )); fi; }; fib 10'
+check_tree "a function defined in a function" "inner" 'f() { g() { echo inner; }; }; f; g'
+check_tree "errexit applies to a function status" "" 'set -e; f() { false && true; }; f; echo x'
+
 printf 'CJSH_TEST_COUNTS passed=%s failed=%s skipped=0\n' "$PASSED" "$FAILED"
 [ "$FAILED" -eq 0 ]

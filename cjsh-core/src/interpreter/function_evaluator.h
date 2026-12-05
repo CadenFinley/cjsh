@@ -38,6 +38,8 @@
 #include <utility>
 #include <vector>
 
+#include "syntax_tree.h"
+
 namespace function_evaluator {
 
 struct FunctionHeader {
@@ -59,6 +61,11 @@ struct FunctionDefinition {
     std::vector<std::string> body_lines;
     bool uses_subshell_body = false;
     SyntaxValidationCache syntax_cache;
+    // A function that the tree path defined: a list with one command, the body, and
+    // the source text that its spans index. tree_line counts the lines before it.
+    std::shared_ptr<const std::string> tree_source;
+    std::shared_ptr<const syntax::List> tree_list;
+    size_t tree_line = 0;
 };
 
 using FunctionMap = std::unordered_map<std::string, std::shared_ptr<FunctionDefinition>>;

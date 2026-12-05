@@ -664,7 +664,11 @@ int ShellScriptInterpreter::execute_function_call(const std::vector<std::string>
     flags::set_positional_parameters(func_params);
 
     int exit_code = 0;
-    if (function_definition->uses_subshell_body) {
+    if (function_definition->tree_list) {
+        exit_code =
+            execute_tree_list(*function_definition->tree_list, *function_definition->tree_source, 0,
+                              function_definition->tree_line, nullptr);
+    } else if (function_definition->uses_subshell_body) {
         std::ostringstream body_stream;
         for (size_t body_line_index = 0; body_line_index < function_definition->body_lines.size();
              ++body_line_index) {
