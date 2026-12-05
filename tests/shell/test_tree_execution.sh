@@ -244,5 +244,15 @@ check "a sourced file" "s=7
 ab
 after" ". '$work/sourced.sh'; echo after" "command file stdin"
 
+# eval runs its text one complete command at a time, from the tree.
+check "eval" "s=7
+ab" 'eval '"'"'x=$(
+sh -c "exit 7"
+); echo "s=$?"
+cat <<E
+a\
+b
+E'"'" "command file stdin"
+
 printf 'CJSH_TEST_COUNTS passed=%s failed=%s skipped=0\n' "$PASSED" "$FAILED"
 [ "$FAILED" -eq 0 ]

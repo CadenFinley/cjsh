@@ -49,7 +49,7 @@ int eval_command(const std::vector<std::string>& args, Shell* shell) {
 
     std::string command_to_eval = string_utils::join_strings(args, " ", 1);
     if (shell) {
-        int result = shell->execute(command_to_eval);
+        int result = shell->execute_commands(command_to_eval);
         return result;
     } else {
         print_error({ErrorType::FATAL_ERROR, "eval", "shell not initialized properly", {}});
