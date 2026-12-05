@@ -415,7 +415,7 @@ std::string_view Parser::match_operator(size_t& end) {
         if (!matches) {
             continue;
         }
-        if (((op == ";;&" || op == ";&") && !rules_.case_fallthrough) ||
+        if ((op == ";;&" && !rules_.case_continue_matching) ||
             (op == "<<<" && !rules_.here_string) ||
             ((op == "&>" || op == "&>>") && !rules_.redirect_output_and_error) ||
             (op == "|&" && !rules_.pipe_stderr) ||

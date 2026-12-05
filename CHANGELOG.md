@@ -60,6 +60,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - An escaped `~`, as in `\~tt`, is literal in native mode. Before this change, native mode expanded it to a path in the working directory.
 - An escaped brace, as in `x\{a,b\}`, is literal in native mode. Before this change, native mode used it for brace expansion.
 - `~/` expands to the home directory with the slash in native mode, as in bash. Before this change, native mode dropped the slash.
+- `cjsh -n --posix` and the syntax tree accept `;&` in a `case` command, as POSIX.1-2024 specifies. Only `;;&` is an extension. Before this change, both were reported as not available in POSIX mode.
 - Command substitution drops each NUL byte from its output and prints a warning, as bash does. Before this change, the value kept the NUL byte, and `${a#?}` could not remove it, so a loop that removed one character at a time did not end.
 - A command substitution child that runs shell commands ends when its parent shell is gone. Before this change, the child of a killed shell could run for hours.
 

@@ -47,7 +47,7 @@ GrammarRules grammar_rules(config::ShellDialect dialect, bool extended_glob) {
     rules.pipe_stderr = true;
     rules.redirect_output_and_error = true;
     rules.process_substitution = true;
-    rules.case_fallthrough = true;
+    rules.case_continue_matching = true;
     rules.repeated_bang = true;
     rules.any_function_name = true;
     rules.reject_in_loop_variable = true;

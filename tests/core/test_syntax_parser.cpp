@@ -342,7 +342,8 @@ void test_dialect_rules() {
              Case{"cat <<< word", true, false},
              Case{"a |& b", true, false},
              Case{"cat <(echo) >(cat)", true, false},
-             Case{"case a in a) :;& b) :;;& esac", true, false},
+             Case{"case a in a) :;& b) :;; esac", true, true},
+             Case{"case a in a) :;;& b) :;; esac", true, false},
              Case{"! ! true", true, false},
              Case{"foo-bar() { :; }", true, false},
              Case{"eval() { :; }", true, false},
@@ -594,7 +595,7 @@ void test_completeness() {
              Row{"cat <<A\nA\\\nx\nA\n", "...C"},
              Row{"cat <<A <<B\na\nA\nB\\\nx\nB\n", ".....C"},
              // An extension that POSIX mode rejects does not end the command.
-             Row{"case a in\na) echo a;&\nb) echo b;;\nesac\n", "...C"},
+             Row{"case a in\na) echo a;;&\nb) echo b;;\nesac\n", "...C"},
              // An error that more input cannot correct ends the command.
              Row{"fi\n", "C"},
              Row{"echo )\n", "C"},
