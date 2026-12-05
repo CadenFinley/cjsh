@@ -1075,7 +1075,9 @@ void Parser::read_here_documents() {
     pending_here_documents_.clear();
     bool recorded = false;
     for (size_t i = 0; i < pending.size(); ++i) {
-        if (!read_here_document(*pending[i]) && !recorded) {
+        std::optional<std::string> partial_line;
+        if (!read_here_document(*pending[i], partial_line) && !recorded) {
+            open_body_line_ = std::move(partial_line);
             // A new batch replaces the record, so a parse that reads a batch again
             // does not add the same here-documents twice.
             recorded = true;
@@ -1088,7 +1090,7 @@ void Parser::read_here_documents() {
 }
 
 // Return false when the body ends at the end of the source, without its delimiter.
-bool Parser::read_here_document(HereDocument& document) {
+bool Parser::read_here_document(HereDocument& document, std::optional<std::string>& partial_line) {
     document.body.begin = pos_;
     size_t lines = 0;
     std::string joined;
@@ -1122,6 +1124,7 @@ bool Parser::read_here_document(HereDocument& document) {
         // its next line, so the joined line cannot be the delimiter yet. At the true end
         // of the input, bash 5.3 compares the joined line with the delimiter.
         if (continued && segment >= source_.size() && resume_ != nullptr) {
+            partial_line = std::move(joined);
             pos_ = source_.size();
             break;
         }
@@ -1980,18 +1983,31 @@ bool CompletenessCheck::complete(std::string_view text, const GrammarRules& rule
         extended_ ? grammar_rules(config::ShellDialect::Cjsh, rules.extended_glob) : rules;
     // Inside an open here-document body, only the delimiter line can end the body.
     if (open_document_ && text.size() > open_document_->size) {
-        const HereDocument& body = open_document_->bodies[open_document_->index];
-        std::string_view line = text.substr(open_document_->size);
-        if (line.find('\n') == line.size() - 1 && !ends_with_continuation(line, body.quoted)) {
-            line.remove_suffix(1);
+        OpenDocument& open = *open_document_;
+        const HereDocument& body = open.bodies[open.index];
+        std::string_view line = text.substr(open.size);
+        if (line.find('\n') == line.size() - 1) {
+            const bool continued = ends_with_continuation(line, body.quoted);
+            line.remove_suffix(continued ? 2 : 1);
+            if (continued) {
+                if (!open.partial_line) {
+                    open.partial_line.emplace();
+                }
+                open.partial_line->append(line);
+                open.size = text.size();
+                return false;
+            }
+            if (open.partial_line) {
+                open.partial_line->append(line);
+                line = *open.partial_line;
+            }
             if (body.strip_tabs) {
                 line.remove_prefix(std::min(line.find_first_not_of('\t'), line.size()));
             }
-            // The delimiter of a body before the last one starts the next body.
-            if (line != body.delimiter ||
-                open_document_->index + 1 < open_document_->bodies.size()) {
-                open_document_->index += line == body.delimiter ? 1 : 0;
-                open_document_->size = text.size();
+            const bool delimiter = line == body.delimiter;
+            open.partial_line.reset();
+            if (!delimiter || ++open.index < open.bodies.size()) {
+                open.size = text.size();
                 return false;
             }
         }
@@ -2016,10 +2032,9 @@ bool CompletenessCheck::complete(std::string_view text, const GrammarRules& rule
         return parser.pos_ < text.size() || parser.newline_error_ == error.offset();
     }
     if (parser.open_here_document_) {
-        // A continued last line can join the next line into the delimiter.
-        if (!parser.open_bodies_.empty() &&
-            !ends_with_continuation(text, parser.open_bodies_.front().quoted)) {
-            open_document_ = OpenDocument{text.size(), parser.open_bodies_, 0};
+        if (!parser.open_bodies_.empty() && !text.empty() && text.back() == '\n') {
+            open_document_ = OpenDocument{text.size(), std::move(parser.open_bodies_), 0,
+                                          std::move(parser.open_body_line_)};
         }
         return false;
     }

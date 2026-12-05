@@ -609,6 +609,8 @@ void test_completeness() {
              // A continued body line at the end waits for the line that it joins.
              Row{"cat <<A\nA\\\nx\nA\n", "...C"},
              Row{"cat <<A <<B\na\nA\nB\\\nx\nB\n", ".....C"},
+             Row{"cat <<-A\n\\\n\tA\n", "..C"},
+             Row{"cat <<-AB\nA\\\n\tB\nAB\n", "...C"},
              // An extension that POSIX mode rejects does not end the command.
              Row{"case a in\na) echo a;;&\nb) echo b;;\nesac\n", "...C"},
              // An error that more input cannot correct ends the command.
@@ -641,6 +643,7 @@ void test_completeness() {
              Growth{"line continuations", ":", " \"a\" \\\n", " end\n"},
              Growth{"an && list", "", "true &&\n", "true\n"},
              Growth{"a pipeline", "", "cat |\n", "cat\n"},
+             Growth{"a continued here-document body", "cat <<E\n", "body\\\n", "x\nE\n"},
              Growth{"a here-document", "cat <<E\n", "body\n", "E\n"},
              Growth{"&& after a continuation", "true", " \\\n&& true", "\n"},
              Growth{"continued redirections", "echo a", " \\\n>/dev/null", "\n"},

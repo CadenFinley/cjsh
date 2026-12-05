@@ -223,7 +223,7 @@ class Parser {
     WordPart scan_array_literal(size_t begin);
     WordPart scan_extended_glob(size_t begin);
     void read_here_documents();
-    bool read_here_document(HereDocument& document);
+    bool read_here_document(HereDocument& document, std::optional<std::string>& partial_line);
 
     // Tolerant scan.
     void record(RegionKind kind, Span span, bool closed = true);
@@ -305,6 +305,7 @@ class Parser {
     // The here-documents that wait for their bodies at the end of the source, in order.
     // The first one ended at the end of the source, and the others have no body yet.
     std::vector<HereDocument> open_bodies_;
+    std::optional<std::string> open_body_line_;
     bool open_here_document_ = false;      // a here-document body ended at the end of the source
     mutable bool not_available_ = false;   // the rules rejected an extension
     size_t continuation_end_ = 0;          // the offset after the last line continuation
@@ -342,6 +343,7 @@ class CompletenessCheck {
         size_t size = 0;
         std::vector<HereDocument> bodies;
         size_t index = 0;
+        std::optional<std::string> partial_line;
     };
     std::optional<OpenDocument> open_document_;
     bool empty_ = true;
