@@ -45,7 +45,6 @@
 #include <vector>
 
 #include "grammar_rules.h"
-#include "shell_dialect.h"
 #include "syntax_tree.h"
 
 namespace syntax {
