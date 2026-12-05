@@ -34,24 +34,27 @@
 #include <vector>
 
 #include "isocline.h"
+#include "word_scanner.h"
 
 namespace highlight_helpers {
 
-void highlight_quotes_and_variables(ic_highlight_env_t* henv, const char* input, size_t start,
-                                    size_t length);
-void highlight_variable_assignment(ic_highlight_env_t* henv, const char* input,
+// Each helper reads quotes from one QuoteMap of the whole input.
+void highlight_quotes_and_variables(ic_highlight_env_t* henv, const syntax::QuoteMap& quotes,
+                                    size_t start, size_t length);
+void highlight_variable_assignment(ic_highlight_env_t* henv, const syntax::QuoteMap& quotes,
                                    size_t absolute_start, const std::string& token);
-void highlight_assignment_value(ic_highlight_env_t* henv, const char* input, size_t absolute_start,
-                                const std::string& value);
-void highlight_history_expansions(ic_highlight_env_t* henv, const char* input, size_t len);
+void highlight_assignment_value(ic_highlight_env_t* henv, const syntax::QuoteMap& quotes,
+                                size_t absolute_start, const std::string& value);
+void highlight_history_expansions(ic_highlight_env_t* henv, const char* input,
+                                  const syntax::QuoteMap& quotes, size_t len);
 struct HeredocRange {
     size_t start;
     size_t end;
     bool is_delimiter;
 };
-std::vector<HeredocRange> find_heredoc_ranges(const char* input, size_t len);
-void highlight_compound_redirections(ic_highlight_env_t* henv, const char* input, size_t start,
-                                     size_t length);
+std::vector<HeredocRange> find_heredoc_ranges(const syntax::QuoteMap& quotes);
+void highlight_compound_redirections(ic_highlight_env_t* henv, const char* input,
+                                     const syntax::QuoteMap& quotes, size_t start, size_t length);
 
 }  // namespace highlight_helpers
 

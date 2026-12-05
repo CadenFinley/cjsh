@@ -177,7 +177,8 @@ Other switches:
 - `-i, --interactive` – force interactive behavior even if stdin is not a tty
 - `-c, --command <string>` – execute a single command and exit (disables history expansion)
 - `-n, --no-exec` – check syntax without executing commands or loading startup files in
-  non-interactive shells, in either dialect. Interactive shells warn and ignore this
+  non-interactive shells, in either dialect. The check reports the first syntax error with
+  its line number and exits with status 2. Interactive shells warn and ignore this
   option (including `set -n` and `set -o noexec`); commands and startup files run normally.
 - `--no-system-paths` – skip automatic PATH setup from `/etc/paths` and `/etc/paths.d`
 - `--posix` – select [POSIX.1-2024 mode](posix-mode.md), with strict extension restrictions. All dialects use standard short-option

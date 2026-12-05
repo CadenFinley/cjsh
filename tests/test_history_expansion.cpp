@@ -303,6 +303,51 @@ static bool test_history_file_rejects_malformed_entries() {
     return true;
 }
 
+static bool test_lexer_decides_quotes_and_words() {
+    const char* test_name = "lexer_decides_quotes_and_words";
+    const std::vector<std::string> history = {"echo $(printf '%s' a b) c", "x"};
+
+    // bash 5.3 keeps a ! after any backslash literal, also after an escaped one.
+    const auto after_escaped_backslash = HistoryExpansion::expand("echo \\\\!!", history, false);
+    EXPECT_FALSE(after_escaped_backslash.was_expanded, test_name,
+                 "a ! after a backslash stays literal, as in bash 5.3");
+    const auto escaped = HistoryExpansion::expand("echo \\!! '!!' \"!!\"", history, false);
+    EXPECT_FALSE(escaped.was_expanded, test_name, "escaped and quoted ! stay literal");
+    const auto comment = HistoryExpansion::expand("echo x # !!", history, false);
+    EXPECT_FALSE(comment.was_expanded, test_name, "a comment is not expanded, as in bash");
+
+    // A backquote body is shell syntax. A quote inside it still hides !!.
+    const auto backquote = HistoryExpansion::expand("echo `echo !!` `echo '!!'`", history, false);
+    if (!expect_streq(backquote.expanded_command, "echo `echo x` `echo '!!'`", test_name,
+                      "!! expands in a backquote, but not in quotes inside it")) {
+        return false;
+    }
+
+    // A backslash in the backquote body does not hide the quotes in it.
+    const auto escaped_body =
+        HistoryExpansion::expand("echo `printf %s 'hi!zzq' \\$HOME`", history, false);
+    EXPECT_FALSE(escaped_body.has_error || escaped_body.was_expanded, test_name,
+                 "! in quotes inside a backquote with a backslash stays literal");
+
+    // bash 5.3 reads the source text of a backquote body, so in double quotes the
+    // ' of it's and the ' of Bob's are one single-quoted string.
+    const auto double_quoted_body =
+        HistoryExpansion::expand("echo \"`echo \\\"it's\\\" !! \\\"Bob's\\\"`\"", history, false);
+    EXPECT_FALSE(double_quoted_body.was_expanded, test_name,
+                 "the source text of a quoted backquote body decides its quotes");
+
+    // A command substitution is one word, as in bash.
+    const std::vector<std::string> substitution = {"echo $(printf '%s' a b) c"};
+    const auto second = HistoryExpansion::expand("!:2", substitution, false);
+    if (!expect_streq(second.expanded_command, "c", test_name,
+                      "!:2 counts a command substitution as one word")) {
+        return false;
+    }
+    const auto first = HistoryExpansion::expand("!^", substitution, false);
+    return expect_streq(first.expanded_command, "$(printf '%s' a b)", test_name,
+                        "!^ keeps the command substitution");
+}
+
 int main() {
     using TestFunction = bool (*)();
     const TestFunction tests[] = {
@@ -319,6 +364,7 @@ int main() {
         test_literal_history_syntax_is_not_reexpanded,
         test_history_file_decodes_entries,
         test_history_file_rejects_malformed_entries,
+        test_lexer_decides_quotes_and_words,
     };
 
     const std::size_t test_count = sizeof(tests) / sizeof(tests[0]);

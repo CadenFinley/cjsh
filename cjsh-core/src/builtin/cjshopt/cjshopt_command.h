@@ -74,6 +74,7 @@ int multiline_indent_command(const std::vector<std::string>& args);
 int multiline_command(const std::vector<std::string>& args);
 int multiline_start_lines_command(const std::vector<std::string>& args);
 int multiline_max_lines_command(const std::vector<std::string>& args);
+int multiline_expand_on_submit_command(const std::vector<std::string>& args);
 int completion_menu_max_lines_command(const std::vector<std::string>& args);
 int history_menu_max_lines_command(const std::vector<std::string>& args);
 int command_palette_max_lines_command(const std::vector<std::string>& args);

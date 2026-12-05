@@ -33,10 +33,14 @@
 #include "redirection_utils.h"
 #include "shell_dialect.h"
 #include "string_utils.h"
+#include "syntax_tree.h"
 #include "validation_common.h"
+#include "word_scanner.h"
 
+#include <algorithm>
 #include <cctype>
 #include <cstddef>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -66,7 +70,11 @@ ShellScriptInterpreter::SyntaxError create_pipe_error(size_t display_line, size_
 
 std::vector<ShellScriptInterpreter::SyntaxError>
 ShellScriptInterpreter::validate_redirection_syntax(const std::vector<std::string>& lines) {
-    return validate_default_char_iteration_with_context(lines, [](CharIterationContext& ctx) {
+    // One scan for each line. The callback sees the bytes of one line in order.
+    const std::string* scanned_line = nullptr;
+    std::optional<syntax::QuoteMap> quotes;
+    std::vector<size_t> ends;
+    return validate_default_char_iteration_with_context(lines, [&](CharIterationContext& ctx) {
         const auto& [line_errors, line, display_line, i, c, state, next_index] = ctx;
 
         if (state.in_quotes) {
@@ -144,25 +152,26 @@ ShellScriptInterpreter::validate_redirection_syntax(const std::vector<std::strin
                         return;
                     }
 
-                    size_t target_end = target_start;
-                    bool in_target_quotes = false;
-                    char target_quote = '\0';
-
-                    while (target_end < line.length()) {
-                        char tc = line[target_end];
-                        if (!in_target_quotes &&
-                            (std::isspace(static_cast<unsigned char>(tc)) != 0)) {
-                            break;
-                        }
-                        if ((tc == '"' || tc == '\'') && !in_target_quotes) {
-                            in_target_quotes = true;
-                            target_quote = tc;
-                        } else if (tc == target_quote && in_target_quotes) {
-                            in_target_quotes = false;
-                            target_quote = '\0';
-                        }
-                        target_end++;
+                    // The target ends at a blank that the lexer reads as unquoted, and
+                    // not inside a substitution.
+                    if (scanned_line != &line) {
+                        quotes.emplace(line);
+                        ends = substitution_ends(*quotes);
+                        scanned_line = &line;
                     }
+                    size_t target_end = target_start;
+                    while (target_end < line.length()) {
+                        if (ends[target_end] > target_end) {
+                            target_end = ends[target_end];
+                        } else if (!quotes->quoted(target_end) &&
+                                   std::isspace(static_cast<unsigned char>(line[target_end])) !=
+                                       0) {
+                            break;
+                        } else {
+                            target_end++;
+                        }
+                    }
+                    target_end = std::min(target_end, line.length());
 
                     const std::string target = line.substr(target_start, target_end - target_start);
 
@@ -299,106 +308,42 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
             }
         }
 
-        bool in_quotes = false;
-        char quote_char = '\0';
-        size_t i = 0;
-        int arithmetic_depth = 0;
-
-        while (i < line.length()) {
-            char current_char = line[i];
-
-            if (!in_quotes && (current_char == '"' || current_char == '\'')) {
-                in_quotes = true;
-                quote_char = current_char;
-                ++i;
+        // The lexer finds each here-document delimiter word. It skips quotes,
+        // comments, <<<, and shifts in arithmetic.
+        const syntax::QuoteMap quotes(line);
+        for (const syntax::Region& region : quotes.scan().regions) {
+            if (region.kind != syntax::RegionKind::HereDocumentDelimiter) {
                 continue;
             }
+            size_t operator_end = region.span.begin;
+            while (operator_end > 0 &&
+                   std::isspace(static_cast<unsigned char>(line[operator_end - 1])) != 0) {
+                --operator_end;
+            }
+            const bool strip_tabs =
+                operator_end >= 3 && line.compare(operator_end - 3, 3, "<<-") == 0;
+            if (!strip_tabs && (operator_end < 2 || line.compare(operator_end - 2, 2, "<<") != 0)) {
+                continue;  // the line that ends a body on this line
+            }
+            const size_t heredoc_pos = operator_end - (strip_tabs ? 3 : 2);
+            const size_t delim_end = region.span.end;
+            std::string delimiter = line.substr(region.span.begin, delim_end - region.span.begin);
 
-            if (in_quotes && current_char == quote_char) {
-                in_quotes = false;
-                quote_char = '\0';
-                ++i;
-                continue;
+            if ((delimiter.front() == '"' && delimiter.back() == '"') ||
+                (delimiter.front() == '\'' && delimiter.back() == '\'')) {
+                delimiter = delimiter.substr(1, delimiter.length() - 2);
             }
 
-            if (!in_quotes) {
-                if (i + 2 < line.length() && line.compare(i, 3, "$((") == 0) {
-                    arithmetic_depth++;
-                    i += 3;
-                    continue;
-                }
-
-                if (i + 1 < line.length() && line.compare(i, 2, "((") == 0) {
-                    arithmetic_depth++;
-                    i += 2;
-                    continue;
-                }
-
-                if (arithmetic_depth > 0 && i + 1 < line.length() &&
-                    line.compare(i, 2, "))") == 0) {
-                    arithmetic_depth--;
-                    i += 2;
-                    continue;
-                }
-
-                if (arithmetic_depth == 0 && i + 1 < line.length() &&
-                    line.compare(i, 2, "<<") == 0) {
-                    if (i + 2 < line.length() && line[i + 2] == '<') {
-                        i += 2;
-                        continue;
-                    }
-                    size_t heredoc_pos = i;
-                    bool strip_tabs = false;
-                    size_t operator_len = 2;
-                    if (i + 2 < line.length() && line[i + 2] == '-') {
-                        strip_tabs = true;
-                        operator_len = 3;
-                    }
-
-                    size_t delim_start = heredoc_pos + operator_len;
-                    while (delim_start < line.length() &&
-                           (std::isspace(static_cast<unsigned char>(line[delim_start])) != 0)) {
-                        ++delim_start;
-                    }
-
-                    size_t delim_end = delim_start;
-                    if (delim_start < line.length()) {
-                        while (delim_end < line.length() &&
-                               (std::isspace(static_cast<unsigned char>(line[delim_end])) == 0) &&
-                               line[delim_end] != ';' && line[delim_end] != '&' &&
-                               line[delim_end] != '|') {
-                            ++delim_end;
-                        }
-
-                        if (delim_start < delim_end) {
-                            std::string delimiter =
-                                line.substr(delim_start, delim_end - delim_start);
-
-                            if ((delimiter.front() == '"' && delimiter.back() == '"') ||
-                                (delimiter.front() == '\'' && delimiter.back() == '\'')) {
-                                delimiter = delimiter.substr(1, delimiter.length() - 2);
-                            }
-
-                            if (!heredoc_stack.empty()) {
-                                errors.push_back(SyntaxError(
-                                    {display_line, heredoc_pos, delim_end}, ErrorSeverity::WARNING,
-                                    ErrorCategory::SYNTAX, "SYN011",
-                                    "Nested heredoc detected - may cause parsing issues", line,
-                                    "Consider closing previous heredoc '" +
-                                        heredoc_stack.back().delimiter +
-                                        "' before starting new one"));
-                            }
-
-                            heredoc_stack.push_back({delimiter, strip_tabs, display_line});
-                        }
-                    }
-
-                    i = delim_end;
-                    continue;
-                }
+            if (!heredoc_stack.empty()) {
+                errors.push_back(
+                    SyntaxError({display_line, heredoc_pos, delim_end}, ErrorSeverity::WARNING,
+                                ErrorCategory::SYNTAX, "SYN011",
+                                "Nested heredoc detected - may cause parsing issues", line,
+                                "Consider closing previous heredoc '" +
+                                    heredoc_stack.back().delimiter + "' before starting new one"));
             }
 
-            ++i;
+            heredoc_stack.push_back({delimiter, strip_tabs, display_line});
         }
     }
 

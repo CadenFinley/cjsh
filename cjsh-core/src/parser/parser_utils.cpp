@@ -1329,16 +1329,34 @@ std::vector<std::string> merge_command_group_lines(const std::vector<std::string
                    (opening != '{' || !parser_is_command_group_brace(source, first))) {
             continue;
         }
-        auto find_close = [&] {
+        // the offset after the end of the group, or npos.
+        auto find_end = [&]() -> size_t {
             if (header && header->opening != '\0') {
                 return function_evaluator::find_function_body_end(source, *header);
             }
-            return opening == '{' ? find_matching_brace(source, body_start)
-                                  : find_matching_paren(source, body_start);
+            const size_t close = opening == '{' ? find_matching_brace(source, body_start)
+                                                : find_matching_paren(source, body_start);
+            return close == std::string::npos ? close : close + 1;
         };
-        while (find_close() == std::string::npos && end_line + 1 < result.size()) {
-            source += '\n';
-            source += result[++end_line];
+        if (find_end() == std::string::npos && end_line + 1 < result.size()) {
+            // join the rest once and scan it once. the scan reads forward, so it finds the
+            // same end as a scan after each added line, without the quadratic time.
+            std::vector<size_t> line_ends;
+            for (size_t next = end_line + 1; next < result.size(); ++next) {
+                source += '\n';
+                source += result[next];
+                line_ends.push_back(source.size());
+            }
+            const size_t end = find_end();
+            size_t added = line_ends.size();
+            if (end != std::string::npos) {
+                added =
+                    static_cast<size_t>(std::lower_bound(line_ends.begin(), line_ends.end(), end) -
+                                        line_ends.begin()) +
+                    1;
+            }
+            source.resize(line_ends[added - 1]);
+            end_line += added;
         }
         if (end_line > i) {
             // Empty placeholders preserve the source line numbers of following commands.

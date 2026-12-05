@@ -33,6 +33,7 @@
 #include <signal.h>
 #include <termios.h>
 #include <unistd.h>
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cctype>
@@ -60,7 +61,9 @@
 #include "error_out.h"
 #include "exec.h"
 #include "flags.h"
+#include "grammar_rules.h"
 #include "interpreter.h"
+#include "interpreter_utils.h"
 #include "isocline.h"
 #include "job_control.h"
 #include "numeric_utils.h"
@@ -72,6 +75,7 @@
 #include "shell_env.h"
 #include "signal_handler.h"
 #include "string_utils.h"
+#include "syntax_parser.h"
 #include "trap_command.h"
 
 // own and connect the execution subsystems, dispatch commands, and manage the
@@ -340,6 +344,9 @@ int Shell::execute(const std::string& script, bool skip_validation) {
     if (script.empty()) {
         return 0;
     }
+    if (get_shell_option(ShellOption::Noexec)) {
+        return skip_validation ? 0 : check_syntax(script);
+    }
 
     // preserve shell-aware line boundaries rather than splitting blindly on newlines.
     std::vector<std::string> lines = parser->parse_into_lines(script);
@@ -353,6 +360,58 @@ int Shell::execute(const std::string& script, bool skip_validation) {
     }
     print_error(ErrorInfo{ErrorType::FATAL_ERROR, "", "shell not initialized properly", {}});
     return 1;
+}
+
+bool Shell::legacy_execution() {
+    const char* legacy = std::getenv("CJSH_LEGACY_EXECUTION");
+    return legacy != nullptr && *legacy != '\0';
+}
+
+int Shell::execute_commands(const std::string& script) {
+    if (legacy_execution()) {
+        return execute(script);
+    }
+    mark_terminal_dirty();
+    if (script.empty()) {
+        return 0;
+    }
+    if (get_shell_option(ShellOption::Noexec)) {
+        return check_syntax(script);
+    }
+    if (!interpreter) {
+        print_error(ErrorInfo{ErrorType::FATAL_ERROR, "", "shell not initialized properly", {}});
+        return 1;
+    }
+    int exit_code = interpreter->execute_source(script);
+    last_command = script;
+    return exit_code;
+}
+
+// noexec reads the text with the syntax tree parser and runs nothing. A pending
+// terminating signal stops a long parse.
+int Shell::check_syntax(const std::string& script) {
+    int signal_status = -1;
+    syntax::Parser parser(script, syntax::current_grammar_rules(), [this, &signal_status] {
+        if (!SignalHandler::has_pending_signals()) {
+            return false;
+        }
+        signal_status =
+            shell_script_interpreter::detail::pending_signal_exit_code(process_pending_signals());
+        return signal_status >= 0 || cjsh_env::exit_requested();
+    });
+    try {
+        while (parser.next_complete_command()) {
+        }
+    } catch (const syntax::SyntaxError& error) {
+        print_error({ErrorType::SYNTAX_ERROR,
+                     "",
+                     "line " + std::to_string(parser.line_of(error.offset())) + ": " + error.what(),
+                     {}});
+        return cjsh_env::script_error_exit(2);
+    } catch (const syntax::ParseInterrupted&) {
+        return std::max(signal_status, 0);
+    }
+    return 0;
 }
 
 // separate leading assignments once, then share dispatch with callers that
@@ -522,9 +581,13 @@ int Shell::execute_script_content(const std::string& content, const std::string&
     if (!interpreter) {
         print_error({ErrorType::FATAL_ERROR, "", "shell not initialized properly", {}});
     }
-    auto parsed_lines = interpreter->parse_into_lines(content);
-    if (parsed_lines.empty()) {
-        return 0;
+    const bool legacy = legacy_execution();
+    std::vector<std::string> parsed_lines;
+    if (legacy) {
+        parsed_lines = interpreter->parse_into_lines(content);
+        if (parsed_lines.empty()) {
+            return 0;
+        }
     }
 
     // nested source calls temporarily replace diagnostic context and establish a
@@ -532,7 +595,8 @@ int Shell::execute_script_content(const std::string& content, const std::string&
     const std::string previous_error_source = interpreter->get_error_source();
     interpreter->set_error_source(source_path);
     interpreter->push_source_scope();
-    int exit_code = interpreter->execute_block(parsed_lines, false, false);
+    int exit_code = legacy ? interpreter->execute_block(parsed_lines, false, false)
+                           : interpreter->execute_source(content);
     interpreter->pop_source_scope();
     interpreter->set_error_source(previous_error_source);
 

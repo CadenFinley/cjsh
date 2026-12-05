@@ -246,7 +246,7 @@ int run_command_or_script(const std::string& script_file, bool startup_interrupt
     // command strings use the interpreter directly. an explicit exit requested by
     // the command overrides its ordinary execution result when one is available.
     if (config::execute_command) {
-        return read_exit_code_or(shell->execute(config::cmd_to_execute));
+        return read_exit_code_or(shell->execute_commands(config::cmd_to_execute));
     }
 
     // the shared reader loads a named script or reads standard input when no file

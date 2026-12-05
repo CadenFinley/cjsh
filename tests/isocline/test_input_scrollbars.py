@@ -390,8 +390,13 @@ def check_scrollbars(binary: str) -> None:
     if result != BUFFER + typed.decode() or "█" not in output:
         raise AssertionError("wrapped input lost content or failed to render its scrollbar")
     final = output.split("[IC_RESULT_BEGIN]", 1)[0]
-    if any("█" in line or "│" in line for line in pty_tests.terminal_screen(final, rows, 40)):
+    screen = pty_tests.terminal_screen(final, rows, 40)
+    if any("█" in line or "│" in line for line in screen):
         raise AssertionError("submission left a scrollbar in the terminal")
+    if re.findall(r"input-line-\d{2}", final)[-20:] != BUFFER.splitlines():
+        raise AssertionError("submission omitted rows from the full command")
+    if sum(line.count("x") for line in screen) != len(typed):
+        raise AssertionError("submission omitted characters from the wrapped line")
 
     result = pty_tests.run_case_timed(
         binary, "input_scrollbar_limit_mouse",

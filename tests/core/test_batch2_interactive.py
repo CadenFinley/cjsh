@@ -151,6 +151,31 @@ class InteractiveTests(unittest.TestCase):
         self.assertIn(b"branch-ok\n", output)
         self.assertNotIn(b"wrong\n", output)
 
+    def test_syntax_tree_decides_where_a_command_ends(self):
+        # A $( ) that spans lines is one command, from the continuation prompt.
+        result = self.home / "tree-result"
+        for dialect in ([], ["--posix"]):
+            with self.subTest(dialect=dialect):
+                args = [self.binary, *dialect, "--no-config", "--no-titleline",
+                        "--no-prompt-vars", "--no-completions", "--no-syntax-highlighting",
+                        "--no-history"]
+                session = IdleHookSession(self.binary, str(self.home), argv=args,
+                                          terminal_size=(24, 120))
+                self.addCleanup(session.close)
+                session.wait_for_prompt(0)
+                session.run_command(b"cjshopt status-line off" if not dialect else b":")
+                start = len(session.output)
+                # Delete removes the ) that the editor inserts after "(".
+                session.write(b"x=$(\x1b[3~\r")
+                session.wait_for_normalized(b"\n    >", start)
+                self.assertNotIn(b"\x1b]133;C", session.output[start:])
+                for line in (b"echo a", b"echo b", b")"):
+                    session.write(line + b"\r")
+                session.wait_for_prompt(start, command_completed=True)
+                session.run_command(b'printf "%s\\n" "[$x]" > "$HOME/tree-result"')
+                self.assertEqual(result.read_text(), "[a\nb]\n")
+                result.unlink()
+
     def test_palette_tracks_binding_changes_between_prompts(self):
         # Keep the custom entry below the initial viewport so the search must find it.
         session = self.session(terminal_size=(24, 80))

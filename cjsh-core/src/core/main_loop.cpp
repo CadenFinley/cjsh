@@ -67,6 +67,7 @@
 #include "error_out.h"
 #include "exec.h"
 #include "exit_command.h"
+#include "grammar_rules.h"
 #include "interpreter.h"
 #include "job_control.h"
 #include "keycodes.h"
@@ -78,6 +79,7 @@
 #include "shell_env.h"
 #include "status_line.h"
 #include "string_utils.h"
+#include "syntax_parser.h"
 #include "trap_command.h"
 #include "version_command.h"
 
@@ -176,7 +178,7 @@ CommandProcessResult process_command_line(const std::string& command) {
     // capture the starting directory because the command itself may change it.
     const std::string command_directory = history_working_directory();
     const auto command_start_time = std::chrono::steady_clock::now();
-    int exit_code = shell->execute(expanded_command);
+    int exit_code = shell->execute_commands(expanded_command);
     const auto command_end_time = std::chrono::steady_clock::now();
     const auto elapsed_ms =
         std::chrono::duration_cast<std::chrono::milliseconds>(command_end_time - command_start_time)
@@ -655,12 +657,19 @@ bool buffer_requires_additional_input(const std::string& buffer) {
         return false;
     }
 
-    if (buffer_has_line_continuation_suffix(buffer)) {
-        return true;
-    }
-
     if (shell == nullptr) {
         return false;
+    }
+
+    // the syntax tree decides whether the buffer holds complete commands. an
+    // open construct, an open here-document, or a line continuation needs more.
+    if (!Shell::legacy_execution()) {
+        syntax::CompletenessCheck check;
+        return !check.complete(buffer + "\n", syntax::current_grammar_rules());
+    }
+
+    if (buffer_has_line_continuation_suffix(buffer)) {
+        return true;
     }
 
     Parser* parser = shell->get_parser();

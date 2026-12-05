@@ -398,8 +398,15 @@ std::vector<std::string> ExpansionEngine::expand_braces(const std::string& patte
         return result;
     }
 
-    size_t open_pos = pattern.find('{');
-    if (open_pos == std::string::npos) {
+    // The tokenizer writes \x1F before an escaped brace. Such a brace is literal.
+    const auto brace_at = [&pattern](size_t i, char brace) {
+        return pattern[i] == brace && (i == 0 || pattern[i - 1] != '\x1F');
+    };
+    size_t open_pos = 0;
+    while (open_pos < pattern.size() && !brace_at(open_pos, '{')) {
+        ++open_pos;
+    }
+    if (open_pos == pattern.size()) {
         result.push_back(pattern);
         return result;
     }
@@ -408,9 +415,9 @@ std::vector<std::string> ExpansionEngine::expand_braces(const std::string& patte
     size_t close_pos = open_pos + 1;
 
     while (close_pos < pattern.size() && depth > 0) {
-        if (pattern[close_pos] == '{') {
+        if (brace_at(close_pos, '{')) {
             depth++;
-        } else if (pattern[close_pos] == '}') {
+        } else if (brace_at(close_pos, '}')) {
             depth--;
         }
 
@@ -555,9 +562,9 @@ std::vector<std::string> ExpansionEngine::expand_braces(const std::string& patte
         if (i == content.size() || (content[i] == ',' && depth == 0)) {
             (void)options.emplace_back(content.substr(start, i - start));
             start = i + 1;
-        } else if (content[i] == '{') {
+        } else if (brace_at(open_pos + 1 + i, '{')) {
             depth++;
-        } else if (content[i] == '}') {
+        } else if (brace_at(open_pos + 1 + i, '}')) {
             depth--;
         }
     }

@@ -1,0 +1,429 @@
+#!/usr/bin/env sh
+
+# test_tree_execution.sh
+#
+# This file is part of cjsh, CJ's Shell
+#
+# MIT License
+#
+# Copyright (c) 2026 Caden Finley
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
+# The syntax tree decides where each command ends, and runs lists, pipelines, and
+# redirections. Compound commands run on the legacy path.
+if [ -n "$CJSH" ]; then CJSH_PATH="$CJSH"; else CJSH_PATH="$(cd "$(dirname "$0")/../../build/release" && pwd)/cjsh"; fi
+work=$(mktemp -d "${TMPDIR:-/tmp}/cjsh-tree-execution.XXXXXX") || exit 1
+trap 'rm -rf "$work"' EXIT
+export HOME="$work" CJSH_HISTORY_FILE="$work/history"
+PASSED=0
+FAILED=0
+
+# check NAME EXPECTED SCRIPT MODES: run SCRIPT in both dialects from each mode
+# (file, stdin, command). Standard error goes to the output.
+check() {
+    name=$1 expected=$2 script=$3 modes=$4
+    printf '%s\n' "$script" > "$work/script.sh"
+    for dialect in "" --posix; do
+        for mode in $modes; do
+            case $mode in
+                file) actual=$("$CJSH_PATH" --no-config $dialect "$work/script.sh" 2>&1) ;;
+                stdin) actual=$("$CJSH_PATH" --no-config $dialect < "$work/script.sh" 2>&1) ;;
+                command) actual=$("$CJSH_PATH" --no-config $dialect -c "$script" 2>&1) ;;
+            esac
+            if [ "$actual" = "$expected" ]; then
+                PASSED=$((PASSED + 1))
+            else
+                printf 'FAIL: %s (%s %s)\nexpected: <%s>\nactual: <%s>\n' "$name" \
+                    "${dialect:-native}" "$mode" "$expected" "$actual"
+                FAILED=$((FAILED + 1))
+            fi
+        done
+    done
+}
+
+# The fastest of three runs of cjsh with FILE on standard input, in seconds.
+# With "file" as the second argument, cjsh reads FILE as a script instead.
+fastest_stdin_run() {
+    python3 -c '
+import subprocess, sys, time
+best = None
+for _ in range(3):
+    with open(sys.argv[2], "rb") as source:
+        start = time.perf_counter()
+        if sys.argv[3] == "file":
+            subprocess.run([sys.argv[1], "--no-config", sys.argv[2]], stdout=subprocess.DEVNULL)
+        else:
+            subprocess.run([sys.argv[1], "--no-config"], stdin=source, stdout=subprocess.DEVNULL)
+        elapsed = time.perf_counter() - start
+    best = elapsed if best is None else min(best, elapsed)
+print(best)' "$CJSH_PATH" "$1" "${2:-stdin}"
+}
+
+# Write a script to FILE that defines a function of LINES lines and calls it.
+write_function_script() {
+    {
+        echo 'big() {'
+        i=0
+        while [ "$i" -lt "$2" ]; do
+            echo "  x=$i"
+            i=$((i + 1))
+        done
+        echo '}'
+        echo 'big; echo "$x"'
+    } > "$1"
+}
+
+# Standard input: the tree decides when the text holds a complete command.
+check "a comment that ends in a backslash" "d" '# c \
+echo d' stdin
+check "a command reads the line after a here-document" "body
+[next]" 'cat <<E; read y; echo "[$y]"
+body
+E
+next' stdin
+check "a line continuation joins the next line" "a b" 'echo a \
+b' stdin
+check "a continued body line before the delimiter" "Ax
+after" 'cat <<A
+A\
+x
+A
+echo after' "stdin file"
+# At the true end of the input, the joined line is the delimiter, as in bash 5.3.
+# A -c string has no newline after the backslash, so there it is not a continuation.
+check "a continued delimiter line at the end of the input" "after" 'cat <<A; echo after
+A\' "stdin file"
+check "a backslash at the end of a -c string" 'A\after' 'cat <<A; echo after
+A\' command
+check "a POSIX extension does not end a command" "a
+b" 'case a in
+a) echo a;&
+b) echo b;;
+esac' stdin
+
+# The completeness check reads each line of an open function a constant number
+# of times. A new parse of the whole text after each line takes about 16 times
+# as long for 4 times the lines.
+for lines in 250 1000; do
+    write_function_script "$work/big$lines.sh" "$lines"
+done
+small=$(fastest_stdin_run "$work/big250.sh")
+large=$(fastest_stdin_run "$work/big1000.sh")
+if python3 -c 'import sys; sys.exit(0 if float(sys.argv[2]) < 8 * float(sys.argv[1]) else 1)' \
+    "$small" "$large"; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: a piped function of 1,000 lines took %s s, and 250 lines %s s (limit 8 times)\n' \
+        "$large" "$small"
+    FAILED=$((FAILED + 1))
+fi
+
+# -c runs one complete command at a time, as bash and dash do. The commands
+# before a syntax error run, and the error names its line in the source.
+for dialect in "" --posix; do
+    actual=$("$CJSH_PATH" --no-config $dialect -c 'echo a
+
+if' 2>&1)
+    status=$?
+    first=$(printf '%s\n' "$actual" | head -n 1)
+    if [ "$status" -eq 2 ] && [ "$first" = a ] && printf '%s' "$actual" | grep -q '(line 3'; then
+        PASSED=$((PASSED + 1))
+    else
+        printf 'FAIL: commands before a syntax error run (%s, status %s)\n%s\n' \
+            "${dialect:-native}" "$status" "$actual"
+        FAILED=$((FAILED + 1))
+    fi
+done
+
+# CJSH_EXECUTION_PATH_LOG gets one line for each complete command: "tree" for a
+# command with only simple commands, and "legacy" for the others.
+# CJSH_LEGACY_EXECUTION=1 runs the whole -c string on the legacy path.
+log="$work/path.log"
+CJSH_EXECUTION_PATH_LOG=$log "$CJSH_PATH" --no-config -c 'echo a
+if true; then echo b; fi
+echo c | cat' > /dev/null 2>&1
+paths=$(tr '\n' ' ' < "$log")
+if [ "$paths" = "tree legacy tree " ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: the path log for -c is <%s>\n' "$paths"
+    FAILED=$((FAILED + 1))
+fi
+rm -f "$log"
+actual=$(CJSH_LEGACY_EXECUTION=1 CJSH_EXECUTION_PATH_LOG=$log "$CJSH_PATH" --no-config -c 'echo a
+if' 2>&1)
+if [ "${actual#a}" = "$actual" ] && [ ! -e "$log" ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: CJSH_LEGACY_EXECUTION=1 runs the legacy path\n%s\n' "$actual"
+    FAILED=$((FAILED + 1))
+fi
+# With CJSH_LEGACY_EXECUTION=1, piped standard input uses the legacy checks too:
+# a backslash at the end of a comment continues the line, as on master.
+actual=$(printf '# c \\\necho d\n' | CJSH_LEGACY_EXECUTION=1 "$CJSH_PATH" --no-config 2>&1)
+if [ -z "$actual" ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: CJSH_LEGACY_EXECUTION=1 uses the legacy input checks: <%s>\n' "$actual"
+    FAILED=$((FAILED + 1))
+fi
+
+# Simple commands, and-or lists, pipelines, and background items run from the
+# tree. A $( ) that spans lines stays in one command.
+check "the status of a substitution that spans lines" "s=7" 'x=$(
+sh -c "exit 7"
+); echo "s=$?"' "command file stdin"
+check "a nested substitution that spans lines" "x=[a]" 'x=$(echo $(
+echo a
+)); echo "x=[$x]"' "command file stdin"
+check "a parenthesis in a quoted string" "x=[)]" 'x=$(
+echo ")"
+); echo "x=[$x]"' "command file stdin"
+check "and-or lists" "yes
+no" 'false && echo no || echo yes
+true || echo yes && echo no' command
+check "a pipeline, negation, and a background command" "2
+neg=0
+bg" 'printf "%s\n" one two | wc -l | tr -d " "
+! false; echo neg=$?
+sleep 0 & wait; echo bg' command
+check "\$'...' and a line continuation" "a	b \$'x' c" "echo \$'a\\tb' \"\$'x'\" \\
+c" command
+
+# In POSIX mode, an alias that an earlier part of the same command defines does
+# not expand, as in dash and the legacy path.
+actual=$("$CJSH_PATH" --no-config --posix -c 'alias x=echo; x hi' 2>&1)
+case $actual in
+    *hi*)
+        printf 'FAIL: a POSIX alias from the same command expanded: <%s>\n' "$actual"
+        FAILED=$((FAILED + 1))
+        ;;
+    *) PASSED=$((PASSED + 1)) ;;
+esac
+
+# A complete command with an alias, or with "a && b &", runs on the legacy path.
+rm -f "$log"
+CJSH_EXECUTION_PATH_LOG=$log "$CJSH_PATH" --no-config -c 'alias say=echo
+say hi
+true && sleep 0 &
+wait' > /dev/null 2>&1
+paths=$(tr '\n' ' ' < "$log")
+if [ "$paths" = "tree legacy legacy tree " ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: the path log for an alias and "a && b &" is <%s>\n' "$paths"
+    FAILED=$((FAILED + 1))
+fi
+
+# Here-document bodies come from the tree. An unquoted body joins a line that ends
+# with a line continuation to the next line, as in bash and dash.
+check "here-documents" "ab x
+q\\
+r \$y
+lit
+after
+x=[hi]" 'y=x
+cat <<E
+a\
+b $y
+E
+cat <<-"F"
+	q\
+	r $y
+	F
+cat <<'"'E'"' && echo after
+lit
+E
+x=$(
+cat <<\END
+hi
+END
+); echo "x=[$x]"' "command file stdin"
+rm -f "$log"
+CJSH_EXECUTION_PATH_LOG=$log "$CJSH_PATH" --no-config -c 'cat <<E
+x
+E' > /dev/null 2>&1
+paths=$(tr '\n' ' ' < "$log")
+if [ "$paths" = "tree " ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: the path log for a here-document is <%s>\n' "$paths"
+    FAILED=$((FAILED + 1))
+fi
+
+# A sourced file runs one complete command at a time, from the tree.
+printf '%s\n' 'x=$(' 'sh -c "exit 7"' '); echo "s=$?"' 'cat <<E' 'a\' 'b' 'E' > "$work/sourced.sh"
+check "a sourced file" "s=7
+ab
+after" ". '$work/sourced.sh'; echo after" "command file stdin"
+
+# eval runs its text one complete command at a time, from the tree.
+check "eval" "s=7
+ab" 'eval '"'"'x=$(
+sh -c "exit 7"
+); echo "s=$?"
+cat <<E
+a\
+b
+E'"'" "command file stdin"
+
+# A substitution body with a newline runs one complete command at a time.
+check "two commands in a substitution" "x=[a
+b]
+y=[)
+c]" 'x="$(
+echo a
+echo b
+)"; echo "x=[$x]"
+y="$(
+echo ")"
+if true; then echo c; fi
+)"; echo "y=[$y]"' "command file stdin"
+
+# The legacy validator reads each complete command as one line, as before. It
+# rejects a pipeline "a=()" alone as a function without a body.
+printf '%s\n' 'a=(x); a=(); echo "n=${#a[@]}"' > "$work/array.sh"
+for mode in command file stdin; do
+    case $mode in
+        command) actual=$("$CJSH_PATH" --no-config -c "$(cat "$work/array.sh")" 2>&1) ;;
+        file) actual=$("$CJSH_PATH" --no-config "$work/array.sh" 2>&1) ;;
+        stdin) actual=$("$CJSH_PATH" --no-config < "$work/array.sh" 2>&1) ;;
+    esac
+    if [ "$actual" = "n=0" ]; then
+        PASSED=$((PASSED + 1))
+    else
+        printf 'FAIL: an empty array assignment (%s): <%s>\n' "$mode" "$actual"
+        FAILED=$((FAILED + 1))
+    fi
+done
+
+# A $(( that the parser reads as a command substitution runs on the legacy path,
+# which rejects it, as dash and bash do.
+printf '%s\n' 'echo $((cat <<EOF' '+(' 'EOF' '))' > "$work/ambiguous.sh"
+"$CJSH_PATH" --no-config --posix "$work/ambiguous.sh" > "$work/out" 2>&1
+status=$?
+if [ "$status" -ne 0 ] && ! grep -q '^\$' "$work/out"; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: an ambiguous $(( ran (status %s): %s\n' "$status" "$(cat "$work/out")"
+    FAILED=$((FAILED + 1))
+fi
+
+# Line continuations inside an alias name do not hide the alias (yash alias-p.tst).
+check "an alias name split by line continuations" "ok" 'alias eeee=echo
+ee\
+e\
+e ok' "file stdin"
+
+# The legacy path finds the end of a function definition with one scan. A scan
+# after each added line took about 50 times as long for 8 times the lines.
+write_function_script "$work/def1000.sh" 1000
+write_function_script "$work/def8000.sh" 8000
+small=$(fastest_stdin_run "$work/def1000.sh" file)
+large=$(fastest_stdin_run "$work/def8000.sh" file)
+if python3 -c 'import sys; sys.exit(0 if float(sys.argv[2]) < 24 * float(sys.argv[1]) else 1)' \
+    "$small" "$large"; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: a function file of 8,000 lines took %s s, and 1,000 lines %s s (limit 24 times)\n' \
+        "$large" "$small"
+    FAILED=$((FAILED + 1))
+fi
+
+# A syntax error inside eval, a sourced file, a trap, or a function stops only
+# that text. The caller continues, as on the legacy path and in bash 5.3.
+printf 'if\n' > "$work/bad.sh"
+printf '%s\n' 'eval "if"; echo after1' 'eval "if" || echo handled; echo after2' \
+    'trap "if" USR1; kill -USR1 $$; echo after3' ". '$work/bad.sh'; echo after4 \$?" \
+    'f() { eval "if"; echo infunc; }' 'f' 'echo after5' > "$work/nested.sh"
+for mode in command file stdin; do
+    case $mode in
+        command) actual=$("$CJSH_PATH" --no-config -c "$(cat "$work/nested.sh")" 2>/dev/null) ;;
+        file) actual=$("$CJSH_PATH" --no-config "$work/nested.sh" 2>/dev/null) ;;
+        stdin) actual=$("$CJSH_PATH" --no-config < "$work/nested.sh" 2>/dev/null) ;;
+    esac
+    expected=$(printf '%s\n' after1 handled after2 after3 'after4 2' infunc after5)
+    if [ "$actual" = "$expected" ]; then
+        PASSED=$((PASSED + 1))
+    else
+        printf 'FAIL: nested syntax errors (%s)\nexpected: <%s>\nactual: <%s>\n' "$mode" \
+            "$expected" "$actual"
+        FAILED=$((FAILED + 1))
+    fi
+done
+
+# $'...' inside an unquoted backquote is decoded, as the legacy path did.
+check "\$'...' in a backquote" "q
+[a	b]" "x=\`echo \$'q'\`; echo \"\$x\"
+x=\`printf '[%s]' \$'a\\tb'\`; echo \"\$x\"" "command file stdin"
+# A << that is not a here-document does not stop the decoding (bash 5.3).
+check "\$'...' in a backquote with <<" "a b 4 x y <<" "echo \`echo \$'a\\tb' \$((1<<2)) \$'x\\ty' \"<<\"\`" "command file stdin"
+# A here-document body in a backquote keeps its $'...', as in bash 5.3, also in a
+# substitution inside the backquote.
+check "\$'...' in a here-document in a substitution in a backquote" "[a\$'b'c]" "x=\`echo \$(cat <<E
+a\$'b'c
+E
+)\`; echo \"[\$x]\"" "command file stdin"
+# A here-document body in a backquote keeps its $'...', as in bash 5.3.
+check "\$'...' in a here-document in a backquote" "[a\$'b'c]" "x=\`cat <<E
+a\$'b'c
+E
+\`
+echo \"[\$x]\"" "command file stdin"
+
+# POSIX mode: the legacy path runs a case with ;&, which the tree rules reject.
+# Only that command runs there. The next command and its substitution body run
+# from the tree again.
+printf '%s\n' 'case a in' 'a) echo a;&' 'b) echo b;;' 'esac' 'x=$(' 'echo two' '); echo "$x"' \
+    > "$work/fallthrough.sh"
+rm -f "$log"
+actual=$(CJSH_EXECUTION_PATH_LOG=$log "$CJSH_PATH" --no-config --posix "$work/fallthrough.sh" 2>&1)
+paths=$(tr '\n' ' ' < "$log")
+if [ "$actual" = "$(printf 'a\nb\ntwo')" ] && [ "$paths" = "legacy tree tree " ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: a POSIX case with ;& (paths <%s>)\n%s\n' "$paths" "$actual"
+    FAILED=$((FAILED + 1))
+fi
+
+# A legacy syntax error counts its lines from the start of the script, also in
+# the text of the message.
+printf 'echo a\necho b\nif then\necho c\n' > "$work/lines.sh"
+actual=$("$CJSH_PATH" --no-config "$work/lines.sh" 2>&1)
+case $actual in
+    *"from line 3"*"started on line 3"*) PASSED=$((PASSED + 1)) ;;
+    *)
+        printf 'FAIL: legacy error lines: <%s>\n' "$actual"
+        FAILED=$((FAILED + 1))
+        ;;
+esac
+
+# <<- keeps the tabs of a line that a line continuation joins (bash 5.3, dash).
+printf 'cat <<-X\n\ttab \\\n\tX\n\tX\n' > "$work/striptabs.sh"
+actual=$("$CJSH_PATH" --no-config "$work/striptabs.sh" 2>&1)
+if [ "$actual" = "$(printf 'tab \tX')" ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: <<- with a joined line: <%s>\n' "$actual"
+    FAILED=$((FAILED + 1))
+fi
+
+printf 'CJSH_TEST_COUNTS passed=%s failed=%s skipped=0\n' "$PASSED" "$FAILED"
+[ "$FAILED" -eq 0 ]

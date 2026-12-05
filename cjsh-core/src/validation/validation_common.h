@@ -30,11 +30,13 @@
 #define CJSH_CORE_SRC_VALIDATION_VALIDATION_COMMON_H
 
 #include "interpreter.h"
+#include "word_scanner.h"
 
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -45,11 +47,21 @@ namespace shell_validation::internal {
 
 using SyntaxError = ShellScriptInterpreter::SyntaxError;
 
+// The quote around one byte of a line, as the lexer reads it. Backquotes are not
+// quotes here: the checks find unclosed backquotes themselves.
 struct QuoteState {
     bool in_quotes = false;
     char quote_char = '\0';
-    bool escaped = false;
 };
+
+QuoteState quote_state_at(const syntax::QuoteMap& quotes, size_t i);
+
+// A validation loop reads byte i of line: not a quote character or an escaping
+// backslash, an escaped byte only when process_escaped_chars is true, and a quoted
+// byte only when its quote is not ignored.
+bool is_effective_char(const syntax::QuoteMap& quotes, std::string_view line, size_t i,
+                       bool ignore_single_quotes, bool process_escaped_chars = true,
+                       bool ignore_double_quotes = false);
 
 enum class IterationAction : std::uint8_t {
     Continue,
@@ -62,29 +74,39 @@ std::vector<std::string> sanitize_lines_for_validation(const std::vector<std::st
 bool starts_with_keyword_token(const std::string& line, const std::string& keyword);
 std::string extract_identifier_from_token(const std::string& token);
 bool is_keyword_token(const std::string& token, const std::string& keyword);
-size_t find_matching_backtick_for_validation(const std::string& text, size_t start_index);
-bool find_matching_command_substitution_end_for_validation(const std::string& text,
-                                                           size_t start_index, size_t& end_out);
+// The end of each substitution, backquote, parameter, and arithmetic region, at its
+// start offset, and 0 elsewhere. A command or a word does not end inside one, so a
+// ; or a blank in $( ... ) or `...` is not a separator.
+std::vector<size_t> substitution_ends(const syntax::QuoteMap& quotes);
+
+// The $( ... ), $(( ... )), or backquote substitution that starts at byte begin of
+// the text of quotes: whether it is closed, and the index of its last byte.
+// std::nullopt when no substitution starts there, for example after a backslash or
+// in a comment.
+struct SubstitutionEnd {
+    bool closed = false;
+    size_t last = 0;
+};
+std::optional<SubstitutionEnd> find_substitution_for_validation(const syntax::QuoteMap& quotes,
+                                                                size_t begin);
 bool is_do_token(const std::string& token);
 bool is_done_token(const std::string& token);
 std::string get_last_non_comment_token(const std::vector<std::string>& tokens);
-
-bool should_process_char(QuoteState& state, char c, bool ignore_single_quotes,
-                         bool process_escaped_chars = true, bool ignore_double_quotes = false);
 
 template <typename Callback>
 void for_each_effective_char(const std::string& line, bool ignore_single_quotes,
                              bool process_escaped_chars, Callback&& callback,
                              bool ignore_double_quotes = false) {
-    QuoteState state;
+    const syntax::QuoteMap quotes(line);
     size_t index = 0;
     while (index < line.size()) {
         char c = line[index];
-        if (!should_process_char(state, c, ignore_single_quotes, process_escaped_chars,
-                                 ignore_double_quotes)) {
+        if (!is_effective_char(quotes, line, index, ignore_single_quotes, process_escaped_chars,
+                               ignore_double_quotes)) {
             ++index;
             continue;
         }
+        const QuoteState state = quote_state_at(quotes, index);
         size_t next_index = index;
         if (callback(index, c, state, next_index) == IterationAction::Break) {
             break;

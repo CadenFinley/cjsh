@@ -345,6 +345,21 @@ class StartupTests(unittest.TestCase):
         self.assertEqual(result.stdout, "Scrollbars are currently disabled.\n")
         self.assertEqual(result.stderr, "")
 
+    def test_multiline_expand_on_submit_toggle_and_rc(self):
+        option = "cjshopt multiline-expand-on-submit"
+        result = self.run_shell("-c", f"{option} status; {option} off; {option} status; "
+                                f"{option} on; {option} status")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        prefix = "Full command display on submission is currently"
+        self.assertEqual([line for line in result.stdout.splitlines() if line.startswith(prefix)],
+                         [f"{prefix} enabled.", f"{prefix} disabled.", f"{prefix} enabled."])
+
+        (self.home / ".cjshrc").write_text(f"{option} off\n")
+        result = self.run_shell("-i", "--no-titleline", "--no-history", "-c", f"{option} status")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, "")
+        self.assertEqual(result.stdout, f"{prefix} disabled.\n")
+
     def test_shared_menu_limit_command_removed(self):
         for value in ("8", "status", "--help"):
             result = self.run_shell("-c", f"cjshopt menu-max-lines {value}")

@@ -119,6 +119,11 @@ class Shell {
     ~Shell();
     void run_exit_handlers(int status);
     int execute(const std::string& script, bool skip_validation = false);
+    // Run each complete command of the script in turn. The syntax tree decides
+    // where each one ends. CJSH_LEGACY_EXECUTION=1 selects execute() instead.
+    int execute_commands(const std::string& script);
+    // True when CJSH_LEGACY_EXECUTION selects the legacy path for all input.
+    static bool legacy_execution();
     int execute_command(std::vector<std::string> args, bool run_in_background = false,
                         bool auto_background_on_stop = false,
                         bool auto_background_on_stop_silent = false);
@@ -210,6 +215,8 @@ class Shell {
     std::unique_ptr<Exec> executor;
 
    private:
+    int check_syntax(const std::string& script);
+
     bool interactive_mode = false;
     pid_t shell_pid;
     bool interactive_input_started = false;

@@ -34,7 +34,10 @@
 #include <functional>
 #include <string>
 #include <unordered_set>
+#include <utility>
 #include <vector>
+
+#include "word_scanner.h"
 
 class Shell;
 
@@ -50,6 +53,11 @@ struct CommandSeparator {
     bool is_operator = false;
 };
 
+// The [begin, end) offsets of each token of cmd, from one scan. A token ends at an
+// unquoted blank that is not inside a substitution.
+std::vector<std::pair<size_t, size_t>> split_tokens(const std::string& cmd);
+// The next token at or after cursor. Each call scans cmd, so use split_tokens to
+// read all tokens of a long command.
 bool extract_next_token(const std::string& cmd, size_t& cursor, size_t& token_start,
                         size_t& token_end);
 
@@ -83,7 +91,11 @@ CommandTokenClassification classify_command_token(
 bool is_known_command_token(const std::string& token, size_t absolute_cmd_start, Shell* shell,
                             const std::unordered_set<std::string>& available_commands = {});
 
+// Replace each comment that the lexer finds with spaces. The second form reads the
+// comments from quotes, a QuoteMap of input or of a text with the same offsets.
 std::string sanitize_input_for_analysis(const std::string& input,
+                                        std::vector<CommentRange>* comment_ranges = nullptr);
+std::string sanitize_input_for_analysis(const std::string& input, const syntax::QuoteMap& quotes,
                                         std::vector<CommentRange>* comment_ranges = nullptr);
 
 CommandSeparator scan_command_separator(const std::string& analysis, size_t index);
@@ -94,7 +106,10 @@ bool visit_command_ranges(
     const std::string& analysis,
     const std::function<bool(size_t command_start, size_t command_end)>& visit_command,
     const std::function<void(size_t separator_start, const CommandSeparator&)>& visit_separator =
-        nullptr);
+        nullptr,
+    // The quotes of the original input, when analysis has the same offsets. When
+    // null, the lexer reads analysis.
+    const syntax::QuoteMap* source_quotes = nullptr);
 
 }  // namespace command_analysis
 

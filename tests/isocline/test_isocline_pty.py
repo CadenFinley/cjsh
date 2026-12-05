@@ -2578,44 +2578,46 @@ def main() -> int:
         "viewport-line-01\nviewport-line-02\nviewport-line-03\n"
         "viewport-line-04\nviewport-line-05"
     )
-    viewport_result, viewport_output = run_case(
+    viewport_output = run_resize_case(
         binary,
         "multiline_max_lines_viewport",
-        b"\x0c\r",
-        capture_output=True,
+        [("wait", "viewport-line-05"), ("send", b"\x0c"), ("wait", "viewport-line-05")],
         initial_rows=24,
         initial_cols=80,
+        return_after_actions=True,
     )
-    if viewport_result != viewport_expected:
-        raise AssertionError(
-            "multiline_max_lines_viewport should preserve the complete buffer, got "
-            f"{viewport_result!r}"
-        )
-    viewport_render = normalize_terminal_output(
-        viewport_output.split("[IC_RESULT_BEGIN]", 1)[0]
-    )
+    viewport_render = normalize_terminal_output(viewport_output)
     if "viewport-line-01" in viewport_render or "viewport-line-02" in viewport_render:
         raise AssertionError(
             "multiline viewport rendered rows above its three-line window: "
             f"output={viewport_render!r}"
         )
-    for expected_line in ("viewport-line-03", "viewport-line-04", "viewport-line-05"):
-        if expected_line not in viewport_render:
+    for expected in ("3| viewport-line-03", "4| viewport-line-04", "5| viewport-line-05"):
+        if expected not in viewport_render:
             raise AssertionError(
-                f"multiline viewport omitted visible row {expected_line!r}: "
-                f"output={viewport_render!r}"
-            )
-    for expected_number in ("3| ", "4| ", "5| "):
-        if expected_number not in viewport_render:
-            raise AssertionError(
-                "multiline viewport lost logical line-number state while skipping hidden rows: "
-                f"missing={expected_number!r}, output={viewport_render!r}"
+                f"multiline viewport omitted {expected!r}: output={viewport_render!r}"
             )
     if "\x1b[4A" in viewport_output:
         raise AssertionError(
             "viewport clear/redraw used the five-row logical cursor position instead of the "
             f"three-row screen position: output={viewport_output!r}"
         )
+
+    expected_rows = ["pty> viewport-line-01"] + [
+        f"  {i}| viewport-line-{i:02d}" for i in range(2, 6)
+    ]
+    for scenario, rows in (
+        ("multiline_max_lines_viewport", expected_rows),
+        ("multiline_max_lines_submit_clipped", expected_rows[2:]),
+    ):
+        result, output = run_case(
+            binary, scenario, b"\r", capture_output=True, initial_rows=24, initial_cols=80
+        )
+        if result != viewport_expected:
+            raise AssertionError(f"{scenario} returned the wrong buffer: {result!r}")
+        screen = terminal_screen(output.split("[IC_RESULT_BEGIN]", 1)[0], 24, 80)
+        if screen[:len(rows)] != rows or any(line.strip() for line in screen[len(rows):]):
+            raise AssertionError(f"{scenario} drew the wrong command rows: {screen!r}")
 
     terminal_cap_expected = (
         "terminal-line-01\nterminal-line-02\nterminal-line-03\n"
@@ -2634,9 +2636,15 @@ def main() -> int:
             "terminal row cap should preserve the complete multiline buffer, got "
             f"{terminal_cap_result!r}"
         )
-    terminal_cap_render = normalize_terminal_output(
-        terminal_cap_output.split("[IC_RESULT_BEGIN]", 1)[0]
+    terminal_cap_live = run_resize_case(
+        binary,
+        "multiline_terminal_row_cap",
+        [("wait", "terminal-line-05")],
+        initial_rows=4,
+        initial_cols=80,
+        return_after_actions=True,
     )
+    terminal_cap_render = normalize_terminal_output(terminal_cap_live)
     for hidden_line in ("terminal-line-01", "terminal-line-02", "terminal-line-03"):
         if hidden_line in terminal_cap_render:
             raise AssertionError(
@@ -2649,6 +2657,11 @@ def main() -> int:
                 f"terminal-sized multiline viewport omitted {visible_line!r}: "
                 f"output={terminal_cap_render!r}"
             )
+    terminal_cap_final = terminal_cap_output.split("[IC_RESULT_BEGIN]", 1)[0]
+    if re.findall(r"terminal-line-\d{2}", terminal_cap_final)[-5:] != (
+        terminal_cap_expected.splitlines()
+    ):
+        raise AssertionError(f"submission omitted rows from scrollback: {terminal_cap_final!r}")
 
     history_search_result, history_search_output = run_case(
         binary,
@@ -2702,16 +2715,21 @@ def main() -> int:
             "multiline viewport prompt reset did not clear exactly the rendered viewport: "
             f"clear_output={reset_clear_output!r}"
         )
+    reset_screen = terminal_screen(reset_output.split("[IC_RESULT_BEGIN]", 1)[0], 24, 80)
+    if reset_screen[:2] != ["VIEWPORT-FINAL-TOP", "VIEWPORT-FINAL-MIDDLE"] or any(
+        line not in row
+        for row, line in zip(reset_screen[2:7], viewport_expected.splitlines())
+    ):
+        raise AssertionError(f"the final prompt should precede all input rows: {reset_screen!r}")
 
     menu_expected = (
         "hidden-menu-line-01\nhidden-menu-line-02\nvisible-menu-line-03\n"
         "visible-menu-line-04\ns01"
     )
-    menu_result, menu_output = run_case(
+    menu_result = run_case(
         binary,
         "completion_many_menu_long_multiline",
         b"\t\r\r",
-        capture_output=True,
         initial_rows=24,
         initial_cols=80,
     )
@@ -2720,11 +2738,15 @@ def main() -> int:
             "completion menu over a multiline viewport should preserve the complete buffer, got "
             f"{menu_result!r}"
         )
-    menu_render = normalize_terminal_output(menu_output.split("[IC_RESULT_BEGIN]", 1)[0])
-    if "s01" not in menu_render:
-        raise AssertionError(
-            f"completion menu was not rendered below the multiline viewport: {menu_render!r}"
-        )
+    menu_output = run_resize_case(
+        binary,
+        "completion_many_menu_long_multiline",
+        [("send", b"\t"), ("wait", "s01")],
+        initial_rows=24,
+        initial_cols=80,
+        return_after_actions=True,
+    )
+    menu_render = normalize_terminal_output(menu_output)
     if "hidden-menu-line-01" in menu_render or "hidden-menu-line-02" in menu_render:
         raise AssertionError(
             "completion menu temporarily exposed input rows outside the configured viewport: "

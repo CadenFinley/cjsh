@@ -55,6 +55,7 @@
 #include "shell_env.h"
 #include "token_classifier.h"
 #include "token_constants.h"
+#include "word_scanner.h"
 
 namespace {
 
@@ -301,7 +302,7 @@ bool has_nearby_split_merge_candidate(const std::string& first_token,
     return result;
 }
 
-void highlight_command_range(ic_highlight_env_t* henv, const char* input,
+void highlight_command_range(ic_highlight_env_t* henv, const syntax::QuoteMap& quotes,
                              const std::string& analysis, size_t cmd_start, size_t cmd_end,
                              const std::unordered_set<std::string>& comparison_ops,
                              HighlightPathContext& paths) {
@@ -314,13 +315,13 @@ void highlight_command_range(ic_highlight_env_t* henv, const char* input,
 
     std::string cmd_str(analysis.c_str() + cmd_start, cmd_end - cmd_start);
 
-    size_t token_cursor = 0;
-    size_t first_token_start = 0;
-    size_t first_token_end = 0;
-    if (!command_analysis::extract_next_token(cmd_str, token_cursor, first_token_start,
-                                              first_token_end)) {
+    // One scan of the command gives all its tokens.
+    const auto tokens = command_analysis::split_tokens(cmd_str);
+    if (tokens.empty()) {
         return;
     }
+    const size_t first_token_start = tokens[0].first;
+    const size_t first_token_end = tokens[0].second;
 
     std::string token = cmd_str.substr(first_token_start, first_token_end - first_token_start);
     bool is_sudo_command = (token == "sudo");
@@ -333,32 +334,25 @@ void highlight_command_range(ic_highlight_env_t* henv, const char* input,
     bool highlight_split_unknown_second_token = false;
     size_t split_second_token_absolute_start = 0;
     size_t split_second_token_length = 0;
-    if (first_token_unknown) {
-        size_t split_cursor = token_cursor;
-        size_t second_token_start = 0;
-        size_t second_token_end = 0;
-        if (command_analysis::extract_next_token(cmd_str, split_cursor, second_token_start,
-                                                 second_token_end)) {
-            size_t third_token_start = 0;
-            size_t third_token_end = 0;
-            const bool has_third_token = command_analysis::extract_next_token(
-                cmd_str, split_cursor, third_token_start, third_token_end);
-            if (!has_third_token && command_lookup::token_allows_split_command_merge(token)) {
-                std::string second_token =
-                    cmd_str.substr(second_token_start, second_token_end - second_token_start);
-                if (command_lookup::token_allows_split_command_merge(second_token)) {
-                    const size_t absolute_second_token_start = cmd_start + second_token_start;
-                    const bool merged_token_known =
-                        paths.classify(token + second_token, absolute_token_start).known;
-                    const bool merged_token_near_match =
-                        !merged_token_known &&
-                        has_nearby_split_merge_candidate(token, second_token, paths);
+    if (first_token_unknown && tokens.size() >= 2) {
+        const size_t second_token_start = tokens[1].first;
+        const size_t second_token_end = tokens[1].second;
+        const bool has_third_token = tokens.size() >= 3;
+        if (!has_third_token && command_lookup::token_allows_split_command_merge(token)) {
+            std::string second_token =
+                cmd_str.substr(second_token_start, second_token_end - second_token_start);
+            if (command_lookup::token_allows_split_command_merge(second_token)) {
+                const size_t absolute_second_token_start = cmd_start + second_token_start;
+                const bool merged_token_known =
+                    paths.classify(token + second_token, absolute_token_start).known;
+                const bool merged_token_near_match =
+                    !merged_token_known &&
+                    has_nearby_split_merge_candidate(token, second_token, paths);
 
-                    if (merged_token_known || merged_token_near_match) {
-                        highlight_split_unknown_second_token = true;
-                        split_second_token_absolute_start = absolute_second_token_start;
-                        split_second_token_length = second_token_end - second_token_start;
-                    }
+                if (merged_token_known || merged_token_near_match) {
+                    highlight_split_unknown_second_token = true;
+                    split_second_token_absolute_start = absolute_second_token_start;
+                    split_second_token_length = second_token_end - second_token_start;
                 }
             }
         }
@@ -371,7 +365,7 @@ void highlight_command_range(ic_highlight_env_t* henv, const char* input,
     } else {
         switch (classification.kind) {
             case Kind::Variable:
-                highlight_variable_assignment(henv, input, absolute_token_start, token);
+                highlight_variable_assignment(henv, quotes, absolute_token_start, token);
                 break;
             case Kind::Empty:
             case Kind::HistoryExpansion:
@@ -412,19 +406,17 @@ void highlight_command_range(ic_highlight_env_t* henv, const char* input,
             nested_start++;
         }
         if (nested_start < cmd_str.size()) {
-            highlight_command_range(henv, input, analysis, cmd_start + nested_start, cmd_end,
+            highlight_command_range(henv, quotes, analysis, cmd_start + nested_start, cmd_end,
                                     comparison_ops, paths);
         }
         return;
     }
 
     bool is_cd_command = (token == "cd");
-    size_t arg_cursor = token_cursor;
     size_t arg_index = 0;
-    size_t arg_start = 0;
-    size_t arg_end = 0;
-
-    while (command_analysis::extract_next_token(cmd_str, arg_cursor, arg_start, arg_end)) {
+    for (size_t token_index = 1; token_index < tokens.size(); ++token_index) {
+        const size_t arg_start = tokens[token_index].first;
+        const size_t arg_end = tokens[token_index].second;
         size_t absolute_arg_start = cmd_start + arg_start;
         size_t arg_length = arg_end - arg_start;
         std::string arg = cmd_str.substr(arg_start, arg_length);
@@ -444,7 +436,7 @@ void highlight_command_range(ic_highlight_env_t* henv, const char* input,
         }
 
         else if (is_variable_reference(arg)) {
-            highlight_variable_assignment(henv, input, absolute_arg_start, arg);
+            highlight_variable_assignment(henv, quotes, absolute_arg_start, arg);
         }
 
         else if (is_grouping_delimiter_token(arg)) {
@@ -532,7 +524,7 @@ void highlight_command_range(ic_highlight_env_t* henv, const char* input,
 
         if (!is_variable_reference(arg) &&
             (arg.find('$') != std::string::npos || arg.find('`') != std::string::npos)) {
-            highlight_quotes_and_variables(henv, input, absolute_arg_start, arg_length);
+            highlight_quotes_and_variables(henv, quotes, absolute_arg_start, arg_length);
         }
 
         ++arg_index;
@@ -574,7 +566,9 @@ void SyntaxHighlighter::highlight(ic_highlight_env_t* henv, const char* input, v
         return;
     }
 
-    const auto heredoc_ranges = find_heredoc_ranges(input, len);
+    // The lexer reads the input once. Blanking here-document text keeps each offset.
+    const syntax::QuoteMap quotes(raw_input);
+    const auto heredoc_ranges = find_heredoc_ranges(quotes);
     // Keep heredoc text out of command/variable/comment classification. In
     // particular, closing markers must not inherit unknown-command underlines.
     for (const auto& range : heredoc_ranges) {
@@ -595,10 +589,10 @@ void SyntaxHighlighter::highlight(ic_highlight_env_t* henv, const char* input, v
 
     std::vector<command_analysis::CommentRange> comment_ranges;
     std::string sanitized_input =
-        command_analysis::sanitize_input_for_analysis(raw_input, &comment_ranges);
+        command_analysis::sanitize_input_for_analysis(raw_input, quotes, &comment_ranges);
 
     if (config::history_expansion_enabled) {
-        highlight_history_expansions(henv, input, len);
+        highlight_history_expansions(henv, input, quotes, len);
     }
 
     size_t func_name_start = 0;
@@ -637,7 +631,7 @@ void SyntaxHighlighter::highlight(ic_highlight_env_t* henv, const char* input, v
     (void)command_analysis::visit_command_ranges(
         sanitized_input,
         [&](size_t command_start, size_t command_end) {
-            highlight_command_range(henv, input, sanitized_input, command_start, command_end,
+            highlight_command_range(henv, quotes, sanitized_input, command_start, command_end,
                                     comparison_ops, paths);
             return true;
         },
@@ -646,21 +640,22 @@ void SyntaxHighlighter::highlight(ic_highlight_env_t* henv, const char* input, v
                 ic_highlight(henv, static_cast<long>(separator_start),
                              static_cast<long>(separator.length), "cjsh-operator");
             }
-        });
+        },
+        &quotes);
 
     size_t scan_start = 0;
     for (const auto& range : comment_ranges) {
         if (range.start > scan_start) {
             size_t segment_len = range.start - scan_start;
-            highlight_quotes_and_variables(henv, input, scan_start, segment_len);
-            highlight_compound_redirections(henv, input, scan_start, segment_len);
+            highlight_quotes_and_variables(henv, quotes, scan_start, segment_len);
+            highlight_compound_redirections(henv, input, quotes, scan_start, segment_len);
         }
         scan_start = range.end;
     }
     if (scan_start < len) {
         size_t segment_len = len - scan_start;
-        highlight_quotes_and_variables(henv, input, scan_start, segment_len);
-        highlight_compound_redirections(henv, input, scan_start, segment_len);
+        highlight_quotes_and_variables(henv, quotes, scan_start, segment_len);
+        highlight_compound_redirections(henv, input, quotes, scan_start, segment_len);
     }
 
     for (const auto& range : comment_ranges) {

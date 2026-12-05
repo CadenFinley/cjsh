@@ -66,6 +66,7 @@ extern "C" char** environ;
 #include "cjsh_filesystem.h"
 #include "command_line_utils.h"
 #include "error_out.h"
+#include "grammar_rules.h"
 #include "interpreter.h"
 #include "interpreter_utils.h"
 #include "numeric_utils.h"
@@ -75,6 +76,7 @@ extern "C" char** environ;
 #include "shell.h"
 #include "signal_handler.h"
 #include "string_utils.h"
+#include "syntax_parser.h"
 #include "version_command.h"
 
 // bridge shell-visible variables, the inherited process environment, and parser
@@ -959,6 +961,7 @@ int handle_non_interactive_mode(const std::string& script_file) {
         // must be able to consume subsequent bytes from this same descriptor.
         int status = 0;
         char byte;
+        syntax::CompletenessCheck completeness;
         for (;;) {
             (void)shell->process_pending_signals();
             if (cjsh_env::exit_requested()) {
@@ -976,30 +979,42 @@ int handle_non_interactive_mode(const std::string& script_file) {
                 break;
             }
             script_content += byte;
-            if (byte != '\n' || has_line_continuation_suffix(script_content, true)) {
-                continue;
-            }
-            // retain our own prepared lines while completeness checks inspect
-            // syntax. validation may parse functions and replace the parser cache;
-            // pending heredocs and open constructs keep accumulating input.
-            const auto lines = shell->get_parser()->prepare_interactive_input(script_content);
-            if (shell->get_parser()->awaiting_here_document()) {
-                continue;
-            }
-            if (shell->get_interpreter()->needs_additional_input(lines)) {
+            // noexec runs nothing, so it reads all input and parses it once at the end.
+            if (byte != '\n' || shell->get_shell_option(ShellOption::Noexec)) {
                 continue;
             }
             // comment-only and blank input should not replace the last command's
             // status with the success result of executing an empty block.
-            if (std::all_of(lines.begin(), lines.end(), [](const std::string& line) {
+            bool empty = false;
+            if (Shell::legacy_execution()) {
+                // the legacy checks decide, for comparisons with the old path.
+                if (has_line_continuation_suffix(script_content, true)) {
+                    continue;
+                }
+                const auto lines = shell->get_parser()->prepare_interactive_input(script_content);
+                if (shell->get_parser()->awaiting_here_document() ||
+                    shell->get_interpreter()->needs_additional_input(lines)) {
+                    continue;
+                }
+                empty = std::all_of(lines.begin(), lines.end(), [](const std::string& line) {
                     return shell_script_interpreter::detail::trim(
                                shell_script_interpreter::detail::strip_inline_comment(line))
                         .empty();
-                })) {
+                });
+            } else {
+                // the syntax tree decides when the text holds a complete command.
+                // open constructs, here-documents, and continuations read more input.
+                if (!completeness.complete(script_content, syntax::current_grammar_rules())) {
+                    continue;
+                }
+                empty = completeness.empty();
+                completeness.reset();
+            }
+            if (empty) {
                 script_content.clear();
                 continue;
             }
-            status = shell->execute(script_content);
+            status = shell->execute_commands(script_content);
             if (shell_script_interpreter::detail::is_terminating_signal_exit_code(status)) {
                 return read_exit_code_or(status);
             }
@@ -1008,14 +1023,14 @@ int handle_non_interactive_mode(const std::string& script_file) {
         // submit a final unterminated line at EOF too. the interpreter owns any
         // syntax error for an incomplete construct left in the final buffer.
         if (!script_content.empty()) {
-            status = shell->execute(script_content);
+            status = shell->execute_commands(script_content);
         }
         return read_exit_code_or(status);
     }
 
     // An explicit exit in a script file takes precedence over the last command status.
     if (!script_content.empty()) {
-        int code = shell ? shell->execute(script_content) : 1;
+        int code = shell ? shell->execute_commands(script_content) : 1;
         return read_exit_code_or(code);
     }
 

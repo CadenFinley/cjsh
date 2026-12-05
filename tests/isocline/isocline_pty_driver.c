@@ -720,6 +720,7 @@ static int run_case(const char* scenario) {
          strcmp(scenario, "multiline_ctrl_a_stays_on_line") == 0 ||
          strcmp(scenario, "multiline_ctrl_e_stays_on_line") == 0 ||
          strcmp(scenario, "multiline_max_lines_viewport") == 0 ||
+         strcmp(scenario, "multiline_max_lines_submit_clipped") == 0 ||
          strcmp(scenario, "multiline_max_lines_prompt_reset") == 0 ||
          strcmp(scenario, "multiline_terminal_row_cap") == 0 ||
          strcmp(scenario, "completion_many_menu_long_multiline") == 0 ||
@@ -954,12 +955,16 @@ static int run_case(const char* scenario) {
         }
         ic_set_unhandled_key_handler(pty_scrollbar_toggle_handler, NULL);
     } else if (strcmp(scenario, "multiline_max_lines_viewport") == 0 ||
+               strcmp(scenario, "multiline_max_lines_submit_clipped") == 0 ||
                strcmp(scenario, "multiline_max_lines_prompt_reset") == 0) {
         initial_input =
             "viewport-line-01\nviewport-line-02\nviewport-line-03\nviewport-line-04\n"
             "viewport-line-05";
         (void)ic_set_multiline_max_line_count(3);
         (void)ic_enable_line_numbers_with_continuation_prompt(true);
+        if (strcmp(scenario, "multiline_max_lines_submit_clipped") == 0) {
+            (void)ic_enable_multiline_expand_on_submit(false);
+        }
     } else if (strcmp(scenario, "multiline_terminal_row_cap") == 0) {
         prompt_text = "PREFIX-TOP\nPREFIX-MIDDLE\npty";
         initial_input =

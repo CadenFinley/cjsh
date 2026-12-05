@@ -33,10 +33,12 @@
 #include <string>
 #include <vector>
 
+#include "grammar_rules.h"
 #include "interpreter.h"
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
+#include "syntax_parser.h"
 
 std::unique_ptr<Shell> shell;
 
@@ -58,7 +60,8 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
         return 0;
     }
 
-    // Run the code behind `cjsh -n` for both dialects.
+    // Run the syntax tree parser behind `cjsh -n` and the legacy validation that
+    // execution uses, for both dialects.
     const std::string input =
         size == 0 ? std::string{} : std::string(reinterpret_cast<const char*>(data), size);
     auto* interpreter = shell->get_interpreter();
@@ -68,6 +71,10 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
         (void)interpreter->needs_additional_input(lines);
         (void)interpreter->validate_comprehensive_syntax(lines, false, false);
         (void)interpreter->has_syntax_errors(lines, false);
+        try {
+            (void)syntax::parse_program(input, syntax::current_grammar_rules());
+        } catch (const syntax::SyntaxError&) {
+        }
     }
     return 0;
 }

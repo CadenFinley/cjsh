@@ -82,6 +82,11 @@ to `-c` strings, script files, and scripts on standard input.
 | `break` or `continue` with a count that is not a number | 2 | 1 |
 | `break` or `continue` with a count less than 1 | The loops end with status 1. The script continues. | 2 |
 
+The shell reads and runs one complete command at a time, as bash and dash do. A
+complete command ends at a newline that is not inside a quote, a substitution, or a
+compound command. The commands before a syntax error run, and the error then stops
+the script.
+
 A command substitution or a subshell stops only itself. An interactive shell does not
 exit after these errors. It stops the current command line and shows a new prompt.
 For the two parameter errors above, the child exits with status 1 in native mode and 2

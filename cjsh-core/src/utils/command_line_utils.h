@@ -29,62 +29,22 @@
 #ifndef CJSH_CORE_SRC_UTILS_COMMAND_LINE_UTILS_H
 #define CJSH_CORE_SRC_UTILS_COMMAND_LINE_UTILS_H
 
-#include "quote_state.h"
-
+#include <algorithm>
 #include <string>
 #include <vector>
 
+#include "word_scanner.h"
+
 namespace command_line_utils {
 
+// Split a command line into words at unquoted blanks. The lexer decides the
+// quotes. Remove the quotes unless preserve_quotes_and_escapes is true. An empty
+// word, such as '', is not a word: the callers need a command name.
 inline std::vector<std::string> tokenize_shell_words(const std::string& command,
                                                      bool preserve_quotes_and_escapes = false) {
-    std::vector<std::string> args;
-    std::string current;
-    utils::QuoteState quote_state;
-
-    for (char c : command) {
-        const bool was_escaped = quote_state.escaped;
-        const bool was_in_single_quote = quote_state.in_single_quote;
-        const bool was_in_double_quote = quote_state.in_double_quote;
-        auto advance_result = quote_state.consume_forward(c);
-
-        if (advance_result == utils::QuoteAdvanceResult::Continue) {
-            if (was_escaped) {
-                current += c;
-                continue;
-            }
-
-            if (c == '\\' && !was_in_single_quote) {
-                if (preserve_quotes_and_escapes) {
-                    current += c;
-                }
-                continue;
-            }
-
-            if ((c == '\'' && !was_in_double_quote) || (c == '"' && !was_in_single_quote)) {
-                if (preserve_quotes_and_escapes) {
-                    current += c;
-                }
-                continue;
-            }
-        }
-
-        if ((c == ' ' || c == '\t') && !quote_state.inside_quotes()) {
-            if (!current.empty()) {
-                args.push_back(current);
-                current.clear();
-            }
-            continue;
-        }
-
-        current += c;
-    }
-
-    if (!current.empty()) {
-        args.push_back(current);
-    }
-
-    return args;
+    std::vector<std::string> words = syntax::split_words(command, !preserve_quotes_and_escapes);
+    words.erase(std::remove(words.begin(), words.end(), std::string()), words.end());
+    return words;
 }
 
 }  // namespace command_line_utils

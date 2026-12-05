@@ -43,8 +43,27 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 - Add `cjshopt prompt-refresh` to redraw `PS1` and `RPROMPT` at an interval while you edit. It keeps clocks and the Git segment current, and it is off by default.
 
+### Changed
+
+- `cjsh -n` reads scripts with a new lexer, syntax tree, and parser. All 78 scripts of the release corpus pass, each in less than 0.2 seconds. This includes `configure` scripts with 59,000 lines. Before this change, 28 of these scripts took more than 20 seconds, and 36 failed with a syntax error.
+- `cjsh -n` reports the first syntax error with its line number and exits with status 2, as dash does. It now rejects a `$( … )`, a quote, or a compound command that the script does not close.
+- One set of grammar rules defines the differences between native and `--posix` mode for `cjsh -n`. In `--posix` mode, `cjsh -n` reports each bash extension, such as `[[ … ]]` or `${x:1}`, as not available in POSIX mode.
+- `cjsh -n` reads all of standard input before it checks the syntax. A 2,000-line function on standard input takes about 0.01 seconds. Execution of piped scripts still uses the old parser.
+- Piped standard input and the continuation prompt of the interactive command line find the end of each command with the syntax tree parser. Each check reads only the new line, so a 1,000-line function on standard input takes about 0.1 seconds. Before this change, it took 11 seconds. A backslash at the end of a comment no longer joins the next line to the comment.
+- `cjsh -c`, script files, piped standard input, sourced files, `eval`, and the interactive command line read and run one complete command at a time, as bash and dash do. The commands before a syntax error run, and the error names its line in the script. Before this change, a syntax error anywhere in the script stopped all commands. `CJSH_LEGACY_EXECUTION=1` selects the old behavior. This variable is for comparisons and will be removed.
+- `cjsh -c`, script files, piped standard input, sourced files, `eval`, and the interactive command line run lists, and-or lists, pipelines, and simple commands from the syntax tree. A `$( … )` that spans lines in such a command now runs as one command substitution. A substitution body with more than one line runs one complete command at a time. Before this change, cjsh read its newlines as blanks. A complete command with a compound command or an alias still runs on the old path.
+- On the new path, each here-document body comes from the syntax tree. In native mode, an unquoted body now joins a line that ends with a backslash to the next line, as bash does.
+- SIGINT and SIGTERM stop a long `cjsh -n` check within one second. Before this change, cjsh ignored both signals until the check ended.
+- History expansion reads quotes and words with the lexer of `cjsh -n`. A `!` in a comment stays literal, as in bash. Word designators such as `!:2` count a command substitution as one word.
+- Syntax highlighting reads quotes, substitutions, parameters, comments, and here-documents with the lexer of `cjsh -n`. A `$'…'` string with `\'` is one string, and a quoted `}` stays inside `${…}`.
+- Completion reads quotes and words with the lexer of `cjsh -n`. After `cmd "$(echo ")"`, the next word starts a new completion. A quote in a comment no longer opens a quote.
+- Syntax validation, the status line, and the command split of the highlighter read quotes, comments, and substitutions with the lexer of `cjsh -n`. A `;`, `;;`, or blank inside `$( … )` no longer splits a command or an argument. A `<<` in a comment starts no here-document check.
+
 ### Fixed
 
+- An escaped `~`, as in `\~tt`, is literal in native mode. Before this change, native mode expanded it to a path in the working directory.
+- An escaped brace, as in `x\{a,b\}`, is literal in native mode. Before this change, native mode used it for brace expansion.
+- `~/` expands to the home directory with the slash in native mode, as in bash. Before this change, native mode dropped the slash.
 - Lock the editor's key event queue. The async Git prompt worker thread and the editor thread could change it at the same time.
 
 ## [1.5.15] - 2026-12-03

@@ -110,6 +110,11 @@ class Parser {
     bool awaiting_here_document() const {
         return incomplete_here_document;
     }
+    // The here-document bodies by placeholder. A body that starts with __EXPAND__
+    // gets parameter and command expansion when its command runs.
+    std::map<std::string, std::string>& here_documents() {
+        return current_here_docs;
+    }
 
     std::vector<std::string> parse_command(const std::string& cmdline);
     // Reuse lexical words across validation and execution, before live expansion.

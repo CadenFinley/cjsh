@@ -156,7 +156,9 @@ std::vector<std::string> Tokenizer::tokenize_command(const std::string& cmdline)
                     current_token += '\\';
                 }
                 // Keep escaped whitespace protected until field splitting has finished.
-                if (is_whitespace(c) || c == '*' || c == '?' || c == '[' || c == ']') {
+                // An escaped ~ or brace is literal: no tilde or brace expansion.
+                if (is_whitespace(c) || c == '*' || c == '?' || c == '[' || c == ']' || c == '~' ||
+                    c == '{' || c == '}') {
                     current_token += '\x1F';
                 }
                 current_token += c;

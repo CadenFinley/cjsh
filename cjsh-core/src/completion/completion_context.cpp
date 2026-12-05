@@ -32,20 +32,16 @@
 #include <cctype>
 #include <cstddef>
 #include <string>
+#include <string_view>
 #include <unordered_set>
 #include <utility>
 #include <vector>
 
 #include "parser_utils.h"
+#include "word_scanner.h"
 
 namespace completion_context {
 namespace {
-
-enum class QuoteMode : unsigned char {
-    None,
-    Single,
-    Double
-};
 
 bool is_assignment(const std::string& word) {
     std::size_t equals = word.find('=');
@@ -84,7 +80,8 @@ void tokenize_active_segment(const std::string& input, std::size_t cursor,
                              CommandLineContext& context) {
     Word word;
     bool word_active = false;
-    QuoteMode quote = QuoteMode::None;
+    // The lexer decides the quotes. Comment text splits into words, as typed text.
+    const syntax::QuoteMap quotes(std::string_view(input).substr(0, cursor));
 
     auto begin_word = [&](std::size_t index) {
         if (word_active) {
@@ -97,8 +94,9 @@ void tokenize_active_segment(const std::string& input, std::size_t cursor,
 
     for (std::size_t index = 0; index < cursor; ++index) {
         char ch = input[index];
+        const bool unquoted = !quotes.quoted(index);
 
-        if (quote == QuoteMode::None && is_control_operator(ch)) {
+        if (unquoted && is_control_operator(ch)) {
             finish_word(context, word, word_active, index);
 
             std::size_t operator_length = 1;
@@ -113,7 +111,7 @@ void tokenize_active_segment(const std::string& input, std::size_t cursor,
             continue;
         }
 
-        if (quote == QuoteMode::None && std::isspace(static_cast<unsigned char>(ch)) != 0) {
+        if (unquoted && std::isspace(static_cast<unsigned char>(ch)) != 0) {
             finish_word(context, word, word_active, index);
             continue;
         }
@@ -121,25 +119,9 @@ void tokenize_active_segment(const std::string& input, std::size_t cursor,
         begin_word(index);
         word.raw.push_back(ch);
 
-        if (ch == '\\' && quote != QuoteMode::Single) {
-            if (index + 1 < cursor) {
-                char escaped = input[++index];
-                word.raw.push_back(escaped);
-                word.text.push_back(escaped);
-            } else {
-                word.text.push_back(ch);
-            }
-            continue;
-        }
-
-        if (ch == '\'' && quote != QuoteMode::Double) {
-            word.quoted = true;
-            quote = quote == QuoteMode::Single ? QuoteMode::None : QuoteMode::Single;
-            continue;
-        }
-        if (ch == '"' && quote != QuoteMode::Single) {
-            word.quoted = true;
-            quote = quote == QuoteMode::Double ? QuoteMode::None : QuoteMode::Double;
+        // A backslash at the cursor escapes nothing yet, so it stays in the text.
+        if (quotes.mark(index) && (ch != '\\' || index + 1 < cursor)) {
+            word.quoted = word.quoted || ch != '\\';
             continue;
         }
 
