@@ -585,6 +585,7 @@ void test_completeness() {
              Row{"echo a |\ncat\n", ".C"},
              Row{"echo a &&\necho b\n", ".C"},
              Row{"case a in\na) echo a;;\nesac\n", "..C"},
+             Row{"case x in a) :;;\n\n# next item\nx) :;;\n\nesac\n", ".....C"},
              // The check jumps over the lines before the last &&, |, or continuation.
              Row{"a &&\nb ||\nc\n", "..C"},
              Row{"a |\nb |\nc\n", "..C"},

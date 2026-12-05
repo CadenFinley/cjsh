@@ -1864,10 +1864,12 @@ Command Parser::parse_case() {
     command.words.push_back(std::move(subject.word));
     skip_newlines();
     expect_keyword("in");
-    skip_newlines();
-    // A completeness check does not read the items before the last line again.
+    // A saved item can end before a blank or comment on the next line.
     const size_t key = command.span.begin;
     (void)resume_at(key, ResumeKind::CaseItems);
+    const size_t before_newlines = peek().span.begin;
+    skip_newlines();
+    save_resume_after_continuation(key, ResumeKind::CaseItems, before_newlines);
     while (!peek_keyword("esac")) {
         CaseItem item;
         if (peek_operator("(")) {
