@@ -509,6 +509,15 @@ const std::string& ShellScriptInterpreter::get_error_source() const {
     return error_source;
 }
 
+int ShellScriptInterpreter::stop_input(int status) {
+    input_stop_depth = g_block_depth;
+    return status;
+}
+
+int ShellScriptInterpreter::block_depth() {
+    return g_block_depth;
+}
+
 bool ShellScriptInterpreter::parameter_expansion_failed() {
     return g_parameter_expansion_fatal_error;
 }
@@ -896,7 +905,7 @@ std::optional<int> ShellScriptInterpreter::try_execute_simple_block(
     }
     run_err_trap(code);
     if (code != 0 && shell->should_abort_on_nonzero_exit(code)) {
-        return cjsh_env::request_input_stop(cjsh_env::script_error_exit(code));
+        return stop_input(cjsh_env::script_error_exit(code));
     }
     return code;
 }
@@ -989,8 +998,8 @@ int ShellScriptInterpreter::execute_block(const std::vector<std::string>& lines,
                             empty_suggestions);
             print_error(error);
             // a syntax error ends a script. in eval, only POSIX mode ends it, as in dash.
-            return cjsh_env::request_input_stop(g_block_depth == 1 ? cjsh_env::script_error_exit(2)
-                                                                   : cjsh_env::posix_error_exit(2));
+            return stop_input(g_block_depth == 1 ? cjsh_env::script_error_exit(2)
+                                                 : cjsh_env::posix_error_exit(2));
         }
         // this skips only this immutable body's syntax pass. nested eval/source
         // calls retain their own validation and every command still runs checks.
@@ -2055,7 +2064,7 @@ int ShellScriptInterpreter::execute_block(const std::vector<std::string>& lines,
                     }
                     if (shell && shell->should_abort_on_nonzero_exit(code) && code != 0 &&
                         !is_nonfinal_logical_command && !last_result_errexit_exempt) {
-                        return cjsh_env::request_input_stop(cjsh_env::script_error_exit(code));
+                        return stop_input(cjsh_env::script_error_exit(code));
                     }
                 }
             }
@@ -2070,7 +2079,7 @@ int ShellScriptInterpreter::execute_block(const std::vector<std::string>& lines,
 
         if (last_code == exit_command_not_found) {
             if (shell && shell->should_abort_on_nonzero_exit(last_code)) {
-                return cjsh_env::request_input_stop(cjsh_env::script_error_exit(last_code));
+                return stop_input(cjsh_env::script_error_exit(last_code));
             }
         } else if (last_code != 0) {
             continue;

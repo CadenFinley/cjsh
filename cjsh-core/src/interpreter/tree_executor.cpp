@@ -448,10 +448,11 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
             next_block_line_base = line_at(pipeline.span.begin);
             // The dispatch sent a command whose first word is an alias to the legacy
             // path. In POSIX mode, an alias from earlier in this command does not expand.
+            input_stop_depth = 0;
             last_code = execute_block({text}, false, true);
             next_block_validation = std::vector<std::string>{};
             if (control_flow.pending() || cjsh_env::exit_requested() ||
-                cjsh_env::input_stop_requested() ||
+                input_stop_depth == block_depth() + 1 ||
                 shell_script_interpreter::detail::is_terminating_signal_exit_code(last_code) ||
                 parameter_expansion_failed()) {
                 return last_code;
@@ -461,13 +462,13 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
     // The legacy line loop stops a script after a command that is not found, also
     // when it ran before && or ||.
     if (last_code == exit_command_not_found && shell->should_abort_on_nonzero_exit(last_code)) {
-        return cjsh_env::request_input_stop(cjsh_env::script_error_exit(last_code));
+        input_stop_depth = block_depth() + 1;
+        return cjsh_env::script_error_exit(last_code);
     }
     return last_code;
 }
 
 int ShellScriptInterpreter::execute_source(const std::string& source) {
-    cjsh_env::clear_input_stop();
     syntax::GrammarRules rules = syntax::current_grammar_rules();
     size_t base = 0;  // the offset in source of the text that the parser reads
     std::optional<syntax::Parser> tree;
@@ -492,6 +493,7 @@ int ShellScriptInterpreter::execute_source(const std::string& source) {
         line += static_cast<size_t>(std::count(source.begin() + static_cast<std::ptrdiff_t>(begin),
                                                source.begin() + static_cast<std::ptrdiff_t>(end),
                                                '\n'));
+        input_stop_depth = 0;
         if (runs_on_tree(*command, view)) {
             log_execution_path("tree");
             status = execute_tree_list(*command, view, begin - base, text_line);
@@ -500,7 +502,7 @@ int ShellScriptInterpreter::execute_source(const std::string& source) {
         }
         begin = end;
         if (control_flow.pending() || cjsh_env::exit_requested() ||
-            cjsh_env::input_stop_requested() ||
+            input_stop_depth == block_depth() + 1 ||
             shell_script_interpreter::detail::is_terminating_signal_exit_code(status) ||
             parameter_expansion_failed()) {
             return status;

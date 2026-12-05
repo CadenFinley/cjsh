@@ -118,12 +118,6 @@ void request_exit();
 void clear_exit_request();
 // A fatal script error terminates a noninteractive shell in both dialects.
 int script_error_exit(int status);
-// A block that errexit or a syntax error ends stops the rest of the current input,
-// also in an interactive shell. ShellScriptInterpreter::execute_source clears the
-// request when it starts.
-int request_input_stop(int status);
-bool input_stop_requested();
-void clear_input_stop();
 int parameter_error_exit();
 // POSIX shell errors terminate a noninteractive execution environment, independent of -e.
 int posix_error_exit(int status);

@@ -794,23 +794,6 @@ void clear_exit_request() {
 
 // a fatal script error ends a non-interactive shell in both dialects. request exit
 // rather than terminating here so evaluation can unwind and cleanup can run.
-namespace {
-bool g_input_stop = false;
-}  // namespace
-
-bool input_stop_requested() {
-    return g_input_stop;
-}
-
-void clear_input_stop() {
-    g_input_stop = false;
-}
-
-int request_input_stop(int status) {
-    g_input_stop = true;
-    return status;
-}
-
 int script_error_exit(int status) {
     if (status != 0 && !config::interactive_mode) {
         (void)set_shell_variable_value("EXIT_CODE", std::to_string(status));

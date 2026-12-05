@@ -259,6 +259,11 @@ class ShellScriptInterpreter {
     // The lines that the next execute_block call validates instead of its own.
     // The tree path validates each complete command once, as one line.
     std::optional<std::vector<std::string>> next_block_validation;
+    // The depth of the last block that errexit or a syntax error ended. The tree
+    // path stops the rest of its input only after a block that it called itself.
+    int input_stop_depth = 0;
+    int stop_input(int status);
+    static int block_depth();
 };
 
 #endif  // CJSH_CORE_SRC_INTERPRETER_INTERPRETER_H

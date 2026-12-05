@@ -326,5 +326,27 @@ else
     FAILED=$((FAILED + 1))
 fi
 
+# A syntax error inside eval, a sourced file, a trap, or a function stops only
+# that text. The caller continues, as on the legacy path and in bash 5.3.
+printf 'if\n' > "$work/bad.sh"
+printf '%s\n' 'eval "if"; echo after1' 'eval "if" || echo handled; echo after2' \
+    'trap "if" USR1; kill -USR1 $$; echo after3' ". '$work/bad.sh'; echo after4 \$?" \
+    'f() { eval "if"; echo infunc; }' 'f' 'echo after5' > "$work/nested.sh"
+for mode in command file stdin; do
+    case $mode in
+        command) actual=$("$CJSH_PATH" --no-config -c "$(cat "$work/nested.sh")" 2>/dev/null) ;;
+        file) actual=$("$CJSH_PATH" --no-config "$work/nested.sh" 2>/dev/null) ;;
+        stdin) actual=$("$CJSH_PATH" --no-config < "$work/nested.sh" 2>/dev/null) ;;
+    esac
+    expected=$(printf '%s\n' after1 handled after2 after3 'after4 2' infunc after5)
+    if [ "$actual" = "$expected" ]; then
+        PASSED=$((PASSED + 1))
+    else
+        printf 'FAIL: nested syntax errors (%s)\nexpected: <%s>\nactual: <%s>\n' "$mode" \
+            "$expected" "$actual"
+        FAILED=$((FAILED + 1))
+    fi
+done
+
 printf 'CJSH_TEST_COUNTS passed=%s failed=%s skipped=0\n' "$PASSED" "$FAILED"
 [ "$FAILED" -eq 0 ]
