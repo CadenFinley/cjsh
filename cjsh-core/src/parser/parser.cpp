@@ -66,8 +66,10 @@
 #include "shell_dialect.h"
 #include "shell_env.h"
 #include "string_utils.h"
+#include "syntax_tree.h"
 #include "tokenizer.h"
 #include "variable_expander.h"
+#include "word_scanner.h"
 
 // turn shell text into logical lines, expanded words, and command/redirection
 // records. parsing and expansion are interleaved here: execution-facing entry
@@ -1139,8 +1141,28 @@ std::string Parser::expand_aliases(const std::string& source) const {
     bool redirection_operand = false;
     std::vector<int> cases;
     std::function<std::string(const std::string&)> expand = [&](const std::string& input) {
+        std::vector<syntax::Span> documents;
+        if (input.find('<') != std::string::npos) {
+            for (const auto& region : syntax::scan_words(input).regions) {
+                if (region.kind == syntax::RegionKind::HereDocumentBody ||
+                    region.kind == syntax::RegionKind::HereDocumentDelimiter) {
+                    documents.push_back(region.span);
+                }
+            }
+        }
+        auto document = documents.begin();
         std::string output;
         for (size_t i = 0; i < input.size();) {
+            while (document != documents.end() && document->end <= i) {
+                ++document;
+            }
+            if (document != documents.end() && document->begin <= i) {
+                output.append(input, i, document->end - i);
+                i = document->end;
+                redirection_operand = false;
+                next_alias = false;
+                continue;
+            }
             const char c = input[i];
             if (input.compare(i, 2, "\\\n") == 0) {
                 output.append(input, i, 2);
