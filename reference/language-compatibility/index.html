@@ -1277,6 +1277,10 @@ to <code>-c</code> strings, script files, and scripts on standard input.</p>
 </tr>
 </tbody>
 </table>
+<p>The shell reads and runs one complete command at a time, as bash and dash do. A
+complete command ends at a newline that is not inside a quote, a substitution, or a
+compound command. The commands before a syntax error run, and the error then stops
+the script.</p>
 <p>A command substitution or a subshell stops only itself. An interactive shell does not
 exit after these errors. It stops the current command line and shows a new prompt.
 For the two parameter errors above, the child exits with status 1 in native mode and 2
