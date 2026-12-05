@@ -26,7 +26,9 @@
   SOFTWARE.
 */
 
+#include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdio>
 #include <locale>
 #include <memory>
@@ -34,10 +36,12 @@
 #include <utility>
 #include <vector>
 
+#include "command_analysis.h"
 #include "error_out.h"
 #include "interpreter.h"
 #include "parser_utils.h"
 #include "shell.h"
+#include "shell_dialect.h"
 #include "shell_env.h"
 #include "test_support.h"
 #include "validation_common.h"
@@ -45,6 +49,13 @@
 std::unique_ptr<Shell> shell;
 
 namespace {
+
+// The debug build has sanitizers, so a time limit there is 10 times as long.
+#ifdef NDEBUG
+constexpr double kTimeScale = 1.0;
+#else
+constexpr double kTimeScale = 10.0;
+#endif
 
 bool expect(bool condition, const char* message) {
     if (!condition) {
@@ -408,6 +419,88 @@ bool test_unexpected_then() {
 
 }  // namespace
 
+// The lexer decides the quotes in validation, so these inputs are not errors.
+bool test_lexer_quotes() {
+    auto* interpreter = shell->get_interpreter();
+    const auto has_code = [](const auto& errors, const std::string& code) {
+        return std::any_of(errors.begin(), errors.end(),
+                           [&code](const auto& error) { return error.error_code == code; });
+    };
+    bool ok = expect(!has_code(interpreter->validate_script_syntax({"echo $'it\\'s'"}), "SYN001"),
+                     "\\' does not end a $'...' string");
+    ok = expect(interpreter->validate_heredoc_syntax({"echo $((1 << 2)) # x <<E"}).empty(),
+                "a << in a comment starts no here-document") &&
+         ok;
+    ok = expect(command_analysis::find_command_end("echo $(a; b); c", 0) == 12,
+                "a ; inside $( ) does not end the command") &&
+         ok;
+    ok = expect(command_analysis::find_command_end("echo `a; b`; c", 0) == 11,
+                "a ; inside a backquote does not end the command") &&
+         ok;
+    for (const char* line :
+         {"echo hi # $(this)", "echo hi # `date", "echo \"price: \\$(cost)\"", "echo \\`date"}) {
+        const auto errors = interpreter->validate_parameter_expansions({line});
+        ok = expect(!has_code(errors, "SYN005") && !has_code(errors, "SYN006"),
+                    "an escaped or commented $( or ` is no substitution") &&
+             ok;
+    }
+    // One scan for each line: 3,000 escaped $( do not scan the line 3,000 times.
+    std::string escaped = "true";
+    for (int i = 0; i < 3000; ++i) {
+        escaped += " \\$(a";
+    }
+    const auto start = std::chrono::steady_clock::now();
+    (void)interpreter->validate_parameter_expansions({escaped});
+    const double seconds =
+        std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    ok = expect(seconds < 0.5 * kTimeScale, "escaped substitutions validate in less than 0.5 s") &&
+         ok;
+    std::string redirections = "true";
+    std::string arrays = "true";
+    for (int i = 0; i < 3000; ++i) {
+        redirections += " >/dev/null";
+        arrays += " a=(1)";
+    }
+    const auto redirection_start = std::chrono::steady_clock::now();
+    (void)interpreter->validate_redirection_syntax({redirections});
+    (void)interpreter->validate_array_syntax({arrays});
+    const double redirection_seconds =
+        std::chrono::duration<double>(std::chrono::steady_clock::now() - redirection_start).count();
+    ok = expect(redirection_seconds < 0.5 * kTimeScale,
+                "3,000 redirections and array literals validate in less than 0.5 s") &&
+         ok;
+    ok = expect(has_code(interpreter->validate_parameter_expansions({"echo $(date"}), "SYN005") &&
+                    has_code(interpreter->validate_parameter_expansions({"echo `date"}), "SYN006"),
+                "an open substitution is still an error") &&
+         ok;
+    // The token cache of extract_next_token keys on the dialect rules too.
+    const auto tokens_of = [](const std::string& text) {
+        std::vector<std::string> tokens;
+        size_t cursor = 0;
+        size_t start = 0;
+        size_t end = 0;
+        while (command_analysis::extract_next_token(text, cursor, start, end)) {
+            tokens.push_back(text.substr(start, end - start));
+        }
+        return tokens;
+    };
+    const std::string array = "x a=(1 2)";
+    const auto native_tokens = tokens_of(array);
+    config::set_shell_dialect(config::ShellDialect::Posix);
+    const auto posix_tokens = tokens_of(array);
+    config::set_shell_dialect(config::ShellDialect::Cjsh);
+    ok = expect(native_tokens.size() == 2 && posix_tokens.size() == 3,
+                "a dialect change reads the same text again") &&
+         ok;
+    ok = expect(tokens_of("echo `a b` c").size() == 3, "a backquote is one token") && ok;
+    std::vector<command_analysis::CommentRange> comments;
+    (void)command_analysis::sanitize_input_for_analysis("echo \"a # b\" c # it's", &comments);
+    ok = expect(comments.size() == 1 && comments.front().start == 15,
+                "a # in quotes starts no comment") &&
+         ok;
+    return ok;
+}
+
 int main() {
     test_support::initialize_shell(shell);
     const bool tokens_ok = test_whitespace_and_locale();
@@ -418,15 +511,16 @@ int main() {
     const bool control_ok = test_control_validator_filter();
     const bool literal_keywords_ok = test_literal_control_keywords();
     const bool unexpected_then_ok = test_unexpected_then();
+    const bool lexer_quotes_ok = test_lexer_quotes();
     shell.reset();
     if (tokens_ok && diagnostics_ok && execution_ok && assignments_ok && prime_loop_ok &&
-        control_ok && literal_keywords_ok && unexpected_then_ok) {
-        std::puts("All 8 validation token tests passed");
+        control_ok && literal_keywords_ok && unexpected_then_ok && lexer_quotes_ok) {
+        std::puts("All 9 validation token tests passed");
         return 0;
     }
-    (void)std::fprintf(stderr, "%d/8 validation token tests failed\n",
+    (void)std::fprintf(stderr, "%d/9 validation token tests failed\n",
                        !tokens_ok + !diagnostics_ok + !execution_ok + !assignments_ok +
                            !prime_loop_ok + !control_ok + !literal_keywords_ok +
-                           !unexpected_then_ok);
+                           !unexpected_then_ok + !lexer_quotes_ok);
     return 1;
 }

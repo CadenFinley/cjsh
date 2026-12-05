@@ -647,6 +647,29 @@ static bool test_completion_context_before_existing_word() {
     return true;
 }
 
+static bool test_lexer_decides_completion_quotes() {
+    const char* test_name = "lexer_decides_completion_quotes";
+    // The " inside the substitution starts a new string. It does not close the outer one.
+    auto context = completion_context::parse("cmd \"$(echo \")\" gi");
+    EXPECT_TRUE(context.current_prefix == "gi", test_name,
+                "the word after a closed substitution in quotes should be gi");
+
+    // A command substitution is one word.
+    auto tokens = command_line_utils::tokenize_shell_words("cmd $(printf '%s' a) tail");
+    EXPECT_TRUE(tokens.size() == 3 && tokens[1] == "$(printf %s a)" && tokens[2] == "tail",
+                test_name, "a command substitution should be one word");
+
+    // A word inside an open backquote is a new completion word.
+    auto backquote_context = completion_context::parse("printf x `echo zfoof");
+    EXPECT_TRUE(backquote_context.current_prefix == "zfoof", test_name,
+                "a word in an open backquote should be zfoof");
+
+    // A quote in a comment opens nothing.
+    EXPECT_TRUE(completion_utils::find_last_unquoted_space("x # it's here") == 8, test_name,
+                "a quote in a comment should not hide the next space");
+    return true;
+}
+
 static bool test_tokenize_shell_words_preserve_literals() {
     const char* test_name = "tokenize_shell_words_preserve_literals";
     std::string line = "cmd \"arg with space\" plain\\ space 'single quoted'";
@@ -3244,6 +3267,7 @@ static const test_case_t kTests[] = {
      test_completion_context_assignment_lhs_at_cursor},
     {"completion_context_before_existing_word", test_completion_context_before_existing_word},
     {"tokenize_shell_words_preserve_literals", test_tokenize_shell_words_preserve_literals},
+    {"lexer_decides_completion_quotes", test_lexer_decides_completion_quotes},
     {"default_completer_command_in_command_substitution",
      test_default_completer_command_in_command_substitution},
     {"default_completer_nested_command_substitution_scope",

@@ -68,11 +68,12 @@
 #include "isocline/isocline.h"
 #include "job_control.h"
 #include "parser_utils.h"
-#include "quote_state.h"
 #include "shell.h"
 #include "shell_env.h"
 #include "string_utils.h"
+#include "syntax_tree.h"
 #include "token_constants.h"
+#include "word_scanner.h"
 
 namespace {
 bool g_completion_case_sensitive = false;
@@ -108,55 +109,20 @@ const char* extract_current_line_prefix(const char* prefix) {
     return prefix;
 }
 
-struct CommandSubstitutionFrame {
-    size_t content_start;
-    int paren_depth;
-};
-
+// The start of the body of the innermost command substitution that is open at the
+// end of prefix, or npos. An open $(( is not a command substitution.
 size_t find_innermost_unclosed_command_substitution_start(const std::string& prefix) {
-    std::vector<CommandSubstitutionFrame> stack;
-    stack.reserve(4);
-
-    utils::QuoteState quote_state;
-    for (size_t i = 0; i < prefix.size(); ++i) {
-        char ch = prefix[i];
-        const bool was_escaped = quote_state.escaped;
-        const bool was_in_single_quote = quote_state.in_single_quote;
-        const auto advance_result = quote_state.consume_forward(ch);
-
-        if (advance_result == utils::QuoteAdvanceResult::Continue) {
-            continue;
-        }
-
-        if (!was_escaped && !was_in_single_quote && ch == '$' && i + 1 < prefix.size() &&
-            prefix[i + 1] == '(' && (i + 2 >= prefix.size() || prefix[i + 2] != '(')) {
-            stack.push_back(CommandSubstitutionFrame{i + 2, 1});
-            ++i;
-            continue;
-        }
-
-        if (stack.empty() || quote_state.inside_quotes()) {
-            continue;
-        }
-
-        if (ch == '(') {
-            ++stack.back().paren_depth;
-            continue;
-        }
-
-        if (ch == ')') {
-            --stack.back().paren_depth;
-            if (stack.back().paren_depth <= 0) {
-                stack.pop_back();
-            }
+    const syntax::QuoteMap quotes(prefix);
+    const auto& regions = quotes.scan().regions;
+    for (auto region = regions.rbegin(); region != regions.rend(); ++region) {
+        const size_t body = region->span.begin + 2;
+        if (region->kind == syntax::RegionKind::CommandSubstitution && !region->closed &&
+            prefix.compare(region->span.begin, 2, "$(") == 0 &&
+            (body >= prefix.size() || prefix[body] != '(')) {
+            return body;
         }
     }
-
-    if (stack.empty()) {
-        return std::string::npos;
-    }
-
-    return stack.back().content_start;
+    return std::string::npos;
 }
 
 std::string extract_completion_scope_prefix(const char* prefix) {
@@ -607,20 +573,18 @@ bool cursor_is_inside_known_command(const char* input, long cursor,
     // Completion uses a prefix scoped to the current command. Inspect the rest
     // of that word before treating a prefix such as t|hen as unfinished input.
     const std::size_t start = position - context.current_raw_prefix.size();
+    const syntax::QuoteMap quotes(full_input.substr(start));
     std::size_t end = start;
-    utils::QuoteState quote_state;
     for (; end < full_input.size(); ++end) {
         const char ch = full_input[end];
-        if (quote_state.consume_forward(ch) == utils::QuoteAdvanceResult::Continue) {
-            continue;
-        }
-        if (!quote_state.inside_quotes() && (std::isspace(static_cast<unsigned char>(ch)) != 0 ||
-                                             std::strchr("|&;()<>", ch) != nullptr)) {
+        if (!quotes.quoted(end - start) && (std::isspace(static_cast<unsigned char>(ch)) != 0 ||
+                                            std::strchr("|&;()<>", ch) != nullptr)) {
             break;
         }
     }
 
-    if (end <= position || quote_state.inside_quotes() || quote_state.escaped) {
+    // A word that reaches the end of the input inside a quote or escape is unfinished.
+    if (end <= position || (end == full_input.size() && quotes.quoted(end - start))) {
         return false;
     }
     const std::string word =
@@ -823,18 +787,15 @@ bool is_valid_variable_completion_prefix(const std::string& prefix) {
 }
 
 bool find_last_expandable_dollar(const std::string& token, bool& braced, size_t& var_start) {
-    utils::QuoteState quote_state;
+    const syntax::QuoteMap quotes(token);
     size_t last_dollar = std::string::npos;
     bool last_braced = false;
     size_t last_var_start = std::string::npos;
 
     for (size_t i = 0; i < token.size(); ++i) {
-        char c = token[i];
-        if (quote_state.consume_forward(c) == utils::QuoteAdvanceResult::Continue) {
-            continue;
-        }
-
-        if (c == '$' && !quote_state.in_single_quote) {
+        const syntax::Quote quote = quotes.quote(i);
+        if (token[i] == '$' && !quotes.mark(i) && !quotes.escaped(i) &&
+            quote != syntax::Quote::Single && quote != syntax::Quote::DollarSingle) {
             last_dollar = i;
             last_braced = (i + 1 < token.size() && token[i + 1] == '{');
             last_var_start = last_braced ? i + 2 : i + 1;
@@ -1830,12 +1791,11 @@ void prepare_history_completions(HistoryCompletionBatch& batch,
         if (prioritize_command_names) {
             // Using a command with arguments also counts as using the command itself.
             // Stop at a shell word boundary, respecting quoted and escaped names.
-            utils::QuoteState quote_state;
+            const syntax::QuoteMap quotes(match.command);
             size_t word_end = 0;
             for (; word_end < match.command.size(); ++word_end) {
                 const char ch = match.command[word_end];
-                if (quote_state.consume_forward(ch) == utils::QuoteAdvanceResult::Process &&
-                    !quote_state.inside_quotes() &&
+                if (!quotes.quoted(word_end) &&
                     (std::isspace(static_cast<unsigned char>(ch)) != 0 ||
                      std::string_view(";|&<>()").find(ch) != std::string_view::npos)) {
                     break;

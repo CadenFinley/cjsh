@@ -38,6 +38,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -87,6 +88,11 @@ class Parser {
     size_t interrupt_checks() const {
         return interrupt_checks_;
     }
+
+    // Read the source as tokens with a tolerant lexer. Unclosed quotes and
+    // substitutions end at the end of the source. The dialect rules decide how
+    // the lexer reads an extension, and give no error. Do not throw.
+    static WordScan scan(std::string_view source, const GrammarRules& rules);
 
    private:
     enum class TokenKind : std::uint8_t {
@@ -143,6 +149,12 @@ class Parser {
     void read_here_documents();
     void read_here_document(HereDocument& document);
 
+    // Tolerant scan.
+    void record(RegionKind kind, Span span, bool closed = true);
+    bool unterminated(const std::string& message, size_t begin);
+    void add_here_document(const std::string& op, const Word& target);
+    bool scan_tokens(std::vector<ScanToken>* tokens, bool substitution);
+
     // Parser.
     List parse_list(bool top_level);
     List parse_compound_list(std::string_view closer);
@@ -188,6 +200,13 @@ class Parser {
     std::optional<Token> peeked_;
     std::vector<std::shared_ptr<HereDocument>> pending_here_documents_;
     std::unordered_set<size_t> not_arithmetic_;  // offsets of (( that are not arithmetic
+    // A tolerant scan records regions here. A strict parse leaves it null.
+    WordScan* scan_ = nullptr;
+    std::unordered_set<size_t> not_list_;  // offsets of $( that the grammar did not accept
+    bool too_deep_ = false;                // the input passed the nesting limit
+    // The regions of each backquote body, by the offset of the backquote. A retry of
+    // an enclosing substitution reads the body again, so keep the first result.
+    std::unordered_map<size_t, std::vector<Region>> backquote_regions_;
     // The text of literal words split by line continuations. A deque keeps each
     // string at the same address, so a token can keep a view of it.
     std::deque<std::string> joined_words_;

@@ -1752,8 +1752,68 @@ using test_case_t = struct test_case_s {
     test_fn_t fn;
 };
 
+static bool test_lexer_quotes_and_substitutions() {
+    const char* test_name = "lexer_quotes_and_substitutions";
+    // In $'...', \' does not end the string, so the !! after it is plain syntax.
+    const std::string dollar_single = "echo $'it\\'s' !!";
+    if (!expect_input_style(test_name, dollar_single, "$'it\\'s'", "cjsh-string",
+                            "failed to locate the $' string",
+                            "$'...' with an escaped quote should be one string") ||
+        !expect_input_style(test_name, dollar_single, "!!", "cjsh-history-expansion",
+                            "failed to locate !!", "!! after $'...' should be highlighted")) {
+        return false;
+    }
+    // A quote inside a braced parameter does not end the parameter.
+    if (!expect_input_style(test_name, "echo ${x:-'}'} y", "${x:-'}'}", "cjsh-variable",
+                            "failed to locate the parameter",
+                            "a quoted } should stay inside the parameter")) {
+        return false;
+    }
+    // A ; inside a backquote does not end the command.
+    if (!expect_input_style(test_name, "echo `date; lsxyz` x", "`date; lsxyz`",
+                            "cjsh-command-substitution", "failed to locate the backquote",
+                            "a ; inside a backquote should not split the command")) {
+        return false;
+    }
+    // A case pattern ) and a ;; do not end the command substitution.
+    return expect_command_substitution_style(
+        test_name, "echo $(case x in a) echo hi;; esac) x",
+        "failed to locate the command substitution",
+        "a case pattern should not end the command substitution highlight");
+}
+
+// Each argument reads only the regions inside it.
+static bool test_many_variable_arguments() {
+    const char* test_name = "many_variable_arguments";
+    std::string input = "echo";
+    for (int i = 0; i < 40000; ++i) {
+        input += " $x";
+    }
+    const auto start = std::chrono::steady_clock::now();
+    attrbuf_t* attrs = highlight_input(input, test_name);
+    const double seconds =
+        std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    if (attrs == nullptr) {
+        return false;
+    }
+    attrbuf_free(attrs);
+#ifdef NDEBUG
+    const double limit = 0.4;
+#else
+    const double limit = 4.0;  // The debug build has sanitizers.
+#endif
+    if (seconds >= limit) {
+        (void)std::fprintf(stderr, "[FAIL] %s: 40,000 variable arguments took %f s\n", test_name,
+                           seconds);
+        return false;
+    }
+    return true;
+}
+
 static const test_case_t kTests[] = {
     {"many_file_arguments_between_redraws", test_many_file_arguments_between_redraws},
+    {"lexer_quotes_and_substitutions", test_lexer_quotes_and_substitutions},
+    {"many_variable_arguments", test_many_variable_arguments},
     {"command_membership_changes_between_redraws", test_command_membership_changes_between_redraws},
     {"variable_assignment_highlighting", test_variable_assignment_highlighting},
     {"comment_highlighting", test_comment_highlighting},

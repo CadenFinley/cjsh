@@ -26,6 +26,7 @@
   SOFTWARE.
 */
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <memory>
@@ -38,10 +39,18 @@
 #include "shell_dialect.h"
 #include "syntax_parser.h"
 #include "syntax_tree.h"
+#include "word_scanner.h"
 
 std::unique_ptr<Shell> shell;
 
 namespace {
+
+// The debug build has sanitizers, so a time limit there is 10 times as long.
+#ifdef NDEBUG
+constexpr double kTimeScale = 1.0;
+#else
+constexpr double kTimeScale = 10.0;
+#endif
 
 size_t checks = 0;
 size_t failures = 0;
@@ -473,6 +482,178 @@ void test_interrupts() {
     expect(interrupted && calls == 1 && commands < 25000, "a true check stops the parse");
 }
 
+void test_word_scanner() {
+    using syntax::Quote;
+    const auto at = [](const syntax::QuoteMap& map, std::string_view source, std::string_view what,
+                       size_t nth = 0) {
+        size_t index = source.find(what);
+        while (nth-- > 0) {
+            index = source.find(what, index + 1);
+        }
+        return map.quote(index);
+    };
+
+    const std::string mixed = "echo 'a b' \"c$(echo ')')\" \\x # it's";
+    const syntax::QuoteMap map(mixed, native());
+    expect(at(map, mixed, "a b") == Quote::Single && map.mark(mixed.find('\'')),
+           "single quotes and their marks");
+    expect(at(map, mixed, "c$") == Quote::Double, "double quotes");
+    expect(at(map, mixed, "echo", 1) == Quote::None && map.plain(mixed.find("echo", 6)),
+           "a command substitution body inside double quotes is shell syntax");
+    expect(at(map, mixed, "')'") != Quote::Single && map.mark(mixed.find("')'")) &&
+               at(map, mixed, ")'") == Quote::Single,
+           "a quote inside the substitution");
+    expect(map.mark(mixed.find("\\x")) && map.escaped(mixed.find("\\x") + 1), "an escape");
+    expect(at(map, mixed, "it's") == Quote::Comment && map.quote(mixed.size()) == Quote::None,
+           "a quote in a comment opens nothing");
+
+    const auto open_at_end = [](std::string_view source) {
+        return syntax::QuoteMap(source, native()).quote(source.size());
+    };
+    expect(open_at_end("echo \"abc") == Quote::Double, "an unclosed double quote");
+    expect(open_at_end("echo 'abc") == Quote::Single, "an unclosed single quote");
+    expect(open_at_end("echo $'a\\'b") == Quote::DollarSingle, "\\' does not close $'");
+    expect(open_at_end("echo `ls") == Quote::None, "a backquote body is shell syntax");
+    expect(open_at_end("echo `ls 'a") == Quote::Single, "a quote in an unclosed backquote");
+    const std::string backquoted = "echo `echo 'a b'` c";
+    expect(syntax::QuoteMap(backquoted, native()).quote(backquoted.find("a b")) == Quote::Single &&
+               syntax::QuoteMap(backquoted, native()).plain(backquoted.find(" c")),
+           "a quote inside a closed backquote");
+    const std::string escaped_body = "echo `echo 'a b' \\$x` c";
+    expect(
+        syntax::QuoteMap(escaped_body, native()).quote(escaped_body.find("a b")) == Quote::Single,
+        "a quote inside a backquote with a backslash");
+    const std::string single_in_body = "echo `printf '%s\\n' a` b";
+    expect(!syntax::QuoteMap(single_in_body, native()).escaped(single_in_body.find("n'")),
+           "a backslash in single quotes in a backquote body escapes nothing");
+    // A quote that a closed backquote body leaves open ends with the body. The
+    // command after the backquote is shell syntax, as for the grammar.
+    const std::string after_body = "echo \"`echo \\\"it's\\\"`\" ; ls";
+    expect(syntax::QuoteMap(after_body, native()).plain(after_body.find(';')),
+           "the command after a backquote with an open quote is shell syntax");
+    expect(open_at_end("echo $(ls \"a") == Quote::Double, "a quote in an unclosed substitution");
+    expect(open_at_end("echo \"$(ls ") == Quote::None, "an unclosed substitution in quotes");
+    expect(syntax::QuoteMap("echo a\\", native()).escaped(7), "a backslash at the end");
+    const std::string closed = "x=$(case a in a) echo \")\";; esac) ')'";
+    expect(open_at_end(closed) == Quote::None &&
+               syntax::QuoteMap(closed, native()).quote(closed.size() - 2) == Quote::Single,
+           "a case pattern does not close the substitution");
+    // The grammar rejects "|)", so the scan reads the tokens again. An argument
+    // case starts no case command there.
+    const auto substitution_closes = [](std::string_view source, size_t end) {
+        for (const auto& region : syntax::scan_words(source, native()).regions) {
+            if (region.kind == syntax::RegionKind::CommandSubstitution) {
+                return region.closed && region.span.end == end;
+            }
+        }
+        return false;
+    };
+    const std::string argument = "echo $(grep -e case -e x |) ; ls";
+    expect(substitution_closes(argument, argument.find(')') + 1),
+           "a word case as an argument does not keep the substitution open");
+    const std::string in_then = "x=$(if :; then case a in a) echo;; esac; fi |) ; ls";
+    expect(substitution_closes(in_then, in_then.rfind(')') + 1),
+           "a case command after then is still a case command");
+
+    const auto here_documents = [](std::string_view source) {
+        const auto regions = syntax::scan_words(source, native()).regions;
+        return std::count_if(regions.begin(), regions.end(), [](const syntax::Region& region) {
+            return region.kind == syntax::RegionKind::HereDocumentDelimiter;
+        });
+    };
+    expect(here_documents("cat <<'E") == 0 && here_documents("cat <<'E'\nx\nE") == 2,
+           "a delimiter with an unclosed quote starts no here-document");
+    expect(open_at_end("cat <<E") == Quote::None && open_at_end("cat <<E\n") == Quote::HereDocument,
+           "a here-document body starts after the newline");
+    const std::string here = "cat <<E\n'body\nE\necho \"x";
+    const syntax::QuoteMap here_map(here, native());
+    expect(at(here_map, here, "'body") == Quote::HereDocument &&
+               here_map.quote(here.size()) == Quote::Double,
+           "a quote in a here-document body opens nothing");
+
+    // In "${x-'}'}", the single quotes are quotes in native mode only.
+    const std::string parameter = "echo \"${x-'}'}\"";
+    const size_t brace = parameter.find("'}") + 1;
+    expect(syntax::QuoteMap(parameter, native()).quote(brace) == Quote::Single &&
+               syntax::QuoteMap(parameter, posix()).quote(brace) == Quote::Double,
+           "the dialect rules decide the quotes in a parameter");
+
+    const auto kinds = [](std::string_view source, const syntax::GrammarRules& rules) {
+        std::string result;
+        for (const auto& token : syntax::scan_words(source, rules).tokens) {
+            result += token.kind == syntax::ScanTokenKind::Word       ? 'w'
+                      : token.kind == syntax::ScanTokenKind::Operator ? 'o'
+                      : token.kind == syntax::ScanTokenKind::Newline  ? 'n'
+                                                                      : 'a';
+        }
+        return result;
+    };
+    expect(kinds("a|&b\n", native()) == "wown" && kinds("a|&b\n", posix()) == "woown",
+           "a POSIX scan reads |& as two operators");
+    expect(kinds("(( x = \"1\" )); y", native()) == "aow", "an arithmetic command");
+    expect(kinds("x=(1 2", native()) == "w" && kinds("x=(1 2", posix()) == "woww",
+           "an array literal in native mode only");
+
+    expect(syntax::split_words("echo 'a b' c\\ d \"e\" ''", true) ==
+               std::vector<std::string>{"echo", "a b", "c d", "e", ""},
+           "split words and remove quotes");
+    expect(syntax::split_words("echo 'a b'|x \"c", false) ==
+               std::vector<std::string>{"echo", "'a b'|x", "\"c"},
+           "split words and keep quotes");
+    expect(syntax::split_words("echo $(a b) c # d\ne", false) ==
+               std::vector<std::string>{"echo", "$(a b)", "c", "e"},
+           "a substitution is one word, and a comment is no word");
+
+    std::string nested;
+    for (int i = 0; i < 300; ++i) {
+        nested += "$(";
+    }
+    const auto start = std::chrono::steady_clock::now();
+    const syntax::WordScan deep = syntax::scan_words(nested, native());
+    std::string unclosed;
+    for (int i = 0; i < 60; ++i) {
+        unclosed += "$(echo \"";
+    }
+    const syntax::QuoteMap unclosed_map(unclosed, native());
+    const double seconds =
+        std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    expect(!deep.complete, "deep input ends the scan without an exception");
+    expect(unclosed_map.scan().complete && unclosed_map.quote(unclosed.size()) == Quote::Double,
+           "nested unclosed substitutions and quotes below the nesting limit");
+    // A failed grammar attempt is not tried again. Without that record, the 60
+    // levels did not finish in 30 seconds. The nesting limit caps the input.
+    expect(seconds < 1.0,
+           "deep unclosed input scans within one second (" + std::to_string(seconds) + " s)");
+
+    // An enclosing retry reads each backquote body again. Keep the first result.
+    std::string backquotes = ": ";
+    for (int i = 0; i < 80; ++i) {
+        backquotes += "$(\"";
+    }
+    for (int i = 0; i < 240; ++i) {
+        backquotes += "`a $(b \"c` ";
+    }
+    const auto backquote_start = std::chrono::steady_clock::now();
+    for (int i = 0; i < 10; ++i) {
+        (void)syntax::QuoteMap(backquotes, posix());
+    }
+    const double backquote_seconds =
+        std::chrono::duration<double>(std::chrono::steady_clock::now() - backquote_start).count();
+    // The here-document check reads only the regions of the delimiter word.
+    std::string many_operators;
+    for (int i = 0; i < 20000; ++i) {
+        many_operators += "<<a \"x\" ";
+    }
+    const auto here_start = std::chrono::steady_clock::now();
+    (void)syntax::QuoteMap(many_operators, native());
+    const double here_seconds =
+        std::chrono::duration<double>(std::chrono::steady_clock::now() - here_start).count();
+    expect(here_seconds < 0.05 * kTimeScale,
+           "20,000 here-document operators (" + std::to_string(here_seconds) + " s)");
+    expect(backquote_seconds < 0.5 * kTimeScale, "ten scans of deep input with 240 backquotes (" +
+                                                     std::to_string(backquote_seconds) + " s)");
+}
+
 }  // namespace
 
 int main() {
@@ -486,6 +667,7 @@ int main() {
     test_line_continuations();
     test_native_line_continuations();
     test_interrupts();
+    test_word_scanner();
     if (failures != 0) {
         (void)std::fprintf(stderr, "%zu of %zu syntax parser checks failed\n", failures, checks);
         return 1;

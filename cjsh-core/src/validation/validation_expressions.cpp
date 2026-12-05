@@ -32,9 +32,11 @@
 #include "parser_utils.h"
 #include "shell_dialect.h"
 #include "validation_common.h"
+#include "word_scanner.h"
 
 #include <cctype>
 #include <cstddef>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -126,7 +128,10 @@ ShellScriptInterpreter::validate_arithmetic_expressions(const std::vector<std::s
 
 std::vector<ShellScriptInterpreter::SyntaxError>
 ShellScriptInterpreter::validate_parameter_expansions(const std::vector<std::string>& lines) {
-    return validate_char_iteration_ignore_single_quotes(lines, [](CharIterationContext& ctx) {
+    // One scan for each line. The callback sees the bytes of one line in order.
+    const std::string* scanned_line = nullptr;
+    std::optional<syntax::QuoteMap> quotes;
+    return validate_char_iteration_ignore_single_quotes(lines, [&](CharIterationContext& ctx) {
         const auto& [line_errors, line, display_line, i, c, state, next_index] = ctx;
 
         if (config::is_posix_mode() && c == '$' && i + 1 < line.size() && line[i + 1] == '{') {
@@ -140,36 +145,27 @@ ShellScriptInterpreter::validate_parameter_expansions(const std::vector<std::str
             }
         }
 
-        if (c == '$' && i + 1 < line.length() && line[i + 1] == '(') {
-            size_t start = i;
-            size_t end = 0;
-            bool closed = find_matching_command_substitution_end_for_validation(line, i + 2, end);
-            size_t j = closed ? end + 1 : line.length();
-
-            if (!closed) {
-                line_errors.push_back(SyntaxError({display_line, start, j}, ErrorSeverity::ERROR,
-                                                  ErrorCategory::SYNTAX, "SYN005",
-                                                  "Unclosed command substitution $() - missing ')'",
-                                                  line, "Add closing parenthesis"));
+        // The lexer decides where a substitution starts: not after a backslash or in a comment.
+        const bool dollar = c == '$' && i + 1 < line.length() && line[i + 1] == '(';
+        if (dollar || (c == '`' && !state.in_quotes)) {
+            if (scanned_line != &line) {
+                quotes.emplace(line);
+                scanned_line = &line;
             }
-
-            next_index = j - 1;
-        }
-
-        if (c == '`' && !state.in_quotes) {
-            size_t start = i;
-            size_t closing = find_matching_backtick_for_validation(line, i + 1);
-            bool found_closing = closing != std::string::npos;
-            size_t j = found_closing ? closing + 1 : line.length();
-
-            if (!found_closing) {
-                line_errors.push_back(SyntaxError(
-                    {display_line, start, j}, ErrorSeverity::ERROR, ErrorCategory::SYNTAX, "SYN006",
-                    "Unclosed backtick command substitution - missing '`'", line,
-                    "Add closing backtick"));
+            if (const auto substitution = find_substitution_for_validation(*quotes, i)) {
+                if (!substitution->closed) {
+                    line_errors.push_back(
+                        dollar ? SyntaxError({display_line, i, line.length()}, ErrorSeverity::ERROR,
+                                             ErrorCategory::SYNTAX, "SYN005",
+                                             "Unclosed command substitution $() - missing ')'",
+                                             line, "Add closing parenthesis")
+                               : SyntaxError({display_line, i, line.length()}, ErrorSeverity::ERROR,
+                                             ErrorCategory::SYNTAX, "SYN006",
+                                             "Unclosed backtick command substitution - missing '`'",
+                                             line, "Add closing backtick"));
+                }
+                next_index = substitution->last;
             }
-
-            next_index = j - 1;
         }
 
         if (!state.in_quotes && c == '=' && i > 0) {
@@ -282,7 +278,10 @@ ShellScriptInterpreter::validate_parameter_expansions(const std::vector<std::str
 
 std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validate_array_syntax(
     const std::vector<std::string>& lines) {
-    return validate_default_char_iteration_with_context(lines, [](CharIterationContext& ctx) {
+    // One scan for each line. The callback sees the bytes of one line in order.
+    const std::string* scanned_line = nullptr;
+    std::optional<syntax::QuoteMap> quotes;
+    return validate_default_char_iteration_with_context(lines, [&](CharIterationContext& ctx) {
         const auto& [line_errors, line, display_line, i, c, state, next_index] = ctx;
 
         if (!state.in_quotes && c == '(' && i > 0) {
@@ -303,17 +302,20 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
 
                 size_t paren_count = 1;
                 size_t j = i + 1;
-                QuoteState nested_state;
+                if (scanned_line != &line) {
+                    quotes.emplace(line);
+                    scanned_line = &line;
+                }
 
                 while (j < line.length() && paren_count > 0) {
                     char inner_char = line[j];
 
-                    if (!should_process_char(nested_state, inner_char, false)) {
+                    if (!is_effective_char(*quotes, line, j, false)) {
                         ++j;
                         continue;
                     }
 
-                    if (!nested_state.in_quotes) {
+                    if (!quote_state_at(*quotes, j).in_quotes) {
                         if (inner_char == '(') {
                             paren_count++;
                         } else if (inner_char == ')') {

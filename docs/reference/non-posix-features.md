@@ -129,7 +129,8 @@ Consult the [Completion Authoring Guide](completions.md) for cache format and cu
 
 - **History expansion** – Interactive history expansion supports `!!`, `!prefix`, `!?text?`, `!$`,
   `!^`, `!*`, and `^foo^bar`. It automatically disables in script mode, `cjsh -c`, or when stdin
-  is not a tty. Use `--no-history-expansion` to turn it off.
+  is not a tty. Use `--no-history-expansion` to turn it off. A `!` in quotes, after a backslash,
+  or in a comment stays literal. Word designators count a command substitution as one word.
 - **History recording** – Disable persistence entirely with `--no-history` (also disables history
   expansion).
 - **Persistent exit codes** – Each history entry records the command's exit status to enrich

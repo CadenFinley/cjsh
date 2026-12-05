@@ -109,10 +109,9 @@ std::filesystem::path expand_leading_tilde_path(std::string_view raw_value) {
     if (raw_value == "~") {
         candidate = g_user_home_path();
     } else if (raw_value.rfind("~/", 0) == 0) {
+        // An empty rest appends the separator: ~/ is the home directory with a slash.
         candidate = g_user_home_path();
-        if (raw_value.size() > 2) {
-            candidate /= std::string(raw_value.substr(2));
-        }
+        candidate /= std::string(raw_value.substr(2));
     } else {
         candidate = std::filesystem::path(raw_value);
     }

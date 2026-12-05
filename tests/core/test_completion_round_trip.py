@@ -46,13 +46,10 @@ from test_idle_hook_interactive import IdleHookSession
 
 ESC = "\x1b"
 
-# (files to create, typed word, expected argument[, dialects])
+# (files to create, typed word, expected argument)
 # A path that starts with "~/" is created in the session home directory.
 # A path that ends with "/" is a directory. The expected argument "~/..."
 # means the same path below the session home directory.
-# shortcut: the native dialect expands an escaped "~" or "{", and drops the
-# slash of "~/". Brief 07 owns that expansion. Enable native for these rows then.
-POSIX_ONLY = ("posix",)
 ROWS: list[tuple] = [
     # Names with expansion, history, comment, and pattern characters.
     (["gg`echo INJECTED`"], "gg", "gg`echo INJECTED`"),
@@ -62,9 +59,9 @@ ROWS: list[tuple] = [
     (["#jj"], "#j", "#jj"),
     (["a&b;c|d"], "a", "a&b;c|d"),
     (["gl*b?[x]"], "gl", "gl*b?[x]"),
-    (["~tt"], "\\~t", "~tt", POSIX_ONLY),
+    (["~tt"], "\\~t", "~tt"),
     (["<in>out"], "\\<i", "<in>out"),
-    (["x{br,ace}"], "x", "x{br,ace}", POSIX_ONLY),
+    (["x{br,ace}"], "x", "x{br,ace}"),
     # Words that continue an open quote or an escaped prefix.
     (["aa my file"], '"aa m', "aa my file"),
     (["aa my file"], "aa\\ m", "aa my file"),
@@ -73,7 +70,7 @@ ROWS: list[tuple] = [
     (["dq$x`y`\"z\\w!v"], '"dq', "dq$x`y`\"z\\w!v"),
     (["sq$x'y"], "'sq", "sq$x'y"),
     (["~/My Docs/"], "~/My\\ D", "~/My Docs/"),
-    (["~/"], "~", "~/", POSIX_ONLY),
+    (["~/"], "~", "~/"),
     # Names with control bytes.
     ([f"oo{ESC}[31mred"], "oo", f"oo{ESC}[31mred"),
     (["line\nbreak"], "lin", "line\nbreak"),
@@ -94,7 +91,7 @@ def make_paths(root: Path, home: Path, paths: list[str]) -> None:
             target.write_text("", encoding="utf-8")
 
 
-def run_rows(binary: str, root: Path, dialect: list[str]) -> tuple[list[str], int]:
+def run_rows(binary: str, root: Path, dialect: list[str]) -> list[str]:
     label = "posix" if dialect else "native"
     home = root / f"home-{label}"
     home.mkdir()
@@ -106,7 +103,6 @@ def run_rows(binary: str, root: Path, dialect: list[str]) -> tuple[list[str], in
     )
     recorder.chmod(0o755)
     failures: list[str] = []
-    skipped = 0
     session = IdleHookSession(
         binary, str(home),
         editor_args=["--no-syntax-highlighting", "--no-history", *dialect],
@@ -119,11 +115,7 @@ def run_rows(binary: str, root: Path, dialect: list[str]) -> tuple[list[str], in
             b"cjshopt status-line off; cjshopt status-hints off; "
             b"cjshopt completion-learning off; cjshopt completion-auto-menu off"
         )
-        for index, (paths, typed, expected, *only) in enumerate(ROWS):
-            if only and label not in only[0]:
-                skipped += 1
-                print(f"SKIP: {label}: {typed!r} (native expansion belongs to brief 07)")
-                continue
+        for index, (paths, typed, expected) in enumerate(ROWS):
             case_dir = root / f"{label}-{index}"
             case_dir.mkdir()
             make_paths(case_dir, home, paths)
@@ -153,22 +145,19 @@ def run_rows(binary: str, root: Path, dialect: list[str]) -> tuple[list[str], in
                 print(f"PASS: {name}")
     finally:
         session.close()
-    return failures, skipped
+    return failures
 
 
 def main(binary: str) -> int:
-    total = skipped = 0
+    total = 0
     failures: list[str] = []
     with tempfile.TemporaryDirectory(prefix="cjsh-round-trip-") as temp:
         for dialect in ([], ["--posix"]):
             root = Path(temp) / ("posix" if dialect else "native")
             root.mkdir()
-            row_failures, row_skips = run_rows(binary, root, dialect)
-            failures += row_failures
-            skipped += row_skips
+            failures += run_rows(binary, root, dialect)
             total += len(ROWS)
-    print(f"CJSH_TEST_COUNTS passed={total - skipped - len(failures)} failed={len(failures)} "
-          f"skipped={skipped}")
+    print(f"CJSH_TEST_COUNTS passed={total - len(failures)} failed={len(failures)} skipped=0")
     return 1 if failures else 0
 
 

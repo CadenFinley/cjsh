@@ -33,6 +33,7 @@
 #include "parser_utils.h"
 #include "shell_dialect.h"
 #include "validation_common.h"
+#include "word_scanner.h"
 
 #include <algorithm>
 #include <cctype>
@@ -53,9 +54,10 @@ using validation_internal::check_for_loop_keywords;
 using validation_internal::create_tokenized_validator;
 using validation_internal::find_inline_do_position;
 using validation_internal::inline_loop_body_missing_done;
+using validation_internal::is_effective_char;
 using validation_internal::next_effective_line_starts_with_keyword;
+using validation_internal::quote_state_at;
 using validation_internal::QuoteState;
-using validation_internal::should_process_char;
 using validation_internal::TokenizedLineContext;
 using validation_internal::validate_lines_basic;
 using validation_internal::validate_tokenized_with_first_token_context;
@@ -293,16 +295,16 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::check_s
                 int logical_ops = 0;
                 int bracket_depth = 0;
                 int max_bracket_depth = 0;
-                QuoteState quote_state;
+                const syntax::QuoteMap quotes(line);
 
                 for (size_t i = 0; i < line.length() - 1; ++i) {
                     char c = line[i];
 
-                    if (!should_process_char(quote_state, c, false, false)) {
+                    if (!is_effective_char(quotes, line, i, false, false)) {
                         continue;
                     }
 
-                    if (!quote_state.in_quotes) {
+                    if (!quote_state_at(quotes, i).in_quotes) {
                         if ((c == '&' && line[i + 1] == '&') || (c == '|' && line[i + 1] == '|')) {
                             logical_ops++;
                             i++;

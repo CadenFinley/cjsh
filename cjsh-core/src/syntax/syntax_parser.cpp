@@ -255,6 +255,7 @@ void Parser::check_posix_parameter(size_t begin, size_t body) const {
 
 Parser::DepthGuard Parser::enter(size_t offset) {
     if (++depth_ > kMaxDepth) {
+        too_deep_ = true;
         fail("commands are nested too deeply", offset);
     }
     return DepthGuard{&depth_};
@@ -296,6 +297,7 @@ void Parser::skip_blanks() {
         if (ch == ' ' || ch == '\t') {
             ++pos_;
         } else if (ch == '\\' && pos_ + 1 < source_.size() && source_[pos_ + 1] == '\n') {
+            record(RegionKind::Escape, {pos_, pos_ + 2});
             pos_ += 2;
         } else {
             break;
@@ -341,6 +343,9 @@ std::string_view Parser::match_operator(size_t& end) {
             ((op == "&>" || op == "&>>") && !rules_.redirect_output_and_error) ||
             (op == "|&" && !rules_.pipe_stderr) ||
             ((op == "&^" || op == "&^!") && !rules_.auto_background)) {
+            if (scan_ != nullptr) {
+                continue;  // A tolerant scan reads a shorter operator.
+            }
             not_available("'" + std::string(op) + "'", pos_);
         }
         return op;
@@ -351,8 +356,10 @@ std::string_view Parser::match_operator(size_t& end) {
 Parser::Token Parser::lex() {
     skip_blanks();
     if (pos_ < source_.size() && source_[pos_] == '#') {
+        const size_t begin = pos_;
         const size_t newline = source_.find('\n', pos_);
         pos_ = newline == std::string_view::npos ? source_.size() : newline;
+        record(RegionKind::Comment, {begin, pos_});
     }
 
     Token token;
@@ -373,10 +380,11 @@ Parser::Token Parser::lex() {
 
     const bool process_substitution =
         (ch == '<' || ch == '>') && paren_at(pos_ + 1) != std::string_view::npos;
-    if (process_substitution && !rules_.process_substitution) {
+    if (process_substitution && !rules_.process_substitution && scan_ == nullptr) {
         not_available("process substitution", pos_);
     }
-    if (!process_substitution) {
+    // A tolerant POSIX scan reads <( as two operators, as the POSIX grammar does.
+    if (!process_substitution || !rules_.process_substitution) {
         size_t end = 0;
         const std::string_view op = match_operator(end);
         if (!op.empty()) {
@@ -449,6 +457,9 @@ Word Parser::scan_word() {
                 const auto equals = assignment_equals(text, true);
                 if (equals && *equals + 1 == text.size()) {
                     if (!rules_.array_assignment) {
+                        if (scan_ != nullptr) {
+                            break;  // A tolerant POSIX scan ends the word before (.
+                        }
                         not_available("array assignment", word.span.begin);
                     }
                     word.parts.push_back(scan_array_literal(pos_));
@@ -459,6 +470,8 @@ Word Parser::scan_word() {
         }
         switch (ch) {
             case '\\':
+                record(RegionKind::Escape, {pos_, std::min(pos_ + 2, source_.size())},
+                       pos_ + 1 < source_.size());
                 if (pos_ + 1 < source_.size() && source_[pos_ + 1] == '\n') {
                     pos_ += 2;
                 } else {
@@ -519,13 +532,14 @@ WordPart Parser::scan_single_quoted(size_t begin, WordPartKind kind) {
     } else {
         pos_ = std::min(source_.find('\'', pos_), source_.size());
     }
-    if (pos_ >= source_.size()) {
-        fail("unterminated single quote", begin);
-    }
-    ++pos_;
+    const bool closed = pos_ < source_.size() || !unterminated("unterminated single quote", begin);
+    pos_ = std::min(pos_ + 1, source_.size());
     WordPart part;
     part.kind = kind;
     part.span = {begin, pos_};
+    record(kind == WordPartKind::SingleQuoted ? RegionKind::SingleQuoted
+                                              : RegionKind::DollarSingleQuoted,
+           part.span, closed);
     return part;
 }
 
@@ -534,10 +548,12 @@ WordPart Parser::scan_double_quoted() {
     part.kind = WordPartKind::DoubleQuoted;
     part.span.begin = pos_;
     ++pos_;
+    bool closed = true;
     for (;;) {
         pos_ = std::min(source_.find_first_of("\"\\$`", pos_), source_.size());
         if (pos_ >= source_.size()) {
-            fail("unterminated double quote", part.span.begin);
+            closed = !unterminated("unterminated double quote", part.span.begin);
+            break;
         }
         const char ch = source_[pos_];
         if (ch == '"') {
@@ -545,6 +561,12 @@ WordPart Parser::scan_double_quoted() {
             break;
         }
         if (ch == '\\') {
+            // Inside double quotes, a backslash quotes only these characters.
+            if (pos_ + 1 >= source_.size() ||
+                std::string_view("$`\"\\\n").find(source_[pos_ + 1]) != std::string_view::npos) {
+                record(RegionKind::Escape, {pos_, std::min(pos_ + 2, source_.size())},
+                       pos_ + 1 < source_.size());
+            }
             pos_ = std::min(pos_ + 2, source_.size());
         } else if (ch == '`') {
             part.parts.push_back(scan_backquote(true));
@@ -555,6 +577,7 @@ WordPart Parser::scan_double_quoted() {
         }
     }
     part.span.end = pos_;
+    record(RegionKind::DoubleQuoted, part.span, closed);
     return part;
 }
 
@@ -573,6 +596,7 @@ std::optional<WordPart> Parser::scan_dollar(bool in_double_quotes) {
             if (try_arithmetic(begin, second + 1, false)) {
                 part.kind = WordPartKind::Arithmetic;
                 part.span = {begin, pos_};
+                record(RegionKind::Arithmetic, part.span);
                 return part;
             }
             // Not arithmetic: read $( ( ... ) ... ) again as a command substitution.
@@ -599,12 +623,15 @@ std::optional<WordPart> Parser::scan_dollar(bool in_double_quotes) {
     }
     part.kind = WordPartKind::Parameter;
     part.span = {begin, pos_};
+    record(RegionKind::Parameter, part.span);
     return part;
 }
 
 void Parser::scan_nested_construct(std::vector<WordPart>& parts, bool in_double_quotes) {
     const char ch = source_[pos_];
     if (ch == '\\') {
+        record(RegionKind::Escape, {pos_, std::min(pos_ + 2, source_.size())},
+               pos_ + 1 < source_.size());
         pos_ = std::min(pos_ + 2, source_.size());
     } else if (ch == '\'' && !in_double_quotes) {
         parts.push_back(scan_single_quoted(pos_, WordPartKind::SingleQuoted));
@@ -636,14 +663,16 @@ WordPart Parser::scan_braced_parameter(size_t begin, size_t body, bool in_double
         ++op;
     }
     const bool pattern = op < source_.size() && (source_[op] == '#' || source_[op] == '%');
-    if (!rules_.bash_parameter_operators) {
+    if (!rules_.bash_parameter_operators && scan_ == nullptr) {
         check_posix_parameter(begin, body);
     }
     const bool quotes_literal =
         in_double_quotes && !pattern && !rules_.quotes_in_double_quoted_parameter;
+    bool closed = true;
     for (;;) {
         if (pos_ >= source_.size()) {
-            fail("unterminated parameter expansion: missing '}'", begin);
+            closed = !unterminated("unterminated parameter expansion: missing '}'", begin);
+            break;
         }
         const char ch = source_[pos_];
         if (ch == '}') {
@@ -659,6 +688,7 @@ WordPart Parser::scan_braced_parameter(size_t begin, size_t body, bool in_double
         }
     }
     part.span = {begin, pos_};
+    record(RegionKind::Parameter, part.span, closed);
     return part;
 }
 
@@ -670,6 +700,7 @@ bool Parser::try_arithmetic(size_t begin, size_t body, bool command) {
         return false;
     }
     const size_t pending = pending_here_documents_.size();
+    const size_t regions = scan_ != nullptr ? scan_->regions.size() : 0;
     const bool in_double_bracket = in_double_bracket_;
     pos_ = body;
     try {
@@ -687,6 +718,9 @@ bool Parser::try_arithmetic(size_t begin, size_t body, bool command) {
         in_double_bracket_ = in_double_bracket;
     }
     not_arithmetic_.insert(begin);
+    if (scan_ != nullptr) {
+        scan_->regions.resize(regions);
+    }
     // Remove the here-documents that start inside the attempt. A substitution
     // restores the enclosing list even when it throws, so none is missing.
     pending_here_documents_.erase(
@@ -726,9 +760,11 @@ WordPart Parser::scan_backquote(bool in_double_quotes) {
     const size_t begin = pos_;
     ++pos_;
     std::string text;
+    bool closed = true;
     for (;;) {
         if (pos_ >= source_.size()) {
-            fail("unterminated backquote", begin);
+            closed = !unterminated("unterminated backquote", begin);
+            break;
         }
         const char ch = source_[pos_];
         if (ch == '`') {
@@ -757,7 +793,34 @@ WordPart Parser::scan_backquote(bool in_double_quotes) {
     part.span = {begin, pos_};
     part.body = std::make_shared<List>();
     part.body->span = {0, text.size()};
+    record(RegionKind::Backquote, part.span, closed);
     try {
+        if (scan_ != nullptr) {
+            // Read the source text of the body, so that its quotes and escapes are
+            // regions too.
+            // Its offsets are source offsets after the backquote. An escaped
+            // backquote inside it reads as an escape, not as a nested substitution.
+            auto found = backquote_regions_.find(begin);
+            if (found == backquote_regions_.end()) {
+                const size_t body = begin + 1;
+                WordScan nested;
+                Parser inner(source_.substr(body, (closed ? pos_ - 1 : pos_) - body), rules_, {},
+                             depth_ + 1);
+                inner.scan_ = &nested;
+                inner.scan_tokens(nullptr, false);
+                std::vector<Region> regions;
+                for (Region region : nested.regions) {
+                    // An unclosed region would reach past the closing backquote.
+                    if (region.closed || !closed) {
+                        region.span = {region.span.begin + body, region.span.end + body};
+                        regions.push_back(region);
+                    }
+                }
+                found = backquote_regions_.emplace(begin, std::move(regions)).first;
+            }
+            scan_->regions.insert(scan_->regions.end(), found->second.begin(), found->second.end());
+            return part;
+        }
         Parser inner(text, rules_, interrupted_, depth_ + 1);
         while (auto command = inner.next_complete_command()) {
             append_items(*part.body, std::move(*command));
@@ -776,16 +839,42 @@ WordPart Parser::scan_nested_list(size_t begin, size_t body_begin, WordPartKind 
     // start inside it. The body of an earlier here-document on the enclosing
     // line starts after the line that ends the enclosing command, as in dash.
     auto enclosing = std::exchange(pending_here_documents_, {});
+    const size_t regions = scan_ != nullptr ? scan_->regions.size() : 0;
     pos_ = body_begin;
     WordPart part;
     part.kind = kind;
+    part.body = std::make_shared<List>();
+    bool closed = true;
     try {
-        part.body = std::make_shared<List>(parse_list(false));
-        part.span = {begin, expect_operator(")")};
+        // A tolerant scan uses the grammar first, so that a case pattern does
+        // not end the substitution. Without the grammar, it reads tokens up to
+        // the ) that closes the substitution. A failed offset is not tried again.
+        if (scan_ == nullptr || not_list_.count(begin) == 0) {
+            try {
+                *part.body = parse_list(false);
+                part.span = {begin, expect_operator(")")};
+            } catch (const SyntaxError&) {
+                if (scan_ == nullptr || too_deep_) {
+                    throw;
+                }
+                not_list_.insert(begin);
+            }
+        }
+        if (scan_ != nullptr && not_list_.count(begin) != 0) {
+            peeked_.reset();
+            scan_->regions.resize(regions);
+            pending_here_documents_.clear();
+            pos_ = body_begin;
+            closed = scan_tokens(nullptr, true);
+            part.span = {begin, pos_};
+        }
     } catch (...) {
         pending_here_documents_ = std::move(enclosing);
         throw;
     }
+    record(kind == WordPartKind::CommandSubstitution ? RegionKind::CommandSubstitution
+                                                     : RegionKind::ProcessSubstitution,
+           part.span, closed);
     in_double_bracket_ = in_double_bracket;
     // A here-document on the last line of the substitution has its body after
     // the enclosing line, too.
@@ -800,27 +889,38 @@ WordPart Parser::scan_array_literal(size_t begin) {
     WordPart part;
     part.kind = WordPartKind::ArrayLiteral;
     ++pos_;
+    bool closed = true;
     for (;;) {
         skip_blanks();
         if (pos_ >= source_.size()) {
-            fail("unterminated array assignment: missing ')'", begin);
+            closed = !unterminated("unterminated array assignment: missing ')'", begin);
+            break;
         }
         const char ch = source_[pos_];
         if (ch == '\n') {
             ++pos_;
         } else if (ch == '#') {
+            const size_t comment = pos_;
             pos_ = std::min(source_.find('\n', pos_), source_.size());
+            record(RegionKind::Comment, {comment, pos_});
         } else if (ch == ')') {
             ++pos_;
             break;
         } else if (is_metachar(ch)) {
+            if (scan_ != nullptr) {
+                closed = false;  // A tolerant scan ends the array before the operator.
+                break;
+            }
             fail(std::string("unexpected token '") + ch + "' in array assignment", pos_);
         } else {
             part.elements.push_back(scan_word());
-            reject_array_literal(part.elements.back());
+            if (scan_ == nullptr) {
+                reject_array_literal(part.elements.back());
+            }
         }
     }
     part.span = {begin, pos_};
+    record(RegionKind::ArrayLiteral, part.span, closed);
     return part;
 }
 
@@ -837,13 +937,27 @@ WordPart Parser::scan_extended_glob(size_t begin) {
             ++pos_;
             if (--parens == 0) {
                 part.span = {begin, pos_};
+                record(RegionKind::ExtendedGlob, part.span);
                 return part;
             }
         } else {
             scan_nested_construct(part.parts, false);
         }
     }
-    fail("unterminated extended glob: missing ')'", begin);
+    unterminated("unterminated extended glob: missing ')'", begin);
+    part.span = {begin, pos_};
+    record(RegionKind::ExtendedGlob, part.span, false);
+    return part;
+}
+
+void Parser::add_here_document(const std::string& op, const Word& target) {
+    auto document = std::make_shared<HereDocument>();
+    document->strip_tabs = op == "<<-";
+    const Span span = target.span;
+    document->delimiter = here_document_delimiter(source_.substr(span.begin, span.end - span.begin),
+                                                  document->quoted);
+    pending_here_documents_.push_back(std::move(document));
+    record(RegionKind::HereDocumentDelimiter, span);
 }
 
 void Parser::read_here_documents() {
@@ -895,11 +1009,132 @@ void Parser::read_here_document(HereDocument& document) {
         pos_ = line_end < source_.size() ? line_end + 1 : source_.size();
         if (line == document.delimiter) {
             document.body.end = line_begin;
+            record(RegionKind::HereDocumentBody, document.body);
+            size_t marker = line_begin;
+            while (document.strip_tabs && marker < line_end && source_[marker] == '\t') {
+                ++marker;
+            }
+            record(RegionKind::HereDocumentDelimiter, {marker, line_end});
             return;
         }
     }
     // dash and bash accept a body that ends at the end of the input.
     document.body.end = pos_;
+    record(RegionKind::HereDocumentBody, document.body, false);
+}
+
+// ---------------------------------------------------------------------------
+// Tolerant scan
+
+void Parser::record(RegionKind kind, Span span, bool closed) {
+    if (scan_ != nullptr) {
+        scan_->regions.push_back({kind, span, closed});
+    }
+}
+
+// The source ends inside a construct. A strict parse fails. A tolerant scan ends
+// the construct at the end of the source and returns true.
+bool Parser::unterminated(const std::string& message, size_t begin) {
+    if (scan_ == nullptr) {
+        fail(message, begin);
+    }
+    return true;
+}
+
+// Read tokens with the tolerant lexer and add them to tokens when it is not null.
+// In a substitution, stop after the ) that closes it and return true. Return false
+// at the end of the source.
+bool Parser::scan_tokens(std::vector<ScanToken>* tokens, bool substitution) {
+    size_t parens = 0;
+    size_t cases = 0;  // A ) after a case pattern does not close the substitution.
+    std::string here_document_op;
+    bool command_start = true;  // a case or esac word here is a reserved word
+    for (;;) {
+        Token token = lex();
+        if (token.kind == TokenKind::End) {
+            return false;
+        }
+        // A delimiter with an unclosed quote starts no here-document.
+        // The regions of the word are the last ones that the lexer recorded.
+        const auto open_quote = [&] {
+            const auto& regions = scan_->regions;
+            for (auto it = regions.rbegin(); it != regions.rend(); ++it) {
+                if (it->span.begin < token.span.begin) {
+                    return false;
+                }
+                if (!it->closed) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        if (!here_document_op.empty() && token.kind == TokenKind::Word && !open_quote()) {
+            add_here_document(here_document_op, token.word);
+        }
+        here_document_op.clear();
+        ScanToken scanned;
+        scanned.span = token.span;
+        if (token.kind == TokenKind::Newline) {
+            scanned.kind = ScanTokenKind::Newline;
+        } else if (token.kind == TokenKind::Word) {
+            if (command_start && token.literal && token.text == "case") {
+                ++cases;
+            } else if (command_start && token.literal && token.text == "esac" && cases > 0) {
+                --cases;
+            }
+            scanned.word = std::move(token.word);
+        } else {
+            scanned.kind = ScanTokenKind::Operator;
+            if (token.text == "<<" || token.text == "<<-") {
+                here_document_op = std::string(token.text);
+            } else if (token.text == "(") {
+                const size_t second = paren_at(token.span.end);
+                if (second != std::string_view::npos &&
+                    try_arithmetic(token.span.begin, second + 1, true)) {
+                    scanned.kind = ScanTokenKind::Arithmetic;
+                    scanned.span.end = pos_;
+                    record(RegionKind::Arithmetic, scanned.span);
+                } else {
+                    pos_ = token.span.end;
+                    ++parens;
+                }
+            } else if (token.text == ")") {
+                if (substitution && parens == 0 && cases == 0) {
+                    return true;
+                }
+                parens -= parens > 0 ? 1 : 0;
+            }
+        }
+        // The next word starts a command after a newline, a control operator, or a
+        // reserved word that a command follows.
+        command_start =
+            scanned.kind == ScanTokenKind::Newline ||
+            (scanned.kind == ScanTokenKind::Operator && !is_redirection_operator(token.text)) ||
+            (scanned.kind == ScanTokenKind::Word && token.literal &&
+             is_one_of(token.text,
+                       {"then", "do", "else", "elif", "{", "!", "if", "while", "until", "time"}));
+        if (tokens != nullptr) {
+            tokens->push_back(std::move(scanned));
+        }
+    }
+}
+
+WordScan Parser::scan(std::string_view source, const GrammarRules& rules) {
+    WordScan result;
+    try {
+        Parser parser(source, rules);
+        parser.scan_ = &result;
+        parser.scan_tokens(&result.tokens, false);
+    } catch (const SyntaxError&) {
+        result.complete = false;  // For example, the input nests too deeply.
+    }
+    // The lexer records a region when the region ends, so inner regions come first.
+    std::stable_sort(
+        result.regions.begin(), result.regions.end(), [](const Region& left, const Region& right) {
+            return left.span.begin != right.span.begin ? left.span.begin < right.span.begin
+                                                       : left.span.end > right.span.end;
+        });
+    return result;
 }
 
 // ---------------------------------------------------------------------------
@@ -1249,13 +1484,8 @@ Redirection Parser::parse_redirection() {
     redirection.target = std::move(target.word);
     redirection.span.end = redirection.target.span.end;
     if (redirection.op == "<<" || redirection.op == "<<-") {
-        auto document = std::make_shared<HereDocument>();
-        document->strip_tabs = redirection.op == "<<-";
-        const Span span = redirection.target.span;
-        document->delimiter = here_document_delimiter(
-            source_.substr(span.begin, span.end - span.begin), document->quoted);
-        pending_here_documents_.push_back(document);
-        redirection.here_document = std::move(document);
+        add_here_document(redirection.op, redirection.target);
+        redirection.here_document = pending_here_documents_.back();
     }
     return redirection;
 }
