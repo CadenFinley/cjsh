@@ -288,9 +288,16 @@ bool runs_on_tree(const syntax::List& list, std::string_view source) {
             for (const auto& command : pipeline.commands) {
                 // An alias can change the grammar, so the legacy path expands it first.
                 if (!aliases.empty() && !command.words.empty()) {
-                    const syntax::Span span = command.words.front().span;
-                    if (aliases.count(
-                            std::string(source.substr(span.begin, span.end - span.begin))) != 0) {
+                    // Line continuations split a literal word into parts. A word with
+                    // a quote is never an alias name.
+                    std::string name;
+                    bool literal = true;
+                    for (const auto& part : command.words.front().parts) {
+                        literal = literal && part.kind == syntax::WordPartKind::Literal;
+                        name.append(
+                            source.substr(part.span.begin, part.span.end - part.span.begin));
+                    }
+                    if (literal && aliases.count(name) != 0) {
                         return false;
                     }
                 }

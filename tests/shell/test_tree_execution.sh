@@ -296,5 +296,11 @@ else
     FAILED=$((FAILED + 1))
 fi
 
+# Line continuations inside an alias name do not hide the alias (yash alias-p.tst).
+check "an alias name split by line continuations" "ok" 'alias eeee=echo
+ee\
+e\
+e ok' "file stdin"
+
 printf 'CJSH_TEST_COUNTS passed=%s failed=%s skipped=0\n' "$PASSED" "$FAILED"
 [ "$FAILED" -eq 0 ]
