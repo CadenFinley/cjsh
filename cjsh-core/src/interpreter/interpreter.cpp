@@ -403,6 +403,10 @@ std::vector<std::string> build_command_suggestions(const std::string& command_na
 int ShellScriptInterpreter::handle_runtime_exception(const std::string& text,
                                                      const std::runtime_error& e,
                                                      size_t line_number) {
+    if (const auto* reported = dynamic_cast<const Parser::ReportedExpansionError*>(&e)) {
+        g_parameter_expansion_fatal_error = true;
+        return reported->status;
+    }
     const std::string raw_message = e.what() ? std::string(e.what()) : "runtime error";
 
     if (auto signal_exit = parse_signal_exit_exception(raw_message)) {

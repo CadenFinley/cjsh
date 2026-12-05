@@ -34,6 +34,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -95,6 +96,13 @@ struct LogicalCommand {
 
 class Parser {
    public:
+    struct ReportedExpansionError : std::runtime_error {
+        ReportedExpansionError(const std::string& message, int code)
+            : std::runtime_error(message), status(code) {
+        }
+        int status;
+    };
+
     struct HistoryExpansionResult {
         bool has_error = false;
         bool was_expanded = false;

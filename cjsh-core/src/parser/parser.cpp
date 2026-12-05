@@ -1424,32 +1424,25 @@ std::vector<std::string> Parser::parse_command(const std::string& cmdline) {
 
     auto report_environment_expansion_error = [&](const std::runtime_error& error) {
         const std::string message = error.what();
-        if (config::is_posix_mode()) {
-            (void)cjsh_env::posix_error_exit(2);
-        }
         if (shell != nullptr && shell->get_shell_option(ShellOption::Nounset) &&
             message.find("parameter not set") != std::string::npos) {
-            if (!config::is_posix_mode()) {
-                (void)cjsh_env::parameter_error_exit();
-            }
             print_error({ErrorType::RUNTIME_ERROR,
                          ErrorSeverity::ERROR,
                          "parser",
                          message,
                          {"Disable 'set -u' or ensure all parameters are defined before "
                           "expansion."}});
-            return true;
+            throw ReportedExpansionError(message, cjsh_env::parameter_error_exit());
         }
         if (config::is_posix_mode()) {
             print_error({ErrorType::RUNTIME_ERROR, "parser", message, {}});
-            return true;
+            throw ReportedExpansionError(message, cjsh_env::posix_error_exit(2));
         }
         print_error({ErrorType::RUNTIME_ERROR,
                      ErrorSeverity::WARNING,
                      "parser",
                      "Error expanding environment variables: " + message,
                      {"Check that referenced variables are set or properly quoted."}});
-        return false;
     };
 
     auto expand_env_value = [&](const std::string& value) -> std::string {
@@ -1460,9 +1453,7 @@ std::vector<std::string> Parser::parse_command(const std::string& cmdline) {
                 try {
                     noenv_stripped = variableExpander->resolve_parameter_value(parameter_name);
                 } catch (const std::runtime_error& e) {
-                    if (report_environment_expansion_error(e)) {
-                        throw;
-                    }
+                    report_environment_expansion_error(e);
                 }
                 (void)strip_subst_literal_markers(noenv_stripped);
                 return noenv_stripped;
@@ -1475,9 +1466,7 @@ std::vector<std::string> Parser::parse_command(const std::string& cmdline) {
                     variableExpander->expand_env_vars(noenv_stripped);
                 }
             } catch (const std::runtime_error& e) {
-                if (report_environment_expansion_error(e)) {
-                    throw;
-                }
+                report_environment_expansion_error(e);
             }
             (void)strip_subst_literal_markers(noenv_stripped);
             return noenv_stripped;
@@ -1547,9 +1536,7 @@ std::vector<std::string> Parser::parse_command(const std::string& cmdline) {
             try {
                 variableExpander->expand_word(expanded_value, expanded_bytes[arg_index]);
             } catch (const std::runtime_error& error) {
-                if (report_environment_expansion_error(error)) {
-                    throw;
-                }
+                report_environment_expansion_error(error);
             }
         } else {
             expanded_value = expand_env_value(qi.value);
