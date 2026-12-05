@@ -298,12 +298,19 @@ rm -f /tmp/test_getopts12.sh
 # A readonly OPTIND keeps its value with an error. A readonly NAME gives status 2 (bash 5.3).
 OUT=$("$CJSH_PATH" -c 'OPTIND=1; readonly OPTIND; getopts a opt -a; echo "g=$? O=$OPTIND opt=$opt"' 2>&1)
 OUT2=$("$CJSH_PATH" -c 'readonly opt; getopts a opt -a; echo "g=$?"' 2>&1)
+OUT3=$("$CJSH_PATH" -c 'OPTARG=keep; readonly OPTARG; getopts a opt -a; echo "g=$? A=$OPTARG opt=$opt O=$OPTIND"' 2>&1)
+OUT4=$("$CJSH_PATH" -c 'OPTARG=keep; readonly OPTARG; getopts a: opt -a value; echo "g=$? A=$OPTARG opt=$opt O=$OPTIND"' 2>&1)
+OUT5=$("$CJSH_PATH" -c 'OPTIND=1; readonly OPTIND; getopts a OPTIND -a; echo "g=$? O=$OPTIND"' 2>&1)
 if [ "$OUT" = "cjsh: getopts: invalid argument: OPTIND: readonly variable
 g=0 O=1 opt=a" ] && [ "$OUT2" = "cjsh: getopts: invalid argument: opt: readonly variable
-g=2" ]; then
+g=2" ] && [ "$OUT3" = "cjsh: getopts: invalid argument: OPTARG: readonly variable
+g=0 A=keep opt=a O=2" ] && [ "$OUT4" = "cjsh: getopts: invalid argument: OPTARG: readonly variable
+g=0 A=keep opt=a O=3" ] && [ "$OUT5" = "cjsh: getopts: invalid argument: OPTIND: readonly variable
+cjsh: getopts: invalid argument: OPTIND: readonly variable
+g=2 O=1" ]; then
     pass_test "getopts with readonly variables"
 else
-    fail_test "getopts with readonly variables (got: $OUT / $OUT2)"
+    fail_test "getopts with readonly variables (got: $OUT / $OUT2 / $OUT3 / $OUT4 / $OUT5)"
 fi
 
 echo ""
