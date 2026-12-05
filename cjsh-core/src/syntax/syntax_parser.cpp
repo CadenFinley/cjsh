@@ -269,37 +269,51 @@ bool Parser::resume_at(size_t offset, ResumeKind kind) {
     if (resume_ == nullptr) {
         return false;
     }
-    const auto found = resume_->offsets.find(offset * 8 + static_cast<size_t>(kind));
+    const size_t key = offset * 8 + static_cast<size_t>(kind);
+    const auto found = resume_->offsets.find(key);
     if (found == resume_->offsets.end()) {
         return false;
     }
     peeked_.reset();
     pos_ = found->second;
+    const auto pending = resume_->pending.find(key);
+    pending_here_documents_ =
+        pending == resume_->pending.end() ? decltype(pending_here_documents_){} : pending->second;
     return true;
 }
 
 // More text cannot change the construct before position, unless a here-document
 // body is open or waits for its line.
-bool Parser::save_resume(size_t offset, ResumeKind kind, size_t position) {
-    if (resume_ == nullptr || open_here_document_ || !pending_here_documents_.empty()) {
+// pending holds the here-documents that wait for their bodies at position. An open
+// body can still grow, so no resume point follows it.
+bool Parser::save_resume(size_t offset, ResumeKind kind, size_t position,
+                         const std::vector<std::shared_ptr<HereDocument>>& pending) {
+    if (resume_ == nullptr || open_here_document_) {
         return false;
     }
-    resume_->offsets[offset * 8 + static_cast<size_t>(kind)] = position;
+    const size_t key = offset * 8 + static_cast<size_t>(kind);
+    resume_->offsets[key] = position;
+    if (pending.empty()) {
+        (void)resume_->pending.erase(key);
+    } else {
+        resume_->pending[key] = pending;
+    }
     return true;
 }
 
 // A newline between end and the next token, from a line continuation or a newline
 // token, starts a line that more text cannot change.
 bool Parser::save_resume_after_continuation(size_t offset, ResumeKind kind, size_t end) {
-    // The next token can be a newline that reads the bodies of waiting here-documents.
-    // A resume after them would skip their operators.
-    if (resume_ == nullptr || !pending_here_documents_.empty()) {
+    if (resume_ == nullptr) {
         return false;
     }
+    // The next token can be a newline that reads the bodies of waiting here-documents.
+    // The resume starts before that newline, so it waits for the same here-documents.
+    const auto pending = pending_here_documents_;
     const size_t next_begin = peek().span.begin;
     return next_begin > end &&
            source_.substr(end, next_begin - end).find('\n') != std::string_view::npos &&
-           save_resume(offset, kind, next_begin);
+           save_resume(offset, kind, next_begin, pending);
 }
 
 void Parser::check_interrupt() {
@@ -1335,7 +1349,7 @@ List Parser::parse_list(bool top_level) {
         if (!top_level && peek().kind == TokenKind::Newline) {
             // The lexer read the newline and its here-document bodies. More text
             // cannot change the lines before pos_, unless a body is still open.
-            save_resume(key, ResumeKind::List, pos_);
+            save_resume(key, ResumeKind::List, pos_, pending_here_documents_);
             skip_newlines();
             more = true;
         }

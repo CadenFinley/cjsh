@@ -564,6 +564,7 @@ void test_completeness() {
              // A resume restores the command as it was at the saved line.
              Row{">/dev/null \\\nb=(1 2) eval \"echo x\necho y\n\"\n", "...C"},
              Row{"a=1 \\\nb=(1 2) cat <<E \\\n\nbody\nE\n", "....C"},
+             Row{"cat <<E \\\nw \\\n&& cat <<F\nbody\nE\nf\nF\n", "......C"},
              // An extension that POSIX mode rejects does not end the command.
              Row{"case a in\na) echo a;&\nb) echo b;;\nesac\n", "...C"},
              // An error that more input cannot correct ends the command.
@@ -601,6 +602,8 @@ void test_completeness() {
              Growth{"continued redirections", "echo a", " \\\n>/dev/null", "\n"},
              Growth{"continued assignments", "a=1", " \\\nb=1", " true\n"},
              Growth{"a for word list", "for i in 1", " \\\n2", "; do :; done\n"},
+             Growth{"a waiting here-document", "cat <<E", " w \\\n", "\nbody\nE\n"},
+             Growth{"&& after a waiting here-document", "cat <<E", " \\\n&& true", "\nbody\nE\n"},
          }) {
         const double small = completeness_time(growth.first, growth.line, 250, growth.last);
         const double large = completeness_time(growth.first, growth.line, 2000, growth.last);

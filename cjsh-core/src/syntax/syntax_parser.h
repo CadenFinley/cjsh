@@ -76,6 +76,8 @@ struct ResumePoints {
     // For a simple command: its first word, and one entry for its assignments and one
     // for its redirections, when it has them. They decide how the next words read.
     std::unordered_map<size_t, Command> commands;
+    // The here-documents that wait for their bodies at each resume offset.
+    std::unordered_map<size_t, std::vector<std::shared_ptr<HereDocument>>> pending;
 };
 
 // One lexer and recursive-descent parser for the shell grammar. Each byte of the
@@ -244,7 +246,8 @@ class Parser {
         ForWords
     };
     bool resume_at(size_t offset, ResumeKind kind);
-    bool save_resume(size_t offset, ResumeKind kind, size_t position);
+    bool save_resume(size_t offset, ResumeKind kind, size_t position,
+                     const std::vector<std::shared_ptr<HereDocument>>& pending);
     bool save_resume_after_continuation(size_t offset, ResumeKind kind, size_t end);
     void read_for_words(Command& command);
     ResumePoints* resume_ = nullptr;
