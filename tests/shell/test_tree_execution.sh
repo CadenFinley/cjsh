@@ -207,6 +207,13 @@ sleep 0 & wait; echo bg' command
 check "\$'...' and a line continuation" "a	b \$'x' c" "echo \$'a\\tb' \"\$'x'\" \\
 c" command
 
+check "verbose input prints each substitution once" 'echo $(echo inner)
+inner
+echo outer
+outer' 'set -v
+echo $(echo inner)
+echo outer' "command file stdin"
+
 # In POSIX mode, an alias that an earlier part of the same command defines does
 # not expand, as in dash and the legacy path.
 actual=$("$CJSH_PATH" --no-config --posix -c 'alias x=echo; x hi' 2>&1)

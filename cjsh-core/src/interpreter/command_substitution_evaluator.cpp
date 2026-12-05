@@ -51,6 +51,9 @@ std::pair<std::string, int> execute_command_for_substitution(
             (void)std::cout.flush();
             (void)fflush(nullptr);
 
+            if (shell) {
+                shell->set_shell_option(ShellOption::Verbose, false);
+            }
             int exit_code = read_exit_code_or(executor(command));
             (void)std::cout.flush();
             (void)std::cerr.flush();
