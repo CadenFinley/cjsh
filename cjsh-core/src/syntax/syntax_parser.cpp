@@ -1862,12 +1862,24 @@ Command Parser::parse_test() {
     command.span.begin = next().span.begin;
     // In [[ ]], a=(x) is a word or a regular expression, not an array.
     in_double_bracket_ = true;
+    size_t depth = 0;  // open parentheses, which must balance, as in bash
     for (;;) {
         Token token = next();
         if (token.kind == TokenKind::End) {
             unexpected(token, "']]'");
         }
+        if (token.kind == TokenKind::Operator && token.text == "(") {
+            ++depth;
+        } else if (token.kind == TokenKind::Operator && token.text == ")") {
+            if (depth == 0) {
+                unexpected(token);
+            }
+            --depth;
+        }
         if (token.kind == TokenKind::Word && token.literal && token.text == "]]") {
+            if (depth != 0) {
+                unexpected(token, "')'");
+            }
             in_double_bracket_ = false;
             command.span.end = token.span.end;
             return command;

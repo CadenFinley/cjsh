@@ -314,6 +314,14 @@ void test_errors() {
     }
     expect(error_of(nested, native()) == "commands are nested too deeply",
            "deep nesting is a syntax error, not a stack overflow");
+
+    // The parentheses in [[ ]] must balance, also in a regular expression (bash 5.3).
+    expect(error_of("[[ 'a b' =~ ^)a\\ b($ ]]", native()) == "unexpected token ')'",
+           "[[ ]] rejects an unbalanced ')'");
+    expect(error_of("[[ ( a == a ]]", native()) == "unexpected token ']]' (expected ')')",
+           "[[ ]] rejects an unclosed '('");
+    expect(error_of("[[ x =~ ^(a|x)$ ]] && [[ ( a == a ) && ( b ) ]]", native()).empty(),
+           "[[ ]] accepts balanced parentheses");
 }
 
 void test_dialect_rules() {
