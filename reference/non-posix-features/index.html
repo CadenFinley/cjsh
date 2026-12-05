@@ -1286,7 +1286,8 @@ differences from Bash and Zsh.</p>
 <ul>
 <li><strong>History expansion</strong> – Interactive history expansion supports <code>!!</code>, <code>!prefix</code>, <code>!?text?</code>, <code>!$</code>,
   <code>!^</code>, <code>!*</code>, and <code>^foo^bar</code>. It automatically disables in script mode, <code>cjsh -c</code>, or when stdin
-  is not a tty. Use <code>--no-history-expansion</code> to turn it off.</li>
+  is not a tty. Use <code>--no-history-expansion</code> to turn it off. A <code>!</code> in quotes, after a backslash,
+  or in a comment stays literal. Word designators count a command substitution as one word.</li>
 <li><strong>History recording</strong> – Disable persistence entirely with <code>--no-history</code> (also disables history
   expansion).</li>
 <li><strong>Persistent exit codes</strong> – Each history entry records the command's exit status to enrich
