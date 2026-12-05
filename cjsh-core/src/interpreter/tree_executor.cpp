@@ -82,8 +82,6 @@ class EditCollector {
         : source_(source), edits_(edits) {
     }
 
-    bool ambiguous_arithmetic = false;
-
     void words(const std::vector<syntax::Word>& words) {
         for (const auto& word : words) {
             parts(word.parts, false);
@@ -155,10 +153,10 @@ class EditCollector {
                     break;
                 case syntax::WordPartKind::CommandSubstitution:
                 case syntax::WordPartKind::ProcessSubstitution:
-                    // The parser read this $(( as a command substitution. dash and bash
-                    // reject such text, and the legacy path does too.
+                    // The parser read this $(( as a command substitution, as bash does.
+                    // The legacy expansion reads $( ( the same way.
                     if (source_.compare(part.span.begin, 3, "$((") == 0) {
-                        ambiguous_arithmetic = true;
+                        edits_.push_back({part.span.begin, part.span.begin + 2, false, "$( "});
                     }
                     if (part.body) {
                         const bool nested = std::exchange(nested_, true);
@@ -440,12 +438,6 @@ std::string_view background_terminator(const syntax::ListItem& item, std::string
 // True when the tree path runs the list. Otherwise, the legacy path keeps the
 // behavior that the tree path does not have yet.
 bool runs_on_tree(const syntax::List& list, std::string_view source) {
-    std::vector<Edit> edits;
-    EditCollector collector(source, edits);
-    collector.list(list);
-    if (collector.ambiguous_arithmetic) {
-        return false;
-    }
     // An alias can change the grammar, so the legacy path expands it first.
     return list_runs_on_tree(list, source);
 }

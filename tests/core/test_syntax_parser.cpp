@@ -315,6 +315,13 @@ void test_errors() {
     expect(error_of(nested, native()) == "commands are nested too deeply",
            "deep nesting is a syntax error, not a stack overflow");
 
+    // bash 5.3 counts raw parentheses in $(( text that is not arithmetic.
+    expect(error_of("echo $((cat <<EOF\n+(\nEOF\n))\n", native()) ==
+               "unexpected end of file (expected ')')",
+           "$(( with an unbalanced here-document body is a syntax error");
+    expect(error_of("echo $((echo ')') )\n", native()).empty(),
+           "$(( as a command substitution with a quoted )");
+
     // The parentheses in [[ ]] must balance, also in a regular expression (bash 5.3).
     expect(error_of("[[ 'a b' =~ ^)a\\ b($ ]]", native()) == "unexpected token ')'",
            "[[ ]] rejects an unbalanced ')'");

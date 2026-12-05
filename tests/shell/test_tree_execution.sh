@@ -626,5 +626,11 @@ f\
 n() { echo fn; }
 fn' "file stdin"
 
+# C3b: a $(( that the parser reads as a command substitution runs on the tree path.
+check_tree "a command substitution that starts with \$((" "a
+hi there
+i1
+i2" 'echo $((echo a) ); x=$((echo hi); echo there); echo $x; for i in $((echo 1; echo 2) ); do echo i$i; done'
+
 printf 'CJSH_TEST_COUNTS passed=%s failed=%s skipped=0\n' "$PASSED" "$FAILED"
 [ "$FAILED" -eq 0 ]

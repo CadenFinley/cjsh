@@ -659,6 +659,31 @@ WordPart Parser::scan_double_quoted() {
     return part;
 }
 
+namespace {
+
+// True when the parentheses of text balance, outside quotes and escapes.
+bool raw_parentheses_balance(std::string_view text) {
+    long depth = 0;
+    char quote = '\0';
+    for (size_t i = 0; i < text.size(); ++i) {
+        const char ch = text[i];
+        if (ch == '\\' && quote != '\'') {
+            ++i;
+        } else if (quote != '\0') {
+            quote = ch == quote ? '\0' : quote;
+        } else if (ch == '\'' || ch == '"') {
+            quote = ch;
+        } else if (ch == '(') {
+            ++depth;
+        } else if (ch == ')' && --depth < 0) {
+            return false;
+        }
+    }
+    return depth == 0;
+}
+
+}  // namespace
+
 std::optional<WordPart> Parser::scan_dollar(bool in_double_quotes) {
     const size_t begin = pos_;
     const size_t after = skip_continuations(pos_ + 1);
@@ -678,6 +703,14 @@ std::optional<WordPart> Parser::scan_dollar(bool in_double_quotes) {
                 return part;
             }
             // Not arithmetic: read $( ( ... ) ... ) again as a command substitution.
+            WordPart substitution =
+                scan_nested_list(begin, after + 1, WordPartKind::CommandSubstitution);
+            // bash 5.3 counts the parentheses of such text raw, also in a here-document
+            // body. When they do not balance, it reaches the end of the file.
+            if (!raw_parentheses_balance(source_.substr(after, pos_ - after))) {
+                unterminated("unexpected end of file (expected ')')", begin);
+            }
+            return substitution;
         }
         return scan_nested_list(begin, after + 1, WordPartKind::CommandSubstitution);
     }
