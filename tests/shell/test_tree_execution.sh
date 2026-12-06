@@ -794,6 +794,13 @@ else
     FAILED=$((FAILED + 1))
 fi
 
+# A redirection target expands its tilde prefix, and &>> appends both outputs.
+check_tree "a tilde redirection target" "a
+b" 'echo a > ~/tilde.out; echo b >> ~/tilde.out; cat < ~/tilde.out'
+check_tree "an append of both outputs" "out
+err
+o2" '{ echo out; echo err >&2; } &>> "$HOME/both.out"; echo o2 &>> "$HOME/both.out"; cat "$HOME/both.out"' native
+
 # A native declaration operand with a subscript or += assigns without splitting.
 check_tree "subscripted and appended local operands keep their values" "<1a b><a b><a b>" \
     'x="a b"; f() { local y=1; local y+=$x; local a[1]=$x; i=2; local a[$i]=$x; echo "<$y><${a[1]}><${a[2]}>"; }; f' native

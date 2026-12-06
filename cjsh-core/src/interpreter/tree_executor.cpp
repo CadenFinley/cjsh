@@ -85,6 +85,9 @@ namespace {
 bool can_expand_arguments(const syntax::Command& command, std::string_view source,
                           bool accepts_computed_name);
 bool match_word_supported(const syntax::Word& word, std::string_view source);
+bool redirect_target_supported(const syntax::Word& word, std::string_view source);
+std::string_view tilde_prefix(const syntax::Word& word, std::string_view source);
+std::optional<std::string> tilde_home(std::string_view prefix);
 bool word_fields_supported(const syntax::Word& word, std::string_view source);
 
 // A change to the source text of a pipeline before it goes to the legacy executor.
@@ -366,7 +369,7 @@ std::optional<CommandRedirectionType> tree_redirection_type(const syntax::Redire
         }
         return std::nullopt;
     }
-    if (!match_word_supported(redirect.target, source)) {
+    if (!redirect_target_supported(redirect.target, source)) {
         return std::nullopt;
     }
     const int fd = redirect.fd;
@@ -389,6 +392,10 @@ std::optional<CommandRedirectionType> tree_redirection_type(const syntax::Redire
     }
     if (redirect.op == "&>") {
         return Type::BothOutput;
+    }
+    // execute_expanded_pipeline adds 2>&1 after the append.
+    if (redirect.op == "&>>" && fd == -1) {
+        return Type::Append;
     }
     if (redirect.op == "<<<" && fd <= STDIN_FILENO) {
         return Type::HereDoc;
@@ -1106,9 +1113,19 @@ int ShellScriptInterpreter::execute_expanded_pipeline(
         arguments(pipeline.commands[i], stages[i].args);
         for (const auto& redirect : pipeline.commands[i].redirections) {
             const auto type = *tree_redirection_type(redirect, source);
-            std::string value = redirect.here_document
-                                    ? here_document_body(source, *redirect.here_document)
-                                    : expand_match_word(redirect.target, source, false);
+            std::string value;
+            if (redirect.here_document) {
+                value = here_document_body(source, *redirect.here_document);
+            } else if (const auto tilde = tilde_prefix(redirect.target, source); !tilde.empty()) {
+                // The target expands as a word without its tilde prefix, after the home.
+                syntax::Word rest = redirect.target;
+                rest.parts.front().span.begin += tilde.size();
+                const auto home = tilde_home(tilde);
+                value = home ? *home + expand_match_word(rest, source, false)
+                             : expand_match_word(redirect.target, source, false);
+            } else {
+                value = expand_match_word(redirect.target, source, false);
+            }
             if (redirect.here_document && !redirect.here_document->quoted) {
                 parser->expand_heredoc_content(value);
             }
@@ -1129,6 +1146,10 @@ int ShellScriptInterpreter::execute_expanded_pipeline(
                 value += '\n';
             }
             stages[i].add_redirection(type, std::move(value), fd, target);
+            if (redirect.op == "&>>") {
+                stages[i].add_redirection(CommandRedirectionType::Duplicate, "", STDERR_FILENO,
+                                          STDOUT_FILENO);
+            }
         }
         if (i < pipeline.operators.size() && pipeline.operators[i] == "|&") {
             stages[i].add_redirection(CommandRedirectionType::Duplicate, "", STDERR_FILENO,
@@ -1712,6 +1733,18 @@ bool value_part_supported(const syntax::WordPart& part, std::string_view source,
 
 bool match_word_supported(const syntax::Word& word, std::string_view source) {
     return !word.parts.empty() && tilde_prefix(word, source).empty() &&
+           std::all_of(word.parts.begin(), word.parts.end(),
+                       [&](const auto& part) { return value_part_supported(part, source, false); });
+}
+
+// A redirection target may start with a tilde prefix that ends in its first part.
+bool redirect_target_supported(const syntax::Word& word, std::string_view source) {
+    const std::string_view tilde = tilde_prefix(word, source);
+    if (tilde.empty()) {
+        return match_word_supported(word, source);
+    }
+    const syntax::Span first = word.parts.front().span;
+    return (tilde.size() < first.end - first.begin || word.parts.size() == 1) &&
            std::all_of(word.parts.begin(), word.parts.end(),
                        [&](const auto& part) { return value_part_supported(part, source, false); });
 }
