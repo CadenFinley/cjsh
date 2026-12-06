@@ -33,6 +33,7 @@
 #include <string>
 #include <vector>
 
+#include "grammar_rules.h"
 #include "interpreter.h"
 #include "loop_evaluator.h"
 #include "shell.h"

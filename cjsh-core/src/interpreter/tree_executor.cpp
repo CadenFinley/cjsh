@@ -28,6 +28,7 @@
 
 #include <fcntl.h>
 #include <pwd.h>
+#include <signal.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -55,6 +56,7 @@
 #include "expansion_engine.h"
 #include "flags.h"
 #include "function_evaluator.h"
+#include "function_ref.h"
 #include "grammar_rules.h"
 #include "interpreter.h"
 #include "interpreter_utils.h"
