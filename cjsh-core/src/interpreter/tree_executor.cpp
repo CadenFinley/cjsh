@@ -26,7 +26,6 @@
   SOFTWARE.
 */
 
-#include <fcntl.h>
 #include <pwd.h>
 #include <signal.h>
 #include <unistd.h>
@@ -410,22 +409,6 @@ bool split_arithmetic_for(std::string_view text, std::array<std::string, 3>& par
         parts[part] += ch;
     }
     return part == 2;
-}
-
-// Append the path of one complete command to the file in CJSH_EXECUTION_PATH_LOG.
-// The share of the tree path is measured from these lines.
-void log_execution_path(const char* path) {
-    const char* log = std::getenv("CJSH_EXECUTION_PATH_LOG");
-    if (log == nullptr || *log == '\0') {
-        return;
-    }
-    const int fd = open(log, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
-    if (fd < 0) {
-        return;
-    }
-    const std::string line = std::string(path) + "\n";
-    (void)!write(fd, line.data(), line.size());
-    (void)close(fd);
 }
 
 struct PosixTreeIssue {
@@ -1092,22 +1075,21 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
             return 2;
         } catch (const syntax::SyntaxError& error) {
             const size_t failed = base + error.offset();
-            const size_t opener =
-                error.opener_offset() == static_cast<size_t>(-1)
-                    ? source.size()
-                    : std::min(base + error.opener_offset(), source.size());
-            std::string_view header = std::string_view(source).substr(
-                opener, std::min(failed, source.size()) - opener);
-            const bool starts_if = header.size() >= 2 && header.substr(0, 2) == "if" &&
-                                   (header.size() == 2 ||
-                                    std::isspace(static_cast<unsigned char>(header[2])));
+            const size_t opener = error.opener_offset() == static_cast<size_t>(-1)
+                                      ? source.size()
+                                      : std::min(base + error.opener_offset(), source.size());
+            std::string_view header =
+                std::string_view(source).substr(opener, std::min(failed, source.size()) - opener);
+            const bool starts_if =
+                header.size() >= 2 && header.substr(0, 2) == "if" &&
+                (header.size() == 2 || std::isspace(static_cast<unsigned char>(header[2])));
             if (starts_if) {
                 header.remove_prefix(2);
             }
-            const bool missing_if_condition = error.expected() == "'then'" && starts_if &&
-                                              std::all_of(header.begin(), header.end(), [](char ch) {
-                                                  return std::isspace(static_cast<unsigned char>(ch));
-                                              });
+            const bool missing_if_condition =
+                error.expected() == "'then'" && starts_if &&
+                std::all_of(header.begin(), header.end(),
+                            [](char ch) { return std::isspace(static_cast<unsigned char>(ch)); });
             // An alias can supply a keyword or a parenthesis. The lines up to the error
             // run again with their aliases expanded, as in the legacy executor.
             if (!aliases_expanded && !shell->get_aliases().empty() &&
@@ -1169,19 +1151,21 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
                 line += static_cast<size_t>(std::count(prefix.begin(), prefix.end(), '\n'));
                 break;
             }
-            if (config::is_posix_mode() && !get_error_source().empty() &&
-                missing_if_condition && error.opener_offset() != static_cast<size_t>(-1)) {
+            if (config::is_posix_mode() && !get_error_source().empty() && missing_if_condition &&
+                error.opener_offset() != static_cast<size_t>(-1)) {
                 const auto opener_prefix = std::string_view(source).substr(0, opener);
                 const size_t opener_line = first_line + 1 +
-                                           static_cast<size_t>(std::count(opener_prefix.begin(),
-                                                                         opener_prefix.end(), '\n'));
-                const std::string location = " (line " + std::to_string(opener_line) +
-                                             ", source " + get_error_source() + ")";
-                print_error({ErrorType::RUNTIME_ERROR, "",
-                             "[SYN004] 'if' statement missing condition and 'then' keyword" +
-                                 location,
-                             {}});
-                print_error({ErrorType::SYNTAX_ERROR, "",
+                                           static_cast<size_t>(std::count(
+                                               opener_prefix.begin(), opener_prefix.end(), '\n'));
+                const std::string location = " (line " + std::to_string(opener_line) + ", source " +
+                                             get_error_source() + ")";
+                print_error(
+                    {ErrorType::RUNTIME_ERROR,
+                     "",
+                     "[SYN004] 'if' statement missing condition and 'then' keyword" + location,
+                     {}});
+                print_error({ErrorType::SYNTAX_ERROR,
+                             "",
                              "Critical syntax errors detected in script block, process aborted",
                              {}});
             } else {
@@ -1249,7 +1233,7 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
             const bool runtime = std::exchange(runtime_aliases, !expanded.empty());
             const auto previous_source =
                 std::exchange(expanded_alias_source, aliases_expanded ? view.data() : nullptr);
-            log_execution_path("tree");
+
             status = execute_tree_list(*command, view, begin - base, text_line, true);
             expanded_alias_source = previous_source;
             runtime_aliases = runtime;
@@ -1713,8 +1697,9 @@ std::string_view tilde_prefix(const syntax::Word& word, std::string_view source)
             return text;
         }
         if (word.parts[next].kind == syntax::WordPartKind::Literal) {
-            const auto suffix = source.substr(word.parts[next].span.begin,
-                                              word.parts[next].span.end - word.parts[next].span.begin);
+            const auto suffix =
+                source.substr(word.parts[next].span.begin,
+                              word.parts[next].span.end - word.parts[next].span.begin);
             return !suffix.empty() && suffix.front() == '/' ? text : std::string_view{};
         }
         if (!config::is_posix_mode() && word.parts[next].kind == syntax::WordPartKind::Escape &&
@@ -2180,7 +2165,6 @@ bool ShellScriptInterpreter::expand_value_part(const syntax::WordPart& part,
             const size_t body_begin = backquote ? 0 : part.body->span.begin;
             auto captured = exec_utils::execute_with_stdout_capture(
                 [&] {
-                    log_execution_path("tree");
                     runtime_aliases = true;
                     shell->set_shell_option(ShellOption::Verbose, false);
                     if (config::is_posix_mode()) {
@@ -2929,7 +2913,6 @@ ProcessSubstitution ShellScriptInterpreter::prepare_process_substitution(
     ProcessSubstitution result;
     result.spelling = source.substr(part.span.begin, part.span.end - part.span.begin);
     result.execute = [this, body = part.body, source, line = current_line_number] {
-        log_execution_path("tree");
         return execute_tree_list(*body, source, body->span.begin, line ? line - 1 : 0, true);
     };
     return result;

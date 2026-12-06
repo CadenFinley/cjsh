@@ -26,8 +26,7 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-# The syntax tree decides where each command ends, and runs lists, pipelines, and
-# redirections. C3b moves the compound commands to the tree, one kind at a time.
+# Exercise parsed commands through each shell input mode.
 if [ -n "$CJSH" ]; then CJSH_PATH="$CJSH"; else CJSH_PATH="$(cd "$(dirname "$0")/../../build/release" && pwd)/cjsh"; fi
 work=$(mktemp -d "${TMPDIR:-/tmp}/cjsh-tree-execution.XXXXXX") || exit 1
 trap 'rm -rf "$work"' EXIT
@@ -159,19 +158,6 @@ if' 2>&1)
     fi
 done
 
-# CJSH_EXECUTION_PATH_LOG gets one line for each complete command.
-log="$work/path.log"
-CJSH_EXECUTION_PATH_LOG=$log "$CJSH_PATH" --no-config -c 'echo a
-if true; then echo b; fi
-echo c | cat' > /dev/null 2>&1
-paths=$(tr '\n' ' ' < "$log")
-if [ "$paths" = "tree tree tree " ]; then
-    PASSED=$((PASSED + 1))
-else
-    printf 'FAIL: the path log for -c is <%s>\n' "$paths"
-    FAILED=$((FAILED + 1))
-fi
-rm -f "$log"
 # A backslash at the end of a comment leaves the next line executable.
 check "a backslash at the end of a comment" "d" '# c \
 echo d' "command file stdin"
@@ -307,15 +293,15 @@ else
     FAILED=$((FAILED + 1))
 fi
 
-# Each nested source contributes a second complete command to the path log.
+# A script and a process substitution can each contain a compound command.
 printf '%s\n' 'if true; then echo child; fi' > "$work/nested.cjsh"
 for script in '"$NESTED_SCRIPT"' 'cat <(if true; then echo child; fi)'; do
-    : > "$log"
-    actual=$(NESTED_SCRIPT="$work/nested.cjsh" CJSH_EXECUTION_PATH_LOG="$log" "$CJSH_PATH" --no-config -c "$script" 2>&1)
-    if [ "$actual" = child ] && [ "$(tr '\n' ' ' < "$log")" = "tree tree " ]; then
+
+    actual=$(NESTED_SCRIPT="$work/nested.cjsh" "$CJSH_PATH" --no-config -c "$script" 2>&1)
+    if [ "$actual" = child ]; then
         PASSED=$((PASSED + 1))
     else
-        printf 'FAIL: nested command %s produced <%s> with path <%s>\n' "$script" "$actual" "$(cat "$log")"
+        printf 'FAIL: nested command %s produced <%s>\n' "$script" "$actual"
         FAILED=$((FAILED + 1))
     fi
 done
@@ -332,19 +318,10 @@ else
     FAILED=$((FAILED + 1))
 fi
 
-# A complete command with an alias and "a && b &" run on the tree path.
-rm -f "$log"
-CJSH_EXECUTION_PATH_LOG=$log "$CJSH_PATH" --no-config -c 'alias say=echo
+check "an alias before a background list" "hi" 'alias say=echo
 say hi
 true && sleep 0 &
-wait' > /dev/null 2>&1
-paths=$(tr '\n' ' ' < "$log")
-if [ "$paths" = "tree tree tree tree " ]; then
-    PASSED=$((PASSED + 1))
-else
-    printf 'FAIL: the path log for an alias and "a && b &" is <%s>\n' "$paths"
-    FAILED=$((FAILED + 1))
-fi
+wait' command
 
 # Here-document bodies come from the tree. An unquoted body joins a line that ends
 # with a line continuation to the next line, as in bash and dash.
@@ -370,17 +347,6 @@ cat <<\END
 hi
 END
 ); echo "x=[$x]"' "command file stdin"
-rm -f "$log"
-CJSH_EXECUTION_PATH_LOG=$log "$CJSH_PATH" --no-config -c 'cat <<E
-x
-E' > /dev/null 2>&1
-paths=$(tr '\n' ' ' < "$log")
-if [ "$paths" = "tree " ]; then
-    PASSED=$((PASSED + 1))
-else
-    printf 'FAIL: the path log for a here-document is <%s>\n' "$paths"
-    FAILED=$((FAILED + 1))
-fi
 
 # A sourced file runs one complete command at a time, from the tree.
 printf '%s\n' 'x=$(' 'sh -c "exit 7"' '); echo "s=$?"' 'cat <<E' 'a\' 'b' 'E' > "$work/sourced.sh"
@@ -559,13 +525,13 @@ echo \"[\$x]\"" "command file stdin"
 # POSIX mode: ;& is in POSIX.1-2024, so the tree rules accept it.
 printf '%s\n' 'case a in' 'a) echo a;&' 'b) echo b;;' 'esac' 'x=$(' 'echo two' '); echo "$x"' \
     > "$work/fallthrough.sh"
-rm -f "$log"
-actual=$(CJSH_EXECUTION_PATH_LOG=$log "$CJSH_PATH" --no-config --posix "$work/fallthrough.sh" 2>&1)
-paths=$(tr '\n' ' ' < "$log")
-if [ "$actual" = "$(printf 'a\nb\ntwo')" ] && [ "$paths" = "tree tree tree " ]; then
+
+actual=$("$CJSH_PATH" --no-config --posix "$work/fallthrough.sh" 2>&1)
+
+if [ "$actual" = "$(printf 'a\nb\ntwo')" ]; then
     PASSED=$((PASSED + 1))
 else
-    printf 'FAIL: a POSIX case with ;& (paths <%s>)\n%s\n' "$paths" "$actual"
+    printf 'FAIL: a POSIX case with ;& produced <%s>\n' "$actual"
     FAILED=$((FAILED + 1))
 fi
 
@@ -575,7 +541,7 @@ actual=$("$CJSH_PATH" --no-config "$work/lines.sh" 2>&1)
 case $actual in
     *"syntax error: line 3:"*) PASSED=$((PASSED + 1)) ;;
     *)
-        printf 'FAIL: legacy error lines: <%s>\n' "$actual"
+        printf 'FAIL: syntax error line: <%s>\n' "$actual"
         FAILED=$((FAILED + 1))
         ;;
 esac
@@ -591,19 +557,18 @@ else
 fi
 
 # check_tree NAME EXPECTED SCRIPT [DIALECTS]: run SCRIPT with -c in each dialect,
-# "native posix" by default. The output must be EXPECTED, and each complete command
-# must run on the tree path.
+# The default dialects are native and POSIX.
 check_tree() {
     for dialect in ${4:-native posix}; do
         [ "$dialect" = posix ] && dialect=--posix || dialect=
-        rm -f "$work/paths.log"
-        actual=$(CJSH_EXECUTION_PATH_LOG="$work/paths.log" "$CJSH_PATH" --no-config $dialect -c "$3" 2>&1 < /dev/null)
-        paths=$(sort -u "$work/paths.log" | tr '\n' ' ')
-        if [ "$actual" = "$2" ] && [ "$paths" = "tree " ]; then
+
+        actual=$("$CJSH_PATH" --no-config $dialect -c "$3" 2>&1 < /dev/null)
+
+        if [ "$actual" = "$2" ]; then
             PASSED=$((PASSED + 1))
         else
-            printf 'FAIL: %s (%s, paths <%s>)\nexpected: <%s>\nactual: <%s>\n' "$1" \
-                "${dialect:-native}" "$paths" "$2" "$actual"
+            printf 'FAIL: %s (%s)\nexpected: <%s>\nactual: <%s>\n' "$1" \
+                "${dialect:-native}" "$2" "$actual"
             FAILED=$((FAILED + 1))
         fi
     done
@@ -613,12 +578,12 @@ check_timed_tree() {
     name=$1 expected=$2 script=$3 format=$4 modes=$5
     for dialect in $modes; do
         [ "$dialect" = posix ] && dialect=--posix || dialect=
-        time_path="$work/time-path-$PASSED-$FAILED"
-        actual=$(CJSH_EXECUTION_PATH_LOG="$time_path" "$CJSH_PATH" --no-config $dialect \
+
+        actual=$("$CJSH_PATH" --no-config $dialect \
             -c "$script" 2>&1 < /dev/null)
         visible=$(printf '%s\n' "$actual" | sed -E \
             '/real.*user.*sys/d; /^(real|user|sys) [0-9]/d')
-        paths=$(sort -u "$time_path" | tr '\n' ' ')
+
         case $format in
             none) timing=0 ;;
             default) timing=$(printf '%s\n' "$actual" | grep -E -c 'real.*user.*sys' || true) ;;
@@ -629,12 +594,11 @@ check_timed_tree() {
             default) wanted=1 ;;
             posix) wanted=3 ;;
         esac
-        if [ "$visible" = "$expected" ] && [ "$timing" = "$wanted" ] &&
-            [ "$paths" = "tree " ]; then
+        if [ "$visible" = "$expected" ] && [ "$timing" = "$wanted" ]; then
             PASSED=$((PASSED + 1))
         else
-            printf 'FAIL: %s (%s, paths <%s>, timing=%s)\nexpected: <%s>\nactual: <%s>\n' \
-                "$name" "${dialect:-native}" "$paths" "$timing" "$expected" "$visible"
+            printf 'FAIL: %s (%s, timing=%s)\nexpected: <%s>\nactual: <%s>\n' \
+                "$name" "${dialect:-native}" "$timing" "$expected" "$visible"
             FAILED=$((FAILED + 1))
         fi
     done
@@ -643,17 +607,16 @@ check_timed_tree() {
 check_missing_let() {
     for dialect in native posix; do
         [ "$dialect" = posix ] && dialect=--posix || dialect=
-        time_path="$work/let-path-$PASSED-$FAILED"
-        actual=$(CJSH_EXECUTION_PATH_LOG="$time_path" "$CJSH_PATH" --no-config $dialect \
+
+        actual=$("$CJSH_PATH" --no-config $dialect \
             -c 'let x=$((1+2))' 2>&1 < /dev/null)
         status=$?
-        paths=$(sort -u "$time_path" | tr '\n' ' ')
-        if [ "$status" -eq 127 ] && printf '%s\n' "$actual" | grep -qF 'let: command not found' &&
-            [ "$paths" = "tree " ]; then
+
+        if [ "$status" -eq 127 ] && printf '%s\n' "$actual" | grep -qF 'let: command not found'; then
             PASSED=$((PASSED + 1))
         else
-            printf 'FAIL: missing let command (%s, status=%s, paths <%s>): <%s>\n' \
-                "${dialect:-native}" "$status" "$paths" "$actual"
+            printf 'FAIL: missing let command (%s, status=%s): <%s>\n' \
+                "${dialect:-native}" "$status" "$actual"
             FAILED=$((FAILED + 1))
         fi
     done
@@ -725,16 +688,16 @@ check_tree "break 2 in nested for loops" "1a
 check_tree "a for loop in a pipeline" "A
 B" 'for i in a b; do echo $i; done | tr a-z A-Z'
 check_tree "errexit stops in a for loop" "" 'set -e; for i in 1 2; do false; echo no; done; echo no2'
-rm -f "$work/paths.log"
-actual=$(CJSH_EXECUTION_PATH_LOG="$work/paths.log" "$CJSH_PATH" --no-config -c 'n=2; for ((i=0; i<$n; i++)); do echo $i; done; for ((;;)); do break; done; echo $?' 2>&1)
-if [ "$actual" = "$(printf '0\n1\n0')" ] && [ "$(sort -u "$work/paths.log")" = "tree" ]; then
+
+actual=$("$CJSH_PATH" --no-config -c 'n=2; for ((i=0; i<$n; i++)); do echo $i; done; for ((;;)); do break; done; echo $?' 2>&1)
+if [ "$actual" = "$(printf '0\n1\n0')" ]; then
     PASSED=$((PASSED + 1))
 else
     printf 'FAIL: an arithmetic for loop: <%s>\n' "$actual"
     FAILED=$((FAILED + 1))
 fi
-rm -f "$work/paths.log"
-actual=$(printf '2\n\n9\n' | CJSH_EXECUTION_PATH_LOG="$work/paths.log" "$CJSH_PATH" --no-config -c 'PS3="pick: "; select v in red green; do echo "v=$v r=$REPLY"; done; echo end=$?' 2>&1)
+
+actual=$(printf '2\n\n9\n' | "$CJSH_PATH" --no-config -c 'PS3="pick: "; select v in red green; do echo "v=$v r=$REPLY"; done; echo end=$?' 2>&1)
 expected='1) red
 2) green
 pick: v=green r=2
@@ -743,7 +706,7 @@ pick: 1) red
 pick: v= r=9
 pick: 
 end=1'
-if [ "$actual" = "$expected" ] && [ "$(sort -u "$work/paths.log")" = "tree" ]; then
+if [ "$actual" = "$expected" ]; then
     PASSED=$((PASSED + 1))
 else
     printf 'FAIL: a select loop: <%s>\n' "$actual"
@@ -792,9 +755,9 @@ check_tree "a case on several lines" "multi" 'case a in
     echo multi
     ;;
 esac'
-rm -f "$work/paths.log"
-actual=$(CJSH_EXECUTION_PATH_LOG="$work/paths.log" "$CJSH_PATH" --no-config -c 'case a in a) echo 1;& b) echo 2;; c) echo 3;; esac; case a in a) false;;& *) echo 4;; esac; echo $?' 2>&1)
-if [ "$actual" = "$(printf '1\n2\n4\n0')" ] && [ "$(sort -u "$work/paths.log")" = "tree" ]; then
+
+actual=$("$CJSH_PATH" --no-config -c 'case a in a) echo 1;& b) echo 2;; c) echo 3;; esac; case a in a) false;;& *) echo 4;; esac; echo $?' 2>&1)
+if [ "$actual" = "$(printf '1\n2\n4\n0')" ]; then
     PASSED=$((PASSED + 1))
 else
     printf 'FAIL: case with ;& and ;;&: <%s>\n' "$actual"
@@ -868,9 +831,9 @@ else
 fi
 
 # C3b: [[ ]] and (( )) run on the tree path (native only).
-rm -f "$work/paths.log"
-actual=$(CJSH_EXECUTION_PATH_LOG="$work/paths.log" "$CJSH_PATH" --no-config -c 'x=5; (( x > 3 )) && echo big; i=0; while (( i < 3 )); do (( i++ )); done; echo $i; if [[ ab == a* ]]; then echo glob; fi; set -e; [[ a == b ]] || echo or' 2>&1)
-if [ "$actual" = "$(printf 'big\n3\nglob\nor')" ] && [ "$(sort -u "$work/paths.log")" = "tree" ]; then
+
+actual=$("$CJSH_PATH" --no-config -c 'x=5; (( x > 3 )) && echo big; i=0; while (( i < 3 )); do (( i++ )); done; echo $i; if [[ ab == a* ]]; then echo glob; fi; set -e; [[ a == b ]] || echo or' 2>&1)
+if [ "$actual" = "$(printf 'big\n3\nglob\nor')" ]; then
     PASSED=$((PASSED + 1))
 else
     printf 'FAIL: [[ ]] and (( )) on the tree path: <%s>\n' "$actual"
@@ -878,19 +841,15 @@ else
 fi
 
 # Runtime validation accepts this function name. POSIX mode permits the loop variable in.
-rm -f "$work/paths.log"
-actual=$(CJSH_EXECUTION_PATH_LOG="$work/paths.log" "$CJSH_PATH" --no-config --posix -c 'foo-bar() { for in in d; do echo "$in"; done; }
+
+actual=$("$CJSH_PATH" --no-config --posix -c 'foo-bar() { for in in d; do echo "$in"; done; }
 foo-bar
 echo a; [[ x == x ]] && echo no' 2>&1)
 case $actual in
     "d
 cjsh: syntax error: [POSIX001]"*)
-        if [ "$(sort -u "$work/paths.log")" = "tree" ]; then
-            PASSED=$((PASSED + 1))
-        else
-            printf 'FAIL: POSIX extensions run from the tree (paths %s)\n' "$(tr '\n' ' ' < "$work/paths.log")"
-            FAILED=$((FAILED + 1))
-        fi
+        PASSED=$((PASSED + 1))
+
         ;;
     *)
         printf 'FAIL: POSIX extensions: <%s>\n' "$actual"
@@ -939,9 +898,9 @@ check "arithmetic expands nested words in source order" "8:1" \
 check "an arithmetic assignment preserves its nested substitution status" "7:7" \
     'v=$(( $(printf 6; exit 7) + 1 )); printf "%s:%s" "$?" "$v"' "command file stdin"
 
-actual=$(CJSH_EXECUTION_PATH_LOG="$work/extglob-path" "$CJSH_PATH" --no-config -c \
+actual=$("$CJSH_PATH" --no-config -c \
     'shopt -s extglob; case foobar in +(foo|bar)) echo matched;; esac')
-if [ "$actual" = matched ] && grep -q '^tree$' "$work/extglob-path" && ! grep -q '^legacy$' "$work/extglob-path"; then
+if [ "$actual" = matched ]; then
     PASSED=$((PASSED + 1))
 else
     echo "FAIL: an extended pattern after shopt on the same line"
@@ -949,15 +908,12 @@ else
 fi
 
 touch "$work/nested-foo.txt" "$work/nested-bar.txt"
-actual=$(CJSH_EXECUTION_PATH_LOG="$work/nested-extglob-path" "$CJSH_PATH" --no-config -c \
+actual=$("$CJSH_PATH" --no-config -c \
     "cd '$work'; shopt -s extglob; x=foo; printf '<%s>' nested-@(\$x|bar).txt")
-if [ "$actual" = "<nested-bar.txt><nested-foo.txt>" ] &&
-    grep -q '^tree$' "$work/nested-extglob-path" &&
-    ! grep -q '^legacy$' "$work/nested-extglob-path"; then
+if [ "$actual" = "<nested-bar.txt><nested-foo.txt>" ]; then
     PASSED=$((PASSED + 1))
 else
-    printf 'FAIL: an extended glob with a parameter part (paths <%s>)\nactual: <%s>\n' \
-        "$(sort -u "$work/nested-extglob-path" | tr '\n' ' ')" "$actual"
+    printf 'FAIL: an extended glob with a parameter part produced <%s>\n' "$actual"
     FAILED=$((FAILED + 1))
 fi
 
@@ -1144,8 +1100,8 @@ i2" 'echo $((echo a) ); x=$((echo hi); echo there); echo $x; for i in $((echo 1;
 
 # C3b: POSIX mode expands aliases in the text of a complete command, as bash
 # does, also in compound commands and function bodies.
-rm -f "$work/paths.log"
-actual=$(CJSH_EXECUTION_PATH_LOG="$work/paths.log" "$CJSH_PATH" --no-config --posix -c 'alias x="echo hi" a="echo A; echo B" q=b b="echo bb" ls="ls -d" y="ls "
+
+actual=$("$CJSH_PATH" --no-config --posix -c 'alias x="echo hi" a="echo A; echo B" q=b b="echo bb" ls="ls -d" y="ls "
 if true; then x; fi
 f() { x; }; f
 a
@@ -1157,15 +1113,14 @@ A
 B
 bb
 /'
-if [ "$actual" = "$expected" ] && [ "$(sort -u "$work/paths.log")" = "tree" ]; then
+if [ "$actual" = "$expected" ]; then
     PASSED=$((PASSED + 1))
 else
     printf 'FAIL: POSIX aliases on the tree path: <%s>\n' "$actual"
     FAILED=$((FAILED + 1))
 fi
 
-# C3b: the legacy executor gets each pipeline of the tree as one pipeline. A ;
-# or && in a backquote does not split it.
+# A command separator or && in a backquote does not split it.
 check_tree "; and && in a backquote" "a
 p q
 b" 'echo `true; echo a`; x=`echo p; echo q`; echo $x; echo `false && echo no; echo b`'
@@ -1412,8 +1367,8 @@ check "a substitution in a here-document body" 'x\\y a\b' "cat <<E
 E" "command file stdin"
 
 # C4 review: the replacement of ${x/pattern/replacement} expands (native only).
-rm -f "$work/paths.log"
-actual=$(CJSH_EXECUTION_PATH_LOG="$work/paths.log" "$CJSH_PATH" --no-config -c 'x=abc; y=Z; printf "<%s>" "${x/b/"$y"}" ${x/b/$y} "${x/b/$(echo Q)}"; echo' 2>&1 < /dev/null)
+
+actual=$("$CJSH_PATH" --no-config -c 'x=abc; y=Z; printf "<%s>" "${x/b/"$y"}" ${x/b/$y} "${x/b/$(echo Q)}"; echo' 2>&1 < /dev/null)
 if [ "$actual" = "<aZc><aZc><aQc>" ]; then
     PASSED=$((PASSED + 1))
 else
