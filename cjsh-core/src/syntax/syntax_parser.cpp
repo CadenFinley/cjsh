@@ -1532,6 +1532,16 @@ Pipeline Parser::parse_pipeline() {
     pipeline.negated = pipeline.negated || bangs % 2 == 1;
     pipeline.commands.push_back(parse_command());
     parse_pipeline_tail(pipeline);
+    if (rules_.background_separator && (peek_operator("&^") || peek_operator("&^!"))) {
+        // A logical operator tests the status of the preceding auto-background job.
+        skip_blanks();
+        size_t end = pos_;
+        const auto op = match_operator(end);
+        if (op == "&&" || op == "||") {
+            pipeline.auto_background =
+                next().text == "&^" ? AutoBackground::Notify : AutoBackground::Silent;
+        }
+    }
     return pipeline;
 }
 

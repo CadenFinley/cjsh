@@ -736,10 +736,10 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
     } validation_scope{next_block_validation};
     int last_code = 0;
     for (const auto& item : list.items) {
-        const std::string_view terminator = background_terminator(item, source);
+        const std::string_view item_terminator = background_terminator(item, source);
         // A background and-or list runs as one job.
         std::optional<syntax::AndOr> background;
-        if (!terminator.empty() && item.and_or.pipelines.size() > 1) {
+        if (!item_terminator.empty() && item.and_or.pipelines.size() > 1) {
             auto& pipeline = background.emplace().pipelines.emplace_back();
             pipeline.span = item.and_or.span;
             auto& group = pipeline.commands.emplace_back();
@@ -769,6 +769,10 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
                 }
             }
             const auto& pipeline = and_or.pipelines[i];
+            const std::string_view terminator =
+                pipeline.auto_background == syntax::AutoBackground::Notify   ? "&^"
+                : pipeline.auto_background == syntax::AutoBackground::Silent ? "&^!"
+                                                                             : item_terminator;
             // A failure in a pipeline before && or || is a tested result, not an errexit.
             Shell::ErrexitScope scope(shell.get(), i + 1 < and_or.pipelines.size());
             input_stop_depth = 0;

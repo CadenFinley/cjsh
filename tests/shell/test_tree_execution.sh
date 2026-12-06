@@ -771,6 +771,14 @@ check "a command separator distinguishes a subshell from arithmetic" "nested:3" 
     'value=$(( printf nested; )); n=$(( $(printf 2; exit 0) + 1 )); printf "%s:%s" "$value" "$n"' \
     "command file stdin"
 
+actual=$("$CJSH_PATH" --no-config -c 'false &^ || echo failed; true &^! && echo ran')
+if [ "$actual" = "$(printf 'failed\nran')" ]; then
+    PASSED=$((PASSED + 1))
+else
+    echo "FAIL: a logical operator tests an auto-background job"
+    FAILED=$((FAILED + 1))
+fi
+
 # A line continuation in a loop variable or a function name is not part of it.
 check "line continuations in loop and function names" "1
 2

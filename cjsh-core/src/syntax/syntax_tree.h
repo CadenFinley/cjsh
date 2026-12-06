@@ -129,9 +129,16 @@ struct Command {
     Span arithmetic;
 };
 
+enum class AutoBackground : std::uint8_t {
+    None,
+    Notify,
+    Silent
+};
+
 struct Pipeline {
     Span span;
     bool negated = false;
+    AutoBackground auto_background = AutoBackground::None;
     std::vector<Command> commands;       // empty for a time keyword without a command
     std::vector<std::string> operators;  // | or |& between commands
 };
