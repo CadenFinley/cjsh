@@ -33,11 +33,16 @@
 #include <map>
 #include <string>
 
+struct StoredHereDocument {
+    std::string body;
+    bool expand = false;
+};
+
 class CommandPreprocessor {
    public:
     struct PreprocessedCommand {
         std::string processed_text;
-        std::map<std::string, std::string> here_documents;
+        std::map<std::string, StoredHereDocument> here_documents;
         bool has_subshells = false;
         bool needs_special_handling = false;
     };
@@ -45,7 +50,7 @@ class CommandPreprocessor {
     static PreprocessedCommand preprocess(const std::string& command);
 
     static std::string process_here_documents(const std::string& command,
-                                              std::map<std::string, std::string>& here_docs,
+                                              std::map<std::string, StoredHereDocument>& here_docs,
                                               bool* incomplete = nullptr);
 
    private:

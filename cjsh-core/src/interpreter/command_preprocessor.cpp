@@ -55,7 +55,8 @@ CommandPreprocessor::PreprocessedCommand CommandPreprocessor::preprocess(
 }
 
 std::string CommandPreprocessor::process_here_documents(
-    const std::string& command, std::map<std::string, std::string>& here_docs, bool* incomplete) {
+    const std::string& command, std::map<std::string, StoredHereDocument>& here_docs,
+    bool* incomplete) {
     if (incomplete) {
         *incomplete = false;
     }
@@ -157,7 +158,7 @@ std::string CommandPreprocessor::process_here_documents(
                 complete = false;
                 break;
             }
-            here_docs[item.placeholder] = item.header.expand ? "__EXPAND__" + content : content;
+            here_docs[item.placeholder] = {std::move(content), item.header.expand};
         }
         if (!complete) {
             if (incomplete) {

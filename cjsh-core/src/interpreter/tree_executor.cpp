@@ -281,11 +281,9 @@ class EditCollector {
     bool nested_ = false;  // in the body of a substitution
 };
 
-// The body of a here-document in the format of the legacy executor. <<- removes
-// the leading tabs of each line. An unquoted body joins a line that ends with a
-// line continuation to the next line, and gets a marker for its expansion.
+// Remove leading tabs for <<- and join continued lines in unquoted bodies.
 std::string here_document_body(std::string_view source, const syntax::HereDocument& document) {
-    std::string body = document.quoted ? "" : "__EXPAND__";
+    std::string body;
     std::string_view rest =
         source.substr(document.body.begin, document.body.end - document.body.begin);
     bool joined = false;  // a line continuation joined this line to the last one
@@ -360,7 +358,7 @@ std::optional<CommandRedirectionType> tree_redirection_type(const syntax::Redire
         return std::nullopt;
     }
     if (redirect.here_document) {
-        if (redirect.here_document->quoted && redirect.fd <= STDIN_FILENO) {
+        if (redirect.fd <= STDIN_FILENO) {
             return Type::HereDoc;
         }
         return std::nullopt;
@@ -695,8 +693,9 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
                                               : redirection.fd >= 0 ? std::to_string(redirection.fd)
                                                                     : "";
                     replacement += "< " + name;
-                    parser->here_documents()[name] =
-                        here_document_body(source, *redirection.here_document);
+                    parser->here_documents()[name] = {
+                        here_document_body(source, *redirection.here_document),
+                        !redirection.here_document->quoted};
                     placeholders.push_back(std::move(name));
                     edits.push_back({redirection.span.begin, redirection.span.end, false,
                                      std::move(replacement)});
@@ -1115,6 +1114,9 @@ int ShellScriptInterpreter::execute_expanded_pipeline(
             std::string value = redirect.here_document
                                     ? here_document_body(source, *redirect.here_document)
                                     : expand_match_word(redirect.target, source, false);
+            if (redirect.here_document && !redirect.here_document->quoted) {
+                parser->expand_heredoc_content(value);
+            }
             int fd = redirect.fd;
             int target = -1;
             if (type == CommandRedirectionType::Duplicate ||

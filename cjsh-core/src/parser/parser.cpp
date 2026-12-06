@@ -444,57 +444,53 @@ Parser::HistoryExpansionResult Parser::perform_history_expansion(const std::stri
     return result;
 }
 
-// quoted delimiters store literal bodies; unquoted delimiters carry an expansion
-// marker. defer that expansion until the heredoc is attached to an executing command.
-void Parser::process_heredoc_content(std::string& content) {
-    if (content.length() >= 10 && content.substr(0, 10) == "__EXPAND__") {
-        // In an unquoted body, \\ and \` quote the second character (POSIX). The
-        // expanders below handle \$. Hold the two others in placeholders meanwhile.
-        static constexpr std::string_view kBackslash = "\x1D\x01";
-        static constexpr std::string_view kBackquote = "\x1D\x02";
-        std::string body;
-        body.reserve(content.size());
-        for (size_t i = 10; i < content.size(); ++i) {
-            // The text of a command substitution keeps its backslashes. Its own
-            // expansion reads them.
-            if (content.compare(i, 2, "$(") == 0 || content[i] == '`') {
-                const bool backquote = content[i] == '`';
-                size_t end = i + (backquote ? 1 : 2);
-                int depth = 1;
-                for (; end < content.size() && depth > 0; ++end) {
-                    const char ch = content[end];
-                    if (ch == '\\') {
-                        ++end;
-                    } else if (backquote ? ch == '`' : ch == ')') {
-                        --depth;
-                    } else if (!backquote && ch == '(') {
-                        ++depth;
-                    }
+void Parser::expand_heredoc_content(std::string& content) {
+    // In an unquoted body, \\ and \` quote the second character (POSIX). The
+    // expanders below handle \$. Hold the two others in placeholders meanwhile.
+    static constexpr std::string_view kBackslash = "\x1D\x01";
+    static constexpr std::string_view kBackquote = "\x1D\x02";
+    std::string body;
+    body.reserve(content.size());
+    for (size_t i = 0; i < content.size(); ++i) {
+        // The text of a command substitution keeps its backslashes. Its own
+        // expansion reads them.
+        if (content.compare(i, 2, "$(") == 0 || content[i] == '`') {
+            const bool backquote = content[i] == '`';
+            size_t end = i + (backquote ? 1 : 2);
+            int depth = 1;
+            for (; end < content.size() && depth > 0; ++end) {
+                const char ch = content[end];
+                if (ch == '\\') {
+                    ++end;
+                } else if (backquote ? ch == '`' : ch == ')') {
+                    --depth;
+                } else if (!backquote && ch == '(') {
+                    ++depth;
                 }
-                body.append(content, i, std::min(end, content.size()) - i);
-                i = std::min(end, content.size()) - 1;
-                continue;
             }
-            if (content[i] == '\\' && i + 1 < content.size() &&
-                (content[i + 1] == '\\' || content[i + 1] == '`')) {
-                body.append(content[i + 1] == '\\' ? kBackslash : kBackquote);
-                ++i;
-            } else {
-                body += content[i];
-            }
+            body.append(content, i, std::min(end, content.size()) - i);
+            i = std::min(end, content.size()) - 1;
+            continue;
         }
-        content = std::move(body);
-        if (!variableExpander) {
-            variableExpander = std::make_unique<VariableExpander>(shell, env_vars);
+        if (content[i] == '\\' && i + 1 < content.size() &&
+            (content[i + 1] == '\\' || content[i + 1] == '`')) {
+            body.append(content[i + 1] == '\\' ? kBackslash : kBackquote);
+            ++i;
+        } else {
+            body += content[i];
         }
-        variableExpander->expand_env_vars(content);
-        variableExpander->expand_command_substitutions_in_string(content);
-        for (const auto& [placeholder, character] :
-             {std::pair{kBackslash, '\\'}, std::pair{kBackquote, '`'}}) {
-            for (size_t at = content.find(placeholder); at != std::string::npos;
-                 at = content.find(placeholder, at + 1)) {
-                content.replace(at, placeholder.size(), 1, character);
-            }
+    }
+    content = std::move(body);
+    if (!variableExpander) {
+        variableExpander = std::make_unique<VariableExpander>(shell, env_vars);
+    }
+    variableExpander->expand_env_vars(content);
+    variableExpander->expand_command_substitutions_in_string(content);
+    for (const auto& [placeholder, character] :
+         {std::pair{kBackslash, '\\'}, std::pair{kBackquote, '`'}}) {
+        for (size_t at = content.find(placeholder); at != std::string::npos;
+             at = content.find(placeholder, at + 1)) {
+            content.replace(at, placeholder.size(), 1, character);
         }
     }
     (void)strip_subst_literal_markers(content);
@@ -618,7 +614,7 @@ void Parser::set_shell(Shell* new_shell) {
 std::vector<std::string> Parser::parse_into_lines(const std::string& source) {
     std::string rewritten = source.find("$'") != std::string::npos ? source : "";
     if (config::is_posix_mode() && source.find("<<") != std::string::npos) {
-        std::map<std::string, std::string> documents;
+        std::map<std::string, StoredHereDocument> documents;
         rewritten = CommandPreprocessor::process_here_documents(source, documents);
         for (auto& [placeholder, content] : documents) {
             current_here_docs[placeholder] = std::move(content);
@@ -659,15 +655,7 @@ std::vector<std::string> Parser::parse_into_lines(const std::string& source) {
         placeholder = "HEREDOC_PLACEHOLDER_";
         placeholder += std::to_string(lines.size());
 
-        std::string stored_content;
-        if (here_doc_expand) {
-            stored_content.reserve(here_doc_content.size() + 10);
-            stored_content = "__EXPAND__";
-            stored_content += here_doc_content;
-        } else {
-            stored_content = std::move(here_doc_content);
-        }
-        current_here_docs[placeholder] = std::move(stored_content);
+        current_here_docs[placeholder] = {std::move(here_doc_content), here_doc_expand};
 
         std::string segment = std::move(before);
         segment.reserve(segment.size() + placeholder.size() + rest.size() + 2);
@@ -2155,7 +2143,7 @@ std::vector<Command> Parser::parse_pipeline_with_preprocessing(const std::string
     std::vector<Command> commands = parse_pipeline(preprocessed.processed_text);
 
     // materialize heredoc contents after parsing has attached each placeholder to
-    // its command. the stored expansion marker decides literal versus expanded input.
+    // its command. Only an unquoted delimiter permits expansion.
     for (auto& cmd : commands) {
         for (auto& redirection : cmd.redirection_order) {
             if (redirection.type != CommandRedirectionType::Input &&
@@ -2166,8 +2154,10 @@ std::vector<Command> Parser::parse_pipeline_with_preprocessing(const std::string
             if (it == current_here_docs.end()) {
                 continue;
             }
-            std::string content = it->second;
-            process_heredoc_content(content);
+            std::string content = it->second.body;
+            if (it->second.expand) {
+                expand_heredoc_content(content);
+            }
             redirection.type = CommandRedirectionType::HereDoc;
             redirection.value = std::move(content);
         }

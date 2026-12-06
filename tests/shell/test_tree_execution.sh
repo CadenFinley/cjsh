@@ -636,6 +636,11 @@ check "a quoted here-document preserves its first bytes" '__EXPAND__$HOME' 'cat 
 __EXPAND__$HOME
 E' "command file stdin"
 
+check "a quoted here-document keeps its bytes through an alias" '__EXPAND__$HOME' 'alias reader=cat
+reader <<"E"
+__EXPAND__$HOME
+E' "command file stdin"
+
 check "case parameter expansion" "value
 pattern" 'x=yes
 case "${x:+present}" in present) echo value;; esac

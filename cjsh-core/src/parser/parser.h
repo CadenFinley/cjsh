@@ -41,6 +41,7 @@
 #include <vector>
 
 class Shell;
+#include "command_preprocessor.h"
 #include "expansion_engine.h"
 #include "tokenizer.h"
 #include "variable_expander.h"
@@ -115,9 +116,8 @@ class Parser {
     HistoryExpansionResult perform_history_expansion(const std::string& command) const;
 
     std::vector<std::string> parse_into_lines(const std::string& source);
-    // The here-document bodies by placeholder. A body that starts with __EXPAND__
-    // gets parameter and command expansion when its command runs.
-    std::map<std::string, std::string>& here_documents() {
+    void expand_heredoc_content(std::string& content);
+    std::map<std::string, StoredHereDocument>& here_documents() {
         return current_here_docs;
     }
 
@@ -155,7 +155,6 @@ class Parser {
     std::vector<std::string> prepare_expansion_tokens(std::vector<std::string> args);
     bool is_control_word_at_position(const std::string& command, size_t i, int paren_depth,
                                      int brace_depth, bool in_quotes, int& control_depth);
-    void process_heredoc_content(std::string& content);
     bool handle_fd_redirection(const std::string& value, size_t& i,
                                const std::vector<std::string>& tokens, Command& cmd,
                                std::vector<std::string>& filtered_args);
@@ -163,7 +162,7 @@ class Parser {
     std::unordered_map<std::string, std::string> aliases;
     std::unordered_map<std::string, std::string> env_vars;
     Shell* shell = nullptr;
-    std::map<std::string, std::string> current_here_docs;
+    std::map<std::string, StoredHereDocument> current_here_docs;
     // Cache only lexical structure, before aliases, variables, IFS, or globbing.
     std::unordered_map<std::string, std::vector<std::string>> command_tokens;
     bool command_tokens_extglob = false;
