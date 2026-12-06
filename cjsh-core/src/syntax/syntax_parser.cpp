@@ -1968,7 +1968,7 @@ void Parser::parse_do_group(Command& command) {
         const std::string kind = command.kind == CommandKind::Select ? "select"
                                  : command.kind == CommandKind::For ? "for"
                                                                     : "loop";
-        fail("'" + kind + "' statement missing 'do' keyword", command.span.begin);
+        fail("'" + kind + "' statement missing 'do' keyword", peek().span.begin);
     }
     expect_keyword("do");
     command.lists.push_back(parse_compound_list("done"));
@@ -1980,7 +1980,7 @@ void Parser::parse_do_group(Command& command) {
                                       command.kind == CommandKind::Until;
         fail(conditional_loop ? "'" + kind + "' statement missing 'done'"
                               : "'" + kind + "' statement missing closing 'done'",
-             command.span.begin);
+             peek().span.begin);
     }
     command.span.end = expect_keyword("done");
 }
