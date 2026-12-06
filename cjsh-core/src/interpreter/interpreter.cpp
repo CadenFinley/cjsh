@@ -1416,7 +1416,7 @@ int ShellScriptInterpreter::execute_text_lines(const std::vector<std::string>& l
                                 std::vector<Command> control_cmds =
                                     parser->parse_pipeline_with_preprocessing(text);
                                 if (!control_cmds.empty()) {
-                                    const Command& control_cmd = control_cmds[0];
+                                    Command control_cmd = control_cmds[0];
                                     std::string command_name =
                                         control_cmd.args.empty() ? prog : control_cmd.args[0];
                                     bool action_invoked = false;

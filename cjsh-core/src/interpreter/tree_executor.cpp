@@ -86,6 +86,7 @@ bool can_expand_arguments(const syntax::Command& command, std::string_view sourc
                           bool accepts_computed_name);
 bool match_word_supported(const syntax::Word& word, std::string_view source);
 bool redirect_target_supported(const syntax::Word& word, std::string_view source);
+bool process_substitution(const syntax::Word& word);
 std::string_view tilde_prefix(const syntax::Word& word, std::string_view source);
 std::optional<std::string> tilde_home(std::string_view prefix);
 bool word_fields_supported(const syntax::Word& word, std::string_view source);
@@ -1109,8 +1110,23 @@ int ShellScriptInterpreter::execute_expanded_pipeline(
             args.push_back(std::move(value));
         });
     };
+    // Each unquoted <( ) or >( ) of a word, in order. Command::process_substitutions
+    // marks them, so the text of an expansion never runs as one.
+    const auto substitutions = [&](const syntax::Command& stage) {
+        std::vector<std::string> texts;
+        for (const auto& word : stage.words) {
+            for (const auto& part : word.parts) {
+                if (part.kind == syntax::WordPartKind::ProcessSubstitution) {
+                    texts.emplace_back(
+                        source.substr(part.span.begin, part.span.end - part.span.begin));
+                }
+            }
+        }
+        return texts;
+    };
     if (pipeline.commands.size() == 1 && !pipeline.negated && terminator.empty() &&
-        pipeline.commands.front().redirections.empty()) {
+        pipeline.commands.front().redirections.empty() &&
+        substitutions(pipeline.commands.front()).empty()) {
         std::vector<std::string> args;
         arguments(pipeline.commands.front(), args);
         return dispatch_arguments(std::move(args));
@@ -1118,11 +1134,16 @@ int ShellScriptInterpreter::execute_expanded_pipeline(
     std::vector<Command> stages(pipeline.commands.size());
     for (size_t i = 0; i < stages.size(); ++i) {
         arguments(pipeline.commands[i], stages[i].args);
+        stages[i].process_substitutions = substitutions(pipeline.commands[i]);
         for (const auto& redirect : pipeline.commands[i].redirections) {
             const auto type = *tree_redirection_type(redirect, source);
             std::string value;
             if (redirect.here_document) {
                 value = here_document_body(source, *redirect.here_document);
+            } else if (process_substitution(redirect.target)) {
+                value = source.substr(redirect.target.span.begin,
+                                      redirect.target.span.end - redirect.target.span.begin);
+                stages[i].process_substitutions.push_back(value);
             } else if (const auto tilde = tilde_prefix(redirect.target, source); !tilde.empty()) {
                 // The target expands as a word without its tilde prefix, after the home.
                 syntax::Word rest = redirect.target;
@@ -1844,8 +1865,17 @@ bool match_word_supported(const syntax::Word& word, std::string_view source) {
                        [&](const auto& part) { return value_part_supported(part, source, false); });
 }
 
+// True for a word that is one <( ) or >( ).
+bool process_substitution(const syntax::Word& word) {
+    return word.parts.size() == 1 &&
+           word.parts.front().kind == syntax::WordPartKind::ProcessSubstitution;
+}
+
 // A redirection target may start with a tilde prefix that ends in its first part.
 bool redirect_target_supported(const syntax::Word& word, std::string_view source) {
+    if (process_substitution(word)) {
+        return true;
+    }
     const std::string_view tilde = tilde_prefix(word, source);
     if (tilde.empty()) {
         return match_word_supported(word, source);
@@ -2549,6 +2579,8 @@ bool field_part_supported(const syntax::WordPart& part, std::string_view source,
             return value_part_supported(part, source, quoted);
         case syntax::WordPartKind::DollarSingleQuoted:
             return !quoted;
+        case syntax::WordPartKind::ProcessSubstitution:
+            return !quoted;
         case syntax::WordPartKind::ExtendedGlob:
             return config::extglob_enabled && !quoted && part.parts.empty();
         case syntax::WordPartKind::DoubleQuoted:
@@ -2898,6 +2930,10 @@ std::vector<std::string> ShellScriptInterpreter::expand_word_fields(const syntax
                 }
                 break;
             }
+            case syntax::WordPartKind::ProcessSubstitution:
+                // The pipeline replaces this text with the path of its FIFO.
+                fields.quoted(text);
+                break;
             case syntax::WordPartKind::Arithmetic:
             case syntax::WordPartKind::CommandSubstitution:
             case syntax::WordPartKind::Backquote: {
@@ -3100,7 +3136,12 @@ void ShellScriptInterpreter::expand_arguments(
 std::optional<std::string> ShellScriptInterpreter::render_expanded_command(
     const syntax::Command& command, std::string_view source,
     const std::vector<std::string>& redirections) {
-    if (!can_expand_arguments(command, source, false)) {
+    if (!can_expand_arguments(command, source, false) ||
+        std::any_of(command.words.begin(), command.words.end(), [](const syntax::Word& word) {
+            return std::any_of(word.parts.begin(), word.parts.end(), [](const auto& part) {
+                return part.kind == syntax::WordPartKind::ProcessSubstitution;
+            });
+        })) {
         return std::nullopt;
     }
     std::vector<std::pair<size_t, std::string>> items;

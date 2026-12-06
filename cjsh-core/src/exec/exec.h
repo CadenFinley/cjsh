@@ -94,7 +94,8 @@ class Exec {
                                       bool auto_background_on_stop_silent = false);
     int execute_prepared_command_async(cjsh_env::PreparedCommand command);
     int execute_pipeline(const std::vector<Command>& commands);
-    int run_with_command_redirections(Command cmd, const std::function<int()>& action,
+    // Process substitutions replace their text in the arguments of cmd, which the action reads.
+    int run_with_command_redirections(Command& cmd, const std::function<int()>& action,
                                       const std::string& command_name, bool persist_fd_changes,
                                       bool* action_invoked = nullptr,
                                       bool preserve_action_fds = true);

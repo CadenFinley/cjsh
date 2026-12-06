@@ -381,6 +381,7 @@ struct ProcessSubstitutionResources {
     std::string directory_path;
     std::vector<std::string> fifo_paths;
     std::vector<pid_t> child_pids;
+    std::vector<bool> inputs;  // true for <( ), false for >( )
 };
 
 void cleanup_process_substitutions(ProcessSubstitutionResources& resources,
@@ -746,6 +747,7 @@ ProcessSubstitutionResources setup_process_substitutions(Command& cmd) {
 
             resources.child_pids.push_back(pid);
             resources.fifo_paths.push_back(fifo_path);
+            resources.inputs.push_back(is_input);
 
             bool replaced_arg = false;
             for (auto& arg : cmd.args) {
@@ -787,6 +789,22 @@ void cleanup_process_substitutions(ProcessSubstitutionResources& resources,
         }
     }
 
+    // Nothing reads the FIFO of a <( ) after the command, so its writer stops. A >( )
+    // reader that the command never opened waits in open(). One writer lets it end.
+    std::vector<int> writers;
+    for (size_t i = 0; i < resources.child_pids.size(); ++i) {
+        if (i < resources.inputs.size() && resources.inputs[i]) {
+            (void)kill(resources.child_pids[i], SIGTERM);
+        } else if (i < resources.fifo_paths.size()) {
+            const int fd = open(resources.fifo_paths[i].c_str(), O_WRONLY | O_NONBLOCK | O_CLOEXEC);
+            if (fd >= 0) {
+                writers.push_back(fd);
+            }
+        }
+    }
+    for (const int fd : writers) {
+        (void)close(fd);
+    }
     for (pid_t pid : resources.child_pids) {
         if (pid <= 0) {
             continue;
@@ -804,6 +822,7 @@ void cleanup_process_substitutions(ProcessSubstitutionResources& resources,
     }
 
     resources.child_pids.clear();
+    resources.inputs.clear();
     resources.fifo_paths.clear();
     resources.directory_path.clear();
 }
@@ -1148,28 +1167,9 @@ int Exec::execute_prepared_command_sync(cjsh_env::PreparedCommand command,
     const auto& env_assignments = command.assignments;
     auto& cmd_args_value = command.args;
 
-    Command proc_cmd;
-    proc_cmd.args = cmd_args_value;
-    for (const auto& arg : cmd_args_value) {
-        if (arg.size() >= 4 && arg.back() == ')' &&
-            (arg.rfind("<(", 0) == 0 || arg.rfind(">(", 0) == 0)) {
-            proc_cmd.process_substitutions.push_back(arg);
-        }
-    }
-
+    // An argument is never a process substitution here, also when its text looks like
+    // one. The parser marks each process substitution in Command::process_substitutions.
     ProcessSubstitutionResources proc_resources;
-    if (!proc_cmd.process_substitutions.empty()) {
-        try {
-            proc_resources = setup_process_substitutions(proc_cmd);
-            cmd_args_value = proc_cmd.args;
-        } catch (const std::exception& e) {
-            set_error(ErrorType::RUNTIME_ERROR,
-                      cmd_args_value.empty() ? "command" : cmd_args_value[0], e.what(), {});
-            last_exit_code = EX_OSERR;
-            set_last_pipeline_statuses({EX_OSERR});
-            return EX_OSERR;
-        }
-    }
 
     auto [is_builtin, cached_exec_path] =
         resolve_command_exec_plan(cmd_args_value, command.is_builtin);
@@ -1232,7 +1232,9 @@ int Exec::execute_prepared_command_sync(cjsh_env::PreparedCommand command,
     std::string full_command = join_arguments(args);
     // these arguments are already expanded. re-parsing their display text can reinterpret
     // literal operators and substitutions; redirections use the pipeline execution path.
-    const bool reads_stdin = job_utils::command_consumes_terminal_stdin(proc_cmd);
+    Command job_command;
+    job_command.args = cmd_args_value;
+    const bool reads_stdin = job_utils::command_consumes_terminal_stdin(job_command);
 
     int new_job_id = JobManager::instance().add_job(job, full_command, reads_stdin);
     job->defer_stop_notification = auto_background_on_stop;
@@ -1689,6 +1691,8 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
     // allocate the whole pipe topology before forking stages. every child inherits
     // these endpoints and must close all originals once its stdin/stdout are wired.
     std::vector<std::array<int, 2>> pipes(commands.size() - 1);
+    // The FIFOs and children of process substitutions in the stages.
+    std::vector<ProcessSubstitutionResources> stage_substitutions;
 
     std::optional<PtyPair> output_pty;
     std::shared_ptr<OutputRelayState> output_relay;
@@ -1728,6 +1732,10 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
 
         for (size_t i = 0; i < commands.size(); i++) {
             Command cmd = commands[i];
+            if (!cmd.process_substitutions.empty()) {
+                stage_substitutions.push_back(setup_process_substitutions(cmd));
+                cmd.process_substitutions.clear();
+            }
             std::vector<std::pair<std::string, std::string>> env_assignments;
             size_t cmd_start_idx = cjsh_env::collect_env_assignments(cmd.args, env_assignments);
             const size_t original_arg_count = cmd.args.size();
@@ -1977,6 +1985,11 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
         raw_exit = 0;
     } else {
         put_job_in_foreground(job_id, false);
+        // shortcut: a background pipeline leaves its process substitutions running, as
+        // bash does, and their FIFO directory stays until the children exit.
+        for (auto& substitutions : stage_substitutions) {
+            cleanup_process_substitutions(substitutions, false);
+        }
 
         std::lock_guard<std::mutex> lock(jobs_mutex);
         auto it = jobs.find(job_id);
@@ -2001,7 +2014,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
 // run an action with parent-process redirections, restoring descriptors on normal
 // return or caught failure unless persistence was requested. action_invoked reports
 // that the action returned, distinguishing setup failure from its numeric status.
-int Exec::run_with_command_redirections(Command cmd, const std::function<int()>& action,
+int Exec::run_with_command_redirections(Command& cmd, const std::function<int()>& action,
                                         const std::string& command_name, bool persist_fd_changes,
                                         bool* action_invoked, bool preserve_action_fds) {
     if (action_invoked) {
@@ -2097,8 +2110,8 @@ int Exec::run_with_command_redirections(Command cmd, const std::function<int()>&
     }
 
     ProcessSubstitutionResources proc_resources;
+    // The descriptors close before the wait, so a >( ) reader sees the end of its input.
     auto restore_descriptors = [&](bool terminate_process_subs) {
-        cleanup_process_substitutions(proc_resources, terminate_process_subs);
 
         if (!persist_fd_changes) {
             for (const auto& saved : saved_descriptors) {
@@ -2111,6 +2124,7 @@ int Exec::run_with_command_redirections(Command cmd, const std::function<int()>&
             }
         }
         close_backups();
+        cleanup_process_substitutions(proc_resources, terminate_process_subs);
     };
 
     try {

@@ -817,6 +817,23 @@ for source in file stdin; do
     fi
 done
 
+# Process substitutions run from the tree, also for builtins, functions, and stages.
+check_tree "process substitutions" "a
+fn
+<x><y>
+hi
+same" 'cat <(echo a) | cat; f() { cat "$1"; }; f <(echo fn)
+while read l; do printf "<%s>" "$l"; done < <(printf "x\ny\n"); echo
+echo hi > >(cat); wait; diff <(seq 1 300) <(seq 1 300) && echo same' native
+# The text of an expansion never runs as a process substitution.
+actual=$("$CJSH_PATH" --no-config -c 'x="<(touch $HOME/procsub-injected)"; cat "$x" 2>/dev/null; /bin/echo "$x"' 2>&1)
+if [ "$actual" = "<(touch $HOME/procsub-injected)" ] && [ ! -e "$HOME/procsub-injected" ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: an expanded <( ) ran: <%s>\n' "$actual"
+    FAILED=$((FAILED + 1))
+fi
+
 # set -v prints each pipeline once before it runs, also through an alias.
 check_tree "verbose execution on the tree" "say hi
 hi
