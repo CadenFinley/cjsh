@@ -613,42 +613,18 @@ void Parser::set_shell(Shell* new_shell) {
     ensure_parsers_initialized();
 }
 
-// retain one prepared buffer for the next matching parse. the returned reference
-// is borrowed: nested parsing can replace or consume it, so validation callers
-// needing stable lines must copy them before re-entering the parser.
-const std::vector<std::string>& Parser::prepare_interactive_input(const std::string& script) {
-    auto lines = parse_into_lines(script);
-    prepared_input = PreparedInput{script, std::move(lines)};
-    return prepared_input->lines;
-}
-
 // split physical input into logical chunks without executing commands. quotes,
-// continuations, groups, and heredoc bodies must survive this stage so interpreter
-// dispatch and interactive completeness checks see the same boundaries.
+// continuations, groups, and heredoc bodies must survive for interpreter dispatch.
 std::vector<std::string> Parser::parse_into_lines(const std::string& source) {
-    bool incomplete_documents = false;
     std::string rewritten = source.find("$'") != std::string::npos ? source : "";
     if (config::is_posix_mode() && source.find("<<") != std::string::npos) {
         std::map<std::string, std::string> documents;
-        rewritten =
-            CommandPreprocessor::process_here_documents(source, documents, &incomplete_documents);
+        rewritten = CommandPreprocessor::process_here_documents(source, documents);
         for (auto& [placeholder, content] : documents) {
             current_here_docs[placeholder] = std::move(content);
         }
     }
     const std::string& script = rewritten.empty() ? source : rewritten;
-    // consume rather than retain the prepared snapshot. a subsequent nested parse
-    // must not reuse stale lines after preprocessing has changed heredoc state.
-    if (prepared_input) {
-        auto prepared = std::move(*prepared_input);
-        prepared_input.reset();
-        if (prepared.source == script) {
-            return std::move(prepared.lines);
-        }
-    }
-    // expose incomplete heredocs separately from ordinary line structure so the
-    // editor or streaming stdin reader knows it must collect more body text.
-    incomplete_here_document = incomplete_documents;
     std::vector<std::string> lines;
 
     lines.reserve(std::min(script.length() / 30 + 2, size_t(64)));
@@ -1054,7 +1030,6 @@ std::vector<std::string> Parser::parse_into_lines(const std::string& source) {
             start = script.size();
         } else {
             std::string tail{script.substr(start)};
-            incomplete_here_document = true;
             if (!tail.empty() && tail.back() == '\r') {
                 tail.pop_back();
             }
@@ -2127,8 +2102,6 @@ std::vector<Command> Parser::parse_pipeline(const std::string& command) {
 // data to the resulting commands. markers are internal transport, not filenames
 // that should ever be opened by the execution layer.
 std::vector<Command> Parser::parse_pipeline_with_preprocessing(const std::string& command) {
-    // preprocessing can replace heredoc placeholders retained by the input splitter.
-    prepared_input.reset();
     auto preprocessed = CommandPreprocessor::preprocess(command);
 
     for (const auto& pair : preprocessed.here_documents) {

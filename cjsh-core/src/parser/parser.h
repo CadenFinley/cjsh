@@ -115,10 +115,6 @@ class Parser {
     HistoryExpansionResult perform_history_expansion(const std::string& command) const;
 
     std::vector<std::string> parse_into_lines(const std::string& source);
-    const std::vector<std::string>& prepare_interactive_input(const std::string& script);
-    bool awaiting_here_document() const {
-        return incomplete_here_document;
-    }
     // The here-document bodies by placeholder. A body that starts with __EXPAND__
     // gets parameter and command expansion when its command runs.
     std::map<std::string, std::string>& here_documents() {
@@ -168,12 +164,6 @@ class Parser {
     std::unordered_map<std::string, std::string> env_vars;
     Shell* shell = nullptr;
     std::map<std::string, std::string> current_here_docs;
-    struct PreparedInput {
-        std::string source;
-        std::vector<std::string> lines;
-    };
-    std::optional<PreparedInput> prepared_input;
-    bool incomplete_here_document = false;
     // Cache only lexical structure, before aliases, variables, IFS, or globbing.
     std::unordered_map<std::string, std::vector<std::string>> command_tokens;
     bool command_tokens_extglob = false;

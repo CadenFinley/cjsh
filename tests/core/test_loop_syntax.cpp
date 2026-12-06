@@ -38,6 +38,7 @@
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
+#include "syntax_parser.h"
 #include "test_support.h"
 
 std::unique_ptr<Shell> shell;
@@ -119,42 +120,40 @@ void test_validation_and_continuation() {
            "normal mode rejects in as a loop variable after switching from POSIX mode");
 }
 
-void test_prepared_input_execution() {
-    auto* parser = shell->get_parser();
+void test_input_completeness_and_execution() {
     auto* interpreter = shell->get_interpreter();
+    const auto is_complete = [](const std::string& source) {
+        syntax::CompletenessCheck check;
+        return check.complete(source, syntax::current_grammar_rules());
+    };
     const std::string loop = "for item in one two; do PREPARED_RESULT=$item; done";
-    expect(!interpreter->needs_additional_input(parser->prepare_interactive_input(loop)),
-           "prepared loop is complete");
+    expect(is_complete(loop), "loop is complete");
     expect(
         shell->execute(loop) == 0 && cjsh_env::get_shell_variable_value("PREPARED_RESULT") == "two",
-        "prepared loop executes its final iteration");
+        "loop executes its final iteration");
 
     const std::string substituted_loop =
         "for item in $(printf 'three four'); do PREPARED_RESULT=$item; done";
-    expect(
-        !interpreter->needs_additional_input(parser->prepare_interactive_input(substituted_loop)),
-        "prepared loop with command substitution is complete");
+    expect(is_complete(substituted_loop), "loop with command substitution is complete");
     expect(shell->execute(substituted_loop) == 0 &&
                cjsh_env::get_shell_variable_value("PREPARED_RESULT") == "four",
-           "prepared loop expands command substitution before iterating");
+           "loop expands command substitution before iterating");
 
-    const std::string heredoc = "read PREPARED_RESULT <<EOF\noriginal\nEOF";
-    expect(!interpreter->needs_additional_input(parser->prepare_interactive_input(heredoc)),
-           "prepared heredoc is complete");
+    const std::string heredoc = "read PREPARED_RESULT <<EOF\noriginal\nEOF\n";
+    expect(is_complete(heredoc), "here-document is complete");
     expect(shell->execute("read HOOK_RESULT <<EOF\nhook\nEOF") == 0,
            "intervening hook executes a different heredoc");
     expect(shell->execute(heredoc) == 0 &&
                cjsh_env::get_shell_variable_value("PREPARED_RESULT") == "original",
-           "intervening parsing cannot replace the prepared command's heredoc");
+           "intervening parsing cannot replace the command's here-document");
 
-    const std::string expansion = "read PREPARED_RESULT <<EOF\n$PREPARED_SOURCE\nEOF";
+    const std::string expansion = "read PREPARED_RESULT <<EOF\n$PREPARED_SOURCE\nEOF\n";
     (void)cjsh_env::set_shell_variable_value("PREPARED_SOURCE", "before");
-    expect(!interpreter->needs_additional_input(parser->prepare_interactive_input(expansion)),
-           "heredoc analysis leaves expansion for execution");
+    expect(is_complete(expansion), "here-document is complete before value expansion");
     (void)cjsh_env::set_shell_variable_value("PREPARED_SOURCE", "after");
     expect(shell->execute(expansion) == 0 &&
                cjsh_env::get_shell_variable_value("PREPARED_RESULT") == "after",
-           "prepared syntax reads the current variable value");
+           "here-document expands the current variable value");
 
     const std::vector<std::string> extension = {"function prepared_fn() { :; }"};
     config::set_shell_dialect(config::ShellDialect::Cjsh);
@@ -214,7 +213,7 @@ int main() {
 
     test_validation_and_continuation();
     test_runtime_guards_without_validation();
-    test_prepared_input_execution();
+    test_input_completeness_and_execution();
     shell.reset();
     std::printf("Loop syntax: %zu checks, %zu failures\n", checks, failures);
     return failures == 0 ? 0 : 1;
