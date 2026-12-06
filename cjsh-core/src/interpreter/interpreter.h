@@ -229,7 +229,6 @@ class ShellScriptInterpreter {
                                   std::string_view terminator, size_t pipeline_line);
     void expand_arguments(const syntax::Command& command, std::string_view source,
                           cjsh::FunctionRef<void(size_t, std::string, size_t)> emit);
-    std::optional<int> try_execute_quick_command(const std::string& command);
 
     size_t current_line_number = 1;
     std::optional<int> last_substitution_exit_status;
@@ -271,9 +270,8 @@ class ShellScriptInterpreter {
     int execute_arithmetic_command(const std::string& expression, bool negate);
     int execute_compound(const syntax::Command& command, std::string_view source, size_t line);
     int execute_subshell_body(cjsh::FunctionRef<int()> body);
-    // Expand the parts of word that start at or after begin, for a value that gets
-    // no field splitting and no pathname expansion. False when a part needs the
-    // legacy expansion.
+    // Expand word parts after begin without field splitting or pathname expansion.
+    // Return false when the tree does not support a part.
     std::string expand_match_word(const syntax::Word& word, std::string_view source, bool pattern);
     std::string expand_tree_parameter(
         const syntax::WordPart& part, std::string_view source, bool quoted,
@@ -288,12 +286,8 @@ class ShellScriptInterpreter {
                            std::string& out);
     bool expand_value_part(const syntax::WordPart& part, std::string_view source, bool quoted,
                            std::string& out);
-    // Run a command that has only assignments from its word parts. No value when the
-    // command needs the legacy bridge.
     std::optional<int> try_tree_assignments(const syntax::Command& command, std::string_view source,
                                             bool redirections_applied = false);
-    // Expand a word into fields: field splitting of unquoted expansions and pathname
-    // expansion. Call only when word_fields_supported is true for the word.
     std::vector<std::string> expand_word_fields(const syntax::Word& word, std::string_view source);
     // expand_value_part writes nothing for this part, which an append already holds.
     const syntax::WordPart* skipped_part_ = nullptr;

@@ -37,9 +37,7 @@
 #include <utility>
 #include <vector>
 
-#include "error_out.h"
 #include "parser_utils.h"
-#include "readonly_command.h"
 
 namespace function_evaluator {
 

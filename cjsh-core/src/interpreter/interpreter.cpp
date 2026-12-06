@@ -58,7 +58,6 @@
 
 #include "arithmetic_evaluator.h"
 #include "builtin.h"
-#include "case_evaluator.h"
 #include "command_substitution_evaluator.h"
 #include "coproc_command.h"
 #include "error_out.h"
@@ -88,17 +87,9 @@
 #include "wait_status_utils.h"
 
 using shell_script_interpreter::detail::collect_pending_signal_exit_code;
-using shell_script_interpreter::detail::compound_pipeline_stage_end;
-using shell_script_interpreter::detail::contains_token;
-using shell_script_interpreter::detail::control_flow_pending;
 using shell_script_interpreter::detail::is_readable_file;
 using shell_script_interpreter::detail::is_terminating_signal_exit_code;
-using shell_script_interpreter::detail::process_line_for_validation;
 using shell_script_interpreter::detail::run_err_trap;
-using shell_script_interpreter::detail::set_last_err_trap_handled;
-using shell_script_interpreter::detail::set_last_errexit_exempt;
-using shell_script_interpreter::detail::should_skip_line;
-using shell_script_interpreter::detail::strip_inline_comment;
 using shell_script_interpreter::detail::trim;
 
 // coordinate evaluation rather than treating parsing as a single up-front pass.
@@ -818,26 +809,6 @@ int ShellScriptInterpreter::execute_cjsh_script(const std::string& path) {
     std::stringstream buffer;
     buffer << file.rdbuf();
     return execute_source(buffer.str());
-}
-
-// bypass pipeline construction only for text without compound-command syntax.
-// parse_command still performs expansion, so a successful quick path must not be
-// followed by another parse that repeats assignment or substitution side effects.
-std::optional<int> ShellScriptInterpreter::try_execute_quick_command(
-    const std::string& command_text) {
-    if (!parser || command_text.find_first_of("|&;<>!(){}`") != std::string::npos) {
-        return std::nullopt;
-    }
-
-    std::vector<std::string> quick_args = parser->parse_command(command_text);
-    if (quick_args.empty()) {
-        return 0;
-    }
-
-    if (quick_args.front() == "coproc") {
-        return std::nullopt;
-    }
-    return dispatch_arguments(std::move(quick_args));
 }
 
 int ShellScriptInterpreter::dispatch_arguments(std::vector<std::string> quick_args) {

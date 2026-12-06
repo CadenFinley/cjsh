@@ -50,7 +50,6 @@
 #include <vector>
 
 #include "builtin.h"
-#include "command_preprocessor.h"
 #include "delimiter_state.h"
 #include "error_out.h"
 #include "expansion_engine.h"
@@ -563,13 +562,6 @@ void Parser::set_shell(Shell* new_shell) {
 // continuations, groups, and heredoc bodies must survive for interpreter dispatch.
 std::vector<std::string> Parser::parse_into_lines(const std::string& source) {
     std::string rewritten = source.find("$'") != std::string::npos ? source : "";
-    if (config::is_posix_mode() && source.find("<<") != std::string::npos) {
-        std::map<std::string, StoredHereDocument> documents;
-        rewritten = CommandPreprocessor::process_here_documents(source, documents);
-        for (auto& [placeholder, content] : documents) {
-            current_here_docs[placeholder] = std::move(content);
-        }
-    }
     const std::string& script = rewritten.empty() ? source : rewritten;
     std::vector<std::string> lines;
 
@@ -580,32 +572,23 @@ std::vector<std::string> Parser::parse_into_lines(const std::string& source) {
     bool in_quotes = false;
     char quote_char = '\0';
     bool in_here_doc = false;
-    bool strip_tabs = false;
-    bool here_doc_expand = true;
     size_t here_doc_operator_pos = std::string::npos;
     size_t here_doc_operator_len = 0;
     size_t here_doc_delim_end_pos = std::string::npos;
     std::string here_doc_delimiter;
     here_doc_delimiter.reserve(32);
-    std::string here_doc_content;
-
-    here_doc_content.reserve(512);
     std::string current_here_doc_line;
     current_here_doc_line.reserve(128);
 
     bool line_is_comment = false;
     bool in_parameter_brace = false;
 
-    // replace a collected body with a private placeholder while retaining whether
-    // its delimiter permits expansion. later pipeline preprocessing reconnects the
-    // stored body to a redirection rather than treating it as more command text.
+    // Replace each here-document body with a placeholder for syntax validation.
     auto add_here_doc_placeholder_line = [&](std::string before, const std::string& rest) {
         std::string placeholder;
         placeholder.reserve(32);
         placeholder = "HEREDOC_PLACEHOLDER_";
         placeholder += std::to_string(lines.size());
-
-        current_here_docs[placeholder] = {std::move(here_doc_content), here_doc_expand};
 
         std::string segment = std::move(before);
         segment.reserve(segment.size() + placeholder.size() + rest.size() + 2);
@@ -785,10 +768,7 @@ std::vector<std::string> Parser::parse_into_lines(const std::string& source) {
         here_doc_operator_len = 0;
         here_doc_delim_end_pos = std::string::npos;
         in_here_doc = false;
-        strip_tabs = false;
-        here_doc_expand = true;
         here_doc_delimiter.clear();
-        here_doc_content.clear();
         current_here_doc_line.clear();
     };
 
@@ -804,18 +784,6 @@ std::vector<std::string> Parser::parse_into_lines(const std::string& source) {
                     process_here_doc_segment(segment_view);
                     reset_here_doc_state();
                     start = i + 1;
-                } else {
-                    std::string line_to_add = current_here_doc_line;
-                    if (strip_tabs) {
-                        size_t first_non_tab = line_to_add.find_first_not_of('\t');
-                        if (first_non_tab != std::string::npos) {
-                            line_to_add = line_to_add.substr(first_non_tab);
-                        } else {
-                            line_to_add.clear();
-                        }
-                    }
-                    here_doc_content += line_to_add;
-                    here_doc_content += '\n';
                 }
                 current_here_doc_line.clear();
             } else {
@@ -922,10 +890,7 @@ std::vector<std::string> Parser::parse_into_lines(const std::string& source) {
                 here_doc_operator_len = parsed_header.operator_length;
                 here_doc_delim_end_pos = parsed_header.delimiter_end;
                 here_doc_delimiter = parsed_header.delimiter;
-                here_doc_expand = parsed_header.expand;
                 in_here_doc = true;
-                strip_tabs = parsed_header.strip_tabs;
-                here_doc_content.clear();
                 current_here_doc_line.clear();
                 continue;
             }
@@ -2031,86 +1996,6 @@ std::vector<Command> Parser::parse_pipeline(const std::string& command) {
 
     if (pipeline_negated && !commands.empty()) {
         commands[0].negate_pipeline = true;
-    }
-
-    return commands;
-}
-
-// translate groups and heredocs into parser-friendly markers, then restore body
-// data to the resulting commands. markers are internal transport, not filenames
-// that should ever be opened by the execution layer.
-std::vector<Command> Parser::parse_pipeline_with_preprocessing(const std::string& command) {
-    auto preprocessed = CommandPreprocessor::preprocess(command);
-
-    for (const auto& pair : preprocessed.here_documents) {
-        current_here_docs[pair.first] = pair.second;
-    }
-
-    auto transform_group_marker = [&preprocessed](const std::string& marker,
-                                                  const std::string& builtin_name) {
-        const std::string& text = preprocessed.processed_text;
-        size_t lead = text.find_first_not_of(" \t\r\n");
-        if (lead == std::string::npos) {
-            return;
-        }
-
-        if (text.compare(lead, marker.size(), marker) != 0) {
-            return;
-        }
-
-        size_t brace_pos = lead + marker.size() - 1;
-        size_t close_pos = find_matching_brace(text, brace_pos);
-        if (close_pos == std::string::npos) {
-            return;
-        }
-
-        size_t content_start = brace_pos + 1;
-        std::string group_content = text.substr(content_start, close_pos - content_start);
-        std::string remaining = text.substr(close_pos + 1);
-
-        auto escape_double_quotes = [](const std::string& s) {
-            std::string out;
-            out.reserve(s.size() + 16);
-            for (char c : s) {
-                if (c == '"' || c == '\\') {
-                    out += '\\';
-                }
-                out += c;
-            }
-            return out;
-        };
-
-        std::string rebuilt =
-            builtin_name + " \"" + escape_double_quotes(group_content) + "\"" + remaining;
-
-        std::string prefix = text.substr(0, lead);
-        preprocessed.processed_text = prefix + rebuilt;
-    };
-
-    transform_group_marker("SUBSHELL{", "__INTERNAL_SUBSHELL__");
-    transform_group_marker("BRACEGROUP{", "__INTERNAL_BRACE_GROUP__");
-
-    std::vector<Command> commands = parse_pipeline(preprocessed.processed_text);
-
-    // materialize heredoc contents after parsing has attached each placeholder to
-    // its command. Only an unquoted delimiter permits expansion.
-    for (auto& cmd : commands) {
-        for (auto& redirection : cmd.redirection_order) {
-            if (redirection.type != CommandRedirectionType::Input &&
-                redirection.type != CommandRedirectionType::HereDoc) {
-                continue;
-            }
-            auto it = current_here_docs.find(redirection.value);
-            if (it == current_here_docs.end()) {
-                continue;
-            }
-            std::string content = it->second.body;
-            if (it->second.expand && shell && shell->get_interpreter()) {
-                shell->get_interpreter()->expand_here_document(content);
-            }
-            redirection.type = CommandRedirectionType::HereDoc;
-            redirection.value = std::move(content);
-        }
     }
 
     return commands;

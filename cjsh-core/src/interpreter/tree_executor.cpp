@@ -63,7 +63,6 @@
 #include "grammar_rules.h"
 #include "interpreter.h"
 #include "interpreter_utils.h"
-#include "loop_evaluator.h"
 #include "numeric_utils.h"
 #include "parameter_utils.h"
 #include "parser.h"
@@ -85,6 +84,29 @@ bool scalar_operator(std::string_view text);
 std::string_view tilde_prefix(const syntax::Word& word, std::string_view source);
 std::optional<std::string> tilde_home(std::string_view prefix);
 bool word_fields_supported(const syntax::Word& word, std::string_view source);
+
+std::optional<size_t> parse_select_choice(std::string_view reply, size_t item_count) {
+    while (!reply.empty() && std::isspace(static_cast<unsigned char>(reply.front()))) {
+        reply.remove_prefix(1);
+    }
+    while (!reply.empty() && std::isspace(static_cast<unsigned char>(reply.back()))) {
+        reply.remove_suffix(1);
+    }
+    if (reply.empty() || !std::all_of(reply.begin(), reply.end(), [](char ch) {
+            return std::isdigit(static_cast<unsigned char>(ch)) != 0;
+        })) {
+        return std::nullopt;
+    }
+    try {
+        const size_t parsed = std::stoull(std::string(reply));
+        if (parsed == 0 || parsed > item_count) {
+            return std::nullopt;
+        }
+        return parsed - 1;
+    } catch (const std::exception&) {
+        return std::nullopt;
+    }
+}
 
 // A change to the source text of a pipeline before it goes to the legacy executor.
 // With keep set, the text stays as written. Otherwise, it becomes replacement.
@@ -646,17 +668,7 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
                                               const std::string* validation) {
     std::vector<Edit> edits;
     EditCollector(source, edits).list(list);
-    // Each here-document becomes "< placeholder", with its body in the legacy parser.
-    std::vector<std::string> placeholders;
-    struct PlaceholderScope {
-        Parser* parser;
-        std::vector<std::string>& names;
-        ~PlaceholderScope() {
-            for (const auto& name : names) {
-                (void)parser->here_documents().erase(name);
-            }
-        }
-    } placeholder_scope{parser, placeholders};
+    // Keep here-document bodies out of the validation text.
     for (const auto& item : list.items) {
         for (const auto& pipeline : item.and_or.pipelines) {
             for (const auto& command : pipeline.commands) {
@@ -671,10 +683,6 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
                                               : redirection.fd >= 0 ? std::to_string(redirection.fd)
                                                                     : "";
                     replacement += "< " + name;
-                    parser->here_documents()[name] = {
-                        here_document_body(source, *redirection.here_document),
-                        !redirection.here_document->quoted};
-                    placeholders.push_back(std::move(name));
                     edits.push_back({redirection.span.begin, redirection.span.end, false,
                                      std::move(replacement)});
                 }
@@ -1470,8 +1478,7 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
                     }
                     // A number outside the list selects nothing.
                     std::string selected_value;
-                    if (auto selected_index =
-                            loop_evaluator::parse_select_choice(reply, items.size())) {
+                    if (auto selected_index = parse_select_choice(reply, items.size())) {
                         selected_value = items[*selected_index];
                     }
                     assign_loop_variable(command.name, selected_value);

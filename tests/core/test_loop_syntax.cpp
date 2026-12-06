@@ -35,7 +35,6 @@
 
 #include "grammar_rules.h"
 #include "interpreter.h"
-#include "loop_evaluator.h"
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
@@ -165,45 +164,31 @@ void test_input_completeness_and_execution() {
     config::set_shell_dialect(config::ShellDialect::Cjsh);
 }
 
-void test_runtime_guards_without_validation() {
-    // Exercise the evaluators directly: nested/prevalidated execution must also
-    // diagnose malformed headers without running either body or trailing commands.
+void test_cli_rejects_malformed_loop_without_running_body() {
     const std::vector<std::string> headers = {
-        "for in in one",    "select in in one",
-        "for i n one",      "for i n $(echo one)",
-        "for 1i in one",    "for \"i\" in one",
-        "for i \"in\" one", "for",
-        "for ((i=0; i<2))", "for ((i=0; i<2; i++)) extra",
-        "select i n one",   "select i n $(echo one)",
-        "select 1i in one", "select $name in one",
-        "select",           "select i in",
-    };
+        "for in in one", "select in in one", "for i n one", "for i n $(echo one)",
+        "for 1i in one", "for \"i\" in one", "for i \"in\" one", "for",
+        "for ((i=0; i<2))", "for ((i=0; i<2; i++)) extra", "select i n one",
+        "select i n $(echo one)", "select 1i in one", "select $name in one", "select",
+        "select i in"};
     for (const auto& header : headers) {
-        for (bool multiline : {false, true}) {
-            const std::vector<std::string> lines =
-                multiline ? std::vector<std::string>{header + "; do", ":", "done"}
-                          : std::vector<std::string>{header + "; do :; done; echo TRAILING"};
-            size_t index = 0;
-            int calls = 0;
-            auto body = [&](const std::vector<std::string>&) { return ++calls; };
-            auto trailing = [&](const std::string&) { return ++calls; };
-            std::ostringstream errors;
-            auto* previous = std::cerr.rdbuf(errors.rdbuf());
-            int rc = header.rfind("for", 0) == 0
-                         ? loop_evaluator::handle_for_block(lines, index, body, nullptr, trailing,
-                                                            shell->get_parser())
-                         : loop_evaluator::handle_select_block(lines, index, body, trailing,
-                                                               shell->get_parser());
-            std::cerr.rdbuf(previous);
-
-            expect(rc == 2, "runtime syntax status for " + header);
-            expect(errors.str().find("syntax error") != std::string::npos,
-                   "runtime diagnostic for " + header);
-            expect(calls == 0, "invalid loop has no body/trailing effects: " + header);
-            if (multiline) {
-                expect(index == 2, "invalid multiline loop consumes its body: " + header);
-            }
-        }
+        cjsh_env::unset_shell_variable_value("PREPARED_LOOP_BODY");
+        cjsh_env::unset_shell_variable_value("PREPARED_LOOP_TRAILING");
+        std::ostringstream errors;
+        auto* previous = std::cerr.rdbuf(errors.rdbuf());
+        const int status = shell->execute(header +
+                                          "; do PREPARED_LOOP_BODY=ran; done; "
+                                          "PREPARED_LOOP_TRAILING=ran");
+        std::cerr.rdbuf(previous);
+        expect(status == 2, "CLI syntax status for " + header);
+        expect(errors.str().find("syntax error") != std::string::npos ||
+                   errors.str().find("runtime error") != std::string::npos,
+               "CLI syntax diagnostic for " + header);
+        expect(cjsh_env::get_shell_variable_value("PREPARED_LOOP_BODY").empty(),
+               "invalid loop body does not run: " + header);
+        expect(cjsh_env::get_shell_variable_value("PREPARED_LOOP_TRAILING").empty(),
+               "commands after invalid loop do not run: " + header);
+        cjsh_env::clear_exit_request();
     }
 }
 
@@ -213,7 +198,7 @@ int main() {
     test_support::initialize_shell(shell);
 
     test_validation_and_continuation();
-    test_runtime_guards_without_validation();
+    test_cli_rejects_malformed_loop_without_running_body();
     test_input_completeness_and_execution();
     shell.reset();
     std::printf("Loop syntax: %zu checks, %zu failures\n", checks, failures);

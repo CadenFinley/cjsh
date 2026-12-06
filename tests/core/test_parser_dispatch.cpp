@@ -333,7 +333,7 @@ void test_repeated_expansion(Parser& parser) {
         expect(
             parser.parse_command(": \"$profile_value\"") == std::vector<std::string>({":", value}),
             "repeated command text expands the current variable value");
-        const auto pipeline = parser.parse_pipeline_with_preprocessing(
+        const auto pipeline = parser.parse_pipeline(
             ": \"$profile_value\" >\"out-$profile_value\"");
         expect(pipeline.size() == 1 && pipeline[0].args == std::vector<std::string>({":", value}) &&
                    pipeline[0].redirection_order.size() == 1 &&
@@ -346,7 +346,7 @@ void test_repeated_expansion(Parser& parser) {
                    std::vector<std::string>({":", value, "arg"}),
                "repeated command text uses current aliases");
         const auto pipeline =
-            parser.parse_pipeline_with_preprocessing("profile_alias 'arg' >/dev/null");
+            parser.parse_pipeline("profile_alias 'arg' >/dev/null");
         expect(pipeline.size() == 1 &&
                    pipeline[0].args == std::vector<std::string>({":", value, "arg"}),
                "repeated pipeline tokens use current aliases");
@@ -359,14 +359,14 @@ void test_repeated_expansion(Parser& parser) {
     expect(parser.parse_command("echo $profile_value") ==
                std::vector<std::string>({"echo", "a", "b c"}),
            "field splitting uses changed IFS");
-    expect(parser.parse_pipeline_with_preprocessing("echo $profile_value >/dev/null")[0].args ==
+    expect(parser.parse_pipeline("echo $profile_value >/dev/null")[0].args ==
                std::vector<std::string>({"echo", "a", "b c"}),
            "pipeline field splitting uses current IFS");
     shell->execute("IFS=' '");
     expect(parser.parse_command("echo $profile_value") ==
                std::vector<std::string>({"echo", "a:b", "c"}),
            "repeated command text does not cache IFS");
-    expect(parser.parse_pipeline_with_preprocessing("echo $profile_value >/dev/null")[0].args ==
+    expect(parser.parse_pipeline("echo $profile_value >/dev/null")[0].args ==
                std::vector<std::string>({"echo", "a:b", "c"}),
            "repeated pipeline tokens do not cache IFS");
     shell->execute("unset IFS");

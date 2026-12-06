@@ -32,7 +32,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
-#include <map>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -41,7 +40,6 @@
 #include <vector>
 
 class Shell;
-#include "command_preprocessor.h"
 #include "expansion_engine.h"
 #include "tokenizer.h"
 #include "variable_expander.h"
@@ -117,9 +115,6 @@ class Parser {
     HistoryExpansionResult perform_history_expansion(const std::string& command) const;
 
     std::vector<std::string> parse_into_lines(const std::string& source);
-    std::map<std::string, StoredHereDocument>& here_documents() {
-        return current_here_docs;
-    }
 
     std::vector<std::string> parse_command(const std::string& cmdline);
     // Reuse lexical words across validation and execution, before live expansion.
@@ -135,7 +130,6 @@ class Parser {
     void expand_env_vars_selective(std::string& arg);
     long long evaluate_arithmetic(const std::string& expr);
 
-    std::vector<Command> parse_pipeline_with_preprocessing(const std::string& command);
 
     void set_aliases(const std::unordered_map<std::string, std::string>& new_aliases);
 
@@ -162,7 +156,6 @@ class Parser {
     std::unordered_map<std::string, std::string> aliases;
     std::unordered_map<std::string, std::string> env_vars;
     Shell* shell = nullptr;
-    std::map<std::string, StoredHereDocument> current_here_docs;
     // Cache only lexical structure, before aliases, variables, IFS, or globbing.
     std::unordered_map<std::string, std::vector<std::string>> command_tokens;
     bool command_tokens_extglob = false;
