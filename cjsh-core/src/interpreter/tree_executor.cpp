@@ -58,6 +58,7 @@
 #include "interpreter.h"
 #include "interpreter_utils.h"
 #include "loop_evaluator.h"
+#include "numeric_utils.h"
 #include "parser.h"
 #include "parser_utils.h"
 #include "readonly_command.h"
@@ -348,6 +349,59 @@ std::string render(std::string_view source, size_t begin, size_t end,
         }
     }
     return text;
+}
+
+std::optional<CommandRedirectionType> tree_redirection_type(const syntax::Redirection& redirect,
+                                                            std::string_view source) {
+    using Type = CommandRedirectionType;
+    if (!redirect.fd_variable.empty()) {
+        return std::nullopt;
+    }
+    if (redirect.here_document) {
+        if (redirect.here_document->quoted && redirect.fd <= STDIN_FILENO) {
+            return Type::HereDoc;
+        }
+        return std::nullopt;
+    }
+    if (!match_word_supported(redirect.target, source)) {
+        return std::nullopt;
+    }
+    const int fd = redirect.fd;
+    if (redirect.op == "<") {
+        return fd == -1 || fd == STDIN_FILENO ? Type::Input : Type::FdInput;
+    }
+    if (redirect.op == ">") {
+        return fd == -1 || fd == STDOUT_FILENO ? Type::Output
+               : fd == STDERR_FILENO           ? Type::StderrOutput
+                                               : Type::FdOutput;
+    }
+    if (redirect.op == ">>" && (fd == -1 || fd == STDOUT_FILENO || fd == STDERR_FILENO)) {
+        return fd == STDERR_FILENO ? Type::StderrAppend : Type::Append;
+    }
+    if (redirect.op == ">|" && (fd == -1 || fd == STDOUT_FILENO)) {
+        return Type::ForceOutput;
+    }
+    if (redirect.op == "<>") {
+        return Type::ReadWrite;
+    }
+    if (redirect.op == "&>") {
+        return Type::BothOutput;
+    }
+    if (redirect.op == "<<<" && fd <= STDIN_FILENO) {
+        return Type::HereDoc;
+    }
+    if (redirect.op == ">&" || redirect.op == "<&") {
+        const auto span = redirect.target.span;
+        const auto target = source.substr(span.begin, span.end - span.begin);
+        if (target == "-") {
+            return Type::Close;
+        }
+        int descriptor = -1;
+        if (numeric_utils::parse_int_strict(target, descriptor) && descriptor >= 0) {
+            return Type::Duplicate;
+        }
+    }
+    return std::nullopt;
 }
 
 // These commands apply errexit and ERR while executing their bodies.
@@ -796,11 +850,16 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
             if (!pipeline.commands.empty() &&
                 (pipeline.span.begin == pipeline.commands.front().span.begin ||
                  source[pipeline.span.begin] == '!') &&
-                std::all_of(pipeline.commands.begin(), pipeline.commands.end(),
-                            [&](const syntax::Command& stage) {
-                                return stage.redirections.empty() &&
-                                       can_expand_arguments(stage, source);
-                            })) {
+                std::all_of(
+                    pipeline.commands.begin(), pipeline.commands.end(),
+                    [&](const syntax::Command& stage) {
+                        return can_expand_arguments(stage, source) &&
+                               std::all_of(
+                                   stage.redirections.begin(), stage.redirections.end(),
+                                   [&](const auto& redirect) {
+                                       return tree_redirection_type(redirect, source).has_value();
+                                   });
+                    })) {
                 next_block_line_base = pipeline_line;
                 last_code = with_validated_input({}, false, true, nullptr, [&](bool) {
                     if (auto signal =
@@ -965,7 +1024,8 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
             args.push_back(std::move(value));
         });
     };
-    if (pipeline.commands.size() == 1 && !pipeline.negated && terminator.empty()) {
+    if (pipeline.commands.size() == 1 && !pipeline.negated && terminator.empty() &&
+        pipeline.commands.front().redirections.empty()) {
         std::vector<std::string> args;
         arguments(pipeline.commands.front(), args);
         return dispatch_arguments(std::move(args));
@@ -973,6 +1033,29 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
     std::vector<Command> stages(pipeline.commands.size());
     for (size_t i = 0; i < stages.size(); ++i) {
         arguments(pipeline.commands[i], stages[i].args);
+        for (const auto& redirect : pipeline.commands[i].redirections) {
+            const auto type = *tree_redirection_type(redirect, source);
+            std::string value = redirect.here_document
+                                    ? here_document_body(source, *redirect.here_document)
+                                    : expand_match_word(redirect.target, source, false);
+            int fd = redirect.fd;
+            int target = -1;
+            if (type == CommandRedirectionType::Duplicate ||
+                type == CommandRedirectionType::Close) {
+                if (fd < 0) {
+                    fd = redirect.op == ">&" ? STDOUT_FILENO : STDIN_FILENO;
+                }
+                if (type == CommandRedirectionType::Duplicate) {
+                    (void)numeric_utils::parse_int_strict(value, target);
+                }
+                value.clear();
+            } else if (type == CommandRedirectionType::ReadWrite && fd < 0) {
+                fd = STDIN_FILENO;
+            } else if (redirect.op == "<<<") {
+                value += '\n';
+            }
+            stages[i].add_redirection(type, std::move(value), fd, target);
+        }
         if (i < pipeline.operators.size() && pipeline.operators[i] == "|&") {
             stages[i].add_redirection(CommandRedirectionType::Duplicate, "", STDERR_FILENO,
                                       STDOUT_FILENO);

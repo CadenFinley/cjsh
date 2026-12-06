@@ -627,6 +627,10 @@ check_tree "a recursive function" "55" 'fib() { if [ $1 -le 1 ]; then echo $1; e
 check_tree "a function defined in a function" "inner" 'f() { g() { echo inner; }; }; f; g'
 check_tree "errexit applies to a function status" "" 'set -e; f() { false && true; }; f; echo x'
 
+check "a quoted here-document preserves its first bytes" '__EXPAND__$HOME' 'cat <<"E"
+__EXPAND__$HOME
+E' "command file stdin"
+
 check "case parameter expansion" "value
 pattern" 'x=yes
 case "${x:+present}" in present) echo value;; esac
