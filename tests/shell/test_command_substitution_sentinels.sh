@@ -235,6 +235,16 @@ else
     pass_test "output containing >> has no sentinel leakage"
 fi
 
+# A substitution can produce the same bytes as a former internal marker.
+for dialect in '' '--posix'; do
+    actual=$("$CJSH_PATH" $dialect -c 'a=$(printf "\036__NOENV_END__\036"); b=`printf "\036__NOENV_END__\036"`; echo "${#a} ${#b}"')
+    if [ "$actual" = '15 15' ]; then
+        pass_test "substitution preserves marker bytes in assignments ($dialect)"
+    else
+        fail_test "substitution changed marker bytes in assignments ($dialect): $actual"
+    fi
+done
+
 # Print summary
 echo ""
 echo "================================"

@@ -1442,34 +1442,6 @@ void check_parameter_set(std::string_view name) {
 
 // The text of a part for the legacy expansion, as the bridge writes it: without
 // line continuations, and with each $'...' decoded.
-std::string legacy_part_text(const syntax::WordPart& part, std::string_view source, bool quoted) {
-    std::vector<Edit> edits;
-    syntax::Word word;
-    word.parts.push_back(part);
-    EditCollector(source, edits).word(word);
-    std::sort(edits.begin(), edits.end(),
-              [](const Edit& a, const Edit& b) { return a.begin < b.begin; });
-    std::string text = render(source, part.span.begin, part.span.end, edits);
-    if (!quoted || part.kind != syntax::WordPartKind::Backquote) {
-        return text;
-    }
-    // In double quotes, a backslash in a backquote also quotes " (POSIX). The
-    // legacy expansion sees the backquote alone, so remove that backslash here.
-    std::string out;
-    out.reserve(text.size());
-    for (size_t i = 0; i < text.size(); ++i) {
-        if (text[i] == '\\' && i + 1 < text.size()) {
-            if (text[i + 1] != '"') {
-                out += text[i];
-            }
-            out += text[++i];
-            continue;
-        }
-        out += text[i];
-    }
-    return out;
-}
-
 // The text of the parts of a substitution result without the protection markers.
 std::string without_markers(std::string text) {
     (void)strip_subst_literal_markers(text);
@@ -1624,15 +1596,33 @@ bool ShellScriptInterpreter::expand_value_part(const syntax::WordPart& part,
                        : expand_parameter_expression(std::string(name), quoted);
             return !parameter_expansion_failed();
         }
-        case syntax::WordPartKind::Arithmetic:
+        case syntax::WordPartKind::Arithmetic: {
+            std::vector<Edit> edits;
+            syntax::Word word;
+            word.parts.push_back(part);
+            EditCollector(source, edits).word(word);
+            std::sort(edits.begin(), edits.end(),
+                      [](const Edit& a, const Edit& b) { return a.begin < b.begin; });
+            const auto expression = render(source, part.span.begin, part.span.end, edits);
+            out += without_markers(expand_all_substitutions(
+                expression, [this](const std::string& body) { return execute_source(body); }));
+            return !parameter_expansion_failed();
+        }
         case syntax::WordPartKind::CommandSubstitution:
         case syntax::WordPartKind::Backquote: {
-            // The legacy expansion runs only this part, so its cost does not depend on
-            // the length of the rest of the value.
-            const auto run_body = [this](const std::string& body) { return execute_source(body); };
-            out += without_markers(
-                expand_all_substitutions(legacy_part_text(part, source, quoted), run_body));
-            return !parameter_expansion_failed();
+            const auto run = [this](const std::string& body) {
+                return shell->get_shell_option(ShellOption::Errtrace) ? shell->execute(body)
+                                                                      : execute_source(body);
+            };
+            auto capture = CommandSubstitutionEvaluator::create_command_executor(run);
+            const auto [value, status] =
+                capture(part.kind == syntax::WordPartKind::Backquote
+                            ? part.unescaped_text
+                            : std::string(text.substr(2, text.size() - 3)));
+            last_substitution_exit_status = status;
+            pending_assignment_exit_status = status;
+            out += value;
+            return true;
         }
         default:
             return false;
@@ -2101,11 +2091,6 @@ std::vector<std::string> ShellScriptInterpreter::expand_word_fields(const syntax
                                 : std::string(" \t\n");
     FieldBuilder fields(ifs);
     const auto positional = [] { return flags::get_positional_parameters(); };
-    const auto run_body = [this](const std::string& body) { return execute_source(body); };
-    const auto substitute = [&](const syntax::WordPart& part, bool quoted) {
-        return without_markers(
-            expand_all_substitutions(legacy_part_text(part, source, quoted), run_body));
-    };
     const auto joined = [&](const std::vector<std::string>& values) {
         std::string out;
         for (size_t i = 0; i < values.size(); ++i) {
@@ -2274,7 +2259,8 @@ std::vector<std::string> ShellScriptInterpreter::expand_word_fields(const syntax
             case syntax::WordPartKind::Arithmetic:
             case syntax::WordPartKind::CommandSubstitution:
             case syntax::WordPartKind::Backquote: {
-                const std::string value = substitute(part, quoted);
+                std::string value;
+                (void)expand_value_part(part, source, quoted, value);
                 if (quoted) {
                     fields.quoted(value);
                 } else {
