@@ -1027,6 +1027,8 @@ hi
 same" 'cat <(echo a) | cat; f() { cat "$1"; }; f <(echo fn)
 while read l; do printf "<%s>" "$l"; done < <(printf "x\ny\n"); echo
 echo hi > >(cat); wait; diff <(seq 1 300) <(seq 1 300) && echo same' native
+check_tree "process-substitution FIFO opens survive completed helpers" "done" \
+    'i=0; while [ "$i" -lt 300 ]; do while read line; do :; done < <(printf "x\\n"); i=$((i+1)); done; echo done' native
 # The text of an expansion never runs as a process substitution.
 actual=$("$CJSH_PATH" --no-config -c 'x="<(touch $HOME/procsub-injected)"; cat "$x" 2>/dev/null; /bin/echo "$x"' 2>&1)
 if [ "$actual" = "<(touch $HOME/procsub-injected)" ] && [ ! -e "$HOME/procsub-injected" ]; then

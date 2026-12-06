@@ -88,6 +88,19 @@
 // transitions after launch. parser expansion must not be repeated from display text.
 namespace {
 
+template <typename Action>
+auto with_sigchld_blocked(Action&& action) {
+    int action_errno = 0;
+    auto result = [&] {
+        SignalMask signal_mask(SIGCHLD);
+        auto action_result = action();
+        action_errno = errno;
+        return action_result;
+    }();
+    errno = action_errno;
+    return result;
+}
+
 int extract_exit_code(int status) {
     return wait_status_utils::to_exit_code(status, 1);
 }
@@ -792,12 +805,15 @@ void cleanup_process_substitutions(ProcessSubstitutionResources& resources,
 // descriptor duplication observes the source as it exists at that point, so summary
 // fields cannot replace this sequence. callers decide how to report or unwind errors.
 template <typename ErrorHandler>
-bool apply_ordered_redirections(const Command& cmd, ErrorHandler&& on_error) {
+bool apply_ordered_redirections(
+    const Command& cmd, ErrorHandler&& on_error,
+    const ProcessSubstitutionResources* process_substitution_resources = nullptr) {
     auto fail = [&](ErrorType type, const std::string& message) {
         on_error(type, message);
         return false;
     };
 
+    size_t current_redirection_index = 0;
     auto redirect_file = [&](const std::string& path, int fd, int flags, bool force_overwrite,
                              const std::string& label) {
         if ((flags & O_WRONLY) != 0 && (flags & O_TRUNC) != 0 &&
@@ -806,7 +822,26 @@ bool apply_ordered_redirections(const Command& cmd, ErrorHandler&& on_error) {
                         path + ": cannot overwrite existing file (noclobber is set)");
         }
 
-        auto redirect_result = cjsh_filesystem::redirect_fd(path, fd, flags, force_overwrite);
+        bool is_process_substitution_fifo = false;
+        if (process_substitution_resources) {
+            const size_t substitution_count =
+                std::min(cmd.process_substitutions.size(),
+                         process_substitution_resources->fifo_paths.size());
+            for (size_t i = 0; i < substitution_count; ++i) {
+                const auto& substitution = cmd.process_substitutions[i];
+                if (substitution.destination == ProcessSubstitutionDestination::Redirection &&
+                    substitution.index == current_redirection_index &&
+                    process_substitution_resources->fifo_paths[i] == path) {
+                    is_process_substitution_fifo = true;
+                    break;
+                }
+            }
+        }
+        auto redirect_result = is_process_substitution_fifo ? with_sigchld_blocked([&] {
+            return cjsh_filesystem::redirect_fd(path, fd, flags, force_overwrite);
+        })
+                                                            : cjsh_filesystem::redirect_fd(
+                                                                  path, fd, flags, force_overwrite);
         if (redirect_result.is_error()) {
             return fail(classify_filesystem_error(errno),
                         label + path + ": " + redirect_result.error());
@@ -814,7 +849,9 @@ bool apply_ordered_redirections(const Command& cmd, ErrorHandler&& on_error) {
         return true;
     };
 
-    for (const auto& redirection : cmd.redirection_order) {
+    for (size_t i = 0; i < cmd.redirection_order.size(); ++i) {
+        current_redirection_index = i;
+        const auto& redirection = cmd.redirection_order[i];
         switch (redirection.type) {
             case CommandRedirectionType::ReadWrite:
                 if (!redirect_file(redirection.value, redirection.fd, O_RDWR | O_CREAT, true, "")) {
@@ -2101,7 +2138,8 @@ int Exec::run_with_command_redirections(Command& cmd, const std::function<int()>
 
         std::string redirection_error;
         if (!apply_ordered_redirections(
-                cmd, [&](ErrorType, const std::string& message) { redirection_error = message; })) {
+                cmd, [&](ErrorType, const std::string& message) { redirection_error = message; },
+                &proc_resources)) {
             restore_descriptors(true);
             if (cmd.tree_action) {
                 const std::string source = job_display_text(cmd);
