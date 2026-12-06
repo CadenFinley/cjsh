@@ -1722,8 +1722,9 @@ bool value_part_supported(const syntax::WordPart& part, std::string_view source,
                                value_part_supported(child, source, quoted);
                     });
             }
-            return (part.parts.empty() && is_plain_parameter(braced ? text.substr(2, text.size() - 3)
-                                                                    : text.substr(1))) ||
+            return (part.parts.empty() &&
+                    is_plain_parameter(braced ? text.substr(2, text.size() - 3)
+                                              : text.substr(1))) ||
                    evaluated_parameter(part, text);
         }
         default:
@@ -2656,11 +2657,11 @@ std::vector<std::string> ShellScriptInterpreter::expand_word_fields(const syntax
             }
             case syntax::WordPartKind::DoubleQuoted: {
                 // "$@" alone gives no field without positional parameters.
-                const auto only_text = part.parts.size() == 1 ? source.substr(
-                                                                    part.parts.front().span.begin,
-                                                                    part.parts.front().span.end -
-                                                                        part.parts.front().span.begin)
-                                                              : std::string_view{};
+                const auto only_text =
+                    part.parts.size() == 1
+                        ? source.substr(part.parts.front().span.begin,
+                                        part.parts.front().span.end - part.parts.front().span.begin)
+                        : std::string_view{};
                 const auto only_array = array_fields(only_text);
                 const bool only_all =
                     part.parts.size() == 1 &&
@@ -2765,7 +2766,8 @@ std::vector<std::string> ShellScriptInterpreter::expand_word_fields(const syntax
                     break;
                 }
                 if (!is_field_parameter(name)) {
-                    const std::string value = expand_parameter_expression(std::string(name), quoted);
+                    const std::string value =
+                        expand_parameter_expression(std::string(name), quoted);
                     if (quoted) {
                         fields.quoted(value);
                     } else {
