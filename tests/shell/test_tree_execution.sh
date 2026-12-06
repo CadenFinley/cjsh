@@ -889,6 +889,19 @@ else
     FAILED=$((FAILED + 1))
 fi
 
+touch "$work/nested-foo.txt" "$work/nested-bar.txt"
+actual=$(CJSH_EXECUTION_PATH_LOG="$work/nested-extglob-path" "$CJSH_PATH" --no-config -c \
+    "cd '$work'; shopt -s extglob; x=foo; printf '<%s>' nested-@(\$x|bar).txt")
+if [ "$actual" = "<nested-bar.txt><nested-foo.txt>" ] &&
+    grep -q '^tree$' "$work/nested-extglob-path" &&
+    ! grep -q '^legacy$' "$work/nested-extglob-path"; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: an extended glob with a parameter part (paths <%s>)\nactual: <%s>\n' \
+        "$(sort -u "$work/nested-extglob-path" | tr '\n' ' ')" "$actual"
+    FAILED=$((FAILED + 1))
+fi
+
 check "a command separator distinguishes a subshell from arithmetic" "nested:3" \
     'value=$(( printf nested; )); n=$(( $(printf 2; exit 0) + 1 )); printf "%s:%s" "$value" "$n"' \
     "command file stdin"

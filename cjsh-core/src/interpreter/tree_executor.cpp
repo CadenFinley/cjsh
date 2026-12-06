@@ -2869,7 +2869,11 @@ bool field_part_supported(const syntax::WordPart& part, std::string_view source,
         case syntax::WordPartKind::ProcessSubstitution:
             return !quoted;
         case syntax::WordPartKind::ExtendedGlob:
-            return config::extglob_enabled && !quoted && part.parts.empty();
+            return config::extglob_enabled && !quoted &&
+                   std::all_of(part.parts.begin(), part.parts.end(),
+                               [&](const syntax::WordPart& inner) {
+                                   return field_part_supported(inner, source, false);
+                               });
         case syntax::WordPartKind::DoubleQuoted:
             return std::all_of(part.parts.begin(), part.parts.end(),
                                [&](const syntax::WordPart& inner) {
@@ -3067,14 +3071,37 @@ std::vector<std::string> ShellScriptInterpreter::expand_word_fields(const syntax
             source.substr(part.span.begin, part.span.end - part.span.begin);
         switch (part.kind) {
             case syntax::WordPartKind::Literal:
-            case syntax::WordPartKind::ExtendedGlob:
                 if (quoted) {
                     fields.quoted(text);
                 } else {
                     fields.literal(text);
-                    if (part.kind == syntax::WordPartKind::ExtendedGlob) {
-                        fields.mark_glob();
+                }
+                break;
+            case syntax::WordPartKind::ExtendedGlob:
+                if (quoted || part.parts.empty()) {
+                    if (quoted) {
+                        fields.quoted(text);
+                    } else {
+                        fields.literal(text);
                     }
+                } else {
+                    fields.literal(text.substr(0, 1));
+                    size_t cursor = part.span.begin + 1;
+                    for (const auto& inner : part.parts) {
+                        if (inner.span.begin > cursor) {
+                            fields.literal(source.substr(cursor, inner.span.begin - cursor));
+                        }
+                        expand_part(inner, false);
+                        cursor = inner.span.end;
+                    }
+                    const size_t end = part.span.end - 1;
+                    if (cursor < end) {
+                        fields.literal(source.substr(cursor, end - cursor));
+                    }
+                    fields.literal(text.substr(text.size() - 1));
+                }
+                if (!quoted) {
+                    fields.mark_glob();
                 }
                 break;
             case syntax::WordPartKind::Escape:
