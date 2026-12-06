@@ -794,5 +794,29 @@ x1x2" '{ unset s; s="${s}x"; s="$s"y; s=${s}z; echo "$s"; }
 { x=$(false); x=$((1)); echo $? $x; x=$(false)$((1)); echo $?; }
 { a=a; b=b; c="$a$b"; s=xyz; s=$s"z"; echo $c $s; t=1; t="x${t}x$((t+1))"; echo $t; }'
 
+# C4: appending to a long string takes a time in proportion to the suffix. The
+# legacy expansion copied the whole value several times for each append: twice the
+# appends took about 3.5 times as long. Compare two runs on this machine.
+ratio=$(python3 -c '
+import subprocess, sys, time
+def run(count):
+    script = "s=; i=0; while [ $i -lt %d ]; do s=\"${s}x\"; i=$((i+1)); done; echo ${#s}" % count
+    best = None
+    for _ in range(3):
+        start = time.perf_counter()
+        out = subprocess.run([sys.argv[1], "--no-config", "-c", script], capture_output=True, text=True).stdout
+        elapsed = time.perf_counter() - start
+        if out.strip() != str(count):
+            sys.exit("wrong length " + out)
+        best = elapsed if best is None else min(best, elapsed)
+    return best
+print("%.2f" % (run(40000) / run(20000)))' "$CJSH_PATH")
+if python3 -c 'import sys; sys.exit(0 if float(sys.argv[1]) <= 2.5 else 1)' "$ratio"; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: 40,000 appends take %s times as long as 20,000 (limit 2.5)\n' "$ratio"
+    FAILED=$((FAILED + 1))
+fi
+
 printf 'CJSH_TEST_COUNTS passed=%s failed=%s skipped=0\n' "$PASSED" "$FAILED"
 [ "$FAILED" -eq 0 ]

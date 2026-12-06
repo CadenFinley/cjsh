@@ -1296,6 +1296,9 @@ std::string without_markers(std::string text) {
 bool ShellScriptInterpreter::expand_value_part(const syntax::WordPart& part,
                                                std::string_view source, bool quoted,
                                                std::string& out) {
+    if (&part == skipped_part_) {
+        return true;
+    }
     const std::string_view text = source.substr(part.span.begin, part.span.end - part.span.begin);
     switch (part.kind) {
         case syntax::WordPartKind::Literal:
@@ -1437,6 +1440,53 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(const syntax::Co
     // The status of the last command substitution becomes the status of the command.
     last_substitution_exit_status.reset();
     pending_assignment_exit_status.reset();
+    // name="$name..." appends the rest of the value. A long value then grows in place.
+    if (assignments.size() == 1) {
+        const syntax::Word& word = command.assignments.front();
+        const std::string name = assignments.front().substr(0, assignments.front().size() - 1);
+        const size_t value_begin = word.span.begin + assignments.front().size();
+        const syntax::WordPart* first = nullptr;
+        for (const auto& part : word.parts) {
+            if (part.span.end > value_begin) {
+                first = &part;
+                break;
+            }
+        }
+        if (first != nullptr && first->span.begin == value_begin &&
+            first->kind == syntax::WordPartKind::DoubleQuoted && !first->parts.empty() &&
+            first->parts.front().span.begin == first->span.begin + 1) {
+            first = &first->parts.front();
+        }
+        const std::string_view first_text =
+            first == nullptr
+                ? std::string_view()
+                : source.substr(first->span.begin, first->span.end - first->span.begin);
+        if (first != nullptr && first->kind == syntax::WordPartKind::Parameter &&
+            first->span.begin <= value_begin + 1 &&
+            (first_text == "$" + name || first_text == "${" + name + "}") &&
+            !readonly_manager_is(name)) {
+            std::string suffix;
+            skipped_part_ = first;
+            const bool expanded = expand_word_value(word, source, value_begin, suffix);
+            skipped_part_ = nullptr;
+            if (!expanded || parameter_expansion_failed()) {
+                return set_last_status(1);
+            }
+            // A child that SIGINT ended can make this shell end by SIGINT too.
+            if (auto signal =
+                    shell_script_interpreter::detail::collect_pending_signal_exit_code()) {
+                return set_last_status(*signal);
+            }
+            if (!variable_manager.append_to_variable(name, suffix)) {
+                return set_last_status(1);
+            }
+            const int status =
+                pending_assignment_exit_status.value_or(last_substitution_exit_status.value_or(0));
+            last_substitution_exit_status.reset();
+            pending_assignment_exit_status.reset();
+            return set_last_status(status);
+        }
+    }
     for (size_t i = 0; i < assignments.size(); ++i) {
         const syntax::Word& word = command.assignments[i];
         if (!expand_word_value(word, source, word.span.begin + assignments[i].size(),

@@ -61,6 +61,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ### Fixed
 
+- `s="${s}x"` and `s=$s...` append to a long value in place. 40,000 appends take about 0.1 seconds in each dialect, twice the time of 20,000. Before this change, 20,000 appends took 1.6 seconds natively and 3.3 seconds in `--posix` mode.
 - A command with only assignments in a compound command expands its values from the syntax tree. A value with a parameter next to a quoted part, as in `s="$s"y` or `s=$s"z"`, is now complete. Before this change, native mode dropped the parameter.
 - Let functions read and change local variables declared by their callers, as bash does (dynamic scope).
 - A script continues after a child returns status 130. Ctrl-C still stops the active command line.

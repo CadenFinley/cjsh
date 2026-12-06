@@ -33,6 +33,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -64,6 +65,9 @@ class VariableManager {
     void set_local_variable(const std::string& name, const std::string& value);
     void set_environment_variable(const std::string& name, const std::string& value);
     bool assign_variable(const std::string& target, const std::string& value, bool append = false);
+    // Append suffix to the scalar value of target, as assign_variable with append.
+    // A global scalar grows in place, so the time does not depend on its length.
+    bool append_to_variable(const std::string& target, std::string_view suffix);
     bool assign_global_variable(const std::string& target, const std::string& value,
                                 bool append = false);
     bool assign_array_literal(const std::string& name, const std::vector<std::string>& words,

@@ -36,6 +36,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -144,6 +145,10 @@ class Parser {
 
     void set_env_vars(const std::unordered_map<std::string, std::string>& new_env_vars);
     void set_env_var(const std::string& name, const std::string& value);
+    // Append suffix to the copy of the variable, or set it to value when the copy
+    // does not have the old value.
+    void append_env_var(const std::string& name, const std::string& value, size_t old_size,
+                        std::string_view suffix);
     void unset_env_var(const std::string& name);
 
     void set_shell(Shell* new_shell);

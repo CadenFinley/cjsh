@@ -161,6 +161,25 @@ bool VariableManager::assign_variable(const std::string& target, const std::stri
     return assign_scalar_value(parsed.name, value, append, local_scope);
 }
 
+bool VariableManager::append_to_variable(const std::string& target, std::string_view suffix) {
+    std::string resolved_target = resolve_nameref_reference(target);
+    ParsedArrayReference parsed;
+    if (!parse_array_reference(resolved_target, parsed) || parsed.has_index || !shell ||
+        is_local_variable(parsed.name) || get_global_associative_array(parsed.name) != nullptr ||
+        get_global_array(parsed.name) != nullptr || !has_global_scalar_binding(parsed.name)) {
+        return assign_variable(target, std::string(suffix), true);
+    }
+    auto& value = cjsh_env::env_vars()[parsed.name];
+    const size_t old_size = value.size();
+    value.append(suffix);
+    cjsh_env::mirror_set_to_process_env(parsed.name, value);
+    (void)global_nameref_variables.erase(parsed.name);
+    if (auto* parser = shell->get_parser()) {
+        parser->append_env_var(parsed.name, value, old_size, suffix);
+    }
+    return true;
+}
+
 bool VariableManager::assign_global_variable(const std::string& target, const std::string& value,
                                              bool append) {
     std::string resolved_target = resolve_nameref_reference(target);

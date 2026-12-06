@@ -551,6 +551,16 @@ void Parser::set_env_var(const std::string& name, const std::string& value) {
     env_vars[name] = value;
 }
 
+void Parser::append_env_var(const std::string& name, const std::string& value, size_t old_size,
+                            std::string_view suffix) {
+    auto& copy = env_vars[name];
+    if (copy.size() == old_size) {
+        copy.append(suffix);
+    } else {
+        copy = value;
+    }
+}
+
 void Parser::unset_env_var(const std::string& name) {
     (void)env_vars.erase(name);
 }

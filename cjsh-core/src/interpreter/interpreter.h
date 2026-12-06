@@ -292,6 +292,8 @@ class ShellScriptInterpreter {
     // command needs the legacy bridge.
     std::optional<int> try_tree_assignments(const syntax::Command& command,
                                             std::string_view source);
+    // expand_value_part writes nothing for this part, which an append already holds.
+    const syntax::WordPart* skipped_part_ = nullptr;
     // The compound commands that pipeline stages name, by ID. Each entry lives while
     // its pipeline runs. A forked child keeps a copy.
     struct TreeNode {
