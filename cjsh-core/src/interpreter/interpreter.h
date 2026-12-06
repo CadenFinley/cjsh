@@ -149,7 +149,7 @@ class ShellScriptInterpreter {
     std::vector<std::string> get_function_names() const;
     int invoke_function(const std::vector<std::string>& args);
 
-    bool try_expand_here_document(std::string& body);
+    void expand_here_document(std::string& body);
     std::string expand_parameter_expression(
         const std::string& param_expr, bool quoted = false,
         const std::function<std::string(const std::string&)>& operand_expander = {},

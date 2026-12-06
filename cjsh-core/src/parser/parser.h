@@ -117,7 +117,6 @@ class Parser {
     HistoryExpansionResult perform_history_expansion(const std::string& command) const;
 
     std::vector<std::string> parse_into_lines(const std::string& source);
-    void expand_heredoc_content(std::string& content);
     std::map<std::string, StoredHereDocument>& here_documents() {
         return current_here_docs;
     }

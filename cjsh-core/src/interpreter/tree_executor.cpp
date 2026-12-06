@@ -1103,7 +1103,10 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                 value = expand_match_word(redirect.target, source, false);
             }
             if (redirect.here_document && !redirect.here_document->quoted) {
-                parser->expand_heredoc_content(value);
+                expand_here_document(value);
+                if (parameter_expansion_failed()) {
+                    return 1;
+                }
             }
             int fd = redirect.fd;
             int target = -1;
@@ -1931,30 +1934,23 @@ void check_parameter_set(std::string_view name) {
 
 }  // namespace
 
-bool ShellScriptInterpreter::try_expand_here_document(std::string& body) {
+void ShellScriptInterpreter::expand_here_document(std::string& body) {
     if (body.find_first_of("$`\\") == std::string::npos) {
-        return true;
+        return;
     }
     syntax::Parser reader(body, syntax::with_runtime_extensions(syntax::current_grammar_rules()));
-    syntax::Word word;
-    try {
-        word = reader.here_document_word();
-    } catch (const syntax::SyntaxError&) {
-        return false;
-    }
-    if (!std::all_of(word.parts.begin(), word.parts.end(),
-                     [&](const auto& part) { return value_part_supported(part, body, true); })) {
-        return false;
-    }
+    const auto word = reader.here_document_word();
     std::string expanded;
     expanded.reserve(body.size());
     for (const auto& part : word.parts) {
         if (!expand_value_part(part, body, true, expanded)) {
-            break;
+            if (parameter_expansion_failed()) {
+                return;
+            }
+            throw std::runtime_error("invalid here-document expansion");
         }
     }
     body = std::move(expanded);
-    return true;
 }
 
 std::string ShellScriptInterpreter::expand_tree_parameter(
