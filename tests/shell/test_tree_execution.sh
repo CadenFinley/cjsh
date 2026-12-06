@@ -888,6 +888,9 @@ check_tree "a backquote in double quotes" "q
 [a b]
 q" 'echo "`echo \"q\"`"; for i in "`echo \"a b\"`"; do echo "[$i]"; done; x="`echo \"q\"`" sh -c '"'"'echo "$x"'"'"''
 
+# C4 review: set -u does not report a variable that bash always sets, such as PPID.
+check_tree "set -u with variables that bash always sets" "ok" 'set -u; echo $PPID "x$RANDOM" $LINENO $SECONDS $OPTIND $UID >/dev/null; echo ok'
+
 # C4: appending to a long string takes a time in proportion to the suffix. The
 # legacy expansion copied the whole value several times for each append: twice the
 # appends took about 3.5 times as long. Compare two runs on this machine.

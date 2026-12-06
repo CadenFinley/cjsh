@@ -1330,6 +1330,18 @@ bool value_part_supported(const syntax::WordPart& part, std::string_view source,
     }
 }
 
+// bash always sets these variables. cjsh does not set them yet, and before C4
+// set -u did not report them in native mode.
+bool is_bash_dynamic_variable(std::string_view name) {
+    for (const std::string_view dynamic :
+         {"PPID", "RANDOM", "LINENO", "SECONDS", "UID", "EUID", "BASHPID", "OPTIND"}) {
+        if (name == dynamic) {
+            return true;
+        }
+    }
+    return false;
+}
+
 // With set -u, an unset parameter is an error that ends a non-interactive shell.
 void check_parameter_set(std::string_view name) {
     if (!shell->get_shell_option(ShellOption::Nounset) || name == "@" || name == "*" ||
@@ -1342,9 +1354,13 @@ void check_parameter_set(std::string_view name) {
                     [](char ch) { return std::isdigit(static_cast<unsigned char>(ch)) != 0; })
             ? std::stoul(std::string(name)) <= flags::get_positional_parameter_count()
             : cjsh_env::shell_variable_is_set(std::string(name));
-    if (!set) {
-        throw std::runtime_error(std::string(name) + ": parameter not set");
+    if (set) {
+        return;
     }
+    if (is_bash_dynamic_variable(name)) {
+        return;
+    }
+    throw std::runtime_error(std::string(name) + ": parameter not set");
 }
 
 // The text of a part for the legacy expansion, as the bridge writes it: without
@@ -1457,7 +1473,9 @@ bool ShellScriptInterpreter::expand_value_part(const syntax::WordPart& part,
                 return false;
             }
             check_parameter_set(name);
-            out += expand_parameter_expression(std::string(name), quoted);
+            out += is_bash_dynamic_variable(name)
+                       ? cjsh_env::get_shell_variable_value(std::string(name))
+                       : expand_parameter_expression(std::string(name), quoted);
             return !parameter_expansion_failed();
         }
         case syntax::WordPartKind::Arithmetic:
@@ -1957,6 +1975,8 @@ std::vector<std::string> ShellScriptInterpreter::expand_word_fields(const syntax
                     value = "$" + std::string(name);
                     parser->expand_env_vars(value);
                     value = without_markers(std::move(value));
+                } else if (is_bash_dynamic_variable(name)) {
+                    value = cjsh_env::get_shell_variable_value(std::string(name));
                 } else {
                     value = expand_parameter_expression(std::string(name), quoted);
                 }
