@@ -1576,34 +1576,11 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
             std::vector<std::string> items;
             if (!command.has_in) {
                 items = flags::get_positional_parameters();
-            } else if (std::all_of(command.words.begin(), command.words.end(),
-                                   [&](const syntax::Word& word) {
-                                       return word_fields_supported(word, source);
-                                   })) {
-                // The words expand from their parts, as the words of a simple command.
+            } else {
                 for (const auto& word : command.words) {
                     for (auto& field : expand_word_fields(word, source)) {
                         items.push_back(std::move(field));
                     }
-                }
-            } else if (!command.words.empty()) {
-                std::vector<Edit> edits;
-                EditCollector(source, edits).words(command.words);
-                std::sort(edits.begin(), edits.end(),
-                          [](const Edit& a, const Edit& b) { return a.begin < b.begin; });
-                const std::string text = render(source, command.words.front().span.begin,
-                                                command.words.back().span.end, edits);
-                const auto run_body = [this](const std::string& body) {
-                    return execute_source(body);
-                };
-                CommandSubstitutionEvaluator evaluator(
-                    CommandSubstitutionEvaluator::create_command_executor(run_body));
-                // A fixed command prefix keeps the words out of alias and assignment handling.
-                const std::string prefix = (is_for ? "for " : "select ") + command.name + " in ";
-                auto tokens =
-                    parser->parse_command(prefix + evaluator.expand_substitutions(text).text);
-                if (tokens.size() >= 3) {
-                    items.assign(tokens.begin() + 3, tokens.end());
                 }
             }
             if (parameter_expansion_failed()) {
@@ -1656,33 +1633,7 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
             return status;
         }
         case syntax::CommandKind::Case: {
-            const auto operand = [&](const syntax::Word& word, bool pattern) {
-                if (match_word_supported(word, source)) {
-                    return expand_match_word(word, source, pattern);
-                }
-                std::vector<Edit> edits;
-                EditCollector(source, edits).word(word);
-                std::sort(edits.begin(), edits.end(),
-                          [](const Edit& a, const Edit& b) { return a.begin < b.begin; });
-                std::string text = render(source, word.span.begin, word.span.end, edits);
-                if (text.find_first_of("$`") != std::string::npos) {
-                    text = expand_all_substitutions(
-                        text, [this](const std::string& body) { return execute_source(body); });
-                }
-                if (pattern) {
-                    parser->expand_env_vars(text);
-                    (void)strip_subst_literal_markers(text);
-                } else {
-                    if (text.size() >= 2 && (text.front() == '"' || text.front() == '\'') &&
-                        text.back() == text.front()) {
-                        text = text.substr(1, text.size() - 2);
-                    }
-                    (void)strip_subst_literal_markers(text);
-                    parser->expand_env_vars_selective(text);
-                }
-                return strip_noenv_sentinels(text).first;
-            };
-            const std::string value = operand(command.words.front(), false);
+            const std::string value = expand_match_word(command.words.front(), source, false);
             if (parameter_expansion_failed()) {
                 return 1;
             }
@@ -1691,7 +1642,8 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
             for (const auto& item : command.items) {
                 if (!fall_through) {
                     const auto matches = [&](const syntax::Word& word) {
-                        return pattern_matcher.matches_pattern(value, operand(word, true), false);
+                        return pattern_matcher.matches_pattern(
+                            value, expand_match_word(word, source, true), false);
                     };
                     if (!std::any_of(item.patterns.begin(), item.patterns.end(), matches)) {
                         continue;
