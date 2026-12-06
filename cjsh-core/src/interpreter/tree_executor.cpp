@@ -1702,6 +1702,9 @@ std::string_view tilde_prefix(const syntax::Word& word, std::string_view source)
     if (text.empty() || text.front() != '~') {
         return {};
     }
+    if (text.find('/') == std::string_view::npos && word.parts.size() > 1) {
+        return {};
+    }
     return text.substr(0, std::min(text.find('/'), text.size()));
 }
 

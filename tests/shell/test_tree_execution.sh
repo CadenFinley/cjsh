@@ -58,6 +58,13 @@ check() {
     done
 }
 
+check "quoted and escaped command word tilde prefixes" "[~][~][~][~/]" \
+    "printf '[%s][%s][%s][%s]' \\~ '~' \"~\" ~\\/" "file stdin command"
+check "quoted username in command word tilde prefixes" \
+    '[~sample][~$LOGNAME]' \
+    "LOGNAME=sample; printf '[%s][%s]' ~\"\$LOGNAME\" ~'\$LOGNAME'" \
+    "file stdin command"
+
 # The fastest of three runs of cjsh with FILE on standard input, in seconds.
 # With "file" as the second argument, cjsh reads FILE as a script instead.
 fastest_stdin_run() {
