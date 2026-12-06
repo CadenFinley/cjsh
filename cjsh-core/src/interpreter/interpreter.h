@@ -70,6 +70,7 @@ class ShellScriptInterpreter {
     // ALIASES_EXPANDED, the text of its complete commands has its aliases expanded.
     int execute_source(const std::string& source, size_t first_line = 0,
                        bool aliases_expanded = false, bool skip_validation = false);
+    int execute_eval(const std::string& source);
     bool needs_additional_input(const std::vector<std::string>& lines);
 
     enum class ErrorCategory : std::uint8_t {
@@ -310,6 +311,7 @@ class ShellScriptInterpreter {
     // The depth of the last block that errexit or a syntax error ended. The tree
     // path stops the rest of its input only after a block that it called itself.
     int input_stop_depth = 0;
+    size_t eval_execution_depth = 0;
     int stop_input(int status);
     static int block_depth();
 };

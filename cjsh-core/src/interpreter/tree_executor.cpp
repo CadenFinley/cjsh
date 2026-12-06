@@ -1139,10 +1139,16 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
                 break;
             }
             print_error({ErrorType::SYNTAX_ERROR, "", parse_error_message(error, failed), {}});
-            if (block_depth() == 0) {
+            if (block_depth() == 0 && eval_execution_depth == 0) {
                 return stop_input(cjsh_env::script_error_exit(2));
             }
-            return config::is_posix_mode() ? stop_input(cjsh_env::posix_error_exit(2)) : 2;
+            if (config::is_posix_mode()) {
+                if (eval_execution_depth != 0) {
+                    return 2;
+                }
+                return stop_input(cjsh_env::posix_error_exit(2));
+            }
+            return 2;
         }
         if (!command) {
             return status;
@@ -1322,6 +1328,17 @@ int ShellScriptInterpreter::execute_conditional(const std::vector<syntax::Word>&
         return negate && status <= 1 ? static_cast<int>(status == 0) : status;
     };
     return evaluate(evaluate, 0, words.size(), 0);
+}
+
+int ShellScriptInterpreter::execute_eval(const std::string& source) {
+    ++eval_execution_depth;
+    struct EvalScope {
+        size_t& depth;
+        ~EvalScope() {
+            --depth;
+        }
+    } scope{eval_execution_depth};
+    return execute_source(source);
 }
 
 int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
