@@ -78,18 +78,8 @@
 #include "syntax_parser.h"
 #include "syntax_tree.h"
 
-// The syntax tree finds each complete command and controls its command lists.
-// The tree executor runs compound commands from tree nodes. It sends pipeline text
-// through the legacy bridge for word expansion and pipeline execution. Here-document
-// bodies reach the legacy parser through placeholders. C4 replaces word expansion.
-// C5 removes the bridge.
-
 namespace {
 
-bool can_expand_arguments(const syntax::Command& command, std::string_view source,
-                          bool accepts_computed_name);
-bool match_word_supported(const syntax::Word& word, std::string_view source);
-bool redirect_target_supported(const syntax::Word& word, std::string_view source);
 bool process_substitution(const syntax::Word& word);
 bool scalar_operator(std::string_view text);
 std::string_view tilde_prefix(const syntax::Word& word, std::string_view source);
@@ -363,17 +353,10 @@ std::string render(std::string_view source, size_t begin, size_t end,
     return text;
 }
 
-std::optional<CommandRedirectionType> tree_redirection_type(const syntax::Redirection& redirect,
-                                                            std::string_view source) {
+CommandRedirectionType tree_redirection_type(const syntax::Redirection& redirect) {
     using Type = CommandRedirectionType;
-    if (!redirect.fd_variable.empty()) {
-        return std::nullopt;
-    }
     if (redirect.here_document) {
         return Type::HereDoc;
-    }
-    if (!redirect_target_supported(redirect.target, source)) {
-        return std::nullopt;
     }
     const int fd = redirect.fd;
     if (redirect.op == "<") {
@@ -406,7 +389,7 @@ std::optional<CommandRedirectionType> tree_redirection_type(const syntax::Redire
     if (redirect.op == ">&" || redirect.op == "<&") {
         return Type::Duplicate;
     }
-    return std::nullopt;
+    throw std::runtime_error("unsupported redirection: " + redirect.op);
 }
 
 // These commands apply errexit and ERR while executing their bodies.
@@ -910,176 +893,54 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
                 nodes.push_back(id);
                 return std::to_string(id);
             };
-            if (!pipeline.commands.empty() &&
-                (pipeline.span.begin == pipeline.commands.front().span.begin ||
-                 source[pipeline.span.begin] == '!' || pipeline.timed) &&
-                std::all_of(
-                    pipeline.commands.begin(), pipeline.commands.end(),
-                    [&](const syntax::Command& stage) {
-                        return (stage.kind != syntax::CommandKind::Simple ||
-                                can_expand_arguments(stage, source, true)) &&
-                               std::all_of(
-                                   stage.redirections.begin(), stage.redirections.end(),
-                                   [&](const auto& redirect) {
-                                       return tree_redirection_type(redirect, source).has_value();
-                                   });
-                    })) {
-                next_block_line_base = pipeline_line;
-                std::vector<std::string> validation_lines;
-                if (!next_block_validation) {
-                    validation_lines.push_back(
-                        render(source, pipeline.span.begin, pipeline.span.end, edits));
-                }
-                last_code = with_validated_input(validation_lines, false, true, [&] {
-                    if (auto signal =
-                            shell_script_interpreter::detail::collect_pending_signal_exit_code()) {
-                        return set_last_status(*signal);
-                    }
-                    current_line_number = pipeline_line + 1;
-                    if (SignalHandler::startup_interrupted() && !SignalHandler::executing_trap()) {
-                        return set_last_status(128 + SIGINT);
-                    }
-                    Shell::ErrexitScope negation(shell.get(), pipeline.negated);
-                    int status;
-                    try {
-                        tree_status_exempt = false;
-                        status =
-                            execute_expanded_pipeline(pipeline, source, terminator, register_node);
-                    } catch (const std::runtime_error& error) {
-                        status = handle_runtime_exception(
-                            std::string(source.substr(pipeline.span.begin,
-                                                      pipeline.span.end - pipeline.span.begin)),
-                            error, pipeline_line + 1);
-                    }
-                    (void)set_last_status(status);
-                    if (parameter_expansion_failed() || control_flow.pending() ||
-                        shell_script_interpreter::detail::is_terminating_signal_exit_code(status)) {
-                        return status;
-                    }
-                    if (auto signal =
-                            shell_script_interpreter::detail::collect_pending_signal_exit_code()) {
-                        return set_last_status(*signal);
-                    }
-                    if (std::exchange(tree_status_exempt, false)) {
-                        return status;
-                    }
-                    shell_script_interpreter::detail::run_err_trap(status);
-                    if (status != 0 && shell->should_abort_on_nonzero_exit(status)) {
-                        return stop_input(cjsh_env::script_error_exit(status));
-                    }
-                    return status;
-                });
-                next_block_validation = BlockValidation{};
-                if (control_flow.pending() || cjsh_env::exit_requested() ||
-                    input_stop_depth == block_depth() + 1 || parameter_expansion_failed() ||
-                    shell_script_interpreter::detail::is_terminating_signal_exit_code(last_code)) {
-                    return last_code;
-                }
-                continue;
-            }
-            // The status of an expansion that stopped with an error or a signal.
-            std::optional<int> expansion_error;
-            std::string text;
-            if (pipeline.commands.empty()) {
-                text = render(source, pipeline.span.begin, pipeline.span.end, edits);
-            } else {
-                text = render(source, pipeline.span.begin, pipeline.commands.front().span.begin,
-                              edits);
-                for (size_t c = 0; c < pipeline.commands.size(); ++c) {
-                    if (c > 0) {
-                        text += " " + pipeline.operators[c - 1] + " ";
-                    }
-                    const syntax::Command& command = pipeline.commands[c];
-                    if (command.kind != syntax::CommandKind::Simple) {
-                        text += "__CJSH_TREE_COMMAND__ " + register_node(command);
-                        for (const auto& redirection : command.redirections) {
-                            text += ' ';
-                            text +=
-                                render(source, redirection.span.begin, redirection.span.end, edits);
-                        }
-                        continue;
-                    }
-                    // The tree expands the words, and the bridge gets quoted fields.
-                    std::vector<std::string> redirections;
-                    redirections.reserve(command.redirections.size());
-                    for (const auto& redirection : command.redirections) {
-                        redirections.push_back(
-                            render(source, redirection.span.begin, redirection.span.end, edits));
-                    }
-                    std::optional<std::string> expanded;
-                    try {
-                        expanded = render_expanded_command(command, source, redirections);
-                    } catch (const std::runtime_error& error) {
-                        expansion_error = handle_runtime_exception(
-                            render(source, command.span.begin, command.span.end, edits), error,
-                            pipeline_line + 1);
-                        break;
-                    }
-                    if (expanded) {
-                        text += *expanded;
-                        continue;
-                    }
-                    text += render(source, command.span.begin, command.span.end, edits);
-                    // The legacy line executor trims blanks at the end of a line, also
-                    // an escaped one. A quoted blank has the same meaning.
-                    if (!command.words.empty() &&
-                        command.words.back().span.end == command.span.end &&
-                        command.words.back().parts.back().kind == syntax::WordPartKind::Escape &&
-                        (text.back() == ' ' || text.back() == '\t')) {
-                        const char blank = text.back();
-                        text.resize(text.size() - 2);
-                        text += std::string("'") + blank + "'";
-                    }
-                }
-            }
-            if (expansion_error) {
-                last_code = set_last_status(*expansion_error);
-                // A failed expansion is a failed command for errexit and ERR.
-                if (last_code != 0 && !control_flow.pending()) {
-                    shell_script_interpreter::detail::run_err_trap(last_code);
-                    if (shell->should_abort_on_nonzero_exit(last_code)) {
-                        input_stop_depth = block_depth() + 1;
-                        return cjsh_env::script_error_exit(last_code);
-                    }
-                }
-                if (control_flow.pending() || cjsh_env::exit_requested() ||
-                    shell_script_interpreter::detail::is_terminating_signal_exit_code(last_code) ||
-                    parameter_expansion_failed()) {
-                    return last_code;
-                }
-                continue;
-            }
-            const bool has_fd_allocation = std::any_of(
-                pipeline.commands.begin(), pipeline.commands.end(), [](const auto& command) {
-                    return std::any_of(
-                        command.redirections.begin(), command.redirections.end(),
-                        [](const auto& redirect) { return !redirect.fd_variable.empty(); });
-                });
-            if (has_fd_allocation) {
-                last_code = 2;
-                print_error({ErrorType::RUNTIME_ERROR,
-                             "{fd}",
-                             "variable file descriptor redirections are not supported",
-                             {}});
-                shell_script_interpreter::detail::run_err_trap(last_code);
-                if (shell->should_abort_on_nonzero_exit(last_code)) {
-                    return cjsh_env::script_error_exit(last_code);
-                }
-                continue;
-            }
-            if (!terminator.empty()) {
-                text += ' ';
-                text += terminator;
-            }
             next_block_line_base = pipeline_line;
-            print_error({ErrorType::RUNTIME_ERROR, "pipeline",
-                         "pipeline execution is temporarily unavailable", {}});
-            last_code = set_last_status(1);
+            std::vector<std::string> validation_lines;
+            if (!next_block_validation) {
+                validation_lines.push_back(
+                    render(source, pipeline.span.begin, pipeline.span.end, edits));
+            }
+            last_code = with_validated_input(validation_lines, false, true, [&] {
+                if (auto signal =
+                        shell_script_interpreter::detail::collect_pending_signal_exit_code()) {
+                    return set_last_status(*signal);
+                }
+                current_line_number = pipeline_line + 1;
+                if (SignalHandler::startup_interrupted() && !SignalHandler::executing_trap()) {
+                    return set_last_status(128 + SIGINT);
+                }
+                Shell::ErrexitScope negation(shell.get(), pipeline.negated);
+                int status;
+                try {
+                    tree_status_exempt = false;
+                    status = execute_expanded_pipeline(pipeline, source, terminator, register_node);
+                } catch (const std::runtime_error& error) {
+                    status = handle_runtime_exception(
+                        std::string(source.substr(pipeline.span.begin,
+                                                  pipeline.span.end - pipeline.span.begin)),
+                        error, pipeline_line + 1);
+                }
+                (void)set_last_status(status);
+                if (parameter_expansion_failed() || control_flow.pending() ||
+                    shell_script_interpreter::detail::is_terminating_signal_exit_code(status)) {
+                    return status;
+                }
+                if (auto signal =
+                        shell_script_interpreter::detail::collect_pending_signal_exit_code()) {
+                    return set_last_status(*signal);
+                }
+                if (std::exchange(tree_status_exempt, false)) {
+                    return status;
+                }
+                shell_script_interpreter::detail::run_err_trap(status);
+                if (status != 0 && shell->should_abort_on_nonzero_exit(status)) {
+                    return stop_input(cjsh_env::script_error_exit(status));
+                }
+                return status;
+            });
             next_block_validation = BlockValidation{};
             if (control_flow.pending() || cjsh_env::exit_requested() ||
-                input_stop_depth == block_depth() + 1 ||
-                shell_script_interpreter::detail::is_terminating_signal_exit_code(last_code) ||
-                parameter_expansion_failed()) {
+                input_stop_depth == block_depth() + 1 || parameter_expansion_failed() ||
+                shell_script_interpreter::detail::is_terminating_signal_exit_code(last_code)) {
                 return last_code;
             }
         }
@@ -1162,6 +1023,19 @@ std::optional<int> ShellScriptInterpreter::try_alias_pipeline(const syntax::Pipe
 int ShellScriptInterpreter::execute_expanded_pipeline(
     const syntax::Pipeline& pipeline, std::string_view source, std::string_view terminator,
     cjsh::FunctionRef<std::string(const syntax::Command&)> register_node) {
+    if (pipeline.commands.empty()) {
+        return 0;
+    }
+    for (const auto& stage : pipeline.commands) {
+        if (std::any_of(stage.redirections.begin(), stage.redirections.end(),
+                        [](const auto& redirect) { return !redirect.fd_variable.empty(); })) {
+            print_error({ErrorType::RUNTIME_ERROR,
+                         "{fd}",
+                         "variable file descriptor redirections are not supported",
+                         {}});
+            return 2;
+        }
+    }
     if (pipeline.timed && std::any_of(pipeline.commands.begin(), pipeline.commands.end(),
                                       [](const syntax::Command& command) {
                                           return command.kind != syntax::CommandKind::Simple;
@@ -1232,7 +1106,7 @@ int ShellScriptInterpreter::execute_expanded_pipeline(
         arguments(pipeline.commands[i], stages[i].args);
         stages[i].process_substitutions = substitutions(pipeline.commands[i]);
         for (const auto& redirect : pipeline.commands[i].redirections) {
-            auto type = *tree_redirection_type(redirect, source);
+            auto type = tree_redirection_type(redirect);
             std::string value;
             if (redirect.here_document) {
                 value = here_document_body(source, *redirect.here_document);
@@ -1395,17 +1269,16 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
             }
             // The validator reports the error with its own diagnostic when it finds one.
             next_block_line_base = line;
-            return with_validated_input(
-                parse_into_lines(source.substr(rest)), false, false, [&] {
-                    const auto text = std::string_view(source).substr(0, failed);
-                    const auto number = first_line + 1 + std::count(text.begin(), text.end(), '\n');
-                    print_error({ErrorType::SYNTAX_ERROR,
-                                 "",
-                                 "line " + std::to_string(number) + ": " + error.what(),
-                                 {}});
-                    // eval and . return 2. The validator stops a POSIX shell for its errors.
-                    return block_depth() == 1 ? stop_input(cjsh_env::script_error_exit(2)) : 2;
-                });
+            return with_validated_input(parse_into_lines(source.substr(rest)), false, false, [&] {
+                const auto text = std::string_view(source).substr(0, failed);
+                const auto number = first_line + 1 + std::count(text.begin(), text.end(), '\n');
+                print_error({ErrorType::SYNTAX_ERROR,
+                             "",
+                             "line " + std::to_string(number) + ": " + error.what(),
+                             {}});
+                // eval and . return 2. The validator stops a POSIX shell for its errors.
+                return block_depth() == 1 ? stop_input(cjsh_env::script_error_exit(2)) : 2;
+            });
         }
         if (!command) {
             return status;
@@ -2040,31 +1913,10 @@ bool value_part_supported(const syntax::WordPart& part, std::string_view source,
     }
 }
 
-bool match_word_supported(const syntax::Word& word, std::string_view source) {
-    return !word.parts.empty() && tilde_prefix(word, source).empty() &&
-           std::all_of(word.parts.begin(), word.parts.end(),
-                       [&](const auto& part) { return value_part_supported(part, source, false); });
-}
-
 // True for a word that is one <( ) or >( ).
 bool process_substitution(const syntax::Word& word) {
     return word.parts.size() == 1 &&
            word.parts.front().kind == syntax::WordPartKind::ProcessSubstitution;
-}
-
-// A redirection target may start with a tilde prefix that ends in its first part.
-bool redirect_target_supported(const syntax::Word& word, std::string_view source) {
-    if (process_substitution(word)) {
-        return true;
-    }
-    const std::string_view tilde = tilde_prefix(word, source);
-    if (tilde.empty()) {
-        return match_word_supported(word, source);
-    }
-    const syntax::Span first = word.parts.front().span;
-    return (tilde.size() < first.end - first.begin || word.parts.size() == 1) &&
-           std::all_of(word.parts.begin(), word.parts.end(),
-                       [&](const auto& part) { return value_part_supported(part, source, false); });
 }
 
 // bash always sets these variables. cjsh does not set them yet, and before C4
@@ -2905,20 +2757,6 @@ bool word_fields_supported(const syntax::Word& word, std::string_view source) {
     });
 }
 
-// The text of a field as one single-quoted shell word.
-std::string single_quoted(std::string_view text) {
-    std::string out = "'";
-    for (const char ch : text) {
-        if (ch == '\'') {
-            out += "'\\''";
-        } else {
-            out += ch;
-        }
-    }
-    out += '\'';
-    return out;
-}
-
 bool command_wrapper(std::string_view name) {
     return name == "command" || name == "builtin" || name == "exec";
 }
@@ -3352,86 +3190,6 @@ std::vector<std::string> ShellScriptInterpreter::expand_word_fields(const syntax
     return out;
 }
 
-namespace {
-bool can_expand_arguments(const syntax::Command& command, std::string_view source,
-                          bool accepts_computed_name) {
-    if (command.kind != syntax::CommandKind::Simple) {
-        return false;
-    }
-    const auto scalar_supported = [&](const syntax::Word& word) {
-        return std::all_of(word.parts.begin(), word.parts.end(), [&](const auto& part) {
-            return value_part_supported(part, source, false);
-        });
-    };
-    if (command.words.empty()) {
-        return std::all_of(command.assignments.begin(), command.assignments.end(),
-                           [&](const auto& word) { return scalar_supported(word); });
-    }
-    const syntax::Word& name = command.words.front();
-    // A subscript with quotes, as in d['key']=value, makes a word that the legacy
-    // executor assigns.
-    if (!config::is_posix_mode() && operand_prefix(name, source) != 0) {
-        return false;
-    }
-    std::string literal;
-    for (const auto& part : name.parts) {
-        if (part.kind != syntax::WordPartKind::Literal) {
-            literal.clear();
-            break;
-        }
-        literal.append(source.substr(part.span.begin, part.span.end - part.span.begin));
-    }
-    const bool computed = literal.empty() ||
-                          (literal != "[" && literal.find_first_of("*?[{") != std::string::npos) ||
-                          !tilde_prefix(name, source).empty();
-    if (computed && (!accepts_computed_name || !word_fields_supported(name, source))) {
-        return false;
-    }
-    if (literal == "coproc" && !config::is_posix_mode()) {
-        return false;
-    }
-    const bool wrapper = command_wrapper(literal);
-    if (wrapper && !accepts_computed_name) {
-        return false;
-    }
-    const bool declaration = declaration_utility(literal);
-    if (declaration && !accepts_computed_name) {
-        return false;
-    }
-    for (const auto& word : command.assignments) {
-        if (assignment_prefix(word, source) == 0 || !scalar_supported(word)) {
-            return false;
-        }
-    }
-    for (size_t i = 1; i < command.words.size(); ++i) {
-        const auto& word = command.words[i];
-        if (computed || declaration || wrapper) {
-            // An operand without a literal name before = is an ordinary word, as in bash.
-            if (const size_t prefix = operand_prefix(word, source)) {
-                if (const auto* array = array_operand(word, prefix)) {
-                    if (!std::all_of(array->elements.begin(), array->elements.end(),
-                                     [&](const syntax::Word& element) {
-                                         return word_fields_supported(element, source);
-                                     })) {
-                        return false;
-                    }
-                } else if (!scalar_supported(word)) {
-                    return false;
-                }
-                if (declaration || wrapper) {
-                    continue;
-                }
-            }
-        }
-        if (!word_fields_supported(command.words[i], source)) {
-            return false;
-        }
-    }
-
-    return true;
-}
-}  // namespace
-
 void ShellScriptInterpreter::expand_arguments(
     const syntax::Command& command, std::string_view source,
     cjsh::FunctionRef<void(size_t, std::string, size_t)> emit) {
@@ -3491,39 +3249,6 @@ void ShellScriptInterpreter::expand_arguments(
             emit(command.words[i].span.begin, std::move(field), 0);
         }
     }
-}
-
-std::optional<std::string> ShellScriptInterpreter::render_expanded_command(
-    const syntax::Command& command, std::string_view source,
-    const std::vector<std::string>& redirections) {
-    if (!can_expand_arguments(command, source, false) ||
-        std::any_of(command.words.begin(), command.words.end(), [](const syntax::Word& word) {
-            return std::any_of(word.parts.begin(), word.parts.end(), [](const auto& part) {
-                return part.kind == syntax::WordPartKind::ProcessSubstitution;
-            });
-        })) {
-        return std::nullopt;
-    }
-    std::vector<std::pair<size_t, std::string>> items;
-    expand_arguments(command, source, [&](size_t position, std::string value, size_t prefix) {
-        if (prefix == 0 || prefix != value.size()) {
-            value = value.substr(0, prefix) + single_quoted(std::string_view(value).substr(prefix));
-        }
-        items.emplace_back(position, std::move(value));
-    });
-    for (size_t i = 0; i < command.redirections.size(); ++i) {
-        items.emplace_back(command.redirections[i].span.begin, redirections[i]);
-    }
-    std::stable_sort(items.begin(), items.end(),
-                     [](const auto& a, const auto& b) { return a.first < b.first; });
-    std::string text;
-    for (const auto& item : items) {
-        if (!text.empty()) {
-            text += ' ';
-        }
-        text += item.second;
-    }
-    return text;
 }
 
 int ShellScriptInterpreter::run_tree_node(const std::string& id) {

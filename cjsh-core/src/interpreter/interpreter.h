@@ -226,8 +226,7 @@ class ShellScriptInterpreter {
     int handle_env_assignment(const std::vector<std::string>& expanded_args);
     int dispatch_arguments(std::vector<std::string> args);
     int with_validated_input(const std::vector<std::string>& lines, bool skip_validation,
-                             std::optional<bool> preexpanded,
-                             cjsh::FunctionRef<int()> action);
+                             std::optional<bool> preexpanded, cjsh::FunctionRef<int()> action);
     std::optional<int> try_alias_pipeline(const syntax::Pipeline& pipeline, std::string_view source,
                                           std::string_view terminator, size_t line);
     int execute_expanded_pipeline(
@@ -260,11 +259,8 @@ class ShellScriptInterpreter {
     bool should_interpret_as_cjsh_script(const std::string& path) const;
     int execute_cjsh_script(const std::string& path);
 
-
     static void check_expansion_signals();
-    std::string expand_all_substitutions(const std::string& input,
-                                         bool command_context = false);
-
+    std::string expand_all_substitutions(const std::string& input, bool command_context = false);
 
     int loop_depth = 0;
     // True after a fatal parameter expansion error. The script stops then.
@@ -299,18 +295,14 @@ class ShellScriptInterpreter {
                            std::string& out);
     // Run a command that has only assignments from its word parts. No value when the
     // command needs the legacy bridge.
-    std::optional<int> try_tree_assignments(const syntax::Command& command,
-                                           std::string_view source,
-                                           bool redirections_applied = false);
+    std::optional<int> try_tree_assignments(const syntax::Command& command, std::string_view source,
+                                            bool redirections_applied = false);
     // Expand a word into fields: field splitting of unquoted expansions and pathname
     // expansion. Call only when word_fields_supported is true for the word.
     std::vector<std::string> expand_word_fields(const syntax::Word& word, std::string_view source);
     // The text of a simple command for the legacy bridge, with each word expanded
     // from its parts and written as quoted fields. No value when a word needs the
     // legacy expansion.
-    std::optional<std::string> render_expanded_command(
-        const syntax::Command& command, std::string_view source,
-        const std::vector<std::string>& redirections);
     // expand_value_part writes nothing for this part, which an append already holds.
     const syntax::WordPart* skipped_part_ = nullptr;
     // The compound commands that pipeline stages name, by ID. Each entry lives while
