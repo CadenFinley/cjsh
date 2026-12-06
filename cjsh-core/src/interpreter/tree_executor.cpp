@@ -79,7 +79,8 @@
 
 namespace {
 
-bool can_expand_arguments(const syntax::Command& command, std::string_view source);
+bool can_expand_arguments(const syntax::Command& command, std::string_view source,
+                          bool accepts_computed_name);
 bool match_word_supported(const syntax::Word& word, std::string_view source);
 bool word_fields_supported(const syntax::Word& word, std::string_view source);
 
@@ -854,7 +855,7 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
                 std::all_of(
                     pipeline.commands.begin(), pipeline.commands.end(),
                     [&](const syntax::Command& stage) {
-                        return can_expand_arguments(stage, source) &&
+                        return can_expand_arguments(stage, source, true) &&
                                std::all_of(
                                    stage.redirections.begin(), stage.redirections.end(),
                                    [&](const auto& redirect) {
@@ -2492,7 +2493,8 @@ std::vector<std::string> ShellScriptInterpreter::expand_word_fields(const syntax
 }
 
 namespace {
-bool can_expand_arguments(const syntax::Command& command, std::string_view source) {
+bool can_expand_arguments(const syntax::Command& command, std::string_view source,
+                          bool accepts_computed_name) {
     if (command.kind != syntax::CommandKind::Simple || command.words.empty()) {
         return false;
     }
@@ -2502,27 +2504,34 @@ bool can_expand_arguments(const syntax::Command& command, std::string_view sourc
             return false;
         }
     }
-    // A literal command name keeps its text, so the legacy executor finds aliases.
     const syntax::Word& name = command.words.front();
-    const bool literal_name = std::all_of(name.parts.begin(), name.parts.end(),
-                                          [](const syntax::WordPart& part) {
-                                              return part.kind == syntax::WordPartKind::Literal;
-                                          }) &&
-                              tilde_prefix(name, source).empty();
-    // A declaration utility reads its operands in a special way. A name from an
-    // expansion, an escaped name, or an alias can hide one.
-    if (!literal_name || starts_with_alias(command, source)) {
+    if (starts_with_alias(command, source)) {
         return false;
     }
-    std::string name_text;
-    if (literal_name) {
-        for (const auto& part : name.parts) {
-            name_text.append(source.substr(part.span.begin, part.span.end - part.span.begin));
+    std::string literal;
+    for (const auto& part : name.parts) {
+        if (part.kind != syntax::WordPartKind::Literal) {
+            literal.clear();
+            break;
         }
-        if (reads_words_specially(name_text) ||
-            name_text.find_first_of("*?[{") != std::string::npos) {
+        literal.append(source.substr(part.span.begin, part.span.end - part.span.begin));
+    }
+    const bool computed = literal.empty() || literal.find_first_of("*?[{") != std::string::npos ||
+                          !tilde_prefix(name, source).empty();
+    if (computed) {
+        if (!accepts_computed_name || !word_fields_supported(name, source)) {
             return false;
         }
+        // A computed declaration utility can require scalar expansion for assignment operands.
+        for (size_t i = 1; i < command.words.size(); ++i) {
+            const auto span = command.words[i].span;
+            if (source.substr(span.begin, span.end - span.begin).find('=') !=
+                std::string_view::npos) {
+                return false;
+            }
+        }
+    } else if (reads_words_specially(literal)) {
+        return false;
     }
     for (const auto& word : command.assignments) {
         const std::string_view text =
@@ -2561,12 +2570,10 @@ void ShellScriptInterpreter::expand_arguments(
         emit(word.span.begin, std::move(value), prefix);
     }
     const auto& name = command.words.front();
-    std::string program;
-    for (const auto& part : name.parts) {
-        program.append(source.substr(part.span.begin, part.span.end - part.span.begin));
+    for (auto& field : expand_word_fields(name, source)) {
+        const size_t length = field.size();
+        emit(name.span.begin, std::move(field), length);
     }
-    const size_t length = program.size();
-    emit(name.span.begin, std::move(program), length);
     for (size_t i = 1; i < command.words.size(); ++i) {
         for (auto& field : expand_word_fields(command.words[i], source)) {
             emit(command.words[i].span.begin, std::move(field), 0);
@@ -2577,7 +2584,7 @@ void ShellScriptInterpreter::expand_arguments(
 std::optional<std::string> ShellScriptInterpreter::render_expanded_command(
     const syntax::Command& command, std::string_view source,
     const std::vector<std::string>& redirections) {
-    if (!can_expand_arguments(command, source)) {
+    if (!can_expand_arguments(command, source, false)) {
         return std::nullopt;
     }
     std::vector<std::pair<size_t, std::string>> items;

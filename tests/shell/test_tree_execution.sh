@@ -179,6 +179,9 @@ fi
 check "a backslash at the end of a comment" "d" '# c \
 echo d' "command file stdin"
 
+check "computed command names expand into fields once" "<a b>
+<>
+ok" 'cmd="printf <%s>\\n"; $cmd "a b" ""; empty=; $empty printf ok' 'command file stdin'
 # Simple commands, and-or lists, pipelines, and background items run from the
 # tree. A $( ) that spans lines stays in one command.
 check "the status of a substitution that spans lines" "s=7" 'x=$(

@@ -850,6 +850,9 @@ std::optional<int> ShellScriptInterpreter::try_execute_quick_command(
 }
 
 int ShellScriptInterpreter::dispatch_arguments(std::vector<std::string> quick_args) {
+    if (quick_args.empty()) {
+        return 0;
+    }
     const std::string& program = quick_args.front();
     if (should_interpret_as_cjsh_script(program)) {
         return execute_cjsh_script(program);
