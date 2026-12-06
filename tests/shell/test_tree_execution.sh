@@ -1072,6 +1072,12 @@ check_tree "an opened process-substitution consumer can finish later" "finished"
     'printf data > >(cat >/dev/null; exec 0<&-; sleep 0.5; echo finished)' native
 check_tree "an unused output substitution connects to its first reader" "finished" \
     ': >(read line; echo finished)' native
+check_tree "one pipeline process substitution closes inherited endpoints" "done" \
+    'i=0; while [ "$i" -lt 50 ]; do printf x | tee >(cat >/dev/null) >/dev/null; i=$((i+1)); done; echo done' native
+check_tree "two pipeline process substitutions close inherited endpoints" "done" \
+    'i=0; while [ "$i" -lt 50 ]; do printf x | tee >(cat >/dev/null) >(cat >/dev/null) >/dev/null; i=$((i+1)); done; echo done' native
+check_tree "an early pipeline stage releases process-substitution endpoints" "done" \
+    'i=0; while [ "$i" -lt 50 ]; do printf x | tee >(cat >/dev/null) | cat >/dev/null; i=$((i+1)); done; echo done' native
 # The text of an expansion never runs as a process substitution.
 actual=$("$CJSH_PATH" --no-config -c 'x="<(touch $HOME/procsub-injected)"; cat "$x" 2>/dev/null; /bin/echo "$x"' 2>&1)
 if [ "$actual" = "<(touch $HOME/procsub-injected)" ] && [ ! -e "$HOME/procsub-injected" ]; then

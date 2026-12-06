@@ -355,6 +355,12 @@ struct ProcessSubstitutionResources {
     std::vector<int> readiness_read_fds;
 };
 
+struct ProcessSubstitutionChildCloseFds {
+    const std::vector<std::array<int, 2>>* pipeline_pipes = nullptr;
+    const std::array<int, 2>* launch_barrier = nullptr;
+    const std::optional<PtyPair>* output_pty = nullptr;
+};
+
 void cleanup_process_substitutions(ProcessSubstitutionResources& resources,
                                    bool terminate_children = false);
 
@@ -617,7 +623,8 @@ using cjsh_env::TemporaryEnvAssignmentScope;
 // replace process-substitution syntax with private FIFO paths and launch producers
 // or consumers in forked shell contexts. update argv and redirection records alike;
 // callers must retain these resources until the command no longer needs the FIFOs.
-ProcessSubstitutionResources setup_process_substitutions(Command& cmd) {
+ProcessSubstitutionResources setup_process_substitutions(
+    Command& cmd, const ProcessSubstitutionChildCloseFds* child_close_fds = nullptr) {
     ProcessSubstitutionResources resources;
 
     if (!shell || cmd.process_substitutions.empty()) {
@@ -661,6 +668,23 @@ ProcessSubstitutionResources setup_process_substitutions(Command& cmd) {
             }
 
             if (pid == 0) {
+                if (child_close_fds != nullptr) {
+                    if (child_close_fds->pipeline_pipes != nullptr) {
+                        for (const auto& pipe_fds : *child_close_fds->pipeline_pipes) {
+                            cjsh_filesystem::safe_close(pipe_fds[0]);
+                            cjsh_filesystem::safe_close(pipe_fds[1]);
+                        }
+                    }
+                    if (child_close_fds->launch_barrier != nullptr) {
+                        cjsh_filesystem::safe_close((*child_close_fds->launch_barrier)[0]);
+                        cjsh_filesystem::safe_close((*child_close_fds->launch_barrier)[1]);
+                    }
+                    if (child_close_fds->output_pty != nullptr &&
+                        child_close_fds->output_pty->has_value()) {
+                        cjsh_filesystem::safe_close(child_close_fds->output_pty->value().master_fd);
+                        cjsh_filesystem::safe_close(child_close_fds->output_pty->value().slave_fd);
+                    }
+                }
                 for (const int fd : resources.readiness_read_fds) {
                     cjsh_filesystem::safe_close(fd);
                 }
@@ -1785,6 +1809,11 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
     std::vector<std::array<int, 2>> pipes(commands.size() - 1);
     // The FIFOs and children of process substitutions in the stages.
     std::vector<ProcessSubstitutionResources> stage_substitutions;
+    auto cleanup_stage_substitutions = [&](bool terminate_children) {
+        for (auto& substitutions : stage_substitutions) {
+            cleanup_process_substitutions(substitutions, terminate_children);
+        }
+    };
 
     std::optional<PtyPair> output_pty;
     std::shared_ptr<OutputRelayState> output_relay;
@@ -1807,8 +1836,10 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
 
     auto launch_barrier = make_launch_barrier(
         monitor_mode && !commands.back().background && shell_is_interactive, shell_terminal);
+    const ProcessSubstitutionChildCloseFds child_close_fds{&pipes, &launch_barrier, &output_pty};
 
     try {
+        stage_substitutions.reserve(commands.size());
         for (size_t i = 0; i < commands.size() - 1; i++) {
             if (pipe(pipes[i].data()) == -1) {
                 set_error(ErrorType::RUNTIME_ERROR, "",
@@ -1825,7 +1856,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
         for (size_t i = 0; i < commands.size(); i++) {
             Command cmd = commands[i];
             if (!cmd.process_substitutions.empty()) {
-                stage_substitutions.push_back(setup_process_substitutions(cmd));
+                stage_substitutions.push_back(setup_process_substitutions(cmd, &child_close_fds));
                 cmd.process_substitutions.clear();
             }
             std::vector<std::pair<std::string, std::string>> env_assignments;
@@ -1856,6 +1887,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                 for (pid_t child : pids) {
                     (void)kill(child, SIGTERM);
                 }
+                cleanup_stage_substitutions(true);
                 return finalize_exit(1);
             }
 
@@ -1873,6 +1905,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                 for (pid_t child : pids) {
                     (void)kill(child, SIGTERM);
                 }
+                cleanup_stage_substitutions(true);
                 return finalize_exit(EX_OSERR);
             }
 
@@ -2028,6 +2061,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
         for (pid_t pid : pids) {
             (void)kill(pid, SIGTERM);
         }
+        cleanup_stage_substitutions(true);
         set_last_pipeline_statuses({1});
         close_output_pty(output_pty);
         cjsh_filesystem::safe_close(launch_barrier[0]);
