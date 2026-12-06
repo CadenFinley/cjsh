@@ -2116,10 +2116,19 @@ int Exec::run_with_command_redirections(Command cmd, const std::function<int()>&
     try {
         proc_resources = setup_process_substitutions(cmd);
 
-        auto ordered_error = [&](ErrorType, const std::string& message) {
-            throw std::runtime_error(message);
-        };
-        (void)apply_ordered_redirections(cmd, ordered_error);
+        std::string redirection_error;
+        if (!apply_ordered_redirections(
+                cmd, [&](ErrorType, const std::string& message) { redirection_error = message; })) {
+            restore_descriptors(true);
+            if (cmd.args.size() == 2 && cmd.args.front() == "__CJSH_TREE_COMMAND__") {
+                const std::string source = job_display_text(cmd);
+                const auto leader = source.substr(0, source.find_first_of(" \t\n;"));
+                set_error(ErrorType::RUNTIME_ERROR, leader, redirection_error);
+                return EXIT_FAILURE;
+            }
+            set_error(ErrorType::RUNTIME_ERROR, command_name, redirection_error);
+            return EX_OSERR;
+        }
 
         (void)std::cout.flush();
         (void)std::cerr.flush();

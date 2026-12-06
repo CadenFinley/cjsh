@@ -748,6 +748,9 @@ check "a computed command wrapper preserves scalar assignment operands" "a b:a b
     'x="a b"; c=command; "$c" readonly one=$x; \command export two=$x; printf "%s:%s" "$one" "$two"' \
     "command file stdin"
 
+check "a failed group redirection stops the group and preserves the error status" "1" \
+    '(set -e; { echo wrong; } > /; echo wrong) 2>/dev/null; echo $?' "command file stdin"
+
 # A line continuation in a loop variable or a function name is not part of it.
 check "line continuations in loop and function names" "1
 2
