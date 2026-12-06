@@ -349,13 +349,23 @@ bool test_literal_control_keywords() {
     auto* interpreter = shell->get_interpreter();
     const std::string marker_text =
         std::string("\x1E__SUBST_LITERAL_START__\x1Ehidden\x1E__SUBST_LITERAL_END__\x1E") +
-        "__NOENV_START__hidden__NOENV_END__";
+        "__NOENV_START__hidden__NOENV_END____CJSH_SUBST__";
     bool ok = true;
     const std::string input = "echo " + marker_text + " $(echo if)";
-    const std::string expected = "echo " + marker_text + " $(" + substitution_placeholder() + ")";
-    ok = expect(shell_validation::internal::sanitize_command_substitutions_for_validation(input) ==
-                    expected,
-                "validation sanitizes parsed substitutions without changing literal markers") &&
+    const std::string expected = "echo " + marker_text + " $(       )";
+    const std::string masked =
+        shell_validation::internal::sanitize_command_substitutions_for_validation(input);
+    ok = expect(masked == expected && masked.size() == input.size(),
+                "validation masks parsed substitutions without changing literal markers or columns") &&
+         ok;
+    const std::string multiline = "echo \"$(echo if\nthen)\" then";
+    const std::string masked_multiline =
+        shell_validation::internal::sanitize_command_substitutions_for_validation(multiline);
+    ok = expect(masked_multiline.size() == multiline.size() &&
+                    std::count(masked_multiline.begin(), masked_multiline.end(), '\n') == 1 &&
+                    masked_multiline.back() == 'n' &&
+                    syntax::QuoteMap(masked_multiline).quote(6) == syntax::Quote::Double,
+                "validation preserves line breaks, columns, and enclosing quotes") &&
          ok;
     const std::vector<std::pair<std::string, std::string>> blocks = {
         {"if true; then", "fi"},      {"while false; do", "done"}, {"until true; do", "done"},

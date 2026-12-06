@@ -59,8 +59,6 @@ std::optional<ParserControlToken> parse_parser_control_token(std::string_view to
 bool parser_control_token_is_opening(ParserControlToken token);
 bool parser_control_token_is_closing(ParserControlToken token);
 
-const std::string& substitution_placeholder();
-
 std::string trim_trailing_whitespace(const std::string& s);
 // Decode POSIX dollar-single-quotes and serialize the result as ordinary quoted text.
 bool decode_dollar_single_quote(std::string_view text, size_t start, size_t& end,
@@ -153,6 +151,4 @@ size_t find_matching_brace(const std::string& text, size_t start_pos);
 // Track nesting across source lines and return the closer that finishes the block.
 size_t parser_find_block_end(const std::string& text, const std::vector<std::string>& openers,
                              const std::string& closer, int& depth);
-std::vector<std::string> merge_command_group_lines(const std::vector<std::string>& lines);
-
 #endif  // CJSH_CORE_SRC_PARSER_PARSER_UTILS_H

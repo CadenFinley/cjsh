@@ -133,34 +133,36 @@ std::optional<SubstitutionEnd> find_substitution_for_validation(const syntax::Qu
                            region->closed ? region->span.end - 1 : quotes.size() - 1};
 }
 
-// Replace the body of each substitution with a placeholder. The lexer finds the
-// substitutions, so a quote or a case pattern inside one does not confuse the checks.
+// Mask substitution bodies without changing source offsets or line breaks.
 std::string sanitize_command_substitutions_for_validation(const std::string& input) {
     if (input.empty()) {
         return input;
     }
 
-    const std::string& placeholder = substitution_placeholder();
     const syntax::QuoteMap quotes(input);
-    std::string output;
-    output.reserve(input.size());
-    size_t copied = 0;
+    std::string output = input;
+    size_t masked_until = 0;
     for (const syntax::Region& region : quotes.scan().regions) {
         const bool substitution =
             region.kind == syntax::RegionKind::CommandSubstitution ||
             region.kind == syntax::RegionKind::Backquote ||
             (region.kind == syntax::RegionKind::Arithmetic && input[region.span.begin] == '$');
-        if (!substitution || !region.closed || region.span.begin < copied) {
+        if (!substitution || !region.closed || region.span.begin < masked_until) {
             continue;
         }
-        const bool backquote = region.kind == syntax::RegionKind::Backquote;
-        output.append(input, copied, region.span.begin - copied);
-        output += backquote ? "`" : "$(";
-        output += placeholder;
-        output += backquote ? '`' : ')';
-        copied = region.span.end;
+        const size_t opening = region.kind == syntax::RegionKind::Backquote ? 1 :
+                               region.kind == syntax::RegionKind::Arithmetic ? 3 : 2;
+        const size_t closing = region.kind == syntax::RegionKind::Backquote ? 1 :
+                               region.kind == syntax::RegionKind::Arithmetic ? 2 : 1;
+        const size_t begin = region.span.begin + opening;
+        const size_t end = region.span.end >= closing ? region.span.end - closing : begin;
+        for (size_t i = begin; i < end; ++i) {
+            if (output[i] != '\n') {
+                output[i] = ' ';
+            }
+        }
+        masked_until = region.span.end;
     }
-    output.append(input, copied, std::string::npos);
     return output;
 }
 

@@ -79,6 +79,67 @@ std::vector<std::string> source_lines(const std::string& source) {
     return lines;
 }
 
+std::vector<std::string> validation_lines(const std::vector<std::string>& lines) {
+    std::vector<std::string> result = lines;
+    for (size_t i = 0; i < result.size(); ++i) {
+        std::string source = strip_inline_comment(result[i]);
+        const size_t first = source.find_first_not_of(" \t\r\n");
+        if (first == std::string::npos) continue;
+        auto header = function_evaluator::parse_function_header(source, true);
+        size_t end_line = i;
+        if (header && header->opening == '\0') {
+            size_t next = i + 1;
+            for (; next < result.size(); ++next) {
+                const std::string next_line = strip_inline_comment(result[next]);
+                if (next_line.find_first_not_of(" \t\r\n") == std::string::npos) continue;
+                std::string combined = source + '\n' + next_line;
+                if (!function_evaluator::parse_function_header(combined)) next = result.size();
+                break;
+            }
+            if (next == result.size()) continue;
+            while (end_line < next) source += '\n' + result[++end_line];
+            source = strip_inline_comment(source);
+            header = function_evaluator::parse_function_header(source);
+        }
+        size_t body_start = first;
+        char opening = source[first];
+        if (header && header->opening != '\0') {
+            body_start = header->body_start;
+            opening = header->opening;
+        } else if (opening != '(' &&
+                   (opening != '{' || !parser_is_command_group_brace(source, first))) {
+            continue;
+        }
+        auto find_end = [&]() {
+            if (header && header->opening != '\0')
+                return function_evaluator::find_function_body_end(source, *header);
+            const size_t close = opening == '{' ? find_matching_brace(source, body_start)
+                                                : find_matching_paren(source, body_start);
+            return close == std::string::npos ? close : close + 1;
+        };
+        if (find_end() == std::string::npos && end_line + 1 < result.size()) {
+            std::vector<size_t> ends;
+            for (size_t next = end_line + 1; next < result.size(); ++next) {
+                source += '\n';
+                source += result[next];
+                ends.push_back(source.size());
+            }
+            const size_t end = find_end();
+            const size_t added = end == std::string::npos
+                                     ? ends.size()
+                                     : static_cast<size_t>(std::lower_bound(ends.begin(), ends.end(), end) - ends.begin()) + 1;
+            source.resize(ends[added - 1]);
+            end_line += added;
+        }
+        if (end_line > i) {
+            result[i] = std::move(source);
+            for (size_t consumed = i + 1; consumed <= end_line; ++consumed) result[consumed].clear();
+            i = end_line;
+        }
+    }
+    return result;
+}
+
 enum class ControlToken : std::uint8_t {
     If,
     Then,
@@ -484,10 +545,9 @@ void push_function_context(
 
 std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validate_script_syntax(
     const std::vector<std::string>& lines) {
+    const auto grouped_lines = validation_lines(lines);
     std::vector<SyntaxError> errors;
-    std::vector<std::string> sanitized_lines = merge_command_group_lines(lines);
-
-    if (auto error = find_unexpected_then(sanitized_lines)) {
+    if (auto error = find_unexpected_then(grouped_lines)) {
         errors.push_back(std::move(*error));
         return errors;
     }
@@ -606,8 +666,8 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
         return false;
     };
 
-    for (size_t line_num = 0; line_num < lines.size(); ++line_num) {
-        const std::string& line = sanitized_lines[line_num];
+    for (size_t line_num = 0; line_num < grouped_lines.size(); ++line_num) {
+        const std::string& line = grouped_lines[line_num];
         size_t display_line = line_num + 1;
 
         std::string trimmed;

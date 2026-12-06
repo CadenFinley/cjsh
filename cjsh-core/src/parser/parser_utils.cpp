@@ -27,7 +27,6 @@
 */
 
 #include "parser_utils.h"
-#include "function_evaluator.h"
 #include "interpreter_utils.h"
 #include "quote_state.h"
 #include "string_utils.h"
@@ -169,11 +168,6 @@ size_t posix_parameter_name_end(std::string_view expression) {
         return end;
     }
     return std::string_view::npos;
-}
-
-const std::string& substitution_placeholder() {
-    static const std::string kValue = "__CJSH_SUBST__";
-    return kValue;
 }
 
 std::optional<ParserControlToken> parse_parser_control_token(std::string_view token) {
@@ -1178,91 +1172,4 @@ size_t find_matching_paren(const std::string& text, size_t start_pos) {
 
 size_t find_matching_brace(const std::string& text, size_t start_pos) {
     return find_matching_delimiter(text, start_pos, '{', '}');
-}
-
-std::vector<std::string> merge_command_group_lines(const std::vector<std::string>& lines) {
-    std::vector<std::string> result = lines;
-    for (size_t i = 0; i < result.size(); ++i) {
-        std::string source = shell_script_interpreter::detail::strip_inline_comment(result[i]);
-        size_t first = source.find_first_not_of(" \t\r\n");
-        if (first == std::string::npos) {
-            continue;
-        }
-        auto header = function_evaluator::parse_function_header(source, true);
-        size_t end_line = i;
-        if (header && header->opening == '\0') {
-            size_t next = i + 1;
-            for (; next < result.size(); ++next) {
-                const std::string next_line =
-                    shell_script_interpreter::detail::strip_inline_comment(result[next]);
-                const size_t lead = next_line.find_first_not_of(" \t\r\n");
-                if (lead == std::string::npos) {
-                    continue;
-                }
-                std::string combined_header = source;
-                combined_header += '\n';
-                combined_header += next_line;
-                if (!function_evaluator::parse_function_header(combined_header)) {
-                    next = result.size();
-                }
-                break;
-            }
-            if (next == result.size()) {
-                continue;
-            }
-            while (end_line < next) {
-                source += '\n';
-                source += result[++end_line];
-            }
-            source = shell_script_interpreter::detail::strip_inline_comment(source);
-            header = function_evaluator::parse_function_header(source);
-        }
-        size_t body_start = first;
-        char opening = source[first];
-        if (header && header->opening != '\0') {
-            body_start = header->body_start;
-            opening = header->opening;
-        } else if (opening != '(' &&
-                   (opening != '{' || !parser_is_command_group_brace(source, first))) {
-            continue;
-        }
-        // the offset after the end of the group, or npos.
-        auto find_end = [&]() -> size_t {
-            if (header && header->opening != '\0') {
-                return function_evaluator::find_function_body_end(source, *header);
-            }
-            const size_t close = opening == '{' ? find_matching_brace(source, body_start)
-                                                : find_matching_paren(source, body_start);
-            return close == std::string::npos ? close : close + 1;
-        };
-        if (find_end() == std::string::npos && end_line + 1 < result.size()) {
-            // join the rest once and scan it once. the scan reads forward, so it finds the
-            // same end as a scan after each added line, without the quadratic time.
-            std::vector<size_t> line_ends;
-            for (size_t next = end_line + 1; next < result.size(); ++next) {
-                source += '\n';
-                source += result[next];
-                line_ends.push_back(source.size());
-            }
-            const size_t end = find_end();
-            size_t added = line_ends.size();
-            if (end != std::string::npos) {
-                added =
-                    static_cast<size_t>(std::lower_bound(line_ends.begin(), line_ends.end(), end) -
-                                        line_ends.begin()) +
-                    1;
-            }
-            source.resize(line_ends[added - 1]);
-            end_line += added;
-        }
-        if (end_line > i) {
-            // Empty placeholders preserve the source line numbers of following commands.
-            result[i] = std::move(source);
-            for (size_t consumed = i + 1; consumed <= end_line; ++consumed) {
-                result[consumed].clear();
-            }
-            i = end_line;
-        }
-    }
-    return result;
 }
