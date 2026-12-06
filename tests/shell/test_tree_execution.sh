@@ -800,6 +800,39 @@ check_tree "assignments take effect left to right" "[a b]
 1 3 1" '{ x="a b" y=$x; echo "[$y]"; a=1 b=$a c=$b$a; echo $a $b $c; }
 { x=$(false) y=1; r1=$?; x=1 y=$(exit 3) z=2; r2=$?; x=$(false) y=$((2)); echo $r1 $r2 $?; }'
 
+# C4: the words of a simple command expand from their parts. IFS splits only the
+# results of unquoted expansions (POSIX, bash 5.3).
+check_tree "field splitting with mixed quoting" "<a><b><c>
+<a b><a><ba b><xa><b>
+<a><><b>
+<a><><b><c>
+<a b>" 'x="a b  c"; printf "<%s>" $x; echo
+x="a b"; printf "<%s>" "$x" $x"$x" x$x; echo
+IFS=:; x="a::b:"; printf "<%s>" $x; echo
+IFS=" ,"; x="a, ,b ,c"; printf "<%s>" $x; echo
+IFS=; x="a b"; printf "<%s>" $x; echo'
+check_tree "positional parameters in fields" "<a b><c><>
+<a><b><c>
+<a b c >
+<pp><q>
+<><>x" 'set -- "a b" c ""; printf "<%s>" "$@"; echo; printf "<%s>" $@; echo; printf "<%s>" "$*"; echo
+set -- p q; printf "<%s>" "p$@"; echo
+set --; printf "<%s>" "$@"; printf "<>"; printf "%s\n" x"$@"'
+check_tree "literal words, quotes, and globs" "<a b><cde><\$x><\\><it's>
+<*.nomatch><*.nomatch>
+<3x><9>
+<a|b;c>d>
+<\$HOME>" 'printf "<%s>" a\ b '"'"'c'"'"'"d"e "\$x" "\\" "it'"'"'s"; echo
+x="*.nomatch"; printf "<%s>" $x "$x"; echo
+printf "<%s>" $((1+2))x "$((3*3))"; echo
+x="a|b;c>d"; printf "<%s>" $x; echo
+x="\$HOME"; printf "<%s>" $x; echo'
+check_tree "a literal word is not split" "1" 'IFS=:; set -- a:b:c; echo $#'
+check_tree "empty parameters in unquoted \$@" "<one><><two>|<one><two>" 'set -- one "" two; IFS=x; printf "<%s>" $@; printf "|"; IFS=" "; printf "<%s>" $@; echo'
+check_tree "line continuations in substitutions" "3 a" 'echo $((1 \
++ 2)) $(echo \
+a)'
+
 # C4: appending to a long string takes a time in proportion to the suffix. The
 # legacy expansion copied the whole value several times for each append: twice the
 # appends took about 3.5 times as long. Compare two runs on this machine.

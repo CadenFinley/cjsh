@@ -61,6 +61,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ### Fixed
 
+- The words of a simple command expand from the syntax tree in both dialects: parameters, `$@`, `$*`, command substitutions, arithmetic, quotes, `$'…'`, and a leading `~`. IFS splits only the results of unquoted expansions, as POSIX specifies. Before this change, `IFS=:; set -- a:b:c` gave three parameters, and native mode dropped a parameter next to a quoted part, as in `x$x`.
 - In a command with several assignments, each one takes effect before the next one expands, as POSIX specifies. `x="a b" y=$x` now sets `y` to `a b`.
 - `s="${s}x"` and `s=$s...` append to a long value in place. 40,000 appends take about 0.1 seconds in each dialect, twice the time of 20,000. Before this change, 20,000 appends took 1.6 seconds natively and 3.3 seconds in `--posix` mode.
 - A command with only assignments in a compound command expands its values from the syntax tree. A value with a parameter next to a quoted part, as in `s="$s"y` or `s=$s"z"`, is now complete. Before this change, native mode dropped the parameter.

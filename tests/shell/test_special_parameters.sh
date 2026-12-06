@@ -177,10 +177,11 @@ fi
 
 echo "Test special parameters in function context"
 output=$("$CJSH_PATH" -c 'func() { echo "args: \\$# = $#, \\$1 = $1"; }; func one two' 2>/dev/null)
-if echo "$output" | grep -q "args: \$# = 2, \$1 = one"; then
+# In double quotes, \\ is one backslash, and $# then expands (bash 5.3).
+if [ "$output" = 'args: \2 = 2, \one = one' ]; then
     pass_test "Special parameters in function context"
 else
-    fail_test "Special parameters in function - expected 'args: \$# = 2, \$1 = one', got: '$output'"
+    fail_test "Special parameters in function - expected 'args: \\2 = 2, \\one = one', got: '$output'"
 fi
 
 echo "Test \$\$ consistency"

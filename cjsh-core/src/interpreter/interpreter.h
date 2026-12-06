@@ -292,6 +292,15 @@ class ShellScriptInterpreter {
     // command needs the legacy bridge.
     std::optional<int> try_tree_assignments(const syntax::Command& command,
                                             std::string_view source);
+    // Expand a word into fields: field splitting of unquoted expansions and pathname
+    // expansion. Call only when word_fields_supported is true for the word.
+    std::vector<std::string> expand_word_fields(const syntax::Word& word, std::string_view source);
+    // The text of a simple command for the legacy bridge, with each word expanded
+    // from its parts and written as quoted fields. No value when a word needs the
+    // legacy expansion.
+    std::optional<std::string> render_expanded_command(
+        const syntax::Command& command, std::string_view source,
+        const std::vector<std::string>& redirections);
     // expand_value_part writes nothing for this part, which an append already holds.
     const syntax::WordPart* skipped_part_ = nullptr;
     // The compound commands that pipeline stages name, by ID. Each entry lives while
