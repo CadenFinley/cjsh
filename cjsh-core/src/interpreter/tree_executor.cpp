@@ -1396,7 +1396,7 @@ bool value_part_supported(const syntax::WordPart& part, std::string_view source,
             if (scalar_operator(text)) {
                 return std::all_of(
                     part.parts.begin(), part.parts.end(), [&](const syntax::WordPart& child) {
-                        return !(quoted && child.kind == syntax::WordPartKind::SingleQuoted) &&
+                        return (!quoted || child.kind != syntax::WordPartKind::SingleQuoted) &&
                                value_part_supported(child, source, quoted);
                     });
             }
