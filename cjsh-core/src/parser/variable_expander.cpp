@@ -526,8 +526,9 @@ void VariableExpander::expand_command_substitutions_in_string(std::string& text)
                 std::string cleaned;
                 cleaned.reserve(command.size());
                 for (size_t k = 0; k < command.size(); ++k) {
-                    if (command[k] == '\\' && k + 1 < command.size() && command[k + 1] == '`') {
-                        cleaned.push_back('`');
+                    if (command[k] == '\\' && k + 1 < command.size() &&
+                        (command[k + 1] == '`' || command[k + 1] == '\\')) {
+                        cleaned.push_back(command[k + 1]);
                         ++k;
                     } else {
                         cleaned.push_back(command[k]);
