@@ -461,7 +461,6 @@ std::string ParameterExpansionEvaluator::pattern_substitute(const std::string& v
         }
         return text;
     };
-    pattern = unescape_slashes(std::move(pattern));
     replacement = unescape_slashes(std::move(replacement));
     // The replacement is a word: its parameters and substitutions expand (bash 5.3).
     if (expand_word && replacement.find_first_of("$`") != std::string::npos) {
@@ -477,10 +476,17 @@ std::string ParameterExpansionEvaluator::pattern_substitute(const std::string& v
     if (!global && !pattern.empty() && (pattern[0] == '#' || pattern[0] == '%')) {
         anchor_prefix = pattern[0] == '#';
         anchor_suffix = pattern[0] == '%';
+    }
+
+    if (expand_pattern_word) {
+        pattern = expand_pattern_word(pattern);
+    }
+    pattern = unescape_slashes(std::move(pattern));
+    if (anchor_prefix || anchor_suffix) {
         (void)pattern.erase(0, 1);
-        if (pattern.empty()) {
-            return value;
-        }
+    }
+    if (pattern.empty()) {
+        return value;
     }
 
     if (anchor_prefix) {

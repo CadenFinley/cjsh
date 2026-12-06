@@ -2367,8 +2367,7 @@ std::string ShellScriptInterpreter::expand_parameter_expression(const std::strin
         (void)strip_subst_literal_markers(expanded);
         expanded = strip_noenv_sentinels(expanded).first;
 
-        if (!expanded.empty() && expanded[0] == '~' &&
-            (expanded.size() == 1 || expanded[1] == '/')) {
+        if (!word.empty() && word[0] == '~' && (word.size() == 1 || word[1] == '/')) {
             std::string home = get_variable_value("HOME");
             if (!home.empty()) {
                 expanded = home + expanded.substr(1);

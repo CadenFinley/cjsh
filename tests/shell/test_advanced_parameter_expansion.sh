@@ -48,6 +48,15 @@ else
     echo "FAIL: global pattern substitution not implemented (got: '$OUT')"
 fi
 
+OUT=$("$CJSH_PATH" -c 'HOME=/tmp/cjsh-pattern-home; path=~/git/oilshell; literal=\~/git/oilshell; tilde=\~; printf "%s\n" "${path//~/z}" "${path/~/z}" "${path//~\//z}" "${path/#~/z}" "${literal//\~/z}" "${literal//"~"/z}" "${literal//${tilde}/z}" "${path/%oilshell/z}"' 2>&1)
+EXPECTED=$(printf '%s\n' 'z/git/oilshell' 'z/git/oilshell' '/tmp/cjsh-pattern-home/git/oilshell' '/tmp/cjsh-pattern-home/git/oilshell' 'z/git/oilshell' 'z/git/oilshell' 'z/git/oilshell' '/tmp/cjsh-pattern-home/git/z')
+if [ "$OUT" = "$EXPECTED" ]; then
+    echo "PASS: pattern substitution tilde handling"
+else
+    echo "FAIL: pattern substitution tilde handling (got: '$OUT')"
+    exit 1
+fi
+
 OUT=$("$CJSH_PATH" -c "var='hello world'; echo \${var^}" 2>&1)
 if [ "$OUT" = "Hello world" ]; then
     echo "PASS: uppercase first character"
