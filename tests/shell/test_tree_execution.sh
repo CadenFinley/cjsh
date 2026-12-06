@@ -180,6 +180,8 @@ check "a backslash at the end of a comment" "d" '# c \
 echo d' "command file stdin"
 
 check "a background command accepts a trailing semicolon" "done" 'true &; wait; echo done' "command file stdin"
+check "scalar special parameters preserve separators and process IDs" "a b::c
+yes" 'set -- "a b" "" c; IFS=:; v="$*"; printf "%s\\n" "$v"; p=$$; : & j=$!; [ "$p" = "$$" ] && [ "$j" = "$!" ] && echo yes; wait "$j"' "command file stdin"
 check "a compound pipeline keeps marker bytes and exit status" "3
 1" 'set -o pipefail; { printf "\\036x\\037"; false; } | wc -c | tr -d " "; echo $?' 'command file stdin'
 check "declarations preserve scalar operands of a computed name" "<a b><*>" 'v="a b"; cmd=export; "$cmd" first=$v second="*"; printf "<%s><%s>" "$first" "$second"' "command file stdin"

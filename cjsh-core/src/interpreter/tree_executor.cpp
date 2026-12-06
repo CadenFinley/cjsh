@@ -60,6 +60,7 @@
 #include "interpreter_utils.h"
 #include "loop_evaluator.h"
 #include "numeric_utils.h"
+#include "parameter_utils.h"
 #include "parser.h"
 #include "parser_utils.h"
 #include "readonly_command.h"
@@ -1569,6 +1570,10 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
 
 namespace {
 
+bool scalar_special_parameter(std::string_view name) {
+    return name == "*" || name == "$" || name == "!";
+}
+
 // True for the name of a parameter that a plain $name or ${name} reads directly.
 bool is_plain_parameter(std::string_view name) {
     if (name.empty()) {
@@ -1578,7 +1583,7 @@ bool is_plain_parameter(std::string_view name) {
                     [](char ch) { return std::isdigit(static_cast<unsigned char>(ch)) != 0; })) {
         return true;
     }
-    if (name == "?" || name == "#") {
+    if (name == "?" || name == "#" || scalar_special_parameter(name)) {
         return true;
     }
     return is_valid_identifier(std::string(name));
@@ -1876,6 +1881,10 @@ bool ShellScriptInterpreter::expand_value_part(const syntax::WordPart& part,
             }
             if (!part.parts.empty() || !is_plain_parameter(name)) {
                 return false;
+            }
+            if (scalar_special_parameter(name)) {
+                out += parameter_utils::get_special_parameter_value(std::string(name), shell.get());
+                return true;
             }
             check_parameter_set(name);
             out += is_bash_dynamic_variable(name)
@@ -2293,8 +2302,7 @@ class FieldBuilder {
 
 // True for a parameter that the field expansion reads by name.
 bool is_field_parameter(std::string_view name) {
-    return is_plain_parameter(name) || name == "@" || name == "*" || name == "$" || name == "!" ||
-           name == "-";
+    return is_plain_parameter(name) || name == "@" || name == "-";
 }
 
 // The tilde prefix of a word: ~ or ~name up to the first slash, when the first
@@ -2542,8 +2550,10 @@ std::vector<std::string> ShellScriptInterpreter::expand_word_fields(const syntax
                 }
                 check_parameter_set(name);
                 std::string value;
-                if (name == "-" || name == "!" || name == "$") {
-                    // The legacy variable expander holds these special parameters.
+                if (scalar_special_parameter(name)) {
+                    value = parameter_utils::get_special_parameter_value(std::string(name),
+                                                                         shell.get());
+                } else if (name == "-") {
                     value = "$" + std::string(name);
                     parser->expand_env_vars(value);
                     value = without_markers(std::move(value));
