@@ -101,6 +101,13 @@ else
     fail_test "unmatched parenthesis in a conditional expression"
 fi
 
+diagnostic=$("$CJSH_PATH" --no-config -c 'eval "[[ x == (x ]]"' 2>&1)
+if [ "$?" -eq 2 ] && printf '%s\n' "$diagnostic" | grep -q 'syntax error'; then
+    pass_test "missing closing parenthesis in a conditional expression"
+else
+    fail_test "missing closing parenthesis in a conditional expression"
+fi
+
 comparison_dir=$(mktemp -d) || exit 1
 if LC_ALL=C "$CJSH_PATH" --no-config -c 'cd "$1" && [[ a < z ]] && [[ z > a ]] && ! [[ z < a ]] && ! [[ a > z ]] && ! [[ a < a ]] && ! [[ a > a ]]' script "$comparison_dir" &&
    [ ! -e "$comparison_dir/a" ] && [ ! -e "$comparison_dir/z" ]; then

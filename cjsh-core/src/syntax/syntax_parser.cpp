@@ -217,6 +217,9 @@ size_t Parser::line_of(size_t offset) const {
 }
 
 void Parser::fail(const std::string& message, size_t offset) const {
+    if (in_double_bracket_) {
+        throw FatalSyntaxError(message, offset);
+    }
     throw SyntaxError(message, offset);
 }
 
@@ -1919,8 +1922,7 @@ Command Parser::parse_test() {
             ++depth;
         } else if (token.kind == TokenKind::Operator && token.text == ")") {
             if (depth == 0) {
-                throw FatalSyntaxError("unexpected ')' in conditional expression",
-                                       token.span.begin);
+                unexpected(token);
             }
             --depth;
         }
