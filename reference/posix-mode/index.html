@@ -1100,6 +1100,9 @@ auto-background operators. Parameter slicing, replacement, indirect expansion,
 and case conversion are rejected. Brace expansion stays literal; extglob and
 recursive globstar are disabled. Extension builtins and options such as <code>source</code>,
 <code>local</code>, <code>declare</code>, <code>read -n</code>, <code>test ==</code>, and <code>errexit_severity</code> are unavailable.
+A function or conditional can contain a restricted builtin. POSIX mode rejects
+<code>source</code>, <code>local</code>, <code>declare</code>, and <code>typeset</code> when execution reaches them there.
+A skipped branch can contain an array element reference. Malformed parameter names still cause a syntax error.
 Quoted text and here-document data retain their literal meaning.</p>
 <p>Startup uses POSIX login profiles and interactive <code>ENV</code>; see the
 <a href="../../getting-started/what-to-know/">startup rules</a>. <code>--no-config</code> disables automatic
