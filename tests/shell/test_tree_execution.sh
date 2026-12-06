@@ -785,5 +785,14 @@ else
     FAILED=$((FAILED + 1))
 fi
 
+# C4: an assignment in a command body expands its value from the word parts.
+check_tree "assignments from word parts" "xyz
+0 1
+1
+ab xyzz
+x1x2" '{ unset s; s="${s}x"; s="$s"y; s=${s}z; echo "$s"; }
+{ x=$(false); x=$((1)); echo $? $x; x=$(false)$((1)); echo $?; }
+{ a=a; b=b; c="$a$b"; s=xyz; s=$s"z"; echo $c $s; t=1; t="x${t}x$((t+1))"; echo $t; }'
+
 printf 'CJSH_TEST_COUNTS passed=%s failed=%s skipped=0\n' "$PASSED" "$FAILED"
 [ "$FAILED" -eq 0 ]

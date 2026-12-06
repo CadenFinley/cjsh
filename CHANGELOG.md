@@ -61,6 +61,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ### Fixed
 
+- A command with only assignments in a compound command expands its values from the syntax tree. A value with a parameter next to a quoted part, as in `s="$s"y` or `s=$s"z"`, is now complete. Before this change, native mode dropped the parameter.
 - Let functions read and change local variables declared by their callers, as bash does (dynamic scope).
 - A script continues after a child returns status 130. Ctrl-C still stops the active command line.
 - An escaped `~`, as in `\~tt`, is literal in native mode. Before this change, native mode expanded it to a path in the working directory.

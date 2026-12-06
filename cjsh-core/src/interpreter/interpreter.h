@@ -281,6 +281,17 @@ class ShellScriptInterpreter {
                                    cjsh::FunctionRef<int(const std::string&)> executor);
     int execute_compound(const syntax::Command& command, std::string_view source, size_t line);
     int execute_subshell_body(cjsh::FunctionRef<int()> body);
+    // Expand the parts of word that start at or after begin, for a value that gets
+    // no field splitting and no pathname expansion. False when a part needs the
+    // legacy expansion.
+    bool expand_word_value(const syntax::Word& word, std::string_view source, size_t begin,
+                           std::string& out);
+    bool expand_value_part(const syntax::WordPart& part, std::string_view source, bool quoted,
+                           std::string& out);
+    // Run a command that has only assignments from its word parts. No value when the
+    // command needs the legacy bridge.
+    std::optional<int> try_tree_assignments(const syntax::Command& command,
+                                            std::string_view source);
     // The compound commands that pipeline stages name, by ID. Each entry lives while
     // its pipeline runs. A forked child keeps a copy.
     struct TreeNode {
