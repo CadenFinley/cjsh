@@ -454,6 +454,26 @@ void Parser::process_heredoc_content(std::string& content) {
         std::string body;
         body.reserve(content.size());
         for (size_t i = 10; i < content.size(); ++i) {
+            // The text of a command substitution keeps its backslashes. Its own
+            // expansion reads them.
+            if (content.compare(i, 2, "$(") == 0 || content[i] == '`') {
+                const bool backquote = content[i] == '`';
+                size_t end = i + (backquote ? 1 : 2);
+                int depth = 1;
+                for (; end < content.size() && depth > 0; ++end) {
+                    const char ch = content[end];
+                    if (ch == '\\') {
+                        ++end;
+                    } else if (backquote ? ch == '`' : ch == ')') {
+                        --depth;
+                    } else if (!backquote && ch == '(') {
+                        ++depth;
+                    }
+                }
+                body.append(content, i, std::min(end, content.size()) - i);
+                i = std::min(end, content.size()) - 1;
+                continue;
+            }
             if (content[i] == '\\' && i + 1 < content.size() &&
                 (content[i + 1] == '\\' || content[i + 1] == '`')) {
                 body.append(content[i + 1] == '\\' ? kBackslash : kBackquote);

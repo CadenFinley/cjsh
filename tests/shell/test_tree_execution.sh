@@ -918,6 +918,11 @@ else
     FAILED=$((FAILED + 1))
 fi
 
+# C4 review: a command substitution in a here-document body keeps its backslashes.
+check "a substitution in a here-document body" 'x\\y a\b' "cat <<E
+\$(printf '%s' 'x\\\\y') a\\\\b
+E" "command file stdin"
+
 # C4: appending to a long string takes a time in proportion to the suffix. The
 # legacy expansion copied the whole value several times for each append: twice the
 # appends took about 3.5 times as long. Compare two runs on this machine.
