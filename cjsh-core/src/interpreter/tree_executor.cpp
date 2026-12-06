@@ -789,6 +789,15 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
                                            pipeline.span.end - pipeline.span.begin)
                           << '\n';
             }
+            if (shell->get_shell_option(ShellOption::Noexec)) {
+                next_block_line_base = line_at(pipeline.span.begin);
+                last_code = with_validated_input({}, false, true, nullptr, [](bool) { return 0; });
+                if (input_stop_depth == block_depth() + 1) {
+                    return last_code;
+                }
+                next_block_validation = BlockValidation{};
+                continue;
+            }
             // A command with only assignments runs from its word parts.
             if (pipeline.commands.size() == 1 && terminator.empty() && !pipeline.negated &&
                 pipeline.span.begin == pipeline.commands.front().span.begin &&
@@ -838,9 +847,6 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
                     }
                 }
                 next_block_validation = BlockValidation{};
-                if (shell->get_shell_option(ShellOption::Noexec)) {
-                    return 0;
-                }
                 last_code =
                     set_last_status(execute_compound(command, source, line_at(command.span.begin)));
                 if (control_flow.pending() || cjsh_env::exit_requested() ||
@@ -2296,7 +2302,7 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(const syntax::Co
         return std::nullopt;
     }
     // These options trace, check, or skip the command in the legacy executor.
-    for (const auto option : {ShellOption::Xtrace, ShellOption::Noexec, ShellOption::Allexport}) {
+    for (const auto option : {ShellOption::Xtrace, ShellOption::Allexport}) {
         if (shell->get_shell_option(option)) {
             return std::nullopt;
         }
@@ -2999,10 +3005,6 @@ namespace {
 bool can_expand_arguments(const syntax::Command& command, std::string_view source,
                           bool accepts_computed_name) {
     if (command.kind != syntax::CommandKind::Simple || command.words.empty()) {
-        return false;
-    }
-    // These options print or skip the source text of the command.
-    if (shell->get_shell_option(ShellOption::Noexec)) {
         return false;
     }
     const syntax::Word& name = command.words.front();
