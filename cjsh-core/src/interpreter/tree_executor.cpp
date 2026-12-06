@@ -1700,6 +1700,9 @@ std::string_view parameter_name(std::string_view text) {
 }
 
 std::optional<JoinedParameterSource> joined_parameter_source(std::string_view text) {
+    if (text.find("\\\n") == std::string_view::npos) {
+        return std::nullopt;
+    }
     JoinedParameterSource joined;
     joined.text.reserve(text.size());
     joined.raw_offsets.reserve(text.size() + 1);
@@ -1713,9 +1716,8 @@ std::optional<JoinedParameterSource> joined_parameter_source(std::string_view te
                 removed = true;
                 continue;
             }
-            if (quote != '\'' &&
-                (quote != '"' || std::string_view("$`\\\"").find(text[i + 1]) !=
-                                      std::string_view::npos)) {
+            if (quote != '\'' && (quote != '"' || std::string_view("$`\\\"").find(text[i + 1]) !=
+                                                      std::string_view::npos)) {
                 joined.raw_offsets.push_back(i);
                 joined.text += text[i];
                 joined.raw_offsets.push_back(i + 1);
@@ -1740,57 +1742,9 @@ std::optional<JoinedParameterSource> joined_parameter_source(std::string_view te
 }
 
 bool posix_parameter_supported(std::string_view expression) {
-    size_t pos = 0;
-    const auto skip_continuations = [&] {
-        while (pos + 1 < expression.size() && expression[pos] == '\\' &&
-               expression[pos + 1] == '\n') {
-            pos += 2;
-        }
-    };
-    skip_continuations();
-    bool length = pos < expression.size() && expression[pos] == '#' &&
-                  pos + 1 < expression.size();
-    if (length) {
-        ++pos;
-        skip_continuations();
-    }
-    const size_t name_begin = pos;
-    if (pos < expression.size() &&
-        std::isdigit(static_cast<unsigned char>(expression[pos])) != 0) {
-        do {
-            ++pos;
-            skip_continuations();
-        } while (pos < expression.size() &&
-                 std::isdigit(static_cast<unsigned char>(expression[pos])) != 0);
-    } else if (pos < expression.size() && is_valid_identifier_start(expression[pos])) {
-        do {
-            ++pos;
-            skip_continuations();
-        } while (pos < expression.size() && is_valid_identifier_char(expression[pos]));
-    } else if (pos < expression.size() && std::string_view("@*#?$!-").find(expression[pos]) !=
-                                               std::string_view::npos) {
-        ++pos;
-    }
-    if (pos == name_begin) {
-        return false;
-    }
-    skip_continuations();
-    if (pos == expression.size()) {
-        return true;
-    }
-    if (length) {
-        return false;
-    }
-    if (std::string_view("-=+?#%").find(expression[pos]) != std::string_view::npos) {
-        return true;
-    }
-    if (expression[pos] != ':') {
-        return false;
-    }
-    ++pos;
-    skip_continuations();
-    return pos < expression.size() && std::string_view("-=+?").find(expression[pos]) !=
-                                           std::string_view::npos;
+    const auto joined = joined_parameter_source(expression);
+    return posix_parameter_name_end(joined ? std::string_view(joined->text) : expression) !=
+           std::string_view::npos;
 }
 
 std::string_view tilde_prefix(const syntax::Word& word, std::string_view source) {
@@ -2048,15 +2002,23 @@ std::string ShellScriptInterpreter::expand_tree_parameter(
     };
     const auto expr = parameter_name(logical_text);
     const auto index = parameter_subscript(part, source);
-    const size_t op = index ? index->end + 1 - (part.span.begin + 2)
-                            : parameter_operator_offset(logical_text);
+    const auto expression_offset = [&](size_t offset) {
+        const size_t local = offset - part.span.begin;
+        if (!joined) {
+            return local - expression_begin;
+        }
+        const auto it =
+            std::lower_bound(joined->raw_offsets.begin(), joined->raw_offsets.end(), local);
+        return static_cast<size_t>(it - joined->raw_offsets.begin()) - expression_begin;
+    };
+    const size_t op =
+        index ? expression_offset(index->end + 1) : parameter_operator_offset(logical_text);
     const size_t symbol = op < expr.size() && expr[op] == ':' ? op + 1 : op;
     const bool alternate = symbol < expr.size() && (expr[symbol] == '+' || expr[symbol] == '-');
     const auto expand_operand = [&](const std::string& operand) {
         const size_t end = part.span.end - 1;
-        const size_t operand_offset = expression_begin + op + (expr[op] == ':' ? 2 : 1);
-        return expand_parameter_operand(part, source, quoted,
-                                        {raw_offset(operand_offset), end},
+        const size_t operand_offset = logical_text.size() - 1 - operand.size();
+        return expand_parameter_operand(part, source, quoted, {raw_offset(operand_offset), end},
                                         alternate ? emit_default : nullptr);
     };
     const auto expand_pattern = [&](const std::string& pattern) {
@@ -2064,12 +2026,12 @@ std::string ShellScriptInterpreter::expand_tree_parameter(
             return pattern;
         }
         const bool doubled = op + 1 < expr.size() && expr[op] == expr[op + 1];
-        const size_t begin = raw_offset(expression_begin + op + (doubled ? 2 : 1));
-        return expand_parameter_operand(part, source, false, {begin, part.span.end - 1}, {}, true);
+        const size_t begin = expression_begin + op + (doubled ? 2 : 1);
+        return expand_parameter_operand(
+            part, source, false, {raw_offset(begin), raw_offset(begin + pattern.size())}, {}, true);
     };
     if (index) {
-        std::string resolved(
-            source.substr(part.span.begin + 2, index->begin - part.span.begin - 2));
+        std::string resolved(expr.substr(0, expression_offset(index->begin)));
         resolved += expand_parameter_operand(part, source, false, *index, {});
         resolved += ']';
         const size_t name_end = resolved.size();
@@ -2081,7 +2043,7 @@ std::string ShellScriptInterpreter::expand_tree_parameter(
         symbol < expr.size() &&
         std::string_view("-+=?").find(expr[symbol]) == std::string_view::npos) {
         const auto numbers = expand_parameter_operand(
-            part, source, false, {part.span.begin + 3 + op, part.span.end - 1}, {});
+            part, source, false, {raw_offset(expression_begin + op + 1), part.span.end - 1}, {});
         const size_t colon = numbers.find(':');
         std::string slice(expr.substr(0, op));
         slice += ": " + std::to_string(evaluate_arithmetic_expression(numbers.substr(0, colon)));
