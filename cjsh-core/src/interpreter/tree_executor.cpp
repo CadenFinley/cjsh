@@ -65,6 +65,7 @@
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
+#include "signal_handler.h"
 #include "syntax_parser.h"
 #include "syntax_tree.h"
 
@@ -792,11 +793,14 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
                 continue;
             }
             const size_t pipeline_line = line_at(pipeline.span.begin);
-            // A simple foreground command can take its expanded fields directly.
-            if (pipeline.commands.size() == 1 && terminator.empty() &&
-                pipeline.span.begin == pipeline.commands.front().span.begin &&
-                pipeline.commands.front().redirections.empty() &&
-                can_expand_arguments(pipeline.commands.front(), source)) {
+            if (!pipeline.commands.empty() &&
+                (pipeline.span.begin == pipeline.commands.front().span.begin ||
+                 source[pipeline.span.begin] == '!') &&
+                std::all_of(pipeline.commands.begin(), pipeline.commands.end(),
+                            [&](const syntax::Command& stage) {
+                                return stage.redirections.empty() &&
+                                       can_expand_arguments(stage, source);
+                            })) {
                 next_block_line_base = pipeline_line;
                 last_code = with_validated_input({}, false, true, nullptr, [&](bool) {
                     if (auto signal =
@@ -804,14 +808,13 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
                         return set_last_status(*signal);
                     }
                     current_line_number = pipeline_line + 1;
-                    std::vector<std::string> args;
+                    if (SignalHandler::startup_interrupted() && !SignalHandler::executing_trap()) {
+                        return set_last_status(128 + SIGINT);
+                    }
+                    Shell::ErrexitScope negation(shell.get(), pipeline.negated);
                     int status;
                     try {
-                        expand_arguments(pipeline.commands.front(), source,
-                                         [&](size_t, std::string value, size_t) {
-                                             args.push_back(std::move(value));
-                                         });
-                        status = dispatch_arguments(std::move(args));
+                        status = execute_expanded_pipeline(pipeline, source, terminator);
                     } catch (const std::runtime_error& error) {
                         status = handle_runtime_exception(
                             std::string(source.substr(pipeline.span.begin,
@@ -952,6 +955,34 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
         return cjsh_env::script_error_exit(last_code);
     }
     return last_code;
+}
+
+int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pipeline,
+                                                      std::string_view source,
+                                                      std::string_view terminator) {
+    const auto arguments = [&](const syntax::Command& stage, std::vector<std::string>& args) {
+        expand_arguments(stage, source, [&](size_t, std::string value, size_t) {
+            args.push_back(std::move(value));
+        });
+    };
+    if (pipeline.commands.size() == 1 && !pipeline.negated && terminator.empty()) {
+        std::vector<std::string> args;
+        arguments(pipeline.commands.front(), args);
+        return dispatch_arguments(std::move(args));
+    }
+    std::vector<Command> stages(pipeline.commands.size());
+    for (size_t i = 0; i < stages.size(); ++i) {
+        arguments(pipeline.commands[i], stages[i].args);
+        if (i < pipeline.operators.size() && pipeline.operators[i] == "|&") {
+            stages[i].add_redirection(CommandRedirectionType::Duplicate, "", STDERR_FILENO,
+                                      STDOUT_FILENO);
+        }
+    }
+    stages.front().negate_pipeline = pipeline.negated;
+    stages.back().background = terminator == "&";
+    stages.back().auto_background_on_stop = terminator == "&^" || terminator == "&^!";
+    stages.back().auto_background_on_stop_silent = terminator == "&^!";
+    return run_pipeline(stages);
 }
 
 int ShellScriptInterpreter::execute_source(const std::string& source, size_t first_line,
