@@ -159,7 +159,8 @@ class ShellScriptInterpreter {
     bool try_expand_here_document(std::string& body);
     std::string expand_parameter_expression(
         const std::string& param_expr, bool quoted = false,
-        const std::function<std::string(const std::string&)>& operand_expander = {});
+        const std::function<std::string(const std::string&)>& operand_expander = {},
+        size_t name_end = 1);
 
     std::string get_variable_value(const std::string& var_name);
 
@@ -314,8 +315,7 @@ class ShellScriptInterpreter {
         const std::function<void(const syntax::Word&, const std::optional<std::string>&)>&
             emit_default = {});
     std::string expand_parameter_operand(
-        const syntax::WordPart& part, std::string_view source, bool quoted,
-        std::string_view operand,
+        const syntax::WordPart& part, std::string_view source, bool quoted, syntax::Span span,
         const std::function<void(const syntax::Word&, const std::optional<std::string>&)>&
             emit_default);
     bool expand_word_value(const syntax::Word& word, std::string_view source, size_t begin,

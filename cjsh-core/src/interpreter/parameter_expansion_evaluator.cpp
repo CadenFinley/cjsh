@@ -66,7 +66,7 @@ ParameterExpansionEvaluator::ParameterExpansionEvaluator(
       find_pattern_endpoints(std::move(pattern_endpoints)) {
 }
 
-std::string ParameterExpansionEvaluator::expand(const std::string& param_expr) {
+std::string ParameterExpansionEvaluator::expand(const std::string& param_expr, size_t name_end) {
     if (param_expr.empty()) {
         return "";
     }
@@ -123,7 +123,7 @@ std::string ParameterExpansionEvaluator::expand(const std::string& param_expr) {
     }
 
     std::string substring_result;
-    if (try_evaluate_substring(param_expr, substring_result)) {
+    if (try_evaluate_substring(param_expr, name_end, substring_result)) {
         return substring_result;
     }
 
@@ -148,7 +148,7 @@ std::string ParameterExpansionEvaluator::expand(const std::string& param_expr) {
         }
     };
 
-    for (size_t i = 1; i < param_expr.length(); ++i) {
+    for (size_t i = name_end; i < param_expr.length(); ++i) {
         if (is_operator_start(param_expr[i])) {
             op_pos = i;
             break;
@@ -589,8 +589,8 @@ std::string ParameterExpansionEvaluator::pattern_substitute(const std::string& v
 }
 
 bool ParameterExpansionEvaluator::try_evaluate_substring(const std::string& param_expr,
-                                                         std::string& result) {
-    size_t colon_pos = param_expr.find(':');
+                                                         size_t name_end, std::string& result) {
+    size_t colon_pos = param_expr.find(':', name_end);
     if (colon_pos == std::string::npos || colon_pos + 1 >= param_expr.length()) {
         return false;
     }

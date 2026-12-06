@@ -2337,7 +2337,7 @@ int ShellScriptInterpreter::run_pipeline(const std::vector<Command>& cmds) {
 // ordinary argv splitting rules, especially inside a quoted POSIX expansion.
 std::string ShellScriptInterpreter::expand_parameter_expression(
     const std::string& param_expr, bool quoted,
-    const std::function<std::string(const std::string&)>& operand_expander) {
+    const std::function<std::string(const std::string&)>& operand_expander, size_t name_end) {
     auto var_reader = [this](const std::string& name) -> std::string {
         if (config::is_posix_mode() && name == "-") {
             return parameter_utils::get_special_parameter_value("-", shell.get());
@@ -2499,7 +2499,7 @@ std::string ShellScriptInterpreter::expand_parameter_expression(
             return pattern_matcher.match_end_positions(text, pattern, longest);
         },
         word_expander);
-    return evaluator.expand(param_expr);
+    return evaluator.expand(param_expr, name_end);
 }
 
 std::string ShellScriptInterpreter::get_variable_value(const std::string& var_name) {

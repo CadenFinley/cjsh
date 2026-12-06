@@ -1862,6 +1862,39 @@ bool scalar_operator(std::string_view text) {
            is_valid_identifier(std::string(expr.substr(0, slash)));
 }
 
+// Locate the subscript before evaluating it. Its value can contain operator characters.
+std::optional<syntax::Span> parameter_subscript(const syntax::WordPart& part,
+                                                std::string_view source) {
+    const auto text = source.substr(part.span.begin, part.span.end - part.span.begin);
+    if (config::is_posix_mode() || text.substr(0, 2) != "${") {
+        return std::nullopt;
+    }
+    auto expr = parameter_name(text);
+    if (!expr.empty() && (expr.front() == '#' || expr.front() == '!')) {
+        expr.remove_prefix(1);
+    }
+    const size_t open = expr.find('[');
+    if (open == std::string_view::npos || !is_valid_identifier(std::string(expr.substr(0, open)))) {
+        return std::nullopt;
+    }
+    const size_t begin = static_cast<size_t>(expr.data() - source.data()) + open + 1;
+    auto child = part.parts.begin();
+    int depth = 1;
+    for (size_t pos = begin; pos < part.span.end - 1; ++pos) {
+        if (child != part.parts.end() && pos == child->span.begin) {
+            pos = child->span.end - 1;
+            ++child;
+        } else if (source[pos] == '\\') {
+            ++pos;
+        } else if (source[pos] == '[') {
+            ++depth;
+        } else if (source[pos] == ']' && --depth == 0) {
+            return syntax::Span{begin, pos};
+        }
+    }
+    return std::nullopt;
+}
+
 // True for a ${...} without nested expansions that the parameter evaluator reads
 // as one value, such as ${a[1]}, ${#a[@]}, ${!v}, or ${v^^}. An operator on all
 // elements or parameters, such as ${a[@]:1} or ${@:2}, gives fields in bash.
@@ -1906,6 +1939,11 @@ bool value_part_supported(const syntax::WordPart& part, std::string_view source,
                                });
         case syntax::WordPartKind::Parameter: {
             const bool braced = text.size() > 2 && text[1] == '{';
+            if (parameter_subscript(part, source)) {
+                return std::all_of(part.parts.begin(), part.parts.end(), [&](const auto& child) {
+                    return value_part_supported(child, source, quoted);
+                });
+            }
             if (scalar_operator(text)) {
                 return std::all_of(
                     part.parts.begin(), part.parts.end(), [&](const syntax::WordPart& child) {
@@ -2016,22 +2054,34 @@ std::string ShellScriptInterpreter::expand_tree_parameter(
         emit_default) {
     const auto text = source.substr(part.span.begin, part.span.end - part.span.begin);
     const auto expr = parameter_name(text);
-    const size_t op = parameter_operator_offset(text);
+    const auto index = parameter_subscript(part, source);
+    const size_t op =
+        index ? index->end + 1 - (part.span.begin + 2) : parameter_operator_offset(text);
     const size_t symbol = op < expr.size() && expr[op] == ':' ? op + 1 : op;
     const bool alternate = symbol < expr.size() && (expr[symbol] == '+' || expr[symbol] == '-');
     const auto expand_operand = [&](const std::string& operand) {
-        return expand_parameter_operand(part, source, quoted, operand,
+        const size_t end = part.span.end - 1;
+        return expand_parameter_operand(part, source, quoted, {end - operand.size(), end},
                                         alternate ? emit_default : nullptr);
     };
+    if (index) {
+        std::string resolved(
+            source.substr(part.span.begin + 2, index->begin - part.span.begin - 2));
+        resolved += expand_parameter_operand(part, source, false, *index, {});
+        resolved += ']';
+        const size_t name_end = resolved.size();
+        resolved += expr.substr(op);
+        return expand_parameter_expression(resolved, quoted, expand_operand, name_end);
+    }
     return expand_parameter_expression(std::string(expr), quoted, expand_operand);
 }
 
 std::string ShellScriptInterpreter::expand_parameter_operand(
-    const syntax::WordPart& part, std::string_view source, bool quoted, std::string_view operand,
+    const syntax::WordPart& part, std::string_view source, bool quoted, syntax::Span span,
     const std::function<void(const syntax::Word&, const std::optional<std::string>&)>&
         emit_default) {
-    const size_t end = part.span.end - 1;
-    const size_t begin = end - operand.size();
+    const size_t begin = span.begin;
+    const size_t end = span.end;
     syntax::Word word;
     word.span = {begin, end};
     size_t pos = begin;
@@ -2044,7 +2094,7 @@ std::string ShellScriptInterpreter::expand_parameter_operand(
             ++child;
             continue;
         }
-        const size_t limit = child == part.parts.end() ? end : child->span.begin;
+        const size_t limit = child == part.parts.end() ? end : std::min(end, child->span.begin);
         const size_t start = pos++;
         syntax::WordPart segment;
         if (source[start] == '\\' && pos < limit &&
@@ -2150,7 +2200,7 @@ bool ShellScriptInterpreter::expand_value_part(const syntax::WordPart& part,
         case syntax::WordPartKind::Parameter: {
             const bool braced = text.size() > 2 && text[1] == '{';
             const std::string_view name = braced ? text.substr(2, text.size() - 3) : text.substr(1);
-            if (scalar_operator(text)) {
+            if (scalar_operator(text) || parameter_subscript(part, source)) {
                 out += expand_tree_parameter(part, source, quoted);
                 return !parameter_expansion_failed();
             }
@@ -2690,7 +2740,8 @@ bool field_part_supported(const syntax::WordPart& part, std::string_view source,
                     return field_part_supported(child, source, quoted);
                 });
             }
-            return (scalar_operator(text) && value_part_supported(part, source, quoted)) ||
+            return ((scalar_operator(text) || parameter_subscript(part, source)) &&
+                    value_part_supported(part, source, quoted)) ||
                    (part.parts.empty() && is_field_parameter(parameter_name(text))) ||
                    evaluated_parameter(part, text);
         default:
@@ -2997,7 +3048,9 @@ std::vector<std::string> ShellScriptInterpreter::expand_word_fields(const syntax
                             if (quoted && operand.empty()) {
                                 fields.mark_started();
                             }
-                            (void)expand_parameter_operand(part, source, quoted, operand, emit);
+                            const size_t end = part.span.end - 1;
+                            (void)expand_parameter_operand(part, source, quoted,
+                                                           {end - operand.size(), end}, emit);
                             break;
                         }
                         if (plus) {
@@ -3030,7 +3083,7 @@ std::vector<std::string> ShellScriptInterpreter::expand_word_fields(const syntax
                     }
                     break;
                 }
-                if (scalar_operator(text)) {
+                if (scalar_operator(text) || parameter_subscript(part, source)) {
                     const std::string result = expand_tree_parameter(part, source, quoted, emit);
                     if (!emitted) {
                         if (quoted) {

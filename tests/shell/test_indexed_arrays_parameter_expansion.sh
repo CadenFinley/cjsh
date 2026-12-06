@@ -101,6 +101,10 @@ expect_output "An empty IFS preserves empty unquoted array fields" \
     'IFS=; a=("" ""); set -- ${a[*]:-empty}; printf "%s" "$#"' \
     "0"
 
+expect_output "A computed subscript selects one element before its default" \
+    'a=(zero one); printf "%s" "${a[$(printf 1)]:-$(echo wrong >&2)}"' \
+    "one"
+
 expect_output "Element plus operators on unset index" \
     'unset arr; echo "x${arr[0]+Y}x|x${arr[0]:+Y}x"' \
     "xx|xx"
