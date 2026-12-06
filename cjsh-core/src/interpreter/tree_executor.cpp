@@ -284,24 +284,25 @@ std::string here_document_body(std::string_view source, const syntax::HereDocume
     bool joined = false;  // a line continuation joined this line to the last one
     while (!rest.empty()) {
         const size_t newline = rest.find('\n');
-        std::string_view line =
-            rest.substr(0, newline == std::string_view::npos ? rest.size() : newline + 1);
-        rest.remove_prefix(line.size());
-        // <<- removes the tabs at the start of a line, not of a joined line (bash 5.3).
+        std::string_view line = rest.substr(0, newline);
+        const bool has_newline = newline != std::string_view::npos;
+        rest.remove_prefix(line.size() + (has_newline ? 1 : 0));
         if (document.strip_tabs && !joined) {
             line.remove_prefix(std::min(line.find_first_not_of('\t'), line.size()));
         }
+        size_t backslashes = 0;
+        while (!document.quoted && backslashes < line.size() &&
+               line[line.size() - backslashes - 1] == '\\') {
+            ++backslashes;
+        }
+        joined = has_newline && backslashes % 2 == 1;
+        if (joined) {
+            line.remove_suffix(1);
+        }
         body.append(line);
-        joined = false;
-        if (!document.quoted && body.size() >= 2 && body.back() == '\n') {
-            size_t backslashes = 0;
-            while (backslashes + 1 < body.size() && body[body.size() - 2 - backslashes] == '\\') {
-                ++backslashes;
-            }
-            if (backslashes % 2 == 1) {
-                body.resize(body.size() - 2);
-                joined = true;
-            }
+        // Bash also terminates the last body line at EOF unless a backslash escapes the newline.
+        if (backslashes % 2 == 0) {
+            body.push_back('\n');
         }
     }
     return body;
