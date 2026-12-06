@@ -432,40 +432,48 @@ struct PosixTreeIssue {
 };
 
 std::optional<PosixTreeIssue> posix_tree_issue(const syntax::List& list, std::string_view source,
-                                               bool check_execution) {
-    const auto check_word = [&](const auto& self, const syntax::Word& word,
+                                               bool check_execution);
+
+std::optional<PosixTreeIssue> posix_pipeline_issue(const syntax::Pipeline& pipeline,
+                                                   std::string_view source, bool check_execution) {
+    const auto check_part = [&](const auto& self, const syntax::WordPart& part,
+                                bool allow_runtime) -> std::optional<PosixTreeIssue> {
+        const auto part_text = source.substr(part.span.begin, part.span.end - part.span.begin);
+        if (part.kind == syntax::WordPartKind::Parameter && part_text.substr(0, 2) == "${" &&
+            part_text.size() >= 3 &&
+            posix_parameter_name_end(part_text.substr(2, part_text.size() - 3)) ==
+                std::string::npos &&
+            (allow_runtime || part_text.find('[') == std::string_view::npos ||
+             part_text[part_text.size() - 2] != ']')) {
+            return PosixTreeIssue{"POSIX014", "Parameter expansion is disabled in POSIX mode"};
+        }
+        if (part.kind == syntax::WordPartKind::ProcessSubstitution) {
+            return PosixTreeIssue{"POSIX003", "Process substitution is disabled in POSIX mode"};
+        }
+        if (part.kind == syntax::WordPartKind::ArrayLiteral) {
+            return PosixTreeIssue{"POSIX005", "Arrays are disabled in POSIX mode"};
+        }
+        for (const auto& child : part.parts) {
+            if (const auto issue = self(self, child, allow_runtime)) {
+                return issue;
+            }
+        }
+        if (part.body) {
+            if (const auto issue = posix_tree_issue(*part.body,
+                                                    part.kind == syntax::WordPartKind::Backquote
+                                                        ? std::string_view(part.unescaped_text)
+                                                        : source,
+                                                    false)) {
+                return issue;
+            }
+        }
+        return std::nullopt;
+    };
+    const auto check_word = [&](const syntax::Word& word,
                                 bool allow_runtime) -> std::optional<PosixTreeIssue> {
         for (const auto& part : word.parts) {
-            const auto part_text = source.substr(part.span.begin, part.span.end - part.span.begin);
-            if (part.kind == syntax::WordPartKind::Parameter && part_text.substr(0, 2) == "${" &&
-                part_text.size() >= 3 &&
-                posix_parameter_name_end(part_text.substr(2, part_text.size() - 3)) ==
-                    std::string::npos &&
-                (allow_runtime || part_text.find('[') == std::string_view::npos ||
-                 part_text[part_text.size() - 2] != ']')) {
-                return PosixTreeIssue{"POSIX014", "Parameter expansion is disabled in POSIX mode"};
-            }
-            if (part.kind == syntax::WordPartKind::ProcessSubstitution) {
-                return PosixTreeIssue{"POSIX003", "Process substitution is disabled in POSIX mode"};
-            }
-            if (part.kind == syntax::WordPartKind::ArrayLiteral) {
-                return PosixTreeIssue{"POSIX005", "Arrays are disabled in POSIX mode"};
-            }
-            for (const auto& child : part.parts) {
-                if (const auto issue =
-                        self(self, syntax::Word{{child.span.begin, child.span.end}, {child}},
-                             allow_runtime)) {
-                    return issue;
-                }
-            }
-            if (part.body) {
-                if (const auto issue = posix_tree_issue(*part.body,
-                                                        part.kind == syntax::WordPartKind::Backquote
-                                                            ? std::string_view(part.unescaped_text)
-                                                            : source,
-                                                        false)) {
-                    return issue;
-                }
+            if (auto issue = check_part(check_part, part, allow_runtime)) {
+                return issue;
             }
         }
         return std::nullopt;
@@ -486,8 +494,8 @@ std::optional<PosixTreeIssue> posix_tree_issue(const syntax::List& list, std::st
         }
 
         const auto text = source.substr(command.span.begin, command.span.end - command.span.begin);
-        const auto trimmed = shell_script_interpreter::detail::trim(std::string(text));
-        if (command.kind == syntax::CommandKind::Function && trimmed.rfind("function ", 0) == 0) {
+        if (command.kind == syntax::CommandKind::Function && text.substr(0, 8) == "function" &&
+            text.size() > 8 && std::isspace(static_cast<unsigned char>(text[8]))) {
             return PosixTreeIssue{"POSIX002", "The 'function' keyword is disabled in POSIX mode"};
         }
         if (allow_runtime && command.kind == syntax::CommandKind::Simple &&
@@ -513,17 +521,17 @@ std::optional<PosixTreeIssue> posix_tree_issue(const syntax::List& list, std::st
             if (redirection.op == "&>" || redirection.op == "&>>") {
                 return PosixTreeIssue{"POSIX008", "'&>' redirections are disabled in POSIX mode"};
             }
-            if (const auto issue = check_word(check_word, redirection.target, allow_runtime)) {
+            if (const auto issue = check_word(redirection.target, allow_runtime)) {
                 return issue;
             }
         }
         for (const auto& word : command.assignments) {
-            if (const auto issue = check_word(check_word, word, allow_runtime)) {
+            if (const auto issue = check_word(word, allow_runtime)) {
                 return issue;
             }
         }
         for (const auto& word : command.words) {
-            if (const auto issue = check_word(check_word, word, allow_runtime)) {
+            if (const auto issue = check_word(word, allow_runtime)) {
                 return issue;
             }
         }
@@ -551,24 +559,32 @@ std::optional<PosixTreeIssue> posix_tree_issue(const syntax::List& list, std::st
         return std::nullopt;
     };
 
+    if (pipeline.auto_background != syntax::AutoBackground::None) {
+        return PosixTreeIssue{"POSIX012",
+                              "'&^' auto-background operators are disabled in POSIX mode"};
+    }
+    if (std::find(pipeline.operators.begin(), pipeline.operators.end(), "|&") !=
+        pipeline.operators.end()) {
+        return PosixTreeIssue{"POSIX007", "'|&' pipelines are disabled in POSIX mode"};
+    }
+    for (const auto& command : pipeline.commands) {
+        if (const auto issue = check_command(check_command, command, check_execution)) {
+            return issue;
+        }
+    }
+    return std::nullopt;
+}
+
+std::optional<PosixTreeIssue> posix_tree_issue(const syntax::List& list, std::string_view source,
+                                               bool check_execution) {
     for (const auto& item : list.items) {
         if (background_terminator(item, source).size() > 1) {
             return PosixTreeIssue{"POSIX012",
                                   "'&^' auto-background operators are disabled in POSIX mode"};
         }
         for (const auto& pipeline : item.and_or.pipelines) {
-            if (pipeline.auto_background != syntax::AutoBackground::None) {
-                return PosixTreeIssue{"POSIX012",
-                                      "'&^' auto-background operators are disabled in POSIX mode"};
-            }
-            if (std::find(pipeline.operators.begin(), pipeline.operators.end(), "|&") !=
-                pipeline.operators.end()) {
-                return PosixTreeIssue{"POSIX007", "'|&' pipelines are disabled in POSIX mode"};
-            }
-            for (const auto& command : pipeline.commands) {
-                if (const auto issue = check_command(check_command, command, check_execution)) {
-                    return issue;
-                }
+            if (auto issue = posix_pipeline_issue(pipeline, source, check_execution)) {
+                return issue;
             }
         }
     }
@@ -633,11 +649,7 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
             }
             const auto& pipeline = and_or.pipelines[i];
             if (config::is_posix_mode() && !skip_validation_mode) {
-                syntax::List pipeline_list;
-                syntax::ListItem pipeline_item;
-                pipeline_item.and_or.pipelines.push_back(pipeline);
-                pipeline_list.items.push_back(std::move(pipeline_item));
-                if (const auto issue = posix_tree_issue(pipeline_list, source, true)) {
+                if (const auto issue = posix_pipeline_issue(pipeline, source, true)) {
                     print_error({ErrorType::SYNTAX_ERROR,
                                  "",
                                  "[" + issue->code + "] " + issue->message,
