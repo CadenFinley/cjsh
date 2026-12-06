@@ -801,6 +801,14 @@ check "|| split by line continuations" "1" 'false\
 \
 echo 1' "command file stdin"
 
+check_tree "an alias reads its own pending here-documents" 'last $HOME
+after' 'alias reader=cat
+reader <<FIRST <<-"SECOND"; echo after
+first
+FIRST
+	last $HOME
+	SECOND' native
+
 # A POSIX alias that expands to nothing can leave a pipeline open, in a file and on stdin.
 printf 'alias a=\na\na echo foo | a\ncat\n' > "$work/open-alias.sh"
 for source in file stdin; do

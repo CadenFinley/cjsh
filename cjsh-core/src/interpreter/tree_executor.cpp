@@ -1064,11 +1064,6 @@ std::optional<int> ShellScriptInterpreter::try_native_alias_pipeline(
     size_t start = pipeline.span.begin;
     for (const auto& stage : pipeline.commands) {
         // A compound body expands its aliases when its own commands run.
-        if (stage.kind != syntax::CommandKind::Simple ||
-            std::any_of(stage.redirections.begin(), stage.redirections.end(),
-                        [](const auto& redirect) { return bool(redirect.here_document); })) {
-            return std::nullopt;
-        }
         if (const auto* alias = command_alias(stage, source)) {
             const auto name = stage.words.front().span;
             expanded.append(source.substr(start, name.begin - start));
@@ -1083,6 +1078,26 @@ std::optional<int> ShellScriptInterpreter::try_native_alias_pipeline(
     if (!terminator.empty()) {
         expanded += ' ';
         expanded += terminator;
+    }
+    // A pending document can follow other pipelines on the same source line.
+    bool pending_document = false;
+    for (const auto& stage : pipeline.commands) {
+        for (const auto& redirect : stage.redirections) {
+            const auto& document = redirect.here_document;
+            if (!document || document->body.begin < pipeline.span.end) {
+                continue;
+            }
+            if (!pending_document) {
+                expanded += '\n';
+                pending_document = true;
+            }
+            const auto body = document->body;
+            expanded.append(source.substr(body.begin, body.end - body.begin));
+            if (body.end < source.size()) {
+                expanded += document->delimiter;
+                expanded += '\n';
+            }
+        }
     }
     syntax::Parser reader(expanded,
                           syntax::with_runtime_extensions(syntax::current_grammar_rules()));
