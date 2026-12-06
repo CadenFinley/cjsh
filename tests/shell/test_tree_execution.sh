@@ -833,6 +833,9 @@ check_tree "line continuations in substitutions" "3 a" 'echo $((1 \
 + 2)) $(echo \
 a)'
 
+# C4: a parameter in the value of ${u:-word} expands once. A quoted $ stays.
+check_tree "the value of a default word expands once" "<\$HOME><q><xq>" 'y=q; printf "<%s>" ${u:-'"'"'$HOME'"'"'} ${u:-$y} "${u:-x$y}"; echo'
+
 # C4: appending to a long string takes a time in proportion to the suffix. The
 # legacy expansion copied the whole value several times for each append: twice the
 # appends took about 3.5 times as long. Compare two runs on this machine.

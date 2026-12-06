@@ -2796,31 +2796,6 @@ std::string ShellScriptInterpreter::expand_all_substitutions(
                     std::string expanded_result =
                         expand_parameter_expression(param_expr, in_quotes);
 
-                    if (!config::is_posix_mode() &&
-                        expanded_result.find('$') != std::string::npos) {
-                        size_t dollar_pos = 0;
-                        while ((dollar_pos = expanded_result.find('$', dollar_pos)) !=
-                               std::string::npos) {
-                            size_t var_start = dollar_pos + 1;
-                            size_t var_end = var_start;
-                            while (var_end < expanded_result.length() &&
-                                   (std::isalnum(expanded_result[var_end]) ||
-                                    expanded_result[var_end] == '_')) {
-                                var_end++;
-                            }
-                            if (var_end > var_start) {
-                                std::string var_name =
-                                    expanded_result.substr(var_start, var_end - var_start);
-                                std::string var_value = get_variable_value(var_name);
-                                (void)expanded_result.replace(dollar_pos, var_end - dollar_pos,
-                                                              var_value);
-                                dollar_pos += var_value.length();
-                            } else {
-                                dollar_pos++;
-                            }
-                        }
-                    }
-
                     const size_t operator_pos = posix_parameter_name_end(param_expr);
                     const bool quoted_default =
                         operator_pos != std::string::npos && operator_pos < param_expr.size() &&
