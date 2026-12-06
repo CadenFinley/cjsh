@@ -101,7 +101,6 @@ class ShellScriptInterpreter {
         std::string suggestion;
         std::vector<std::string> related_info;
         std::string documentation_url;
-        bool check_on_execution = false;
 
         SyntaxError(size_t line_num, const std::string& msg, const std::string& line_content);
         SyntaxError(ErrorPosition pos, ErrorSeverity sev, ErrorCategory cat,
@@ -109,10 +108,7 @@ class ShellScriptInterpreter {
                     const std::string& line_content = "", const std::string& suggestion = "");
     };
 
-    std::vector<SyntaxError> validate_script_syntax(const std::vector<std::string>& lines,
-                                                    bool in_function_body = false);
-    bool has_syntax_errors(const std::vector<std::string>& lines, bool print_errors = true,
-                           bool parsed_compound = false);
+    std::vector<SyntaxError> validate_script_syntax(const std::vector<std::string>& lines);
 
     std::vector<SyntaxError> validate_comprehensive_syntax(const std::vector<std::string>& lines,
                                                            bool check_semantics = true,

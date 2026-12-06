@@ -75,7 +75,6 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
         }
         (void)interpreter->needs_additional_input(lines);
         (void)interpreter->validate_comprehensive_syntax(lines, false, false);
-        (void)interpreter->has_syntax_errors(lines, false);
         try {
             (void)syntax::parse_program(input, syntax::current_grammar_rules());
         } catch (const syntax::SyntaxError&) {

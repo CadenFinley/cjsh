@@ -38,6 +38,7 @@
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
+#include "string_utils.h"
 #include "syntax_parser.h"
 #include "test_support.h"
 
@@ -75,8 +76,9 @@ void test_validation_and_continuation() {
     for (const auto& lines : invalid) {
         expect(!interpreter->validate_loop_syntax(lines).empty(),
                "validator rejects " + lines.front());
-        expect(interpreter->has_syntax_errors(lines, false),
+        expect(shell->execute(string_utils::join_strings(lines, "\n")) == 2,
                "execution validation blocks " + lines.front());
+        cjsh_env::clear_exit_request();
         expect(!interpreter->needs_additional_input(lines),
                "completed invalid loop does not keep requesting input: " + lines.front());
     }
@@ -112,12 +114,12 @@ void test_validation_and_continuation() {
     }
 
     config::set_shell_dialect(config::ShellDialect::Posix);
-    const std::vector<std::string> posix_loop = {"for in in one two; do :; done"};
-    expect(!interpreter->has_syntax_errors(posix_loop, false),
-           "POSIX mode accepts in as a loop variable");
+    const std::string posix_loop = "for in in one two; do :; done";
+    expect(shell->execute(posix_loop) == 0, "POSIX mode accepts in as a loop variable");
     config::set_shell_dialect(config::ShellDialect::Cjsh);
-    expect(interpreter->has_syntax_errors(posix_loop, false),
+    expect(shell->execute(posix_loop) == 2,
            "normal mode rejects in as a loop variable after switching from POSIX mode");
+    cjsh_env::clear_exit_request();
 }
 
 void test_input_completeness_and_execution() {
@@ -159,8 +161,9 @@ void test_input_completeness_and_execution() {
     config::set_shell_dialect(config::ShellDialect::Cjsh);
     (void)interpreter->needs_additional_input(extension);
     config::set_shell_dialect(config::ShellDialect::Posix);
-    expect(interpreter->has_syntax_errors(extension, false),
-           "changing POSIX mode invalidates prepared syntax diagnostics");
+    expect(shell->execute(extension.front()) == 2,
+           "POSIX execution rejects a native function definition");
+    cjsh_env::clear_exit_request();
     config::set_shell_dialect(config::ShellDialect::Cjsh);
 }
 

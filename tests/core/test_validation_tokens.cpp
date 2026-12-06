@@ -220,10 +220,11 @@ bool test_execution_variable_syntax() {
         }
         ok = expect(index == syntax.size(), "execution omits advisory variable diagnostics") && ok;
     }
-    ok = expect(interpreter->has_syntax_errors({": \"${missing\""}, false),
+    ok = expect(shell->execute(": \"${missing\"") == 2,
                 "normal execution rejects unclosed parameter expansions") &&
          ok;
-    ok = expect(!interpreter->has_syntax_errors({": ${missing:-fallback}"}, false),
+    cjsh_env::clear_exit_request();
+    ok = expect(shell->execute(": ${missing:-fallback}") == 0,
                 "normal execution accepts default expansion of an unset variable") &&
          ok;
     return ok;
