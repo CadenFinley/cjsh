@@ -1441,8 +1441,12 @@ List Parser::parse_list(bool top_level) {
         bool more = false;
         if (peek_operator(";") || peek_operator("&") || peek_operator("&^") ||
             peek_operator("&^!")) {
-            item.background = peek().text == "&";
-            item.span.end = next().span.end;
+            const auto terminator = next();
+            item.background = terminator.text == "&";
+            item.span.end = terminator.span.end;
+            if (rules_.background_separator && terminator.text != ";" && peek_operator(";")) {
+                item.span.end = next().span.end;
+            }
             more = true;
         }
         list.span.end = item.span.end;

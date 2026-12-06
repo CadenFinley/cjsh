@@ -33,21 +33,7 @@
 
 namespace syntax {
 
-GrammarRules grammar_rules(config::ShellDialect dialect, bool extended_glob) {
-    GrammarRules rules;
-    if (dialect == config::ShellDialect::Posix) {
-        return rules;
-    }
-    rules.reject_in_loop_variable = true;
-    rules.extended_glob = extended_glob;
-    rules.time_keyword = true;
-    rules.named_descriptor = true;
-    rules.quotes_in_double_quoted_parameter = true;
-    rules.control_escape_takes_quote = false;
-    return with_runtime_extensions(rules);
-}
-
-GrammarRules with_runtime_extensions(GrammarRules rules) {
+static GrammarRules enable_native_extensions(GrammarRules rules) {
     rules.double_bracket_test = true;
     rules.function_keyword = true;
     rules.arithmetic_command = true;
@@ -65,6 +51,25 @@ GrammarRules with_runtime_extensions(GrammarRules rules) {
     rules.bash_parameter_operators = true;
     rules.reject_special_builtin_function = false;
     return rules;
+}
+
+GrammarRules grammar_rules(config::ShellDialect dialect, bool extended_glob) {
+    GrammarRules rules;
+    if (dialect == config::ShellDialect::Posix) {
+        return rules;
+    }
+    rules.reject_in_loop_variable = true;
+    rules.extended_glob = extended_glob;
+    rules.time_keyword = true;
+    rules.named_descriptor = true;
+    rules.quotes_in_double_quoted_parameter = true;
+    rules.control_escape_takes_quote = false;
+    return enable_native_extensions(rules);
+}
+
+GrammarRules with_runtime_extensions(GrammarRules rules) {
+    rules.background_separator = true;
+    return enable_native_extensions(rules);
 }
 
 GrammarRules current_grammar_rules() {

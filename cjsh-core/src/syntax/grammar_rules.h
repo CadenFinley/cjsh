@@ -49,6 +49,7 @@ struct GrammarRules {
     bool redirect_output_and_error = false;  // &> and &>>
     bool process_substitution = false;       // <( list ) and >( list )
     bool case_continue_matching = false;     // ;;& (;& is in POSIX.1-2024)
+    bool background_separator = false;       // an optional semicolon after a background operator
     bool auto_background = false;            // &^ and &^! after a command
     // ${a[0]}, ${x:1:2}, ${x/a/b}, ${!x}, ${x^^}, ${x,,}, and ${x@Q}
     bool bash_parameter_operators = false;
