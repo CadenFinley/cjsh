@@ -408,34 +408,48 @@ void test_dialect_rules() {
 
 // Each nested $(( that is not arithmetic is read again as a command
 // substitution. The parse must stay linear: 24 levels took about 20 seconds.
+// Each check compares two sizes on the same machine, so a slow runner passes.
 void test_nested_arithmetic_retries() {
-    std::string source = "true";
-    for (int level = 0; level < 24; ++level) {
-        source.insert(0, "$((echo ");
-        source += ") )";
-    }
-    source = "echo " + source;
-    const auto start = std::chrono::steady_clock::now();
-    const std::string error = error_of(source, native());
-    const auto elapsed = std::chrono::steady_clock::now() - start;
+    const auto nested = [](int levels) {
+        std::string source = "true";
+        for (int level = 0; level < levels; ++level) {
+            source.insert(0, "$((echo ");
+            source += ") )";
+        }
+        return "echo " + source;
+    };
+    const std::string deep = nested(24);
+    const std::string shallow = nested(12);
+    const std::string error = error_of(deep, native());
     expect(error.empty(), "nested $(( command substitutions parse (" + error + ")");
-    expect(elapsed < std::chrono::seconds(1), "nested $(( retries take less than 1 second");
+    const double deep_seconds = fastest_run([&] { (void)error_of(deep, native()); });
+    const double shallow_seconds = fastest_run([&] { (void)error_of(shallow, native()); });
+    expect(deep_seconds < shallow_seconds * 8, "24 nested $(( retries take " +
+                                                   std::to_string(deep_seconds / shallow_seconds) +
+                                                   " times as long as 12 (limit 8)");
 
     // Each attempt saves the size of the pending here-document list, not a copy.
-    std::string many = "cat";
-    for (int i = 0; i < 30000; ++i) {
-        many += " <<E";
-    }
-    many += "; echo";
-    for (int i = 0; i < 30000; ++i) {
-        many += " $((1))";
-    }
-    many += "\nE\n";
-    const auto many_start = std::chrono::steady_clock::now();
+    const auto documents = [](int count) {
+        std::string source = "cat";
+        for (int i = 0; i < count; ++i) {
+            source += " <<E";
+        }
+        source += "; echo";
+        for (int i = 0; i < count; ++i) {
+            source += " $((1))";
+        }
+        return source + "\nE\n";
+    };
+    const std::string many = documents(30000);
+    const std::string few = documents(3750);
     const std::string many_error = error_of(many, native());
-    const auto many_elapsed = std::chrono::steady_clock::now() - many_start;
-    expect(many_error.empty() && many_elapsed < std::chrono::seconds(1),
-           "30,000 here-documents and 30,000 $(( on one line parse in less than 1 second");
+    expect(many_error.empty(),
+           "30,000 here-documents and $(( on one line parse (" + many_error + ")");
+    const double many_seconds = fastest_run([&] { (void)error_of(many, native()); });
+    const double few_seconds = fastest_run([&] { (void)error_of(few, native()); });
+    expect(many_seconds < few_seconds * 16, "30,000 here-documents and $(( take " +
+                                                std::to_string(many_seconds / few_seconds) +
+                                                " times as long as 3,750 (limit 16)");
 
     // Arithmetic has no comments or here-documents. A quote in either one ends
     // the attempt, and the text is read again as subshells, as in dash.
