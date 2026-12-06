@@ -923,6 +923,16 @@ check "a substitution in a here-document body" 'x\\y a\b' "cat <<E
 \$(printf '%s' 'x\\\\y') a\\\\b
 E" "command file stdin"
 
+# C4 review: the replacement of ${x/pattern/replacement} expands (native only).
+rm -f "$work/paths.log"
+actual=$(CJSH_EXECUTION_PATH_LOG="$work/paths.log" "$CJSH_PATH" --no-config -c 'x=abc; y=Z; printf "<%s>" "${x/b/"$y"}" ${x/b/$y} "${x/b/$(echo Q)}"; echo' 2>&1 < /dev/null)
+if [ "$actual" = "<aZc><aZc><aQc>" ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: the replacement of a pattern substitution: <%s>\n' "$actual"
+    FAILED=$((FAILED + 1))
+fi
+
 # C4: appending to a long string takes a time in proportion to the suffix. The
 # legacy expansion copied the whole value several times for each append: twice the
 # appends took about 3.5 times as long. Compare two runs on this machine.

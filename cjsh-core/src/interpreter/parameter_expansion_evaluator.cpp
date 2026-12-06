@@ -463,6 +463,10 @@ std::string ParameterExpansionEvaluator::pattern_substitute(const std::string& v
     };
     pattern = unescape_slashes(std::move(pattern));
     replacement = unescape_slashes(std::move(replacement));
+    // The replacement is a word: its parameters and substitutions expand (bash 5.3).
+    if (expand_word && replacement.find_first_of("$`") != std::string::npos) {
+        replacement = expand_word(replacement);
+    }
 
     if (pattern.empty()) {
         return value;
