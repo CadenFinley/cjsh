@@ -41,13 +41,13 @@
 #include "error_out.h"
 #include "grammar_rules.h"
 #include "interpreter.h"
-#include "parser_utils.h"
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
 #include "syntax_parser.h"
 #include "test_support.h"
 #include "validation_common.h"
+#include "word_scanner.h"
 
 std::unique_ptr<Shell> shell;
 
@@ -355,8 +355,9 @@ bool test_literal_control_keywords() {
     const std::string expected = "echo " + marker_text + " $(       )";
     const std::string masked =
         shell_validation::internal::sanitize_command_substitutions_for_validation(input);
-    ok = expect(masked == expected && masked.size() == input.size(),
-                "validation masks parsed substitutions without changing literal markers or columns") &&
+    ok = expect(
+             masked == expected && masked.size() == input.size(),
+             "validation masks parsed substitutions without changing literal markers or columns") &&
          ok;
     const std::string multiline = "echo \"$(echo if\nthen)\" then";
     const std::string masked_multiline =

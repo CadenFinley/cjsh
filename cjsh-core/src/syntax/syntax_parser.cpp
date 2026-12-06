@@ -634,7 +634,7 @@ Word Parser::scan_word() {
             default: {
                 const size_t begin = pos_;
                 while (pos_ < source_.size() && !is_word_special(source_[pos_]) &&
-                       !(compact_function_brace_body_ && source_[pos_] == '}')) {
+                       (!compact_function_brace_body_ || source_[pos_] != '}')) {
                     ++pos_;
                 }
                 append_literal(word, begin, pos_);
