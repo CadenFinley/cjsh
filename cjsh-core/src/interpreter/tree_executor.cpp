@@ -2409,6 +2409,10 @@ std::string single_quoted(std::string_view text) {
     return out;
 }
 
+bool command_wrapper(std::string_view name) {
+    return name == "command" || name == "builtin" || name == "exec";
+}
+
 bool declaration_utility(std::string_view name) {
     return name == "export" || name == "local" || name == "declare" || name == "typeset" ||
            name == "readonly";
@@ -2694,7 +2698,7 @@ bool can_expand_arguments(const syntax::Command& command, std::string_view sourc
     if (literal == "time" || literal == "coproc" || literal == "let") {
         return false;
     }
-    const bool wrapper = literal == "command" || literal == "builtin" || literal == "exec";
+    const bool wrapper = command_wrapper(literal);
     if (wrapper && !accepts_computed_name) {
         return false;
     }
@@ -2721,10 +2725,10 @@ bool can_expand_arguments(const syntax::Command& command, std::string_view sourc
                 return false;
             }
             if (text.find('=') != std::string_view::npos) {
-                if (wrapper || !assignment_prefix(word, source) || !scalar_supported(word)) {
+                if (!assignment_prefix(word, source) || !scalar_supported(word)) {
                     return false;
                 }
-                if (declaration) {
+                if (declaration || wrapper) {
                     continue;
                 }
             }
@@ -2752,13 +2756,14 @@ void ShellScriptInterpreter::expand_arguments(
     const auto& name = command.words.front();
     auto names = expand_word_fields(name, source);
     bool found_name = !names.empty();
-    bool declaration = found_name && declaration_utility(names.front());
+    bool scalar_operands =
+        found_name && (declaration_utility(names.front()) || command_wrapper(names.front()));
     for (auto& field : names) {
         const size_t length = field.size();
         emit(name.span.begin, std::move(field), length);
     }
     for (size_t i = 1; i < command.words.size(); ++i) {
-        if (declaration) {
+        if (scalar_operands) {
             const size_t prefix = assignment_prefix(command.words[i], source);
             if (prefix) {
                 emit_assignment(command.words[i], prefix);
@@ -2768,7 +2773,7 @@ void ShellScriptInterpreter::expand_arguments(
         for (auto& field : expand_word_fields(command.words[i], source)) {
             if (!found_name) {
                 found_name = true;
-                declaration = declaration_utility(field);
+                scalar_operands = declaration_utility(field) || command_wrapper(field);
             }
             emit(command.words[i].span.begin, std::move(field), 0);
         }

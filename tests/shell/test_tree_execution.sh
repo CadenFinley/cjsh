@@ -744,6 +744,10 @@ clear" \
     'set -f; v=${-}; case "$v" in *f*) echo set;; esac
 set +f; case "$-" in *f*) echo wrong;; *) echo clear;; esac' "command file stdin"
 
+check "a computed command wrapper preserves scalar assignment operands" "a b:a b" \
+    'x="a b"; c=command; "$c" readonly one=$x; \command export two=$x; printf "%s:%s" "$one" "$two"' \
+    "command file stdin"
+
 # A line continuation in a loop variable or a function name is not part of it.
 check "line continuations in loop and function names" "1
 2
