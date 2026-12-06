@@ -283,17 +283,6 @@ bool is_simple_arithmetic_assignment_candidate(std::string_view command_text) {
     return true;
 }
 
-bool contains_internal_substitution_markers(std::string_view text) {
-    if (text.find('\x1E') != std::string_view::npos) {
-        return true;
-    }
-
-    return text.find(subst_literal_start_plain()) != std::string_view::npos ||
-           text.find(subst_literal_end_plain()) != std::string_view::npos ||
-           text.find(noenv_start_plain()) != std::string_view::npos ||
-           text.find(noenv_end_plain()) != std::string_view::npos;
-}
-
 std::vector<std::string> fast_split_on_whitespace(std::string_view cmdline) {
     std::vector<std::string> result;
     result.reserve(8);
@@ -979,7 +968,6 @@ std::vector<std::string> Parser::prepare_expansion_tokens(std::vector<std::strin
         QuoteInfo qi(raw_arg);
 
         if (qi.is_unquoted() && !looks_like_assignment(qi.value) &&
-            !contains_internal_substitution_markers(raw_arg) &&
             raw_arg.find('{') != std::string::npos && raw_arg.find('}') != std::string::npos) {
             auto brace_expansions = expansionEngine->expand_braces(raw_arg);
             (void)expanded_args.insert(expanded_args.end(),
@@ -1291,8 +1279,7 @@ std::vector<std::string> Parser::parse_command(const std::string& cmdline) {
     ensure_parsers_initialized();
 
     std::vector<std::string> args;
-    const bool simple_candidate =
-        is_simple_command_candidate(cmdline) && !contains_internal_substitution_markers(cmdline);
+    const bool simple_candidate = is_simple_command_candidate(cmdline);
     const bool arithmetic_assignment_candidate =
         !simple_candidate && is_simple_arithmetic_assignment_candidate(cmdline);
 

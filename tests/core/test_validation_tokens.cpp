@@ -330,20 +330,19 @@ bool test_control_validator_filter() {
 
 bool test_literal_control_keywords() {
     auto* interpreter = shell->get_interpreter();
+    const std::string marker_text = subst_literal_start() + "hidden" + subst_literal_end() +
+                                    noenv_start_plain() + "hidden" + noenv_end_plain();
     const std::vector<std::string> lines = {
-        "prefix " + subst_literal_start() + "hidden",
-        "still hidden",
-        subst_literal_end() + " after " + noenv_start_plain() + "hidden",
-        noenv_end_plain() + " tail",
+        "prefix " + marker_text + " tail",
     };
-    const std::vector<std::string> expected = {
-        "prefix " + substitution_placeholder(),
-        "",
-        " after " + substitution_placeholder(),
-        " tail",
-    };
-    bool ok = expect(shell_validation::internal::sanitize_lines_for_validation(lines) == expected,
-                     "validation preserves text outside multiline literals");
+    bool ok = expect(shell_validation::internal::sanitize_lines_for_validation(lines) == lines,
+                     "validation preserves literal marker-shaped bytes");
+    const std::string input = "echo " + marker_text + " $(echo if)";
+    const std::string expected = "echo " + marker_text + " $(" + substitution_placeholder() + ")";
+    ok = expect(shell_validation::internal::sanitize_command_substitutions_for_validation(input) ==
+                    expected,
+                "validation sanitizes parsed substitutions without changing literal markers") &&
+         ok;
     const std::vector<std::pair<std::string, std::string>> blocks = {
         {"if true; then", "fi"},      {"while false; do", "done"}, {"until true; do", "done"},
         {"for i in one; do", "done"}, {"case x in x)", "esac"},
