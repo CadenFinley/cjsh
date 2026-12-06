@@ -462,14 +462,13 @@ int ShellScriptInterpreter::handle_runtime_exception(const std::string& text,
                                       suggestions, 2);
     }
 
+    int status = 2;
     if (message.find("parameter expansion error:") != std::string::npos ||
         (shell && shell->get_shell_option(ShellOption::Nounset) &&
          message.find(": parameter not set") != std::string::npos)) {
         g_parameter_expansion_fatal_error = true;
-        (void)cjsh_env::parameter_error_exit();
-    }
-
-    if (config::is_posix_mode()) {
+        status = cjsh_env::parameter_error_exit();
+    } else if (config::is_posix_mode()) {
         (void)cjsh_env::posix_error_exit(2);
     }
 
@@ -478,7 +477,7 @@ int ShellScriptInterpreter::handle_runtime_exception(const std::string& text,
     }
     add_context();
     return report_error_with_code(ErrorType::RUNTIME_ERROR, ErrorSeverity::ERROR, "", message,
-                                  suggestions, 2);
+                                  suggestions, status);
 }
 
 namespace {

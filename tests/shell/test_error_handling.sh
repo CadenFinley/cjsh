@@ -58,6 +58,14 @@ else
   pass_test "false command"
 fi
 
+err=$("$CJSH_PATH" --no-config -c 'unset cjsh_missing; set -eu; echo "$cjsh_missing"' 2>&1 >/dev/null)
+status=$?
+if [ "$status" -ne 127 ] || ! printf '%s\n' "$err" | grep -q 'cjsh_missing: parameter not set'; then
+    fail_test "nounset under errexit returned $status"
+else
+    pass_test "nounset under errexit returns 127"
+fi
+
 echo ""
 echo "Error Handling Tests Summary:"
 echo "Passed: $TESTS_PASSED"
