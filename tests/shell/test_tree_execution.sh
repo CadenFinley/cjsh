@@ -152,9 +152,7 @@ if' 2>&1)
     fi
 done
 
-# CJSH_EXECUTION_PATH_LOG gets one line for each complete command: "tree" for a
-# command that runs on the tree path, and "legacy" for the others.
-# CJSH_LEGACY_EXECUTION=1 runs the whole -c string on the legacy path.
+# CJSH_EXECUTION_PATH_LOG gets one line for each complete command.
 log="$work/path.log"
 CJSH_EXECUTION_PATH_LOG=$log "$CJSH_PATH" --no-config -c 'echo a
 if true; then echo b; fi
@@ -167,14 +165,6 @@ else
     FAILED=$((FAILED + 1))
 fi
 rm -f "$log"
-actual=$(CJSH_LEGACY_EXECUTION=1 CJSH_EXECUTION_PATH_LOG=$log "$CJSH_PATH" --no-config -c 'echo a
-if' 2>&1)
-if [ "${actual#a}" = "$actual" ] && [ ! -e "$log" ]; then
-    PASSED=$((PASSED + 1))
-else
-    printf 'FAIL: CJSH_LEGACY_EXECUTION=1 runs the legacy path\n%s\n' "$actual"
-    FAILED=$((FAILED + 1))
-fi
 # A backslash at the end of a comment leaves the next line executable.
 check "a backslash at the end of a comment" "d" '# c \
 echo d' "command file stdin"

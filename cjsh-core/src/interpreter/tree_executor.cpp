@@ -784,7 +784,7 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
             }
             if (shell->get_shell_option(ShellOption::Noexec)) {
                 next_block_line_base = line_at(pipeline.span.begin);
-                last_code = with_validated_input({}, false, true, nullptr, [](bool) { return 0; });
+                last_code = with_validated_input({}, false, true, [] { return 0; });
                 if (input_stop_depth == block_depth() + 1) {
                     return last_code;
                 }
@@ -801,7 +801,7 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
                 // An empty block runs only the pending validation of this complete command.
                 if (next_block_validation && !next_block_validation->lines.empty()) {
                     next_block_line_base = line_at(pipeline.span.begin);
-                    last_code = execute_block({}, false, true);
+                    last_code = with_validated_input({}, false, true, [&] { return 0; });
                     next_block_validation = BlockValidation{};
                     if (input_stop_depth == block_depth() + 1) {
                         return last_code;
@@ -834,7 +834,7 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
                 // An empty block runs only the pending validation of this complete command.
                 if (next_block_validation && !next_block_validation->lines.empty()) {
                     next_block_line_base = line_at(pipeline.span.begin);
-                    last_code = execute_block({}, false, true);
+                    last_code = with_validated_input({}, false, true, [&] { return 0; });
                     if (input_stop_depth == block_depth() + 1) {
                         return last_code;
                     }
@@ -854,7 +854,7 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
             if (pipeline.timed && pipeline.commands.empty()) {
                 if (next_block_validation && !next_block_validation->lines.empty()) {
                     next_block_line_base = pipeline_line;
-                    last_code = execute_block({}, false, true);
+                    last_code = with_validated_input({}, false, true, [] { return 0; });
                     next_block_validation = BlockValidation{};
                     if (last_code != 0 || input_stop_depth == block_depth() + 1) {
                         return last_code;
@@ -930,7 +930,7 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
                     validation_lines.push_back(
                         render(source, pipeline.span.begin, pipeline.span.end, edits));
                 }
-                last_code = with_validated_input(validation_lines, false, true, nullptr, [&](bool) {
+                last_code = with_validated_input(validation_lines, false, true, [&] {
                     if (auto signal =
                             shell_script_interpreter::detail::collect_pending_signal_exit_code()) {
                         return set_last_status(*signal);
@@ -1072,12 +1072,9 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
                 text += terminator;
             }
             next_block_line_base = pipeline_line;
-            // The legacy bridge runs this pipeline. Native aliases expand in the bridge.
-            // POSIX aliases found by the scan expand before tree execution.
-            next_block_single_pipeline = true;
-            const bool printed = std::exchange(verbose_printed, true);
-            last_code = execute_block({text}, false, !runtime_aliases);
-            verbose_printed = printed;
+            print_error({ErrorType::RUNTIME_ERROR, "pipeline",
+                         "pipeline execution is temporarily unavailable", {}});
+            last_code = set_last_status(1);
             next_block_validation = BlockValidation{};
             if (control_flow.pending() || cjsh_env::exit_requested() ||
                 input_stop_depth == block_depth() + 1 ||
@@ -1144,7 +1141,7 @@ std::optional<int> ShellScriptInterpreter::try_alias_pipeline(const syntax::Pipe
         }
     }
     next_block_line_base = line;
-    return with_validated_input({}, false, true, nullptr, [&](bool) {
+    return with_validated_input({}, false, true, [&] {
         // set -v printed the pipeline as written.
         const bool printed = std::exchange(verbose_printed, true);
         int status;
@@ -1399,7 +1396,7 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
             // The validator reports the error with its own diagnostic when it finds one.
             next_block_line_base = line;
             return with_validated_input(
-                parse_into_lines(source.substr(rest)), false, false, nullptr, [&](bool) {
+                parse_into_lines(source.substr(rest)), false, false, [&] {
                     const auto text = std::string_view(source).substr(0, failed);
                     const auto number = first_line + 1 + std::count(text.begin(), text.end(), '\n');
                     print_error({ErrorType::SYNTAX_ERROR,

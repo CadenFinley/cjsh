@@ -47,7 +47,7 @@ bool is_conditional(std::string_view command_name) {
 
 bool is_runtime_command_name(std::string_view command_name) {
     return command_name == conditional_alias ||
-           (command_name == "[[" && (config::is_posix_mode() || Shell::legacy_execution())) ||
+           (command_name == "[[" && config::is_posix_mode()) ||
            command_name == "__INTERNAL_SUBSHELL__" || command_name == "__INTERNAL_BRACE_GROUP__" ||
            command_name == "__CJSH_TREE_COMMAND__";
 }

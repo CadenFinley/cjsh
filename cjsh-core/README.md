@@ -59,8 +59,7 @@ Start with these entry points when tracing behavior:
 
 1. `src/cjsh.cpp` handles invocation/startup; `core/main_loop.cpp` handles interactive input.
 2. `Shell::execute()` and `Shell::execute_script_content()` in `core/shell.cpp` send input to `ShellScriptInterpreter::execute_source()`.
-3. `interpreter/tree_executor.cpp` runs each complete command from the syntax tree. It expands simple command words, scalar assignments, and loop lists from their word parts. The legacy evaluator handles the remaining forms.
-   Set `CJSH_LEGACY_EXECUTION=1` to compare execution through `parse_into_lines()` and `execute_block()`.
+3. `interpreter/tree_executor.cpp` runs complete commands from the syntax tree. It expands simple command words, scalar assignments, and loop lists from their word parts.
 4. Simple prepared commands reach `Shell::execute_prepared_command()`, which dispatches
    builtins or the execution layer. Pipeline execution also enters `Exec` from the interpreter.
 5. The execution and job-control layers manage children, descriptors, wait statuses, and

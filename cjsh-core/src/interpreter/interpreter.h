@@ -64,9 +64,6 @@ class ShellScriptInterpreter {
     void set_error_source(const std::string& source);
     const std::string& get_error_source() const;
 
-    int execute_block(const std::vector<std::string>& lines, bool skip_validation = false,
-                      std::optional<bool> aliases_preexpanded = std::nullopt,
-                      function_evaluator::SyntaxValidationCache* syntax_cache = nullptr);
     std::vector<std::string> parse_into_lines(const std::string& script);
     // Run each complete command of the source in turn. The syntax tree decides
     // where each one ends and which branches to execute.
@@ -223,17 +220,14 @@ class ShellScriptInterpreter {
     int set_last_status(int code);
     int run_pipeline(const std::vector<Command>& cmds);
 
-    int execute_subshell(const std::string& subshell_content, bool preexpanded = false);
     int execute_function_call(const std::vector<std::string>& expanded_args);
     int assign_array_values(const std::string& name, const std::vector<std::string>& elements,
                             bool append);
     int handle_env_assignment(const std::vector<std::string>& expanded_args);
     int dispatch_arguments(std::vector<std::string> args);
-    int execute_text_lines(const std::vector<std::string>& lines, bool single_pipeline);
     int with_validated_input(const std::vector<std::string>& lines, bool skip_validation,
                              std::optional<bool> preexpanded,
-                             function_evaluator::SyntaxValidationCache* syntax_cache,
-                             cjsh::FunctionRef<int(bool)> action);
+                             cjsh::FunctionRef<int()> action);
     std::optional<int> try_alias_pipeline(const syntax::Pipeline& pipeline, std::string_view source,
                                           std::string_view terminator, size_t line);
     int execute_expanded_pipeline(
@@ -242,7 +236,6 @@ class ShellScriptInterpreter {
     void expand_arguments(const syntax::Command& command, std::string_view source,
                           cjsh::FunctionRef<void(size_t, std::string, size_t)> emit);
     std::optional<int> try_execute_quick_command(const std::string& command);
-    std::optional<int> try_execute_simple_block(const std::vector<std::string>& lines);
 
     size_t current_line_number = 1;
     std::optional<int> last_substitution_exit_status;
@@ -267,28 +260,11 @@ class ShellScriptInterpreter {
     bool should_interpret_as_cjsh_script(const std::string& path) const;
     int execute_cjsh_script(const std::string& path);
 
-    int evaluate_logical_condition_internal(const std::string& condition,
-                                            cjsh::FunctionRef<int(const std::string&)> executor);
 
     static void check_expansion_signals();
     std::string expand_all_substitutions(const std::string& input,
-                                         cjsh::FunctionRef<int(const std::string&)> executor,
                                          bool command_context = false);
 
-    struct BlockHandlerResult {
-        bool handled;
-        int exit_code;
-        size_t next_line_index;
-    };
-
-    BlockHandlerResult try_dispatch_block_statement(
-        const std::vector<std::string>& lines, size_t line_index, const std::string& line,
-        cjsh::FunctionRef<int(const std::vector<std::string>&, size_t&)> handle_if_block,
-        cjsh::FunctionRef<int(const std::vector<std::string>&, size_t&)> handle_for_block,
-        cjsh::FunctionRef<int(const std::vector<std::string>&, size_t&)> handle_select_block,
-        cjsh::FunctionRef<int(const std::vector<std::string>&, size_t&)> handle_while_block,
-        cjsh::FunctionRef<int(const std::vector<std::string>&, size_t&)> handle_until_block,
-        cjsh::FunctionRef<int(const std::vector<std::string>&, size_t&)> handle_case_block);
 
     int loop_depth = 0;
     // True after a fatal parameter expansion error. The script stops then.
@@ -301,8 +277,7 @@ class ShellScriptInterpreter {
     // lines before the command.
     static int handle_runtime_exception(const std::string& text, const std::runtime_error& error,
                                         size_t line);
-    int execute_arithmetic_command(const std::string& expression, bool negate,
-                                   cjsh::FunctionRef<int(const std::string&)> executor);
+    int execute_arithmetic_command(const std::string& expression, bool negate);
     int execute_compound(const syntax::Command& command, std::string_view source, size_t line);
     int execute_subshell_body(cjsh::FunctionRef<int()> body);
     // Expand the parts of word that start at or after begin, for a value that gets
@@ -353,20 +328,15 @@ class ShellScriptInterpreter {
     // True after run_tree_node ran a compound command other than a subshell. Its
     // commands applied errexit and the ERR trap, so the status does not again.
     bool tree_status_exempt = false;
-    // True when the next execute_block call gets one pipeline of the tree. It does
-    // not split its text again at ;, &&, ||, or &.
-    bool next_block_single_pipeline = false;
     // True while a POSIX command runs whose alias the text expansion did not expand.
     bool runtime_aliases = false;
     const char* expanded_alias_source = nullptr;
     // True while a pipeline that set -v printed runs on another path.
     bool verbose_printed = false;
-    // The number of source lines before the text of the next execute_block call.
-    // The tree dispatch sets it. Error line numbers count from it.
+    // The number of source lines before the next validated tree command.
     size_t next_block_line_base = 0;
     size_t block_line_base = 0;
-    // The lines that the next execute_block call validates instead of its own.
-    // The tree path validates each complete command once, as one line.
+    // The lines that pending validation uses instead of the current command.
     struct BlockValidation {
         std::vector<std::string> lines;
         bool compound = false;
