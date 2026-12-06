@@ -94,7 +94,7 @@ namespace {
 
 // distinguish fatal parameter expansion from an ordinary nonzero command result.
 thread_local bool g_parameter_expansion_fatal_error = false;
-// nesting level of execute_block. level 1 runs a script, a -c string, or a line of input.
+// Level one runs a command from a script, a command string, or standard input.
 thread_local int g_block_depth = 0;
 
 constexpr std::string_view kSignalExitExceptionPrefix = "__CJSH_SIGNAL_EXIT__:";
