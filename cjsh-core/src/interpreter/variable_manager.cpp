@@ -821,6 +821,12 @@ std::vector<std::string> VariableManager::get_variable_names() const {
     return names;
 }
 
+bool VariableManager::is_array_element_reference(const std::string& target) const {
+    ParsedArrayReference parsed;
+    return target == trim_whitespace(target) && parse_array_reference(target, parsed) &&
+           parsed.has_index;
+}
+
 bool VariableManager::parse_array_reference(const std::string& target,
                                             ParsedArrayReference& parsed) const {
     std::string trimmed = trim_whitespace(target);
