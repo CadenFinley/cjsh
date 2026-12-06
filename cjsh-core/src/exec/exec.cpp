@@ -645,6 +645,7 @@ ProcessSubstitutionResources setup_process_substitutions(Command& cmd) {
             }
 
             if (pid == 0) {
+                reset_child_signals();
                 auto exit_with_error = [&](ErrorType type, const std::string& message) {
                     child_exit_with_error(type, proc_sub, message);
                 };
@@ -736,9 +737,68 @@ ProcessSubstitutionResources setup_process_substitutions(Command& cmd) {
 // another process. A child that is not reaped keeps its ID, so the check must come first.
 // The main thread does all such reaping, so no reap can come between the check and kill.
 void stop_substitution_child(pid_t pid) {
-    int status = 0;
-    if (pid > 0 && waitpid(pid, &status, WNOHANG) == 0) {
-        (void)kill(pid, SIGTERM);
+    if (pid <= 0) {
+        return;
+    }
+
+    auto has_exited = [&] {
+        int status = 0;
+        while (true) {
+            const pid_t waited = waitpid(pid, &status, WNOHANG);
+            if (waited == pid || (waited < 0 && errno == ECHILD)) {
+                return true;
+            }
+            if (waited < 0 && errno == EINTR) {
+                continue;
+            }
+            return false;
+        }
+    };
+
+    if (has_exited()) {
+        return;
+    }
+
+    (void)kill(pid, SIGTERM);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(100);
+    while (std::chrono::steady_clock::now() < deadline) {
+        if (has_exited()) {
+            return;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+
+    if (!has_exited()) {
+        (void)kill(pid, SIGKILL);
+    }
+}
+
+bool open_unused_output_substitution_fifo(const std::string& path, pid_t child_pid) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(250);
+    while (true) {
+        const int fd = open(path.c_str(), O_WRONLY | O_NONBLOCK | O_CLOEXEC);
+        if (fd >= 0) {
+            (void)close(fd);
+            return true;
+        }
+
+        const int open_error = errno;
+        if ((open_error != ENXIO && open_error != EINTR) || SignalHandler::exit_signal_pending()) {
+            return false;
+        }
+
+        int status = 0;
+        pid_t waited = -1;
+        do {
+            waited = waitpid(child_pid, &status, WNOHANG);
+        } while (waited < 0 && errno == EINTR);
+        if (waited == child_pid || (waited < 0 && errno == ECHILD)) {
+            return false;
+        }
+        if (std::chrono::steady_clock::now() >= deadline) {
+            return false;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
 }
 
@@ -752,19 +812,21 @@ void cleanup_process_substitutions(ProcessSubstitutionResources& resources,
 
     // Nothing reads the FIFO of a <( ) after the command, so its writer stops. A >( )
     // reader that the command never opened waits in open(). One writer lets it end.
-    std::vector<int> writers;
     for (size_t i = 0; i < resources.child_pids.size(); ++i) {
         if (i < resources.inputs.size() && resources.inputs[i]) {
-            stop_substitution_child(resources.child_pids[i]);
-        } else if (i < resources.fifo_paths.size()) {
-            const int fd = open(resources.fifo_paths[i].c_str(), O_WRONLY | O_NONBLOCK | O_CLOEXEC);
-            if (fd >= 0) {
-                writers.push_back(fd);
+            if (!terminate_children) {
+                stop_substitution_child(resources.child_pids[i]);
             }
+        } else if (i < resources.fifo_paths.size()) {
+            if (terminate_children) {
+                continue;
+            }
+            if (open_unused_output_substitution_fifo(resources.fifo_paths[i],
+                                                     resources.child_pids[i])) {
+                continue;
+            }
+            stop_substitution_child(resources.child_pids[i]);
         }
-    }
-    for (const int fd : writers) {
-        (void)close(fd);
     }
     for (pid_t pid : resources.child_pids) {
         if (pid <= 0) {

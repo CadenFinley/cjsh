@@ -1026,6 +1026,12 @@ while read l; do printf "<%s>" "$l"; done < <(printf "x\ny\n"); echo
 echo hi > >(cat); wait; diff <(seq 1 300) <(seq 1 300) && echo same' native
 check_tree "process-substitution FIFO opens survive completed helpers" "done" \
     'i=0; while [ "$i" -lt 300 ]; do while read line; do :; done < <(printf "x\\n"); i=$((i+1)); done; echo done' native
+check_tree "an unread process substitution does not keep a builtin open" "done" \
+    'printf "%s" <(printf x) >/dev/null; echo done' native
+check_tree "an early process-substitution reader closes its producer" "xdone" \
+    'head -c 1 <(while :; do printf xxxxxxxxxx; done); printf done' native
+check_tree "unused output substitutions send EOF to their consumers" "2000" \
+    'i=0; while [ "$i" -lt 2000 ]; do : >(read line; printf x >> "$HOME/after-eof"); i=$((i+1)); done; wc -c < "$HOME/after-eof" | tr -d " "' native
 # The text of an expansion never runs as a process substitution.
 actual=$("$CJSH_PATH" --no-config -c 'x="<(touch $HOME/procsub-injected)"; cat "$x" 2>/dev/null; /bin/echo "$x"' 2>&1)
 if [ "$actual" = "<(touch $HOME/procsub-injected)" ] && [ ! -e "$HOME/procsub-injected" ]; then
