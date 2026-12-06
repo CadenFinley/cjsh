@@ -411,6 +411,19 @@ bool split_arithmetic_for(std::string_view text, std::array<std::string, 3>& par
     return part == 2;
 }
 
+size_t parameter_open_brace(std::string_view text);
+std::string_view parameter_name(std::string_view text);
+struct JoinedParameterSource {
+    std::string text;
+    std::vector<size_t> raw_offsets;
+    size_t raw_offset(size_t logical_offset) const {
+        return logical_offset < raw_offsets.size() ? raw_offsets[logical_offset]
+                                                   : raw_offsets.back();
+    }
+};
+std::optional<JoinedParameterSource> joined_parameter_source(std::string_view text);
+bool posix_parameter_supported(std::string_view expression);
+
 struct PosixTreeIssue {
     std::string code;
     std::string message;
@@ -425,10 +438,9 @@ std::optional<PosixTreeIssue> posix_pipeline_issue(const syntax::Pipeline& pipel
     const auto check_part = [&](const auto& self, const syntax::WordPart& part,
                                 bool allow_runtime) -> std::optional<PosixTreeIssue> {
         const auto part_text = source.substr(part.span.begin, part.span.end - part.span.begin);
-        if (part.kind == syntax::WordPartKind::Parameter && part_text.substr(0, 2) == "${" &&
-            part_text.size() >= 3 &&
-            posix_parameter_name_end(part_text.substr(2, part_text.size() - 3)) ==
-                std::string::npos &&
+        if (part.kind == syntax::WordPartKind::Parameter &&
+            parameter_open_brace(part_text) != std::string_view::npos &&
+            !posix_parameter_supported(parameter_name(part_text)) &&
             (allow_runtime || part_text.find('[') == std::string_view::npos ||
              part_text[part_text.size() - 2] != ']')) {
             return PosixTreeIssue{"POSIX014", "Parameter expansion is disabled in POSIX mode"};
@@ -1672,9 +1684,113 @@ bool is_plain_parameter(std::string_view name) {
     return is_valid_identifier(std::string(name));
 }
 
+size_t parameter_open_brace(std::string_view text) {
+    size_t pos = 1;
+    while (pos + 1 < text.size() && text[pos] == '\\' && text[pos + 1] == '\n') {
+        pos += 2;
+    }
+    return pos < text.size() && text[pos] == '{' ? pos : std::string_view::npos;
+}
+
 std::string_view parameter_name(std::string_view text) {
-    const bool braced = text.size() > 2 && text[1] == '{';
-    return braced ? text.substr(2, text.size() - 3) : text.substr(1);
+    const size_t brace = parameter_open_brace(text);
+    return brace != std::string_view::npos && text.size() > brace + 1
+               ? text.substr(brace + 1, text.size() - brace - 2)
+               : text.substr(1);
+}
+
+std::optional<JoinedParameterSource> joined_parameter_source(std::string_view text) {
+    JoinedParameterSource joined;
+    joined.text.reserve(text.size());
+    joined.raw_offsets.reserve(text.size() + 1);
+    char quote = '\0';
+    bool removed = false;
+    for (size_t i = 0; i < text.size(); ++i) {
+        const char ch = text[i];
+        if (ch == '\\' && i + 1 < text.size()) {
+            if (text[i + 1] == '\n' && quote != '\'') {
+                ++i;
+                removed = true;
+                continue;
+            }
+            if (quote != '\'' &&
+                (quote != '"' || std::string_view("$`\\\"").find(text[i + 1]) !=
+                                      std::string_view::npos)) {
+                joined.raw_offsets.push_back(i);
+                joined.text += text[i];
+                joined.raw_offsets.push_back(i + 1);
+                joined.text += text[i + 1];
+                ++i;
+                continue;
+            }
+        }
+        if (quote == '\0' && (ch == '\'' || ch == '"')) {
+            quote = ch;
+        } else if (quote == ch) {
+            quote = '\0';
+        }
+        joined.raw_offsets.push_back(i);
+        joined.text += ch;
+    }
+    if (!removed) {
+        return std::nullopt;
+    }
+    joined.raw_offsets.push_back(text.size());
+    return joined;
+}
+
+bool posix_parameter_supported(std::string_view expression) {
+    size_t pos = 0;
+    const auto skip_continuations = [&] {
+        while (pos + 1 < expression.size() && expression[pos] == '\\' &&
+               expression[pos + 1] == '\n') {
+            pos += 2;
+        }
+    };
+    skip_continuations();
+    bool length = pos < expression.size() && expression[pos] == '#' &&
+                  pos + 1 < expression.size();
+    if (length) {
+        ++pos;
+        skip_continuations();
+    }
+    const size_t name_begin = pos;
+    if (pos < expression.size() &&
+        std::isdigit(static_cast<unsigned char>(expression[pos])) != 0) {
+        do {
+            ++pos;
+            skip_continuations();
+        } while (pos < expression.size() &&
+                 std::isdigit(static_cast<unsigned char>(expression[pos])) != 0);
+    } else if (pos < expression.size() && is_valid_identifier_start(expression[pos])) {
+        do {
+            ++pos;
+            skip_continuations();
+        } while (pos < expression.size() && is_valid_identifier_char(expression[pos]));
+    } else if (pos < expression.size() && std::string_view("@*#?$!-").find(expression[pos]) !=
+                                               std::string_view::npos) {
+        ++pos;
+    }
+    if (pos == name_begin) {
+        return false;
+    }
+    skip_continuations();
+    if (pos == expression.size()) {
+        return true;
+    }
+    if (length) {
+        return false;
+    }
+    if (std::string_view("-=+?#%").find(expression[pos]) != std::string_view::npos) {
+        return true;
+    }
+    if (expression[pos] != ':') {
+        return false;
+    }
+    ++pos;
+    skip_continuations();
+    return pos < expression.size() && std::string_view("-=+?").find(expression[pos]) !=
+                                           std::string_view::npos;
 }
 
 std::string_view tilde_prefix(const syntax::Word& word, std::string_view source) {
@@ -1738,7 +1854,7 @@ struct ArrayFields {
 };
 
 std::optional<ArrayFields> array_fields(std::string_view text) {
-    if (config::is_posix_mode() || text.substr(0, 2) != "${") {
+    if (config::is_posix_mode() || parameter_open_brace(text) == std::string_view::npos) {
         return std::nullopt;
     }
     std::string_view expr = parameter_name(text);
@@ -1782,7 +1898,7 @@ size_t parameter_operator_offset(std::string_view text) {
 
 // A scalar operator reads the parameter and evaluates its operand only when selected.
 bool scalar_operator(std::string_view text) {
-    if (text.substr(0, 2) != "${") {
+    if (parameter_open_brace(text) == std::string_view::npos) {
         return false;
     }
     const auto expr = parameter_name(text);
@@ -1794,7 +1910,7 @@ bool scalar_operator(std::string_view text) {
 std::optional<syntax::Span> parameter_subscript(const syntax::WordPart& part,
                                                 std::string_view source) {
     const auto text = source.substr(part.span.begin, part.span.end - part.span.begin);
-    if (config::is_posix_mode() || text.substr(0, 2) != "${") {
+    if (config::is_posix_mode() || parameter_open_brace(text) == std::string_view::npos) {
         return std::nullopt;
     }
     auto expr = parameter_name(text);
@@ -1923,15 +2039,24 @@ std::string ShellScriptInterpreter::expand_tree_parameter(
     const std::function<void(const syntax::Word&, const std::optional<std::string>&)>&
         emit_default) {
     const auto text = source.substr(part.span.begin, part.span.end - part.span.begin);
-    const auto expr = parameter_name(text);
+    const auto joined = joined_parameter_source(text);
+    const std::string_view logical_text = joined ? std::string_view(joined->text) : text;
+    const size_t brace = parameter_open_brace(logical_text);
+    const size_t expression_begin = brace == std::string_view::npos ? 1 : brace + 1;
+    const auto raw_offset = [&](size_t logical_offset) {
+        return part.span.begin + (joined ? joined->raw_offset(logical_offset) : logical_offset);
+    };
+    const auto expr = parameter_name(logical_text);
     const auto index = parameter_subscript(part, source);
-    const size_t op =
-        index ? index->end + 1 - (part.span.begin + 2) : parameter_operator_offset(text);
+    const size_t op = index ? index->end + 1 - (part.span.begin + 2)
+                            : parameter_operator_offset(logical_text);
     const size_t symbol = op < expr.size() && expr[op] == ':' ? op + 1 : op;
     const bool alternate = symbol < expr.size() && (expr[symbol] == '+' || expr[symbol] == '-');
     const auto expand_operand = [&](const std::string& operand) {
         const size_t end = part.span.end - 1;
-        return expand_parameter_operand(part, source, quoted, {end - operand.size(), end},
+        const size_t operand_offset = expression_begin + op + (expr[op] == ':' ? 2 : 1);
+        return expand_parameter_operand(part, source, quoted,
+                                        {raw_offset(operand_offset), end},
                                         alternate ? emit_default : nullptr);
     };
     const auto expand_pattern = [&](const std::string& pattern) {
@@ -1939,9 +2064,8 @@ std::string ShellScriptInterpreter::expand_tree_parameter(
             return pattern;
         }
         const bool doubled = op + 1 < expr.size() && expr[op] == expr[op + 1];
-        const size_t begin = part.span.begin + 2 + op + (doubled ? 2 : 1);
-        return expand_parameter_operand(part, source, false, {begin, begin + pattern.size()}, {},
-                                        true);
+        const size_t begin = raw_offset(expression_begin + op + (doubled ? 2 : 1));
+        return expand_parameter_operand(part, source, false, {begin, part.span.end - 1}, {}, true);
     };
     if (index) {
         std::string resolved(
@@ -2117,8 +2241,10 @@ bool ShellScriptInterpreter::expand_value_part(const syntax::WordPart& part,
             return true;
         }
         case syntax::WordPartKind::Parameter: {
-            const bool braced = text.size() > 2 && text[1] == '{';
-            const std::string_view name = braced ? text.substr(2, text.size() - 3) : text.substr(1);
+            const auto joined = joined_parameter_source(text);
+            const std::string_view logical_text = joined ? std::string_view(joined->text) : text;
+            const bool braced = parameter_open_brace(logical_text) != std::string_view::npos;
+            const std::string_view name = parameter_name(logical_text);
             if (braced && (!is_plain_parameter(name) || !part.parts.empty())) {
                 out += expand_tree_parameter(part, source, quoted);
                 return !parameter_expansion_failed();
@@ -3106,7 +3232,10 @@ std::vector<std::string> ShellScriptInterpreter::expand_word_fields(
                 break;
             }
             case syntax::WordPartKind::Parameter: {
-                const std::string_view name = parameter_name(text);
+                const auto continued_parameter = joined_parameter_source(text);
+                const std::string_view logical_text =
+                    continued_parameter ? std::string_view(continued_parameter->text) : text;
+                const std::string_view name = parameter_name(logical_text);
                 bool emitted = false;
                 const auto emit = [&](const syntax::Word& operand,
                                       const std::optional<std::string>& home) {
@@ -3128,7 +3257,7 @@ std::vector<std::string> ShellScriptInterpreter::expand_word_fields(
                         }
                     }
                 };
-                const auto array = array_fields(text);
+                const auto array = array_fields(logical_text);
                 if (name == "@" || name == "*" || array) {
                     const auto values = array ? array_values(*array) : positional();
                     if (array && !array->operation.empty()) {
@@ -3180,7 +3309,7 @@ std::vector<std::string> ShellScriptInterpreter::expand_word_fields(
                     }
                     break;
                 }
-                if (text.substr(0, 2) == "${" &&
+                if (parameter_open_brace(logical_text) != std::string_view::npos &&
                     (!is_field_parameter(name) || !part.parts.empty())) {
                     const std::string result = expand_tree_parameter(part, source, quoted, emit);
                     if (!emitted) {

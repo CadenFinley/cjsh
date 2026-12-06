@@ -57,13 +57,47 @@ check() {
     done
 }
 
-check "quoted and escaped command word tilde prefixes" "[~][~][~][~/]" \
-    "printf '[%s][%s][%s][%s]' \\~ '~' \"~\" ~\\/" "file stdin command"
+check "quoted command word tilde prefixes" "[~][~][~]" \
+    "printf '[%s][%s][%s]' \\~ '~' \"~\"" "file stdin command"
 check "quoted username in command word tilde prefixes" \
     '[~sample][~$LOGNAME]' \
     "LOGNAME=sample; printf '[%s][%s]' ~\"\$LOGNAME\" ~'\$LOGNAME'" \
     "file stdin command"
-
+check "tilde prefix continues before an unquoted slash" "$HOME/abc" \
+    'printf "%s\n" ~\
+/abc' "file stdin command"
+native_tilde_slash=$("$CJSH_PATH" --no-config -c 'printf "%s\n" ~\/abc')
+posix_tilde_slash=$("$CJSH_PATH" --no-config --posix -c 'printf "%s\n" ~\/abc')
+if [ "$native_tilde_slash" = "$HOME/abc" ] && [ "$posix_tilde_slash" = "~/abc" ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: native and POSIX escaped slash tilde prefixes (native=<%s>, POSIX=<%s>)\n' \
+        "$native_tilde_slash" "$posix_tilde_slash"
+    FAILED=$((FAILED + 1))
+fi
+cat > "$work/parameter-continuation.sh" <<'EOF'
+f=foo
+unset g
+printf '%s\n' ${\
+f} prefix ${f:\
++$(printf 'x')}
+echo "quoted${g:-\
+$(printf 'y')}"
+EOF
+expected='foo
+prefix
+x
+quotedy'
+for dialect in "" --posix; do
+    actual=$("$CJSH_PATH" --no-config $dialect "$work/parameter-continuation.sh" 2>&1)
+    if [ "$actual" = "$expected" ]; then
+        PASSED=$((PASSED + 1))
+    else
+        printf 'FAIL: parameter continuations in %s mode: <%s>\n' \
+            "${dialect:-native}" "$actual"
+        FAILED=$((FAILED + 1))
+    fi
+done
 # The fastest of three runs of cjsh with FILE on standard input, in seconds.
 # With "file" as the second argument, cjsh reads FILE as a script instead.
 fastest_stdin_run() {
