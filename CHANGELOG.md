@@ -61,6 +61,8 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ### Fixed
 
+- Native `[[ ]]` string comparisons preserve spaces and quoted pattern characters in their operands.
+- A missing here-document delimiter preserves the final body newline, including when the input ends immediately after a word.
 - In native mode, an assignment value expands `~` at its start and after each unquoted `:`, as in bash and POSIX mode. Before this change, `f=~/f` stored the text `~/f`.
 - An unquoted here-document body reduces `\\` to `\` and `` \` `` to `` ` ``, as POSIX specifies. Before this change, both kept their backslash.
 - The words of a `for` or `select` loop expand from the syntax tree. An expansion error in them is reported. Before this change, `for i in $((1/0))` ran no iteration and gave status 0.

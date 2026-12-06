@@ -44,7 +44,7 @@ and the [test guide](../tests/README.md) for regression-test placement.
 | `cjsh.cpp` | Process entry point, startup orchestration, and invocation dispatch |
 | `core/` | Shell state, main loop, environment/startup files, signals, job control, prompts, hooks, browser, and agent mode |
 | `parser/` | Tokenization, quote/delimiter tracking, command and pipeline parsing, and word expansion |
-| `syntax/` | The lexer, syntax tree, and parser for the rebuild, with the dialect grammar rules. `cjsh -n` uses it. Execution still uses `parser/`. |
+| `syntax/` | The lexer, syntax tree, parser, and dialect grammar rules for syntax checks and execution. |
 | `interpreter/` | Script/control-flow evaluation, functions, variable scopes, arithmetic, substitutions, and pattern matching |
 | `exec/` | Process launch, pipelines, redirections, waits, execution errors, and execution-side job handling |
 | `builtin/` | Builtin implementations and their option/help handling |
@@ -59,7 +59,7 @@ Start with these entry points when tracing behavior:
 
 1. `src/cjsh.cpp` handles invocation/startup; `core/main_loop.cpp` handles interactive input.
 2. `Shell::execute()` and `Shell::execute_script_content()` in `core/shell.cpp` send input to `ShellScriptInterpreter::execute_source()`.
-3. `interpreter/tree_executor.cpp` runs each complete command from the syntax tree. Word expansion uses the existing evaluators.
+3. `interpreter/tree_executor.cpp` runs each complete command from the syntax tree. It expands simple command words, scalar assignments, and loop lists from their word parts. The legacy evaluator handles the remaining forms.
    Set `CJSH_LEGACY_EXECUTION=1` to compare execution through `parse_into_lines()` and `execute_block()`.
 4. Simple prepared commands reach `Shell::execute_prepared_command()`, which dispatches
    builtins or the execution layer. Pipeline execution also enters `Exec` from the interpreter.
