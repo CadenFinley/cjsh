@@ -794,6 +794,19 @@ else
     FAILED=$((FAILED + 1))
 fi
 
+# Syntax errors: aliases can supply keywords, empty loop and if bodies run, and eval
+# returns 2.
+check_tree "an alias supplies a brace" "one
+two" 'alias LEFT="{"
+LEFT echo one; echo two; }'
+check_tree "empty loop and if bodies" "empty" 'while false; do
+done
+if false; then
+fi
+echo empty'
+check_tree "eval returns 2 after a syntax error" "status=2" "eval 'echo >' 2>/dev/null
+echo status=\$?"
+
 # A redirection target expands its tilde prefix, and &>> appends both outputs.
 check_tree "a tilde redirection target" "a
 b" 'echo a > ~/tilde.out; echo b >> ~/tilde.out; cat < ~/tilde.out'

@@ -1470,7 +1470,9 @@ List Parser::parse_list(bool top_level) {
 
 List Parser::parse_compound_list(std::string_view closer) {
     List list = parse_list(false);
-    if (list.items.empty()) {
+    if (list.items.empty() &&
+        !(rules_.empty_compound_list && (closer == "fi" || closer == "done") &&
+          peek().kind == TokenKind::Word && peek_keyword(closer))) {
         const Token& token = peek();
         unexpected(token,
                    token.kind == TokenKind::End ? "'" + std::string(closer) + "'" : "a command");
@@ -1738,6 +1740,9 @@ Command Parser::parse_simple_command(std::optional<Word> first) {
 
 // bash reads name=( words ) only where an assignment can be.
 void Parser::reject_array_literal(const Word& word) const {
+    if (rules_.array_literal_operand) {
+        return;
+    }
     for (const WordPart& part : word.parts) {
         if (part.kind == WordPartKind::ArrayLiteral) {
             fail("unexpected token '(' outside an assignment", part.span.begin);
@@ -1910,6 +1915,9 @@ Command Parser::parse_for(CommandKind kind) {
             next();
         }
         skip_newlines();
+        if (peek().kind == TokenKind::Word && !peek_keyword("do") && !peek_keyword("{")) {
+            fail("invalid C-style loop header: unexpected text after '))'", peek().span.begin);
+        }
         parse_do_group(command);
         return command;
     }

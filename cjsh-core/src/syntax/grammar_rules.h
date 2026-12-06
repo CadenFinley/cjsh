@@ -52,6 +52,10 @@ struct GrammarRules {
     bool arithmetic_subshell_with_separator = false;  // $(( list; )) runs a subshell
     bool background_separator = false;  // an optional semicolon after a background operator
     bool auto_background = false;       // &^ and &^! after a command
+    // Execution accepts an empty body before a closing keyword, as the legacy executor did.
+    bool empty_compound_list = false;
+    // Execution accepts name=( words ) as an operand of any command, as in OSH.
+    bool array_literal_operand = false;
     // ${a[0]}, ${x:1:2}, ${x/a/b}, ${!x}, ${x^^}, ${x,,}, and ${x@Q}
     bool bash_parameter_operators = false;
     bool repeated_bang = false;            // ! ! pipeline

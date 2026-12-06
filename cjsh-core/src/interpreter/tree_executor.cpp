@@ -664,13 +664,6 @@ void log_execution_path(const char* path) {
 
 }  // namespace
 
-int ShellScriptInterpreter::execute_legacy_text(const std::string& text, size_t line_base) {
-    log_execution_path("legacy");
-    std::vector<std::string> lines = parse_into_lines(text);
-    next_block_line_base = line_base;
-    return execute_block(lines, false, false);
-}
-
 int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::string_view source,
                                               size_t begin, size_t line,
                                               const std::string* validation) {
@@ -1187,8 +1180,84 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
                          "line " + std::to_string(number) + ": " + error.what(),
                          {}});
             return 2;
-        } catch (const syntax::SyntaxError&) {
-            return execute_legacy_text(source.substr(begin), line);
+        } catch (const syntax::SyntaxError& error) {
+            const size_t failed = base + error.offset();
+            // An alias can supply a keyword or a parenthesis. The lines up to the error
+            // run again with their aliases expanded, as in the legacy executor.
+            if (!aliases_expanded && !shell->get_aliases().empty() &&
+                (config::is_posix_mode() || shell->get_shell_option(ShellOption::ExpandAliases))) {
+                const size_t stop = std::min(source.find('\n', failed), source.size());
+                const std::string text = source.substr(begin, stop - begin);
+                std::string expanded = parser->expand_aliases(text);
+                bool parses = expanded != text;
+                try {
+                    syntax::Parser probe(expanded, syntax::with_runtime_extensions(rules));
+                    while (parses && probe.next_complete_command()) {
+                    }
+                } catch (const syntax::SyntaxError&) {
+                    parses = false;
+                }
+                if (parses) {
+                    status = execute_source(expanded, line, true, skip_validation);
+                    if (control_flow.pending() || cjsh_env::exit_requested() ||
+                        input_stop_depth == block_depth() + 1 ||
+                        shell_script_interpreter::detail::is_terminating_signal_exit_code(status) ||
+                        parameter_expansion_failed() || stop == source.size()) {
+                        return status;
+                    }
+                    line += static_cast<size_t>(std::count(text.begin(), text.end(), '\n'));
+                    begin = stop;
+                    base = begin;
+                    tree.emplace(std::string_view(source).substr(base),
+                                 syntax::with_runtime_extensions(rules));
+                    continue;
+                }
+            }
+            // An error on a later line lets the commands before it run first, as in
+            // the legacy line executor. The longest such prefix that parses runs.
+            size_t rest = begin;
+            for (size_t cut = std::min(failed, source.size() - 1) + 1; cut-- > begin;) {
+                const char ch = source[cut];
+                const bool separator =
+                    ch == ';' || ch == '\n' ||
+                    (ch == '&' && source[cut - 1] != '&' && source[cut - 1] != '>' &&
+                     source[cut - 1] != '|' && cut + 1 < source.size() &&
+                     std::string_view("&>^").find(source[cut + 1]) == std::string_view::npos);
+                if (!separator || source.find('\n', cut + 1) >= failed) {
+                    continue;
+                }
+                std::string prefix = source.substr(begin, cut + 1 - begin);
+                try {
+                    syntax::Parser probe(prefix, syntax::with_runtime_extensions(rules));
+                    while (probe.next_complete_command()) {
+                    }
+                } catch (const syntax::SyntaxError&) {
+                    continue;
+                }
+                status = execute_source(prefix, line, aliases_expanded, skip_validation);
+                if (control_flow.pending() || cjsh_env::exit_requested() ||
+                    input_stop_depth == block_depth() + 1 ||
+                    shell_script_interpreter::detail::is_terminating_signal_exit_code(status) ||
+                    parameter_expansion_failed()) {
+                    return status;
+                }
+                line += static_cast<size_t>(std::count(prefix.begin(), prefix.end(), '\n'));
+                rest = cut + 1;
+                break;
+            }
+            // The validator reports the error with its own diagnostic when it finds one.
+            next_block_line_base = line;
+            return with_validated_input(
+                parse_into_lines(source.substr(rest)), false, false, nullptr, [&](bool) {
+                    const auto text = std::string_view(source).substr(0, failed);
+                    const auto number = first_line + 1 + std::count(text.begin(), text.end(), '\n');
+                    print_error({ErrorType::SYNTAX_ERROR,
+                                 "",
+                                 "line " + std::to_string(number) + ": " + error.what(),
+                                 {}});
+                    // eval and . return 2. The validator stops a POSIX shell for its errors.
+                    return block_depth() == 1 ? stop_input(cjsh_env::script_error_exit(2)) : 2;
+                });
         }
         if (!command) {
             return status;

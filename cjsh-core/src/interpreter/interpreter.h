@@ -292,7 +292,6 @@ class ShellScriptInterpreter {
     int loop_depth = 0;
     // True after a fatal parameter expansion error. The script stops then.
     static bool parameter_expansion_failed();
-    int execute_legacy_text(const std::string& text, size_t line_base);
     // VALIDATION is the source text of the complete command, or null for the body
     // of a compound command, which was validated with its complete command.
     int execute_tree_list(const syntax::List& list, std::string_view source, size_t begin,
