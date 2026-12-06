@@ -902,6 +902,12 @@ for dialect in "" --posix; do
     fi
 done
 
+# C4 review: an assignment value expands ~ at its start and after each unquoted
+# colon (POSIX, bash 5.3, dash), also on the first line of a script.
+check "tildes in assignment values" "$HOME/x|x:$HOME/y|$HOME|~/q|a~b" 'a=~/x
+b=x:~/y; c=~; d="~"/q; f=a~b
+printf "%s|%s|%s|%s|%s\n" "$a" "$b" "$c" "$d" "$f"' "command file stdin"
+
 # C4: appending to a long string takes a time in proportion to the suffix. The
 # legacy expansion copied the whole value several times for each append: twice the
 # appends took about 3.5 times as long. Compare two runs on this machine.

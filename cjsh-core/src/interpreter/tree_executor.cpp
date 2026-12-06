@@ -725,11 +725,22 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
             // A failure in a pipeline before && or || is a tested result, not an errexit.
             Shell::ErrexitScope scope(shell.get(), i + 1 < and_or.pipelines.size());
             input_stop_depth = 0;
-            // A command with only assignments runs from its word parts. The first
-            // pipeline of a complete command runs its validation on the bridge.
+            // A command with only assignments runs from its word parts.
             if (pipeline.commands.size() == 1 && terminator.empty() && !pipeline.negated &&
                 pipeline.span.begin == pipeline.commands.front().span.begin &&
-                (!next_block_validation || next_block_validation->empty())) {
+                pipeline.commands.front().kind == syntax::CommandKind::Simple &&
+                pipeline.commands.front().words.empty() &&
+                pipeline.commands.front().redirections.empty() &&
+                !pipeline.commands.front().assignments.empty()) {
+                // An empty block runs only the pending validation of this complete command.
+                if (next_block_validation && !next_block_validation->empty()) {
+                    next_block_line_base = line_at(pipeline.span.begin);
+                    last_code = execute_block({}, false, true);
+                    next_block_validation = std::vector<std::string>{};
+                    if (input_stop_depth == block_depth() + 1) {
+                        return last_code;
+                    }
+                }
                 if (const auto status = try_tree_assignments(pipeline.commands.front(), source)) {
                     last_code = *status;
                     if (last_code != 0 && !control_flow.pending()) {
@@ -1495,7 +1506,39 @@ bool ShellScriptInterpreter::expand_value_part(const syntax::WordPart& part,
 
 bool ShellScriptInterpreter::expand_word_value(const syntax::Word& word, std::string_view source,
                                                size_t begin, std::string& out) {
-    for (const auto& part : word.parts) {
+    // An assignment value expands a tilde prefix at its start and after each
+    // unquoted colon (POSIX, bash 5.3, dash). The prefix ends at / or :.
+    const size_t value_start = out.size();
+    const auto append_literal = [&](std::string_view text, bool last_part) {
+        for (size_t i = 0; i < text.size();) {
+            const bool after_colon =
+                i > 0 ? text[i - 1] == ':' : out.size() > value_start && out.back() == ':';
+            if (text[i] == '~' && (out.size() == value_start || after_colon)) {
+                const size_t stop = text.find_first_of("/:", i);
+                const size_t end = stop == std::string_view::npos ? text.size() : stop;
+                const std::string name(text.substr(i + 1, end - i - 1));
+                std::optional<std::string> home;
+                if (stop != std::string_view::npos || last_part) {
+                    if (name.empty()) {
+                        if (cjsh_env::shell_variable_is_set("HOME")) {
+                            home = cjsh_env::get_shell_variable_value("HOME");
+                        }
+                    } else if (const passwd* entry = getpwnam(name.c_str())) {
+                        home = entry->pw_dir;
+                    }
+                }
+                if (home) {
+                    out += *home;
+                    i = end;
+                    continue;
+                }
+            }
+            out += text[i++];
+        }
+    };
+    for (size_t index = 0; index < word.parts.size(); ++index) {
+        const syntax::WordPart& part = word.parts[index];
+        const bool last_part = index + 1 == word.parts.size();
         if (part.span.end <= begin) {
             continue;
         }
@@ -1504,7 +1547,12 @@ bool ShellScriptInterpreter::expand_word_value(const syntax::Word& word, std::st
             if (part.kind != syntax::WordPartKind::Literal) {
                 return false;
             }
-            out.append(source.substr(begin, part.span.end - begin));
+            append_literal(source.substr(begin, part.span.end - begin), last_part);
+            continue;
+        }
+        if (part.kind == syntax::WordPartKind::Literal) {
+            append_literal(source.substr(part.span.begin, part.span.end - part.span.begin),
+                           last_part);
             continue;
         }
         if (!expand_value_part(part, source, false, out)) {
@@ -1543,8 +1591,7 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(const syntax::Co
         if (word.parts.empty() || word.parts.front().kind != syntax::WordPartKind::Literal ||
             equals == std::string_view::npos || equals == 0 || text[equals - 1] == '+' ||
             !is_valid_identifier(std::string(text.substr(0, equals))) ||
-            word.parts.front().span.end < word.span.begin + equals + 1 ||
-            (equals + 1 < text.size() && text[equals + 1] == '~')) {
+            word.parts.front().span.end < word.span.begin + equals + 1) {
             return std::nullopt;
         }
         assignments.push_back(std::string(text.substr(0, equals + 1)));
@@ -2090,7 +2137,6 @@ std::optional<std::string> ShellScriptInterpreter::render_expanded_command(
             equals == std::string_view::npos || equals == 0 || text[equals - 1] == '+' ||
             !is_valid_identifier(std::string(text.substr(0, equals))) ||
             word.parts.front().span.end < word.span.begin + equals + 1 ||
-            (equals + 1 < text.size() && text[equals + 1] == '~') ||
             !std::all_of(
                 word.parts.begin(), word.parts.end(),
                 [&](const syntax::WordPart& part) {
