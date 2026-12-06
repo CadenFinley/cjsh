@@ -221,8 +221,7 @@ class ShellScriptInterpreter {
                             bool append);
     int handle_env_assignment(const std::vector<std::string>& expanded_args);
     int dispatch_arguments(std::vector<std::string> args);
-    int with_validated_input(const std::vector<std::string>& lines, bool skip_validation,
-                             std::optional<bool> preexpanded, cjsh::FunctionRef<int()> action);
+    int with_tree_command(size_t line, cjsh::FunctionRef<int()> action);
     std::optional<int> try_alias_pipeline(const syntax::Pipeline& pipeline, std::string_view source,
                                           std::string_view terminator, size_t line);
     int execute_expanded_pipeline(const syntax::Pipeline& pipeline, std::string_view source,
@@ -245,7 +244,6 @@ class ShellScriptInterpreter {
         }
     };
     bool skip_validation_mode = false;
-    bool aliases_preexpanded = false;
     std::string error_source;
     size_t source_depth = 0;
     ControlFlowState control_flow;
@@ -259,10 +257,8 @@ class ShellScriptInterpreter {
     int loop_depth = 0;
     // True after a fatal parameter expansion error. The script stops then.
     static bool parameter_expansion_failed();
-    // VALIDATION is the source text of the complete command, or null for the body
-    // of a compound command, which was validated with its complete command.
     int execute_tree_list(const syntax::List& list, std::string_view source, size_t begin,
-                          size_t line, const std::string* validation);
+                          size_t line);
     // Run a compound command without its redirections. LINE counts the source
     // lines before the command.
     static int handle_runtime_exception(const std::string& text, const std::runtime_error& error,
@@ -308,15 +304,7 @@ class ShellScriptInterpreter {
     const char* expanded_alias_source = nullptr;
     // True while a pipeline that set -v printed runs on another path.
     bool verbose_printed = false;
-    // The number of source lines before the next validated tree command.
-    size_t next_block_line_base = 0;
     size_t block_line_base = 0;
-    // The lines that pending validation uses instead of the current command.
-    struct BlockValidation {
-        std::vector<std::string> lines;
-        bool compound = false;
-    };
-    std::optional<BlockValidation> next_block_validation;
     // The depth of the last block that errexit or a syntax error ended. The tree
     // path stops the rest of its input only after a block that it called itself.
     int input_stop_depth = 0;

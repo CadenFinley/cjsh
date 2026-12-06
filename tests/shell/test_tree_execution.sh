@@ -143,7 +143,7 @@ for dialect in "" --posix; do
 if' 2>&1)
     status=$?
     first=$(printf '%s\n' "$actual" | head -n 1)
-    if [ "$status" -eq 2 ] && [ "$first" = a ] && printf '%s' "$actual" | grep -q '(line 3'; then
+    if [ "$status" -eq 2 ] && [ "$first" = a ] && printf '%s' "$actual" | grep -q 'syntax error: line 3:'; then
         PASSED=$((PASSED + 1))
     else
         printf 'FAIL: commands before a syntax error run (%s, status %s)\n%s\n' \
@@ -396,8 +396,7 @@ echo ")"
 if true; then echo c; fi
 )"; echo "y=[$y]"' "command file stdin"
 
-# The legacy validator reads each complete command as one line, as before. It
-# rejects a pipeline "a=()" alone as a function without a body.
+# An empty array assignment is a valid operand between other assignments.
 printf '%s\n' 'a=(x); a=(); echo "n=${#a[@]}"' > "$work/array.sh"
 for mode in command file stdin; do
     case $mode in
@@ -499,12 +498,11 @@ else
     FAILED=$((FAILED + 1))
 fi
 
-# A legacy syntax error counts its lines from the start of the script, also in
-# the text of the message.
+# A parser syntax error counts lines from the start of the script.
 printf 'echo a\necho b\nif then\necho c\n' > "$work/lines.sh"
 actual=$("$CJSH_PATH" --no-config "$work/lines.sh" 2>&1)
 case $actual in
-    *"from line 3"*"started on line 3"*) PASSED=$((PASSED + 1)) ;;
+    *"syntax error: line 3:"*) PASSED=$((PASSED + 1)) ;;
     *)
         printf 'FAIL: legacy error lines: <%s>\n' "$actual"
         FAILED=$((FAILED + 1))

@@ -685,7 +685,7 @@ int ShellScriptInterpreter::execute_function_call(const std::vector<std::string>
     if (function_definition->tree_list) {
         exit_code =
             execute_tree_list(*function_definition->tree_list, *function_definition->tree_source, 0,
-                              function_definition->tree_line, nullptr);
+                              function_definition->tree_line);
     } else {
         exit_code = set_last_status(127);
     }
@@ -841,11 +841,7 @@ int ShellScriptInterpreter::dispatch_arguments(std::vector<std::string> quick_ar
     return set_last_status(exit_code);
 }
 
-// optimize a single unstructured line while retaining signal, status, and errexit
-// boundaries. a declined fast path returns no value so full block dispatch can run.
-int ShellScriptInterpreter::with_validated_input(
-    const std::vector<std::string>& lines, bool skip_validation, std::optional<bool> preexpanded,
-    cjsh::FunctionRef<int()> action) {
+int ShellScriptInterpreter::with_tree_command(size_t line, cjsh::FunctionRef<int()> action) {
     if (control_flow.pending()) {
         return control_flow.status();
     }
@@ -866,27 +862,11 @@ int ShellScriptInterpreter::with_validated_input(
             value = previous;
         }
     } line_base_scope{block_line_base, block_line_base};
-    // A nested block counts its own lines and validates its own lines.
-    block_line_base = std::exchange(next_block_line_base, 0);
-    const auto validation = std::exchange(next_block_validation, std::nullopt);
-    const std::vector<std::string>& validated_lines = validation ? validation->lines : lines;
-    struct AliasScope {
-        bool& value;
-        bool previous;
-        ~AliasScope() {
-            value = previous;
-        }
-    } alias_scope{aliases_preexpanded, aliases_preexpanded};
-    if (preexpanded) {
-        aliases_preexpanded = *preexpanded;
-    }
-    ValidationScope validation_scope(skip_validation_mode, skip_validation);
-
+    block_line_base = line;
     if (shell) {
         shell->mark_terminal_dirty();
     }
-    const bool effective_skip = skip_validation_mode;
-    if (!effective_skip) {
+    if (!skip_validation_mode) {
         g_parameter_expansion_fatal_error = false;
     }
 
@@ -902,27 +882,6 @@ int ShellScriptInterpreter::with_validated_input(
         return 1;
     }
 
-    if (!effective_skip && !validated_lines.empty()) {
-        const bool parsed_compound = validation && validation->compound &&
-                                     config::is_posix_mode() &&
-                                     !shell->get_shell_option(ShellOption::Noexec);
-        if (has_syntax_errors(validated_lines, true, parsed_compound)) {
-            std::vector<std::string> empty_suggestions;
-            ErrorInfo error(ErrorType::SYNTAX_ERROR, ErrorSeverity::CRITICAL, "",
-                            "Critical syntax errors detected in script block, process aborted",
-                            empty_suggestions);
-            print_error(error);
-            // a syntax error ends a script. in eval, only POSIX mode ends it, as in dash.
-            return stop_input(g_block_depth == 1 ? cjsh_env::script_error_exit(2)
-                                                 : cjsh_env::posix_error_exit(2));
-        }
-    }
-
-    // Both dialects validate syntax without allowing expansion, function invocation,
-    // or the quick execution path to produce side effects under noexec.
-    if (shell->get_shell_option(ShellOption::Noexec)) {
-        return 0;
-    }
     return action();
 }
 
@@ -1254,7 +1213,8 @@ bool ShellScriptInterpreter::in_source_scope() const {
 // expand command substitutions before arithmetic and parameter expressions, while
 // preserving quote/protection markers needed by later parser expansion. remember
 // substitution status separately for a surrounding assignment-only command.
-std::string ShellScriptInterpreter::expand_all_substitutions(const std::string& input, bool command_context) {
+std::string ShellScriptInterpreter::expand_all_substitutions(const std::string& input,
+                                                             bool command_context) {
     auto substitution_executor = [&](const std::string& command) {
         if (shell && shell->get_shell_option(ShellOption::Errtrace)) {
             return shell->execute(command);
