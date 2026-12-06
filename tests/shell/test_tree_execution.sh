@@ -72,9 +72,10 @@ printf '<%s><%s>\n' ~r\
 oot/abc ${missing:-~r\
 oot}
 EOF
+root_home=$(/bin/sh -c 'printf %s ~root')
 for dialect in "" --posix; do
     if [ -n "$dialect" ]; then
-        expected="</var/root/abc></var/root>"
+        expected="<$root_home/abc><$root_home>"
         label=POSIX
     else
         expected="<~root/abc><~root>"
