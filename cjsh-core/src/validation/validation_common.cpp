@@ -150,10 +150,12 @@ std::string sanitize_command_substitutions_for_validation(const std::string& inp
         if (!substitution || !region.closed || region.span.begin < masked_until) {
             continue;
         }
-        const size_t opening = region.kind == syntax::RegionKind::Backquote ? 1 :
-                               region.kind == syntax::RegionKind::Arithmetic ? 3 : 2;
-        const size_t closing = region.kind == syntax::RegionKind::Backquote ? 1 :
-                               region.kind == syntax::RegionKind::Arithmetic ? 2 : 1;
+        const size_t opening = region.kind == syntax::RegionKind::Backquote    ? 1
+                               : region.kind == syntax::RegionKind::Arithmetic ? 3
+                                                                               : 2;
+        const size_t closing = region.kind == syntax::RegionKind::Backquote    ? 1
+                               : region.kind == syntax::RegionKind::Arithmetic ? 2
+                                                                               : 1;
         const size_t begin = region.span.begin + opening;
         const size_t end = region.span.end >= closing ? region.span.end - closing : begin;
         for (size_t i = begin; i < end; ++i) {
