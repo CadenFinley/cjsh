@@ -39,44 +39,14 @@
 
 class CommandSubstitutionEvaluator {
    public:
-    struct ExpansionResult {
-        std::string text;
-        std::vector<std::string> outputs;
-        std::vector<int> exit_codes;
-    };
     using CommandExecutor = std::function<std::pair<std::string, int>(const std::string&)>;
     explicit CommandSubstitutionEvaluator(CommandExecutor executor);
-    ExpansionResult expand_substitutions(const std::string& input);
     std::pair<std::string, int> capture_command_output(const std::string& command);
 
     static CommandExecutor create_command_executor(
         cjsh::FunctionRef<int(const std::string&)> executor);
-    static void append_substitution_result(const std::string& content, bool in_double_quotes,
-                                           std::string& output);
 
    private:
-    bool find_matching_delimiter(const std::string& text, size_t start, char open_char,
-                                 char close_char, size_t& end_out);
-
-    bool try_handle_arithmetic_expansion(const std::string& input, size_t& i,
-                                         std::string& output_text);
-
-    bool try_handle_command_substitution(const std::string& input, size_t& i,
-                                         ExpansionResult& result, bool in_double_quotes);
-
-    bool try_handle_backtick_substitution(const std::string& input, size_t& i,
-                                          ExpansionResult& result, bool in_double_quotes);
-
-    bool try_handle_parameter_expansion(const std::string& input, size_t& i,
-                                        std::string& output_text);
-
-    size_t find_closing_backtick(const std::string& input, size_t start);
-
-    bool handle_escape_sequence(char c, bool& escaped, std::string& output);
-
-    bool handle_quote_toggle(char c, bool in_single_quotes, bool& in_quotes, char& quote_char,
-                             std::string& output);
-
     CommandExecutor command_executor_;
 };
 
