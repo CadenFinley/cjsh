@@ -341,6 +341,7 @@ class CompletenessCheck {
 
    private:
     ResumePoints resume_;
+    bool fresh_parse_ = false;  // true while an error reads the text without resume points
     std::optional<GrammarRules> rules_;
     // After a check that ended inside a here-document body: the size of the text, the
     // here-documents that wait, and the index of the one that reads the next line. A

@@ -2134,7 +2134,17 @@ bool CompletenessCheck::complete(std::string_view text, const GrammarRules& rule
         empty_ = false;
         // An error before the end of the text stays when more lines come. An
         // unexpected newline is such an error, also when it ends the text.
-        return parser.pos_ < text.size() || parser.newline_error_ == error.offset();
+        const bool stays = parser.pos_ < text.size() || parser.newline_error_ == error.offset();
+        // A resume point can split an operator across a line continuation, as in
+        // |\<newline>|. Read the whole text again before such an error decides.
+        if (stays && !fresh_parse_) {
+            resume_ = {};
+            fresh_parse_ = true;
+            const bool result = complete(text, rules);
+            fresh_parse_ = false;
+            return result;
+        }
+        return stays;
     }
     if (parser.open_here_document_) {
         if (!parser.open_bodies_.empty() && !text.empty() && text.back() == '\n') {

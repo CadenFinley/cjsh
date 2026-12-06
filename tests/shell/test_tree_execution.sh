@@ -794,6 +794,13 @@ else
     FAILED=$((FAILED + 1))
 fi
 
+# A line continuation can split || across lines in every input source.
+check "|| split by line continuations" "1" 'false\
+|\
+|\
+\
+echo 1' "command file stdin"
+
 # set -v prints each pipeline once before it runs, also through an alias.
 check_tree "verbose execution on the tree" "say hi
 hi
