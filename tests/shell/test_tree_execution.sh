@@ -746,6 +746,13 @@ clear" \
     'set -f; v=${-}; case "$v" in *f*) echo set;; esac
 set +f; case "$-" in *f*) echo wrong;; *) echo clear;; esac' "command file stdin"
 
+# Array elements, keys, and bash parameter operators expand from word parts.
+check_tree "quoted array elements and keys are separate fields" "<a><b c><><0><1><2>[a:b c:]<3>" \
+    'arr=(a "b c" ""); printf "<%s>" "${arr[@]}" "${!arr[@]}"; IFS=:; printf "[%s]" "${arr[*]}"; printf "<%s>" "${#arr[@]}"' native
+check_tree "an empty array gives no quoted field" "<x>" 'arr=(); printf "<%s>" "${arr[@]}" x' native
+check_tree "bash parameter operators" "<HELLO><ell><c><y>" \
+    'v=hello; a=b; b=c; arr=(x y); printf "<%s>" "${v^^}" "${v:1:3}" "${!a}" "${arr[1]}"' native
+
 # An export operand without a literal name before = is an ordinary word, as in bash.
 check_tree "a literal export of a computed name splits its value" "<a><lefta>" \
     'x="a b"; i=2; export VAR$i=$x; printf "<%s>" "$VAR2"; export L$i=left${x}right; printf "<%s>" "$L2"'

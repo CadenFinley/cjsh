@@ -1622,6 +1622,53 @@ bool scalar_operator(std::string_view text) {
            is_valid_identifier(std::string(expr.substr(0, slash)));
 }
 
+// A native ${name[@]}, ${name[*]}, ${!name[@]}, or ${!name[*]}: one value for each
+// element or key.
+struct ArrayFields {
+    std::string name;
+    bool keys = false;
+    bool star = false;
+};
+
+std::optional<ArrayFields> array_fields(std::string_view text) {
+    if (config::is_posix_mode() || text.substr(0, 2) != "${") {
+        return std::nullopt;
+    }
+    std::string_view expr = parameter_name(text);
+    const bool keys = !expr.empty() && expr.front() == '!';
+    if (keys) {
+        expr.remove_prefix(1);
+    }
+    if (expr.size() < 4 || expr.back() != ']' || expr[expr.size() - 3] != '[' ||
+        (expr[expr.size() - 2] != '@' && expr[expr.size() - 2] != '*')) {
+        return std::nullopt;
+    }
+    const std::string name(expr.substr(0, expr.size() - 3));
+    if (!is_valid_identifier(name)) {
+        return std::nullopt;
+    }
+    return ArrayFields{name, keys, expr[expr.size() - 2] == '*'};
+}
+
+// True for a ${...} without nested expansions that the parameter evaluator reads
+// as one value, such as ${a[1]}, ${#a[@]}, ${!v}, or ${v^^}. An operator on all
+// elements or parameters, such as ${a[@]:1} or ${@:2}, gives fields in bash.
+bool evaluated_parameter(const syntax::WordPart& part, std::string_view text) {
+    if (text.size() <= 3 || text.substr(0, 2) != "${" || !part.parts.empty() ||
+        text.find_first_of("$`'\"\\", 2) != std::string_view::npos) {
+        return false;
+    }
+    const std::string_view expr = parameter_name(text);
+    if (expr.front() == '@' || expr.front() == '*' || array_fields(text)) {
+        return array_fields(text).has_value();
+    }
+    const size_t all = std::min(expr.find("[@]"), expr.find("[*]"));
+    if (all != std::string_view::npos) {
+        return expr.front() == '#' && all + 3 == expr.size();
+    }
+    return expr.front() != '!' || (expr.back() != '@' && expr.back() != '*');
+}
+
 // True when expand_value_part can expand the part, without side effects.
 bool value_part_supported(const syntax::WordPart& part, std::string_view source, bool quoted) {
     const std::string_view text = source.substr(part.span.begin, part.span.end - part.span.begin);
@@ -1654,8 +1701,9 @@ bool value_part_supported(const syntax::WordPart& part, std::string_view source,
                                value_part_supported(child, source, quoted);
                     });
             }
-            return part.parts.empty() &&
-                   is_plain_parameter(braced ? text.substr(2, text.size() - 3) : text.substr(1));
+            return (part.parts.empty() && is_plain_parameter(braced ? text.substr(2, text.size() - 3)
+                                                                    : text.substr(1))) ||
+                   evaluated_parameter(part, text);
         }
         default:
             return false;
@@ -1866,7 +1914,11 @@ bool ShellScriptInterpreter::expand_value_part(const syntax::WordPart& part,
                 return !parameter_expansion_failed();
             }
             if (!part.parts.empty() || !is_plain_parameter(name)) {
-                return false;
+                if (!evaluated_parameter(part, text)) {
+                    return false;
+                }
+                out += expand_parameter_expression(std::string(name), quoted);
+                return !parameter_expansion_failed();
             }
             if (scalar_special_parameter(name)) {
                 out += parameter_utils::get_special_parameter_value(std::string(name), shell.get());
@@ -2366,7 +2418,8 @@ bool field_part_supported(const syntax::WordPart& part, std::string_view source,
                                });
         case syntax::WordPartKind::Parameter:
             return (scalar_operator(text) && value_part_supported(part, source, quoted)) ||
-                   (part.parts.empty() && is_field_parameter(parameter_name(text)));
+                   (part.parts.empty() && is_field_parameter(parameter_name(text))) ||
+                   evaluated_parameter(part, text);
         default:
             return false;
     }
@@ -2512,6 +2565,21 @@ std::vector<std::string> ShellScriptInterpreter::expand_word_fields(const syntax
                                 : std::string(" \t\n");
     FieldBuilder fields(ifs);
     const auto positional = [] { return flags::get_positional_parameters(); };
+    // The elements or keys of an array. A set scalar is element 0.
+    const auto array_values = [this](const ArrayFields& array) {
+        std::vector<std::string> values;
+        auto entries = variable_manager.get_array_entries(array.name);
+        if (entries.empty() && !variable_manager.is_indexed_array(array.name) &&
+            !variable_manager.is_associative_array(array.name) &&
+            variable_manager.variable_is_set(array.name)) {
+            entries.emplace_back("0", variable_manager.get_variable_value(array.name));
+        }
+        values.reserve(entries.size());
+        for (auto& [key, value] : entries) {
+            values.push_back(std::move(array.keys ? key : value));
+        }
+        return values;
+    };
     const auto joined = [&](const std::vector<std::string>& values) {
         std::string out;
         for (size_t i = 0; i < values.size(); ++i) {
@@ -2555,14 +2623,18 @@ std::vector<std::string> ShellScriptInterpreter::expand_word_fields(const syntax
             }
             case syntax::WordPartKind::DoubleQuoted: {
                 // "$@" alone gives no field without positional parameters.
+                const auto only_text = part.parts.size() == 1 ? source.substr(
+                                                                    part.parts.front().span.begin,
+                                                                    part.parts.front().span.end -
+                                                                        part.parts.front().span.begin)
+                                                              : std::string_view{};
+                const auto only_array = array_fields(only_text);
                 const bool only_all =
                     part.parts.size() == 1 &&
                     part.parts.front().kind == syntax::WordPartKind::Parameter &&
                     part.parts.front().span.begin == part.span.begin + 1 &&
                     part.parts.front().span.end + 1 == part.span.end &&
-                    parameter_name(source.substr(
-                        part.parts.front().span.begin,
-                        part.parts.front().span.end - part.parts.front().span.begin)) == "@";
+                    (parameter_name(only_text) == "@" || (only_array && !only_array->star));
                 if (!only_all) {
                     fields.mark_started();
                 }
@@ -2601,9 +2673,10 @@ std::vector<std::string> ShellScriptInterpreter::expand_word_fields(const syntax
             }
             case syntax::WordPartKind::Parameter: {
                 const std::string_view name = parameter_name(text);
-                if (name == "@" || name == "*") {
-                    const auto values = positional();
-                    if (quoted && name == "*") {
+                const auto array = part.parts.empty() ? array_fields(text) : std::nullopt;
+                if (name == "@" || name == "*" || array) {
+                    const auto values = array ? array_values(*array) : positional();
+                    if (quoted && (array ? array->star : name == "*")) {
                         fields.quoted(joined(values));
                         break;
                     }
@@ -2655,6 +2728,15 @@ std::vector<std::string> ShellScriptInterpreter::expand_word_fields(const syntax
                         } else {
                             fields.expansion(result);
                         }
+                    }
+                    break;
+                }
+                if (!is_field_parameter(name)) {
+                    const std::string value = expand_parameter_expression(std::string(name), quoted);
+                    if (quoted) {
+                        fields.quoted(value);
+                    } else {
+                        fields.expansion(value);
                     }
                     break;
                 }
@@ -2749,6 +2831,11 @@ bool can_expand_arguments(const syntax::Command& command, std::string_view sourc
     }
     const syntax::Word& name = command.words.front();
     if (command_alias(command, source)) {
+        return false;
+    }
+    // A subscript with quotes, as in d['key']=value, makes a word that the legacy
+    // executor assigns.
+    if (!config::is_posix_mode() && operand_prefix(name, source) != 0) {
         return false;
     }
     std::string literal;
