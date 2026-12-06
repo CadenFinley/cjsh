@@ -108,6 +108,14 @@ else
     fail_test "missing closing parenthesis in a conditional expression"
 fi
 
+if "$CJSH_PATH" --no-config -c 'x="a b"; pattern="a*"; n=0
+[[ $x == "a b" && $x == $pattern && $x != "$pattern" ]] &&
+[[ $x == a" b" || $((n+=1)) == 5 ]] && test "$n" = 0'; then
+    pass_test "string comparisons preserve operand quotes and skip unused operands"
+else
+    fail_test "string comparisons preserve operand quotes and skip unused operands"
+fi
+
 comparison_dir=$(mktemp -d) || exit 1
 if LC_ALL=C "$CJSH_PATH" --no-config -c 'cd "$1" && [[ a < z ]] && [[ z > a ]] && ! [[ z < a ]] && ! [[ a > z ]] && ! [[ a < a ]] && ! [[ a > a ]]' script "$comparison_dir" &&
    [ ! -e "$comparison_dir/a" ] && [ ! -e "$comparison_dir/z" ]; then

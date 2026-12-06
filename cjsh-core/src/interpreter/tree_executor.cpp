@@ -1230,6 +1230,11 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
             });
         }
         case syntax::CommandKind::Test: {
+            if (!config::is_posix_mode()) {
+                if (const auto result = try_string_comparisons(command, source)) {
+                    return *result;
+                }
+            }
             std::vector<Edit> edits;
             EditCollector(source, edits).words(command.words);
             std::sort(edits.begin(), edits.end(),
@@ -1632,6 +1637,91 @@ bool ShellScriptInterpreter::expand_value_part(const syntax::WordPart& part,
         default:
             return false;
     }
+}
+
+std::optional<int> ShellScriptInterpreter::try_string_comparisons(const syntax::Command& command,
+                                                                  std::string_view source) {
+    const auto& words = command.words;
+    const auto token = [&](size_t i) {
+        const auto span = words[i].span;
+        return source.substr(span.begin, span.end - span.begin);
+    };
+    const auto supported = [&](const syntax::Word& word) {
+        return !word.parts.empty() && tilde_prefix(word, source).empty() &&
+               std::all_of(word.parts.begin(), word.parts.end(), [&](const auto& part) {
+                   return value_part_supported(part, source, false);
+               });
+    };
+    // Check the entire expression before a substitution can change shell state.
+    struct Comparison {
+        size_t left;
+        bool negate;
+        bool starts_or;
+    };
+    std::vector<Comparison> comparisons;
+    bool starts_or = false;
+    for (size_t i = 0; i < words.size();) {
+        bool negate = false;
+        while (i < words.size() && token(i) == "!") {
+            negate = !negate;
+            ++i;
+        }
+        if (words.size() - i < 3 || !supported(words[i]) || !supported(words[i + 2])) {
+            return std::nullopt;
+        }
+        const auto op = token(i + 1);
+        if (op != "=" && op != "==" && op != "!=") {
+            return std::nullopt;
+        }
+        comparisons.push_back({i, negate != (op == "!="), starts_or});
+        i += 3;
+        if (i == words.size()) {
+            break;
+        }
+        const auto connector = token(i++);
+        starts_or = connector == "||";
+        if ((!starts_or && connector != "&&") || i == words.size()) {
+            return std::nullopt;
+        }
+    }
+    if (comparisons.empty()) {
+        return std::nullopt;
+    }
+    const auto operand = [&](const syntax::Word& word, bool pattern) {
+        std::string result;
+        for (const auto& part : word.parts) {
+            std::string value;
+            (void)expand_value_part(part, source, false, value);
+            if (!pattern) {
+                result += value;
+                continue;
+            }
+            const bool quoted = part.kind == syntax::WordPartKind::SingleQuoted ||
+                                part.kind == syntax::WordPartKind::DoubleQuoted ||
+                                part.kind == syntax::WordPartKind::DollarSingleQuoted ||
+                                part.kind == syntax::WordPartKind::Escape;
+            for (const char ch : value) {
+                if (quoted || ch == '\'' || ch == '"') {
+                    result += '\\';
+                }
+                result += ch;
+            }
+        }
+        return result;
+    };
+    bool matched = true;
+    for (const auto& comparison : comparisons) {
+        if (comparison.starts_or && matched) {
+            break;
+        }
+        if (!comparison.starts_or && !matched) {
+            continue;
+        }
+        const auto value = operand(words[comparison.left], false);
+        const auto pattern = operand(words[comparison.left + 2], true);
+        matched = pattern_matcher.matches_pattern(value, pattern) != comparison.negate;
+    }
+    return matched ? 0 : 1;
 }
 
 bool ShellScriptInterpreter::expand_word_value(const syntax::Word& word, std::string_view source,

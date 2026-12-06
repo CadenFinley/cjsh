@@ -287,6 +287,8 @@ class ShellScriptInterpreter {
     // Expand the parts of word that start at or after begin, for a value that gets
     // no field splitting and no pathname expansion. False when a part needs the
     // legacy expansion.
+    std::optional<int> try_string_comparisons(const syntax::Command& command,
+                                              std::string_view source);
     std::string expand_tree_parameter(
         const syntax::WordPart& part, std::string_view source, bool quoted,
         const std::function<void(const syntax::Word&, const std::optional<std::string>&)>&

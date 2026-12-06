@@ -1934,7 +1934,9 @@ Command Parser::parse_test() {
             command.span.end = token.span.end;
             return command;
         }
-        if (token.kind == TokenKind::Word) {
+        if (token.kind != TokenKind::Newline) {
+            // Operator spans distinguish shell syntax from equal text in an operand.
+            token.word.span = token.span;
             command.words.push_back(std::move(token.word));
         }
     }
