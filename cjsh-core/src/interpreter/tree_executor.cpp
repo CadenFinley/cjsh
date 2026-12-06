@@ -435,7 +435,8 @@ std::optional<PosixTreeIssue> posix_tree_issue(const syntax::List& list, std::st
                                                bool check_execution);
 
 std::optional<PosixTreeIssue> posix_pipeline_issue(const syntax::Pipeline& pipeline,
-                                                   std::string_view source, bool check_execution) {
+                                                   std::string_view source, bool check_execution,
+                                                   bool check_builtins = true) {
     const auto check_part = [&](const auto& self, const syntax::WordPart& part,
                                 bool allow_runtime) -> std::optional<PosixTreeIssue> {
         const auto part_text = source.substr(part.span.begin, part.span.end - part.span.begin);
@@ -498,7 +499,7 @@ std::optional<PosixTreeIssue> posix_pipeline_issue(const syntax::Pipeline& pipel
             text.size() > 8 && std::isspace(static_cast<unsigned char>(text[8]))) {
             return PosixTreeIssue{"POSIX002", "The 'function' keyword is disabled in POSIX mode"};
         }
-        if (allow_runtime && command.kind == syntax::CommandKind::Simple &&
+        if (check_builtins && allow_runtime && command.kind == syntax::CommandKind::Simple &&
             !command.words.empty()) {
             const auto word =
                 source.substr(command.words.front().span.begin,
@@ -594,7 +595,7 @@ std::optional<PosixTreeIssue> posix_tree_issue(const syntax::List& list, std::st
 }  // namespace
 
 int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::string_view source,
-                                              size_t begin, size_t line) {
+                                              size_t begin, size_t line, bool source_command) {
     if (config::is_posix_mode() && !skip_validation_mode) {
         if (const auto issue = posix_tree_issue(list, source, false)) {
             print_error(
@@ -649,7 +650,8 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
             }
             const auto& pipeline = and_or.pipelines[i];
             if (config::is_posix_mode() && !skip_validation_mode) {
-                if (const auto issue = posix_pipeline_issue(pipeline, source, true)) {
+                if (const auto issue =
+                        posix_pipeline_issue(pipeline, source, true, source_command)) {
                     print_error({ErrorType::SYNTAX_ERROR,
                                  "",
                                  "[" + issue->code + "] " + issue->message,
@@ -1197,7 +1199,7 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
             const auto previous_source =
                 std::exchange(expanded_alias_source, aliases_expanded ? view.data() : nullptr);
             log_execution_path("tree");
-            status = execute_tree_list(*command, view, begin - base, text_line);
+            status = execute_tree_list(*command, view, begin - base, text_line, true);
             expanded_alias_source = previous_source;
             runtime_aliases = runtime;
         }

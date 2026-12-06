@@ -146,6 +146,10 @@ run_expect_posix_code "process substitution input disabled" "cat <(echo hi)" "PO
 run_expect_posix_code "process substitution output disabled" "echo hi > >(cat)" "POSIX003"
 run_expect_posix_code "source builtin syntax disabled" "source '$tmp_source_file'" "POSIX009"
 run_expect_posix_code "local builtin syntax disabled" "local foo=1" "POSIX010"
+
+run_expect_literal "a disabled builtin in a function returns to its caller" \
+    'f() { local v=1; echo status=$?; }; f' "status=1"
+
 run_expect_posix_code "declare builtin syntax disabled" "declare foo=1" "POSIX011"
 run_expect_posix_code "typeset builtin syntax disabled" "typeset foo=1" "POSIX011"
 run_expect_literal "POSIX.1-2024 case fall-through" \

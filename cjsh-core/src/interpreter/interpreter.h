@@ -257,7 +257,7 @@ class ShellScriptInterpreter {
     // True after a fatal parameter expansion error. The script stops then.
     static bool parameter_expansion_failed();
     int execute_tree_list(const syntax::List& list, std::string_view source, size_t begin,
-                          size_t line);
+                          size_t line, bool source_command = false);
     // Run a compound command without its redirections. LINE counts the source
     // lines before the command.
     static int handle_runtime_exception(const std::string& text, const std::runtime_error& error,
