@@ -279,7 +279,8 @@ bool pipeline_has_process_substitution(const syntax::Pipeline& pipeline) {
     for (const auto& command : pipeline.commands) {
         if (std::any_of(command.assignments.begin(), command.assignments.end(),
                         word_has_process_substitution) ||
-            std::any_of(command.words.begin(), command.words.end(), word_has_process_substitution) ||
+            std::any_of(command.words.begin(), command.words.end(),
+                        word_has_process_substitution) ||
             std::any_of(command.redirections.begin(), command.redirections.end(),
                         [](const syntax::Redirection& redirection) {
                             return word_has_process_substitution(redirection.target);
@@ -2171,7 +2172,8 @@ std::string ShellScriptInterpreter::expand_parameter_operand(
     std::optional<std::string> home;
     if (!quoted && !word.parts.empty()) {
         const auto tilde = tilde_prefix(word, source);
-        if (tilde) {
+        if (tilde && (tilde->suffix_part == word.parts.size() ||
+                      word.parts[tilde->suffix_part].kind == syntax::WordPartKind::Literal)) {
             home = tilde_home(tilde->text);
             if (home) {
                 word = word_after_tilde_prefix(word, *tilde);
