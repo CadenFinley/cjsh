@@ -355,10 +355,10 @@ struct ProcessSubstitutionResources {
     std::vector<int> readiness_read_fds;
 };
 
-struct ProcessSubstitutionChildCloseFds {
-    const std::vector<std::array<int, 2>>* pipeline_pipes = nullptr;
-    const std::array<int, 2>* launch_barrier = nullptr;
-    const std::optional<PtyPair>* output_pty = nullptr;
+struct PipelineDescriptors {
+    const std::vector<std::array<int, 2>>& pipes;
+    const std::array<int, 2>& launch_barrier;
+    const std::optional<PtyPair>& output_pty;
 };
 
 void cleanup_process_substitutions(ProcessSubstitutionResources& resources,
@@ -624,7 +624,7 @@ using cjsh_env::TemporaryEnvAssignmentScope;
 // or consumers in forked shell contexts. update argv and redirection records alike;
 // callers must retain these resources until the command no longer needs the FIFOs.
 ProcessSubstitutionResources setup_process_substitutions(
-    Command& cmd, const ProcessSubstitutionChildCloseFds* child_close_fds = nullptr) {
+    Command& cmd, const PipelineDescriptors* pipeline_descriptors = nullptr) {
     ProcessSubstitutionResources resources;
 
     if (!shell || cmd.process_substitutions.empty()) {
@@ -668,22 +668,14 @@ ProcessSubstitutionResources setup_process_substitutions(
             }
 
             if (pid == 0) {
-                if (child_close_fds != nullptr) {
-                    if (child_close_fds->pipeline_pipes != nullptr) {
-                        for (const auto& pipe_fds : *child_close_fds->pipeline_pipes) {
-                            cjsh_filesystem::safe_close(pipe_fds[0]);
-                            cjsh_filesystem::safe_close(pipe_fds[1]);
-                        }
+                if (pipeline_descriptors != nullptr) {
+                    for (const auto& pipe : pipeline_descriptors->pipes) {
+                        cjsh_filesystem::safe_close(pipe[0]);
+                        cjsh_filesystem::safe_close(pipe[1]);
                     }
-                    if (child_close_fds->launch_barrier != nullptr) {
-                        cjsh_filesystem::safe_close((*child_close_fds->launch_barrier)[0]);
-                        cjsh_filesystem::safe_close((*child_close_fds->launch_barrier)[1]);
-                    }
-                    if (child_close_fds->output_pty != nullptr &&
-                        child_close_fds->output_pty->has_value()) {
-                        cjsh_filesystem::safe_close(child_close_fds->output_pty->value().master_fd);
-                        cjsh_filesystem::safe_close(child_close_fds->output_pty->value().slave_fd);
-                    }
+                    cjsh_filesystem::safe_close(pipeline_descriptors->launch_barrier[0]);
+                    cjsh_filesystem::safe_close(pipeline_descriptors->launch_barrier[1]);
+                    close_output_pty(pipeline_descriptors->output_pty);
                 }
                 for (const int fd : resources.readiness_read_fds) {
                     cjsh_filesystem::safe_close(fd);
@@ -1836,7 +1828,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
 
     auto launch_barrier = make_launch_barrier(
         monitor_mode && !commands.back().background && shell_is_interactive, shell_terminal);
-    const ProcessSubstitutionChildCloseFds child_close_fds{&pipes, &launch_barrier, &output_pty};
+    const PipelineDescriptors pipeline_descriptors{pipes, launch_barrier, output_pty};
 
     try {
         stage_substitutions.reserve(commands.size());
@@ -1856,7 +1848,8 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
         for (size_t i = 0; i < commands.size(); i++) {
             Command cmd = commands[i];
             if (!cmd.process_substitutions.empty()) {
-                stage_substitutions.push_back(setup_process_substitutions(cmd, &child_close_fds));
+                stage_substitutions.push_back(
+                    setup_process_substitutions(cmd, &pipeline_descriptors));
                 cmd.process_substitutions.clear();
             }
             std::vector<std::pair<std::string, std::string>> env_assignments;
