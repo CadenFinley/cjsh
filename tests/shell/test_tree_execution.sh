@@ -179,6 +179,8 @@ fi
 check "a backslash at the end of a comment" "d" '# c \
 echo d' "command file stdin"
 
+check "a compound pipeline keeps marker bytes and exit status" "3
+1" 'set -o pipefail; { printf "\\036x\\037"; false; } | wc -c | tr -d " "; echo $?' 'command file stdin'
 check "computed command names expand into fields once" "<a b>
 <>
 ok" 'cmd="printf <%s>\\n"; $cmd "a b" ""; empty=; $empty printf ok' 'command file stdin'

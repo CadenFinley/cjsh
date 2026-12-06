@@ -849,13 +849,30 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
                 continue;
             }
             const size_t pipeline_line = line_at(pipeline.span.begin);
-            if (!pipeline.commands.empty() &&
+            std::vector<size_t> nodes;
+            struct NodeScope {
+                std::unordered_map<size_t, TreeNode>& table;
+                std::vector<size_t>& ids;
+                ~NodeScope() {
+                    for (const size_t id : ids) {
+                        (void)table.erase(id);
+                    }
+                }
+            } node_scope{tree_nodes, nodes};
+            const auto register_node = [&](const syntax::Command& command) {
+                const size_t id = next_tree_node++;
+                tree_nodes[id] = {&command, source, line_at(command.span.begin)};
+                nodes.push_back(id);
+                return std::to_string(id);
+            };
+            if (!pipeline.commands.empty() && !shell->get_shell_option(ShellOption::Verbose) &&
                 (pipeline.span.begin == pipeline.commands.front().span.begin ||
                  source[pipeline.span.begin] == '!') &&
                 std::all_of(
                     pipeline.commands.begin(), pipeline.commands.end(),
                     [&](const syntax::Command& stage) {
-                        return can_expand_arguments(stage, source, true) &&
+                        return (stage.kind != syntax::CommandKind::Simple ||
+                                can_expand_arguments(stage, source, true)) &&
                                std::all_of(
                                    stage.redirections.begin(), stage.redirections.end(),
                                    [&](const auto& redirect) {
@@ -875,7 +892,9 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
                     Shell::ErrexitScope negation(shell.get(), pipeline.negated);
                     int status;
                     try {
-                        status = execute_expanded_pipeline(pipeline, source, terminator);
+                        tree_status_exempt = false;
+                        status =
+                            execute_expanded_pipeline(pipeline, source, terminator, register_node);
                     } catch (const std::runtime_error& error) {
                         status = handle_runtime_exception(
                             std::string(source.substr(pipeline.span.begin,
@@ -890,6 +909,9 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
                     if (auto signal =
                             shell_script_interpreter::detail::collect_pending_signal_exit_code()) {
                         return set_last_status(*signal);
+                    }
+                    if (std::exchange(tree_status_exempt, false)) {
+                        return status;
                     }
                     shell_script_interpreter::detail::run_err_trap(status);
                     if (status != 0 && shell->should_abort_on_nonzero_exit(status)) {
@@ -907,17 +929,6 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
             }
             // The status of an expansion that stopped with an error or a signal.
             std::optional<int> expansion_error;
-            // Each compound stage becomes "__CJSH_TREE_COMMAND__ ID" with its redirections.
-            std::vector<size_t> nodes;
-            struct NodeScope {
-                std::unordered_map<size_t, TreeNode>& table;
-                std::vector<size_t>& ids;
-                ~NodeScope() {
-                    for (const size_t id : ids) {
-                        (void)table.erase(id);
-                    }
-                }
-            } node_scope{tree_nodes, nodes};
             std::string text;
             if (pipeline.commands.empty()) {
                 text = render(source, pipeline.span.begin, pipeline.span.end, edits);
@@ -930,10 +941,7 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
                     }
                     const syntax::Command& command = pipeline.commands[c];
                     if (command.kind != syntax::CommandKind::Simple) {
-                        const size_t id = next_tree_node++;
-                        tree_nodes[id] = {&command, source, line_at(command.span.begin)};
-                        nodes.push_back(id);
-                        text += "__CJSH_TREE_COMMAND__ " + std::to_string(id);
+                        text += "__CJSH_TREE_COMMAND__ " + register_node(command);
                         for (const auto& redirection : command.redirections) {
                             text += ' ';
                             text +=
@@ -1018,10 +1026,14 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
     return last_code;
 }
 
-int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pipeline,
-                                                      std::string_view source,
-                                                      std::string_view terminator) {
+int ShellScriptInterpreter::execute_expanded_pipeline(
+    const syntax::Pipeline& pipeline, std::string_view source, std::string_view terminator,
+    cjsh::FunctionRef<std::string(const syntax::Command&)> register_node) {
     const auto arguments = [&](const syntax::Command& stage, std::vector<std::string>& args) {
+        if (stage.kind != syntax::CommandKind::Simple) {
+            args = {"__CJSH_TREE_COMMAND__", register_node(stage)};
+            return;
+        }
         expand_arguments(stage, source, [&](size_t, std::string value, size_t) {
             args.push_back(std::move(value));
         });

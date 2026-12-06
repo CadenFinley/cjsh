@@ -229,8 +229,9 @@ class ShellScriptInterpreter {
                              std::optional<bool> preexpanded,
                              function_evaluator::SyntaxValidationCache* syntax_cache,
                              cjsh::FunctionRef<int(bool)> action);
-    int execute_expanded_pipeline(const syntax::Pipeline& pipeline, std::string_view source,
-                                  std::string_view terminator);
+    int execute_expanded_pipeline(
+        const syntax::Pipeline& pipeline, std::string_view source, std::string_view terminator,
+        cjsh::FunctionRef<std::string(const syntax::Command&)> register_node);
     void expand_arguments(const syntax::Command& command, std::string_view source,
                           cjsh::FunctionRef<void(size_t, std::string, size_t)> emit);
     std::optional<int> try_execute_quick_command(const std::string& command);
