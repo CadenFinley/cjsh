@@ -352,6 +352,7 @@ struct ProcessSubstitutionResources {
     std::vector<std::string> fifo_paths;
     std::vector<pid_t> child_pids;
     std::vector<bool> inputs;  // true for <( ), false for >( )
+    std::vector<int> readiness_read_fds;
 };
 
 void cleanup_process_substitutions(ProcessSubstitutionResources& resources,
@@ -627,6 +628,7 @@ ProcessSubstitutionResources setup_process_substitutions(Command& cmd) {
         resources.directory_path = create_process_substitution_directory();
         resources.fifo_paths.reserve(cmd.process_substitutions.size());
         resources.child_pids.reserve(cmd.process_substitutions.size());
+        resources.readiness_read_fds.reserve(cmd.process_substitutions.size());
         for (size_t i = 0; i < cmd.process_substitutions.size(); ++i) {
             const auto& substitution = cmd.process_substitutions[i];
             const std::string& proc_sub = substitution.spelling;
@@ -637,14 +639,32 @@ ProcessSubstitutionResources setup_process_substitutions(Command& cmd) {
                                          proc_sub + "': " + std::string(strerror(errno)));
             }
 
+            int readiness_pipe[2]{-1, -1};
+            if (!is_input) {
+                auto pipe_result = cjsh_filesystem::create_pipe_cloexec(readiness_pipe);
+                if (pipe_result.is_error()) {
+                    (void)unlink(fifo_path.c_str());
+                    throw std::runtime_error(
+                        "cjsh: failed to create process-substitution readiness pipe: " +
+                        pipe_result.error());
+                }
+            }
+
             pid_t pid = fork();
             if (pid == -1) {
+                const int fork_error = errno;
+                cjsh_filesystem::safe_close(readiness_pipe[0]);
+                cjsh_filesystem::safe_close(readiness_pipe[1]);
                 (void)unlink(fifo_path.c_str());
                 throw std::runtime_error("cjsh: failed to fork for process substitution '" +
-                                         proc_sub + "': " + std::string(strerror(errno)));
+                                         proc_sub + "': " + std::string(strerror(fork_error)));
             }
 
             if (pid == 0) {
+                for (const int fd : resources.readiness_read_fds) {
+                    cjsh_filesystem::safe_close(fd);
+                }
+                cjsh_filesystem::safe_close(readiness_pipe[0]);
                 reset_child_signals();
                 auto exit_with_error = [&](ErrorType type, const std::string& message) {
                     child_exit_with_error(type, proc_sub, message);
@@ -686,6 +706,10 @@ ProcessSubstitutionResources setup_process_substitutions(Command& cmd) {
                     cjsh_filesystem::safe_close(fifo_result.value());
                 }
 
+                if (readiness_pipe[1] >= 0) {
+                    cjsh_filesystem::safe_close(readiness_pipe[1]);
+                }
+
                 int result = 0;
                 try {
                     result = read_exit_code_or(substitution.execute());
@@ -695,9 +719,11 @@ ProcessSubstitutionResources setup_process_substitutions(Command& cmd) {
                 _exit(result);
             }
 
+            cjsh_filesystem::safe_close(readiness_pipe[1]);
             resources.child_pids.push_back(pid);
             resources.fifo_paths.push_back(fifo_path);
             resources.inputs.push_back(is_input);
+            resources.readiness_read_fds.push_back(readiness_pipe[0]);
         }
         // Replace each field from right to left to preserve its original byte offsets.
         std::vector<size_t> order;
@@ -773,8 +799,10 @@ void stop_substitution_child(pid_t pid) {
     }
 }
 
-bool open_unused_output_substitution_fifo(const std::string& path, pid_t child_pid) {
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(250);
+bool open_unused_output_substitution_fifo(const std::string& path, int readiness_fd) {
+    const auto unopened_deadline =
+        std::chrono::steady_clock::now() + std::chrono::milliseconds(250);
+    bool helper_finished_opening = false;
     while (true) {
         const int fd = open(path.c_str(), O_WRONLY | O_NONBLOCK | O_CLOEXEC);
         if (fd >= 0) {
@@ -787,18 +815,32 @@ bool open_unused_output_substitution_fifo(const std::string& path, pid_t child_p
             return false;
         }
 
-        int status = 0;
-        pid_t waited = -1;
-        do {
-            waited = waitpid(child_pid, &status, WNOHANG);
-        } while (waited < 0 && errno == EINTR);
-        if (waited == child_pid || (waited < 0 && errno == ECHILD)) {
+        if (helper_finished_opening) {
+            if (open_error == ENXIO) {
+                return true;
+            }
+            continue;
+        }
+
+        if (std::chrono::steady_clock::now() >= unopened_deadline) {
             return false;
         }
-        if (std::chrono::steady_clock::now() >= deadline) {
-            return false;
+
+        if (readiness_fd >= 0) {
+            struct pollfd readiness_poll{};
+            readiness_poll.fd = readiness_fd;
+            readiness_poll.events = POLLHUP;
+            const int poll_result = poll(&readiness_poll, 1, 5);
+            if (poll_result < 0 && errno != EINTR) {
+                return false;
+            }
+            if (poll_result > 0 && (readiness_poll.revents & (POLLHUP | POLLERR)) != 0) {
+                // A pipe hangup confirms the helper opened the FIFO or exited.
+                helper_finished_opening = true;
+            }
+        } else {
+            (void)poll(nullptr, 0, 5);
         }
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
 }
 
@@ -821,8 +863,9 @@ void cleanup_process_substitutions(ProcessSubstitutionResources& resources,
             if (terminate_children) {
                 continue;
             }
-            if (open_unused_output_substitution_fifo(resources.fifo_paths[i],
-                                                     resources.child_pids[i])) {
+            const int readiness_fd =
+                i < resources.readiness_read_fds.size() ? resources.readiness_read_fds[i] : -1;
+            if (open_unused_output_substitution_fifo(resources.fifo_paths[i], readiness_fd)) {
                 continue;
             }
             stop_substitution_child(resources.child_pids[i]);
@@ -840,12 +883,16 @@ void cleanup_process_substitutions(ProcessSubstitutionResources& resources,
     for (const std::string& path : resources.fifo_paths) {
         (void)unlink(path.c_str());
     }
+    for (const int fd : resources.readiness_read_fds) {
+        cjsh_filesystem::safe_close(fd);
+    }
     if (!resources.directory_path.empty()) {
         (void)rmdir(resources.directory_path.c_str());
     }
 
     resources.child_pids.clear();
     resources.inputs.clear();
+    resources.readiness_read_fds.clear();
     resources.fifo_paths.clear();
     resources.directory_path.clear();
 }

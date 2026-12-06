@@ -1032,6 +1032,10 @@ check_tree "an early process-substitution reader closes its producer" "xdone" \
     'head -c 1 <(while :; do printf xxxxxxxxxx; done); printf done' native
 check_tree "unused output substitutions send EOF to their consumers" "2000" \
     'i=0; while [ "$i" -lt 2000 ]; do : >(read line; printf x >> "$HOME/after-eof"); i=$((i+1)); done; wc -c < "$HOME/after-eof" | tr -d " "' native
+check_tree "an opened process-substitution consumer can finish later" "finished" \
+    'printf data > >(cat >/dev/null; exec 0<&-; sleep 0.5; echo finished)' native
+check_tree "an unused output substitution connects to its first reader" "finished" \
+    ': >(read line; echo finished)' native
 # The text of an expansion never runs as a process substitution.
 actual=$("$CJSH_PATH" --no-config -c 'x="<(touch $HOME/procsub-injected)"; cat "$x" 2>/dev/null; /bin/echo "$x"' 2>&1)
 if [ "$actual" = "<(touch $HOME/procsub-injected)" ] && [ ! -e "$HOME/procsub-injected" ]; then
