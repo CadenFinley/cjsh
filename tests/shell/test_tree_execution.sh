@@ -180,6 +180,14 @@ check "a backslash at the end of a comment" "d" '# c \
 echo d' "command file stdin"
 
 check "a background command accepts a trailing semicolon" "done" 'true &; wait; echo done' "command file stdin"
+actual=$("$CJSH_PATH" --no-config -c 'n=2; arr[n]="a b"; arr[n]+="$(printf c)"; v=z; v+=" a"; printf "<%s><%s>" "${arr[2]}" "$v"')
+if [ "$actual" = "<a bc><z a>" ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: native assignment targets produced <%s>\\n' "$actual"
+    FAILED=$((FAILED + 1))
+fi
+
 check "scalar special parameters preserve separators and process IDs" "a b::c
 yes" 'set -- "a b" "" c; IFS=:; v="$*"; printf "%s\\n" "$v"; p=$$; : & j=$!; [ "$p" = "$$" ] && [ "$j" = "$!" ] && echo yes; wait "$j"' "command file stdin"
 check "a compound pipeline keeps marker bytes and exit status" "3

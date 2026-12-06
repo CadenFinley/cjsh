@@ -2090,24 +2090,32 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(const syntax::Co
         }
     }
     std::vector<std::string> assignments;
+    bool extended_target = false;
     for (const auto& word : command.assignments) {
-        const std::string_view text =
-            source.substr(word.span.begin, word.span.end - word.span.begin);
-        const size_t equals = text.find('=');
-        // An array element, +=, or a ~ at the start of the value needs the legacy rules.
-        if (word.parts.empty() || word.parts.front().kind != syntax::WordPartKind::Literal ||
-            equals == std::string_view::npos || equals == 0 || text[equals - 1] == '+' ||
-            !is_valid_identifier(std::string(text.substr(0, equals))) ||
-            word.parts.front().span.end < word.span.begin + equals + 1) {
+        if (word.parts.empty() || word.parts.front().kind != syntax::WordPartKind::Literal) {
             return std::nullopt;
         }
-        assignments.push_back(std::string(text.substr(0, equals + 1)));
+        const auto first = word.parts.front().span;
+        const auto literal = source.substr(first.begin, first.end - first.begin);
+        const size_t equals = literal.find('=');
+        if (equals == std::string_view::npos || !equals) {
+            return std::nullopt;
+        }
+        std::string prefix(literal.substr(0, equals + 1));
+        if (!is_valid_identifier(prefix.substr(0, equals))) {
+            if (config::is_posix_mode() || command.assignments.size() != 1 ||
+                !looks_like_assignment(prefix)) {
+                return std::nullopt;
+            }
+            extended_target = true;
+        }
+        assignments.push_back(std::move(prefix));
     }
     // The status of the last command substitution becomes the status of the command.
     last_substitution_exit_status.reset();
     pending_assignment_exit_status.reset();
     // name="$name..." appends the rest of the value. A long value then grows in place.
-    if (assignments.size() == 1) {
+    if (assignments.size() == 1 && !extended_target) {
         const syntax::Word& word = command.assignments.front();
         const std::string name = assignments.front().substr(0, assignments.front().size() - 1);
         const size_t value_begin = word.span.begin + assignments.front().size();
@@ -2179,7 +2187,7 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(const syntax::Co
             substitution_status = pending_assignment_exit_status;
         }
         // A readonly target reports its error and ends the command.
-        if (readonly_manager_is(name)) {
+        if (extended_target || readonly_manager_is(name)) {
             return set_last_status(handle_env_assignment({assignments[i]}));
         }
         (void)handle_env_assignment({assignments[i]});
