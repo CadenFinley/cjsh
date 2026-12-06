@@ -33,6 +33,7 @@
 #include <cstdlib>
 #include <exception>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <unordered_set>
 #include <utility>
@@ -69,6 +70,15 @@ constexpr const char* kStatusCallbackInputVar = "CJSH_STATUS_INPUT";
 constexpr const char* kStatusCallbackOutputVar = "CJSH_STATUS_OUTPUT";
 constexpr size_t kStatusCallbackMaxLines = 6;
 constexpr size_t kStatusCallbackMaxBytes = 2048;
+
+std::vector<std::string> source_lines(const std::string& source) {
+    std::istringstream input(source);
+    std::vector<std::string> lines;
+    for (std::string line; std::getline(input, line);) {
+        lines.push_back(std::move(line));
+    }
+    return lines;
+}
 
 class ScopedShellVariableRestore {
    public:
@@ -760,7 +770,7 @@ std::string build_cjsh_status_reporting_message(Shell* shell, const std::string&
         return {};
     }
 
-    std::vector<std::string> lines = interpreter->parse_into_lines(current_input);
+    std::vector<std::string> lines = source_lines(current_input);
     if (lines.empty()) {
         (void)lines.emplace_back(current_input);
     }

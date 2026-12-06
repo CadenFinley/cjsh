@@ -73,6 +73,15 @@ using validation_internal::tokenize_whitespace;
 
 namespace {
 
+std::vector<std::string> source_lines(const std::string& source) {
+    std::istringstream input(source);
+    std::vector<std::string> lines;
+    for (std::string line; std::getline(input, line);) {
+        lines.push_back(std::move(line));
+    }
+    return lines;
+}
+
 enum class ControlToken : std::uint8_t {
     If,
     Then,
@@ -712,7 +721,7 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
                 const size_t begin = header->body_start + (keyword_body ? 0 : 1);
                 const std::string body =
                     line_without_comments.substr(begin, end - begin - (keyword_body ? 0 : 1));
-                auto body_lines = parse_into_lines(body);
+                auto body_lines = source_lines(body);
                 if (body_lines.empty() && !body.empty()) {
                     body_lines.push_back(body);
                 }

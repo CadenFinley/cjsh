@@ -253,7 +253,6 @@ class ShellScriptInterpreter {
     int execute_cjsh_script(const std::string& path);
 
     static void check_expansion_signals();
-    std::string expand_all_substitutions(const std::string& input, bool command_context = false);
 
     int loop_depth = 0;
     // True after a fatal parameter expansion error. The script stops then.
@@ -264,7 +263,6 @@ class ShellScriptInterpreter {
     // lines before the command.
     static int handle_runtime_exception(const std::string& text, const std::runtime_error& error,
                                         size_t line);
-    int execute_arithmetic_command(const std::string& expression, bool negate);
     int execute_conditional(const std::vector<syntax::Word>& words, std::string_view source);
     int execute_compound(const syntax::Command& command, std::string_view source, size_t line);
     int execute_subshell_body(cjsh::FunctionRef<int()> body);
