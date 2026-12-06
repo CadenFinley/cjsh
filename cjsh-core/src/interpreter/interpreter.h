@@ -107,6 +107,7 @@ class ShellScriptInterpreter {
                     const std::string& line_content = "", const std::string& suggestion = "");
     };
 
+    std::vector<SyntaxError> validate_input(const std::string& source, bool check_semantics);
     std::vector<SyntaxError> validate_script_syntax(const std::vector<std::string>& lines);
 
     std::vector<SyntaxError> validate_comprehensive_syntax(const std::vector<std::string>& lines,

@@ -26,13 +26,14 @@
   SOFTWARE.
 */
 
-#include <algorithm>
 #include "function_evaluator.h"
+#include "grammar_rules.h"
 #include "interpreter.h"
 #include "interpreter_utils.h"
 #include "parser_utils.h"
 #include "shell_dialect.h"
 
+#include "syntax_parser.h"
 #include "syntax_tree.h"
 #include "validation_common.h"
 #include "word_scanner.h"
@@ -481,6 +482,24 @@ void push_function_context(
 }
 
 }  // namespace
+
+std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validate_input(
+    const std::string& source, bool check_semantics) {
+    const auto lines = source_lines(source);
+    try {
+        if (source.find('\n') == std::string::npos) {
+            return validate_comprehensive_syntax(lines, check_semantics);
+        }
+        syntax::Parser parser(source, syntax::current_grammar_rules());
+        while (parser.next_complete_command()) {
+        }
+        return validate_variable_usage(lines);
+    } catch (const syntax::SyntaxError& error) {
+        syntax::Parser parser(source, syntax::current_grammar_rules());
+        const size_t line = parser.line_of(error.offset());
+        return {SyntaxError(line, error.what(), line <= lines.size() ? lines[line - 1] : "")};
+    }
+}
 
 std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validate_script_syntax(
     const std::vector<std::string>& lines) {

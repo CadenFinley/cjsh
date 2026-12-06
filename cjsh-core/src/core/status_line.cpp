@@ -33,7 +33,6 @@
 #include <cstdlib>
 #include <exception>
 #include <optional>
-#include <sstream>
 #include <string>
 #include <unordered_set>
 #include <utility>
@@ -45,14 +44,12 @@
 #include "command_lookup.h"
 #include "error_out.h"
 #include "external_sub_completions.h"
-#include "grammar_rules.h"
 #include "interpreter.h"
 #include "isocline.h"
 #include "pipeline_status_utils.h"
 #include "shell.h"
 #include "shell_env.h"
 #include "suggestion_utils.h"
-#include "syntax_parser.h"
 #include "validation/command_analysis.h"
 
 namespace status_line {
@@ -72,15 +69,6 @@ constexpr const char* kStatusCallbackInputVar = "CJSH_STATUS_INPUT";
 constexpr const char* kStatusCallbackOutputVar = "CJSH_STATUS_OUTPUT";
 constexpr size_t kStatusCallbackMaxLines = 6;
 constexpr size_t kStatusCallbackMaxBytes = 2048;
-
-std::vector<std::string> source_lines(const std::string& source) {
-    std::istringstream input(source);
-    std::vector<std::string> lines;
-    for (std::string line; std::getline(input, line);) {
-        lines.push_back(std::move(line));
-    }
-    return lines;
-}
 
 class ScopedShellVariableRestore {
    public:
@@ -772,24 +760,9 @@ std::string build_cjsh_status_reporting_message(Shell* shell, const std::string&
         return {};
     }
 
-    std::vector<std::string> lines = source_lines(current_input);
-    if (lines.empty()) {
-        (void)lines.emplace_back(current_input);
-    }
-
     std::vector<ShellScriptInterpreter::SyntaxError> errors;
     try {
-        if (current_input.find('\n') == std::string::npos) {
-            errors = interpreter->validate_comprehensive_syntax(lines);
-        } else {
-            errors = validate_multiline_input(interpreter, current_input);
-        }
-    } catch (const syntax::SyntaxError& ex) {
-        syntax::Parser parser(current_input, syntax::current_grammar_rules());
-        const size_t line_number = parser.line_of(ex.offset());
-        const std::string line =
-            line_number > 0 && line_number <= lines.size() ? lines[line_number - 1] : std::string{};
-        errors.emplace_back(line_number, ex.what(), line);
+        errors = interpreter->validate_input(current_input, true);
     } catch (const std::exception& ex) {
         std::string failure_message = "Validation failed: ";
         (void)failure_message.append(sanitize_for_status(ex.what()));
@@ -920,23 +893,6 @@ std::string previous_passed_buffer;
 bool previous_passed_buffer_valid = false;
 
 }  // namespace
-
-std::vector<ShellScriptInterpreter::SyntaxError> validate_multiline_input(
-    ShellScriptInterpreter* interpreter, const std::string& input) {
-    const std::vector<std::string> lines = source_lines(input);
-    try {
-        syntax::Parser parser(input, syntax::current_grammar_rules());
-        while (parser.next_complete_command()) {
-        }
-        return interpreter->validate_variable_usage(lines);
-    } catch (const syntax::SyntaxError& ex) {
-        syntax::Parser parser(input, syntax::current_grammar_rules());
-        const size_t line_number = parser.line_of(ex.offset());
-        const std::string line =
-            line_number > 0 && line_number <= lines.size() ? lines[line_number - 1] : std::string{};
-        return {ShellScriptInterpreter::SyntaxError(line_number, ex.what(), line)};
-    }
-}
 
 const char* create_below_syntax_message(const char* input_buffer, void*) {
     size_t cursor_pos = input_buffer != nullptr ? std::char_traits<char>::length(input_buffer) : 0;

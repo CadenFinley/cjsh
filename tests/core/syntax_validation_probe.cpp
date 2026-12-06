@@ -33,10 +33,10 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include "grammar_rules.h"
 #include "interpreter.h"
 #include "shell.h"
 #include "shell_env.h"
-#include "status_line.h"
 #include "syntax_parser.h"
 
 std::unique_ptr<Shell> shell;
@@ -63,13 +63,7 @@ int main(int argc, char** argv) {
         const std::string source(argv[i]);
         std::cout << "MORE "
                   << !completeness.complete(source + "\n", syntax::current_grammar_rules()) << '\n';
-        std::vector<ShellScriptInterpreter::SyntaxError> errors;
-        if (source.find('\n') == std::string::npos) {
-            errors = interpreter->validate_comprehensive_syntax(lines, false, false);
-        } else {
-            errors = status_line::validate_multiline_input(interpreter, source);
-        }
-        for (const auto& error : errors) {
+        for (const auto& error : interpreter->validate_input(source, false)) {
             std::cout << "ERROR " << error.error_code << ' ' << error.position.line_number << ' '
                       << std::quoted(error.message) << '\n';
         }
