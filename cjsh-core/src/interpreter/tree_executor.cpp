@@ -661,7 +661,7 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
     // A command with only simple commands is one line, as a $( ) may span lines. The
     // legacy validator reads a compound command in the lines of the legacy parser.
     if (validation == nullptr) {
-        next_block_validation.emplace();
+        next_block_validation = BlockValidation{};
     } else if (list_has_compound(list)) {
         next_block_validation = BlockValidation{parse_into_lines(*validation), true};
     } else {
@@ -700,7 +700,7 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
                 {"__CJSH_TREE_COMMAND__ " + std::to_string(id) + " " + std::string(terminator)},
                 false, true);
             (void)tree_nodes.erase(id);
-            next_block_validation.emplace();
+            next_block_validation = BlockValidation{};
             if (control_flow.pending() || cjsh_env::exit_requested() ||
                 input_stop_depth == block_depth() + 1) {
                 return last_code;
@@ -738,7 +738,7 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
                 if (next_block_validation && !next_block_validation->lines.empty()) {
                     next_block_line_base = line_at(pipeline.span.begin);
                     last_code = execute_block({}, false, true);
-                    next_block_validation.emplace();
+                    next_block_validation = BlockValidation{};
                     if (input_stop_depth == block_depth() + 1) {
                         return last_code;
                     }
@@ -775,7 +775,7 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
                         return last_code;
                     }
                 }
-                next_block_validation.emplace();
+                next_block_validation = BlockValidation{};
                 if (shell->get_shell_option(ShellOption::Noexec)) {
                     return 0;
                 }
@@ -885,7 +885,7 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
             // POSIX aliases found by the scan expand before tree execution.
             next_block_single_pipeline = true;
             last_code = execute_block({text}, false, !runtime_aliases);
-            next_block_validation.emplace();
+            next_block_validation = BlockValidation{};
             if (control_flow.pending() || cjsh_env::exit_requested() ||
                 input_stop_depth == block_depth() + 1 ||
                 shell_script_interpreter::detail::is_terminating_signal_exit_code(last_code) ||
