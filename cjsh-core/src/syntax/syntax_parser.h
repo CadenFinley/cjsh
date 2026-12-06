@@ -287,13 +287,15 @@ class Parser {
 
     std::string_view source_;
     GrammarRules rules_;
+    bool in_double_bracket_ = false;
+    bool compact_function_brace_body_ = false;
+    bool function_body_group_ = false;
+    bool too_deep_ = false;            // the input passed the nesting limit
+    bool open_here_document_ = false;  // a here-document body ended at the end of the source
     InterruptCheck interrupted_;
     size_t pos_ = 0;
     size_t depth_ = 0;
-    bool in_double_bracket_ = false;
     std::vector<size_t> opener_offsets_;
-    bool compact_function_brace_body_ = false;
-    bool function_body_group_ = false;
     size_t ticks_ = 0;
     size_t interrupt_checks_ = 0;
     std::optional<Token> peeked_;
@@ -302,7 +304,6 @@ class Parser {
     // A tolerant scan records regions here. A strict parse leaves it null.
     WordScan* scan_ = nullptr;
     std::unordered_set<size_t> not_list_;  // offsets of $( that the grammar did not accept
-    bool too_deep_ = false;                // the input passed the nesting limit
     // The regions of each backquote body, by the offset of the backquote. A retry of
     // an enclosing substitution reads the body again, so keep the first result.
     std::unordered_map<size_t, std::vector<Region>> backquote_regions_;
@@ -329,7 +330,6 @@ class Parser {
     // The first one ended at the end of the source, and the others have no body yet.
     std::vector<HereDocument> open_bodies_;
     std::optional<std::string> open_body_line_;
-    bool open_here_document_ = false;      // a here-document body ended at the end of the source
     size_t continuation_end_ = 0;          // the offset after the last line continuation
     std::optional<size_t> newline_error_;  // the offset of an unexpected newline
 };
