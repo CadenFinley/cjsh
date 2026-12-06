@@ -462,14 +462,13 @@ int ShellScriptInterpreter::handle_runtime_exception(const std::string& text,
                                       suggestions, 2);
     }
 
+    int status = 2;
     if (message.find("parameter expansion error:") != std::string::npos ||
         (shell && shell->get_shell_option(ShellOption::Nounset) &&
          message.find(": parameter not set") != std::string::npos)) {
         g_parameter_expansion_fatal_error = true;
-        (void)cjsh_env::parameter_error_exit();
-    }
-
-    if (config::is_posix_mode()) {
+        status = cjsh_env::parameter_error_exit();
+    } else if (config::is_posix_mode()) {
         (void)cjsh_env::posix_error_exit(2);
     }
 
@@ -478,7 +477,7 @@ int ShellScriptInterpreter::handle_runtime_exception(const std::string& text,
     }
     add_context();
     return report_error_with_code(ErrorType::RUNTIME_ERROR, ErrorSeverity::ERROR, "", message,
-                                  suggestions, 2);
+                                  suggestions, status);
 }
 
 namespace {
@@ -2263,7 +2262,7 @@ long long ShellScriptInterpreter::evaluate_arithmetic_expression(const std::stri
         std::string value_str = std::to_string(value);
 
         if (variable_manager.is_local_variable(name)) {
-            variable_manager.set_local_variable(name, value_str);
+            (void)variable_manager.assign_variable(name, value_str);
             return;
         }
 
@@ -2298,8 +2297,9 @@ int ShellScriptInterpreter::run_pipeline(const std::vector<Command>& cmds) {
 // supply parameter evaluation with live scope, assignment checks, array access,
 // and context-sensitive word expansion. default words and patterns do not share
 // ordinary argv splitting rules, especially inside a quoted POSIX expansion.
-std::string ShellScriptInterpreter::expand_parameter_expression(const std::string& param_expr,
-                                                                bool quoted) {
+std::string ShellScriptInterpreter::expand_parameter_expression(
+    const std::string& param_expr, bool quoted,
+    const std::function<std::string(const std::string&)>& operand_expander) {
     auto var_reader = [this](const std::string& name) -> std::string {
         if (config::is_posix_mode() && name == "-" && parser) {
             std::string flags = "$-";
@@ -2368,8 +2368,7 @@ std::string ShellScriptInterpreter::expand_parameter_expression(const std::strin
         (void)strip_subst_literal_markers(expanded);
         expanded = strip_noenv_sentinels(expanded).first;
 
-        if (!expanded.empty() && expanded[0] == '~' &&
-            (expanded.size() == 1 || expanded[1] == '/')) {
+        if (!word.empty() && word[0] == '~' && (word.size() == 1 || word[1] == '/')) {
             std::string home = get_variable_value("HOME");
             if (!home.empty()) {
                 expanded = home + expanded.substr(1);
@@ -2378,7 +2377,11 @@ std::string ShellScriptInterpreter::expand_parameter_expression(const std::strin
         return expanded;
     };
 
-    auto value_word_expander = [this, quoted, &word_expander](const std::string& word) {
+    auto value_word_expander = [this, quoted, &word_expander,
+                                &operand_expander](const std::string& word) {
+        if (operand_expander) {
+            return operand_expander(word);
+        }
         if (!config::is_posix_mode() || !quoted) {
             return word_expander(word);
         }
@@ -2795,31 +2798,6 @@ std::string ShellScriptInterpreter::expand_all_substitutions(
                     std::string param_expr = result.substr(i + 2, j - (i + 2));
                     std::string expanded_result =
                         expand_parameter_expression(param_expr, in_quotes);
-
-                    if (!config::is_posix_mode() &&
-                        expanded_result.find('$') != std::string::npos) {
-                        size_t dollar_pos = 0;
-                        while ((dollar_pos = expanded_result.find('$', dollar_pos)) !=
-                               std::string::npos) {
-                            size_t var_start = dollar_pos + 1;
-                            size_t var_end = var_start;
-                            while (var_end < expanded_result.length() &&
-                                   (std::isalnum(expanded_result[var_end]) ||
-                                    expanded_result[var_end] == '_')) {
-                                var_end++;
-                            }
-                            if (var_end > var_start) {
-                                std::string var_name =
-                                    expanded_result.substr(var_start, var_end - var_start);
-                                std::string var_value = get_variable_value(var_name);
-                                (void)expanded_result.replace(dollar_pos, var_end - dollar_pos,
-                                                              var_value);
-                                dollar_pos += var_value.length();
-                            } else {
-                                dollar_pos++;
-                            }
-                        }
-                    }
 
                     const size_t operator_pos = posix_parameter_name_end(param_expr);
                     const bool quoted_default =

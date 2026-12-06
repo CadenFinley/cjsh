@@ -28,7 +28,6 @@
 
 #include "variable_expander.h"
 
-#include <unistd.h>
 #include <cctype>
 #include <cstddef>
 #include <filesystem>
@@ -94,9 +93,7 @@ std::string VariableExpander::resolve_parameter_value(const std::string& var_nam
     }
 
     if (var_name != "-") {
-        static const std::string cached_pid = std::to_string(getpid());
-        std::string special_value =
-            parameter_utils::get_special_parameter_value(var_name, cached_pid);
+        std::string special_value = parameter_utils::get_special_parameter_value(var_name, shell);
         if (!special_value.empty() || parameter_utils::is_named_special_parameter_name(var_name)) {
             return special_value;
         }
@@ -162,11 +159,13 @@ std::string VariableExpander::resolve_parameter_value(const std::string& var_nam
                 shell->get_interpreter()->get_variable_manager().variable_is_set(var_name);
         }
 
+        if (is_set_in_interpreter) {
+            return value;
+        }
         auto it = env_vars.find(var_name);
         if (it != env_vars.end()) {
             value = it->second;
-        } else if (!is_set_in_interpreter && shell != nullptr &&
-                   shell->get_shell_option(ShellOption::Nounset)) {
+        } else if (shell != nullptr && shell->get_shell_option(ShellOption::Nounset)) {
             std::string error_msg = var_name + ": parameter not set";
             throw std::runtime_error(error_msg);
         }
@@ -527,8 +526,9 @@ void VariableExpander::expand_command_substitutions_in_string(std::string& text)
                 std::string cleaned;
                 cleaned.reserve(command.size());
                 for (size_t k = 0; k < command.size(); ++k) {
-                    if (command[k] == '\\' && k + 1 < command.size() && command[k + 1] == '`') {
-                        cleaned.push_back('`');
+                    if (command[k] == '\\' && k + 1 < command.size() &&
+                        (command[k + 1] == '`' || command[k + 1] == '\\')) {
+                        cleaned.push_back(command[k + 1]);
                         ++k;
                     } else {
                         cleaned.push_back(command[k]);

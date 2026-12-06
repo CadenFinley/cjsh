@@ -36,6 +36,7 @@
 
 #include "flags.h"
 #include "job_control.h"
+#include "shell.h"
 #include "shell_env.h"
 
 namespace parameter_utils {
@@ -115,18 +116,15 @@ std::string get_last_background_pid_string() {
     return "";
 }
 
-std::string get_special_parameter_value(const std::string& var_name,
-                                        const std::string& pid_string) {
+std::string get_special_parameter_value(const std::string& var_name, const Shell* owner) {
     if (var_name == "?") {
         // Raw getenv here: special parameters are tracked in process env.
         const char* status_env = getenv("?");
         return (status_env != nullptr) ? status_env : "0";
     }
     if (var_name == "$") {
-        if (!pid_string.empty()) {
-            return pid_string;
-        }
-        return std::to_string(getpid());
+        const Shell* owner_shell = owner != nullptr ? owner : shell.get();
+        return std::to_string(owner_shell != nullptr ? owner_shell->get_shell_pid() : getpid());
     }
     if (var_name == "#") {
         return std::to_string(flags::get_positional_parameter_count());

@@ -61,6 +61,18 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ### Fixed
 
+- Native `[[ ]]` string comparisons preserve spaces and quoted pattern characters in their operands.
+- A missing here-document delimiter preserves the final body newline, including when the input ends immediately after a word.
+- In native mode, an assignment value expands `~` at its start and after each unquoted `:`, as in bash and POSIX mode. Before this change, `f=~/f` stored the text `~/f`.
+- An unquoted here-document body reduces `\\` to `\` and `` \` `` to `` ` ``, as POSIX specifies. Before this change, both kept their backslash.
+- The words of a `for` or `select` loop expand from the syntax tree. An expansion error in them is reported. Before this change, `for i in $((1/0))` ran no iteration and gave status 0.
+- With `set -u`, an unset parameter in a pipeline or a positional parameter past `$#` is an error that ends the script. Before this change, native mode printed `echo $y | cat` as `$y`, and `$2` expanded to nothing.
+- In native mode, `${u:-'$HOME'}` gives `$HOME`, as in bash. Before this change, native mode expanded each `$name` in the value of `${…}` a second time.
+- The words of a simple command expand from the syntax tree in both dialects: parameters, `$@`, `$*`, command substitutions, arithmetic, quotes, `$'…'`, and a leading `~`. IFS splits only the results of unquoted expansions, as POSIX specifies. Before this change, `IFS=:; set -- a:b:c` gave three parameters, and native mode dropped a parameter next to a quoted part, as in `x$x`.
+- In a command with several assignments, each one takes effect before the next one expands, as POSIX specifies. `x="a b" y=$x` now sets `y` to `a b`.
+- `s="${s}x"` and `s=$s...` append to a long value in place. 40,000 appends take about 0.1 seconds in each dialect, twice the time of 20,000. Before this change, 20,000 appends took 1.6 seconds natively and 3.3 seconds in `--posix` mode.
+- A command with only assignments in a compound command expands its values from the syntax tree. A value with a parameter next to a quoted part, as in `s="$s"y` or `s=$s"z"`, is now complete. Before this change, native mode dropped the parameter.
+- Let functions read and change local variables declared by their callers, as bash does (dynamic scope).
 - A script continues after a child returns status 130. Ctrl-C still stops the active command line.
 - An escaped `~`, as in `\~tt`, is literal in native mode. Before this change, native mode expanded it to a path in the working directory.
 - An escaped brace, as in `x\{a,b\}`, is literal in native mode. Before this change, native mode used it for brace expansion.

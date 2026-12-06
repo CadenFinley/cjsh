@@ -44,6 +44,7 @@ class PatternMatcher {
     PatternMatcher(PatternMatcher&&) = default;
     PatternMatcher& operator=(PatternMatcher&&) = default;
 
+    static bool can_match_substitution(const std::string& pattern);
     bool matches_pattern(const std::string& text, const std::string& pattern,
                          bool top_level_alternatives = false) const;
 

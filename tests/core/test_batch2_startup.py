@@ -60,6 +60,128 @@ class StartupTests(unittest.TestCase):
         return subprocess.run([self.binary, *args], input=input, env=self.env,
                               text=True, capture_output=True, timeout=8)
 
+    def test_positional_length(self):
+        command = 'set --; echo ${#}; set -- a b; echo ${#}'
+        script = self.home / "position-count.sh"
+        script.write_text(command + "\n")
+        for flags in ((), ("--posix",)):
+            for source in (("-c", command), (str(script),)):
+                with self.subTest(flags=flags, source=source):
+                    result = self.run_shell("--no-config", *flags, *source)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stdout, "0\n2\n")
+
+    def test_positional_count_pattern_removal(self):
+        command = (
+            "set -- " + " ".join(str(number) for number in range(1, 26)) + "\n"
+            "printf '<%s>\\n' \"${##}\" \"${###}\" \"${####}\" \"${##2}\" \"${###2}\""
+        )
+        script = self.home / "position-count-pattern.sh"
+        script.write_text(command + "\n")
+        for flags in ((), ("--posix",)):
+            for source in (("-c", command), (str(script),)):
+                with self.subTest(flags=flags, input=source[0]):
+                    result = self.run_shell("--no-config", *flags, *source)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stderr, "")
+                    self.assertEqual(result.stdout, "<2>\n<25>\n<25>\n<5>\n<5>\n")
+
+    def test_shell_pid_is_stable_in_subshells(self):
+        command = '(echo $$); echo $$; echo $(echo $$); (echo ${$})'
+        script = self.home / "shell-pid.sh"
+        script.write_text(command + "\n")
+        for flags in ((), ("--posix",)):
+            for source in (("-c", command), (str(script),)):
+                with self.subTest(flags=flags, source=source):
+                    result = self.run_shell("--no-config", *flags, *source)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    pids = result.stdout.splitlines()
+                    self.assertEqual(len(pids), 4)
+                    self.assertTrue(pids[0].isdigit())
+                    self.assertEqual(pids, [pids[0]] * 4)
+
+    def test_dynamic_local_scope(self):
+        cases = (
+            ("scalar", """
+outer=global
+leaf() {
+    printf '%s\\n' "$outer"
+    outer=
+    printf '<%s>\\n' "$outer"
+    outer=updated
+}
+middle() { leaf; }
+caller() { local outer=local; middle; printf '%s\\n' "$outer"; }
+caller
+printf '%s\\n' "$outer"
+""", "local\n<>\nupdated\nglobal\n"),
+            ("arrays", """
+items=(global)
+update() {
+    printf '%s\\n' "${items[0]}" "${labels[key]}"
+    items[0]=updated
+    labels[key]=updated
+}
+caller() {
+    local -a items=(local)
+    local -A labels=([key]=local)
+    update
+    printf '%s\\n' "${items[0]}" "${labels[key]}"
+}
+caller
+printf '%s\\n' "${items[0]}"
+""", "local\nlocal\nupdated\nupdated\nglobal\n"),
+            ("nameref", """
+target=global
+update() { printf '%s\\n' "$ref"; ref=updated; }
+shadow() { local ref=shadow; printf '%s\\n' "$ref"; }
+caller() {
+    local target=local
+    local -n ref=target
+    update
+    shadow
+    printf '%s\\n' "$target"
+}
+caller
+printf '%s\\n' "$target"
+""", "local\nshadow\nupdated\nglobal\n"),
+            ("unset", """
+value=global
+remove() { unset value; }
+caller() { local value=local; remove; printf '%s\\n' "$value"; }
+caller
+printf '%s\\n' "$value"
+""", "global\nglobal\n"),
+            ("export", """
+unset cjsh_scope_export
+publish() { export cjsh_scope_export; cjsh_scope_export=updated; }
+caller() {
+    local cjsh_scope_export=local
+    publish
+    /usr/bin/env | grep '^cjsh_scope_export='
+}
+caller
+/usr/bin/env | grep '^cjsh_scope_export=' || printf 'absent\\n'
+""", "cjsh_scope_export=updated\nabsent\n"),
+            ("declare", """
+value=global
+show() { declare -p value; }
+shadow() { declare value=shadow; printf '%s\\n' "$value"; }
+caller() { local value=local; show; shadow; printf '%s\\n' "$value"; }
+caller
+printf '%s\\n' "$value"
+""", "declare value='local'\nshadow\nlocal\nglobal\n"),
+        )
+        script = self.home / "variable-scope.sh"
+        for name, command, expected in cases:
+            script.write_text(command)
+            for source in (("-c", command), (str(script),)):
+                with self.subTest(case=name, input=source[0]):
+                    result = self.run_shell("--no-config", *source)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stderr, "")
+                    self.assertEqual(result.stdout, expected)
+
     def test_large_here_inputs(self):
         content = ("x" * 1023 + "\n") * 256
         script = self.home / "here-input"

@@ -74,6 +74,17 @@ else
   pass_test "alias expands inside pipeline"
 fi
 
+OUT_TEST=$("$CJSH_PATH" --no-config -c 'alias check="[["; check x == x ]] && echo yes
+echo hello | check x == x ]] && echo pipe
+' 2>&1)
+if [ "$OUT_TEST" = "yes
+pipe" ]; then
+  pass_test "an alias can introduce a conditional command"
+else
+  fail_test "conditional alias produced <$OUT_TEST>"
+  exit 1
+fi
+
 TMP_FILE=$(mktemp)
 "$CJSH_PATH" -c "alias saver='echo hello'; saver > \"$TMP_FILE\""
 OUT_RED=$(cat "$TMP_FILE")

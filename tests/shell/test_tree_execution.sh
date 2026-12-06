@@ -785,5 +785,187 @@ else
     FAILED=$((FAILED + 1))
 fi
 
+# C4: an assignment in a command body expands its value from the word parts.
+check_tree "assignments from word parts" "xyz
+0 1
+1
+ab xyzz
+x1x2" '{ unset s; s="${s}x"; s="$s"y; s=${s}z; echo "$s"; }
+{ x=$(false); x=$((1)); echo $? $x; x=$(false)$((1)); echo $?; }
+{ a=a; b=b; c="$a$b"; s=xyz; s=$s"z"; echo $c $s; t=1; t="x${t}x$((t+1))"; echo $t; }'
+
+# C4: each assignment takes effect before the next one expands (POSIX, bash 5.3).
+check_tree "assignments take effect left to right" "[a b]
+1 1 11
+1 3 1" '{ x="a b" y=$x; echo "[$y]"; a=1 b=$a c=$b$a; echo $a $b $c; }
+{ x=$(false) y=1; r1=$?; x=1 y=$(exit 3) z=2; r2=$?; x=$(false) y=$((2)); echo $r1 $r2 $?; }'
+
+# C4: the words of a simple command expand from their parts. IFS splits only the
+# results of unquoted expansions (POSIX, bash 5.3).
+check_tree "field splitting with mixed quoting" "<a><b><c>
+<a b><a><ba b><xa><b>
+<a><><b>
+<a><><b><c>
+<a b>" 'x="a b  c"; printf "<%s>" $x; echo
+x="a b"; printf "<%s>" "$x" $x"$x" x$x; echo
+IFS=:; x="a::b:"; printf "<%s>" $x; echo
+IFS=" ,"; x="a, ,b ,c"; printf "<%s>" $x; echo
+IFS=; x="a b"; printf "<%s>" $x; echo'
+check_tree "positional parameters in fields" "<a b><c><>
+<a><b><c>
+<a b c >
+<pp><q>
+<><>x" 'set -- "a b" c ""; printf "<%s>" "$@"; echo; printf "<%s>" $@; echo; printf "<%s>" "$*"; echo
+set -- p q; printf "<%s>" "p$@"; echo
+set --; printf "<%s>" "$@"; printf "<>"; printf "%s\n" x"$@"'
+check_tree "literal words, quotes, and globs" "<a b><cde><\$x><\\><it's>
+<*.nomatch><*.nomatch>
+<3x><9>
+<a|b;c>d>
+<\$HOME>" 'printf "<%s>" a\ b '"'"'c'"'"'"d"e "\$x" "\\" "it'"'"'s"; echo
+x="*.nomatch"; printf "<%s>" $x "$x"; echo
+printf "<%s>" $((1+2))x "$((3*3))"; echo
+x="a|b;c>d"; printf "<%s>" $x; echo
+x="\$HOME"; printf "<%s>" $x; echo'
+check_tree "a literal word is not split" "1" 'IFS=:; set -- a:b:c; echo $#'
+check_tree "empty parameters in unquoted \$@" "<one><><two>|<one><two>" 'set -- one "" two; IFS=x; printf "<%s>" $@; printf "|"; IFS=" "; printf "<%s>" $@; echo'
+check_tree "line continuations in substitutions" "3 a" 'echo $((1 \
++ 2)) $(echo \
+a)'
+
+# C4: a parameter in the value of ${u:-word} expands once. A quoted $ stays.
+check_tree "the value of a default word expands once" "<\$HOME><q><xq>" 'y=q; printf "<%s>" ${u:-'"'"'$HOME'"'"'} ${u:-$y} "${u:-x$y}"; echo'
+
+check "selected parameter operands keep their quotes" '<$HOME><a bc de><1><1>' 'unset u
+n=0
+printf "<%s>" "${u:-\$HOME}" ${u:-"a b"c" de"} "${u:=$((n+=1))}" "${u:-$((n+=1))}"
+test "$n" = 1' "command file stdin"
+check "a here-document in a parameter operand" "h\$'b'" 'x=${v:-$(cat <<E
+h$'"'"'b'"'"'
+E
+)}
+printf "%s" "$x"' "command file stdin"
+
+# C4: with set -u, an unset parameter in a word or an assignment is an error that
+# ends the script, also in a pipeline with several commands.
+for script in 'set -u; echo $y | cat; echo no' 'set -u; { v=$w; echo no; }' 'set -u; set -- a; echo $1; echo $2; echo no'; do
+    for dialect in "" --posix; do
+        out=$("$CJSH_PATH" --no-config $dialect -c "$script" 2>/dev/null < /dev/null)
+        err=$("$CJSH_PATH" --no-config $dialect -c "$script" 2>&1 >/dev/null < /dev/null)
+        case $out in
+            "" | a)
+                case $err in
+                    *"parameter not set"*) PASSED=$((PASSED + 1)) ;;
+                    *)
+                        printf 'FAIL: set -u in <%s> (%s): no error\n' "$script" "${dialect:-native}"
+                        FAILED=$((FAILED + 1))
+                        ;;
+                esac
+                ;;
+            *)
+                printf 'FAIL: set -u in <%s> (%s): <%s>\n' "$script" "${dialect:-native}" "$out"
+                FAILED=$((FAILED + 1))
+                ;;
+        esac
+    done
+done
+
+# C4: for words expand from their parts. An expansion error is reported, and
+# the loop gives the error status of cjsh (2, as in dash).
+check_tree "for words from word parts" "<a><b><a b><><p><q r><p><q><r>" 'x="a b"; set -- p "q r"; for i in $x "$x" "" "$@" $@; do printf "<%s>" "$i"; done; echo'
+for dialect in "" --posix; do
+    actual=$("$CJSH_PATH" --no-config $dialect -c '( for i in $((1/0)); do :; done ); echo $?' 2>&1 < /dev/null)
+    case $actual in
+        *"Division by zero"*2) PASSED=$((PASSED + 1)) ;;
+        *)
+            printf 'FAIL: an error in a for word (%s): <%s>\n' "${dialect:-native}" "$actual"
+            FAILED=$((FAILED + 1))
+            ;;
+    esac
+done
+
+# C4: an unquoted here-document body reduces \\ and \` to one character (POSIX).
+check "backslashes in an unquoted here-document body" 'a\b $x `q` \y v \v bq
+a\\b \$x' 'x=v; cat <<E
+a\\b \$x \`q\` \y $x \\$x `echo bq`
+E
+cat <<'"'"'E'"'"'
+a\\b \$x
+E' "command file stdin"
+
+# C4 review: in double quotes, \" in a backquote is a quote (POSIX, bash 5.3).
+check_tree "a backquote in double quotes" "q
+[a b]
+q" 'echo "`echo \"q\"`"; for i in "`echo \"a b\"`"; do echo "[$i]"; done; x="`echo \"q\"`" sh -c '"'"'echo "$x"'"'"''
+
+# C4 review: set -u does not report a variable that bash always sets, such as PPID.
+check_tree "set -u with variables that bash always sets" "ok" 'set -u; echo $PPID "x$RANDOM" $LINENO $SECONDS $OPTIND $UID >/dev/null; echo ok'
+
+# C4 review: set -u also checks the parameter that an append keeps.
+for dialect in "" --posix; do
+    out=$("$CJSH_PATH" --no-config $dialect -c 'set -u; { x="$x"a; echo after $x; }' 2>/dev/null < /dev/null)
+    if [ -z "$out" ]; then
+        PASSED=$((PASSED + 1))
+    else
+        printf 'FAIL: set -u on an append (%s): <%s>\n' "${dialect:-native}" "$out"
+        FAILED=$((FAILED + 1))
+    fi
+done
+
+# C4 review: an assignment value expands ~ at its start and after each unquoted
+# colon (POSIX, bash 5.3, dash), also on the first line of a script.
+check "tildes in assignment values" "$HOME/x|x:$HOME/y|$HOME|~/q|a~b" 'a=~/x
+b=x:~/y; c=~; d="~"/q; f=a~b
+printf "%s|%s|%s|%s|%s\n" "$a" "$b" "$c" "$d" "$f"' "command file stdin"
+
+# C4 review: an expansion error in a command word runs ERR and stops with set -e.
+actual=$("$CJSH_PATH" --no-config -c 'trap "echo ERR" ERR; set -e; echo $((1/0)); echo after' 2>/dev/null < /dev/null)
+posix=$("$CJSH_PATH" --no-config --posix -c 'set -e; echo $((1/0)); echo after' 2>/dev/null < /dev/null)
+if [ "$actual" = "ERR" ] && [ -z "$posix" ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: errexit after an expansion error: <%s> <%s>\n' "$actual" "$posix"
+    FAILED=$((FAILED + 1))
+fi
+
+# C4 review: a command substitution in a here-document body keeps its backslashes.
+check "a substitution in a here-document body" 'x\\y a\b' "cat <<E
+\$(printf '%s' 'x\\\\y') a\\\\b
+E" "command file stdin"
+
+# C4 review: the replacement of ${x/pattern/replacement} expands (native only).
+rm -f "$work/paths.log"
+actual=$(CJSH_EXECUTION_PATH_LOG="$work/paths.log" "$CJSH_PATH" --no-config -c 'x=abc; y=Z; printf "<%s>" "${x/b/"$y"}" ${x/b/$y} "${x/b/$(echo Q)}"; echo' 2>&1 < /dev/null)
+if [ "$actual" = "<aZc><aZc><aQc>" ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: the replacement of a pattern substitution: <%s>\n' "$actual"
+    FAILED=$((FAILED + 1))
+fi
+
+# C4: appending to a long string takes a time in proportion to the suffix. The
+# legacy expansion copied the whole value several times for each append: twice the
+# appends took about 3.5 times as long. Compare two runs on this machine.
+ratio=$(python3 -c '
+import subprocess, sys, time
+def run(count):
+    script = "s=; i=0; while [ $i -lt %d ]; do s=\"${s}x\"; i=$((i+1)); done; echo ${#s}" % count
+    best = None
+    for _ in range(3):
+        start = time.perf_counter()
+        out = subprocess.run([sys.argv[1], "--no-config", "-c", script], capture_output=True, text=True).stdout
+        elapsed = time.perf_counter() - start
+        if out.strip() != str(count):
+            sys.exit("wrong length " + out)
+        best = elapsed if best is None else min(best, elapsed)
+    return best
+print("%.2f" % (run(40000) / run(20000)))' "$CJSH_PATH")
+if python3 -c 'import sys; sys.exit(0 if float(sys.argv[1]) <= 2.5 else 1)' "$ratio"; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: 40,000 appends take %s times as long as 20,000 (limit 2.5)\n' "$ratio"
+    FAILED=$((FAILED + 1))
+fi
+
 printf 'CJSH_TEST_COUNTS passed=%s failed=%s skipped=0\n' "$PASSED" "$FAILED"
 [ "$FAILED" -eq 0 ]

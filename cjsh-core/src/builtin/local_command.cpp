@@ -117,7 +117,7 @@ int local_command(const std::vector<std::string>& args, Shell* shell) {
                 continue;
             }
 
-            if (!interpreter->is_local_variable(target_name)) {
+            if (!interpreter->get_variable_manager().is_current_local_variable(target_name)) {
                 interpreter->set_local_variable(target_name, "");
             }
 
@@ -152,7 +152,7 @@ int local_command(const std::vector<std::string>& args, Shell* shell) {
             }
 
             if (append) {
-                if (!interpreter->is_local_variable(base_name)) {
+                if (!interpreter->get_variable_manager().is_current_local_variable(base_name)) {
                     interpreter->set_local_variable(base_name, "");
                 }
                 std::string current_value = interpreter->get_variable_value(target_name);

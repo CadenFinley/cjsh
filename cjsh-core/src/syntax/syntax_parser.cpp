@@ -217,6 +217,9 @@ size_t Parser::line_of(size_t offset) const {
 }
 
 void Parser::fail(const std::string& message, size_t offset) const {
+    if (in_double_bracket_) {
+        throw FatalSyntaxError(message, offset);
+    }
     throw SyntaxError(message, offset);
 }
 
@@ -709,7 +712,7 @@ std::optional<WordPart> Parser::scan_dollar(bool in_double_quotes) {
             // bash 5.3 counts the parentheses of such text raw, also in a here-document
             // body. When they do not balance, it reaches the end of the file.
             if (scan_ == nullptr && !raw_parentheses_balance(source_.substr(after, pos_ - after))) {
-                throw InvalidSubstitution("unexpected end of file (expected ')')", begin);
+                throw FatalSyntaxError("unexpected end of file (expected ')')", begin);
             }
             return substitution;
         }
@@ -1931,7 +1934,9 @@ Command Parser::parse_test() {
             command.span.end = token.span.end;
             return command;
         }
-        if (token.kind == TokenKind::Word) {
+        if (token.kind != TokenKind::Newline) {
+            // Operator spans distinguish shell syntax from equal text in an operand.
+            token.word.span = token.span;
             command.words.push_back(std::move(token.word));
         }
     }

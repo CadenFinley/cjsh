@@ -354,6 +354,54 @@ else
     fail "Expected the body and status 0, got status $exit_code and '$output'"
 fi
 
+# Compare bytes because command substitution removes trailing newlines.
+eof_dir=$(mktemp -d) || exit 1
+trap 'rm -rf "$eof_dir"' EXIT
+check_body_output() {
+    script=$(cat "$eof_dir/input"; printf '.')
+    script=${script%.}
+    for mode in command file stdin; do
+        case $mode in
+            command) set -- -c "$script" ;;
+            file) set -- "$eof_dir/input" ;;
+            stdin) set -- ;;
+        esac
+        if ! "$SHELL_TO_TEST" --no-config "$@" < "$eof_dir/input" > "$eof_dir/output" 2>/dev/null ||
+            ! cmp -s "$eof_dir/expected" "$eof_dir/output"; then
+            fail "$mode gave the wrong here-document output"
+            return
+        fi
+    done
+    pass
+}
+check_eof() {
+    log_test "Final here-document line with delimiter $1 and body <$2>"
+    printf 'cat <<%s\n%b' "$1" "$2" > "$eof_dir/input"
+    printf '%b' "$3" > "$eof_dir/expected"
+    check_body_output
+}
+check_eof E '' ''
+check_eof E 'body' 'body\n'
+check_eof E 'body\n' 'body\n'
+check_eof E 'body\\' 'body\\'
+check_eof E 'body\\\\' 'body\\\n'
+check_eof "'E'" 'body\\' 'body\\\n'
+
+log_test "Backslashes in backquotes, dollar parentheses, and escaped backquotes"
+cat > "$eof_dir/input" <<'SCRIPT'
+cat <<E
+`echo p\\\\q`
+E
+cat <<E
+$(echo p\\\\q)
+E
+cat <<E
+\`q\`
+E
+SCRIPT
+printf '%s\n' 'p\q' 'p\\q' '`q`' > "$eof_dir/expected"
+check_body_output
+
 echo
 echo "Here-Document Test Summary:"
 echo "Total tests: $TOTAL"

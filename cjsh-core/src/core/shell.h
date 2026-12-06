@@ -210,6 +210,9 @@ class Shell {
     Built_ins* get_builtins();
     ShellScriptInterpreter* get_interpreter();
     Parser* get_parser();
+    pid_t get_shell_pid() const {
+        return shell_pid;
+    }
 
     std::string last_command;
     std::unique_ptr<Exec> executor;

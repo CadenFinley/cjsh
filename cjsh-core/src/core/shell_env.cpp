@@ -399,8 +399,7 @@ bool set_shell_or_local_variable_value(Shell* shell, const std::string& name,
     if (shell != nullptr) {
         if (auto* interpreter = shell->get_interpreter();
             interpreter && interpreter->is_local_variable(name)) {
-            interpreter->set_local_variable(name, value);
-            return true;
+            return interpreter->get_variable_manager().assign_variable(name, value);
         }
     }
 

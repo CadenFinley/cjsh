@@ -28,6 +28,7 @@
 
 #include "parameter_expansion_evaluator.h"
 #include "parser_utils.h"
+#include "pattern_matcher.h"
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
@@ -70,21 +71,23 @@ std::string ParameterExpansionEvaluator::expand(const std::string& param_expr) {
         return "";
     }
 
-    if (config::is_posix_mode()) {
-        const size_t end = posix_parameter_name_end(param_expr);
-        if (end == std::string::npos) {
-            throw std::runtime_error("parameter expansion error: ${" + param_expr +
-                                     "} is disabled in POSIX mode");
-        }
-        const bool length = param_expr[0] == '#' && param_expr.size() > 1;
-        const std::string name = param_expr.substr(length ? 1 : 0, end - (length ? 1 : 0));
-        if (end == param_expr.size() && name != "@" && name != "*" && shell &&
-            shell->get_shell_option(ShellOption::Nounset) && !is_variable_set(name)) {
+    const bool posix = config::is_posix_mode();
+    const size_t end =
+        posix || param_expr[0] == '#' ? posix_parameter_name_end(param_expr) : std::string::npos;
+    const bool length = param_expr[0] == '#' && param_expr.size() > 1 && end != 1;
+    if (posix && end == std::string::npos) {
+        throw std::runtime_error("parameter expansion error: ${" + param_expr +
+                                 "} is disabled in POSIX mode");
+    }
+    if ((posix || length) && end == param_expr.size() && shell &&
+        shell->get_shell_option(ShellOption::Nounset)) {
+        const std::string name = param_expr.substr(length ? 1 : 0);
+        if (name != "@" && name != "*" && !is_variable_set(name)) {
             throw std::runtime_error(name + ": parameter not set");
         }
-        if (param_expr.size() == 1) {
-            return read_variable(param_expr);
-        }
+    }
+    if (posix && param_expr.size() == 1) {
+        return read_variable(param_expr);
     }
 
     if (param_expr[0] == '!') {
@@ -107,7 +110,7 @@ std::string ParameterExpansionEvaluator::expand(const std::string& param_expr) {
         return read_variable(indirect_name);
     }
 
-    if (param_expr[0] == '#') {
+    if (length) {
         std::string var_name = param_expr.substr(1);
         if (read_array_length) {
             std::optional<size_t> array_length = read_array_length(var_name);
@@ -459,8 +462,11 @@ std::string ParameterExpansionEvaluator::pattern_substitute(const std::string& v
         }
         return text;
     };
-    pattern = unescape_slashes(std::move(pattern));
-    replacement = unescape_slashes(std::move(replacement));
+    if (expand_word && replacement.find_first_of(R"($`\"'~)") != std::string::npos) {
+        replacement = expand_word(replacement);
+    } else {
+        replacement = unescape_slashes(std::move(replacement));
+    }
 
     if (pattern.empty()) {
         return value;
@@ -471,10 +477,17 @@ std::string ParameterExpansionEvaluator::pattern_substitute(const std::string& v
     if (!global && !pattern.empty() && (pattern[0] == '#' || pattern[0] == '%')) {
         anchor_prefix = pattern[0] == '#';
         anchor_suffix = pattern[0] == '%';
+    }
+
+    if (expand_pattern_word) {
+        pattern = expand_pattern_word(pattern);
+    }
+    pattern = unescape_slashes(std::move(pattern));
+    if (anchor_prefix || anchor_suffix) {
         (void)pattern.erase(0, 1);
-        if (pattern.empty()) {
-            return value;
-        }
+    }
+    if (pattern.empty() || !::PatternMatcher::can_match_substitution(pattern)) {
+        return value;
     }
 
     if (anchor_prefix) {

@@ -31,6 +31,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -152,7 +153,9 @@ class ShellScriptInterpreter {
     std::vector<std::string> get_function_names() const;
     int invoke_function(const std::vector<std::string>& args);
 
-    std::string expand_parameter_expression(const std::string& param_expr, bool quoted = false);
+    std::string expand_parameter_expression(
+        const std::string& param_expr, bool quoted = false,
+        const std::function<std::string(const std::string&)>& operand_expander = {});
 
     std::string get_variable_value(const std::string& var_name);
 
@@ -281,6 +284,34 @@ class ShellScriptInterpreter {
                                    cjsh::FunctionRef<int(const std::string&)> executor);
     int execute_compound(const syntax::Command& command, std::string_view source, size_t line);
     int execute_subshell_body(cjsh::FunctionRef<int()> body);
+    // Expand the parts of word that start at or after begin, for a value that gets
+    // no field splitting and no pathname expansion. False when a part needs the
+    // legacy expansion.
+    std::optional<int> try_string_comparisons(const syntax::Command& command,
+                                              std::string_view source);
+    std::string expand_tree_parameter(
+        const syntax::WordPart& part, std::string_view source, bool quoted,
+        const std::function<void(const syntax::Word&, const std::optional<std::string>&)>&
+            emit_default = {});
+    bool expand_word_value(const syntax::Word& word, std::string_view source, size_t begin,
+                           std::string& out);
+    bool expand_value_part(const syntax::WordPart& part, std::string_view source, bool quoted,
+                           std::string& out);
+    // Run a command that has only assignments from its word parts. No value when the
+    // command needs the legacy bridge.
+    std::optional<int> try_tree_assignments(const syntax::Command& command,
+                                            std::string_view source);
+    // Expand a word into fields: field splitting of unquoted expansions and pathname
+    // expansion. Call only when word_fields_supported is true for the word.
+    std::vector<std::string> expand_word_fields(const syntax::Word& word, std::string_view source);
+    // The text of a simple command for the legacy bridge, with each word expanded
+    // from its parts and written as quoted fields. No value when a word needs the
+    // legacy expansion.
+    std::optional<std::string> render_expanded_command(
+        const syntax::Command& command, std::string_view source,
+        const std::vector<std::string>& redirections);
+    // expand_value_part writes nothing for this part, which an append already holds.
+    const syntax::WordPart* skipped_part_ = nullptr;
     // The compound commands that pipeline stages name, by ID. Each entry lives while
     // its pipeline runs. A forked child keeps a copy.
     struct TreeNode {

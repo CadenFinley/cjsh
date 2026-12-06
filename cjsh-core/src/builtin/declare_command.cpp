@@ -480,10 +480,10 @@ bool assign_array_literal_for_scope(ArrayLiteralKind kind, ShellScriptInterprete
             {ErrorType::RUNTIME_ERROR, command_name, "shell interpreter not available", {}});
         return false;
     }
-    if (local_scope && !interpreter->is_local_variable(base_name)) {
+    auto& variables = interpreter->get_variable_manager();
+    if (local_scope && !variables.is_current_local_variable(base_name)) {
         interpreter->set_local_variable(base_name, "");
     }
-    auto& variables = interpreter->get_variable_manager();
     const bool global = force_global && !local_scope;
     if (kind == ArrayLiteralKind::Associative) {
         return global ? variables.assign_global_associative_literal(base_name, words, append)
@@ -618,7 +618,8 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
                                            args.begin() + static_cast<std::ptrdiff_t>(close_index));
 
             if (opts.associative_action == AttributeAction::Set ||
-                variable_manager.is_associative_array(base_name)) {
+                ((!local_scope || variable_manager.is_current_local_variable(base_name)) &&
+                 variable_manager.is_associative_array(base_name))) {
                 assignment_ok = assign_array_literal_for_scope(
                     ArrayLiteralKind::Associative, interpreter, local_scope, force_global_scope,
                     base_name, words, append, command_name);
@@ -636,7 +637,7 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
                 continue;
             }
             if (operand.has_assignment && target_has_index(normalized_target)) {
-                if (local_scope && !interpreter->is_local_variable(base_name)) {
+                if (local_scope && !variable_manager.is_current_local_variable(base_name)) {
                     interpreter->set_local_variable(base_name, "");
                     (void)variable_manager.assign_associative_literal(base_name, {}, false);
                 } else if (!variable_manager.is_associative_array(base_name)) {
@@ -666,7 +667,7 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
 
             if (operand.has_assignment) {
                 if (target_has_index(normalized_target)) {
-                    if (local_scope && !interpreter->is_local_variable(base_name)) {
+                    if (local_scope && !variable_manager.is_current_local_variable(base_name)) {
                         interpreter->set_local_variable(base_name, "");
                     }
 
@@ -692,7 +693,7 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
                     continue;
                 }
 
-                if (local_scope && !interpreter->is_local_variable(base_name)) {
+                if (local_scope && !variable_manager.is_current_local_variable(base_name)) {
                     interpreter->set_local_variable(base_name, "");
                 }
 
