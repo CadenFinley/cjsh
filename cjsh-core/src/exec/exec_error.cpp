@@ -36,6 +36,7 @@
 void Exec::set_error(const ErrorInfo& error) {
     std::lock_guard<std::mutex> lock(error_mutex);
     last_error = error;
+    last_error_reported = false;
 }
 
 void Exec::set_error(ErrorType type, const std::string& command, const std::string& message,
@@ -52,6 +53,7 @@ ErrorInfo Exec::get_error() {
 void Exec::print_last_error() {
     std::lock_guard<std::mutex> lock(error_mutex);
     print_error(last_error);
+    last_error_reported = true;
 }
 
 void Exec::print_error_if_needed(int exit_code) {
@@ -59,7 +61,11 @@ void Exec::print_error_if_needed(int exit_code) {
         return;
     }
 
-    ErrorInfo error = get_error();
+    std::lock_guard<std::mutex> lock(error_mutex);
+    if (last_error_reported) {
+        return;
+    }
+    const ErrorInfo& error = last_error;
     bool already_reported = (error.type == ErrorType::COMMAND_NOT_FOUND && error.message.empty());
     if (!already_reported && error.type == ErrorType::UNKNOWN_ERROR && error.command_used.empty() &&
         error.message.empty() && error.suggestions.empty()) {
@@ -75,7 +81,8 @@ void Exec::print_error_if_needed(int exit_code) {
          error.message.find("completed successfully") != std::string::npos);
 
     if (!already_reported && !generic_runtime_exit_message) {
-        print_last_error();
+        print_error(error);
+        last_error_reported = true;
     }
 }
 

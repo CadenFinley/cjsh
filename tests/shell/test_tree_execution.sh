@@ -985,6 +985,11 @@ check "single quotes in a quoted default retain nested expansions" "'a b'" \
     "v='a b'; unset missing; echo \"\${missing:-'\$v'}\"" 'command file stdin'
 check_tree "a computed substring offset reads its parsed value" "bc" 'v=abc; i=1; printf "%s" "${v:$i}"' native
 
+check "a group reports its redirection error once" 'foo' \
+    '{ exec 4>&3; } 3>&2
+echo foo >&4
+{ exec >&3; } 2>/dev/null' 'command file stdin'
+
 check_tree "a descriptor moves after duplication" 'msg
 hello' 'sh -c "echo msg >&3" 3>&1-; : 3>&3-; echo hello'
 

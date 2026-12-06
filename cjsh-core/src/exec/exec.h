@@ -64,6 +64,7 @@ class Exec {
     bool last_foreground_sigint = false;
     std::vector<int> last_pipeline_statuses;
     ErrorInfo last_error;
+    bool last_error_reported = false;
 
     bool handle_empty_args(const std::vector<std::string>& args);
     std::optional<int> handle_prepared_assignments(const cjsh_env::PreparedCommand& command,
