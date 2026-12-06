@@ -2445,6 +2445,19 @@ size_t assignment_prefix(const syntax::Word& word, std::string_view source) {
     return equals + 1;
 }
 
+// True for a declaration operand such as $0 or $1=value. The declaration gets the
+// text, and reports that a special parameter is readonly.
+bool special_parameter_operand(const syntax::Word& word, std::string_view source) {
+    const auto& first = word.parts.front();
+    if (first.kind != syntax::WordPartKind::Parameter || first.span.end - first.span.begin != 2 ||
+        std::string_view("0123456789?$#*@!").find(source[first.span.begin + 1]) ==
+            std::string_view::npos) {
+        return false;
+    }
+    return word.parts.size() == 1 || (word.parts[1].kind == syntax::WordPartKind::Literal &&
+                                      source[word.parts[1].span.begin] == '=');
+}
+
 }  // namespace
 
 std::vector<std::string> ShellScriptInterpreter::expand_word_fields(const syntax::Word& word,
@@ -2731,13 +2744,9 @@ bool can_expand_arguments(const syntax::Command& command, std::string_view sourc
     for (size_t i = 1; i < command.words.size(); ++i) {
         const auto& word = command.words[i];
         if (computed || declaration || wrapper) {
-            const auto text = source.substr(word.span.begin, word.span.end - word.span.begin);
-            if (declaration && text.find('=') == std::string_view::npos &&
-                text.find_first_of("$`") != std::string_view::npos) {
-                return false;
-            }
-            if (text.find('=') != std::string_view::npos) {
-                if (!assignment_prefix(word, source) || !scalar_supported(word)) {
+            // An operand without a literal name before = is an ordinary word, as in bash.
+            if (assignment_prefix(word, source) != 0) {
+                if (!scalar_supported(word)) {
                     return false;
                 }
                 if (declaration || wrapper) {
@@ -2779,6 +2788,11 @@ void ShellScriptInterpreter::expand_arguments(
             const size_t prefix = assignment_prefix(command.words[i], source);
             if (prefix) {
                 emit_assignment(command.words[i], prefix);
+                continue;
+            }
+            if (special_parameter_operand(command.words[i], source)) {
+                const auto span = command.words[i].span;
+                emit(span.begin, std::string(source.substr(span.begin, span.end - span.begin)), 0);
                 continue;
             }
         }

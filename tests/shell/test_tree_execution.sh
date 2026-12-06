@@ -744,6 +744,12 @@ clear" \
     'set -f; v=${-}; case "$v" in *f*) echo set;; esac
 set +f; case "$-" in *f*) echo wrong;; *) echo clear;; esac' "command file stdin"
 
+# An export operand without a literal name before = is an ordinary word, as in bash.
+check_tree "a literal export of a computed name splits its value" "<a><lefta>" \
+    'x="a b"; i=2; export VAR$i=$x; printf "<%s>" "$VAR2"; export L$i=left${x}right; printf "<%s>" "$L2"'
+check_tree "a computed export of a computed name splits its value" "<a><two words>" \
+    'x="a b"; i=2; v=export; "$v" VAR$i=$x; printf "<%s>" "$VAR2"; export VAR$(printf 3)="two words"; printf "<%s>" "$VAR3"'
+
 check "a computed command wrapper preserves scalar assignment operands" "a b:a b" \
     'x="a b"; c=command; "$c" readonly one=$x; \command export two=$x; printf "%s:%s" "$one" "$two"' \
     "command file stdin"
