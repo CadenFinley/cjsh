@@ -72,6 +72,7 @@
 #include "loop_evaluator.h"
 #include "numeric_utils.h"
 #include "parameter_expansion_evaluator.h"
+#include "parameter_utils.h"
 #include "parser.h"
 #include "parser_utils.h"
 #include "pipeline_status_utils.h"
@@ -2338,10 +2339,8 @@ std::string ShellScriptInterpreter::expand_parameter_expression(
     const std::string& param_expr, bool quoted,
     const std::function<std::string(const std::string&)>& operand_expander) {
     auto var_reader = [this](const std::string& name) -> std::string {
-        if (config::is_posix_mode() && name == "-" && parser) {
-            std::string flags = "$-";
-            parser->expand_env_vars(flags);
-            return flags;
+        if (config::is_posix_mode() && name == "-") {
+            return parameter_utils::get_special_parameter_value("-", shell.get());
         }
         return variable_manager.get_variable_value(name);
     };

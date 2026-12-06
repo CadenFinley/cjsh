@@ -92,37 +92,10 @@ std::string VariableExpander::resolve_parameter_value(const std::string& var_nam
         return "";
     }
 
-    if (var_name != "-") {
-        std::string special_value = parameter_utils::get_special_parameter_value(var_name, shell);
-        if (!special_value.empty() || parameter_utils::is_named_special_parameter_name(var_name)) {
-            return special_value;
-        }
-    }
-
-    if (var_name == "-") {
-        std::string flags;
-        auto append_flag = [&](char flag, bool enabled) {
-            if (enabled && flags.find(flag) == std::string::npos) {
-                flags.push_back(flag);
-            }
-        };
-
-        append_flag(
-            'h', shell ? shell->get_shell_option(ShellOption::Hashall) : !config::is_posix_mode());
-        append_flag('B', shell ? shell->get_shell_option(ShellOption::BraceExpand)
-                               : !config::is_posix_mode());
-
-        if (shell != nullptr) {
-            append_flag('i', shell->get_interactive_mode());
-            append_flag('m', shell->is_job_control_enabled());
-            for (const auto& descriptor : get_shell_option_descriptors()) {
-                if (descriptor.short_flag == 0) {
-                    continue;
-                }
-                append_flag(descriptor.short_flag, shell->get_shell_option(descriptor.option));
-            }
-        }
-        return flags;
+    std::string special_value = parameter_utils::get_special_parameter_value(var_name, shell);
+    if (!special_value.empty() || var_name == "-" ||
+        parameter_utils::is_named_special_parameter_name(var_name)) {
+        return special_value;
     }
 
     if (!var_name.empty() && (std::isdigit(static_cast<unsigned char>(var_name[0])) != 0) &&

@@ -1556,7 +1556,7 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
 namespace {
 
 bool scalar_special_parameter(std::string_view name) {
-    return name == "*" || name == "$" || name == "!";
+    return name == "*" || name == "$" || name == "!" || name == "-";
 }
 
 // True for the name of a parameter that a plain $name or ${name} reads directly.
@@ -2325,7 +2325,7 @@ class FieldBuilder {
 
 // True for a parameter that the field expansion reads by name.
 bool is_field_parameter(std::string_view name) {
-    return is_plain_parameter(name) || name == "@" || name == "-";
+    return is_plain_parameter(name) || name == "@";
 }
 
 // The tilde prefix of a word: ~ or ~name up to the first slash, when the first
@@ -2589,10 +2589,6 @@ std::vector<std::string> ShellScriptInterpreter::expand_word_fields(const syntax
                 if (scalar_special_parameter(name)) {
                     value = parameter_utils::get_special_parameter_value(std::string(name),
                                                                          shell.get());
-                } else if (name == "-") {
-                    value = "$" + std::string(name);
-                    parser->expand_env_vars(value);
-                    value = without_markers(std::move(value));
                 } else if (is_bash_dynamic_variable(name)) {
                     value = cjsh_env::get_shell_variable_value(std::string(name));
                 } else {

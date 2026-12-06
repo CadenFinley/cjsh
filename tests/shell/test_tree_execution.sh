@@ -739,6 +739,11 @@ check "a background and-or list preserves its exit status and parent variables" 
     'v=before; false || { v=child; (exit 7); } & wait $!; printf "%s:%s\n" "$v" "$?"' \
     "command file stdin"
 
+check "option flags in a braced scalar assignment" "set
+clear" \
+    'set -f; v=${-}; case "$v" in *f*) echo set;; esac
+set +f; case "$-" in *f*) echo wrong;; *) echo clear;; esac' "command file stdin"
+
 # A line continuation in a loop variable or a function name is not part of it.
 check "line continuations in loop and function names" "1
 2
