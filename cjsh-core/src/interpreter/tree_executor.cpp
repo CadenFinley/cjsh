@@ -776,6 +776,16 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
             // A failure in a pipeline before && or || is a tested result, not an errexit.
             Shell::ErrexitScope scope(shell.get(), i + 1 < and_or.pipelines.size());
             input_stop_depth = 0;
+            // set -v prints each pipeline before it runs. A compound command prints the
+            // pipelines of its body instead.
+            if (shell->get_shell_option(ShellOption::Verbose) && !verbose_printed &&
+                !(pipeline.commands.size() == 1 && terminator.empty() && !pipeline.negated &&
+                  body_checks_status(pipeline.commands.front().kind) &&
+                  pipeline.commands.front().redirections.empty())) {
+                std::cerr << source.substr(pipeline.span.begin,
+                                           pipeline.span.end - pipeline.span.begin)
+                          << '\n';
+            }
             // A command with only assignments runs from its word parts.
             if (pipeline.commands.size() == 1 && terminator.empty() && !pipeline.negated &&
                 pipeline.span.begin == pipeline.commands.front().span.begin &&
@@ -866,7 +876,7 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
                 nodes.push_back(id);
                 return std::to_string(id);
             };
-            if (!pipeline.commands.empty() && !shell->get_shell_option(ShellOption::Verbose) &&
+            if (!pipeline.commands.empty() &&
                 (pipeline.span.begin == pipeline.commands.front().span.begin ||
                  source[pipeline.span.begin] == '!') &&
                 std::all_of(
@@ -1013,7 +1023,9 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
             // The legacy bridge runs this pipeline. Native aliases expand in the bridge.
             // POSIX aliases found by the scan expand before tree execution.
             next_block_single_pipeline = true;
+            const bool printed = std::exchange(verbose_printed, true);
             last_code = execute_block({text}, false, !runtime_aliases);
+            verbose_printed = printed;
             next_block_validation = BlockValidation{};
             if (control_flow.pending() || cjsh_env::exit_requested() ||
                 input_stop_depth == block_depth() + 1 ||
@@ -1036,8 +1048,7 @@ std::optional<int> ShellScriptInterpreter::try_native_alias_pipeline(
     const syntax::Pipeline& pipeline, std::string_view source, std::string_view terminator,
     size_t line) {
     if (config::is_posix_mode() || shell->get_aliases().empty() ||
-        !shell->get_shell_option(ShellOption::ExpandAliases) ||
-        shell->get_shell_option(ShellOption::Verbose)) {
+        !shell->get_shell_option(ShellOption::ExpandAliases)) {
         return std::nullopt;
     }
     std::string expanded;
@@ -1078,7 +1089,10 @@ std::optional<int> ShellScriptInterpreter::try_native_alias_pipeline(
     }
     next_block_line_base = line;
     return with_validated_input({}, false, true, nullptr, [&](bool) {
+        // set -v printed the pipeline as written.
+        const bool printed = std::exchange(verbose_printed, true);
         const int status = execute_tree_list(*replacement, expanded, 0, line, nullptr);
+        verbose_printed = printed;
         return input_stop_depth == block_depth() + 1 ? stop_input(status) : status;
     });
 }
@@ -2228,7 +2242,7 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(const syntax::Co
     }
     // These options trace, check, or skip the command in the legacy executor.
     for (const auto option :
-         {ShellOption::Xtrace, ShellOption::Verbose, ShellOption::Noexec, ShellOption::Allexport}) {
+         {ShellOption::Xtrace, ShellOption::Noexec, ShellOption::Allexport}) {
         if (shell->get_shell_option(option)) {
             return std::nullopt;
         }
@@ -2928,10 +2942,8 @@ bool can_expand_arguments(const syntax::Command& command, std::string_view sourc
         return false;
     }
     // These options print or skip the source text of the command.
-    for (const auto option : {ShellOption::Verbose, ShellOption::Noexec}) {
-        if (shell->get_shell_option(option)) {
-            return false;
-        }
+    if (shell->get_shell_option(ShellOption::Noexec)) {
+        return false;
     }
     const syntax::Word& name = command.words.front();
     if (command_alias(command, source)) {

@@ -962,7 +962,7 @@ std::optional<int> ShellScriptInterpreter::try_execute_simple_block(
         return set_last_status(128 + SIGINT);
     }
     const std::string text(command);
-    if (shell->get_shell_option(ShellOption::Verbose)) {
+    if (shell->get_shell_option(ShellOption::Verbose) && !verbose_printed) {
         std::cerr << text << '\n';
     }
     int code = 0;

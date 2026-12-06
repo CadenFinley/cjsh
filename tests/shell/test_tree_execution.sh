@@ -794,6 +794,16 @@ else
     FAILED=$((FAILED + 1))
 fi
 
+# set -v prints each pipeline once before it runs, also through an alias.
+check_tree "verbose execution on the tree" "say hi
+hi
+( echo sub )
+echo sub
+sub" 'alias say=echo
+set -v
+say hi
+( echo sub )' native
+
 # Syntax errors: aliases can supply keywords, empty loop and if bodies run, and eval
 # returns 2.
 check_tree "an alias supplies a brace" "one
