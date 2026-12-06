@@ -581,6 +581,25 @@ check_timed_tree() {
     done
 }
 
+check_missing_let() {
+    for dialect in native posix; do
+        [ "$dialect" = posix ] && dialect=--posix || dialect=
+        time_path="$work/let-path-$PASSED-$FAILED"
+        actual=$(CJSH_EXECUTION_PATH_LOG="$time_path" "$CJSH_PATH" --no-config $dialect \
+            -c 'let x=$((1+2))' 2>&1 < /dev/null)
+        status=$?
+        paths=$(sort -u "$time_path" | tr '\n' ' ')
+        if [ "$status" -eq 127 ] && printf '%s\n' "$actual" | grep -qF 'let: command not found' &&
+            [ "$paths" = "tree " ]; then
+            PASSED=$((PASSED + 1))
+        else
+            printf 'FAIL: missing let command (%s, status=%s, paths <%s>): <%s>\n' \
+                "${dialect:-native}" "$status" "$paths" "$actual"
+            FAILED=$((FAILED + 1))
+        fi
+    done
+}
+
 # C3b: groups and subshells run from the tree.
 check_tree "a group runs in the current shell" "a
 2" '{ echo a; x=2; }; echo $x'
@@ -1128,6 +1147,7 @@ check_timed_tree "timed brace group keeps C4 status" "time: {: No such file or d
 127" 'time -p { echo hi; }; echo $?' posix "native posix"
 check_timed_tree "timed subshell keeps C4 status" "time: (: No such file or directory
 127" 'time -p ( echo hi ); echo $?' posix "native posix"
+check_missing_let
 check_tree "tilde words without HOME" "<$HOME><$HOME/x>" 'unset HOME; printf "<%s>" ~ ~/x; echo' native
 check_tree "escaped brace words" "<x{br,ace}><a{b,c}><a><b}c>" 'printf "<%s>" x\{br,ace\} a\{b,c} {a,b\}c}' native
 check_tree "a literal word is not split" "1" 'IFS=:; set -- a:b:c; echo $#'

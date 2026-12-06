@@ -3339,7 +3339,7 @@ bool can_expand_arguments(const syntax::Command& command, std::string_view sourc
     if (computed && (!accepts_computed_name || !word_fields_supported(name, source))) {
         return false;
     }
-    if (literal == "coproc" || literal == "let") {
+    if (literal == "coproc") {
         return false;
     }
     const bool wrapper = command_wrapper(literal);
