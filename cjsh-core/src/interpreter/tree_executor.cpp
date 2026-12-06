@@ -1282,7 +1282,7 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
                                                source.begin() + static_cast<std::ptrdiff_t>(end),
                                                '\n'));
         input_stop_depth = 0;
-        const std::string text = source.substr(begin, end - begin);
+        std::string text = source.substr(begin, end - begin);
         // POSIX mode expands aliases in the text of a command before it runs, as bash
         // does. An alias can change the grammar, so the expanded text is read again.
         // Native mode expands the alias of each simple command when it runs.
@@ -1290,6 +1290,29 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
         if (!aliases_expanded && config::is_posix_mode() && !shell->get_aliases().empty() &&
             list_has_alias(*command, view)) {
             expanded = parser->expand_aliases(text);
+            // An alias can leave the command open, as alias a= does before "| a". The
+            // next complete command then continues it.
+            syntax::CompletenessCheck check;
+            while (expanded != text &&
+                   !check.complete(expanded, syntax::with_runtime_extensions(rules))) {
+                std::optional<syntax::List> next;
+                try {
+                    next = tree->next_complete_command();
+                } catch (const syntax::SyntaxError&) {
+                    break;
+                }
+                if (!next) {
+                    break;
+                }
+                const size_t next_end = base + tree->offset();
+                line += static_cast<size_t>(
+                    std::count(source.begin() + static_cast<std::ptrdiff_t>(end),
+                               source.begin() + static_cast<std::ptrdiff_t>(next_end), '\n'));
+                end = next_end;
+                text = source.substr(begin, end - begin);
+                expanded = parser->expand_aliases(text);
+                check.reset();
+            }
         }
         if (!expanded.empty() && expanded != text) {
             status = execute_source(expanded, text_line, true);

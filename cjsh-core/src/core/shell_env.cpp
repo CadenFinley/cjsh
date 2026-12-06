@@ -39,6 +39,7 @@
 #include <system_error>
 #include <unordered_map>
 #include <utility>
+#include "parser.h"
 #include "shell_dialect.h"
 #if defined(__APPLE__)
 #include <crt_externs.h>
@@ -984,7 +985,15 @@ int handle_non_interactive_mode(const std::string& script_file) {
             }
             // comment-only and blank input should not replace the last command's
             // status with the success result of executing an empty block.
-            if (!completeness.complete(script_content, syntax::current_grammar_rules())) {
+            // POSIX aliases expand in the text before it runs, so an alias can leave a
+            // command open. The expanded text decides where the command ends.
+            if (config::is_posix_mode() && !shell->get_aliases().empty()) {
+                completeness.reset();
+                if (!completeness.complete(shell->get_parser()->expand_aliases(script_content),
+                                           syntax::current_grammar_rules())) {
+                    continue;
+                }
+            } else if (!completeness.complete(script_content, syntax::current_grammar_rules())) {
                 continue;
             }
             const bool empty = completeness.empty();

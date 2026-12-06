@@ -801,6 +801,22 @@ check "|| split by line continuations" "1" 'false\
 \
 echo 1' "command file stdin"
 
+# A POSIX alias that expands to nothing can leave a pipeline open, in a file and on stdin.
+printf 'alias a=\na\na echo foo | a\ncat\n' > "$work/open-alias.sh"
+for source in file stdin; do
+    if [ "$source" = file ]; then
+        actual=$("$CJSH_PATH" --no-config --posix "$work/open-alias.sh" 2>&1)
+    else
+        actual=$("$CJSH_PATH" --no-config --posix < "$work/open-alias.sh" 2>&1)
+    fi
+    if [ "$actual" = foo ]; then
+        PASSED=$((PASSED + 1))
+    else
+        printf 'FAIL: an empty POSIX alias before | (%s): <%s>\n' "$source" "$actual"
+        FAILED=$((FAILED + 1))
+    fi
+done
+
 # set -v prints each pipeline once before it runs, also through an alias.
 check_tree "verbose execution on the tree" "say hi
 hi
