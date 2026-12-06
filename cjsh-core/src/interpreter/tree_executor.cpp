@@ -1844,6 +1844,13 @@ size_t parameter_operator_offset(std::string_view text) {
             return expr.size() - array->operation.size();
         }
     }
+    if (!config::is_posix_mode() && posix == std::string_view::npos) {
+        const size_t slash = expr.find('/');
+        if (slash != std::string_view::npos &&
+            is_valid_identifier(std::string(expr.substr(0, slash)))) {
+            return slash;
+        }
+    }
     return posix;
 }
 
@@ -1854,12 +1861,7 @@ bool scalar_operator(std::string_view text) {
     }
     const auto expr = parameter_name(text);
     const size_t end = parameter_operator_offset(text);
-    if (end != std::string_view::npos) {
-        return end < expr.size() || (expr.front() == '#' && end > 1);
-    }
-    const size_t slash = expr.find('/');
-    return !config::is_posix_mode() && slash != std::string_view::npos &&
-           is_valid_identifier(std::string(expr.substr(0, slash)));
+    return end != std::string_view::npos && (end < expr.size() || (expr.front() == '#' && end > 1));
 }
 
 // Locate the subscript before evaluating it. Its value can contain operator characters.
@@ -2064,6 +2066,12 @@ std::string ShellScriptInterpreter::expand_tree_parameter(
         return expand_parameter_operand(part, source, quoted, {end - operand.size(), end},
                                         alternate ? emit_default : nullptr);
     };
+    const auto expand_pattern = [&](const std::string& pattern) {
+        const bool doubled = op + 1 < expr.size() && expr[op] == expr[op + 1];
+        const size_t begin = part.span.begin + 2 + op + (doubled ? 2 : 1);
+        return expand_parameter_operand(part, source, false, {begin, begin + pattern.size()}, {},
+                                        true);
+    };
     if (index) {
         std::string resolved(
             source.substr(part.span.begin + 2, index->begin - part.span.begin - 2));
@@ -2071,15 +2079,17 @@ std::string ShellScriptInterpreter::expand_tree_parameter(
         resolved += ']';
         const size_t name_end = resolved.size();
         resolved += expr.substr(op);
-        return expand_parameter_expression(resolved, quoted, expand_operand, name_end);
+        return expand_parameter_expression(resolved, quoted, expand_operand, name_end,
+                                           expand_pattern);
     }
-    return expand_parameter_expression(std::string(expr), quoted, expand_operand);
+    return expand_parameter_expression(std::string(expr), quoted, expand_operand, 1,
+                                       expand_pattern);
 }
 
 std::string ShellScriptInterpreter::expand_parameter_operand(
     const syntax::WordPart& part, std::string_view source, bool quoted, syntax::Span span,
-    const std::function<void(const syntax::Word&, const std::optional<std::string>&)>&
-        emit_default) {
+    const std::function<void(const syntax::Word&, const std::optional<std::string>&)>& emit_default,
+    bool pattern) {
     const size_t begin = span.begin;
     const size_t end = span.end;
     syntax::Word word;
@@ -2120,6 +2130,9 @@ std::string ShellScriptInterpreter::expand_parameter_operand(
                 first.begin += tilde.size();
             }
         }
+    }
+    if (pattern) {
+        return home.value_or("") + expand_match_word(word, source, true);
     }
     if (emit_default) {
         emit_default(word, home);

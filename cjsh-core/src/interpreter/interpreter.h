@@ -160,7 +160,8 @@ class ShellScriptInterpreter {
     std::string expand_parameter_expression(
         const std::string& param_expr, bool quoted = false,
         const std::function<std::string(const std::string&)>& operand_expander = {},
-        size_t name_end = 1);
+        size_t name_end = 1,
+        const std::function<std::string(const std::string&)>& pattern_expander = {});
 
     std::string get_variable_value(const std::string& var_name);
 
@@ -317,7 +318,8 @@ class ShellScriptInterpreter {
     std::string expand_parameter_operand(
         const syntax::WordPart& part, std::string_view source, bool quoted, syntax::Span span,
         const std::function<void(const syntax::Word&, const std::optional<std::string>&)>&
-            emit_default);
+            emit_default,
+        bool pattern = false);
     bool expand_word_value(const syntax::Word& word, std::string_view source, size_t begin,
                            std::string& out);
     bool expand_value_part(const syntax::WordPart& part, std::string_view source, bool quoted,
