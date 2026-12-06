@@ -81,7 +81,13 @@ namespace {
 
 bool process_substitution(const syntax::Word& word);
 bool scalar_operator(std::string_view text);
-std::string_view tilde_prefix(const syntax::Word& word, std::string_view source);
+struct TildePrefix {
+    std::string text;
+    size_t suffix_part = 0;
+    size_t suffix_offset = 0;
+};
+std::optional<TildePrefix> tilde_prefix(const syntax::Word& word, std::string_view source);
+syntax::Word word_after_tilde_prefix(const syntax::Word& word, const TildePrefix& prefix);
 std::optional<std::string> tilde_home(std::string_view prefix);
 bool word_fields_supported(const syntax::Word& word, std::string_view source);
 
@@ -942,11 +948,10 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                 substitution.destination = ProcessSubstitutionDestination::Redirection;
                 substitution.index = redirection_index;
                 prepared.process_substitutions.push_back(std::move(substitution));
-            } else if (const auto tilde = tilde_prefix(redirect.target, source); !tilde.empty()) {
+            } else if (const auto tilde = tilde_prefix(redirect.target, source); tilde) {
                 // The target expands as a word without its tilde prefix, after the home.
-                syntax::Word rest = redirect.target;
-                rest.parts.front().span.begin += tilde.size();
-                const auto home = tilde_home(tilde);
+                syntax::Word rest = word_after_tilde_prefix(redirect.target, *tilde);
+                const auto home = tilde_home(tilde->text);
                 value = home ? *home + expand_match_word(rest, source, false)
                              : expand_match_word(redirect.target, source, false);
             } else {
@@ -1747,39 +1752,77 @@ bool posix_parameter_supported(std::string_view expression) {
            std::string_view::npos;
 }
 
-std::string_view tilde_prefix(const syntax::Word& word, std::string_view source) {
+std::optional<TildePrefix> tilde_prefix(const syntax::Word& word, std::string_view source) {
     if (word.parts.empty() || word.parts.front().kind != syntax::WordPartKind::Literal) {
-        return {};
+        return std::nullopt;
     }
-    const syntax::Span span = word.parts.front().span;
-    const std::string_view text = source.substr(span.begin, span.end - span.begin);
-    if (text.empty() || text.front() != '~') {
-        return {};
+    const auto first = source.substr(word.parts.front().span.begin,
+                                     word.parts.front().span.end - word.parts.front().span.begin);
+    if (first.empty() || first.front() != '~') {
+        return std::nullopt;
     }
-    if (text.find('/') == std::string_view::npos && word.parts.size() > 1) {
-        size_t next = 1;
-        while (next < word.parts.size() && word.parts[next].kind == syntax::WordPartKind::Escape &&
-               source.substr(word.parts[next].span.begin,
-                             word.parts[next].span.end - word.parts[next].span.begin) == "\\\n") {
-            ++next;
+    if (!config::is_posix_mode()) {
+        const std::string_view raw = source.substr(word.parts.front().span.begin,
+                                                   word.span.end - word.parts.front().span.begin);
+        const size_t continuation = raw.find("\\\n");
+        const size_t slash = raw.find('/');
+        if (continuation != std::string_view::npos &&
+            (slash == std::string_view::npos || continuation < slash) &&
+            (continuation != 1 || continuation + 2 >= raw.size() || raw[continuation + 2] != '/')) {
+            return std::nullopt;
         }
-        if (next == word.parts.size()) {
-            return text;
-        }
-        if (word.parts[next].kind == syntax::WordPartKind::Literal) {
-            const auto suffix =
-                source.substr(word.parts[next].span.begin,
-                              word.parts[next].span.end - word.parts[next].span.begin);
-            return !suffix.empty() && suffix.front() == '/' ? text : std::string_view{};
-        }
-        if (!config::is_posix_mode() && word.parts[next].kind == syntax::WordPartKind::Escape &&
-            source.substr(word.parts[next].span.begin,
-                          word.parts[next].span.end - word.parts[next].span.begin) == "\\/") {
-            return text;
-        }
-        return {};
     }
-    return text.substr(0, std::min(text.find('/'), text.size()));
+    TildePrefix prefix;
+    bool native_continuation = false;
+    for (size_t i = 0; i < word.parts.size(); ++i) {
+        const auto& part = word.parts[i];
+        const auto text = source.substr(part.span.begin, part.span.end - part.span.begin);
+        if (part.kind == syntax::WordPartKind::Literal) {
+            if (native_continuation && (text.empty() || text.front() != '/')) {
+                return std::nullopt;
+            }
+            native_continuation = false;
+            const size_t slash = text.find('/');
+            const size_t end = slash == std::string_view::npos ? text.size() : slash;
+            prefix.text.append(text.substr(0, end));
+            if (slash != std::string_view::npos) {
+                prefix.suffix_part = i;
+                prefix.suffix_offset = part.span.begin + slash;
+                return prefix;
+            }
+            continue;
+        }
+        if (part.kind == syntax::WordPartKind::Escape && text == "\\\n" &&
+            (config::is_posix_mode() || prefix.text == "~")) {
+            native_continuation = !config::is_posix_mode();
+            continue;
+        }
+        if (part.kind == syntax::WordPartKind::Escape && text == "\\/" &&
+            !config::is_posix_mode()) {
+            prefix.suffix_part = i;
+            prefix.suffix_offset = part.span.begin;
+            return prefix;
+        }
+        return std::nullopt;
+    }
+    prefix.suffix_part = word.parts.size();
+    prefix.suffix_offset = word.span.end;
+    return prefix;
+}
+
+syntax::Word word_after_tilde_prefix(const syntax::Word& word, const TildePrefix& prefix) {
+    syntax::Word rest;
+    rest.span = {prefix.suffix_offset, word.span.end};
+    for (size_t i = prefix.suffix_part; i < word.parts.size(); ++i) {
+        if (word.parts[i].span.end <= prefix.suffix_offset) {
+            continue;
+        }
+        rest.parts.push_back(word.parts[i]);
+        if (i == prefix.suffix_part && rest.parts.back().span.begin < prefix.suffix_offset) {
+            rest.parts.back().span.begin = prefix.suffix_offset;
+        }
+    }
+    return rest;
 }
 
 std::optional<std::string> tilde_home(std::string_view prefix) {
@@ -2100,11 +2143,10 @@ std::string ShellScriptInterpreter::expand_parameter_operand(
     std::optional<std::string> home;
     if (!quoted && !word.parts.empty()) {
         const auto tilde = tilde_prefix(word, source);
-        auto& first = word.parts.front().span;
-        if (!tilde.empty() && (begin + tilde.size() < first.end || word.parts.size() == 1)) {
-            home = tilde_home(tilde);
+        if (tilde) {
+            home = tilde_home(tilde->text);
             if (home) {
-                first.begin += tilde.size();
+                word = word_after_tilde_prefix(word, *tilde);
             }
         }
     }
@@ -2891,19 +2933,16 @@ bool word_fields_supported(const syntax::Word& word, std::string_view source) {
     if (literal_brace_word(word, source)) {
         return true;
     }
-    const std::string_view tilde = tilde_prefix(word, source);
-    if (!tilde.empty()) {
-        // A tilde prefix must end in the first part, and name a login or HOME.
-        const syntax::Span span = word.parts.front().span;
-        const bool ends_in_part = tilde.size() < span.end - span.begin || word.parts.size() == 1;
+    const auto tilde = tilde_prefix(word, source);
+    if (tilde) {
         const bool name_ok =
-            std::all_of(tilde.begin() + 1, tilde.end(),
+            std::all_of(tilde->text.begin() + 1, tilde->text.end(),
                         [](char ch) {
                             return std::isalnum(static_cast<unsigned char>(ch)) != 0 || ch == '_' ||
                                    ch == '.' || ch == '-';
                         }) &&
-            tilde != "~-";
-        if (!ends_in_part || !name_ok) {
+            tilde->text != "~-";
+        if (!name_ok) {
             return false;
         }
     }
@@ -3331,7 +3370,7 @@ std::vector<std::string> ShellScriptInterpreter::expand_word_fields(
         }
     };
 
-    const std::string_view tilde = tilde_prefix(word, source);
+    const auto tilde = tilde_prefix(word, source);
     ExpansionEngine engine(shell.get());
     const bool brace_word = literal_brace_word(word, source);
     for (size_t i = 0; i < word.parts.size(); ++i) {
@@ -3359,17 +3398,16 @@ std::vector<std::string> ShellScriptInterpreter::expand_word_fields(
                 break;
             }
         }
-        if (i == 0 && !tilde.empty()) {
-            const auto home = tilde_home(tilde);
-            const std::string_view text =
-                source.substr(part.span.begin, part.span.end - part.span.begin);
+        if (i == 0 && tilde) {
+            const auto home = tilde_home(tilde->text);
             if (home) {
                 fields.quoted(*home);
-                fields.literal(text.substr(tilde.size()));
-            } else {
-                fields.literal(text);
+                const syntax::Word rest = word_after_tilde_prefix(word, *tilde);
+                for (const auto& suffix : rest.parts) {
+                    expand_part(suffix, false);
+                }
+                break;
             }
-            continue;
         }
         expand_part(part, false);
     }

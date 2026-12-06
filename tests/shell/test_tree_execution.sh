@@ -66,6 +66,35 @@ check "quoted username in command word tilde prefixes" \
 check "tilde prefix continues before an unquoted slash" "$HOME/abc" \
     'printf "%s\n" ~\
 /abc' "file stdin command"
+cat > "$work/tilde-username-continuation.sh" <<'EOF'
+unset missing
+printf '<%s><%s>\n' ~r\
+oot/abc ${missing:-~r\
+oot}
+EOF
+for dialect in "" --posix; do
+    if [ -n "$dialect" ]; then
+        expected="</var/root/abc></var/root>"
+        label=POSIX
+    else
+        expected="<~root/abc><~root>"
+        label=native
+    fi
+    for mode in file stdin command; do
+        case $mode in
+            file) actual=$("$CJSH_PATH" --no-config $dialect "$work/tilde-username-continuation.sh" 2>&1) ;;
+            stdin) actual=$("$CJSH_PATH" --no-config $dialect < "$work/tilde-username-continuation.sh" 2>&1) ;;
+            command) actual=$("$CJSH_PATH" --no-config $dialect -c "$(cat "$work/tilde-username-continuation.sh")" 2>&1) ;;
+        esac
+        if [ "$actual" = "$expected" ]; then
+            PASSED=$((PASSED + 1))
+        else
+            printf 'FAIL: tilde username continuation (%s %s)\nexpected: <%s>\nactual: <%s>\n' \
+                "$label" "$mode" "$expected" "$actual"
+            FAILED=$((FAILED + 1))
+        fi
+    done
+done
 native_tilde_slash=$("$CJSH_PATH" --no-config -c 'printf "%s\n" ~\/abc')
 posix_tilde_slash=$("$CJSH_PATH" --no-config --posix -c 'printf "%s\n" ~\/abc')
 if [ "$native_tilde_slash" = "$HOME/abc" ] && [ "$posix_tilde_slash" = "~/abc" ]; then
