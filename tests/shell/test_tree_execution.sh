@@ -581,6 +581,9 @@ lit
 ok" 'case b in $(echo b)) echo y;; esac; case ab in $(echo "a*")) echo g;; esac; case "a*" in "$(echo "a*")") echo lit;; esac; case ab in "$(echo "a*")") echo no;; *) echo ok;; esac'
 check_tree "a quoted case pattern is literal" "glob
 quoted" 'x="a*"; case abc in $x) echo glob;; esac; case abc in "$x") echo no;; *) echo quoted;; esac'
+check_tree "case joins quoted and unquoted word parts" "space
+star" 'case a" b" in "a "b) echo space;; esac
+case x"*"y in x"*"*) echo star;; esac'
 check_tree "case without a match gives 0" "0" 'false; case z in a) echo 1;; esac; echo $?'
 check_tree "case gives the status of its body" "4" 'case a in a) (exit 4);; esac; echo $?'
 check_tree "errexit stops in a case body" "" 'set -e; case a in a) false; echo no;; esac; echo no2'

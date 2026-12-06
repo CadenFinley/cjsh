@@ -290,6 +290,7 @@ class ShellScriptInterpreter {
     // Expand the parts of word that start at or after begin, for a value that gets
     // no field splitting and no pathname expansion. False when a part needs the
     // legacy expansion.
+    std::string expand_match_word(const syntax::Word& word, std::string_view source, bool pattern);
     std::optional<int> try_string_comparisons(const syntax::Command& command,
                                               std::string_view source);
     std::string expand_tree_parameter(
