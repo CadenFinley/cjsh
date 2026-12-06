@@ -165,12 +165,14 @@ void test_input_completeness_and_execution() {
 }
 
 void test_cli_rejects_malformed_loop_without_running_body() {
-    const std::vector<std::string> headers = {
-        "for in in one", "select in in one", "for i n one", "for i n $(echo one)",
-        "for 1i in one", "for \"i\" in one", "for i \"in\" one", "for",
-        "for ((i=0; i<2))", "for ((i=0; i<2; i++)) extra", "select i n one",
-        "select i n $(echo one)", "select 1i in one", "select $name in one", "select",
-        "select i in"};
+    const std::vector<std::string> headers = {"for in in one",    "select in in one",
+                                              "for i n one",      "for i n $(echo one)",
+                                              "for 1i in one",    "for \"i\" in one",
+                                              "for i \"in\" one", "for",
+                                              "for ((i=0; i<2))", "for ((i=0; i<2; i++)) extra",
+                                              "select i n one",   "select i n $(echo one)",
+                                              "select 1i in one", "select $name in one",
+                                              "select",           "select i in"};
     for (const auto& header : headers) {
         cjsh_env::unset_shell_variable_value("PREPARED_LOOP_BODY");
         cjsh_env::unset_shell_variable_value("PREPARED_LOOP_TRAILING");

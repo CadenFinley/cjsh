@@ -217,8 +217,8 @@ size_t Parser::line_of(size_t offset) const {
 }
 
 void Parser::fail(const std::string& message, size_t offset) const {
-    const size_t opener = opener_offsets_.empty() ? static_cast<size_t>(-1)
-                                                  : opener_offsets_.back();
+    const size_t opener =
+        opener_offsets_.empty() ? static_cast<size_t>(-1) : opener_offsets_.back();
     if (in_double_bracket_) {
         throw FatalSyntaxError(message, offset, {}, opener);
     }
@@ -1464,8 +1464,8 @@ void Parser::unexpected(const Token& token, const std::string& expected) {
     if (token.kind == TokenKind::Newline) {
         newline_error_ = token.span.begin;
     }
-    const size_t opener = opener_offsets_.empty() ? static_cast<size_t>(-1)
-                                                  : opener_offsets_.back();
+    const size_t opener =
+        opener_offsets_.empty() ? static_cast<size_t>(-1) : opener_offsets_.back();
     if (in_double_bracket_) {
         throw FatalSyntaxError(message, token.span.begin, expected, opener);
     }
@@ -1966,18 +1966,18 @@ Command Parser::parse_if() {
 void Parser::parse_do_group(Command& command) {
     if (!peek_keyword("do")) {
         const std::string kind = command.kind == CommandKind::Select ? "select"
-                                 : command.kind == CommandKind::For ? "for"
-                                                                    : "loop";
+                                 : command.kind == CommandKind::For  ? "for"
+                                                                     : "loop";
         fail("'" + kind + "' statement missing 'do' keyword", peek().span.begin);
     }
     expect_keyword("do");
     command.lists.push_back(parse_compound_list("done"));
     if (peek().kind == TokenKind::End) {
         const std::string kind = command.kind == CommandKind::Select ? "select"
-                                 : command.kind == CommandKind::For ? "for"
-                                                                    : "loop";
-        const bool conditional_loop = command.kind == CommandKind::While ||
-                                      command.kind == CommandKind::Until;
+                                 : command.kind == CommandKind::For  ? "for"
+                                                                     : "loop";
+        const bool conditional_loop =
+            command.kind == CommandKind::While || command.kind == CommandKind::Until;
         fail(conditional_loop ? "'" + kind + "' statement missing 'done'"
                               : "'" + kind + "' statement missing closing 'done'",
              peek().span.begin);
