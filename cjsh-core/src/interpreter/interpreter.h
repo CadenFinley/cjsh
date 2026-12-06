@@ -225,9 +225,10 @@ class ShellScriptInterpreter {
                                           std::string_view terminator, size_t line);
     int execute_expanded_pipeline(const syntax::Pipeline& pipeline, std::string_view source,
                                   std::string_view terminator, size_t pipeline_line);
-    void expand_arguments(
-        const syntax::Command& command, std::string_view source,
-        cjsh::FunctionRef<void(size_t, std::string, size_t, std::vector<size_t>)> emit);
+    void expand_arguments(const syntax::Command& command, std::string_view source,
+                          Command& prepared);
+    ProcessSubstitution prepare_process_substitution(const syntax::WordPart& part,
+                                                     std::string_view source);
 
     size_t current_line_number = 1;
     std::optional<int> last_substitution_exit_status;
@@ -285,7 +286,7 @@ class ShellScriptInterpreter {
                                             bool redirections_applied = false);
     std::vector<std::string> expand_word_fields(
         const syntax::Word& word, std::string_view source,
-        std::vector<std::vector<size_t>>* process_substitution_offsets = nullptr);
+        std::vector<ProcessSubstitution>* substitutions = nullptr);
     // expand_value_part writes nothing for this part, which an append already holds.
     const syntax::WordPart* skipped_part_ = nullptr;
     struct TreeNode {

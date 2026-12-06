@@ -292,6 +292,14 @@ case $actual in
     *) PASSED=$((PASSED + 1)) ;;
 esac
 
+actual=$("$CJSH_PATH" --no-config -c 'x=parent; cat <(x=child; printf "%s" "$x" | cat); echo ":$x"')
+if [ "$actual" = "child:parent" ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: process substitution variable scope produced <%s>\n' "$actual"
+    FAILED=$((FAILED + 1))
+fi
+
 # Each nested source contributes a second complete command to the path log.
 printf '%s\n' 'if true; then echo child; fi' > "$work/nested.cjsh"
 for script in '"$NESTED_SCRIPT"' 'cat <(if true; then echo child; fi)'; do

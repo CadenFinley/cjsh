@@ -73,7 +73,9 @@ enum class ProcessSubstitutionDestination : std::uint8_t {
     Redirection
 };
 
-struct ProcessSubstitutionLocation {
+struct ProcessSubstitution {
+    std::string spelling;
+    std::function<int()> execute;
     ProcessSubstitutionDestination destination = ProcessSubstitutionDestination::Argument;
     size_t index = 0;
     size_t byte_offset = 0;
@@ -89,8 +91,7 @@ struct Command {
     bool negate_pipeline = false;
 
     std::vector<CommandRedirection> redirection_order;
-    std::vector<std::string> process_substitutions;
-    std::vector<ProcessSubstitutionLocation> process_substitution_locations;
+    std::vector<ProcessSubstitution> process_substitutions;
 
     Command();
 

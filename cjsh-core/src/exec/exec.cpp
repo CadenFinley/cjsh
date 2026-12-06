@@ -388,14 +388,6 @@ std::string create_process_substitution_directory() {
     return created_directory;
 }
 
-void replace_all_instances(std::string& target, const std::string& from, const std::string& to) {
-    size_t pos = 0;
-    while ((pos = target.find(from, pos)) != std::string::npos) {
-        (void)target.replace(pos, from.length(), to);
-        pos += to.length();
-    }
-}
-
 ErrorType classify_filesystem_error(int err) {
     switch (err) {
         case ENOENT:
@@ -471,15 +463,6 @@ void prepare_single_command_child(bool monitor_mode, const std::array<int, 2>& l
         }
         close_output_pty(output_pty);
     }
-}
-
-bool replace_first_instance(std::string& target, const std::string& from, const std::string& to) {
-    size_t pos = target.find(from);
-    if (pos == std::string::npos) {
-        return false;
-    }
-    (void)target.replace(pos, from.length(), to);
-    return true;
 }
 
 std::atomic<int> g_command_not_found_handler_depth{0};
@@ -618,7 +601,7 @@ bool strip_temporary_env_assignments(
         auto erase_end = cmd.args.begin() +
                          static_cast<std::vector<std::string>::difference_type>(cmd_start_idx);
         (void)cmd.args.erase(cmd.args.begin(), erase_end);
-        for (auto& location : cmd.process_substitution_locations) {
+        for (auto& location : cmd.process_substitutions) {
             if (location.destination == ProcessSubstitutionDestination::Argument &&
                 location.index >= cmd_start_idx) {
                 location.index -= cmd_start_idx;
@@ -644,27 +627,10 @@ ProcessSubstitutionResources setup_process_substitutions(Command& cmd) {
         resources.directory_path = create_process_substitution_directory();
         resources.fifo_paths.reserve(cmd.process_substitutions.size());
         resources.child_pids.reserve(cmd.process_substitutions.size());
-        struct Replacement {
-            ProcessSubstitutionDestination destination;
-            size_t index;
-            size_t byte_offset;
-            std::string source;
-            std::string target;
-        };
-        std::vector<Replacement> replacements;
-        replacements.reserve(cmd.process_substitutions.size());
-
         for (size_t i = 0; i < cmd.process_substitutions.size(); ++i) {
-            const std::string& proc_sub = cmd.process_substitutions[i];
-
-            if (proc_sub.length() < 4 || proc_sub.back() != ')' ||
-                (proc_sub[0] != '<' && proc_sub[0] != '>') || proc_sub[1] != '(') {
-                throw std::runtime_error("cjsh: invalid process substitution: " + proc_sub);
-            }
-
-            bool is_input = proc_sub[0] == '<';
-            std::string command = proc_sub.substr(2, proc_sub.length() - 3);
-
+            const auto& substitution = cmd.process_substitutions[i];
+            const std::string& proc_sub = substitution.spelling;
+            const bool is_input = proc_sub.front() == '<';
             std::string fifo_path = resources.directory_path + "/fifo_" + std::to_string(i);
             if (mkfifo(fifo_path.c_str(), 0600) == -1) {
                 throw std::runtime_error("cjsh: failed to create FIFO for process substitution '" +
@@ -679,10 +645,8 @@ ProcessSubstitutionResources setup_process_substitutions(Command& cmd) {
             }
 
             if (pid == 0) {
-                const std::string substitution_label =
-                    command.empty() ? "process substitution" : command;
                 auto exit_with_error = [&](ErrorType type, const std::string& message) {
-                    child_exit_with_error(type, substitution_label, message);
+                    child_exit_with_error(type, proc_sub, message);
                 };
 
                 if (is_input) {
@@ -723,7 +687,7 @@ ProcessSubstitutionResources setup_process_substitutions(Command& cmd) {
 
                 int result = 0;
                 try {
-                    result = shell->execute(command);
+                    result = read_exit_code_or(substitution.execute());
                 } catch (...) {
                     exec_utils::exit_child_after_exception();
                 }
@@ -733,56 +697,26 @@ ProcessSubstitutionResources setup_process_substitutions(Command& cmd) {
             resources.child_pids.push_back(pid);
             resources.fifo_paths.push_back(fifo_path);
             resources.inputs.push_back(is_input);
-
-            if (i < cmd.process_substitution_locations.size()) {
-                const auto& location = cmd.process_substitution_locations[i];
-                replacements.push_back({location.destination, location.index, location.byte_offset,
-                                        proc_sub, fifo_path});
-            } else {
-                // The legacy parser does not retain field offsets.
-                bool replaced_arg = false;
-                for (auto& arg : cmd.args) {
-                    if (replace_first_instance(arg, proc_sub, fifo_path)) {
-                        replaced_arg = true;
-                        break;
-                    }
-                }
-
-                for (auto& redirection : cmd.redirection_order) {
-                    (void)replace_first_instance(redirection.value, proc_sub, fifo_path);
-                }
-
-                if (!replaced_arg) {
-                    for (auto& arg : cmd.args) {
-                        replace_all_instances(arg, proc_sub, fifo_path);
-                    }
-                }
-            }
         }
-        std::sort(replacements.begin(), replacements.end(), [](const auto& lhs, const auto& rhs) {
-            if (lhs.destination != rhs.destination) {
-                return lhs.destination < rhs.destination;
-            }
-            if (lhs.index != rhs.index) {
-                return lhs.index < rhs.index;
-            }
-            return lhs.byte_offset > rhs.byte_offset;
+        // Replace each field from right to left to preserve its original byte offsets.
+        std::vector<size_t> order;
+        for (size_t i = 0; i < cmd.process_substitutions.size(); ++i) {
+            order.push_back(i);
+        }
+        std::sort(order.begin(), order.end(), [&](size_t left, size_t right) {
+            return cmd.process_substitutions[left].byte_offset >
+                   cmd.process_substitutions[right].byte_offset;
         });
-        for (const auto& replacement : replacements) {
-            std::string* target = nullptr;
-            if (replacement.destination == ProcessSubstitutionDestination::Argument &&
-                replacement.index < cmd.args.size()) {
-                target = &cmd.args[replacement.index];
-            } else if (replacement.destination == ProcessSubstitutionDestination::Redirection &&
-                       replacement.index < cmd.redirection_order.size()) {
-                target = &cmd.redirection_order[replacement.index].value;
-            }
-            if (target == nullptr || replacement.byte_offset > target->size() ||
-                target->compare(replacement.byte_offset, replacement.source.size(),
-                                replacement.source) != 0) {
+        for (const size_t i : order) {
+            const auto& slot = cmd.process_substitutions[i];
+            auto& field = slot.destination == ProcessSubstitutionDestination::Argument
+                              ? cmd.args.at(slot.index)
+                              : cmd.redirection_order.at(slot.index).value;
+            if (slot.byte_offset > field.size() ||
+                field.compare(slot.byte_offset, slot.spelling.size(), slot.spelling) != 0) {
                 throw std::runtime_error("cjsh: invalid process substitution destination");
             }
-            target->replace(replacement.byte_offset, replacement.source.size(), replacement.target);
+            field.replace(slot.byte_offset, slot.spelling.size(), resources.fifo_paths[i]);
         }
     } catch (...) {
         // roll back helpers already launched before propagating a partial setup
