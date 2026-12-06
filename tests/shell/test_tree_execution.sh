@@ -919,6 +919,8 @@ alias left=right right=left; left 2>/dev/null; printf "status=%s" "$?"' native
 
 check "an escaped quote matches a literal suffix" "abc" \
     "v=\"abcd'\"; printf '%s' \"\${v%d\\'}\"" 'command file stdin'
+check "single quotes in a quoted default retain nested expansions" "'a b'" \
+    "v='a b'; unset missing; echo \"\${missing:-'\$v'}\"" 'command file stdin'
 check_tree "a computed substring offset reads its parsed value" "bc" 'v=abc; i=1; printf "%s" "${v:$i}"' native
 
 check_tree "a descriptor moves after duplication" 'msg

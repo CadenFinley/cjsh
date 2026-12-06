@@ -841,7 +841,20 @@ WordPart Parser::scan_braced_parameter(size_t begin, size_t body, bool in_double
             ++pos_;
             break;
         }
-        if (ch == '\'' && !quotes_literal) {
+        if (ch == '\'' && in_double_quotes && !pattern && !quotes_literal) {
+            const size_t opening = pos_++;
+            while (pos_ < source_.size() && source_[pos_] != '\'') {
+                if (source_[pos_] == '$' || source_[pos_] == '`' || source_[pos_] == '\\') {
+                    scan_nested_construct(part.parts, true);
+                } else {
+                    ++pos_;
+                }
+            }
+            const bool matched =
+                pos_ < source_.size() || !unterminated("unterminated single quote", opening);
+            pos_ = std::min(pos_ + 1, source_.size());
+            record(RegionKind::SingleQuoted, {opening, pos_}, matched);
+        } else if (ch == '\'' && !quotes_literal) {
             part.parts.push_back(scan_single_quoted(pos_, WordPartKind::SingleQuoted));
         } else if (ch == '\'') {
             ++pos_;
@@ -1839,8 +1852,7 @@ Command Parser::parse_function(size_t begin, const Token& name, bool keyword) {
     const Token& body = peek();
     const bool compact_brace = body.kind == TokenKind::Word && body.literal &&
                                body.text.size() > 1 && body.text.front() == '{';
-    const bool compound = compact_brace ||
-                          (body.kind == TokenKind::Operator && body.text == "(") ||
+    const bool compound = compact_brace || (body.kind == TokenKind::Operator && body.text == "(") ||
                           (body.kind == TokenKind::Word && body.literal &&
                            (is_one_of(body.text, {"{", "if", "while", "until", "for", "case"}) ||
                             (rules_.select_loop && body.text == "select") ||
