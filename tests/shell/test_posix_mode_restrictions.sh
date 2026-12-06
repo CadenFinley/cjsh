@@ -126,6 +126,15 @@ run_expect_posix_code "arithmetic command disabled" '((1 + (2)))' "POSIX015"
 run_expect_posix_code "[[ forbidden" "[[ 1 == 1 ]]" "POSIX001"
 run_expect_posix_code "function keyword disabled" "function foo { :; }; foo" "POSIX002"
 run_expect_posix_code "array assignment disabled" "arr=(1 2)" "POSIX005"
+log_test "an invalid array assignment after a scalar prefix"
+output=$("$SHELL_TO_TEST" --posix -c 'a=x b[0+]=y c=z
+echo $a $b $c' 2>&1)
+status=$?
+if [ "$status" -eq 2 ] && [ "$output" = "cjsh: assignment: syntax error: [POSIX005] Arrays are disabled in POSIX mode" ]; then
+    pass
+else
+    fail "Expected status 2 and the POSIX005 error, got status=$status output=$output"
+fi
 run_expect_posix_code "+= assignment disabled" "x=1; x+=2" "POSIX006"
 run_expect_posix_code "|& pipeline disabled" "echo hi |& cat" "POSIX007"
 run_expect_posix_code "&^ auto-background disabled" "true &^" "POSIX012"

@@ -2589,11 +2589,18 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(const syntax::Co
         if (pending_assignment_exit_status) {
             substitution_status = pending_assignment_exit_status;
         }
+        if (config::is_posix_mode() &&
+            (append || normalized_target.find('[') != std::string::npos)) {
+            print_error({ErrorType::SYNTAX_ERROR, "assignment",
+                         append ? "[POSIX006] += assignments are disabled in POSIX mode"
+                                : "[POSIX005] Arrays are disabled in POSIX mode",
+                         {}});
+            return set_last_status(cjsh_env::posix_error_exit(2));
+        }
         // A readonly target reports its error and ends the command.
         if (readonly_manager_is(name)) {
             return set_last_status(handle_env_assignment({assignments[i]}));
         }
-        const std::string normalized_target = normalize_assignment_target(target, append);
         if (!variable_manager.assign_variable(
                 normalized_target, assignments[i].substr(assignments[i].find('=') + 1), append)) {
             return set_last_status(handle_env_assignment({assignments[i]}));
