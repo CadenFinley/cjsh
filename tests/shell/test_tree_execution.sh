@@ -860,6 +860,20 @@ for script in 'set -u; echo $y | cat; echo no' 'set -u; { v=$w; echo no; }' 'set
     done
 done
 
+# C4: for words expand from their parts. An expansion error is reported, and
+# the loop gives the error status of cjsh (2, as in dash).
+check_tree "for words from word parts" "<a><b><a b><><p><q r><p><q><r>" 'x="a b"; set -- p "q r"; for i in $x "$x" "" "$@" $@; do printf "<%s>" "$i"; done; echo'
+for dialect in "" --posix; do
+    actual=$("$CJSH_PATH" --no-config $dialect -c '( for i in $((1/0)); do :; done ); echo $?' 2>&1 < /dev/null)
+    case $actual in
+        *"Division by zero"*2) PASSED=$((PASSED + 1)) ;;
+        *)
+            printf 'FAIL: an error in a for word (%s): <%s>\n' "${dialect:-native}" "$actual"
+            FAILED=$((FAILED + 1))
+            ;;
+    esac
+done
+
 # C4: appending to a long string takes a time in proportion to the suffix. The
 # legacy expansion copied the whole value several times for each append: twice the
 # appends took about 3.5 times as long. Compare two runs on this machine.

@@ -61,6 +61,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ### Fixed
 
+- The words of a `for` or `select` loop expand from the syntax tree. An expansion error in them is reported. Before this change, `for i in $((1/0))` ran no iteration and gave status 0.
 - With `set -u`, an unset parameter in a pipeline or a positional parameter past `$#` is an error that ends the script. Before this change, native mode printed `echo $y | cat` as `$y`, and `$2` expanded to nothing.
 - In native mode, `${u:-'$HOME'}` gives `$HOME`, as in bash. Before this change, native mode expanded each `$name` in the value of `${…}` a second time.
 - The words of a simple command expand from the syntax tree in both dialects: parameters, `$@`, `$*`, command substitutions, arithmetic, quotes, `$'…'`, and a leading `~`. IFS splits only the results of unquoted expansions, as POSIX specifies. Before this change, `IFS=:; set -- a:b:c` gave three parameters, and native mode dropped a parameter next to a quoted part, as in `x$x`.

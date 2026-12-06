@@ -75,6 +75,8 @@
 
 namespace {
 
+bool word_fields_supported(const syntax::Word& word, std::string_view source);
+
 // A change to the source text of a pipeline before it goes to the legacy executor.
 // With keep set, the text stays as written. Otherwise, it becomes replacement.
 struct Edit {
@@ -1041,6 +1043,16 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
             std::vector<std::string> items;
             if (!command.has_in) {
                 items = flags::get_positional_parameters();
+            } else if (std::all_of(command.words.begin(), command.words.end(),
+                                   [&](const syntax::Word& word) {
+                                       return word_fields_supported(word, source);
+                                   })) {
+                // The words expand from their parts, as the words of a simple command.
+                for (const auto& word : command.words) {
+                    for (auto& field : expand_word_fields(word, source)) {
+                        items.push_back(std::move(field));
+                    }
+                }
             } else if (!command.words.empty()) {
                 std::vector<Edit> edits;
                 EditCollector(source, edits).words(command.words);
