@@ -2631,13 +2631,17 @@ bool can_expand_arguments(const syntax::Command& command, std::string_view sourc
         }
         literal.append(source.substr(part.span.begin, part.span.end - part.span.begin));
     }
-    const bool computed = literal.empty() || literal.find_first_of("*?[{") != std::string::npos ||
+    const bool computed = literal.empty() ||
+                          (literal != "[" && literal.find_first_of("*?[{") != std::string::npos) ||
                           !tilde_prefix(name, source).empty();
     if (computed && (!accepts_computed_name || !word_fields_supported(name, source))) {
         return false;
     }
-    if (literal == "time" || literal == "coproc" || literal == "let" || literal == "exec" ||
-        literal == "builtin" || literal == "command") {
+    if (literal == "time" || literal == "coproc" || literal == "let") {
+        return false;
+    }
+    const bool wrapper = literal == "command" || literal == "builtin" || literal == "exec";
+    if (wrapper && !accepts_computed_name) {
         return false;
     }
     const bool declaration = declaration_utility(literal);
@@ -2656,14 +2660,14 @@ bool can_expand_arguments(const syntax::Command& command, std::string_view sourc
     }
     for (size_t i = 1; i < command.words.size(); ++i) {
         const auto& word = command.words[i];
-        if (computed || declaration) {
+        if (computed || declaration || wrapper) {
             const auto text = source.substr(word.span.begin, word.span.end - word.span.begin);
             if (declaration && text.find('=') == std::string_view::npos &&
                 text.find_first_of("$`") != std::string_view::npos) {
                 return false;
             }
             if (text.find('=') != std::string_view::npos) {
-                if (!assignment_prefix(word, source) || !scalar_supported(word)) {
+                if (wrapper || !assignment_prefix(word, source) || !scalar_supported(word)) {
                     return false;
                 }
                 if (declaration) {
