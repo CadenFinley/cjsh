@@ -211,6 +211,30 @@ else
     FAILED=$((FAILED + 1))
 fi
 
+actual=$("$CJSH_PATH" --no-config -c 'i=2; arr[$i]=x; arr[$((i+1))]=y; declare -A m; k="a b"; m["$k"]=ok; echo "${arr[2]}|${arr[3]}|${m[a b]}|${!arr[@]}"')
+if [ "$actual" = "x|y|ok|2 3" ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: dynamic assignment targets produced <%s>\n' "$actual"
+    FAILED=$((FAILED + 1))
+fi
+
+actual=$("$CJSH_PATH" --no-config -c 'set -x; x=1; x+=2; printf "v=%s\n" "$x"' 2>&1)
+if [ "$actual" = "$(printf '+ printf v=%%s\\n 12\nv=12')" ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: traced assignments produced <%s>\n' "$actual"
+    FAILED=$((FAILED + 1))
+fi
+
+actual=$("$CJSH_PATH" --no-config --posix -c 'set -a; x=ok; sh -c "printf %s \\$x"' 2>&1)
+if [ "$actual" = ok ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: allexport assignment produced <%s>\n' "$actual"
+    FAILED=$((FAILED + 1))
+fi
+
 check "scalar special parameters preserve separators and process IDs" "a b::c
 yes" 'set -- "a b" "" c; IFS=:; v="$*"; printf "%s\\n" "$v"; p=$$; : & j=$!; [ "$p" = "$$" ] && [ "$j" = "$!" ] && echo yes; wait "$j"' "command file stdin"
 check "a compound pipeline keeps marker bytes and exit status" "3

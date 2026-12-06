@@ -327,7 +327,8 @@ class ShellScriptInterpreter {
     // Run a command that has only assignments from its word parts. No value when the
     // command needs the legacy bridge.
     std::optional<int> try_tree_assignments(const syntax::Command& command,
-                                            std::string_view source);
+                                           std::string_view source,
+                                           bool redirections_applied = false);
     // Expand a word into fields: field splitting of unquoted expansions and pathname
     // expansion. Call only when word_fields_supported is true for the word.
     std::vector<std::string> expand_word_fields(const syntax::Word& word, std::string_view source);

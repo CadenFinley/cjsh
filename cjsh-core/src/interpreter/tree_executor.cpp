@@ -2422,16 +2422,11 @@ bool ShellScriptInterpreter::expand_word_value(const syntax::Word& word, std::st
 }
 
 std::optional<int> ShellScriptInterpreter::try_tree_assignments(const syntax::Command& command,
-                                                                std::string_view source) try {
+                                                                std::string_view source,
+                                                                bool redirections_applied) try {
     if (command.kind != syntax::CommandKind::Simple || command.assignments.empty() ||
-        !command.words.empty() || !command.redirections.empty()) {
+        !command.words.empty() || (!command.redirections.empty() && !redirections_applied)) {
         return std::nullopt;
-    }
-    // These options trace, check, or skip the command in the legacy executor.
-    for (const auto option : {ShellOption::Xtrace, ShellOption::Allexport}) {
-        if (shell->get_shell_option(option)) {
-            return std::nullopt;
-        }
     }
     const auto& parts = command.assignments.front().parts;
     if (!config::is_posix_mode() && command.assignments.size() == 1 && parts.size() == 2 &&
@@ -2472,6 +2467,7 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(const syntax::Co
     }
     std::vector<std::string> assignments;
     std::vector<bool> append_targets;
+    std::vector<bool> dynamic_targets;
     bool extended_target = false;
     for (const auto& word : command.assignments) {
         const auto literal = source.substr(word.span.begin, word.span.end - word.span.begin);
@@ -2494,12 +2490,11 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(const syntax::Co
             }
         };
         const size_t equals_offset = word.span.begin + equals;
-        if (std::any_of(word.parts.begin(), word.parts.end(), [&](const auto& part) {
+        const bool dynamic_target = std::any_of(
+            word.parts.begin(), word.parts.end(), [&](const auto& part) {
                 return part.span.begin < equals_offset &&
                        has_dynamic_target_part(has_dynamic_target_part, part);
-            })) {
-            return std::nullopt;
-        }
+            });
         std::string target(literal.substr(0, equals));
         bool append = false;
         target = normalize_assignment_target(std::move(target), append);
@@ -2510,6 +2505,7 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(const syntax::Co
         extended_target = extended_target || append || target.find('[') != std::string::npos;
         assignments.emplace_back(literal.substr(0, equals + 1));
         append_targets.push_back(append);
+        dynamic_targets.push_back(dynamic_target);
     }
     // The status of the last command substitution becomes the status of the command.
     last_substitution_exit_status.reset();
@@ -2576,8 +2572,27 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(const syntax::Co
         const syntax::Word& word = command.assignments[i];
         const std::string target = assignments[i].substr(0, assignments[i].size() - 1);
         bool append = append_targets[i];
-        const std::string name =
-            assignment_target_base_name(normalize_assignment_target(target, append));
+        std::string expanded_target = target;
+        if (dynamic_targets[i]) {
+            syntax::Word target_word = word;
+            const size_t end = word.span.begin + assignments[i].size() - 1;
+            target_word.span.end = end;
+            target_word.parts.erase(
+                std::remove_if(target_word.parts.begin(), target_word.parts.end(),
+                               [end](const auto& part) { return part.span.begin >= end; }),
+                target_word.parts.end());
+            if (!target_word.parts.empty() && target_word.parts.back().span.end > end) {
+                target_word.parts.back().span.end = end;
+            }
+            expanded_target.clear();
+            if (!expand_word_value(target_word, source, target_word.span.begin, expanded_target) ||
+                parameter_expansion_failed()) {
+                return set_last_status(1);
+            }
+        }
+        const std::string normalized_target =
+            normalize_assignment_target(expanded_target, append);
+        const std::string name = assignment_target_base_name(normalized_target);
         if (!expand_word_value(word, source, word.span.begin + assignments[i].size(),
                                assignments[i]) ||
             parameter_expansion_failed()) {
