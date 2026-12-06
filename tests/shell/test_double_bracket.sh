@@ -87,7 +87,8 @@ else
     fail_test "mixed quotes and variables in an extended glob"
 fi
 
-diagnostic=$("$CJSH_PATH" --no-config -c 'name=[[; $name foo == foo ]]' 2>&1)
+comparison_dir=$(mktemp -d) || exit 1
+diagnostic=$(PATH="$comparison_dir" "$CJSH_PATH" --no-config --no-system-paths -c 'name=[[; $name foo == foo ]]' 2>&1)
 if [ "$?" -eq 127 ] && printf '%s\n' "$diagnostic" | grep -Fq '[[: command not found'; then
     pass_test "expanded command name uses command lookup"
 else
@@ -116,7 +117,6 @@ else
     fail_test "string comparisons preserve operand quotes and skip unused operands"
 fi
 
-comparison_dir=$(mktemp -d) || exit 1
 if LC_ALL=C "$CJSH_PATH" --no-config -c 'cd "$1" && [[ a < z ]] && [[ z > a ]] && ! [[ z < a ]] && ! [[ a > z ]] && ! [[ a < a ]] && ! [[ a > a ]]' script "$comparison_dir" &&
    [ ! -e "$comparison_dir/a" ] && [ ! -e "$comparison_dir/z" ]; then
     pass_test "double bracket string ordering"
