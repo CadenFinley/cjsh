@@ -1703,6 +1703,25 @@ std::string_view tilde_prefix(const syntax::Word& word, std::string_view source)
         return {};
     }
     if (text.find('/') == std::string_view::npos && word.parts.size() > 1) {
+        size_t next = 1;
+        while (next < word.parts.size() && word.parts[next].kind == syntax::WordPartKind::Escape &&
+               source.substr(word.parts[next].span.begin,
+                             word.parts[next].span.end - word.parts[next].span.begin) == "\\\n") {
+            ++next;
+        }
+        if (next == word.parts.size()) {
+            return text;
+        }
+        if (word.parts[next].kind == syntax::WordPartKind::Literal) {
+            const auto suffix = source.substr(word.parts[next].span.begin,
+                                              word.parts[next].span.end - word.parts[next].span.begin);
+            return !suffix.empty() && suffix.front() == '/' ? text : std::string_view{};
+        }
+        if (!config::is_posix_mode() && word.parts[next].kind == syntax::WordPartKind::Escape &&
+            source.substr(word.parts[next].span.begin,
+                          word.parts[next].span.end - word.parts[next].span.begin) == "\\/") {
+            return text;
+        }
         return {};
     }
     return text.substr(0, std::min(text.find('/'), text.size()));
