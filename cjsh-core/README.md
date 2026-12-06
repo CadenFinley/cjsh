@@ -43,7 +43,7 @@ and the [test guide](../tests/README.md) for regression-test placement.
 | --- | --- |
 | `cjsh.cpp` | Process entry point, startup orchestration, and invocation dispatch |
 | `core/` | Shell state, main loop, environment/startup files, signals, job control, prompts, hooks, browser, and agent mode |
-| `parser/` | Tokenization, quote/delimiter tracking, command and pipeline parsing, and word expansion |
+| `parser/` | Alias and history expansion, quote tracking, and filename matching |
 | `syntax/` | The lexer, syntax tree, parser, and dialect grammar rules for syntax checks and execution. |
 | `interpreter/` | Script/control-flow evaluation, functions, variable scopes, arithmetic, substitutions, and pattern matching |
 | `exec/` | Process launch, pipelines, redirections, waits, execution errors, and execution-side job handling |
