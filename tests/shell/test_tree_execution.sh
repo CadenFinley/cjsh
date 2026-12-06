@@ -182,6 +182,7 @@ echo d' "command file stdin"
 check "a background command accepts a trailing semicolon" "done" 'true &; wait; echo done' "command file stdin"
 check "a compound pipeline keeps marker bytes and exit status" "3
 1" 'set -o pipefail; { printf "\\036x\\037"; false; } | wc -c | tr -d " "; echo $?' 'command file stdin'
+check "declarations preserve scalar operands of a computed name" "<a b><*>" 'v="a b"; cmd=export; "$cmd" first=$v second="*"; printf "<%s><%s>" "$first" "$second"' "command file stdin"
 check "computed command names expand into fields once" "<a b>
 <>
 ok" 'cmd="printf <%s>\\n"; $cmd "a b" ""; empty=; $empty printf ok' 'command file stdin'

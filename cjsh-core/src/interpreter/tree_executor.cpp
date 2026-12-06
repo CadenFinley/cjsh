@@ -891,7 +891,12 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
                                    });
                     })) {
                 next_block_line_base = pipeline_line;
-                last_code = with_validated_input({}, false, true, nullptr, [&](bool) {
+                std::vector<std::string> validation_lines;
+                if (!next_block_validation) {
+                    validation_lines.push_back(
+                        render(source, pipeline.span.begin, pipeline.span.end, edits));
+                }
+                last_code = with_validated_input(validation_lines, false, true, nullptr, [&](bool) {
                     if (auto signal =
                             shell_script_interpreter::detail::collect_pending_signal_exit_code()) {
                         return set_last_status(*signal);
@@ -2359,17 +2364,24 @@ std::string single_quoted(std::string_view text) {
     return out;
 }
 
-// Commands whose words the legacy executor reads in a special way, such as
-// declaration utilities that do not split an assignment operand.
-bool reads_words_specially(std::string_view name) {
-    constexpr std::array special_commands{
-        std::string_view{"export"},  std::string_view{"local"},    std::string_view{"declare"},
-        std::string_view{"typeset"}, std::string_view{"readonly"}, std::string_view{"command"},
-        std::string_view{"builtin"}, std::string_view{"coproc"},   std::string_view{"alias"},
-        std::string_view{"unalias"}, std::string_view{"eval"},     std::string_view{"let"},
-        std::string_view{"time"},    std::string_view{"exec"}};
-    return std::any_of(special_commands.begin(), special_commands.end(),
-                       [name](std::string_view special) { return name == special; });
+bool declaration_utility(std::string_view name) {
+    return name == "export" || name == "local" || name == "declare" || name == "typeset" ||
+           name == "readonly";
+}
+
+// Return the length of an unquoted scalar assignment prefix.
+size_t assignment_prefix(const syntax::Word& word, std::string_view source) {
+    if (word.parts.empty() || word.parts.front().kind != syntax::WordPartKind::Literal) {
+        return 0;
+    }
+    const auto first = word.parts.front().span;
+    const auto literal = source.substr(first.begin, first.end - first.begin);
+    const size_t equals = literal.find('=');
+    if (equals == std::string_view::npos ||
+        !is_valid_identifier(std::string(literal.substr(0, equals)))) {
+        return 0;
+    }
+    return equals + 1;
 }
 
 }  // namespace
@@ -2621,38 +2633,44 @@ bool can_expand_arguments(const syntax::Command& command, std::string_view sourc
     }
     const bool computed = literal.empty() || literal.find_first_of("*?[{") != std::string::npos ||
                           !tilde_prefix(name, source).empty();
-    if (computed) {
-        if (!accepts_computed_name || !word_fields_supported(name, source)) {
-            return false;
-        }
-        // A computed declaration utility can require scalar expansion for assignment operands.
-        for (size_t i = 1; i < command.words.size(); ++i) {
-            const auto span = command.words[i].span;
-            if (source.substr(span.begin, span.end - span.begin).find('=') !=
-                std::string_view::npos) {
-                return false;
-            }
-        }
-    } else if (reads_words_specially(literal)) {
+    if (computed && (!accepts_computed_name || !word_fields_supported(name, source))) {
         return false;
     }
+    if (literal == "time" || literal == "coproc" || literal == "let" || literal == "exec" ||
+        literal == "builtin" || literal == "command") {
+        return false;
+    }
+    const bool declaration = declaration_utility(literal);
+    if (declaration && !accepts_computed_name) {
+        return false;
+    }
+    const auto scalar_supported = [&](const syntax::Word& word) {
+        return std::all_of(word.parts.begin(), word.parts.end(), [&](const auto& part) {
+            return value_part_supported(part, source, false);
+        });
+    };
     for (const auto& word : command.assignments) {
-        const std::string_view text =
-            source.substr(word.span.begin, word.span.end - word.span.begin);
-        const size_t equals = text.find('=');
-        if (word.parts.empty() || word.parts.front().kind != syntax::WordPartKind::Literal ||
-            equals == std::string_view::npos || equals == 0 || text[equals - 1] == '+' ||
-            !is_valid_identifier(std::string(text.substr(0, equals))) ||
-            word.parts.front().span.end < word.span.begin + equals + 1 ||
-            !std::all_of(
-                word.parts.begin(), word.parts.end(),
-                [&](const syntax::WordPart& part) {
-                    return value_part_supported(part, source, false);
-                })) {
+        if (assignment_prefix(word, source) == 0 || !scalar_supported(word)) {
             return false;
         }
     }
     for (size_t i = 1; i < command.words.size(); ++i) {
+        const auto& word = command.words[i];
+        if (computed || declaration) {
+            const auto text = source.substr(word.span.begin, word.span.end - word.span.begin);
+            if (declaration && text.find('=') == std::string_view::npos &&
+                text.find_first_of("$`") != std::string_view::npos) {
+                return false;
+            }
+            if (text.find('=') != std::string_view::npos) {
+                if (!assignment_prefix(word, source) || !scalar_supported(word)) {
+                    return false;
+                }
+                if (declaration) {
+                    continue;
+                }
+            }
+        }
         if (!word_fields_supported(command.words[i], source)) {
             return false;
         }
@@ -2665,20 +2683,35 @@ bool can_expand_arguments(const syntax::Command& command, std::string_view sourc
 void ShellScriptInterpreter::expand_arguments(
     const syntax::Command& command, std::string_view source,
     cjsh::FunctionRef<void(size_t, std::string, size_t)> emit) {
-    for (const auto& word : command.assignments) {
-        const auto text = source.substr(word.span.begin, word.span.end - word.span.begin);
-        const size_t prefix = text.find('=') + 1;
-        std::string value(text.substr(0, prefix));
+    const auto emit_assignment = [&](const syntax::Word& word, size_t prefix) {
+        std::string value(source.substr(word.span.begin, prefix));
         (void)expand_word_value(word, source, word.span.begin + prefix, value);
         emit(word.span.begin, std::move(value), prefix);
+    };
+    for (const auto& word : command.assignments) {
+        emit_assignment(word, assignment_prefix(word, source));
     }
     const auto& name = command.words.front();
-    for (auto& field : expand_word_fields(name, source)) {
+    auto names = expand_word_fields(name, source);
+    bool found_name = !names.empty();
+    bool declaration = found_name && declaration_utility(names.front());
+    for (auto& field : names) {
         const size_t length = field.size();
         emit(name.span.begin, std::move(field), length);
     }
     for (size_t i = 1; i < command.words.size(); ++i) {
+        if (declaration) {
+            const size_t prefix = assignment_prefix(command.words[i], source);
+            if (prefix) {
+                emit_assignment(command.words[i], prefix);
+                continue;
+            }
+        }
         for (auto& field : expand_word_fields(command.words[i], source)) {
+            if (!found_name) {
+                found_name = true;
+                declaration = declaration_utility(field);
+            }
             emit(command.words[i].span.begin, std::move(field), 0);
         }
     }
