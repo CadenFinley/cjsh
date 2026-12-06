@@ -398,6 +398,15 @@ std::vector<std::string> build_command_suggestions(const std::string& command_na
 
 }  // namespace
 
+void ShellScriptInterpreter::check_expansion_signals() {
+    if (auto signal = collect_pending_signal_exit_code()) {
+        throw make_signal_exit_exception(*signal);
+    }
+    if (SignalHandler::startup_interrupted() && !SignalHandler::executing_trap()) {
+        throw make_signal_exit_exception(128 + SIGINT);
+    }
+}
+
 // Translate expansion and evaluation failures into shell diagnostics and statuses.
 // preserve signal-unwind results before classifying ordinary runtime messages.
 int ShellScriptInterpreter::handle_runtime_exception(const std::string& text,
@@ -2664,9 +2673,7 @@ std::string ShellScriptInterpreter::expand_all_substitutions(
         // long expansion scans need signal safe points too. unwind through the
         // internal status exception because this function returns text, not a status.
         if ((i & 255U) == 0U) {
-            if (auto signal_exit = collect_pending_signal_exit_code()) {
-                throw make_signal_exit_exception(*signal_exit);
-            }
+            check_expansion_signals();
         }
 
         // output already protected by substitution is data, not fresh shell syntax.

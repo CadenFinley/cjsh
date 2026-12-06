@@ -1906,6 +1906,7 @@ bool ShellScriptInterpreter::expand_value_part(const syntax::WordPart& part,
                 part.kind == syntax::WordPartKind::Backquote
                     ? part.unescaped_text
                     : std::string(text.substr(0, text.size() - 1).substr(text.find('(') + 1)));
+            check_expansion_signals();
             last_substitution_exit_status = status;
             pending_assignment_exit_status = status;
             out += value;

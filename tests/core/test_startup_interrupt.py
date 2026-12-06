@@ -157,11 +157,13 @@ class StartupInterruptTests(unittest.TestCase):
     def test_command_substitution_is_interruptible(self) -> None:
         command = self.slow_command().replace('printf "STARTUP-READY\\n"',
                                              'printf "STARTUP-READY\\n" >&2')
-        for template in ("value=$(%s)", "printf 'expanded %%s\\n' \"$(%s)\""):
+        for template in ("value=$(%s)", "printf 'expanded %%s\\n' \"$(%s)\"",
+                         "printf 'expanded %%s\\n' \"$(%s)\" > \"$HOME/outer-output\""):
             with self.subTest(template=template):
                 session, home = self.session(".cjshenv", template % command, "-l")
                 self.assert_cancelled(session, home)
                 self.assertNotIn(b"expanded", session.output)
+                self.assertFalse((home / "outer-output").exists())
 
     def test_signal_to_shell_interrupts_foreground_child(self) -> None:
         session, home = self.session(".cjshenv", self.slow_command(), "-l")

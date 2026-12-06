@@ -267,6 +267,7 @@ class ShellScriptInterpreter {
     int evaluate_logical_condition_internal(const std::string& condition,
                                             cjsh::FunctionRef<int(const std::string&)> executor);
 
+    static void check_expansion_signals();
     std::string expand_all_substitutions(const std::string& input,
                                          cjsh::FunctionRef<int(const std::string&)> executor,
                                          bool command_context = false);
