@@ -32,6 +32,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cstddef>
 #include <cstdlib>
 #include <cstring>
@@ -827,6 +828,7 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
                     }
                     // The tree expands the words, and the bridge gets quoted fields.
                     std::vector<std::string> redirections;
+                    redirections.reserve(command.redirections.size());
                     for (const auto& redirection : command.redirections) {
                         redirections.push_back(
                             render(source, redirection.span.begin, redirection.span.end, edits));
@@ -1353,13 +1355,12 @@ bool value_part_supported(const syntax::WordPart& part, std::string_view source,
 // bash always sets these variables. cjsh does not set them yet, and before C4
 // set -u did not report them in native mode.
 bool is_bash_dynamic_variable(std::string_view name) {
-    for (const std::string_view dynamic :
-         {"PPID", "RANDOM", "LINENO", "SECONDS", "UID", "EUID", "BASHPID", "OPTIND"}) {
-        if (name == dynamic) {
-            return true;
-        }
-    }
-    return false;
+    constexpr std::array dynamic_variables{
+        std::string_view{"PPID"},    std::string_view{"RANDOM"}, std::string_view{"LINENO"},
+        std::string_view{"SECONDS"}, std::string_view{"UID"},    std::string_view{"EUID"},
+        std::string_view{"BASHPID"}, std::string_view{"OPTIND"}};
+    return std::any_of(dynamic_variables.begin(), dynamic_variables.end(),
+                       [name](std::string_view dynamic) { return name == dynamic; });
 }
 
 // With set -u, an unset parameter is an error that ends a non-interactive shell.
@@ -1894,14 +1895,14 @@ std::string single_quoted(std::string_view text) {
 // Commands whose words the legacy executor reads in a special way, such as
 // declaration utilities that do not split an assignment operand.
 bool reads_words_specially(std::string_view name) {
-    for (const std::string_view special :
-         {"export", "local", "declare", "typeset", "readonly", "command", "builtin", "coproc",
-          "alias", "unalias", "eval", "let", "time", "exec"}) {
-        if (name == special) {
-            return true;
-        }
-    }
-    return false;
+    constexpr std::array special_commands{
+        std::string_view{"export"}, std::string_view{"local"}, std::string_view{"declare"},
+        std::string_view{"typeset"}, std::string_view{"readonly"}, std::string_view{"command"},
+        std::string_view{"builtin"}, std::string_view{"coproc"}, std::string_view{"alias"},
+        std::string_view{"unalias"}, std::string_view{"eval"}, std::string_view{"let"},
+        std::string_view{"time"}, std::string_view{"exec"}};
+    return std::any_of(special_commands.begin(), special_commands.end(),
+                       [name](std::string_view special) { return name == special; });
 }
 
 }  // namespace
