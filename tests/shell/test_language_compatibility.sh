@@ -150,6 +150,41 @@ run_expect_output "named coprocesses execute nested conditional commands" \
     'coproc WORKER { read line; if [ "$line" = ping ]; then printf "reply:%s\n" "$line"; else exit 7; fi; }; echo ping >&${WORKER[1]}; read -u ${WORKER[0]} reply; wait "$WORKER_PID"; printf "%s|%s" "$reply" "$?"' \
     'reply:ping|0'
 
+REDIR_FILE=$(mktemp "${TMPDIR:-/tmp}/cjsh-redirection.XXXXXX")
+run_expect_output "expanded descriptor operands preserve left-to-right redirections" \
+    "fd=3; sh -c 'printf out; printf err >&2' 3> '$REDIR_FILE' 2>&1 >&\$fd" \
+    'err'
+if [ "$(cat "$REDIR_FILE")" = "out" ]; then
+    pass_test "expanded descriptor redirection order"
+else
+    fail_test "expanded descriptor redirection order"
+fi
+run_expect_output "expanded descriptor operands close the target" \
+    'fd=-; sh -c "printf hidden" >&$fd; printf visible' \
+    'visible'
+
+run_expect_output "expanded output descriptor operands accept filenames" \
+    "target='$REDIR_FILE'; sh -c 'printf out; printf err >&2' >&\$target" \
+    ''
+if [ "$(cat "$REDIR_FILE")" = "outerr" ]; then
+    pass_test "expanded >& filename merges stdout and stderr"
+else
+    fail_test "expanded >& filename merges stdout and stderr"
+fi
+rm -f "$REDIR_FILE"
+
+if "$CJSH_PATH" -c 'fd=99999; echo invalid >&$fd' >/dev/null 2>&1; then
+    fail_test "expanded descriptor operands reject invalid descriptors"
+else
+    pass_test "expanded descriptor operands reject invalid descriptors"
+fi
+
+if "$CJSH_PATH" --posix -c "target='$REDIR_FILE'; printf invalid >&\$target" >/dev/null 2>&1; then
+    fail_test "POSIX mode rejects expanded nonnumeric descriptors"
+else
+    pass_test "POSIX mode rejects expanded nonnumeric descriptors"
+fi
+
 echo ""
 echo "Language Compatibility Tests Summary:"
 echo "Passed: $TESTS_PASSED"

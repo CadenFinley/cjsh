@@ -403,15 +403,7 @@ std::optional<CommandRedirectionType> tree_redirection_type(const syntax::Redire
         return Type::HereDoc;
     }
     if (redirect.op == ">&" || redirect.op == "<&") {
-        const auto span = redirect.target.span;
-        const auto target = source.substr(span.begin, span.end - span.begin);
-        if (target == "-") {
-            return Type::Close;
-        }
-        int descriptor = -1;
-        if (numeric_utils::parse_int_strict(target, descriptor) && descriptor >= 0) {
-            return Type::Duplicate;
-        }
+        return Type::Duplicate;
     }
     return std::nullopt;
 }
@@ -1160,7 +1152,7 @@ int ShellScriptInterpreter::execute_expanded_pipeline(
         arguments(pipeline.commands[i], stages[i].args);
         stages[i].process_substitutions = substitutions(pipeline.commands[i]);
         for (const auto& redirect : pipeline.commands[i].redirections) {
-            const auto type = *tree_redirection_type(redirect, source);
+            auto type = *tree_redirection_type(redirect, source);
             std::string value;
             if (redirect.here_document) {
                 value = here_document_body(source, *redirect.here_document);
@@ -1183,21 +1175,32 @@ int ShellScriptInterpreter::execute_expanded_pipeline(
             }
             int fd = redirect.fd;
             int target = -1;
-            if (type == CommandRedirectionType::Duplicate ||
-                type == CommandRedirectionType::Close) {
+            if (type == CommandRedirectionType::Duplicate) {
                 if (fd < 0) {
                     fd = redirect.op == ">&" ? STDOUT_FILENO : STDIN_FILENO;
                 }
-                if (type == CommandRedirectionType::Duplicate) {
-                    (void)numeric_utils::parse_int_strict(value, target);
+                if (value == "-") {
+                    type = CommandRedirectionType::Close;
+                } else if (!numeric_utils::parse_int_strict(value, target) &&
+                           (value.empty() ||
+                            !std::all_of(value.begin(), value.end(),
+                                         [](unsigned char ch) { return std::isdigit(ch) != 0; })) &&
+                           redirect.op == ">&" && fd == STDOUT_FILENO && !config::is_posix_mode()) {
+                    type = CommandRedirectionType::Output;
+                } else {
+                    value.clear();
                 }
-                value.clear();
             } else if (type == CommandRedirectionType::ReadWrite && fd < 0) {
                 fd = STDIN_FILENO;
             } else if (redirect.op == "<<<") {
                 value += '\n';
             }
             stages[i].add_redirection(type, std::move(value), fd, target);
+            if (redirect.op == ">&" && type == CommandRedirectionType::Output &&
+                fd == STDOUT_FILENO) {
+                stages[i].add_redirection(CommandRedirectionType::Duplicate, "", STDERR_FILENO,
+                                          STDOUT_FILENO);
+            }
             if (redirect.op == "&>>") {
                 stages[i].add_redirection(CommandRedirectionType::Duplicate, "", STDERR_FILENO,
                                           STDOUT_FILENO);
