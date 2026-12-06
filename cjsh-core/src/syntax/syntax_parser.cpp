@@ -481,7 +481,7 @@ Parser::Token Parser::lex() {
         not_available("process substitution", pos_);
     }
     // A tolerant POSIX scan reads <( as two operators, as the POSIX grammar does.
-    if (!process_substitution || !rules_.process_substitution) {
+    if (is_metachar(ch) && (!process_substitution || !rules_.process_substitution)) {
         size_t end = 0;
         const std::string_view op = match_operator(end);
         if (!op.empty()) {
