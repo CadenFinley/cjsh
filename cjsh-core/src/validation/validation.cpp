@@ -1117,7 +1117,7 @@ ShellScriptInterpreter::StructuralSyntax ShellScriptInterpreter::take_structural
 }
 
 bool ShellScriptInterpreter::has_syntax_errors(const std::vector<std::string>& lines,
-                                               bool print_errors) {
+                                               bool print_errors, bool defer_builtin_checks) {
     std::vector<SyntaxError> errors;
 
     if (config::is_posix_mode()) {
@@ -1197,6 +1197,12 @@ bool ShellScriptInterpreter::has_syntax_errors(const std::vector<std::string>& l
     }
 
     auto is_blocking_error = [&](const SyntaxError& error) {
+        // Dispatch checks these builtin names when the selected branch or function runs.
+        if (defer_builtin_checks &&
+            (error.error_code == "POSIX009" || error.error_code == "POSIX010" ||
+             error.error_code == "POSIX011")) {
+            return false;
+        }
         if (config::is_posix_mode() && error.error_code.rfind("POSIX", 0) == 0) {
             return true;
         }

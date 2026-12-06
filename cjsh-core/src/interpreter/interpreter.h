@@ -115,7 +115,8 @@ class ShellScriptInterpreter {
     };
 
     std::vector<SyntaxError> validate_script_syntax(const std::vector<std::string>& lines);
-    bool has_syntax_errors(const std::vector<std::string>& lines, bool print_errors = true);
+    bool has_syntax_errors(const std::vector<std::string>& lines, bool print_errors = true,
+                           bool defer_builtin_checks = false);
 
     std::vector<SyntaxError> validate_comprehensive_syntax(const std::vector<std::string>& lines,
                                                            bool check_semantics = true,
@@ -335,7 +336,11 @@ class ShellScriptInterpreter {
     size_t block_line_base = 0;
     // The lines that the next execute_block call validates instead of its own.
     // The tree path validates each complete command once, as one line.
-    std::optional<std::vector<std::string>> next_block_validation;
+    struct BlockValidation {
+        std::vector<std::string> lines;
+        bool compound = false;
+    };
+    std::optional<BlockValidation> next_block_validation;
     // The depth of the last block that errexit or a syntax error ended. The tree
     // path stops the rest of its input only after a block that it called itself.
     int input_stop_depth = 0;

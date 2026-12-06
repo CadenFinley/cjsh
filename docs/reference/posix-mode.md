@@ -83,6 +83,8 @@ auto-background operators. Parameter slicing, replacement, indirect expansion,
 and case conversion are rejected. Brace expansion stays literal; extglob and
 recursive globstar are disabled. Extension builtins and options such as `source`,
 `local`, `declare`, `read -n`, `test ==`, and `errexit_severity` are unavailable.
+A function or conditional can contain a restricted builtin. POSIX mode rejects
+`source`, `local`, `declare`, and `typeset` when execution reaches them there.
 Quoted text and here-document data retain their literal meaning.
 
 Startup uses POSIX login profiles and interactive `ENV`; see the
