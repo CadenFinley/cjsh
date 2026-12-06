@@ -2855,8 +2855,7 @@ bool field_part_supported(const syntax::WordPart& part, std::string_view source,
     const std::string_view text = source.substr(part.span.begin, part.span.end - part.span.begin);
     switch (part.kind) {
         case syntax::WordPartKind::Literal:
-            // Native brace expansion stays with the legacy expansion.
-            return config::is_posix_mode() || text.find('{') == std::string_view::npos;
+            return true;
         case syntax::WordPartKind::Escape:
         case syntax::WordPartKind::SingleQuoted:
         case syntax::WordPartKind::CommandSubstitution:
@@ -2907,6 +2906,29 @@ bool literal_brace_word(const syntax::Word& word, std::string_view source) {
         }
     }
     return has_brace;
+}
+
+bool mixed_brace_word(const syntax::Word& word, std::string_view source) {
+    if (config::is_posix_mode() || word.parts.empty() || source[word.span.begin] == '~') {
+        return false;
+    }
+    bool has_brace = false;
+    bool has_expansion = false;
+    for (const auto& part : word.parts) {
+        const auto text = source.substr(part.span.begin, part.span.end - part.span.begin);
+        if (part.kind == syntax::WordPartKind::Literal) {
+            has_brace = has_brace || text.find('{') != std::string_view::npos;
+            continue;
+        }
+        if (part.kind == syntax::WordPartKind::Parameter ||
+            part.kind == syntax::WordPartKind::CommandSubstitution ||
+            part.kind == syntax::WordPartKind::Arithmetic) {
+            has_expansion = true;
+            continue;
+        }
+        return false;
+    }
+    return has_brace && has_expansion;
 }
 
 bool word_fields_supported(const syntax::Word& word, std::string_view source) {
@@ -3034,6 +3056,28 @@ bool special_parameter_operand(const syntax::Word& word, std::string_view source
 
 std::vector<std::string> ShellScriptInterpreter::expand_word_fields(const syntax::Word& word,
                                                                     std::string_view source) {
+    if (mixed_brace_word(word, source)) {
+        ExpansionEngine brace_engine(shell.get());
+        const std::string text(source.substr(word.span.begin, word.span.end - word.span.begin));
+        std::vector<std::string> expanded;
+        for (const auto& alternative : brace_engine.expand_braces(text)) {
+            if (alternative == text) {
+                break;
+            }
+            const auto scan = syntax::Parser::scan(
+                alternative, syntax::with_runtime_extensions(syntax::current_grammar_rules()));
+            if (scan.tokens.size() != 1 ||
+                scan.tokens.front().kind != syntax::ScanTokenKind::Word) {
+                return {text};
+            }
+            auto fields = expand_word_fields(scan.tokens.front().word, alternative);
+            expanded.insert(expanded.end(), std::make_move_iterator(fields.begin()),
+                            std::make_move_iterator(fields.end()));
+        }
+        if (!expanded.empty()) {
+            return expanded;
+        }
+    }
     const std::string ifs = cjsh_env::shell_variable_is_set("IFS")
                                 ? cjsh_env::get_shell_variable_value("IFS")
                                 : std::string(" \t\n");

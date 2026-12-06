@@ -1170,6 +1170,10 @@ check_tree "tilde words without HOME" "<$HOME><$HOME/x>" 'unset HOME; printf "<%
 check_tree "tilde before a quoted suffix" "</tmp/home base/foo bar>" \
     'HOME="/tmp/home base"; printf "<%s>" ~/"foo bar"; echo' native
 check_tree "escaped brace words" "<x{br,ace}><a{b,c}><a><b}c>" 'printf "<%s>" x\{br,ace\} a\{b,c} {a,b\}c}' native
+check_tree "brace words with parameter expansion" "<a><Y>" \
+    'x=Y; printf "<%s>" {a,$x}; echo' native
+check_tree "quoted brace words with an expansion stay literal" "<pre{a,b}Y>" \
+    'x=Y; printf "<%s>" pre{a,b}"$x"; echo' native
 check_tree "a literal word is not split" "1" 'IFS=:; set -- a:b:c; echo $#'
 check_tree "empty parameters in unquoted \$@" "<one><><two>|<one><two>" 'set -- one "" two; IFS=x; printf "<%s>" $@; printf "|"; IFS=" "; printf "<%s>" $@; echo'
 check_tree "line continuation in a substitution opener" "<x>" 'v=$\
