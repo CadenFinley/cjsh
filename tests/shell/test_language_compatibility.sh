@@ -146,6 +146,10 @@ run_expect_output "named compound coprocesses publish named descriptors" \
     'coproc WORKER { while read line; do echo reply:$line; break; done; }; echo ping >&${WORKER[1]}; read -u ${WORKER[0]} reply; wait $WORKER_PID; printf "%s|%s" "$reply" "$?"' \
     'reply:ping|0'
 
+run_expect_output "named coprocesses execute nested conditional commands" \
+    'coproc WORKER { read line; if [ "$line" = ping ]; then printf "reply:%s\n" "$line"; else exit 7; fi; }; echo ping >&${WORKER[1]}; read -u ${WORKER[0]} reply; wait "$WORKER_PID"; printf "%s|%s" "$reply" "$?"' \
+    'reply:ping|0'
+
 echo ""
 echo "Language Compatibility Tests Summary:"
 echo "Passed: $TESTS_PASSED"
