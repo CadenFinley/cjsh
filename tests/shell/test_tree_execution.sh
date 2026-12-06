@@ -1062,7 +1062,8 @@ fi
 
 actual=$("$CJSH_PATH" --no-config -c 'IFS=:; value=first:second; printf "<%s>\\n" $value<(printf x)' 2>&1)
 case $actual in
-    $'<first>\n<second/'*) PASSED=$((PASSED + 1)) ;;
+    '<first>
+<second/'*) PASSED=$((PASSED + 1)) ;;
     *)
         printf 'FAIL: process substitution after field splitting: <%s>\n' "$actual"
         FAILED=$((FAILED + 1))
@@ -1070,13 +1071,14 @@ case $actual in
 esac
 
 actual=$("$CJSH_PATH" --no-config -c 'printf "%s\\n" <(printf x)<(printf y)' 2>&1)
-if [[ "$actual" == *fifo_0*fifo_1* && "$actual" != *'<(printf'* ]]; then
-    PASSED=$((PASSED + 1))
-else
-    printf 'FAIL: multiple substitutions in one argument: <%s>\n' "$actual"
-    FAILED=$((FAILED + 1))
-fi
-
+case $actual in
+    *'<(printf'*) FAILED=$((FAILED + 1)) ;;
+    *fifo_0*fifo_1*) PASSED=$((PASSED + 1)) ;;
+    *)
+        printf 'FAIL: multiple substitutions in one argument: <%s>\n' "$actual"
+        FAILED=$((FAILED + 1))
+        ;;
+esac
 # set -v prints each pipeline once before it runs, also through an alias.
 check_tree "verbose execution on the tree" "say hi
 hi
