@@ -1318,6 +1318,23 @@ bool value_part_supported(const syntax::WordPart& part, std::string_view source,
     }
 }
 
+// With set -u, an unset parameter is an error that ends a non-interactive shell.
+void check_parameter_set(std::string_view name) {
+    if (!shell->get_shell_option(ShellOption::Nounset) || name == "@" || name == "*" ||
+        name.size() == 1 &&
+            std::string_view("?#$!-0").find(name.front()) != std::string_view::npos) {
+        return;
+    }
+    const bool set =
+        std::all_of(name.begin(), name.end(),
+                    [](char ch) { return std::isdigit(static_cast<unsigned char>(ch)) != 0; })
+            ? std::stoul(std::string(name)) <= flags::get_positional_parameter_count()
+            : cjsh_env::shell_variable_is_set(std::string(name));
+    if (!set) {
+        throw std::runtime_error(std::string(name) + ": parameter not set");
+    }
+}
+
 // The text of a part for the legacy expansion, as the bridge writes it: without
 // line continuations, and with each $'...' decoded.
 std::string legacy_part_text(const syntax::WordPart& part, std::string_view source) {
@@ -1409,6 +1426,7 @@ bool ShellScriptInterpreter::expand_value_part(const syntax::WordPart& part,
             if (!part.parts.empty() || !is_plain_parameter(name)) {
                 return false;
             }
+            check_parameter_set(name);
             out += expand_parameter_expression(std::string(name), quoted);
             return !parameter_expansion_failed();
         }
@@ -1455,8 +1473,8 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(const syntax::Co
         return std::nullopt;
     }
     // These options trace, check, or skip the command in the legacy executor.
-    for (const auto option : {ShellOption::Xtrace, ShellOption::Verbose, ShellOption::Nounset,
-                              ShellOption::Noexec, ShellOption::Allexport}) {
+    for (const auto option :
+         {ShellOption::Xtrace, ShellOption::Verbose, ShellOption::Noexec, ShellOption::Allexport}) {
         if (shell->get_shell_option(option)) {
             return std::nullopt;
         }
@@ -1719,8 +1737,7 @@ bool field_part_supported(const syntax::WordPart& part, std::string_view source,
                                    return field_part_supported(inner, source, true);
                                });
         case syntax::WordPartKind::Parameter:
-            return part.parts.empty() && is_field_parameter(parameter_name(text)) &&
-                   !shell->get_shell_option(ShellOption::Nounset);
+            return part.parts.empty() && is_field_parameter(parameter_name(text));
         default:
             return false;
     }
@@ -1902,6 +1919,7 @@ std::vector<std::string> ShellScriptInterpreter::expand_word_fields(const syntax
                     }
                     break;
                 }
+                check_parameter_set(name);
                 std::string value;
                 if (name == "-" || name == "!" || name == "$") {
                     // The legacy variable expander holds these special parameters.

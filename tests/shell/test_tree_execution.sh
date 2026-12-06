@@ -836,6 +836,30 @@ a)'
 # C4: a parameter in the value of ${u:-word} expands once. A quoted $ stays.
 check_tree "the value of a default word expands once" "<\$HOME><q><xq>" 'y=q; printf "<%s>" ${u:-'"'"'$HOME'"'"'} ${u:-$y} "${u:-x$y}"; echo'
 
+# C4: with set -u, an unset parameter in a word or an assignment is an error that
+# ends the script, also in a pipeline with several commands.
+for script in 'set -u; echo $y | cat; echo no' 'set -u; { v=$w; echo no; }' 'set -u; set -- a; echo $1; echo $2; echo no'; do
+    for dialect in "" --posix; do
+        out=$("$CJSH_PATH" --no-config $dialect -c "$script" 2>/dev/null < /dev/null)
+        err=$("$CJSH_PATH" --no-config $dialect -c "$script" 2>&1 >/dev/null < /dev/null)
+        case $out in
+            "" | a)
+                case $err in
+                    *"parameter not set"*) PASSED=$((PASSED + 1)) ;;
+                    *)
+                        printf 'FAIL: set -u in <%s> (%s): no error\n' "$script" "${dialect:-native}"
+                        FAILED=$((FAILED + 1))
+                        ;;
+                esac
+                ;;
+            *)
+                printf 'FAIL: set -u in <%s> (%s): <%s>\n' "$script" "${dialect:-native}" "$out"
+                FAILED=$((FAILED + 1))
+                ;;
+        esac
+    done
+done
+
 # C4: appending to a long string takes a time in proportion to the suffix. The
 # legacy expansion copied the whole value several times for each append: twice the
 # appends took about 3.5 times as long. Compare two runs on this machine.
