@@ -94,12 +94,13 @@ int CommandRedirection::destination_fd() const {
         case CommandRedirectionType::Input:
         case CommandRedirectionType::HereDoc:
         case CommandRedirectionType::HereString:
-            return STDIN_FILENO;
+            return fd >= 0 ? fd : STDIN_FILENO;
         case CommandRedirectionType::Output:
-        case CommandRedirectionType::Append:
-        case CommandRedirectionType::ForceOutput:
         case CommandRedirectionType::BothOutput:
             return STDOUT_FILENO;
+        case CommandRedirectionType::Append:
+        case CommandRedirectionType::ForceOutput:
+            return fd >= 0 ? fd : STDOUT_FILENO;
         case CommandRedirectionType::StderrOutput:
         case CommandRedirectionType::StderrAppend:
             return STDERR_FILENO;

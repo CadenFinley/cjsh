@@ -881,14 +881,16 @@ bool apply_ordered_redirections(const Command& cmd, ErrorHandler&& on_error) {
                 }
                 break;
             case CommandRedirectionType::Append:
-                if (!redirect_file(redirection.value, STDOUT_FILENO, O_WRONLY | O_CREAT | O_APPEND,
-                                   true, "")) {
+                if (!redirect_file(redirection.value,
+                                   redirection.fd >= 0 ? redirection.fd : STDOUT_FILENO,
+                                   O_WRONLY | O_CREAT | O_APPEND, true, "")) {
                     return false;
                 }
                 break;
             case CommandRedirectionType::ForceOutput:
-                if (!redirect_file(redirection.value, STDOUT_FILENO, O_WRONLY | O_CREAT | O_TRUNC,
-                                   true, "")) {
+                if (!redirect_file(redirection.value,
+                                   redirection.fd >= 0 ? redirection.fd : STDOUT_FILENO,
+                                   O_WRONLY | O_CREAT | O_TRUNC, true, "")) {
                     return false;
                 }
                 break;

@@ -173,6 +173,19 @@ else
 fi
 rm -f "$REDIR_FILE"
 
+APPEND_FILE=$(mktemp "${TMPDIR:-/tmp}/cjsh-fd-append.XXXXXX")
+run_expect_output "numbered append redirections write to the selected descriptor" \
+    "printf first 3> '$APPEND_FILE'; printf second 3>> '$APPEND_FILE'; cat '$APPEND_FILE'" \
+    'firstsecond'
+rm -f "$APPEND_FILE"
+
+FORCE_FILE=$(mktemp "${TMPDIR:-/tmp}/cjsh-fd-force.XXXXXX")
+printf old >"$FORCE_FILE"
+run_expect_output "numbered force-output redirections override noclobber" \
+    "set -C; printf new 3>| '$FORCE_FILE'; cat '$FORCE_FILE'" \
+    'new'
+rm -f "$FORCE_FILE"
+
 if "$CJSH_PATH" -c 'fd=99999; echo invalid >&$fd' >/dev/null 2>&1; then
     fail_test "expanded descriptor operands reject invalid descriptors"
 else

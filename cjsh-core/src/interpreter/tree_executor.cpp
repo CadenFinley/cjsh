@@ -383,10 +383,10 @@ std::optional<CommandRedirectionType> tree_redirection_type(const syntax::Redire
                : fd == STDERR_FILENO           ? Type::StderrOutput
                                                : Type::FdOutput;
     }
-    if (redirect.op == ">>" && (fd == -1 || fd == STDOUT_FILENO || fd == STDERR_FILENO)) {
-        return fd == STDERR_FILENO ? Type::StderrAppend : Type::Append;
+    if (redirect.op == ">>") {
+        return Type::Append;
     }
-    if (redirect.op == ">|" && (fd == -1 || fd == STDOUT_FILENO)) {
+    if (redirect.op == ">|") {
         return Type::ForceOutput;
     }
     if (redirect.op == "<>") {
