@@ -162,6 +162,14 @@ profile_helper() {
 EOF
 run_expect_literal "a sourced function can skip a restricted builtin" \
     "for profile in '$tmpdir/guarded.sh'; do . \"\$profile\"; done; profile_helper" "loaded"
+run_expect_literal "a continued condition can select a branch" 'if false ||
+    true; then echo selected; fi' "selected"
+run_expect_literal "a skipped branch leaves a native parameter expansion unevaluated" 'if false; then
+    echo "${values[0]}"
+fi; echo loaded' "loaded"
+run_expect_fail "a selected branch rejects a native parameter expansion" 'if true; then
+    echo "${values[0]}"
+fi' "disabled in POSIX mode"
 run_expect_fail "source disabled through command builtin" "command source '$tmp_source_file'" \
     "'source' is disabled in POSIX mode"
 run_expect_fail "local disabled through command builtin" "command local foo=1" \

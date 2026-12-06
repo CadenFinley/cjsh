@@ -1117,7 +1117,7 @@ ShellScriptInterpreter::StructuralSyntax ShellScriptInterpreter::take_structural
 }
 
 bool ShellScriptInterpreter::has_syntax_errors(const std::vector<std::string>& lines,
-                                               bool print_errors, bool defer_builtin_checks) {
+                                               bool print_errors, bool parsed_compound) {
     std::vector<SyntaxError> errors;
 
     if (config::is_posix_mode()) {
@@ -1197,11 +1197,17 @@ bool ShellScriptInterpreter::has_syntax_errors(const std::vector<std::string>& l
     }
 
     auto is_blocking_error = [&](const SyntaxError& error) {
-        // Dispatch checks these builtin names when the selected branch or function runs.
-        if (defer_builtin_checks &&
-            (error.error_code == "POSIX009" || error.error_code == "POSIX010" ||
-             error.error_code == "POSIX011")) {
-            return false;
+        if (parsed_compound) {
+            // The parser already found the then keyword, including after a continued condition.
+            if (error.category == ErrorCategory::CONTROL_FLOW && error.error_code == "SYN004" &&
+                error.message == "'if' statement missing 'then' keyword") {
+                return false;
+            }
+            // Dispatch and expansion check these restrictions when the selected branch runs.
+            if (error.error_code == "POSIX009" || error.error_code == "POSIX010" ||
+                error.error_code == "POSIX011" || error.error_code == "POSIX014") {
+                return false;
+            }
         }
         if (config::is_posix_mode() && error.error_code.rfind("POSIX", 0) == 0) {
             return true;

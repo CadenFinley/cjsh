@@ -116,7 +116,7 @@ class ShellScriptInterpreter {
 
     std::vector<SyntaxError> validate_script_syntax(const std::vector<std::string>& lines);
     bool has_syntax_errors(const std::vector<std::string>& lines, bool print_errors = true,
-                           bool defer_builtin_checks = false);
+                           bool parsed_compound = false);
 
     std::vector<SyntaxError> validate_comprehensive_syntax(const std::vector<std::string>& lines,
                                                            bool check_semantics = true,
