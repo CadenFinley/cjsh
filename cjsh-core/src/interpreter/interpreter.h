@@ -107,6 +107,7 @@ class ShellScriptInterpreter {
         std::string suggestion;
         std::vector<std::string> related_info;
         std::string documentation_url;
+        bool check_on_execution = false;
 
         SyntaxError(size_t line_num, const std::string& msg, const std::string& line_content);
         SyntaxError(ErrorPosition pos, ErrorSeverity sev, ErrorCategory cat,
@@ -114,8 +115,10 @@ class ShellScriptInterpreter {
                     const std::string& line_content = "", const std::string& suggestion = "");
     };
 
-    std::vector<SyntaxError> validate_script_syntax(const std::vector<std::string>& lines);
-    bool has_syntax_errors(const std::vector<std::string>& lines, bool print_errors = true);
+    std::vector<SyntaxError> validate_script_syntax(const std::vector<std::string>& lines,
+                                                    bool in_function_body = false);
+    bool has_syntax_errors(const std::vector<std::string>& lines, bool print_errors = true,
+                           bool parsed_compound = false);
 
     std::vector<SyntaxError> validate_comprehensive_syntax(const std::vector<std::string>& lines,
                                                            bool check_semantics = true,
@@ -335,7 +338,11 @@ class ShellScriptInterpreter {
     size_t block_line_base = 0;
     // The lines that the next execute_block call validates instead of its own.
     // The tree path validates each complete command once, as one line.
-    std::optional<std::vector<std::string>> next_block_validation;
+    struct BlockValidation {
+        std::vector<std::string> lines;
+        bool compound = false;
+    };
+    std::optional<BlockValidation> next_block_validation;
     // The depth of the last block that errexit or a syntax error ended. The tree
     // path stops the rest of its input only after a block that it called itself.
     int input_stop_depth = 0;

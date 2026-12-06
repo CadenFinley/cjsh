@@ -539,7 +539,7 @@ void push_function_context(
 }  // namespace
 
 std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validate_script_syntax(
-    const std::vector<std::string>& lines) {
+    const std::vector<std::string>& lines, bool in_function_body) {
     std::vector<SyntaxError> errors;
     std::vector<std::string> sanitized_lines =
         sanitize_lines_for_validation(merge_command_group_lines(lines));
@@ -721,7 +721,7 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
                                           line_without_comments.begin() + header->body_start + 1,
                                           '\n');
                 body_lines.insert(body_lines.begin(), line_offset, "");
-                auto body_errors = validate_script_syntax(body_lines);
+                auto body_errors = validate_script_syntax(body_lines, true);
                 errors.insert(errors.end(), body_errors.begin(), body_errors.end());
             }
         }
@@ -803,10 +803,12 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
 
         if (config::is_posix_mode()) {
             auto add_posix_error = [&](const std::string& code, size_t start, size_t end,
-                                       const std::string& message, const std::string& suggestion) {
+                                       const std::string& message, const std::string& suggestion,
+                                       bool check_on_execution = false) {
                 errors.push_back(SyntaxError({display_line, start, end}, ErrorSeverity::ERROR,
                                              ErrorCategory::SYNTAX, code, message, line,
                                              suggestion));
+                errors.back().check_on_execution = check_on_execution;
             };
 
             bool reported_double_bracket = false;
@@ -913,18 +915,19 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
             auto posix_tokens = tokenize_whitespace(trimmed_for_parsing);
             if (!posix_tokens.empty()) {
                 const std::string& first_tok = posix_tokens.front();
+                const bool nested = in_function_body || !control_stack.empty();
                 if (first_tok == "source") {
                     add_posix_error("POSIX009", first_non_space, first_non_space + first_tok.size(),
                                     "'source' is disabled in POSIX mode",
-                                    "Use '.' to read a file in the current shell");
+                                    "Use '.' to read a file in the current shell", nested);
                 } else if (first_tok == "local") {
                     add_posix_error("POSIX010", first_non_space, first_non_space + first_tok.size(),
                                     "'local' is disabled in POSIX mode",
-                                    "Use assignment without 'local' or redesign scope");
+                                    "Use assignment without 'local' or redesign scope", nested);
                 } else if (first_tok == "declare" || first_tok == "typeset") {
                     add_posix_error("POSIX011", first_non_space, first_non_space + first_tok.size(),
                                     "'" + first_tok + "' is disabled in POSIX mode",
-                                    "Use assignment, 'export', or 'readonly' as needed");
+                                    "Use assignment, 'export', or 'readonly' as needed", nested);
                 }
             }
         }
@@ -1117,7 +1120,7 @@ ShellScriptInterpreter::StructuralSyntax ShellScriptInterpreter::take_structural
 }
 
 bool ShellScriptInterpreter::has_syntax_errors(const std::vector<std::string>& lines,
-                                               bool print_errors) {
+                                               bool print_errors, bool parsed_compound) {
     std::vector<SyntaxError> errors;
 
     if (config::is_posix_mode()) {
@@ -1197,6 +1200,17 @@ bool ShellScriptInterpreter::has_syntax_errors(const std::vector<std::string>& l
     }
 
     auto is_blocking_error = [&](const SyntaxError& error) {
+        if (parsed_compound) {
+            // The parser already found the then keyword, including after a continued condition.
+            if (error.category == ErrorCategory::CONTROL_FLOW && error.error_code == "SYN004" &&
+                error.message == "'if' statement missing 'then' keyword") {
+                return false;
+            }
+            // Dispatch and expansion check these restrictions when the selected branch runs.
+            if (error.check_on_execution) {
+                return false;
+            }
+        }
         if (config::is_posix_mode() && error.error_code.rfind("POSIX", 0) == 0) {
             return true;
         }

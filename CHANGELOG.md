@@ -61,6 +61,8 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ### Fixed
 
+- POSIX login shells can load profiles that define functions with guarded calls to native builtins.
+
 - Native `[[ ]]` string comparisons preserve spaces and quoted pattern characters in their operands.
 - A missing here-document delimiter preserves the final body newline, including when the input ends immediately after a word.
 - In native mode, an assignment value expands `~` at its start and after each unquoted `:`, as in bash and POSIX mode. Before this change, `f=~/f` stored the text `~/f`.

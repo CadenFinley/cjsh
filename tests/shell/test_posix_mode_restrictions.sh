@@ -152,6 +152,36 @@ run_expect_fail "declare builtin disabled at runtime" "if true; then declare foo
     "'declare' is disabled in POSIX mode"
 run_expect_fail "typeset builtin disabled at runtime" "if true; then typeset foo=1; fi" \
     "'typeset' is disabled in POSIX mode"
+cat > "$tmpdir/guarded.sh" <<'EOF'
+profile_helper() {
+    if false; then
+        typeset value=unused
+    fi
+    echo loaded
+}
+EOF
+run_expect_literal "a sourced function can skip a restricted builtin" \
+    "for profile in '$tmpdir/guarded.sh'; do . \"\$profile\"; done; profile_helper" "loaded"
+run_expect_posix_code "a restricted builtin before a conditional" 'typeset v=1; if false; then :; fi
+echo survived' "POSIX011"
+run_expect_posix_code "a restricted builtin after a conditional" 'if false; then :; fi; typeset v=1
+echo survived' "POSIX011"
+run_expect_literal "a skipped command before a conditional" 'false && typeset v=1; if false; then :; fi
+echo survived' "survived"
+run_expect_literal "a continued condition can select a branch" 'if false ||
+    true; then echo selected; fi' "selected"
+run_expect_literal "a skipped branch leaves a native parameter expansion unevaluated" 'if false; then
+    echo "${values[0]}"
+fi; echo loaded' "loaded"
+run_expect_fail "a selected branch rejects a native parameter expansion" 'if true; then
+    echo "${values[0]}"
+fi' "disabled in POSIX mode"
+run_expect_posix_code "malformed parameter expansion in a skipped branch" 'if false; then
+    echo "${%}"
+fi' "POSIX014"
+run_expect_posix_code "invalid space in an array reference in a skipped branch" 'if false; then
+    echo "${values[0] }"
+fi' "POSIX014"
 run_expect_fail "source disabled through command builtin" "command source '$tmp_source_file'" \
     "'source' is disabled in POSIX mode"
 run_expect_fail "local disabled through command builtin" "command local foo=1" \

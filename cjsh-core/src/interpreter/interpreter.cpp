@@ -1000,7 +1000,7 @@ int ShellScriptInterpreter::execute_block(const std::vector<std::string>& lines,
     block_line_base = std::exchange(next_block_line_base, 0);
     const auto validation = std::exchange(next_block_validation, std::nullopt);
     const bool single_pipeline = std::exchange(next_block_single_pipeline, false);
-    const std::vector<std::string>& validated_lines = validation ? *validation : lines;
+    const std::vector<std::string>& validated_lines = validation ? validation->lines : lines;
     struct AliasScope {
         bool& value;
         bool previous;
@@ -1039,7 +1039,10 @@ int ShellScriptInterpreter::execute_block(const std::vector<std::string>& lines,
         std::make_pair(static_cast<int>(config::shell_dialect()), config::extglob_enabled);
     if (!effective_skip && !validated_lines.empty() &&
         (!syntax_cache || syntax_cache->validated_options != syntax_options)) {
-        if (has_syntax_errors(validated_lines)) {
+        const bool parsed_compound = validation && validation->compound &&
+                                     config::is_posix_mode() &&
+                                     !shell->get_shell_option(ShellOption::Noexec);
+        if (has_syntax_errors(validated_lines, true, parsed_compound)) {
             std::vector<std::string> empty_suggestions;
             ErrorInfo error(ErrorType::SYNTAX_ERROR, ErrorSeverity::CRITICAL, "",
                             "Critical syntax errors detected in script block, process aborted",
