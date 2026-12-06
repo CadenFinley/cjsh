@@ -883,6 +883,11 @@ cat <<'"'"'E'"'"'
 a\\b \$x
 E' "command file stdin"
 
+# C4 review: in double quotes, \" in a backquote is a quote (POSIX, bash 5.3).
+check_tree "a backquote in double quotes" "q
+[a b]
+q" 'echo "`echo \"q\"`"; for i in "`echo \"a b\"`"; do echo "[$i]"; done; x="`echo \"q\"`" sh -c '"'"'echo "$x"'"'"''
+
 # C4: appending to a long string takes a time in proportion to the suffix. The
 # legacy expansion copied the whole value several times for each append: twice the
 # appends took about 3.5 times as long. Compare two runs on this machine.
