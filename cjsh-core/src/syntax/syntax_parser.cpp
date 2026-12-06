@@ -1919,7 +1919,8 @@ Command Parser::parse_test() {
             ++depth;
         } else if (token.kind == TokenKind::Operator && token.text == ")") {
             if (depth == 0) {
-                throw FatalSyntaxError("unexpected ')' in conditional expression", token.span.begin);
+                throw FatalSyntaxError("unexpected ')' in conditional expression",
+                                       token.span.begin);
             }
             --depth;
         }

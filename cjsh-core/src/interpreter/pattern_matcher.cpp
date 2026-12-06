@@ -449,7 +449,8 @@ bool PatternMatcher::can_match_substitution(const std::string& pattern) {
     for (const auto& sequence : compiled.alternatives) {
         bool width_mismatch = false;
         for (const auto& node : sequence) {
-            if (node.kind == PatternNodeKind::AnyString || node.kind == PatternNodeKind::ExtendedGroup) {
+            if (node.kind == PatternNodeKind::AnyString ||
+                node.kind == PatternNodeKind::ExtendedGroup) {
                 return true;
             }
             if (node.kind == PatternNodeKind::CharacterClass &&
