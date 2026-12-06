@@ -1487,18 +1487,30 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(const syntax::Co
             return set_last_status(status);
         }
     }
+    // Each assignment expands and takes effect before the next one, as POSIX and
+    // bash 5.3 do: x=a y=$x sets y to a.
+    std::optional<int> substitution_status;
     for (size_t i = 0; i < assignments.size(); ++i) {
         const syntax::Word& word = command.assignments[i];
+        const std::string name = assignments[i].substr(0, assignments[i].size() - 1);
         if (!expand_word_value(word, source, word.span.begin + assignments[i].size(),
                                assignments[i]) ||
             parameter_expansion_failed()) {
             return set_last_status(1);
         }
+        if (auto signal = shell_script_interpreter::detail::collect_pending_signal_exit_code()) {
+            return set_last_status(*signal);
+        }
+        if (pending_assignment_exit_status) {
+            substitution_status = pending_assignment_exit_status;
+        }
+        // A readonly target reports its error and ends the command.
+        if (readonly_manager_is(name)) {
+            return set_last_status(handle_env_assignment({assignments[i]}));
+        }
+        (void)handle_env_assignment({assignments[i]});
     }
-    if (auto signal = shell_script_interpreter::detail::collect_pending_signal_exit_code()) {
-        return set_last_status(*signal);
-    }
-    return set_last_status(handle_env_assignment(assignments));
+    return set_last_status(substitution_status.value_or(0));
 } catch (const std::runtime_error& error) {
     // The expansion stops at a signal or an expansion error with an exception.
     const auto text = source.substr(command.span.begin, command.span.end - command.span.begin);

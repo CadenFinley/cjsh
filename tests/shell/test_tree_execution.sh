@@ -794,6 +794,12 @@ x1x2" '{ unset s; s="${s}x"; s="$s"y; s=${s}z; echo "$s"; }
 { x=$(false); x=$((1)); echo $? $x; x=$(false)$((1)); echo $?; }
 { a=a; b=b; c="$a$b"; s=xyz; s=$s"z"; echo $c $s; t=1; t="x${t}x$((t+1))"; echo $t; }'
 
+# C4: each assignment takes effect before the next one expands (POSIX, bash 5.3).
+check_tree "assignments take effect left to right" "[a b]
+1 1 11
+1 3 1" '{ x="a b" y=$x; echo "[$y]"; a=1 b=$a c=$b$a; echo $a $b $c; }
+{ x=$(false) y=1; r1=$?; x=1 y=$(exit 3) z=2; r2=$?; x=$(false) y=$((2)); echo $r1 $r2 $?; }'
+
 # C4: appending to a long string takes a time in proportion to the suffix. The
 # legacy expansion copied the whole value several times for each append: twice the
 # appends took about 3.5 times as long. Compare two runs on this machine.
