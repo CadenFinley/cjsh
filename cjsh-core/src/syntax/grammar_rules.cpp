@@ -52,6 +52,7 @@ GrammarRules with_runtime_extensions(GrammarRules rules) {
     rules.function_keyword = true;
     rules.arithmetic_command = true;
     rules.select_loop = true;
+    rules.coprocess = true;
     rules.array_assignment = true;
     rules.here_string = true;
     rules.pipe_stderr = true;

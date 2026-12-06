@@ -50,6 +50,7 @@
 
 #include "command_substitution_evaluator.h"
 #include "control_flow.h"
+#include "coproc_command.h"
 #include "error_out.h"
 #include "expansion_engine.h"
 #include "flags.h"
@@ -1177,6 +1178,11 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
         return stopped(status);
     };
     switch (command.kind) {
+        case syntax::CommandKind::Coprocess:
+            return run_coprocess(command.name,
+                                 std::string(source.substr(command.span.begin,
+                                                           command.span.end - command.span.begin)),
+                                 shell.get(), [&] { return run(command.lists.front()); });
         case syntax::CommandKind::Group:
             return run(command.lists.front());
         case syntax::CommandKind::Subshell:

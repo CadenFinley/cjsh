@@ -102,6 +102,12 @@ std::string text(std::string_view source, syntax::Span span) {
 }
 
 void test_tree() {
+    const auto coprocess = syntax::parse_program("coproc WORKER { echo one; } | cat", native());
+    const auto& node = coprocess.items.at(0).and_or.pipelines.at(0).commands.at(0);
+    expect(node.kind == syntax::CommandKind::Coprocess && node.name == "WORKER" &&
+               node.lists.at(0).items.at(0).and_or.pipelines.at(0).commands.size() == 2,
+           "a named coprocess owns its pipeline");
+
     const std::string source =
         "a=1 b=2 cmd x 2>err <in && ! c | d &\n"
         "if t; then u; elif v; then w; else x; fi >out\n";

@@ -41,6 +41,7 @@ struct GrammarRules {
     bool double_bracket_test = false;        // [[ expression ]]
     bool function_keyword = false;           // function name { list; }
     bool arithmetic_command = false;         // (( expression )) and for (( ...; ...; ... ))
+    bool coprocess = false;                  // coproc [name] pipeline
     bool select_loop = false;                // select name in words; do list; done
     bool array_assignment = false;           // name=( words ), name+=value, name[i]=value
     bool here_string = false;                // <<< word

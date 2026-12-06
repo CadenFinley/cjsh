@@ -94,6 +94,7 @@ struct Redirection {
 
 enum class CommandKind : std::uint8_t {
     Simple,
+    Coprocess,      // name, lists: child pipeline
     Subshell,       // ( list )
     Group,          // { list; }
     If,             // lists: condition, body, [condition, body]..., [else body]

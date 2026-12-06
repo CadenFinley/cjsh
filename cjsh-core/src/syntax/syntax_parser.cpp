@@ -1495,6 +1495,12 @@ Pipeline Parser::parse_pipeline() {
     }
     pipeline.negated = pipeline.negated || bangs % 2 == 1;
     pipeline.commands.push_back(parse_command());
+    parse_pipeline_tail(pipeline);
+    return pipeline;
+}
+
+void Parser::parse_pipeline_tail(Pipeline& pipeline) {
+    const size_t key = pipeline.span.begin;
     while (peek_operator("|") || peek_operator("|&")) {
         const size_t end = pipeline.commands.back().span.end;
         pipeline.operators.emplace_back(next().text);
@@ -1503,7 +1509,6 @@ Pipeline Parser::parse_pipeline() {
         pipeline.commands.push_back(parse_command());
     }
     pipeline.span.end = pipeline.commands.back().span.end;
-    return pipeline;
 }
 
 Command Parser::parse_command() {
@@ -1512,6 +1517,9 @@ Command Parser::parse_command() {
     std::optional<Command> command;
     if (token.kind == TokenKind::Word && token.literal) {
         const std::string_view word = token.text;
+        if (word == "coproc" && rules_.coprocess) {
+            return parse_coprocess();
+        }
         if (word == "{") {
             command = parse_group();
         } else if (word == "if") {
@@ -1559,9 +1567,59 @@ Command Parser::parse_command() {
     return parse_simple_command();
 }
 
-Command Parser::parse_simple_command() {
+bool Parser::at_compound_command() {
+    if (peek_operator("(")) {
+        return true;
+    }
+    const auto& token = peek();
+    if (token.kind != TokenKind::Word || !token.literal) {
+        return false;
+    }
+    const auto word = token.text;
+    return word == "{" || word == "if" || word == "for" || word == "while" || word == "until" ||
+           word == "select" || word == "case" || word == "[[" || word == "function";
+}
+
+Command Parser::parse_coprocess() {
+    Token keyword = next();
+    if (peek_keyword("--help") || at_list_end() || peek().kind == TokenKind::Newline ||
+        peek_operator(";") || peek_operator("&") || peek_operator("&&") || peek_operator("||")) {
+        return parse_simple_command(std::move(keyword.word));
+    }
     Command command;
-    command.span = {peek().span.begin, peek().span.begin};
+    command.kind = CommandKind::Coprocess;
+    command.name = "COPROC";
+    Pipeline pipeline;
+    if (peek().kind == TokenKind::Word && peek().literal && is_name(peek().text) &&
+        !at_compound_command() && !peek_keyword("time") && !peek_keyword("coproc")) {
+        Token first = next();
+        if (at_compound_command()) {
+            command.name = std::string(first.text);
+        } else {
+            pipeline.span.begin = first.span.begin;
+            pipeline.commands.push_back(parse_simple_command(std::move(first.word)));
+            parse_pipeline_tail(pipeline);
+        }
+    }
+    if (pipeline.commands.empty()) {
+        pipeline = parse_pipeline();
+    }
+    command.span = {keyword.span.begin, pipeline.span.end};
+    auto& body = command.lists.emplace_back();
+    auto& item = body.items.emplace_back();
+    body.span = item.span = item.and_or.span = pipeline.span;
+    item.and_or.pipelines.push_back(std::move(pipeline));
+    return command;
+}
+
+Command Parser::parse_simple_command(std::optional<Word> first) {
+    Command command;
+    if (first) {
+        command.span = first->span;
+        command.words.push_back(std::move(*first));
+    } else {
+        command.span = {peek().span.begin, peek().span.begin};
+    }
     const size_t key = command.span.begin;
     if (resume_at(key, ResumeKind::Command)) {
         // A completeness check jumps over the elements before the last continuation.

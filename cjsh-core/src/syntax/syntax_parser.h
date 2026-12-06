@@ -238,7 +238,10 @@ class Parser {
     AndOr parse_and_or();
     Pipeline parse_pipeline();
     Command parse_command();
-    Command parse_simple_command();
+    void parse_pipeline_tail(Pipeline& pipeline);
+    Command parse_coprocess();
+    bool at_compound_command();
+    Command parse_simple_command(std::optional<Word> first = std::nullopt);
     bool is_assignment(const Word& word) const;
     void reject_array_literal(const Word& word) const;
     Redirection parse_redirection();
