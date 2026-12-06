@@ -72,6 +72,22 @@ run_expect_output "brace ranges support character strides" \
     'a c e g
 G E C A'
 
+run_expect_output "brace ranges expand before unquoted parameter suffixes" \
+    'v=x; echo {1..3}$v' \
+    '1x 2x 3x'
+
+run_expect_output "mixed brace choices and descending ranges preserve ordering" \
+    'v=x; echo {a,$v}-{3..1}' \
+    'a-3 a-2 a-1 x-3 x-2 x-1'
+
+run_expect_output "escaped brace delimiters stay literal beside expansions" \
+    'v=x; echo \{1..3\}$v' \
+    '{1..3}x'
+
+run_expect_output "quoted suffix keeps established mixed range behavior" \
+    'v=x; echo {1..3}"$v"' \
+    '{1..3}x'
+
 run_expect_output "wildcard parameter replacement uses leftmost-longest matches" \
     'value=abcabc; printf "%s|%s|%s" "${value/?b/X}" "${value//?b/X}" "${value/a*c/X}"' \
     'Xcabc|XcXc|X'

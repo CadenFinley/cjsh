@@ -1027,23 +1027,21 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
     int status = 0;
     const auto parse_error_message = [&](const syntax::SyntaxError& error, size_t offset) {
         const auto prefix = std::string_view(source).substr(0, std::min(offset, source.size()));
-        const size_t error_line = first_line + 1 +
-                                  static_cast<size_t>(std::count(prefix.begin(), prefix.end(), '\n'));
+        const size_t error_line =
+            first_line + 1 + static_cast<size_t>(std::count(prefix.begin(), prefix.end(), '\n'));
         std::string message = "line " + std::to_string(error_line) + ": " + error.what();
         if (error.expected() == "'fi'") {
             message += "; missing 'fi'";
         } else if (error.expected() == "'then'") {
             message += "; missing 'then' keyword";
         }
-        if (error.expected() == "'in'" &&
-            error.opener_offset() != static_cast<size_t>(-1)) {
+        if (error.expected() == "'in'" && error.opener_offset() != static_cast<size_t>(-1)) {
             const size_t opener = std::min(base + error.opener_offset(), source.size());
             if (source.substr(opener, 4) == "case") {
                 message += "; missing 'in' keyword";
             }
         }
-        if (error.expected() == "'do'" &&
-            error.opener_offset() != static_cast<size_t>(-1)) {
+        if (error.expected() == "'do'" && error.opener_offset() != static_cast<size_t>(-1)) {
             const size_t opener = std::min(base + error.opener_offset(), source.size());
             if (source.substr(opener, 3) == "for") {
                 message += "; expected 'in' before the loop list";
@@ -1055,11 +1053,11 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
                 const size_t opener = std::min(base + error.opener_offset(), source.size());
                 const auto opener_prefix = std::string_view(source).substr(0, opener);
                 opener_line = first_line + 1 +
-                              static_cast<size_t>(std::count(opener_prefix.begin(),
-                                                            opener_prefix.end(), '\n'));
+                              static_cast<size_t>(
+                                  std::count(opener_prefix.begin(), opener_prefix.end(), '\n'));
             }
-            message += " (line " + std::to_string(opener_line) + ", source " +
-                       get_error_source() + ")";
+            message +=
+                " (line " + std::to_string(opener_line) + ", source " + get_error_source() + ")";
         }
         return message;
     };
@@ -1070,8 +1068,10 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
             command = tree->next_complete_command();
             end = base + tree->offset();
         } catch (const syntax::FatalSyntaxError& error) {
-            print_error({ErrorType::SYNTAX_ERROR, "",
-                         parse_error_message(error, base + error.offset()), {}});
+            print_error({ErrorType::SYNTAX_ERROR,
+                         "",
+                         parse_error_message(error, base + error.offset()),
+                         {}});
             return 2;
         } catch (const syntax::SyntaxError& error) {
             const size_t failed = base + error.offset();
@@ -2604,6 +2604,9 @@ bool literal_brace_word(const syntax::Word& word, std::string_view source) {
     }
     bool has_brace = false;
     for (const auto& part : word.parts) {
+        if (!part.unescaped_text.empty()) {
+            return false;
+        }
         const auto part_text = source.substr(part.span.begin, part.span.end - part.span.begin);
         if (part.kind == syntax::WordPartKind::Literal) {
             has_brace = has_brace || part_text.find('{') != std::string_view::npos;
@@ -2622,6 +2625,12 @@ struct BraceChoices {
     size_t open;
     size_t close;
     std::vector<size_t> commas;
+};
+
+struct BraceRange {
+    size_t open;
+    size_t close;
+    std::vector<std::string> values;
 };
 
 std::optional<BraceChoices> mixed_brace_choices(const syntax::Word& word, std::string_view source) {
@@ -2655,6 +2664,50 @@ std::optional<BraceChoices> mixed_brace_choices(const syntax::Word& word, std::s
             } else if (source[i] == '}' && depth && --depth == 0 && !choices.commas.empty()) {
                 choices.close = i;
                 return choices;
+            }
+        }
+    }
+    return std::nullopt;
+}
+
+std::optional<BraceRange> mixed_brace_range(const syntax::Word& word, std::string_view source) {
+    if (config::is_posix_mode() || word.parts.size() < 2 || source[word.span.begin] == '~' ||
+        !shell->get_shell_option(ShellOption::BraceExpand)) {
+        return std::nullopt;
+    }
+    for (const auto& part : word.parts) {
+        if (part.kind != syntax::WordPartKind::Literal &&
+            part.kind != syntax::WordPartKind::Escape &&
+            part.kind != syntax::WordPartKind::Parameter &&
+            part.kind != syntax::WordPartKind::Arithmetic &&
+            part.kind != syntax::WordPartKind::CommandSubstitution) {
+            return std::nullopt;
+        }
+    }
+    ExpansionEngine engine(shell.get());
+    std::vector<size_t> opens;
+    for (const auto& part : word.parts) {
+        if (part.kind != syntax::WordPartKind::Literal || !part.unescaped_text.empty()) {
+            continue;
+        }
+        for (size_t i = part.span.begin; i < part.span.end; ++i) {
+            if (source[i] == '{') {
+                opens.push_back(i);
+                continue;
+            }
+            if (source[i] != '}' || opens.empty()) {
+                continue;
+            }
+            const size_t open = opens.back();
+            opens.pop_back();
+            const std::string_view text = source.substr(open, i - open + 1);
+            if (open < part.span.begin || text.find("..") == std::string_view::npos ||
+                text.find(',') != std::string_view::npos) {
+                continue;
+            }
+            const auto values = engine.expand_braces(std::string(text));
+            if (values.size() > 1 || (values.size() == 1 && values.front() != text)) {
+                return BraceRange{open, i, values};
             }
         }
     }
@@ -2795,11 +2848,37 @@ ProcessSubstitution ShellScriptInterpreter::prepare_process_substitution(
 std::vector<std::string> ShellScriptInterpreter::expand_word_fields(
     const syntax::Word& word, std::string_view source,
     std::vector<ProcessSubstitution>* substitutions) {
-    if (auto choices = mixed_brace_choices(word, source)) {
+    const auto choices = mixed_brace_choices(word, source);
+    const auto range = mixed_brace_range(word, source);
+    if (range && (!choices || range->open < choices->open)) {
+        std::vector<std::string> expanded;
+        for (const auto& value : range->values) {
+            syntax::Word selected;
+            selected.span = word.span;
+            append_word_range(selected, word, word.span.begin, range->open);
+            syntax::WordPart generated;
+            generated.kind = syntax::WordPartKind::Literal;
+            generated.span = {range->open, range->close + 1};
+            generated.unescaped_text = value;
+            selected.parts.push_back(std::move(generated));
+            append_word_range(selected, word, range->close + 1, word.span.end);
+            std::vector<ProcessSubstitution> nested;
+            auto fields = expand_word_fields(selected, source, substitutions ? &nested : nullptr);
+            for (auto& item : nested) {
+                item.index += expanded.size();
+                substitutions->push_back(std::move(item));
+            }
+            expanded.insert(expanded.end(), std::make_move_iterator(fields.begin()),
+                            std::make_move_iterator(fields.end()));
+        }
+        return expanded;
+    }
+    if (choices) {
         std::vector<std::string> expanded;
         size_t start = choices->open + 1;
-        choices->commas.push_back(choices->close);
-        for (const size_t end : choices->commas) {
+        auto commas = choices->commas;
+        commas.push_back(choices->close);
+        for (const size_t end : commas) {
             syntax::Word selected;
             selected.span = word.span;
             append_word_range(selected, word, word.span.begin, choices->open);
@@ -2851,7 +2930,9 @@ std::vector<std::string> ShellScriptInterpreter::expand_word_fields(
     std::function<void(const syntax::WordPart&, bool)> expand_part;
     expand_part = [&](const syntax::WordPart& part, bool quoted) {
         const std::string_view text =
-            source.substr(part.span.begin, part.span.end - part.span.begin);
+            part.kind == syntax::WordPartKind::Literal && !part.unescaped_text.empty()
+                ? std::string_view(part.unescaped_text)
+                : source.substr(part.span.begin, part.span.end - part.span.begin);
         switch (part.kind) {
             case syntax::WordPartKind::Literal:
                 if (quoted) {
