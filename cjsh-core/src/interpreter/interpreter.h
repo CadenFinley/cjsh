@@ -223,6 +223,14 @@ class ShellScriptInterpreter {
     int execute_subshell(const std::string& subshell_content, bool preexpanded = false);
     int execute_function_call(const std::vector<std::string>& expanded_args);
     int handle_env_assignment(const std::vector<std::string>& expanded_args);
+    int dispatch_arguments(std::vector<std::string> args);
+    int execute_text_lines(const std::vector<std::string>& lines, bool single_pipeline);
+    int with_validated_input(const std::vector<std::string>& lines, bool skip_validation,
+                             std::optional<bool> preexpanded,
+                             function_evaluator::SyntaxValidationCache* syntax_cache,
+                             cjsh::FunctionRef<int(bool)> action);
+    void expand_arguments(const syntax::Command& command, std::string_view source,
+                          cjsh::FunctionRef<void(size_t, std::string, size_t)> emit);
     std::optional<int> try_execute_quick_command(const std::string& command);
     std::optional<int> try_execute_simple_block(const std::vector<std::string>& lines);
 

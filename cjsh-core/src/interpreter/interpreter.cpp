@@ -843,10 +843,14 @@ std::optional<int> ShellScriptInterpreter::try_execute_quick_command(
         return 0;
     }
 
-    const std::string& program = quick_args[0];
-    if (program == "coproc") {
+    if (quick_args.front() == "coproc") {
         return std::nullopt;
     }
+    return dispatch_arguments(std::move(quick_args));
+}
+
+int ShellScriptInterpreter::dispatch_arguments(std::vector<std::string> quick_args) {
+    const std::string& program = quick_args.front();
     if (should_interpret_as_cjsh_script(program)) {
         return execute_cjsh_script(program);
     }
@@ -976,6 +980,13 @@ std::optional<int> ShellScriptInterpreter::try_execute_simple_block(
 int ShellScriptInterpreter::execute_block(const std::vector<std::string>& lines,
                                           bool skip_validation, std::optional<bool> preexpanded,
                                           function_evaluator::SyntaxValidationCache* syntax_cache) {
+    return with_validated_input(lines, skip_validation, preexpanded, syntax_cache,
+                                [&](bool single) { return execute_text_lines(lines, single); });
+}
+
+int ShellScriptInterpreter::with_validated_input(
+    const std::vector<std::string>& lines, bool skip_validation, std::optional<bool> preexpanded,
+    function_evaluator::SyntaxValidationCache* syntax_cache, cjsh::FunctionRef<int(bool)> action) {
     if (control_flow.pending()) {
         return control_flow.status();
     }
@@ -1064,6 +1075,11 @@ int ShellScriptInterpreter::execute_block(const std::vector<std::string>& lines,
     if (shell->get_shell_option(ShellOption::Noexec)) {
         return 0;
     }
+    return action(single_pipeline);
+}
+
+int ShellScriptInterpreter::execute_text_lines(const std::vector<std::string>& lines,
+                                               bool single_pipeline) {
     if (auto simple_result = try_execute_simple_block(lines)) {
         return *simple_result;
     }
