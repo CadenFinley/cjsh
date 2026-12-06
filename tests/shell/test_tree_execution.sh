@@ -188,6 +188,14 @@ else
     FAILED=$((FAILED + 1))
 fi
 
+actual=$("$CJSH_PATH" --no-config -c 'a=(")" "" "two words"); a+=("("); printf "<%s>" "${a[0]}" "${a[1]}" "${a[2]}" "${a[3]}"')
+if [ "$actual" = "<)><><two words><(>" ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: native array elements produced <%s>\\n' "$actual"
+    FAILED=$((FAILED + 1))
+fi
+
 check "scalar special parameters preserve separators and process IDs" "a b::c
 yes" 'set -- "a b" "" c; IFS=:; v="$*"; printf "%s\\n" "$v"; p=$$; : & j=$!; [ "$p" = "$$" ] && [ "$j" = "$!" ] && echo yes; wait "$j"' "command file stdin"
 check "a compound pipeline keeps marker bytes and exit status" "3

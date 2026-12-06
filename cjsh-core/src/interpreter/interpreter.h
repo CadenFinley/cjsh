@@ -223,6 +223,8 @@ class ShellScriptInterpreter {
 
     int execute_subshell(const std::string& subshell_content, bool preexpanded = false);
     int execute_function_call(const std::vector<std::string>& expanded_args);
+    int assign_array_values(const std::string& name, const std::vector<std::string>& elements,
+                            bool append);
     int handle_env_assignment(const std::vector<std::string>& expanded_args);
     int dispatch_arguments(std::vector<std::string> args);
     int execute_text_lines(const std::vector<std::string>& lines, bool single_pipeline);

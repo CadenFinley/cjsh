@@ -744,6 +744,26 @@ int ShellScriptInterpreter::invoke_function(const std::vector<std::string>& args
     return execute_function_call(args);
 }
 
+int ShellScriptInterpreter::assign_array_values(const std::string& name,
+                                                const std::vector<std::string>& elements,
+                                                bool append) {
+    const int status =
+        pending_assignment_exit_status.value_or(last_substitution_exit_status.value_or(0));
+    pending_assignment_exit_status.reset();
+    last_substitution_exit_status.reset();
+    if (!readonly_manager_can_assign(name, "assignment")) {
+        return 1;
+    }
+    if (!variable_manager.assign_array_literal(name, elements, append)) {
+        print_error({ErrorType::INVALID_ARGUMENT,
+                     "assignment",
+                     "invalid array assignment for '" + name + "'",
+                     {}});
+        return 1;
+    }
+    return status;
+}
+
 // recognize assignment-only commands before ordinary command dispatch. -1 means
 // this is not an assignment-only form; nonnegative results are handled statuses.
 // a successful assignment inherits its command substitution's status when present.
@@ -770,21 +790,7 @@ int ShellScriptInterpreter::handle_env_assignment(const std::vector<std::string>
     bool literal_append = false;
     if (parse_array_literal_assignment(expanded_args, literal_name, literal_words,
                                        literal_append)) {
-        if (!readonly_manager_can_assign(literal_name, "assignment")) {
-            clear_assignment_status();
-            return 1;
-        }
-
-        if (!variable_manager.assign_array_literal(literal_name, literal_words, literal_append)) {
-            print_error({ErrorType::INVALID_ARGUMENT,
-                         "assignment",
-                         "invalid array assignment for '" + literal_name + "'",
-                         {}});
-            clear_assignment_status();
-            return 1;
-        }
-
-        return assignment_success_status();
+        return assign_array_values(literal_name, literal_words, literal_append);
     }
 
     std::vector<ParsedAssignmentToken> assignments;

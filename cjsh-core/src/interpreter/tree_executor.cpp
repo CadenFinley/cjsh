@@ -2082,6 +2082,36 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(const syntax::Co
             return std::nullopt;
         }
     }
+    const auto& parts = command.assignments.front().parts;
+    if (!config::is_posix_mode() && command.assignments.size() == 1 && parts.size() == 2 &&
+        parts.front().kind == syntax::WordPartKind::Literal &&
+        parts.back().kind == syntax::WordPartKind::ArrayLiteral) {
+        const auto prefix = parts.front().span;
+        const auto target = source.substr(prefix.begin, prefix.end - prefix.begin);
+        if (target.empty() || target.back() != '=') {
+            return std::nullopt;
+        }
+        bool append = false;
+        const auto name =
+            normalize_assignment_target(std::string(target.substr(0, target.size() - 1)), append);
+        const auto& elements = parts.back().elements;
+        if (!is_valid_identifier(name) ||
+            !std::all_of(elements.begin(), elements.end(), [&](const auto& element) {
+                return word_fields_supported(element, source);
+            })) {
+            return std::nullopt;
+        }
+        last_substitution_exit_status.reset();
+        pending_assignment_exit_status.reset();
+        std::vector<std::string> values;
+        for (const auto& element : elements) {
+            for (auto& field : expand_word_fields(element, source)) {
+                values.push_back(std::move(field));
+            }
+        }
+        check_expansion_signals();
+        return set_last_status(assign_array_values(name, values, append));
+    }
     for (const auto& word : command.assignments) {
         for (const auto& part : word.parts) {
             if (!value_part_supported(part, source, false)) {
