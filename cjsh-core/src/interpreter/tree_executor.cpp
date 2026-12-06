@@ -1706,6 +1706,32 @@ std::string without_markers(std::string text) {
 
 }  // namespace
 
+bool ShellScriptInterpreter::try_expand_here_document(std::string& body) {
+    if (body.find_first_of("$`\\") == std::string::npos) {
+        return true;
+    }
+    syntax::Parser reader(body, syntax::with_runtime_extensions(syntax::current_grammar_rules()));
+    syntax::Word word;
+    try {
+        word = reader.here_document_word();
+    } catch (const syntax::SyntaxError&) {
+        return false;
+    }
+    if (!std::all_of(word.parts.begin(), word.parts.end(),
+                     [&](const auto& part) { return value_part_supported(part, body, true); })) {
+        return false;
+    }
+    std::string expanded;
+    expanded.reserve(body.size());
+    for (const auto& part : word.parts) {
+        if (!expand_value_part(part, body, true, expanded)) {
+            break;
+        }
+    }
+    body = std::move(expanded);
+    return true;
+}
+
 std::string ShellScriptInterpreter::expand_tree_parameter(
     const syntax::WordPart& part, std::string_view source, bool quoted,
     const std::function<void(const syntax::Word&, const std::optional<std::string>&)>&

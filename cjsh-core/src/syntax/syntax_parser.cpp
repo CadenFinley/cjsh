@@ -511,6 +511,35 @@ void Parser::append_literal(Word& word, size_t begin, size_t end) {
     word.parts.push_back(std::move(part));
 }
 
+Word Parser::here_document_word() {
+    Word word;
+    word.span = {pos_, source_.size()};
+    while (pos_ < source_.size()) {
+        const size_t begin = pos_;
+        const char ch = source_[pos_];
+        if (ch == '$') {
+            if (auto part = scan_dollar(true)) {
+                word.parts.push_back(std::move(*part));
+                continue;
+            }
+        } else if (ch == '`') {
+            word.parts.push_back(scan_backquote(false));
+            continue;
+        } else if (ch == '\\' && pos_ + 1 < source_.size() &&
+                   std::string_view("$`\\").find(source_[pos_ + 1]) != std::string_view::npos) {
+            WordPart escape;
+            escape.kind = WordPartKind::Escape;
+            pos_ += 2;
+            escape.span = {begin, pos_};
+            word.parts.push_back(std::move(escape));
+            continue;
+        }
+        pos_ = std::min(source_.find_first_of("$`\\", begin + 1), source_.size());
+        append_literal(word, begin, pos_);
+    }
+    return word;
+}
+
 Word Parser::scan_word() {
     Word word;
     word.span.begin = pos_;

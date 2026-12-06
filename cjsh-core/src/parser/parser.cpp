@@ -56,6 +56,7 @@
 #include "expansion_engine.h"
 #include "flags.h"
 #include "history_expansion.h"
+#include "interpreter.h"
 #include "interpreter_utils.h"
 #include "job_control.h"
 #include "parser_utils.h"
@@ -445,6 +446,10 @@ Parser::HistoryExpansionResult Parser::perform_history_expansion(const std::stri
 }
 
 void Parser::expand_heredoc_content(std::string& content) {
+    if (shell && shell->get_interpreter() &&
+        shell->get_interpreter()->try_expand_here_document(content)) {
+        return;
+    }
     // In an unquoted body, \\ and \` quote the second character (POSIX). The
     // expanders below handle \$. Hold the two others in placeholders meanwhile.
     static constexpr std::string_view kBackslash = "\x1D\x01";

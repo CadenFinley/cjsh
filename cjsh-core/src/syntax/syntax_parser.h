@@ -149,6 +149,9 @@ class Parser {
     // source. Throw SyntaxError or ParseInterrupted.
     std::optional<List> next_complete_command();
 
+    // Read one unquoted here-document body after joining its continued lines.
+    Word here_document_word();
+
     // The 1-based line number of a source offset.
     size_t line_of(size_t offset) const;
 
