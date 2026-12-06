@@ -825,6 +825,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#variable-scope" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Variable scope
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#known-boundaries" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1232,6 +1243,10 @@ function bodies and control-flow blocks.</p>
 <p>Interactive validation treats <code>then</code>, <code>do</code>, <code>fi</code>, <code>done</code>, and <code>esac</code> as control
 keywords only where a command can begin. Using those words as arguments, in
 quotes, or in comments does not complete an unfinished block.</p>
+<p>A scalar parameter such as <code>${name:-word}</code> expands its operand only when the operator selects it.
+Quoted parts of a default word stay together during field splitting.
+In a native string comparison, <code>[[ $name == "a*" ]]</code> compares against the two literal characters.
+An unquoted <code>a*</code> matches a shell pattern.</p>
 <h2 id="script-error-rules">Script error rules</h2>
 <p>A non-interactive shell stops a script after the errors that stop it in bash 5.3.
 In <code>--posix</code> mode, it stops after the errors that stop it in dash. These rules apply
@@ -1311,6 +1326,10 @@ as dash does. The script continues. <code>--posix</code> mode also rejects <code
 </span><span id="__span-0-6"><a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>cjshopt<span class="w"> </span>dialect<span class="w"> </span>cjsh
 </span></code></pre></div>
 <p>Add the desired command to <code>~/.cjshrc</code> to apply it to future interactive sessions.</p>
+<h2 id="variable-scope">Variable scope</h2>
+<p>In the native dialect, <code>local</code> uses dynamic scope, as in Bash. A function can read
+and change a caller's local variables. A new local declaration hides a variable of
+the same name until the declaring function returns.</p>
 <h2 id="known-boundaries">Known boundaries</h2>
 <ul>
 <li><a href="../posix-mode/"><code>--posix</code></a> targets POSIX.1-2024, with explicit extension restrictions and dedicated mode tests. It is not a standards certification.</li>
