@@ -1271,6 +1271,20 @@ else
     FAILED=$((FAILED + 1))
 fi
 
+# Each conditional operand expands once, including separate regular expressions.
+actual=$("$CJSH_PATH" --no-config -c '
+    probe() { echo x >> "$HOME/hits"; printf "%s" "$1"; }
+    [[ $(probe alpha) =~ ^a && $(probe beta) =~ ta$ ]] || exit 1
+    [[ yes == yes || $(probe skipped) =~ skipped ]] || exit 1
+    wc -l < "$HOME/hits" | tr -d " "
+')
+if [ "$actual" = 2 ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: conditional expansions ran %s times\n' "$actual"
+    FAILED=$((FAILED + 1))
+fi
+
 # C4 review: a command substitution in a here-document body keeps its backslashes.
 check "a substitution in a here-document body" 'x\\y a\b' "cat <<E
 \$(printf '%s' 'x\\\\y') a\\\\b

@@ -2100,7 +2100,9 @@ Command Parser::parse_test() {
             unexpected(token, "']]'");
         }
         if (token.kind == TokenKind::Operator && token.text == "(") {
-            ++depth;
+            if (++depth > kMaxDepth) {
+                fail("conditional groups are nested too deeply", token.span.begin);
+            }
         } else if (token.kind == TokenKind::Operator && token.text == ")") {
             if (depth == 0) {
                 unexpected(token);

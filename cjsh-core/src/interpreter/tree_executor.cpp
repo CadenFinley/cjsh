@@ -52,9 +52,9 @@
 
 #include "cjsh_filesystem.h"
 #include "command_substitution_evaluator.h"
-#include "conditional_evaluator.h"
 #include "control_flow.h"
 #include "coproc_command.h"
+#include "double_bracket_command.h"
 #include "error_out.h"
 #include "expansion_engine.h"
 #include "flags.h"
@@ -68,7 +68,6 @@
 #include "parser.h"
 #include "parser_utils.h"
 #include "readonly_command.h"
-#include "runtime_commands.h"
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
@@ -1189,6 +1188,115 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
     }
 }
 
+int ShellScriptInterpreter::execute_conditional(const std::vector<syntax::Word>& words,
+                                                std::string_view source) {
+    if (config::is_posix_mode()) {
+        print_error({ErrorType::INVALID_ARGUMENT, "[[", "'[[' is disabled in POSIX mode", {}});
+        return 2;
+    }
+    const auto text = [&](size_t i) {
+        const auto span = words[i].span;
+        return source.substr(span.begin, span.end - span.begin);
+    };
+    const auto value = [&](size_t i) {
+        return words[i].parts.empty() ? std::string(text(i))
+                                      : expand_match_word(words[i], source, false);
+    };
+    const auto regex_word = [&](size_t i) {
+        const auto& word = words[i];
+        if (word.parts.empty()) {
+            return std::string(text(i));
+        }
+        std::string expression;
+        for (size_t n = 0; n < word.parts.size(); ++n) {
+            const auto& part = word.parts[n];
+            if (part.kind == syntax::WordPartKind::Literal && n + 1 < word.parts.size() &&
+                word.parts[n + 1].kind == syntax::WordPartKind::DoubleQuoted &&
+                part.span.end == word.parts[n + 1].span.begin &&
+                source.substr(part.span.begin, part.span.end - part.span.begin) == "$") {
+                continue;
+            }
+            const bool quoted = part.kind == syntax::WordPartKind::SingleQuoted ||
+                                part.kind == syntax::WordPartKind::DoubleQuoted ||
+                                part.kind == syntax::WordPartKind::DollarSingleQuoted ||
+                                part.kind == syntax::WordPartKind::Escape;
+            std::string expanded;
+            (void)expand_value_part(part, source, false, expanded);
+            for (const char ch : expanded) {
+                if (quoted &&
+                    std::string_view("\\.^$|()[]{}*+?").find(ch) != std::string_view::npos) {
+                    expression += '\\';
+                }
+                expression += ch;
+            }
+        }
+        return expression;
+    };
+    const auto predicate = [&](size_t begin, size_t end) {
+        if (end - begin >= 3) {
+            const auto op = text(begin + 1);
+            if (op == "=~") {
+                auto left = value(begin);
+                std::string pattern;
+                for (size_t i = begin + 2; i < end; ++i) {
+                    if (i > begin + 2) {
+                        pattern.append(source.substr(words[i - 1].span.end,
+                                                     words[i].span.begin - words[i - 1].span.end));
+                    }
+                    pattern += regex_word(i);
+                }
+                return double_bracket_predicate({std::move(left), "=~", std::move(pattern)});
+            }
+            if (end - begin == 3 && (op == "==" || op == "=" || op == "!=")) {
+                const auto left = value(begin);
+                const auto pattern = expand_match_word(words[begin + 2], source, true);
+                const bool match = pattern_matcher.matches_pattern(left, pattern, false);
+                return match == (op != "!=") ? 0 : 1;
+            }
+        }
+        std::vector<std::string> args;
+        for (size_t i = begin; i < end; ++i) {
+            args.push_back(value(i));
+        }
+        return double_bracket_predicate(args);
+    };
+    const auto evaluate = [&](const auto& self, size_t begin, size_t end, unsigned level) -> int {
+        if (level < 2) {
+            const std::string_view op = level == 0 ? "||" : "&&";
+            size_t start = begin;
+            size_t depth = 0;
+            for (size_t i = begin; i < end; ++i) {
+                if (!words[i].parts.empty()) {
+                    continue;
+                }
+                const auto token = text(i);
+                if (token == "(") {
+                    ++depth;
+                } else if (token == ")" && depth) {
+                    --depth;
+                } else if (!depth && token == op) {
+                    const int status = self(self, start, i, level + 1);
+                    if (status > 1 || (level == 0 ? status == 0 : status != 0)) {
+                        return status;
+                    }
+                    start = i + 1;
+                }
+            }
+            return self(self, start, end, level + 1);
+        }
+        bool negate = false;
+        while (begin < end && text(begin) == "!") {
+            ++begin;
+            negate = !negate;
+        }
+        const bool grouped = end - begin >= 2 && words[begin].parts.empty() && text(begin) == "(" &&
+                             words[end - 1].parts.empty() && text(end - 1) == ")";
+        const int status = grouped ? self(self, begin + 1, end - 1, 0) : predicate(begin, end);
+        return negate && status <= 1 ? static_cast<int>(status == 0) : status;
+    };
+    return evaluate(evaluate, 0, words.size(), 0);
+}
+
 int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
                                              std::string_view source, size_t line) try {
     // Run a nested list of this command. Its lines count from the command.
@@ -1398,181 +1506,8 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
             }
             return result == "0" ? 1 : 0;
         }
-        case syntax::CommandKind::Test: {
-            std::unordered_map<std::string, size_t> word_markers;
-            std::string expression;
-            for (size_t i = 0; i < command.words.size(); ++i) {
-                const auto& word = command.words[i];
-                const auto span = word.span;
-                const std::string_view text = source.substr(span.begin, span.end - span.begin);
-                if (word.parts.empty()) {
-                    expression += text;
-                } else {
-                    const std::string marker = "CJSH_WORD_" + std::to_string(i);
-                    word_markers.emplace(marker, i);
-                    expression += marker;
-                }
-                expression += ' ';
-            }
-            const auto execute_test = [&](const std::string& segment) {
-                const std::string trimmed = shell_script_interpreter::detail::trim(segment);
-                if (trimmed == "true") {
-                    return 0;
-                }
-                if (trimmed == "false") {
-                    return 1;
-                }
-                std::istringstream words(trimmed);
-                std::vector<std::string> args{"[["};
-                std::vector<std::optional<size_t>> source_words{std::nullopt};
-                std::string token;
-                while (words >> token) {
-                    const auto marker = word_markers.find(token);
-                    if (marker == word_markers.end()) {
-                        args.push_back(std::move(token));
-                        source_words.push_back(std::nullopt);
-                        continue;
-                    }
-                    const syntax::Word& word = command.words[marker->second];
-                    const std::string op = args.size() > 1 ? args.back() : std::string{};
-                    if (op == "=~") {
-                        std::string regex;
-                        for (const auto& part : word.parts) {
-                            std::string value;
-                            (void)expand_value_part(part, source, false, value);
-                            const bool quoted =
-                                part.kind == syntax::WordPartKind::SingleQuoted ||
-                                part.kind == syntax::WordPartKind::DoubleQuoted ||
-                                part.kind == syntax::WordPartKind::DollarSingleQuoted ||
-                                part.kind == syntax::WordPartKind::Escape;
-                            for (const char ch : value) {
-                                if (quoted && std::string_view("\\.^$|()[]{}*+?").find(ch) !=
-                                                  std::string_view::npos) {
-                                    regex += '\\';
-                                }
-                                regex += ch;
-                            }
-                        }
-                        args.push_back(std::move(regex));
-                    } else {
-                        const bool pattern = op == "=" || op == "==" || op == "!=";
-                        args.push_back(pattern ? expand_match_word(word, source, true)
-                                               : expand_match_word(word, source, false));
-                    }
-                    source_words.push_back(marker->second);
-                }
-                if (parameter_expansion_failed()) {
-                    return 1;
-                }
-                size_t left = 1;
-                bool negate = false;
-                if (args.size() == 5 && args[1] == "!") {
-                    left = 2;
-                    negate = true;
-                }
-                const size_t op = left + 1;
-                const size_t right = left + 2;
-                if (args.size() == right + 1 && source_words[right] &&
-                    (args[op] == "=" || args[op] == "==" || args[op] == "!=")) {
-                    const auto& right_word = command.words[*source_words[right]];
-                    const std::string pattern = expand_match_word(right_word, source, true);
-                    bool escaped = false;
-                    bool active_pattern = false;
-                    for (size_t i = 0; i < pattern.size(); ++i) {
-                        if (escaped) {
-                            escaped = false;
-                        } else if (pattern[i] == '\\') {
-                            escaped = true;
-                        } else if (std::string_view("*?[").find(pattern[i]) !=
-                                       std::string_view::npos ||
-                                   (config::extglob_enabled && i + 1 < pattern.size() &&
-                                    pattern[i + 1] == '(' &&
-                                    std::string_view("?*+@!").find(pattern[i]) !=
-                                        std::string_view::npos)) {
-                            active_pattern = true;
-                            break;
-                        }
-                    }
-                    bool matched = active_pattern
-                                       ? pattern_matcher.matches_pattern(args[left], pattern)
-                                       : args[left] == expand_match_word(right_word, source, false);
-                    if (args[op] == "!=" || negate) {
-                        matched = !matched;
-                    }
-                    return matched ? 0 : 1;
-                }
-                if (args.size() > right && args[op] == "=~") {
-                    size_t operator_word = command.words.size();
-                    for (size_t i = 0; i < command.words.size(); ++i) {
-                        const auto span = command.words[i].span;
-                        if (source.substr(span.begin, span.end - span.begin) == "=~") {
-                            operator_word = i;
-                            break;
-                        }
-                    }
-                    if (operator_word + 1 < command.words.size()) {
-                        const size_t first = operator_word + 1;
-                        size_t last = first;
-                        while (last < command.words.size()) {
-                            const auto span = command.words[last].span;
-                            const auto text = source.substr(span.begin, span.end - span.begin);
-                            if (text == "&&" || text == "||") {
-                                break;
-                            }
-                            ++last;
-                        }
-                        std::string regex;
-                        size_t cursor = command.words[first].span.begin;
-                        for (size_t i = first; i < last; ++i) {
-                            const auto& word = command.words[i];
-                            regex.append(source.substr(cursor, word.span.begin - cursor));
-                            if (word.parts.empty()) {
-                                regex.append(source.substr(word.span.begin,
-                                                           word.span.end - word.span.begin));
-                            } else {
-                                for (size_t part_index = 0; part_index < word.parts.size();
-                                     ++part_index) {
-                                    const auto& part = word.parts[part_index];
-                                    const auto part_text = source.substr(
-                                        part.span.begin, part.span.end - part.span.begin);
-                                    if (part.kind == syntax::WordPartKind::Literal &&
-                                        part_text == "$" && part_index + 1 < word.parts.size() &&
-                                        word.parts[part_index + 1].kind ==
-                                            syntax::WordPartKind::DoubleQuoted &&
-                                        part.span.end == word.parts[part_index + 1].span.begin) {
-                                        continue;
-                                    }
-                                    std::string value;
-                                    (void)expand_value_part(part, source, false, value);
-                                    const bool quoted =
-                                        part.kind == syntax::WordPartKind::SingleQuoted ||
-                                        part.kind == syntax::WordPartKind::DoubleQuoted ||
-                                        part.kind == syntax::WordPartKind::DollarSingleQuoted ||
-                                        part.kind == syntax::WordPartKind::Escape;
-                                    for (const char ch : value) {
-                                        if (quoted &&
-                                            std::string_view("\\.^$|()[]{}*+?").find(ch) !=
-                                                std::string_view::npos) {
-                                            regex += '\\';
-                                        }
-                                        regex += ch;
-                                    }
-                                }
-                            }
-                            cursor = word.span.end;
-                        }
-                        std::vector<std::string> regex_args{"[[", args[left], "=~",
-                                                            std::move(regex), "]]"};
-                        const int result = runtime_commands::execute_runtime_command(
-                            regex_args, shell.get());
-                        return negate ? (result == 0 ? 1 : 0) : result;
-                    }
-                }
-                args.emplace_back("]]");
-                return runtime_commands::execute_runtime_command(args, shell.get());
-            };
-            return conditional_evaluator::evaluate_logical_condition(expression, execute_test);
-        }
+        case syntax::CommandKind::Test:
+            return execute_conditional(command.words, source);
         case syntax::CommandKind::ArithmeticFor: {
             const syntax::Span span = command.arithmetic;
             std::array<std::string, 3> parts;
