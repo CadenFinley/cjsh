@@ -35,6 +35,7 @@
 #include <array>
 #include <cctype>
 #include <cstddef>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <exception>
@@ -51,11 +52,11 @@
 #include <vector>
 
 #include "cjsh_filesystem.h"
-#include "command_substitution_evaluator.h"
 #include "control_flow.h"
 #include "coproc_command.h"
 #include "double_bracket_command.h"
 #include "error_out.h"
+#include "exec.h"
 #include "expansion_engine.h"
 #include "flags.h"
 #include "function_evaluator.h"
@@ -72,6 +73,7 @@
 #include "shell_dialect.h"
 #include "shell_env.h"
 #include "signal_handler.h"
+#include "string_utils.h"
 #include "suggestion_utils.h"
 #include "syntax_parser.h"
 #include "syntax_tree.h"
@@ -2086,36 +2088,38 @@ bool ShellScriptInterpreter::expand_value_part(const syntax::WordPart& part,
             const bool backquote = part.kind == syntax::WordPartKind::Backquote;
             const std::string_view body_source = backquote ? part.unescaped_text : source;
             const size_t body_begin = backquote ? 0 : part.body->span.begin;
-            const size_t body_line = count_lines(source, 0, part.span.begin);
-            const auto run = [this, &part, body_source, body_begin, body_line](const std::string&) {
-                log_execution_path("tree");
-                return execute_subshell_body([&] {
-                    const bool previous_runtime_aliases = std::exchange(runtime_aliases, true);
-                    const bool previous_expand_aliases =
-                        shell->get_shell_option(ShellOption::ExpandAliases);
+            auto captured = exec_utils::execute_with_stdout_capture(
+                [&] {
+                    log_execution_path("tree");
+                    runtime_aliases = true;
+                    shell->set_shell_option(ShellOption::Verbose, false);
                     if (config::is_posix_mode()) {
                         shell->set_shell_option(ShellOption::ExpandAliases, true);
                     }
-                    int status = 0;
-                    try {
-                        status = execute_tree_list(*part.body, body_source, body_begin, body_line);
-                    } catch (...) {
-                        runtime_aliases = previous_runtime_aliases;
-                        shell->set_shell_option(ShellOption::ExpandAliases,
-                                                previous_expand_aliases);
-                        throw;
-                    }
-                    runtime_aliases = previous_runtime_aliases;
-                    shell->set_shell_option(ShellOption::ExpandAliases, previous_expand_aliases);
-                    return status;
-                });
-            };
-            auto capture = CommandSubstitutionEvaluator::create_command_executor(run);
-            const auto [value, status] = capture(std::string{});
+                    const int status =
+                        execute_tree_list(*part.body, body_source, body_begin,
+                                          current_line_number ? current_line_number - 1 : 0, true);
+                    std::cout.flush();
+                    std::cerr.flush();
+                    std::clog.flush();
+                    std::fflush(nullptr);
+                    return read_exit_code_or(status);
+                },
+                false, false);
             check_expansion_signals();
+            const int status = captured.exit_code < 0 ? 1 : captured.exit_code;
             last_substitution_exit_status = status;
             pending_assignment_exit_status = status;
-            out += value;
+            const auto nul = std::remove(captured.output.begin(), captured.output.end(), '\0');
+            if (nul != captured.output.end()) {
+                captured.output.erase(nul, captured.output.end());
+                print_error({ErrorType::UNKNOWN_ERROR,
+                             ErrorSeverity::WARNING,
+                             "warning",
+                             "command substitution: ignored null byte in input",
+                             {}});
+            }
+            out += string_utils::trim_trailing_line_endings_copy(std::move(captured.output));
             return true;
         }
         default:
