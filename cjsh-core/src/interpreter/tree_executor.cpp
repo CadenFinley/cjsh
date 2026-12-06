@@ -877,10 +877,19 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
             {ErrorType::INVALID_ARGUMENT, "time", "timed compound commands are not supported", {}});
         return 127;
     }
-    const auto arguments = [&](const syntax::Command& stage, std::vector<std::string>& args) {
-        expand_arguments(stage, source, [&](size_t, std::string value, size_t) {
-            args.push_back(std::move(value));
-        });
+    const auto arguments = [&](const syntax::Command& stage, std::vector<std::string>& args,
+                               Command* prepared) {
+        expand_arguments(stage, source,
+                         [&](size_t, std::string value, size_t, std::vector<size_t> offsets) {
+                             const size_t index = args.size();
+                             args.push_back(std::move(value));
+                             if (prepared != nullptr) {
+                                 for (const size_t offset : offsets) {
+                                     prepared->process_substitution_locations.push_back(
+                                         {ProcessSubstitutionDestination::Argument, index, offset});
+                                 }
+                             }
+                         });
     };
     // Each unquoted <( ) or >( ) of a word, in order. Command::process_substitutions
     // marks them, so the text of an expansion never runs as one.
@@ -896,7 +905,7 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
         }
         return texts;
     };
-    const auto prepend_timer = [&](std::vector<std::string>& args) {
+    const auto prepend_timer = [&](std::vector<std::string>& args, Command* prepared) {
         if (!pipeline.timed) {
             return;
         }
@@ -907,6 +916,13 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
         if (pipeline.time_command_negated) {
             prefix.emplace_back("!");
         }
+        if (prepared != nullptr) {
+            for (auto& location : prepared->process_substitution_locations) {
+                if (location.destination == ProcessSubstitutionDestination::Argument) {
+                    location.index += prefix.size();
+                }
+            }
+        }
         args.insert(args.begin(), prefix.begin(), prefix.end());
     };
     if (pipeline.commands.size() == 1 && !pipeline.negated && terminator.empty() &&
@@ -916,8 +932,8 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
         substitutions(pipeline.commands.front()).empty()) {
         const auto& command = pipeline.commands.front();
         std::vector<std::string> args;
-        arguments(command, args);
-        prepend_timer(args);
+        arguments(command, args, nullptr);
+        prepend_timer(args, nullptr);
         return dispatch_arguments(std::move(args));
     }
     std::vector<Command> stages(pipeline.commands.size());
@@ -931,7 +947,7 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
             TreeNode node{&stage, source, line, i + 1, stages.size(), {}};
             if (stages.size() > 1 && !stage.assignments.empty()) {
                 std::vector<std::string> assignments;
-                arguments(stage, assignments);
+                arguments(stage, assignments, nullptr);
                 if (!assignments.empty()) {
                     node.assignment_command = std::move(assignments.front());
                 }
@@ -940,18 +956,21 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                 source.substr(stage.span.begin, stage.span.end - stage.span.begin);
             prepared.tree_action = [this, node = std::move(node)] { return run_tree_node(node); };
         } else {
-            arguments(stage, prepared.args);
+            arguments(stage, prepared.args, &prepared);
             prepared.process_substitutions = substitutions(stage);
         }
         for (const auto& redirect : pipeline.commands[i].redirections) {
             auto type = tree_redirection_type(redirect);
             std::string value;
+            const size_t redirection_index = stages[i].redirection_order.size();
             if (redirect.here_document) {
                 value = here_document_body(source, *redirect.here_document);
             } else if (process_substitution(redirect.target)) {
                 value = source.substr(redirect.target.span.begin,
                                       redirect.target.span.end - redirect.target.span.begin);
                 stages[i].process_substitutions.push_back(value);
+                stages[i].process_substitution_locations.push_back(
+                    {ProcessSubstitutionDestination::Redirection, redirection_index, 0});
             } else if (const auto tilde = tilde_prefix(redirect.target, source); !tilde.empty()) {
                 // The target expands as a word without its tilde prefix, after the home.
                 syntax::Word rest = redirect.target;
@@ -1010,7 +1029,7 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
         }
     }
     if (!stages.empty()) {
-        prepend_timer(stages.front().args);
+        prepend_timer(stages.front().args, &stages.front());
     }
     stages.front().negate_pipeline = pipeline.negated;
     stages.back().background = terminator == "&";
@@ -2399,6 +2418,7 @@ class FieldBuilder {
     struct Field {
         std::string text;
         std::string pattern;
+        std::vector<size_t> process_substitution_offsets;
         bool glob = false;  // an unquoted character can match file names
     };
 
@@ -2449,6 +2469,11 @@ class FieldBuilder {
 
     void mark_started() {
         started_ = true;
+    }
+
+    void process_substitution(std::string_view text) {
+        field_.process_substitution_offsets.push_back(field_.text.size());
+        quoted(text);
     }
 
     // The field has a pattern that the wildcard matcher reads, such as @(a|b).
@@ -2726,8 +2751,9 @@ bool special_parameter_operand(const syntax::Word& word, std::string_view source
 
 }  // namespace
 
-std::vector<std::string> ShellScriptInterpreter::expand_word_fields(const syntax::Word& word,
-                                                                    std::string_view source) {
+std::vector<std::string> ShellScriptInterpreter::expand_word_fields(
+    const syntax::Word& word, std::string_view source,
+    std::vector<std::vector<size_t>>* process_substitution_offsets) {
     if (auto choices = mixed_brace_choices(word, source)) {
         std::vector<std::string> expanded;
         size_t start = choices->open + 1;
@@ -2738,9 +2764,16 @@ std::vector<std::string> ShellScriptInterpreter::expand_word_fields(const syntax
             append_word_range(selected, word, word.span.begin, choices->open);
             append_word_range(selected, word, start, end);
             append_word_range(selected, word, choices->close + 1, word.span.end);
-            auto fields = expand_word_fields(selected, source);
+            std::vector<std::vector<size_t>> offsets;
+            auto fields = expand_word_fields(selected, source,
+                                             process_substitution_offsets ? &offsets : nullptr);
             expanded.insert(expanded.end(), std::make_move_iterator(fields.begin()),
                             std::make_move_iterator(fields.end()));
+            if (process_substitution_offsets) {
+                process_substitution_offsets->insert(process_substitution_offsets->end(),
+                                                     std::make_move_iterator(offsets.begin()),
+                                                     std::make_move_iterator(offsets.end()));
+            }
             start = end + 1;
         }
         return expanded;
@@ -2995,7 +3028,7 @@ std::vector<std::string> ShellScriptInterpreter::expand_word_fields(const syntax
             }
             case syntax::WordPartKind::ProcessSubstitution:
                 // The pipeline replaces this text with the path of its FIFO.
-                fields.quoted(text);
+                fields.process_substitution(text);
                 break;
             case syntax::WordPartKind::Arithmetic:
             case syntax::WordPartKind::CommandSubstitution:
@@ -3058,25 +3091,31 @@ std::vector<std::string> ShellScriptInterpreter::expand_word_fields(const syntax
     }
 
     std::vector<std::string> out;
+    std::vector<std::vector<size_t>> offsets;
     for (auto& field : fields.done()) {
         if (field.glob && !shell->get_shell_option(ShellOption::Noglob)) {
             for (auto& match : engine.expand_wildcards(field.pattern)) {
                 out.push_back(std::move(match));
+                offsets.push_back(field.process_substitution_offsets);
             }
         } else {
             out.push_back(std::move(field.text));
+            offsets.push_back(std::move(field.process_substitution_offsets));
         }
+    }
+    if (process_substitution_offsets) {
+        *process_substitution_offsets = std::move(offsets);
     }
     return out;
 }
 
 void ShellScriptInterpreter::expand_arguments(
     const syntax::Command& command, std::string_view source,
-    cjsh::FunctionRef<void(size_t, std::string, size_t)> emit) {
+    cjsh::FunctionRef<void(size_t, std::string, size_t, std::vector<size_t>)> emit) {
     const auto emit_assignment = [&](const syntax::Word& word, size_t prefix) {
         std::string value(source.substr(word.span.begin, prefix));
         (void)expand_word_value(word, source, word.span.begin + prefix, value);
-        emit(word.span.begin, std::move(value), prefix);
+        emit(word.span.begin, std::move(value), prefix, {});
     };
     for (const auto& word : command.assignments) {
         const auto text = source.substr(word.span.begin, word.span.end - word.span.begin);
@@ -3087,13 +3126,14 @@ void ShellScriptInterpreter::expand_arguments(
         return;
     }
     const auto& name = command.words.front();
-    auto names = expand_word_fields(name, source);
+    std::vector<std::vector<size_t>> name_offsets;
+    auto names = expand_word_fields(name, source, &name_offsets);
     bool found_name = !names.empty();
     bool scalar_operands =
         found_name && (declaration_utility(names.front()) || command_wrapper(names.front()));
-    for (auto& field : names) {
-        const size_t length = field.size();
-        emit(name.span.begin, std::move(field), length);
+    for (size_t i = 0; i < names.size(); ++i) {
+        const size_t length = names[i].size();
+        emit(name.span.begin, std::move(names[i]), length, std::move(name_offsets[i]));
     }
     for (size_t i = 1; i < command.words.size(); ++i) {
         if (scalar_operands) {
@@ -3101,14 +3141,17 @@ void ShellScriptInterpreter::expand_arguments(
             // The declaration reads name=(a b) as the arguments name=, (, a, b, and ).
             if (const auto* array = prefix ? array_operand(command.words[i], prefix) : nullptr) {
                 const size_t begin = command.words[i].span.begin;
-                emit(begin, std::string(source.substr(begin, prefix)), prefix);
-                emit(array->span.begin, "(", 0);
+                emit(begin, std::string(source.substr(begin, prefix)), prefix, {});
+                emit(array->span.begin, "(", 0, {});
                 for (const auto& element : array->elements) {
-                    for (auto& field : expand_word_fields(element, source)) {
-                        emit(element.span.begin, std::move(field), 0);
+                    std::vector<std::vector<size_t>> element_offsets;
+                    auto fields = expand_word_fields(element, source, &element_offsets);
+                    for (size_t field = 0; field < fields.size(); ++field) {
+                        emit(element.span.begin, std::move(fields[field]), 0,
+                             std::move(element_offsets[field]));
                     }
                 }
-                emit(array->span.end - 1, ")", 0);
+                emit(array->span.end - 1, ")", 0, {});
                 continue;
             }
             if (prefix) {
@@ -3117,16 +3160,21 @@ void ShellScriptInterpreter::expand_arguments(
             }
             if (special_parameter_operand(command.words[i], source)) {
                 const auto span = command.words[i].span;
-                emit(span.begin, std::string(source.substr(span.begin, span.end - span.begin)), 0);
+                emit(span.begin, std::string(source.substr(span.begin, span.end - span.begin)), 0,
+                     {});
                 continue;
             }
         }
-        for (auto& field : expand_word_fields(command.words[i], source)) {
+        std::vector<std::vector<size_t>> offsets;
+        auto fields = expand_word_fields(command.words[i], source, &offsets);
+        for (size_t field = 0; field < fields.size(); ++field) {
             if (!found_name) {
                 found_name = true;
-                scalar_operands = declaration_utility(field) || command_wrapper(field);
+                scalar_operands =
+                    declaration_utility(fields[field]) || command_wrapper(fields[field]);
             }
-            emit(command.words[i].span.begin, std::move(field), 0);
+            emit(command.words[i].span.begin, std::move(fields[field]), 0,
+                 std::move(offsets[field]));
         }
     }
 }
@@ -3145,9 +3193,10 @@ int ShellScriptInterpreter::run_tree_node(const TreeNode& node) {
                 return *status;
             }
             std::vector<std::string> arguments;
-            expand_arguments(*node.command, node.source, [&](size_t, std::string value, size_t) {
-                arguments.push_back(std::move(value));
-            });
+            expand_arguments(*node.command, node.source,
+                             [&](size_t, std::string value, size_t, std::vector<size_t>) {
+                                 arguments.push_back(std::move(value));
+                             });
             return set_last_status(dispatch_arguments(std::move(arguments)));
         }
         if (node.pipeline_size > 1) {

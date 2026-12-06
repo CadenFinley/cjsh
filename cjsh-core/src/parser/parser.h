@@ -70,6 +70,17 @@ struct CommandRedirection {
     int destination_fd() const;
 };
 
+enum class ProcessSubstitutionDestination : std::uint8_t {
+    Argument,
+    Redirection
+};
+
+struct ProcessSubstitutionLocation {
+    ProcessSubstitutionDestination destination = ProcessSubstitutionDestination::Argument;
+    size_t index = 0;
+    size_t byte_offset = 0;
+};
+
 struct Command {
     std::vector<std::string> args;
     std::string original_text;
@@ -81,6 +92,7 @@ struct Command {
 
     std::vector<CommandRedirection> redirection_order;
     std::vector<std::string> process_substitutions;
+    std::vector<ProcessSubstitutionLocation> process_substitution_locations;
 
     Command();
 

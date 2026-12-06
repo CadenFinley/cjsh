@@ -967,6 +967,47 @@ else
     FAILED=$((FAILED + 1))
 fi
 
+# Only parsed process substitutions become FIFO paths. Equal literal text stays intact.
+procsub_literal="<(printf x)"
+printf literal > "$work/$procsub_literal"
+for command in \
+    "cat '$procsub_literal' <(printf x)" \
+    "VALUE=1 cat '$procsub_literal' <(printf x)" \
+    "time cat '$procsub_literal' <(printf x) 2>/dev/null"; do
+    actual=$("$CJSH_PATH" --no-config -c "cd '$work'; $command" 2>&1)
+    if [ "$actual" = literalx ]; then
+        PASSED=$((PASSED + 1))
+    else
+        printf 'FAIL: process substitution identity (%s): <%s>\n' "$command" "$actual"
+        FAILED=$((FAILED + 1))
+    fi
+done
+
+actual=$("$CJSH_PATH" --no-config -c "cd '$work'; cat '$procsub_literal' - < <(printf x)" 2>&1)
+if [ "$actual" = literalx ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: process substitution redirection identity: <%s>\n' "$actual"
+    FAILED=$((FAILED + 1))
+fi
+
+actual=$("$CJSH_PATH" --no-config -c 'IFS=:; value=first:second; printf "<%s>\\n" $value<(printf x)' 2>&1)
+case $actual in
+    $'<first>\n<second/'*) PASSED=$((PASSED + 1)) ;;
+    *)
+        printf 'FAIL: process substitution after field splitting: <%s>\n' "$actual"
+        FAILED=$((FAILED + 1))
+        ;;
+esac
+
+actual=$("$CJSH_PATH" --no-config -c 'printf "%s\\n" <(printf x)<(printf y)' 2>&1)
+if [[ "$actual" == *fifo_0*fifo_1* && "$actual" != *'<(printf'* ]]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: multiple substitutions in one argument: <%s>\n' "$actual"
+    FAILED=$((FAILED + 1))
+fi
+
 # set -v prints each pipeline once before it runs, also through an alias.
 check_tree "verbose execution on the tree" "say hi
 hi

@@ -611,13 +611,19 @@ bool should_try_command_not_found_handler(const std::vector<std::string>& args, 
 }
 
 bool strip_temporary_env_assignments(
-    std::vector<std::string>& args, size_t cmd_start_idx, size_t original_arg_count,
+    Command& cmd, size_t cmd_start_idx, size_t original_arg_count,
     const std::vector<std::pair<std::string, std::string>>& assignments) {
     const bool has_temporary_env = !assignments.empty() && cmd_start_idx < original_arg_count;
     if (has_temporary_env && cmd_start_idx > 0) {
-        auto erase_end =
-            args.begin() + static_cast<std::vector<std::string>::difference_type>(cmd_start_idx);
-        (void)args.erase(args.begin(), erase_end);
+        auto erase_end = cmd.args.begin() +
+                         static_cast<std::vector<std::string>::difference_type>(cmd_start_idx);
+        (void)cmd.args.erase(cmd.args.begin(), erase_end);
+        for (auto& location : cmd.process_substitution_locations) {
+            if (location.destination == ProcessSubstitutionDestination::Argument &&
+                location.index >= cmd_start_idx) {
+                location.index -= cmd_start_idx;
+            }
+        }
     }
     return has_temporary_env;
 }
@@ -638,6 +644,15 @@ ProcessSubstitutionResources setup_process_substitutions(Command& cmd) {
         resources.directory_path = create_process_substitution_directory();
         resources.fifo_paths.reserve(cmd.process_substitutions.size());
         resources.child_pids.reserve(cmd.process_substitutions.size());
+        struct Replacement {
+            ProcessSubstitutionDestination destination;
+            size_t index;
+            size_t byte_offset;
+            std::string source;
+            std::string target;
+        };
+        std::vector<Replacement> replacements;
+        replacements.reserve(cmd.process_substitutions.size());
 
         for (size_t i = 0; i < cmd.process_substitutions.size(); ++i) {
             const std::string& proc_sub = cmd.process_substitutions[i];
@@ -719,23 +734,55 @@ ProcessSubstitutionResources setup_process_substitutions(Command& cmd) {
             resources.fifo_paths.push_back(fifo_path);
             resources.inputs.push_back(is_input);
 
-            bool replaced_arg = false;
-            for (auto& arg : cmd.args) {
-                if (replace_first_instance(arg, proc_sub, fifo_path)) {
-                    replaced_arg = true;
-                    break;
-                }
-            }
-
-            for (auto& redirection : cmd.redirection_order) {
-                (void)replace_first_instance(redirection.value, proc_sub, fifo_path);
-            }
-
-            if (!replaced_arg) {
+            if (i < cmd.process_substitution_locations.size()) {
+                const auto& location = cmd.process_substitution_locations[i];
+                replacements.push_back({location.destination, location.index, location.byte_offset,
+                                        proc_sub, fifo_path});
+            } else {
+                // The legacy parser does not retain field offsets.
+                bool replaced_arg = false;
                 for (auto& arg : cmd.args) {
-                    replace_all_instances(arg, proc_sub, fifo_path);
+                    if (replace_first_instance(arg, proc_sub, fifo_path)) {
+                        replaced_arg = true;
+                        break;
+                    }
+                }
+
+                for (auto& redirection : cmd.redirection_order) {
+                    (void)replace_first_instance(redirection.value, proc_sub, fifo_path);
+                }
+
+                if (!replaced_arg) {
+                    for (auto& arg : cmd.args) {
+                        replace_all_instances(arg, proc_sub, fifo_path);
+                    }
                 }
             }
+        }
+        std::sort(replacements.begin(), replacements.end(), [](const auto& lhs, const auto& rhs) {
+            if (lhs.destination != rhs.destination) {
+                return lhs.destination < rhs.destination;
+            }
+            if (lhs.index != rhs.index) {
+                return lhs.index < rhs.index;
+            }
+            return lhs.byte_offset > rhs.byte_offset;
+        });
+        for (const auto& replacement : replacements) {
+            std::string* target = nullptr;
+            if (replacement.destination == ProcessSubstitutionDestination::Argument &&
+                replacement.index < cmd.args.size()) {
+                target = &cmd.args[replacement.index];
+            } else if (replacement.destination == ProcessSubstitutionDestination::Redirection &&
+                       replacement.index < cmd.redirection_order.size()) {
+                target = &cmd.redirection_order[replacement.index].value;
+            }
+            if (target == nullptr || replacement.byte_offset > target->size() ||
+                target->compare(replacement.byte_offset, replacement.source.size(),
+                                replacement.source) != 0) {
+                throw std::runtime_error("cjsh: invalid process substitution destination");
+            }
+            target->replace(replacement.byte_offset, replacement.source.size(), replacement.target);
         }
     } catch (...) {
         // roll back helpers already launched before propagating a partial setup
@@ -1431,7 +1478,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
         }
 
         const bool has_temporary_env = strip_temporary_env_assignments(
-            cmd.args, cmd_start_idx, original_arg_count, env_assignments);
+            cmd, cmd_start_idx, original_arg_count, env_assignments);
         const bool assignments_persist = has_temporary_env && !cmd.background &&
                                          !cmd.args.empty() && is_posix_special_builtin(cmd.args[0]);
 
@@ -1731,7 +1778,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
             size_t cmd_start_idx = cjsh_env::collect_env_assignments(cmd.args, env_assignments);
             const size_t original_arg_count = cmd.args.size();
             const bool has_temporary_env = strip_temporary_env_assignments(
-                cmd.args, cmd_start_idx, original_arg_count, env_assignments);
+                cmd, cmd_start_idx, original_arg_count, env_assignments);
 
             std::string cached_exec_path;
             if (!cmd.args.empty()) {
