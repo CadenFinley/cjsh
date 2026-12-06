@@ -66,6 +66,13 @@ else
     pass_test "nounset under errexit returns 127"
 fi
 
+err=$("$CJSH_PATH" --no-config -c 'unset cjsh_missing; set -u; echo "${#cjsh_missing}"' 2>&1 >/dev/null)
+if [ "$?" -eq 127 ] && printf '%s\n' "$err" | grep -q 'cjsh_missing: parameter not set'; then
+    pass_test "nounset checks the length of an unset variable"
+else
+    fail_test "nounset checks the length of an unset variable"
+fi
+
 echo ""
 echo "Error Handling Tests Summary:"
 echo "Passed: $TESTS_PASSED"
