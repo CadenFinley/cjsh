@@ -2445,6 +2445,51 @@ size_t assignment_prefix(const syntax::Word& word, std::string_view source) {
     return equals + 1;
 }
 
+// Return the length of the prefix of a native declaration operand: a name, an
+// optional [subscript], an optional +, and =. bash assigns such an operand without
+// field splitting. POSIX mode reads only name=.
+size_t operand_prefix(const syntax::Word& word, std::string_view source) {
+    if (config::is_posix_mode()) {
+        return assignment_prefix(word, source);
+    }
+    const auto text = source.substr(word.span.begin, word.span.end - word.span.begin);
+    size_t i = 0;
+    while (i < text.size() &&
+           (std::isalnum(static_cast<unsigned char>(text[i])) != 0 || text[i] == '_')) {
+        ++i;
+    }
+    if (i == 0 || std::isdigit(static_cast<unsigned char>(text[0])) != 0) {
+        return 0;
+    }
+    if (i < text.size() && text[i] == '[') {
+        int depth = 0;
+        for (; i < text.size(); ++i) {
+            if (text[i] == '[') {
+                ++depth;
+            } else if (text[i] == ']' && --depth == 0) {
+                break;
+            }
+        }
+        if (i++ == text.size()) {
+            return 0;
+        }
+    }
+    if (i < text.size() && text[i] == '+') {
+        ++i;
+    }
+    return i < text.size() && text[i] == '=' ? i + 1 : 0;
+}
+
+// The ( words ) of a declaration operand such as name=(a b), or null.
+const syntax::WordPart* array_operand(const syntax::Word& word, size_t prefix) {
+    if (word.parts.size() != 2 || word.parts.front().kind != syntax::WordPartKind::Literal ||
+        word.parts.front().span.end != word.span.begin + prefix ||
+        word.parts.back().kind != syntax::WordPartKind::ArrayLiteral) {
+        return nullptr;
+    }
+    return &word.parts.back();
+}
+
 // True for a declaration operand such as $0 or $1=value. The declaration gets the
 // text, and reports that a special parameter is readonly.
 bool special_parameter_operand(const syntax::Word& word, std::string_view source) {
@@ -2745,8 +2790,15 @@ bool can_expand_arguments(const syntax::Command& command, std::string_view sourc
         const auto& word = command.words[i];
         if (computed || declaration || wrapper) {
             // An operand without a literal name before = is an ordinary word, as in bash.
-            if (assignment_prefix(word, source) != 0) {
-                if (!scalar_supported(word)) {
+            if (const size_t prefix = operand_prefix(word, source)) {
+                if (const auto* array = array_operand(word, prefix)) {
+                    if (!std::all_of(array->elements.begin(), array->elements.end(),
+                                     [&](const syntax::Word& element) {
+                                         return word_fields_supported(element, source);
+                                     })) {
+                        return false;
+                    }
+                } else if (!scalar_supported(word)) {
                     return false;
                 }
                 if (declaration || wrapper) {
@@ -2785,7 +2837,20 @@ void ShellScriptInterpreter::expand_arguments(
     }
     for (size_t i = 1; i < command.words.size(); ++i) {
         if (scalar_operands) {
-            const size_t prefix = assignment_prefix(command.words[i], source);
+            const size_t prefix = operand_prefix(command.words[i], source);
+            // The declaration reads name=(a b) as the arguments name=, (, a, b, and ).
+            if (const auto* array = prefix ? array_operand(command.words[i], prefix) : nullptr) {
+                const size_t begin = command.words[i].span.begin;
+                emit(begin, std::string(source.substr(begin, prefix)), prefix);
+                emit(array->span.begin, "(", 0);
+                for (const auto& element : array->elements) {
+                    for (auto& field : expand_word_fields(element, source)) {
+                        emit(element.span.begin, std::move(field), 0);
+                    }
+                }
+                emit(array->span.end - 1, ")", 0);
+                continue;
+            }
             if (prefix) {
                 emit_assignment(command.words[i], prefix);
                 continue;

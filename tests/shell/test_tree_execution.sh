@@ -474,10 +474,12 @@ else
     FAILED=$((FAILED + 1))
 fi
 
-# check_tree NAME EXPECTED SCRIPT: run SCRIPT with -c in both dialects. The output
-# must be EXPECTED, and each complete command must run on the tree path.
+# check_tree NAME EXPECTED SCRIPT [DIALECTS]: run SCRIPT with -c in each dialect,
+# "native posix" by default. The output must be EXPECTED, and each complete command
+# must run on the tree path.
 check_tree() {
-    for dialect in "" --posix; do
+    for dialect in ${4:-native posix}; do
+        [ "$dialect" = posix ] && dialect=--posix || dialect=
         rm -f "$work/paths.log"
         actual=$(CJSH_EXECUTION_PATH_LOG="$work/paths.log" "$CJSH_PATH" --no-config $dialect -c "$3" 2>&1 < /dev/null)
         paths=$(sort -u "$work/paths.log" | tr '\n' ' ')
@@ -784,6 +786,12 @@ else
     echo "FAIL: a logical operator tests an auto-background job"
     FAILED=$((FAILED + 1))
 fi
+
+# A native declaration operand with a subscript or += assigns without splitting.
+check_tree "subscripted and appended local operands keep their values" "<1a b><a b><a b>" \
+    'x="a b"; f() { local y=1; local y+=$x; local a[1]=$x; i=2; local a[$i]=$x; echo "<$y><${a[1]}><${a[2]}>"; }; f' native
+check_tree "declaration array operands" "a b|*nomatch|d|00 aaff" \
+    'x="a b"; f() { local l=(l0 "$x" *nomatch); local l+=(c d); echo "${l[1]}|${l[2]}|${l[4]}"; }; declare -A m=(["k 1"]="00 aaff"); f | tr -d "\n"; echo "|${m[k 1]}"' native
 
 # A line continuation in a loop variable or a function name is not part of it.
 check "line continuations in loop and function names" "1
