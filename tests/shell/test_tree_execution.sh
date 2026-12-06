@@ -758,6 +758,15 @@ check "arithmetic expands nested words in source order" "8:1" \
 check "an arithmetic assignment preserves its nested substitution status" "7:7" \
     'v=$(( $(printf 6; exit 7) + 1 )); printf "%s:%s" "$?" "$v"' "command file stdin"
 
+actual=$(CJSH_EXECUTION_PATH_LOG="$work/extglob-path" "$CJSH_PATH" --no-config -c \
+    'shopt -s extglob; case foobar in +(foo|bar)) echo matched;; esac')
+if [ "$actual" = matched ] && grep -q '^tree$' "$work/extglob-path" && ! grep -q '^legacy$' "$work/extglob-path"; then
+    PASSED=$((PASSED + 1))
+else
+    echo "FAIL: an extended pattern after shopt on the same line"
+    FAILED=$((FAILED + 1))
+fi
+
 # A line continuation in a loop variable or a function name is not part of it.
 check "line continuations in loop and function names" "1
 2

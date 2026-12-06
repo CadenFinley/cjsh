@@ -2354,7 +2354,7 @@ bool field_part_supported(const syntax::WordPart& part, std::string_view source,
         case syntax::WordPartKind::DollarSingleQuoted:
             return !quoted;
         case syntax::WordPartKind::ExtendedGlob:
-            return !quoted && part.parts.empty();
+            return config::extglob_enabled && !quoted && part.parts.empty();
         case syntax::WordPartKind::DoubleQuoted:
             return std::all_of(part.parts.begin(), part.parts.end(),
                                [&](const syntax::WordPart& inner) {

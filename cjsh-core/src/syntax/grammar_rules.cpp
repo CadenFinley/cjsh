@@ -59,6 +59,7 @@ GrammarRules grammar_rules(config::ShellDialect dialect, bool extended_glob) {
         return rules;
     }
     rules.reject_in_loop_variable = true;
+    rules.runtime_extended_glob = true;
     rules.extended_glob = extended_glob;
     rules.time_keyword = true;
     rules.named_descriptor = true;
@@ -69,6 +70,7 @@ GrammarRules grammar_rules(config::ShellDialect dialect, bool extended_glob) {
 
 GrammarRules with_runtime_extensions(GrammarRules rules) {
     rules.background_separator = true;
+    rules.extended_glob = rules.runtime_extended_glob;
     return enable_native_extensions(rules);
 }
 
