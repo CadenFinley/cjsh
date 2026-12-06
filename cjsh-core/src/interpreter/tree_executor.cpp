@@ -1296,7 +1296,7 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
                 const char ch = source[cut];
                 const bool separator =
                     ch == ';' || ch == '\n' ||
-                    (ch == '&' && source[cut - 1] != '&' && source[cut - 1] != '>' &&
+                    (ch == '&' && cut > begin && source[cut - 1] != '&' && source[cut - 1] != '>' &&
                      source[cut - 1] != '|' && cut + 1 < source.size() &&
                      std::string_view("&>^").find(source[cut + 1]) == std::string_view::npos);
                 if (!separator || source.find('\n', cut + 1) >= failed) {
