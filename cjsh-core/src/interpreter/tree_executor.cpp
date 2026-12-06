@@ -1690,23 +1690,34 @@ bool ShellScriptInterpreter::expand_value_part(const syntax::WordPart& part,
 std::string ShellScriptInterpreter::expand_match_word(const syntax::Word& word,
                                                       std::string_view source, bool pattern) {
     std::string result;
+    const auto append = [&](const std::string& value, bool quoted) {
+        for (const char ch : value) {
+            if (pattern && (quoted || ch == '\'' || ch == '"')) {
+                result += '\\';
+            }
+            result += ch;
+        }
+    };
     for (const auto& part : word.parts) {
         std::string value;
-        (void)expand_value_part(part, source, false, value);
-        if (!pattern) {
-            result += value;
-            continue;
+        if (pattern && part.kind == syntax::WordPartKind::Parameter &&
+            scalar_operator(source.substr(part.span.begin, part.span.end - part.span.begin))) {
+            value = expand_tree_parameter(
+                part, source, false,
+                [&](const syntax::Word& operand, const std::optional<std::string>& home) {
+                    if (home) {
+                        append(*home, true);
+                    }
+                    result += expand_match_word(operand, source, true);
+                });
+        } else {
+            (void)expand_value_part(part, source, false, value);
         }
         const bool quoted = part.kind == syntax::WordPartKind::SingleQuoted ||
                             part.kind == syntax::WordPartKind::DoubleQuoted ||
                             part.kind == syntax::WordPartKind::DollarSingleQuoted ||
                             part.kind == syntax::WordPartKind::Escape;
-        for (const char ch : value) {
-            if (quoted || ch == '\'' || ch == '"') {
-                result += '\\';
-            }
-            result += ch;
-        }
+        append(value, quoted);
     }
     return result;
 }

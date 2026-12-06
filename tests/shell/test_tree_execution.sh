@@ -584,6 +584,11 @@ quoted" 'x="a*"; case abc in $x) echo glob;; esac; case abc in "$x") echo no;; *
 check_tree "case joins quoted and unquoted word parts" "space
 star" 'case a" b" in "a "b) echo space;; esac
 case x"*"y in x"*"*) echo star;; esac'
+check_tree "case preserves quotes in a default pattern" "literal
+escaped
+glob" 'unset x; case abc in ${x:-"a*"}) echo wrong;; *) echo literal;; esac
+case abc in ${x:-a\*}) echo wrong;; *) echo escaped;; esac
+case abc in ${x:-a*}) echo glob;; esac'
 check_tree "case without a match gives 0" "0" 'false; case z in a) echo 1;; esac; echo $?'
 check_tree "case gives the status of its body" "4" 'case a in a) (exit 4);; esac; echo $?'
 check_tree "errexit stops in a case body" "" 'set -e; case a in a) false; echo no;; esac; echo no2'
