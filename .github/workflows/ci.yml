@@ -167,7 +167,17 @@ jobs:
           if-no-files-found: ignore
 
   conformance:
-    name: Conformance ratchet
+    name: Conformance ratchet (${{ matrix.dialect }})
+    # The yash suites hold RESOURCE_LOCK cjsh_conformance and take about 5.5
+    # minutes each. One runner for each dialect runs them at the same time.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - dialect: native
+            ctest_args: "-R \\.native$"
+          - dialect: posix
+            ctest_args: "-E \\.native$"
     runs-on: macos-15
     timeout-minutes: 120
     steps:
@@ -191,7 +201,10 @@ jobs:
         run: cmake --build --preset release --parallel
 
       - name: Run the conformance, corpus, and crash-matrix tests
-        run: ctest --preset release -L 'conformance|corpus' --output-on-failure
+        env:
+          CTEST_ARGS: ${{ matrix.ctest_args }}
+        # CTEST_ARGS is unquoted so that it splits into an option and a regex.
+        run: ctest --preset release -L 'conformance|corpus' $CTEST_ARGS --output-on-failure
 
   build-macos:
     name: Test ${{ matrix.target }}
@@ -205,18 +218,21 @@ jobs:
             verify_architectures: x86_64
             architecture_count: 1
             deployment_target: "12.0"
+            ctest_args: "-E ^build_system_configuration_tests$"
           - target: macos-arm64
             runner: macos-15
             architectures: arm64
             verify_architectures: arm64
             architecture_count: 1
             deployment_target: "15.0"
+            ctest_args: ""
           - target: macos-universal2
             runner: macos-15
             architectures: "x86_64;arm64"
             verify_architectures: "x86_64 arm64"
             architecture_count: 2
             deployment_target: "12.0"
+            ctest_args: "-E ^build_system_configuration_tests$"
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     steps:
@@ -244,7 +260,10 @@ jobs:
         run: cmake --build --preset release-artifact --parallel
 
       - name: Run all tests in parallel
-        run: ctest --preset release-artifact --parallel 4
+        env:
+          CTEST_ARGS: ${{ matrix.ctest_args }}
+        # Only one Linux and one macOS target run the slow build-system suite.
+        run: ctest --preset release-artifact --parallel 4 $CTEST_ARGS
 
       - name: Verify Mach-O architectures and minimum macOS version
         env:
@@ -277,9 +296,11 @@ jobs:
           - target: linux-gnu-x86_64
             runner: ubuntu-22.04
             machine: x86_64
+            ctest_args: ""
           - target: linux-gnu-arm64
             runner: ubuntu-22.04-arm
             machine: aarch64
+            ctest_args: "-E ^build_system_configuration_tests$"
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     steps:
@@ -301,7 +322,10 @@ jobs:
         run: cmake --build --preset release-artifact --parallel
 
       - name: Run all tests in parallel
-        run: ctest --preset release-artifact --parallel 4
+        env:
+          CTEST_ARGS: ${{ matrix.ctest_args }}
+        # Only one Linux and one macOS target run the slow build-system suite.
+        run: ctest --preset release-artifact --parallel 4 $CTEST_ARGS
 
       - name: Verify glibc ELF binary
         env:
@@ -370,7 +394,8 @@ jobs:
       - name: Run all tests in parallel
         run: |
           cd "$HOME/cjsh"
-          ctest --preset release-artifact --parallel 4
+          # linux-gnu-x86_64 runs the slow build-system suite for this platform.
+          ctest --preset release-artifact --parallel 4 -E '^build_system_configuration_tests$'
 
       - name: Verify WSL environment and Linux binary
         run: |
@@ -463,4 +488,5 @@ jobs:
         run: cmake --build --preset minimal --parallel
 
       - name: Run all tests in parallel
-        run: ctest --preset minimal --parallel 4
+        # linux-gnu-x86_64 runs the slow build-system suite for this platform.
+        run: ctest --preset minimal --parallel 4 -E '^build_system_configuration_tests$'

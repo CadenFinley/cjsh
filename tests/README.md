@@ -106,6 +106,8 @@ The summary uses these counts once, even when the suite also prints diagnostics 
    than assuming a fixed delay is sufficient. Never manipulate the developer's terminal.
 6. Report unavailable prerequisites as explicit skips with reasons; do not silently
    count an unexecuted case as passing. Record disabled/flaky cases and their re-enable criteria.
+7. If a suite takes more than about 40 seconds on CI, add it to the `COST` list in
+   [CMakeLists.txt](CMakeLists.txt). CI has no CTest timing history, so CTest starts high-cost suites first.
 
 Use the [compatibility inventory](../docs/reference/language-compatibility.md) and the
 POSIX specification to decide expected behavior. Bash is useful for comparison, but is

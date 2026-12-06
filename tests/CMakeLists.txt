@@ -482,6 +482,28 @@ if(Python3_Interpreter_FOUND)
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/core/test_terminal_recovery.py"
                 $<TARGET_FILE:cjsh>
     )
+    # Without CTestCostData.txt (as on CI), CTest runs tests in declaration order.
+    # COST starts the slowest suites first so they do not run alone at the end.
+    # Values are approximate CI seconds. Local cost data takes priority.
+    foreach(_slow_test IN ITEMS
+            build_system_configuration_tests:380
+            isocline_pty_integration_tests:275
+            shell.test_script_control_flow:265
+            completion_tests:70
+            agent_mode_interactive_tests:60
+            completion_round_trip_tests:55
+            isocline_input_scrollbar_tests:45
+            completion_latency_tests:42
+            execution_jobs_signals_tests:41
+            terminal_recovery_tests:40)
+        string(REPLACE ":" ";" _slow_test "${_slow_test}")
+        list(GET _slow_test 0 _slow_name)
+        list(GET _slow_test 1 _slow_cost)
+        if(TEST "${_slow_name}")
+            set_tests_properties("${_slow_name}" PROPERTIES COST ${_slow_cost})
+        endif()
+    endforeach()
+
     if(UNIX)
         add_subdirectory(conformance)
     endif()
