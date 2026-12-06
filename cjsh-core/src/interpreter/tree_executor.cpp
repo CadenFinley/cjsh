@@ -1092,6 +1092,22 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
             return 2;
         } catch (const syntax::SyntaxError& error) {
             const size_t failed = base + error.offset();
+            const size_t opener =
+                error.opener_offset() == static_cast<size_t>(-1)
+                    ? source.size()
+                    : std::min(base + error.opener_offset(), source.size());
+            std::string_view header = std::string_view(source).substr(
+                opener, std::min(failed, source.size()) - opener);
+            const bool starts_if = header.size() >= 2 && header.substr(0, 2) == "if" &&
+                                   (header.size() == 2 ||
+                                    std::isspace(static_cast<unsigned char>(header[2])));
+            if (starts_if) {
+                header.remove_prefix(2);
+            }
+            const bool missing_if_condition = error.expected() == "'then'" && starts_if &&
+                                              std::all_of(header.begin(), header.end(), [](char ch) {
+                                                  return std::isspace(static_cast<unsigned char>(ch));
+                                              });
             // An alias can supply a keyword or a parenthesis. The lines up to the error
             // run again with their aliases expanded, as in the legacy executor.
             if (!aliases_expanded && !shell->get_aliases().empty() &&
@@ -1153,7 +1169,24 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
                 line += static_cast<size_t>(std::count(prefix.begin(), prefix.end(), '\n'));
                 break;
             }
-            print_error({ErrorType::SYNTAX_ERROR, "", parse_error_message(error, failed), {}});
+            if (config::is_posix_mode() && !get_error_source().empty() &&
+                missing_if_condition && error.opener_offset() != static_cast<size_t>(-1)) {
+                const auto opener_prefix = std::string_view(source).substr(0, opener);
+                const size_t opener_line = first_line + 1 +
+                                           static_cast<size_t>(std::count(opener_prefix.begin(),
+                                                                         opener_prefix.end(), '\n'));
+                const std::string location = " (line " + std::to_string(opener_line) +
+                                             ", source " + get_error_source() + ")";
+                print_error({ErrorType::RUNTIME_ERROR, "",
+                             "[SYN004] 'if' statement missing condition and 'then' keyword" +
+                                 location,
+                             {}});
+                print_error({ErrorType::SYNTAX_ERROR, "",
+                             "Critical syntax errors detected in script block, process aborted",
+                             {}});
+            } else {
+                print_error({ErrorType::SYNTAX_ERROR, "", parse_error_message(error, failed), {}});
+            }
             const bool missing_redirection_target =
                 error.expected().rfind("a word after '", 0) == 0;
             if (missing_redirection_target &&

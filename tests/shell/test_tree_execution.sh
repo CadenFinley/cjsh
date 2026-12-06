@@ -509,13 +509,24 @@ else
         "$status" "$actual"
     FAILED=$((FAILED + 1))
 fi
-actual=$("$CJSH_PATH" --no-config --posix -c ". '$work/incomplete-if.sh'; echo after" 2>/dev/null)
+actual=$("$CJSH_PATH" --no-config --posix -c ". '$work/incomplete-if.sh'; echo after" \
+    2>"$work/incomplete-if.stderr")
 status=$?
 if [ -z "$actual" ] && [ "$status" -eq 2 ]; then
     PASSED=$((PASSED + 1))
 else
     printf 'FAIL: an incomplete POSIX sourced file aborts its caller (status=%s, output=<%s>)\n' \
         "$status" "$actual"
+    FAILED=$((FAILED + 1))
+fi
+if grep -Fq "[SYN004] 'if' statement missing condition and 'then' keyword (line 1, source $work/incomplete-if.sh)" \
+    "$work/incomplete-if.stderr" &&
+   grep -Fq "Critical syntax errors detected in script block, process aborted" \
+    "$work/incomplete-if.stderr"; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: an incomplete POSIX sourced if reports its grammar error: <%s>\n' \
+        "$(cat "$work/incomplete-if.stderr")"
     FAILED=$((FAILED + 1))
 fi
 
