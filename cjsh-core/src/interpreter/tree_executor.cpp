@@ -848,7 +848,29 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
                 continue;
             }
             const size_t pipeline_line = line_at(pipeline.span.begin);
-            if (auto status = try_alias_pipeline(pipeline, source, terminator, pipeline_line)) {
+            if (pipeline.timed && pipeline.commands.empty()) {
+                if (next_block_validation && !next_block_validation->lines.empty()) {
+                    next_block_line_base = pipeline_line;
+                    last_code = execute_block({}, false, true);
+                    next_block_validation = BlockValidation{};
+                    if (last_code != 0 || input_stop_depth == block_depth() + 1) {
+                        return last_code;
+                    }
+                }
+                if (pipeline.time_command_negated) {
+                    std::vector<std::string> args{"time"};
+                    if (pipeline.time_posix) {
+                        args.emplace_back("-p");
+                    }
+                    args.emplace_back("!");
+                    last_code = dispatch_arguments(std::move(args));
+                } else {
+                    last_code = set_last_status(0);
+                }
+                continue;
+            }
+            if (auto status =
+                    try_alias_pipeline(pipeline, source, terminator, pipeline_line)) {
                 last_code = *status;
                 next_block_validation = BlockValidation{};
                 if (control_flow.pending() || cjsh_env::exit_requested() ||
@@ -885,7 +907,7 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
             };
             if (!pipeline.commands.empty() &&
                 (pipeline.span.begin == pipeline.commands.front().span.begin ||
-                 source[pipeline.span.begin] == '!') &&
+                 source[pipeline.span.begin] == '!' || pipeline.timed) &&
                 std::all_of(
                     pipeline.commands.begin(), pipeline.commands.end(),
                     [&](const syntax::Command& stage) {
@@ -1140,7 +1162,12 @@ int ShellScriptInterpreter::execute_expanded_pipeline(
     cjsh::FunctionRef<std::string(const syntax::Command&)> register_node) {
     const auto arguments = [&](const syntax::Command& stage, std::vector<std::string>& args) {
         if (stage.kind != syntax::CommandKind::Simple) {
-            args = {"__CJSH_TREE_COMMAND__", register_node(stage)};
+            if (pipeline.timed && &stage == &pipeline.commands.front()) {
+                args = {pipeline.time_command_negated ? "!"
+                                                      : std::string(1, source[stage.span.begin])};
+            } else {
+                args = {"__CJSH_TREE_COMMAND__", register_node(stage)};
+            }
             return;
         }
         if (stage.words.empty()) {
@@ -1173,12 +1200,26 @@ int ShellScriptInterpreter::execute_expanded_pipeline(
         }
         return texts;
     };
+    const auto prepend_timer = [&](std::vector<std::string>& args) {
+        if (!pipeline.timed) {
+            return;
+        }
+        std::vector<std::string> prefix{"time"};
+        if (pipeline.time_posix) {
+            prefix.emplace_back("-p");
+        }
+        if (pipeline.time_command_negated) {
+            prefix.emplace_back("!");
+        }
+        args.insert(args.begin(), prefix.begin(), prefix.end());
+    };
     if (pipeline.commands.size() == 1 && !pipeline.negated && terminator.empty() &&
         pipeline.commands.front().redirections.empty() &&
         substitutions(pipeline.commands.front()).empty()) {
         const auto& command = pipeline.commands.front();
         std::vector<std::string> args;
         arguments(command, args);
+        prepend_timer(args);
         return dispatch_arguments(std::move(args));
     }
     std::vector<Command> stages(pipeline.commands.size());
@@ -1248,6 +1289,9 @@ int ShellScriptInterpreter::execute_expanded_pipeline(
                                       STDOUT_FILENO);
         }
     }
+    if (!stages.empty()) {
+        prepend_timer(stages.front().args);
+    }
     stages.front().negate_pipeline = pipeline.negated;
     stages.back().background = terminator == "&";
     stages.back().auto_background_on_stop = terminator == "&^" || terminator == "&^!";
@@ -1259,6 +1303,8 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
                                            bool aliases_expanded, bool skip_validation) {
     ValidationScope validation_scope(skip_validation_mode, skip_validation);
     syntax::GrammarRules rules = syntax::current_grammar_rules();
+    // The legacy POSIX command path also invokes the system time utility.
+    rules.time_keyword = true;
     size_t base = 0;  // the offset in source of the text that the parser reads
     std::optional<syntax::Parser> tree;
     tree.emplace(std::string_view(source), syntax::with_runtime_extensions(rules));
@@ -3293,7 +3339,7 @@ bool can_expand_arguments(const syntax::Command& command, std::string_view sourc
     if (computed && (!accepts_computed_name || !word_fields_supported(name, source))) {
         return false;
     }
-    if (literal == "time" || literal == "coproc" || literal == "let") {
+    if (literal == "coproc" || literal == "let") {
         return false;
     }
     const bool wrapper = command_wrapper(literal);

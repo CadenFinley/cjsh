@@ -1513,8 +1513,14 @@ Pipeline Parser::parse_pipeline() {
         pipeline.operators.emplace_back("|");
         skip_newlines();
     } else if (rules_.time_keyword && peek_keyword("time")) {
+        pipeline.timed = true;
         pipeline.span.end = next().span.end;
         if (peek_keyword("-p")) {
+            pipeline.time_posix = true;
+            pipeline.span.end = next().span.end;
+        }
+        if (peek_keyword("!")) {
+            pipeline.time_command_negated = true;
             pipeline.span.end = next().span.end;
         }
         // bash accepts time without a command only at the end of a list item,

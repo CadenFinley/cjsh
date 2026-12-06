@@ -550,6 +550,37 @@ check_tree() {
     done
 }
 
+check_timed_tree() {
+    name=$1 expected=$2 script=$3 format=$4 modes=$5
+    for dialect in $modes; do
+        [ "$dialect" = posix ] && dialect=--posix || dialect=
+        time_path="$work/time-path-$PASSED-$FAILED"
+        actual=$(CJSH_EXECUTION_PATH_LOG="$time_path" "$CJSH_PATH" --no-config $dialect \
+            -c "$script" 2>&1 < /dev/null)
+        visible=$(printf '%s\n' "$actual" | sed -E \
+            '/real.*user.*sys/d; /^(real|user|sys) [0-9]/d')
+        paths=$(sort -u "$time_path" | tr '\n' ' ')
+        case $format in
+            none) timing=0 ;;
+            default) timing=$(printf '%s\n' "$actual" | grep -E -c 'real.*user.*sys' || true) ;;
+            posix) timing=$(printf '%s\n' "$actual" | grep -E -c '^(real|user|sys) [0-9]' || true) ;;
+        esac
+        case $format in
+            none) wanted=0 ;;
+            default) wanted=1 ;;
+            posix) wanted=3 ;;
+        esac
+        if [ "$visible" = "$expected" ] && [ "$timing" = "$wanted" ] &&
+            [ "$paths" = "tree " ]; then
+            PASSED=$((PASSED + 1))
+        else
+            printf 'FAIL: %s (%s, paths <%s>, timing=%s)\nexpected: <%s>\nactual: <%s>\n' \
+                "$name" "${dialect:-native}" "$paths" "$timing" "$expected" "$visible"
+            FAILED=$((FAILED + 1))
+        fi
+    done
+}
+
 # C3b: groups and subshells run from the tree.
 check_tree "a group runs in the current shell" "a
 2" '{ echo a; x=2; }; echo $x'
@@ -1081,6 +1112,22 @@ x="*.nomatch"; printf "<%s>" $x "$x"; echo
 printf "<%s>" $((1+2))x "$((3*3))"; echo
 x="a|b;c>d"; printf "<%s>" $x; echo
 x="\$HOME"; printf "<%s>" $x; echo'
+check_timed_tree "empty time keywords" "" 'time; time -p' none "native posix"
+check_timed_tree "negated empty time status" "1" '! time; echo $?' none native
+check_timed_tree "empty time followed by negation" "time: !: No such file or directory" 'time !' default native
+check_timed_tree "empty POSIX time followed by negation" "time: !: No such file or directory" 'time -p !' posix native
+check_timed_tree "timed command status" "1" 'time -p false; echo $?' posix "native posix"
+check_timed_tree "negated timed command status" "0" '! time -p false; echo $?' posix "native posix"
+check_timed_tree "default timed command status" "1" 'time false; echo $?' default "native posix"
+check_timed_tree "time followed by negation keeps C4 status" "time: !: No such file or directory
+127" 'time ! false; echo $?' default "native posix"
+check_timed_tree "timed pipeline output and status" "hi
+0" 'time -p printf "hi\\n" | cat; echo $?' posix "native posix"
+check_timed_tree "timed pipeline final status" "1" 'time -p true | false; echo $?' posix "native posix"
+check_timed_tree "timed brace group keeps C4 status" "time: {: No such file or directory
+127" 'time -p { echo hi; }; echo $?' posix "native posix"
+check_timed_tree "timed subshell keeps C4 status" "time: (: No such file or directory
+127" 'time -p ( echo hi ); echo $?' posix "native posix"
 check_tree "tilde words without HOME" "<$HOME><$HOME/x>" 'unset HOME; printf "<%s>" ~ ~/x; echo' native
 check_tree "escaped brace words" "<x{br,ace}><a{b,c}><a><b}c>" 'printf "<%s>" x\{br,ace\} a\{b,c} {a,b\}c}' native
 check_tree "a literal word is not split" "1" 'IFS=:; set -- a:b:c; echo $#'
