@@ -874,6 +874,15 @@ for dialect in "" --posix; do
     esac
 done
 
+# C4: an unquoted here-document body reduces \\ and \` to one character (POSIX).
+check "backslashes in an unquoted here-document body" 'a\b $x `q` \y v \v bq
+a\\b \$x' 'x=v; cat <<E
+a\\b \$x \`q\` \y $x \\$x `echo bq`
+E
+cat <<'"'"'E'"'"'
+a\\b \$x
+E' "command file stdin"
+
 # C4: appending to a long string takes a time in proportion to the suffix. The
 # legacy expansion copied the whole value several times for each append: twice the
 # appends took about 3.5 times as long. Compare two runs on this machine.

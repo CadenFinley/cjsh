@@ -447,12 +447,34 @@ Parser::HistoryExpansionResult Parser::perform_history_expansion(const std::stri
 // marker. defer that expansion until the heredoc is attached to an executing command.
 void Parser::process_heredoc_content(std::string& content) {
     if (content.length() >= 10 && content.substr(0, 10) == "__EXPAND__") {
-        content = content.substr(10);
+        // In an unquoted body, \\ and \` quote the second character (POSIX). The
+        // expanders below handle \$. Hold the two others in placeholders meanwhile.
+        static constexpr std::string_view kBackslash = "\x1D\x01";
+        static constexpr std::string_view kBackquote = "\x1D\x02";
+        std::string body;
+        body.reserve(content.size());
+        for (size_t i = 10; i < content.size(); ++i) {
+            if (content[i] == '\\' && i + 1 < content.size() &&
+                (content[i + 1] == '\\' || content[i + 1] == '`')) {
+                body.append(content[i + 1] == '\\' ? kBackslash : kBackquote);
+                ++i;
+            } else {
+                body += content[i];
+            }
+        }
+        content = std::move(body);
         if (!variableExpander) {
             variableExpander = std::make_unique<VariableExpander>(shell, env_vars);
         }
         variableExpander->expand_env_vars(content);
         variableExpander->expand_command_substitutions_in_string(content);
+        for (const auto& [placeholder, character] :
+             {std::pair{kBackslash, '\\'}, std::pair{kBackquote, '`'}}) {
+            for (size_t at = content.find(placeholder); at != std::string::npos;
+                 at = content.find(placeholder, at + 1)) {
+                content.replace(at, placeholder.size(), 1, character);
+            }
+        }
     }
     (void)strip_subst_literal_markers(content);
 }

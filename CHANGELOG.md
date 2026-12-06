@@ -61,6 +61,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ### Fixed
 
+- An unquoted here-document body reduces `\\` to `\` and `` \` `` to `` ` ``, as POSIX specifies. Before this change, both kept their backslash.
 - The words of a `for` or `select` loop expand from the syntax tree. An expansion error in them is reported. Before this change, `for i in $((1/0))` ran no iteration and gave status 0.
 - With `set -u`, an unset parameter in a pipeline or a positional parameter past `$#` is an error that ends the script. Before this change, native mode printed `echo $y | cat` as `$y`, and `$2` expanded to nothing.
 - In native mode, `${u:-'$HOME'}` gives `$HOME`, as in bash. Before this change, native mode expanded each `$name` in the value of `${…}` a second time.
