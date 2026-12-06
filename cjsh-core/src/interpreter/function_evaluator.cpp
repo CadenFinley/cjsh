@@ -27,11 +27,9 @@
 */
 
 #include "function_evaluator.h"
-#include <memory>
 
 #include <cctype>
 #include <cstddef>
-#include <functional>
 #include <optional>
 #include <string>
 #include <utility>

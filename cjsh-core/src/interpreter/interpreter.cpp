@@ -46,13 +46,11 @@
 #include <functional>
 #include <iostream>
 #include <memory>
-#include <new>
 #include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
-#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -66,7 +64,6 @@
 #include "function_ref.h"
 #include "interpreter_utils.h"
 #include "job_control.h"
-#include "numeric_utils.h"
 #include "parameter_expansion_evaluator.h"
 #include "parameter_utils.h"
 #include "parser.h"

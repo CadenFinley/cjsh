@@ -35,10 +35,7 @@
 #include <cctype>
 #include <cstdlib>
 #include <cstring>
-#include <exception>
 #include <functional>
-#include <iterator>
-#include <map>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -51,11 +48,7 @@
 
 #include "builtin.h"
 #include "delimiter_state.h"
-#include "error_out.h"
-#include "flags.h"
 #include "history_expansion.h"
-#include "interpreter.h"
-#include "interpreter_utils.h"
 #include "job_control.h"
 #include "parser_utils.h"
 #include "readonly_command.h"
@@ -64,7 +57,6 @@
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
-#include "string_utils.h"
 #include "syntax_tree.h"
 #include "tokenizer.h"
 #include "variable_expander.h"
