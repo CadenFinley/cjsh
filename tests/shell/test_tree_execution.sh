@@ -1016,6 +1016,7 @@ printf "<%s>" $((1+2))x "$((3*3))"; echo
 x="a|b;c>d"; printf "<%s>" $x; echo
 x="\$HOME"; printf "<%s>" $x; echo'
 check_tree "tilde words without HOME" "<$HOME><$HOME/x>" 'unset HOME; printf "<%s>" ~ ~/x; echo' native
+check_tree "escaped brace words" "<x{br,ace}><a{b,c}><a><b}c>" 'printf "<%s>" x\{br,ace\} a\{b,c} {a,b\}c}' native
 check_tree "a literal word is not split" "1" 'IFS=:; set -- a:b:c; echo $#'
 check_tree "empty parameters in unquoted \$@" "<one><><two>|<one><two>" 'set -- one "" two; IFS=x; printf "<%s>" $@; printf "|"; IFS=" "; printf "<%s>" $@; echo'
 check_tree "line continuation in a substitution opener" "<x>" 'v=$\

@@ -2625,13 +2625,26 @@ bool field_part_supported(const syntax::WordPart& part, std::string_view source,
 }
 
 bool literal_brace_word(const syntax::Word& word, std::string_view source) {
-    if (config::is_posix_mode() || word.parts.size() != 1 ||
-        word.parts.front().kind != syntax::WordPartKind::Literal) {
+    if (config::is_posix_mode() || word.parts.empty()) {
         return false;
     }
     const auto text = source.substr(word.span.begin, word.span.end - word.span.begin);
-    return !text.empty() && text.front() != '~' && text.find('{') != std::string_view::npos &&
-           text.find(kQuoteMarker) == std::string_view::npos;
+    if (text.empty() || text.front() == '~' || text.find(kQuoteMarker) != std::string_view::npos) {
+        return false;
+    }
+    bool has_brace = false;
+    for (const auto& part : word.parts) {
+        const auto part_text = source.substr(part.span.begin, part.span.end - part.span.begin);
+        if (part.kind == syntax::WordPartKind::Literal) {
+            has_brace = has_brace || part_text.find('{') != std::string_view::npos;
+        } else if (part.kind == syntax::WordPartKind::Escape && part_text.size() == 2 &&
+                   (part_text[1] == '{' || part_text[1] == '}')) {
+            has_brace = true;
+        } else {
+            return false;
+        }
+    }
+    return has_brace;
 }
 
 bool word_fields_supported(const syntax::Word& word, std::string_view source) {
@@ -2983,14 +2996,27 @@ std::vector<std::string> ShellScriptInterpreter::expand_word_fields(const syntax
     const bool brace_word = literal_brace_word(word, source);
     for (size_t i = 0; i < word.parts.size(); ++i) {
         const syntax::WordPart& part = word.parts[i];
-        if (brace_word) {
-            const std::string text(source.substr(part.span.begin, part.span.end - part.span.begin));
+        if (brace_word && i == 0) {
+            std::string text;
+            for (const auto& brace_part : word.parts) {
+                const std::string_view part_text = source.substr(
+                    brace_part.span.begin, brace_part.span.end - brace_part.span.begin);
+                if (brace_part.kind == syntax::WordPartKind::Escape) {
+                    text += '\x1F';
+                    text += part_text[1];
+                } else {
+                    text += part_text;
+                }
+            }
             if (!looks_like_assignment(text)) {
                 for (const auto& value : engine.expand_braces(text)) {
-                    fields.literal(value);
+                    std::string literal = value;
+                    literal.erase(std::remove(literal.begin(), literal.end(), '\x1F'),
+                                  literal.end());
+                    fields.literal(literal);
                     fields.field_break();
                 }
-                continue;
+                break;
             }
         }
         if (i == 0 && !tilde.empty()) {
