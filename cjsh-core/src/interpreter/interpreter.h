@@ -350,6 +350,7 @@ class ShellScriptInterpreter {
     bool next_block_single_pipeline = false;
     // True while a POSIX command runs whose alias the text expansion did not expand.
     bool runtime_aliases = false;
+    const char* expanded_alias_source = nullptr;
     // True while a pipeline that set -v printed runs on another path.
     bool verbose_printed = false;
     // The number of source lines before the text of the next execute_block call.

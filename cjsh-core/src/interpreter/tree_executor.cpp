@@ -1049,8 +1049,8 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
 std::optional<int> ShellScriptInterpreter::try_native_alias_pipeline(
     const syntax::Pipeline& pipeline, std::string_view source, std::string_view terminator,
     size_t line) {
-    if (config::is_posix_mode() || shell->get_aliases().empty() ||
-        !shell->get_shell_option(ShellOption::ExpandAliases)) {
+    if (config::is_posix_mode() || source.data() == expanded_alias_source ||
+        shell->get_aliases().empty() || !shell->get_shell_option(ShellOption::ExpandAliases)) {
         return std::nullopt;
     }
     std::string expanded;
@@ -1092,23 +1092,20 @@ std::optional<int> ShellScriptInterpreter::try_native_alias_pipeline(
             }
         }
     }
-    syntax::Parser reader(expanded,
-                          syntax::with_runtime_extensions(syntax::current_grammar_rules()));
-    std::optional<syntax::List> replacement;
-    try {
-        replacement = reader.next_complete_command();
-        if (!replacement || reader.next_complete_command() ||
-            list_has_alias(*replacement, expanded)) {
-            return std::nullopt;
-        }
-    } catch (const syntax::SyntaxError&) {
-        return std::nullopt;
-    }
     next_block_line_base = line;
     return with_validated_input({}, false, true, nullptr, [&](bool) {
         // set -v printed the pipeline as written.
         const bool printed = std::exchange(verbose_printed, true);
-        const int status = execute_tree_list(*replacement, expanded, 0, line, nullptr);
+        int status;
+        try {
+            const auto replacement = syntax::parse_program(
+                expanded, syntax::with_runtime_extensions(syntax::current_grammar_rules()));
+            const auto previous = std::exchange(expanded_alias_source, expanded.data());
+            status = execute_tree_list(replacement, expanded, 0, line, nullptr);
+            expanded_alias_source = previous;
+        } catch (const syntax::SyntaxError&) {
+            status = execute_source(expanded, line, true, true);
+        }
         verbose_printed = printed;
         return input_stop_depth == block_depth() + 1 ? stop_input(status) : status;
     });
@@ -1367,8 +1364,11 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
         } else {
             // Allow runtime aliases when the scan found a name and the text stayed unchanged.
             const bool runtime = std::exchange(runtime_aliases, !expanded.empty());
+            const auto previous_source =
+                std::exchange(expanded_alias_source, aliases_expanded ? view.data() : nullptr);
             log_execution_path("tree");
             status = execute_tree_list(*command, view, begin - base, text_line, &text);
+            expanded_alias_source = previous_source;
             runtime_aliases = runtime;
         }
         begin = end;
@@ -2392,8 +2392,8 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(const syntax::Co
         };
         const size_t equals_offset = word.span.begin + equals;
         if (std::any_of(word.parts.begin(), word.parts.end(), [&](const auto& part) {
-                return part.span.begin < equals_offset && has_dynamic_target_part(
-                                                             has_dynamic_target_part, part);
+                return part.span.begin < equals_offset &&
+                       has_dynamic_target_part(has_dynamic_target_part, part);
             })) {
             return std::nullopt;
         }
@@ -2473,8 +2473,8 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(const syntax::Co
         const syntax::Word& word = command.assignments[i];
         const std::string target = assignments[i].substr(0, assignments[i].size() - 1);
         bool append = append_targets[i];
-        const std::string name = assignment_target_base_name(
-            normalize_assignment_target(target, append));
+        const std::string name =
+            assignment_target_base_name(normalize_assignment_target(target, append));
         if (!expand_word_value(word, source, word.span.begin + assignments[i].size(),
                                assignments[i]) ||
             parameter_expansion_failed()) {
@@ -3083,7 +3083,7 @@ bool can_expand_arguments(const syntax::Command& command, std::string_view sourc
         return false;
     }
     const syntax::Word& name = command.words.front();
-    if (command_alias(command, source)) {
+    if (config::is_posix_mode() && command_alias(command, source)) {
         return false;
     }
     // A subscript with quotes, as in d['key']=value, makes a word that the legacy

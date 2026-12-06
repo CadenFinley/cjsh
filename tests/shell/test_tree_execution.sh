@@ -816,6 +816,12 @@ check "|| split by line continuations" "1" 'false\
 \
 echo 1' "command file stdin"
 
+check_tree "chained and recursive native aliases" 'chain=127
+two
+status=127' 'alias a=b b="echo one"; a 2>/dev/null; printf "chain=%s\n" "$?"
+alias echo="echo two"; echo
+alias left=right right=left; left 2>/dev/null; printf "status=%s" "$?"' native
+
 check_tree "an alias reads its own pending here-documents" 'last $HOME
 after' 'alias reader=cat
 reader <<FIRST <<-"SECOND"; echo after
