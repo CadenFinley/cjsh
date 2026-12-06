@@ -657,7 +657,7 @@ ProcessSubstitutionResources setup_process_substitutions(
                 }
             }
 
-            pid_t pid = fork();
+            pid_t pid = fork_command_child();
             if (pid == -1) {
                 const int fork_error = errno;
                 cjsh_filesystem::safe_close(readiness_pipe[0]);
