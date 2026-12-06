@@ -70,14 +70,8 @@
 #include "variable_expander.h"
 #include "word_scanner.h"
 
-// turn shell text into logical lines, expanded words, and command/redirection
-// records. parsing and expansion are interleaved here: execution-facing entry
-// points can evaluate expansions, while input-completeness callers use the line
-// splitter and retain syntax rather than caching expanded command results.
 Command::Command() {
     args.reserve(8);
-    process_substitutions.reserve(2);
-    redirection_order.reserve(4);
 }
 
 // Preserve every redirection in source order.
