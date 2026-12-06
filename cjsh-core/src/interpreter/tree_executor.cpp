@@ -852,7 +852,7 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
             }
             const size_t pipeline_line = line_at(pipeline.span.begin);
             if (auto status =
-                    try_native_alias_pipeline(pipeline, source, terminator, pipeline_line)) {
+                    try_alias_pipeline(pipeline, source, terminator, pipeline_line)) {
                 last_code = *status;
                 next_block_validation = BlockValidation{};
                 if (control_flow.pending() || cjsh_env::exit_requested() ||
@@ -1046,10 +1046,10 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
     return last_code;
 }
 
-std::optional<int> ShellScriptInterpreter::try_native_alias_pipeline(
+std::optional<int> ShellScriptInterpreter::try_alias_pipeline(
     const syntax::Pipeline& pipeline, std::string_view source, std::string_view terminator,
     size_t line) {
-    if (config::is_posix_mode() || source.data() == expanded_alias_source ||
+    if ((config::is_posix_mode() && !runtime_aliases) || source.data() == expanded_alias_source ||
         shell->get_aliases().empty() || !shell->get_shell_option(ShellOption::ExpandAliases)) {
         return std::nullopt;
     }
@@ -3083,9 +3083,6 @@ bool can_expand_arguments(const syntax::Command& command, std::string_view sourc
         return false;
     }
     const syntax::Word& name = command.words.front();
-    if (config::is_posix_mode() && command_alias(command, source)) {
-        return false;
-    }
     // A subscript with quotes, as in d['key']=value, makes a word that the legacy
     // executor assigns.
     if (!config::is_posix_mode() && operand_prefix(name, source) != 0) {

@@ -232,7 +232,7 @@ class ShellScriptInterpreter {
                              std::optional<bool> preexpanded,
                              function_evaluator::SyntaxValidationCache* syntax_cache,
                              cjsh::FunctionRef<int(bool)> action);
-    std::optional<int> try_native_alias_pipeline(const syntax::Pipeline& pipeline,
+    std::optional<int> try_alias_pipeline(const syntax::Pipeline& pipeline,
                                                  std::string_view source,
                                                  std::string_view terminator, size_t line);
     int execute_expanded_pipeline(
