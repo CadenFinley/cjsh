@@ -735,6 +735,10 @@ check_tree "a background and-or list" "first
 second" 'true && sleep 0.2 && echo second & echo first; wait'
 check_tree "the status of a background and-or list" "3" 'true && (exit 3) & wait $!; echo $?'
 
+check "a background and-or list preserves its exit status and parent variables" "before:7" \
+    'v=before; false || { v=child; (exit 7); } & wait $!; printf "%s:%s\n" "$v" "$?"' \
+    "command file stdin"
+
 # A line continuation in a loop variable or a function name is not part of it.
 check "line continuations in loop and function names" "1
 2

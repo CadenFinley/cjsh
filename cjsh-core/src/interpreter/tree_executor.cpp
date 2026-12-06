@@ -664,8 +664,6 @@ int ShellScriptInterpreter::execute_legacy_text(const std::string& text, size_t 
     return execute_block(lines, false, false);
 }
 
-// Run the lists and and-or lists of a complete command as the legacy line loop
-// does. Each pipeline goes to the legacy executor as one line of text.
 int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::string_view source,
                                               size_t begin, size_t line,
                                               const std::string* validation) {
@@ -738,37 +736,22 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
     } validation_scope{next_block_validation};
     int last_code = 0;
     for (const auto& item : list.items) {
-        const auto& and_or = item.and_or;
         const std::string_view terminator = background_terminator(item, source);
-        // "a && b &" runs the whole and-or list in the background, as a group.
-        if (!terminator.empty() && and_or.pipelines.size() > 1) {
-            if (control_flow.pending()) {
-                return control_flow.status();
-            }
-            syntax::Command group;
+        // A background and-or list runs as one job.
+        std::optional<syntax::AndOr> background;
+        if (!terminator.empty() && item.and_or.pipelines.size() > 1) {
+            auto& pipeline = background.emplace().pipelines.emplace_back();
+            pipeline.span = item.and_or.span;
+            auto& group = pipeline.commands.emplace_back();
             group.kind = syntax::CommandKind::Group;
-            group.span = and_or.span;
-            group.lists.emplace_back();
-            group.lists.back().span = and_or.span;
-            group.lists.back().items.push_back(item);
-            group.lists.back().items.back().span = and_or.span;  // without the terminator
-            group.lists.back().items.back().background = false;
-            const size_t id = next_tree_node++;
-            tree_nodes[id] = {&group, source, line_at(and_or.span.begin)};
-            next_block_line_base = line;
-            input_stop_depth = 0;
-            next_block_single_pipeline = true;
-            last_code = execute_block(
-                {"__CJSH_TREE_COMMAND__ " + std::to_string(id) + " " + std::string(terminator)},
-                false, true);
-            (void)tree_nodes.erase(id);
-            next_block_validation = BlockValidation{};
-            if (control_flow.pending() || cjsh_env::exit_requested() ||
-                input_stop_depth == block_depth() + 1) {
-                return last_code;
-            }
-            continue;
+            group.span = pipeline.span;
+            auto& body = group.lists.emplace_back();
+            body.span = group.span;
+            body.items.push_back(item);
+            body.items.back().span = group.span;
+            body.items.back().background = false;
         }
+        const auto& and_or = background ? *background : item.and_or;
         for (size_t i = 0; i < and_or.pipelines.size(); ++i) {
             if (control_flow.pending()) {
                 return control_flow.status();
