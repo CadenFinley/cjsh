@@ -217,10 +217,12 @@ size_t Parser::line_of(size_t offset) const {
 }
 
 void Parser::fail(const std::string& message, size_t offset) const {
+    const size_t opener = opener_offsets_.empty() ? static_cast<size_t>(-1)
+                                                  : opener_offsets_.back();
     if (in_double_bracket_) {
-        throw FatalSyntaxError(message, offset);
+        throw FatalSyntaxError(message, offset, {}, opener);
     }
-    throw SyntaxError(message, offset);
+    throw SyntaxError(message, offset, {}, opener);
 }
 
 void Parser::not_available(const std::string& what, size_t offset) const {
@@ -1449,10 +1451,25 @@ void Parser::unexpected(const Token& token, const std::string& expected) {
     if (!expected.empty()) {
         message += " (expected " + expected + ")";
     }
+    if (token.kind == TokenKind::Word && token.literal && token.text == "then" &&
+        expected == "'done'") {
+        const size_t line_begin = source_.rfind('\n', token.span.begin);
+        const size_t begin = line_begin == std::string_view::npos ? 0 : line_begin + 1;
+        const auto line = source_.substr(begin, token.span.begin - begin);
+        const size_t first = line.find_first_not_of(" \t");
+        if (first != std::string_view::npos && line.substr(first, 2) == "f ") {
+            message += "; possible typo 'f' instead of 'if'";
+        }
+    }
     if (token.kind == TokenKind::Newline) {
         newline_error_ = token.span.begin;
     }
-    fail(message, token.span.begin);
+    const size_t opener = opener_offsets_.empty() ? static_cast<size_t>(-1)
+                                                  : opener_offsets_.back();
+    if (in_double_bracket_) {
+        throw FatalSyntaxError(message, token.span.begin, expected, opener);
+    }
+    throw SyntaxError(message, token.span.begin, expected, opener);
 }
 
 List Parser::parse_list(bool top_level) {
@@ -1915,9 +1932,14 @@ Command Parser::parse_if() {
     Command command;
     command.kind = CommandKind::If;
     command.span.begin = next().span.begin;
+    const size_t opener_count = opener_offsets_.size();
+    opener_offsets_.push_back(command.span.begin);
     // A completeness check does not read the branches before the last elif again.
     const size_t key = command.span.begin;
     if (!resume_at(key, ResumeKind::IfBranches)) {
+        if (peek_keyword("then")) {
+            fail("if missing condition expression", peek().span.begin);
+        }
         command.lists.push_back(parse_compound_list("then"));
         expect_keyword("then");
         command.lists.push_back(parse_compound_list("fi"));
@@ -1937,12 +1959,29 @@ Command Parser::parse_if() {
         command.lists.push_back(parse_compound_list("fi"));
     }
     command.span.end = expect_keyword("fi");
+    opener_offsets_.resize(opener_count);
     return command;
 }
 
 void Parser::parse_do_group(Command& command) {
+    if (!peek_keyword("do")) {
+        const std::string kind = command.kind == CommandKind::Select ? "select"
+                                 : command.kind == CommandKind::For ? "for"
+                                                                    : "loop";
+        fail("'" + kind + "' statement missing 'do' keyword", command.span.begin);
+    }
     expect_keyword("do");
     command.lists.push_back(parse_compound_list("done"));
+    if (peek().kind == TokenKind::End) {
+        const std::string kind = command.kind == CommandKind::Select ? "select"
+                                 : command.kind == CommandKind::For ? "for"
+                                                                    : "loop";
+        const bool conditional_loop = command.kind == CommandKind::While ||
+                                      command.kind == CommandKind::Until;
+        fail(conditional_loop ? "'" + kind + "' statement missing 'done'"
+                              : "'" + kind + "' statement missing closing 'done'",
+             command.span.begin);
+    }
     command.span.end = expect_keyword("done");
 }
 
@@ -1950,8 +1989,14 @@ Command Parser::parse_loop(CommandKind kind) {
     Command command;
     command.kind = kind;
     command.span.begin = next().span.begin;
+    const size_t opener_count = opener_offsets_.size();
+    opener_offsets_.push_back(command.span.begin);
+    if (peek_keyword("do")) {
+        fail("loop missing condition expression", peek().span.begin);
+    }
     command.lists.push_back(parse_compound_list("do"));
     parse_do_group(command);
+    opener_offsets_.resize(opener_count);
     return command;
 }
 
@@ -1959,12 +2004,15 @@ Command Parser::parse_for(CommandKind kind) {
     Command command;
     command.kind = kind;
     command.span.begin = next().span.begin;
+    const size_t opener_count = opener_offsets_.size();
+    opener_offsets_.push_back(command.span.begin);
     if (resume_at(command.span.begin, ResumeKind::ForWords)) {
         // A completeness check jumps over the words before the last continuation.
         command.has_in = true;
         read_for_words(command);
         skip_newlines();
         parse_do_group(command);
+        opener_offsets_.resize(opener_count);
         return command;
     }
 
@@ -1980,6 +2028,33 @@ Command Parser::parse_for(CommandKind kind) {
         }
         command.kind = CommandKind::ArithmeticFor;
         command.arithmetic = {open.span.begin, pos_};
+        size_t separator_count = 0;
+        int nested_parens = 0;
+        char quote = '\0';
+        bool escaped = false;
+        for (size_t i = open.span.begin; i < pos_; ++i) {
+            const char ch = source_[i];
+            if (escaped) {
+                escaped = false;
+            } else if (ch == '\\') {
+                escaped = true;
+            } else if (quote != '\0') {
+                if (ch == quote) {
+                    quote = '\0';
+                }
+            } else if (ch == '\'' || ch == '"') {
+                quote = ch;
+            } else if (ch == '(') {
+                ++nested_parens;
+            } else if (ch == ')') {
+                --nested_parens;
+            } else if (ch == ';' && nested_parens == 2) {
+                ++separator_count;
+            }
+        }
+        if (separator_count != 2) {
+            fail("invalid C-style loop header: expected two semicolons", open.span.begin);
+        }
         if (peek_operator(";")) {
             next();
         }
@@ -1988,6 +2063,7 @@ Command Parser::parse_for(CommandKind kind) {
             fail("invalid C-style loop header: unexpected text after '))'", peek().span.begin);
         }
         parse_do_group(command);
+        opener_offsets_.resize(opener_count);
         return command;
     }
 
@@ -2014,19 +2090,34 @@ Command Parser::parse_for(CommandKind kind) {
             next();
             command.has_in = true;
             read_for_words(command);
+            if (kind == CommandKind::Select && command.words.empty()) {
+                fail("'select' requires a list after 'in'", peek().span.begin);
+            }
+        } else if (peek().kind == TokenKind::Word && !peek_keyword("do")) {
+            unexpected(peek(), "'do'");
         }
     }
     skip_newlines();
     parse_do_group(command);
+    opener_offsets_.resize(opener_count);
     return command;
 }
 
 void Parser::read_for_words(Command& command) {
     while (peek().kind == TokenKind::Word) {
+        if (peek_keyword("do") && !command.words.empty()) {
+            fail("'" + std::string(command.kind == CommandKind::Select ? "select" : "for") +
+                     "' statement missing 'do' keyword",
+                 command.span.begin);
+        }
         command.words.push_back(next().word);
         reject_array_literal(command.words.back());
         save_resume_after_continuation(command.span.begin, ResumeKind::ForWords,
                                        command.words.back().span.end);
+    }
+    if (peek().kind == TokenKind::End) {
+        const std::string kind = command.kind == CommandKind::Select ? "select" : "for";
+        fail("'" + kind + "' statement missing 'do' keyword", command.span.begin);
     }
     if (peek_operator(";")) {
         next();
@@ -2039,6 +2130,8 @@ Command Parser::parse_case() {
     Command command;
     command.kind = CommandKind::Case;
     command.span.begin = next().span.begin;
+    const size_t opener_count = opener_offsets_.size();
+    opener_offsets_.push_back(command.span.begin);
     Token subject = next();
     if (subject.kind != TokenKind::Word) {
         unexpected(subject, "a word after 'case'");
@@ -2054,6 +2147,9 @@ Command Parser::parse_case() {
     skip_newlines();
     save_resume_after_continuation(key, ResumeKind::CaseItems, before_newlines);
     while (!peek_keyword("esac")) {
+        if (peek().kind == TokenKind::End) {
+            fail("'case' statement missing 'esac'", command.span.begin);
+        }
         CaseItem item;
         if (peek_operator("(")) {
             next();
@@ -2084,6 +2180,7 @@ Command Parser::parse_case() {
         command.items.push_back(std::move(item));
     }
     command.span.end = next().span.end;
+    opener_offsets_.resize(opener_count);
     return command;
 }
 

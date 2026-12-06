@@ -1025,6 +1025,44 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
     size_t begin = 0;
     size_t line = first_line;  // the number of source lines before begin
     int status = 0;
+    const auto parse_error_message = [&](const syntax::SyntaxError& error, size_t offset) {
+        const auto prefix = std::string_view(source).substr(0, std::min(offset, source.size()));
+        const size_t error_line = first_line + 1 +
+                                  static_cast<size_t>(std::count(prefix.begin(), prefix.end(), '\n'));
+        std::string message = "line " + std::to_string(error_line) + ": " + error.what();
+        if (error.expected() == "'fi'") {
+            message += "; missing 'fi'";
+        } else if (error.expected() == "'then'") {
+            message += "; missing 'then' keyword";
+        }
+        if (error.expected() == "'in'" &&
+            error.opener_offset() != static_cast<size_t>(-1)) {
+            const size_t opener = std::min(base + error.opener_offset(), source.size());
+            if (source.substr(opener, 4) == "case") {
+                message += "; missing 'in' keyword";
+            }
+        }
+        if (error.expected() == "'do'" &&
+            error.opener_offset() != static_cast<size_t>(-1)) {
+            const size_t opener = std::min(base + error.opener_offset(), source.size());
+            if (source.substr(opener, 3) == "for") {
+                message += "; expected 'in' before the loop list";
+            }
+        }
+        if (!get_error_source().empty()) {
+            size_t opener_line = error_line;
+            if (error.opener_offset() != static_cast<size_t>(-1)) {
+                const size_t opener = std::min(base + error.opener_offset(), source.size());
+                const auto opener_prefix = std::string_view(source).substr(0, opener);
+                opener_line = first_line + 1 +
+                              static_cast<size_t>(std::count(opener_prefix.begin(),
+                                                            opener_prefix.end(), '\n'));
+            }
+            message += " (line " + std::to_string(opener_line) + ", source " +
+                       get_error_source() + ")";
+        }
+        return message;
+    };
     for (;;) {
         std::optional<syntax::List> command;
         size_t end = 0;
@@ -1032,12 +1070,8 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
             command = tree->next_complete_command();
             end = base + tree->offset();
         } catch (const syntax::FatalSyntaxError& error) {
-            const auto prefix = std::string_view(source).substr(0, base + error.offset());
-            const size_t number = first_line + 1 + std::count(prefix.begin(), prefix.end(), '\n');
-            print_error({ErrorType::SYNTAX_ERROR,
-                         "",
-                         "line " + std::to_string(number) + ": " + error.what(),
-                         {}});
+            print_error({ErrorType::SYNTAX_ERROR, "",
+                         parse_error_message(error, base + error.offset()), {}});
             return 2;
         } catch (const syntax::SyntaxError& error) {
             const size_t failed = base + error.offset();
@@ -1102,12 +1136,7 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
                 line += static_cast<size_t>(std::count(prefix.begin(), prefix.end(), '\n'));
                 break;
             }
-            const auto prefix = std::string_view(source).substr(0, failed);
-            const auto number = first_line + 1 + std::count(prefix.begin(), prefix.end(), '\n');
-            print_error({ErrorType::SYNTAX_ERROR,
-                         "",
-                         "line " + std::to_string(number) + ": " + error.what(),
-                         {}});
+            print_error({ErrorType::SYNTAX_ERROR, "", parse_error_message(error, failed), {}});
             if (block_depth() == 0) {
                 return stop_input(cjsh_env::script_error_exit(2));
             }

@@ -51,15 +51,27 @@ namespace syntax {
 
 class SyntaxError : public std::runtime_error {
    public:
-    SyntaxError(const std::string& message, size_t offset)
-        : std::runtime_error(message), offset_(offset) {
+    SyntaxError(const std::string& message, size_t offset, const std::string& expected = {},
+                size_t opener_offset = static_cast<size_t>(-1))
+        : std::runtime_error(message),
+          offset_(offset),
+          expected_(expected),
+          opener_offset_(opener_offset) {
     }
     size_t offset() const {
         return offset_;
     }
+    const std::string& expected() const {
+        return expected_;
+    }
+    size_t opener_offset() const {
+        return opener_offset_;
+    }
 
    private:
     size_t offset_;
+    std::string expected_;
+    size_t opener_offset_;
 };
 
 // The grammar rejected the input. The text executor must not reinterpret it.
@@ -279,6 +291,7 @@ class Parser {
     size_t pos_ = 0;
     size_t depth_ = 0;
     bool in_double_bracket_ = false;
+    std::vector<size_t> opener_offsets_;
     bool compact_function_brace_body_ = false;
     bool function_body_group_ = false;
     size_t ticks_ = 0;
