@@ -142,20 +142,12 @@ int double_bracket_command(const std::vector<std::string>& args) {
         return 1;
     }
 
-    if (args[0] == "[[" && (args.size() == 1 || args.back() != "]]")) {
+    if (args.size() == 1 || args.back() != "]]") {
         print_error({ErrorType::SYNTAX_ERROR, "[[", "missing closing ']]'", {}});
         return 2;
     }
 
-    std::vector<std::string> expression_args = args;
-
-    if (args[0] == "[[" && args.size() > 1 && args.back() == "]]") {
-        expression_args.pop_back();
-        (void)expression_args.erase(expression_args.begin());
-    } else if (args[0] == "[[") {
-        (void)expression_args.erase(expression_args.begin());
-    }
-
+    std::vector<std::string> expression_args(args.begin() + 1, args.end() - 1);
     if (expression_args.empty()) {
         return 1;
     }

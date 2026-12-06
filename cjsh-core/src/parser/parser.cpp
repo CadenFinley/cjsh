@@ -62,6 +62,7 @@
 #include "quote_info.h"
 #include "readonly_command.h"
 #include "redirection_utils.h"
+#include "runtime_commands.h"
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
@@ -1397,6 +1398,14 @@ std::vector<std::string> Parser::tokenize_command_cached(const std::string& cmdl
     return tokens;
 }
 
+std::vector<std::string> Parser::tokenize_alias(const std::string& value) {
+    auto words = tokenize_command_cached(value);
+    if (!words.empty() && words.front() == "[[") {
+        words.front() = runtime_commands::conditional_alias;
+    }
+    return words;
+}
+
 // produce execution words, not just lexical tokens. fast paths must preserve
 // alias, quote, IFS, tilde, and glob behavior; the general path retains provenance
 // until each expansion stage has decided whether a word may split or expand.
@@ -1440,7 +1449,7 @@ std::vector<std::string> Parser::parse_command(const std::string& cmdline) {
             alias_args.reserve(8);
 
             try {
-                alias_args = tokenize_command_cached(alias_it->second);
+                alias_args = tokenize_alias(alias_it->second);
 
                 if (!alias_args.empty()) {
                     std::vector<std::string> new_args;
@@ -1630,7 +1639,8 @@ std::vector<std::string> Parser::parse_command(const std::string& cmdline) {
     final_args.reserve(tilde_expanded_args.size() * 2);
 
     bool is_double_bracket_command =
-        !tilde_expanded_args.empty() && QuoteInfo(tilde_expanded_args[0]).value == "[[";
+        !tilde_expanded_args.empty() &&
+        runtime_commands::is_conditional(QuoteInfo(tilde_expanded_args[0]).value);
 
     // pathname expansion follows field splitting. quoted words, assignments, and
     // [[ operands bypass ordinary globbing; remove quote/escape metadata last.
@@ -1981,7 +1991,7 @@ std::vector<Command> Parser::parse_pipeline(const std::string& command) {
             if (!config::is_posix_mode() && alias_it != aliases.end() &&
                 (!shell || shell->get_shell_option(ShellOption::ExpandAliases))) {
                 try {
-                    std::vector<std::string> alias_args = tokenize_command_cached(alias_it->second);
+                    std::vector<std::string> alias_args = tokenize_alias(alias_it->second);
 
                     bool alias_has_pipe = false;
                     for (const auto& alias_arg : alias_args) {
@@ -2012,7 +2022,8 @@ std::vector<Command> Parser::parse_pipeline(const std::string& command) {
         filtered_args = prepare_expansion_tokens(std::move(filtered_args));
 
         bool is_double_bracket_cmd =
-            !filtered_args.empty() && QuoteInfo(filtered_args[0]).value == "[[";
+            !filtered_args.empty() &&
+            runtime_commands::is_conditional(QuoteInfo(filtered_args[0]).value);
 
         auto tilde_expanded_args = expand_tilde_tokens(filtered_args);
 

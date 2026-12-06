@@ -155,6 +155,7 @@ class Parser {
 
    private:
     void ensure_parsers_initialized();
+    std::vector<std::string> tokenize_alias(const std::string& value);
     std::vector<std::string> prepare_expansion_tokens(std::vector<std::string> args);
     bool is_control_word_at_position(const std::string& command, size_t i, int paren_depth,
                                      int brace_depth, bool in_quotes, int& control_depth);

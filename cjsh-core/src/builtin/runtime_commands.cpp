@@ -41,8 +41,13 @@
 
 namespace runtime_commands {
 
+bool is_conditional(std::string_view command_name) {
+    return command_name == "[[" || command_name == conditional_alias;
+}
+
 bool is_runtime_command_name(std::string_view command_name) {
-    return (command_name == "[[" && (config::is_posix_mode() || Shell::legacy_execution())) ||
+    return command_name == conditional_alias ||
+           (command_name == "[[" && (config::is_posix_mode() || Shell::legacy_execution())) ||
            command_name == "__INTERNAL_SUBSHELL__" || command_name == "__INTERNAL_BRACE_GROUP__" ||
            command_name == "__CJSH_TREE_COMMAND__";
 }
@@ -53,7 +58,7 @@ int execute_runtime_command(const std::vector<std::string>& command_args, Shell*
     }
 
     const std::string& command_name = command_args[0];
-    if (command_name == "[[") {
+    if (is_conditional(command_name)) {
         if (config::is_posix_mode()) {
             print_error({ErrorType::INVALID_ARGUMENT, "[[", "'[[' is disabled in POSIX mode", {}});
             return 2;
