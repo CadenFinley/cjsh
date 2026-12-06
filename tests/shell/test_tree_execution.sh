@@ -836,6 +836,16 @@ a)'
 # C4: a parameter in the value of ${u:-word} expands once. A quoted $ stays.
 check_tree "the value of a default word expands once" "<\$HOME><q><xq>" 'y=q; printf "<%s>" ${u:-'"'"'$HOME'"'"'} ${u:-$y} "${u:-x$y}"; echo'
 
+check "selected parameter operands keep their quotes" '<$HOME><a bc de><1><1>' 'unset u
+n=0
+printf "<%s>" "${u:-\$HOME}" ${u:-"a b"c" de"} "${u:=$((n+=1))}" "${u:-$((n+=1))}"
+test "$n" = 1' "command file stdin"
+check "a here-document in a parameter operand" "h\$'b'" 'x=${v:-$(cat <<E
+h$'"'"'b'"'"'
+E
+)}
+printf "%s" "$x"' "command file stdin"
+
 # C4: with set -u, an unset parameter in a word or an assignment is an error that
 # ends the script, also in a pipeline with several commands.
 for script in 'set -u; echo $y | cat; echo no' 'set -u; { v=$w; echo no; }' 'set -u; set -- a; echo $1; echo $2; echo no'; do

@@ -1324,6 +1324,50 @@ bool is_plain_parameter(std::string_view name) {
     return is_valid_identifier(std::string(name));
 }
 
+std::string_view parameter_name(std::string_view text) {
+    const bool braced = text.size() > 2 && text[1] == '{';
+    return braced ? text.substr(2, text.size() - 3) : text.substr(1);
+}
+
+std::string_view tilde_prefix(const syntax::Word& word, std::string_view source) {
+    if (word.parts.empty() || word.parts.front().kind != syntax::WordPartKind::Literal) {
+        return {};
+    }
+    const syntax::Span span = word.parts.front().span;
+    const std::string_view text = source.substr(span.begin, span.end - span.begin);
+    if (text.empty() || text.front() != '~') {
+        return {};
+    }
+    return text.substr(0, std::min(text.find('/'), text.size()));
+}
+
+std::optional<std::string> tilde_home(std::string_view prefix) {
+    if (prefix == "~" && cjsh_env::shell_variable_is_set("HOME")) {
+        return cjsh_env::get_shell_variable_value("HOME");
+    }
+    if (prefix.size() > 1) {
+        if (const passwd* entry = getpwnam(std::string(prefix.substr(1)).c_str())) {
+            return entry->pw_dir;
+        }
+    }
+    return std::nullopt;
+}
+
+// A scalar operator reads the parameter and evaluates its operand only when selected.
+bool scalar_operator(std::string_view text) {
+    if (text.substr(0, 2) != "${") {
+        return false;
+    }
+    const auto expr = parameter_name(text);
+    const size_t end = posix_parameter_name_end(expr);
+    if (end != std::string_view::npos) {
+        return end < expr.size() || (expr.front() == '#' && end > 1);
+    }
+    const size_t slash = expr.find('/');
+    return !config::is_posix_mode() && slash != std::string_view::npos &&
+           is_valid_identifier(std::string(expr.substr(0, slash)));
+}
+
 // True when expand_value_part can expand the part, without side effects.
 bool value_part_supported(const syntax::WordPart& part, std::string_view source, bool quoted) {
     const std::string_view text = source.substr(part.span.begin, part.span.end - part.span.begin);
@@ -1344,6 +1388,13 @@ bool value_part_supported(const syntax::WordPart& part, std::string_view source,
                                });
         case syntax::WordPartKind::Parameter: {
             const bool braced = text.size() > 2 && text[1] == '{';
+            if (scalar_operator(text)) {
+                return std::all_of(
+                    part.parts.begin(), part.parts.end(), [&](const syntax::WordPart& child) {
+                        return !(quoted && child.kind == syntax::WordPartKind::SingleQuoted) &&
+                               value_part_supported(child, source, quoted);
+                    });
+            }
             return part.parts.empty() &&
                    is_plain_parameter(braced ? text.substr(2, text.size() - 3) : text.substr(1));
         }
@@ -1355,10 +1406,10 @@ bool value_part_supported(const syntax::WordPart& part, std::string_view source,
 // bash always sets these variables. cjsh does not set them yet, and before C4
 // set -u did not report them in native mode.
 bool is_bash_dynamic_variable(std::string_view name) {
-    constexpr std::array dynamic_variables{
-        std::string_view{"PPID"},    std::string_view{"RANDOM"}, std::string_view{"LINENO"},
-        std::string_view{"SECONDS"}, std::string_view{"UID"},    std::string_view{"EUID"},
-        std::string_view{"BASHPID"}, std::string_view{"OPTIND"}};
+    constexpr std::array dynamic_variables{std::string_view{"PPID"},    std::string_view{"RANDOM"},
+                                           std::string_view{"LINENO"},  std::string_view{"SECONDS"},
+                                           std::string_view{"UID"},     std::string_view{"EUID"},
+                                           std::string_view{"BASHPID"}, std::string_view{"OPTIND"}};
     return std::any_of(dynamic_variables.begin(), dynamic_variables.end(),
                        [name](std::string_view dynamic) { return name == dynamic; });
 }
@@ -1421,6 +1472,71 @@ std::string without_markers(std::string text) {
 }
 
 }  // namespace
+
+std::string ShellScriptInterpreter::expand_tree_parameter(
+    const syntax::WordPart& part, std::string_view source, bool quoted,
+    const std::function<void(const syntax::Word&, const std::optional<std::string>&)>&
+        emit_default) {
+    const auto expr =
+        parameter_name(source.substr(part.span.begin, part.span.end - part.span.begin));
+    const size_t op = posix_parameter_name_end(expr);
+    const size_t symbol = op < expr.size() && expr[op] == ':' ? op + 1 : op;
+    const bool alternate = symbol < expr.size() && (expr[symbol] == '+' || expr[symbol] == '-');
+    // The evaluator selects the operand. Its nested substitutions retain their source spans.
+    const auto expand_operand = [&](const std::string& operand) -> std::string {
+        const size_t end = part.span.end - 1;
+        const size_t begin = end - operand.size();
+        syntax::Word word;
+        word.span = {begin, end};
+        size_t pos = begin;
+        auto child = std::find_if(part.parts.begin(), part.parts.end(),
+                                  [&](const auto& item) { return item.span.begin >= begin; });
+        while (pos < end) {
+            if (child != part.parts.end() && child->span.begin == pos) {
+                word.parts.push_back(*child);
+                pos = child->span.end;
+                ++child;
+                continue;
+            }
+            const size_t limit = child == part.parts.end() ? end : child->span.begin;
+            const size_t start = pos++;
+            syntax::WordPart segment;
+            if (source[start] == '\\' && pos < limit &&
+                (!quoted ||
+                 std::string_view("$\x60\"\\}\n").find(source[pos]) != std::string_view::npos)) {
+                segment.kind = syntax::WordPartKind::Escape;
+                ++pos;
+            } else {
+                while (pos < limit && source[pos] != '\\') {
+                    ++pos;
+                }
+            }
+            segment.span = {start, pos};
+            word.parts.push_back(std::move(segment));
+        }
+        std::optional<std::string> home;
+        if (!quoted && !word.parts.empty()) {
+            const auto tilde = tilde_prefix(word, source);
+            auto& first = word.parts.front().span;
+            if (!tilde.empty() && (begin + tilde.size() < first.end || word.parts.size() == 1)) {
+                home = tilde_home(tilde);
+                if (home) {
+                    first.begin += tilde.size();
+                }
+            }
+        }
+        if (emit_default && alternate) {
+            emit_default(word, home);
+            return {};
+        }
+        std::string result = home.value_or("");
+        for (const auto& item : word.parts) {
+            (void)expand_value_part(item, source, quoted, result);
+        }
+        return result;
+    };
+    return expand_parameter_expression(std::string(expr), quoted, expand_operand);
+}
 
 bool ShellScriptInterpreter::expand_value_part(const syntax::WordPart& part,
                                                std::string_view source, bool quoted,
@@ -1490,6 +1606,10 @@ bool ShellScriptInterpreter::expand_value_part(const syntax::WordPart& part,
         case syntax::WordPartKind::Parameter: {
             const bool braced = text.size() > 2 && text[1] == '{';
             const std::string_view name = braced ? text.substr(2, text.size() - 3) : text.substr(1);
+            if (scalar_operator(text)) {
+                out += expand_tree_parameter(part, source, quoted);
+                return !parameter_expansion_failed();
+            }
             if (!part.parts.empty() || !is_plain_parameter(name)) {
                 return false;
             }
@@ -1526,17 +1646,9 @@ bool ShellScriptInterpreter::expand_word_value(const syntax::Word& word, std::st
             if (text[i] == '~' && (out.size() == value_start || after_colon)) {
                 const size_t stop = text.find_first_of("/:", i);
                 const size_t end = stop == std::string_view::npos ? text.size() : stop;
-                const std::string name(text.substr(i + 1, end - i - 1));
-                std::optional<std::string> home;
-                if (stop != std::string_view::npos || last_part) {
-                    if (name.empty()) {
-                        if (cjsh_env::shell_variable_is_set("HOME")) {
-                            home = cjsh_env::get_shell_variable_value("HOME");
-                        }
-                    } else if (const passwd* entry = getpwnam(name.c_str())) {
-                        home = entry->pw_dir;
-                    }
-                }
+                const auto home = stop != std::string_view::npos || last_part
+                                      ? tilde_home(text.substr(i, end - i))
+                                      : std::nullopt;
                 if (home) {
                     out += *home;
                     i = end;
@@ -1809,24 +1921,8 @@ bool is_field_parameter(std::string_view name) {
            name == "-";
 }
 
-std::string_view parameter_name(std::string_view text) {
-    const bool braced = text.size() > 2 && text[1] == '{';
-    return braced ? text.substr(2, text.size() - 3) : text.substr(1);
-}
-
 // The tilde prefix of a word: ~ or ~name up to the first slash, when the first
 // part starts with it. Empty when the word has none.
-std::string_view tilde_prefix(const syntax::Word& word, std::string_view source) {
-    if (word.parts.empty() || word.parts.front().kind != syntax::WordPartKind::Literal) {
-        return {};
-    }
-    const syntax::Span span = word.parts.front().span;
-    const std::string_view text = source.substr(span.begin, span.end - span.begin);
-    if (text.empty() || text.front() != '~') {
-        return {};
-    }
-    return text.substr(0, std::min(text.find('/'), text.size()));
-}
 
 bool field_part_supported(const syntax::WordPart& part, std::string_view source, bool quoted) {
     const std::string_view text = source.substr(part.span.begin, part.span.end - part.span.begin);
@@ -1850,7 +1946,8 @@ bool field_part_supported(const syntax::WordPart& part, std::string_view source,
                                    return field_part_supported(inner, source, true);
                                });
         case syntax::WordPartKind::Parameter:
-            return part.parts.empty() && is_field_parameter(parameter_name(text));
+            return (scalar_operator(text) && value_part_supported(part, source, quoted)) ||
+                   (part.parts.empty() && is_field_parameter(parameter_name(text)));
         default:
             return false;
     }
@@ -1896,11 +1993,11 @@ std::string single_quoted(std::string_view text) {
 // declaration utilities that do not split an assignment operand.
 bool reads_words_specially(std::string_view name) {
     constexpr std::array special_commands{
-        std::string_view{"export"}, std::string_view{"local"}, std::string_view{"declare"},
+        std::string_view{"export"},  std::string_view{"local"},    std::string_view{"declare"},
         std::string_view{"typeset"}, std::string_view{"readonly"}, std::string_view{"command"},
-        std::string_view{"builtin"}, std::string_view{"coproc"}, std::string_view{"alias"},
-        std::string_view{"unalias"}, std::string_view{"eval"}, std::string_view{"let"},
-        std::string_view{"time"}, std::string_view{"exec"}};
+        std::string_view{"builtin"}, std::string_view{"coproc"},   std::string_view{"alias"},
+        std::string_view{"unalias"}, std::string_view{"eval"},     std::string_view{"let"},
+        std::string_view{"time"},    std::string_view{"exec"}};
     return std::any_of(special_commands.begin(), special_commands.end(),
                        [name](std::string_view special) { return name == special; });
 }
@@ -2033,6 +2130,38 @@ std::vector<std::string> ShellScriptInterpreter::expand_word_fields(const syntax
                     }
                     break;
                 }
+                if (scalar_operator(text)) {
+                    bool emitted = false;
+                    const auto emit = [&](const syntax::Word& operand,
+                                          const std::optional<std::string>& home) {
+                        emitted = true;
+                        if (home) {
+                            fields.quoted(*home);
+                        }
+                        for (const auto& inner : operand.parts) {
+                            if (!quoted && inner.kind == syntax::WordPartKind::Literal) {
+                                const auto literal = source.substr(
+                                    inner.span.begin, inner.span.end - inner.span.begin);
+                                if (config::extglob_enabled &&
+                                    literal.find('(') != std::string_view::npos) {
+                                    fields.mark_glob();
+                                }
+                                fields.expansion(literal);
+                            } else {
+                                expand_part(inner, quoted);
+                            }
+                        }
+                    };
+                    const std::string result = expand_tree_parameter(part, source, quoted, emit);
+                    if (!emitted) {
+                        if (quoted) {
+                            fields.quoted(result);
+                        } else {
+                            fields.expansion(result);
+                        }
+                    }
+                    break;
+                }
                 check_parameter_set(name);
                 std::string value;
                 if (name == "-" || name == "!" || name == "$") {
@@ -2072,12 +2201,7 @@ std::vector<std::string> ShellScriptInterpreter::expand_word_fields(const syntax
     for (size_t i = 0; i < word.parts.size(); ++i) {
         const syntax::WordPart& part = word.parts[i];
         if (i == 0 && !tilde.empty()) {
-            std::optional<std::string> home;
-            if (tilde.size() == 1) {
-                home = cjsh_env::get_shell_variable_value("HOME");
-            } else if (const passwd* entry = getpwnam(std::string(tilde.substr(1)).c_str())) {
-                home = entry->pw_dir;
-            }
+            const auto home = tilde_home(tilde);
             const std::string_view text =
                 source.substr(part.span.begin, part.span.end - part.span.begin);
             if (home) {

@@ -2297,8 +2297,9 @@ int ShellScriptInterpreter::run_pipeline(const std::vector<Command>& cmds) {
 // supply parameter evaluation with live scope, assignment checks, array access,
 // and context-sensitive word expansion. default words and patterns do not share
 // ordinary argv splitting rules, especially inside a quoted POSIX expansion.
-std::string ShellScriptInterpreter::expand_parameter_expression(const std::string& param_expr,
-                                                                bool quoted) {
+std::string ShellScriptInterpreter::expand_parameter_expression(
+    const std::string& param_expr, bool quoted,
+    const std::function<std::string(const std::string&)>& operand_expander) {
     auto var_reader = [this](const std::string& name) -> std::string {
         if (config::is_posix_mode() && name == "-" && parser) {
             std::string flags = "$-";
@@ -2376,7 +2377,11 @@ std::string ShellScriptInterpreter::expand_parameter_expression(const std::strin
         return expanded;
     };
 
-    auto value_word_expander = [this, quoted, &word_expander](const std::string& word) {
+    auto value_word_expander = [this, quoted, &word_expander,
+                                &operand_expander](const std::string& word) {
+        if (operand_expander) {
+            return operand_expander(word);
+        }
         if (!config::is_posix_mode() || !quoted) {
             return word_expander(word);
         }

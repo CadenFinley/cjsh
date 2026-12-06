@@ -31,6 +31,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -152,7 +153,9 @@ class ShellScriptInterpreter {
     std::vector<std::string> get_function_names() const;
     int invoke_function(const std::vector<std::string>& args);
 
-    std::string expand_parameter_expression(const std::string& param_expr, bool quoted = false);
+    std::string expand_parameter_expression(
+        const std::string& param_expr, bool quoted = false,
+        const std::function<std::string(const std::string&)>& operand_expander = {});
 
     std::string get_variable_value(const std::string& var_name);
 
@@ -284,6 +287,10 @@ class ShellScriptInterpreter {
     // Expand the parts of word that start at or after begin, for a value that gets
     // no field splitting and no pathname expansion. False when a part needs the
     // legacy expansion.
+    std::string expand_tree_parameter(
+        const syntax::WordPart& part, std::string_view source, bool quoted,
+        const std::function<void(const syntax::Word&, const std::optional<std::string>&)>&
+            emit_default = {});
     bool expand_word_value(const syntax::Word& word, std::string_view source, size_t begin,
                            std::string& out);
     bool expand_value_part(const syntax::WordPart& part, std::string_view source, bool quoted,
