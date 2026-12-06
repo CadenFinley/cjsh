@@ -876,6 +876,9 @@ bool Parser::scan_arithmetic(std::vector<WordPart>* parts) {
     std::vector<WordPart> ignored;
     while (pos_ < source_.size()) {
         const char ch = source_[pos_];
+        if (ch == ';' && parts && rules_.arithmetic_subshell_with_separator) {
+            return false;
+        }
         if (ch == '(') {
             ++parens;
             ++pos_;

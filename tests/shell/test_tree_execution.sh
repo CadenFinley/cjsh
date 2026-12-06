@@ -767,6 +767,10 @@ else
     FAILED=$((FAILED + 1))
 fi
 
+check "a command separator distinguishes a subshell from arithmetic" "nested:3" \
+    'value=$(( printf nested; )); n=$(( $(printf 2; exit 0) + 1 )); printf "%s:%s" "$value" "$n"' \
+    "command file stdin"
+
 # A line continuation in a loop variable or a function name is not part of it.
 check "line continuations in loop and function names" "1
 2

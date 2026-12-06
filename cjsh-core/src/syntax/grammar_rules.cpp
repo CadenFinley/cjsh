@@ -69,6 +69,7 @@ GrammarRules grammar_rules(config::ShellDialect dialect, bool extended_glob) {
 }
 
 GrammarRules with_runtime_extensions(GrammarRules rules) {
+    rules.arithmetic_subshell_with_separator = true;
     rules.background_separator = true;
     rules.extended_glob = rules.runtime_extended_glob;
     return enable_native_extensions(rules);
