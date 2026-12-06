@@ -891,6 +891,17 @@ q" 'echo "`echo \"q\"`"; for i in "`echo \"a b\"`"; do echo "[$i]"; done; x="`ec
 # C4 review: set -u does not report a variable that bash always sets, such as PPID.
 check_tree "set -u with variables that bash always sets" "ok" 'set -u; echo $PPID "x$RANDOM" $LINENO $SECONDS $OPTIND $UID >/dev/null; echo ok'
 
+# C4 review: set -u also checks the parameter that an append keeps.
+for dialect in "" --posix; do
+    out=$("$CJSH_PATH" --no-config $dialect -c 'set -u; { x="$x"a; echo after $x; }' 2>/dev/null < /dev/null)
+    if [ -z "$out" ]; then
+        PASSED=$((PASSED + 1))
+    else
+        printf 'FAIL: set -u on an append (%s): <%s>\n' "${dialect:-native}" "$out"
+        FAILED=$((FAILED + 1))
+    fi
+done
+
 # C4: appending to a long string takes a time in proportion to the suffix. The
 # legacy expansion copied the whole value several times for each append: twice the
 # appends took about 3.5 times as long. Compare two runs on this machine.

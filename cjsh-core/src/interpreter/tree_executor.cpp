@@ -1577,10 +1577,18 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(const syntax::Co
             first->span.begin <= value_begin + 1 &&
             (first_text == "$" + name || first_text == "${" + name + "}") &&
             !readonly_manager_is(name)) {
+            // The parameter that the append keeps is still checked for set -u.
+            check_parameter_set(name);
             std::string suffix;
+            // An expansion error throws, so a guard clears the skipped part.
+            struct SkipScope {
+                const syntax::WordPart*& part;
+                ~SkipScope() {
+                    part = nullptr;
+                }
+            } skip_scope{skipped_part_};
             skipped_part_ = first;
             const bool expanded = expand_word_value(word, source, value_begin, suffix);
-            skipped_part_ = nullptr;
             if (!expanded || parameter_expansion_failed()) {
                 return set_last_status(1);
             }
