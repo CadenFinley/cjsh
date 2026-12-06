@@ -1704,10 +1704,10 @@ bool ShellScriptInterpreter::expand_value_part(const syntax::WordPart& part,
                                                                       : execute_source(body);
             };
             auto capture = CommandSubstitutionEvaluator::create_command_executor(run);
-            const auto [value, status] =
-                capture(part.kind == syntax::WordPartKind::Backquote
-                            ? part.unescaped_text
-                            : std::string(text.substr(2, text.size() - 3)));
+            const auto [value, status] = capture(
+                part.kind == syntax::WordPartKind::Backquote
+                    ? part.unescaped_text
+                    : std::string(text.substr(0, text.size() - 1).substr(text.find('(') + 1)));
             last_substitution_exit_status = status;
             pending_assignment_exit_status = status;
             out += value;

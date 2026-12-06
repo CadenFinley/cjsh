@@ -831,6 +831,8 @@ x="a|b;c>d"; printf "<%s>" $x; echo
 x="\$HOME"; printf "<%s>" $x; echo'
 check_tree "a literal word is not split" "1" 'IFS=:; set -- a:b:c; echo $#'
 check_tree "empty parameters in unquoted \$@" "<one><><two>|<one><two>" 'set -- one "" two; IFS=x; printf "<%s>" $@; printf "|"; IFS=" "; printf "<%s>" $@; echo'
+check_tree "line continuation in a substitution opener" "<x>" 'v=$\
+(printf x); echo "<$v>"'
 check_tree "line continuations in substitutions" "3 a" 'echo $((1 \
 + 2)) $(echo \
 a)'
