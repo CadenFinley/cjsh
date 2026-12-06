@@ -257,6 +257,13 @@ else
     fail_test "range in command substitution (got: '$OUT')"
 fi
 
+OUT=$("$CJSH_PATH" --no-config -c 'IFS=x; printf "<%s>" pre{x1,x2}post')
+if [ "$OUT" = "<prex1post><prex2post>" ]; then
+    pass_test "brace alternatives preserve literal IFS characters"
+else
+    fail_test "brace alternatives changed literal characters (got '$OUT')"
+fi
+
 # An escaped brace is literal. The other braces of the word still expand.
 OUT=$("$CJSH_PATH" -c 'printf "<%s>" x\{br,ace\} a\{b,c} {a,b\}c}' 2>&1)
 if [ "$OUT" = "<x{br,ace}><a{b,c}><a><b}c>" ]; then

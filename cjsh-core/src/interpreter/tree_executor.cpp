@@ -2337,7 +2337,20 @@ bool field_part_supported(const syntax::WordPart& part, std::string_view source,
     }
 }
 
+bool literal_brace_word(const syntax::Word& word, std::string_view source) {
+    if (config::is_posix_mode() || word.parts.size() != 1 ||
+        word.parts.front().kind != syntax::WordPartKind::Literal) {
+        return false;
+    }
+    const auto text = source.substr(word.span.begin, word.span.end - word.span.begin);
+    return !text.empty() && text.front() != '~' && text.find('{') != std::string_view::npos &&
+           text.find(kQuoteMarker) == std::string_view::npos;
+}
+
 bool word_fields_supported(const syntax::Word& word, std::string_view source) {
+    if (literal_brace_word(word, source)) {
+        return true;
+    }
     const std::string_view tilde = tilde_prefix(word, source);
     if (!tilde.empty()) {
         // A tilde prefix must end in the first part, and name a login or HOME.
@@ -2587,8 +2600,20 @@ std::vector<std::string> ShellScriptInterpreter::expand_word_fields(const syntax
     };
 
     const std::string_view tilde = tilde_prefix(word, source);
+    ExpansionEngine engine(shell.get());
+    const bool brace_word = literal_brace_word(word, source);
     for (size_t i = 0; i < word.parts.size(); ++i) {
         const syntax::WordPart& part = word.parts[i];
+        if (brace_word) {
+            const std::string text(source.substr(part.span.begin, part.span.end - part.span.begin));
+            if (!looks_like_assignment(text)) {
+                for (const auto& value : engine.expand_braces(text)) {
+                    fields.literal(value);
+                    fields.field_break();
+                }
+                continue;
+            }
+        }
         if (i == 0 && !tilde.empty()) {
             const auto home = tilde_home(tilde);
             const std::string_view text =
@@ -2605,7 +2630,6 @@ std::vector<std::string> ShellScriptInterpreter::expand_word_fields(const syntax
     }
 
     std::vector<std::string> out;
-    ExpansionEngine engine(shell.get());
     for (auto& field : fields.done()) {
         if (field.glob && !shell->get_shell_option(ShellOption::Noglob)) {
             for (auto& match : engine.expand_wildcards(field.pattern)) {
