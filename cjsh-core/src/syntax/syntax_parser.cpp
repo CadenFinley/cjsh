@@ -848,7 +848,7 @@ bool Parser::try_arithmetic(size_t begin, size_t body, bool command, std::vector
     const bool in_double_bracket = in_double_bracket_;
     pos_ = body;
     try {
-        if (scan_arithmetic(parts)) {
+        if (scan_arithmetic(parts, !command)) {
             return true;
         }
     } catch (const SyntaxError&) {
@@ -871,12 +871,12 @@ bool Parser::try_arithmetic(size_t begin, size_t body, bool command, std::vector
     return false;
 }
 
-bool Parser::scan_arithmetic(std::vector<WordPart>* parts) {
+bool Parser::scan_arithmetic(std::vector<WordPart>* parts, bool substitution) {
     size_t parens = 0;
     std::vector<WordPart> ignored;
     while (pos_ < source_.size()) {
         const char ch = source_[pos_];
-        if (ch == ';' && parts && rules_.arithmetic_subshell_with_separator) {
+        if (ch == ';' && substitution && rules_.arithmetic_subshell_with_separator) {
             return false;
         }
         if (ch == '(') {
@@ -2055,10 +2055,13 @@ Command Parser::parse_test() {
 std::optional<Command> Parser::parse_arithmetic_command() {
     Token open = std::move(*peeked_);
     peeked_.reset();
-    if (try_arithmetic(open.span.begin, paren_at(open.span.end) + 1, true)) {
+    WordPart expression;
+    expression.kind = WordPartKind::Arithmetic;
+    if (try_arithmetic(open.span.begin, paren_at(open.span.end) + 1, true, &expression.parts)) {
         Command command;
         command.kind = CommandKind::Arithmetic;
-        command.span = command.arithmetic = {open.span.begin, pos_};
+        command.span = expression.span = {open.span.begin, pos_};
+        command.words.push_back({expression.span, {std::move(expression)}});
         return command;
     }
     // Not arithmetic: read (( ... ) ... ) again as nested subshells.

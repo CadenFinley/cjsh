@@ -526,8 +526,7 @@ void shift_spans(syntax::Word& word, size_t offset) {
 
 void shift_spans(syntax::Command& command, size_t offset) {
     shift_span(command.span, offset);
-    if (command.kind == syntax::CommandKind::Arithmetic ||
-        command.kind == syntax::CommandKind::ArithmeticFor) {
+    if (command.kind == syntax::CommandKind::ArithmeticFor) {
         shift_span(command.arithmetic, offset);
     }
     for (auto* words : {&command.assignments, &command.words}) {
@@ -1659,13 +1658,11 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
             return 0;
         }
         case syntax::CommandKind::Arithmetic: {
-            const auto span = command.arithmetic;
-            // Rendering joins a continued opening or closing parenthesis.
-            const std::string text = render(source, span.begin, span.end, {});
-            const std::string expression = text.substr(2, text.size() - 4);
-            return execute_arithmetic_command(expression, false, [this](const std::string& body) {
-                return execute_source(body);
-            });
+            std::string result;
+            if (!expand_value_part(command.words.front().parts.front(), source, false, result)) {
+                return 1;
+            }
+            return result == "0" ? 1 : 0;
         }
         case syntax::CommandKind::Test: {
             if (!config::is_posix_mode()) {
