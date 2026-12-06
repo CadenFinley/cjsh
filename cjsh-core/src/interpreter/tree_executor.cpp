@@ -858,6 +858,14 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
             }
             if (expansion_error) {
                 last_code = set_last_status(*expansion_error);
+                // A failed expansion is a failed command for errexit and ERR.
+                if (last_code != 0 && !control_flow.pending()) {
+                    shell_script_interpreter::detail::run_err_trap(last_code);
+                    if (shell->should_abort_on_nonzero_exit(last_code)) {
+                        input_stop_depth = block_depth() + 1;
+                        return cjsh_env::script_error_exit(last_code);
+                    }
+                }
                 if (control_flow.pending() || cjsh_env::exit_requested() ||
                     shell_script_interpreter::detail::is_terminating_signal_exit_code(last_code) ||
                     parameter_expansion_failed()) {

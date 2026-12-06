@@ -908,6 +908,16 @@ check "tildes in assignment values" "$HOME/x|x:$HOME/y|$HOME|~/q|a~b" 'a=~/x
 b=x:~/y; c=~; d="~"/q; f=a~b
 printf "%s|%s|%s|%s|%s\n" "$a" "$b" "$c" "$d" "$f"' "command file stdin"
 
+# C4 review: an expansion error in a command word runs ERR and stops with set -e.
+actual=$("$CJSH_PATH" --no-config -c 'trap "echo ERR" ERR; set -e; echo $((1/0)); echo after' 2>/dev/null < /dev/null)
+posix=$("$CJSH_PATH" --no-config --posix -c 'set -e; echo $((1/0)); echo after' 2>/dev/null < /dev/null)
+if [ "$actual" = "ERR" ] && [ -z "$posix" ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: errexit after an expansion error: <%s> <%s>\n' "$actual" "$posix"
+    FAILED=$((FAILED + 1))
+fi
+
 # C4: appending to a long string takes a time in proportion to the suffix. The
 # legacy expansion copied the whole value several times for each append: twice the
 # appends took about 3.5 times as long. Compare two runs on this machine.
