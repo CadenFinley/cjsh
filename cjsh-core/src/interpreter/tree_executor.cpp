@@ -41,6 +41,7 @@
 #include <exception>
 #include <functional>
 #include <iostream>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -2169,7 +2170,7 @@ bool ShellScriptInterpreter::expand_value_part(const syntax::WordPart& part,
                     std::cout.flush();
                     std::cerr.flush();
                     std::clog.flush();
-                    std::fflush(nullptr);
+                    (void)std::fflush(nullptr);
                     return read_exit_code_or(status);
                 },
                 false, false);
@@ -2628,11 +2629,7 @@ bool is_field_parameter(std::string_view name) {
     return is_plain_parameter(name) || name == "@";
 }
 
-// The tilde prefix of a word: ~ or ~name up to the first slash, when the first
-// part starts with it. Empty when the word has none.
-
 bool field_part_supported(const syntax::WordPart& part, std::string_view source, bool quoted) {
-    const std::string_view text = source.substr(part.span.begin, part.span.end - part.span.begin);
     switch (part.kind) {
         case syntax::WordPartKind::Literal:
             return true;

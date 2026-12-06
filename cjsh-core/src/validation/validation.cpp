@@ -32,7 +32,6 @@
 #include "interpreter_utils.h"
 #include "parser_utils.h"
 #include "shell_dialect.h"
-#include "shell_env.h"
 
 #include "syntax_tree.h"
 #include "validation_common.h"
@@ -42,7 +41,6 @@
 #include <cctype>
 #include <cstdint>
 #include <cstring>
-#include <functional>
 #include <initializer_list>
 #include <optional>
 #include <sstream>
