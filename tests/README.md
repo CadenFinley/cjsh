@@ -145,6 +145,10 @@ implement. Each test runs only the `cjsh` of the build under test.
 | `conformance.corpus` | `corpus` | `cjsh -n` on real and generated scripts, 2 seconds for each script |
 | `conformance.crash_matrix` | `corpus`, `crash-matrix` | A redirection prefix, a compound command, and an ending, in `-c`, file, and standard-input modes |
 
+Two Oils `builtin-type-bash` cases create three executables for command lookup.
+The harness creates them in each case directory with portable syntax.
+Both dialects must report each executable's absolute path.
+
 The Oils and yash suites stay outside this repository because of their licenses (Apache-2.0 and
 GPL-2.0-or-later). Check out each suite at the commit in `conformance/PINS`. A test fails with a
 message when the checkout is at another commit. Then configure with the checkout directories:

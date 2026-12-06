@@ -102,7 +102,14 @@ def run_case(sh_label, argv, case, idx, spec, tmp_root, home, path_env):
         'PATH': path_env, 'HOME': home, 'TMP': d, 'SH': argv[0],
         'LC_ALL': os.environ.get('LOCALE', 'en_US.UTF-8'), 'REPO_ROOT': os.environ['OILS_ROOT'],
     }
-    run_argv, stdin_data = argv, case['code'].encode('utf-8', 'surrogateescape')
+    code = case['code']
+    expected_stdout = case.get('stdout')
+    if spec == 'builtin-type-bash' and 'touch /tmp/{mv,tar,grep}\n' in code:
+        # Both type cases need three executables. POSIX shells keep the fixture braces literal.
+        code = code.replace('/tmp/{mv,tar,grep}', '"$TMP/mv" "$TMP/tar" "$TMP/grep"')
+        code = code.replace('PATH=/tmp:$PATH', 'PATH="$TMP:$PATH"')
+        expected_stdout = expected_stdout.replace('/tmp/', d + '/')
+    run_argv, stdin_data = argv, code.encode('utf-8', 'surrogateescape')
     if os.environ.get('MODE') == 'file':
         script = os.path.join(d, '_case.sh')
         open(script, 'wb').write(stdin_data)
@@ -116,7 +123,7 @@ def run_case(sh_label, argv, case, idx, spec, tmp_root, home, path_env):
     except subprocess.TimeoutExpired:
         return 'TIMEOUT', None
     ok = True
-    if 'stdout' in case and out != case['stdout']:
+    if expected_stdout is not None and out != expected_stdout:
         ok = False
     if 'stderr' in case and err != case['stderr']:
         ok = False
