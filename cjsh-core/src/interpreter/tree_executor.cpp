@@ -1013,6 +1013,24 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
                 }
                 continue;
             }
+            const bool has_fd_allocation = std::any_of(
+                pipeline.commands.begin(), pipeline.commands.end(), [](const auto& command) {
+                    return std::any_of(
+                        command.redirections.begin(), command.redirections.end(),
+                        [](const auto& redirect) { return !redirect.fd_variable.empty(); });
+                });
+            if (has_fd_allocation) {
+                last_code = 2;
+                print_error({ErrorType::RUNTIME_ERROR,
+                             "{fd}",
+                             "variable file descriptor redirections are not supported",
+                             {}});
+                shell_script_interpreter::detail::run_err_trap(last_code);
+                if (shell->should_abort_on_nonzero_exit(last_code)) {
+                    return cjsh_env::script_error_exit(last_code);
+                }
+                continue;
+            }
             if (!terminator.empty()) {
                 text += ' ';
                 text += terminator;

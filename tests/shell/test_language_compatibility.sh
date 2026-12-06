@@ -213,6 +213,27 @@ else
     pass_test "POSIX mode rejects expanded nonnumeric descriptors"
 fi
 
+FD_ALLOC_FILE=$(mktemp "${TMPDIR:-/tmp}/cjsh-fd-allocation.XXXXXX")
+rm -f "$FD_ALLOC_FILE"
+if "$CJSH_PATH" -n -c "echo text {fd}> '$FD_ALLOC_FILE'" >/dev/null 2>&1; then
+    pass_test "syntax-only accepts unimplemented descriptor allocation syntax"
+else
+    fail_test "syntax-only accepts unimplemented descriptor allocation syntax"
+fi
+FD_ALLOC_ERROR=$("$CJSH_PATH" -c "echo text {fd}> '$FD_ALLOC_FILE'" 2>&1)
+FD_ALLOC_STATUS=$?
+case "$FD_ALLOC_ERROR" in
+    *"not supported"*)
+        if [ "$FD_ALLOC_STATUS" -ne 0 ] && [ ! -e "$FD_ALLOC_FILE" ]; then
+            pass_test "unimplemented descriptor allocation reports an error"
+        else
+            fail_test "unimplemented descriptor allocation reports an error"
+        fi
+        ;;
+    *) fail_test "unimplemented descriptor allocation reports an error" ;;
+esac
+rm -f "$FD_ALLOC_FILE"
+
 echo ""
 echo "Language Compatibility Tests Summary:"
 echo "Passed: $TESTS_PASSED"
