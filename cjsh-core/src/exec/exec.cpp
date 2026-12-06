@@ -2112,7 +2112,6 @@ int Exec::run_with_command_redirections(Command& cmd, const std::function<int()>
     ProcessSubstitutionResources proc_resources;
     // The descriptors close before the wait, so a >( ) reader sees the end of its input.
     auto restore_descriptors = [&](bool terminate_process_subs) {
-
         if (!persist_fd_changes) {
             for (const auto& saved : saved_descriptors) {
                 if (saved.backup == -1) {

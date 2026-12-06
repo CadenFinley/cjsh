@@ -2294,8 +2294,7 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(const syntax::Co
         return std::nullopt;
     }
     // These options trace, check, or skip the command in the legacy executor.
-    for (const auto option :
-         {ShellOption::Xtrace, ShellOption::Noexec, ShellOption::Allexport}) {
+    for (const auto option : {ShellOption::Xtrace, ShellOption::Noexec, ShellOption::Allexport}) {
         if (shell->get_shell_option(option)) {
             return std::nullopt;
         }
