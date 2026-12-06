@@ -158,7 +158,14 @@ struct ParsedGlobPattern {
 };
 
 bool component_has_wildcards(const std::string& text) {
-    return text.find_first_of("*?[") != std::string::npos;
+    for (size_t i = 0; i < text.size(); ++i) {
+        if (text[i] == '\\' && i + 1 < text.size()) {
+            ++i;
+        } else if (text[i] == '*' || text[i] == '?' || text[i] == '[') {
+            return true;
+        }
+    }
+    return false;
 }
 
 bool component_has_extglob(const std::string& text) {
@@ -166,6 +173,10 @@ bool component_has_extglob(const std::string& text) {
         return false;
     }
     for (size_t i = 0; i + 1 < text.size(); ++i) {
+        if (text[i] == '\\' && i + 1 < text.size()) {
+            ++i;
+            continue;
+        }
         if ((text[i] == '?' || text[i] == '*' || text[i] == '+' || text[i] == '@' ||
              text[i] == '!') &&
             text[i + 1] == '(') {
@@ -191,10 +202,34 @@ void append_component(ParsedGlobPattern& pattern, std::string component) {
                                      component_has_wildcards(parsed_component.text) ||
                                      parsed_component.has_extglob;
     parsed_component.allows_hidden =
-        !parsed_component.text.empty() && parsed_component.text.front() == '.';
+        !parsed_component.text.empty() &&
+        (parsed_component.text.front() == '.' ||
+         (parsed_component.text.size() > 1 && parsed_component.text[0] == '\\' &&
+          parsed_component.text[1] == '.'));
     pattern.contains_globstar = pattern.contains_globstar || parsed_component.is_globstar;
     pattern.contains_extglob = pattern.contains_extglob || parsed_component.has_extglob;
     pattern.components.push_back(std::move(parsed_component));
+}
+
+std::string preserve_quoted_glob_chars(const std::string& pattern) {
+    std::string result;
+    result.reserve(pattern.size());
+    for (size_t i = 0; i < pattern.size(); ++i) {
+        if (pattern[i] != '\x1f' || i + 1 == pattern.size()) {
+            result += pattern[i];
+            continue;
+        }
+        const char quoted = pattern[++i];
+        if (quoted == '\x1f') {
+            result += quoted;
+        } else {
+            if (quoted != '/') {
+                result += '\\';
+            }
+            result += quoted;
+        }
+    }
+    return result;
 }
 
 ParsedGlobPattern parse_glob_pattern(const std::string& pattern) {
@@ -637,6 +672,7 @@ std::vector<std::string> ExpansionEngine::expand_wildcards(const std::string& pa
     }
 
     std::string unescaped = remove_escape_markers(pattern);
+    const std::string matching_pattern = preserve_quoted_glob_chars(pattern);
 
     if (!has_wildcards) {
         result.push_back(unescaped);
@@ -646,7 +682,7 @@ std::vector<std::string> ExpansionEngine::expand_wildcards(const std::string& pa
     bool globstar_enabled = shell != nullptr && shell->get_shell_option(ShellOption::Globstar) &&
                             !config::is_posix_mode();
     if (globstar_enabled || config::extglob_enabled) {
-        ParsedGlobPattern parsed_pattern = parse_glob_pattern(unescaped);
+        ParsedGlobPattern parsed_pattern = parse_glob_pattern(matching_pattern);
         if ((globstar_enabled && parsed_pattern.contains_globstar) ||
             parsed_pattern.contains_extglob) {
             std::vector<std::string> globstar_matches = expand_globstar_pattern(parsed_pattern);
@@ -659,14 +695,15 @@ std::vector<std::string> ExpansionEngine::expand_wildcards(const std::string& pa
     }
 
     if (pattern.find('\x1f') == std::string::npos) {
-        if (auto matches = expand_simple_glob(unescaped)) {
+        if (auto matches = expand_simple_glob(matching_pattern)) {
             return std::move(*matches);
         }
     }
 
     glob_t glob_result{};
 
-    int return_value = glob(unescaped.c_str(), GLOB_TILDE | GLOB_MARK, nullptr, &glob_result);
+    int return_value =
+        glob(matching_pattern.c_str(), GLOB_TILDE | GLOB_MARK, nullptr, &glob_result);
     if (return_value == 0) {
         result.reserve(glob_result.gl_pathc);
         for (size_t i = 0; i < glob_result.gl_pathc; ++i) {

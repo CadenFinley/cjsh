@@ -136,6 +136,15 @@ touch "$EXTGLOB_DIR/one.txt" "$EXTGLOB_DIR/two.txt" "$EXTGLOB_DIR/three.log" \
 run_expect_output "extglob expands pathnames without implicitly matching dotfiles" \
     "cd '$EXTGLOB_DIR'; shopt -s extglob >/dev/null; echo @(*.txt)" \
     'one.txt two.txt'
+touch "$EXTGLOB_DIR/foo"
+run_expect_output "quoted extglob alternatives do not match wildcard files" \
+    "cd '$EXTGLOB_DIR'; shopt -s extglob >/dev/null; echo @(__nope__*|__nope__?|'*'|'?'|'[:alpha:]'|'|')" \
+    '@(__nope__*|__nope__?|*|?|[:alpha:]||)'
+mkdir "$EXTGLOB_DIR/a" "$EXTGLOB_DIR/b"
+touch "$EXTGLOB_DIR/a/*" "$EXTGLOB_DIR/a/ordinary" "$EXTGLOB_DIR/b/ordinary"
+run_expect_output "quoted extglob alternatives stay literal across wildcard path components" \
+    "cd '$EXTGLOB_DIR'; shopt -s extglob >/dev/null; echo */@(__nope__*|'*')" \
+    'a/*'
 rm -rf "$EXTGLOB_DIR"
 
 run_expect_output "coproc provides two-way descriptors and a waitable pid" \
