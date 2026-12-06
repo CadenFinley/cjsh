@@ -2540,27 +2540,59 @@ bool literal_brace_word(const syntax::Word& word, std::string_view source) {
     return has_brace;
 }
 
-bool mixed_brace_word(const syntax::Word& word, std::string_view source) {
-    if (config::is_posix_mode() || word.parts.empty() || source[word.span.begin] == '~') {
-        return false;
+// Only unquoted literal parts supply brace delimiters. Each choice retains its parsed expansions.
+struct BraceChoices {
+    size_t open;
+    size_t close;
+    std::vector<size_t> commas;
+};
+
+std::optional<BraceChoices> mixed_brace_choices(const syntax::Word& word, std::string_view source) {
+    if (config::is_posix_mode() || word.parts.size() < 2 || source[word.span.begin] == '~' ||
+        !shell->get_shell_option(ShellOption::BraceExpand)) {
+        return std::nullopt;
     }
-    bool has_brace = false;
-    bool has_expansion = false;
     for (const auto& part : word.parts) {
-        const auto text = source.substr(part.span.begin, part.span.end - part.span.begin);
-        if (part.kind == syntax::WordPartKind::Literal) {
-            has_brace = has_brace || text.find('{') != std::string_view::npos;
-            continue;
+        if (part.kind != syntax::WordPartKind::Literal &&
+            part.kind != syntax::WordPartKind::Escape &&
+            part.kind != syntax::WordPartKind::Parameter &&
+            part.kind != syntax::WordPartKind::Arithmetic &&
+            part.kind != syntax::WordPartKind::CommandSubstitution) {
+            return std::nullopt;
         }
-        if (part.kind == syntax::WordPartKind::Parameter ||
-            part.kind == syntax::WordPartKind::CommandSubstitution ||
-            part.kind == syntax::WordPartKind::Arithmetic) {
-            has_expansion = true;
-            continue;
-        }
-        return false;
     }
-    return has_brace && has_expansion;
+    BraceChoices choices{};
+    size_t depth = 0;
+    for (const auto& part : word.parts) {
+        if (part.kind != syntax::WordPartKind::Literal) {
+            continue;
+        }
+        for (size_t i = part.span.begin; i < part.span.end; ++i) {
+            if (source[i] == '{') {
+                if (depth++ == 0) {
+                    choices.open = i;
+                    choices.commas.clear();
+                }
+            } else if (source[i] == ',' && depth == 1) {
+                choices.commas.push_back(i);
+            } else if (source[i] == '}' && depth && --depth == 0 && !choices.commas.empty()) {
+                choices.close = i;
+                return choices;
+            }
+        }
+    }
+    return std::nullopt;
+}
+
+void append_word_range(syntax::Word& out, const syntax::Word& word, size_t begin, size_t end) {
+    for (const auto& part : word.parts) {
+        const size_t first = std::max(begin, part.span.begin);
+        const size_t last = std::min(end, part.span.end);
+        if (first < last) {
+            out.parts.push_back(part);
+            out.parts.back().span = {first, last};
+        }
+    }
 }
 
 bool word_fields_supported(const syntax::Word& word, std::string_view source) {
@@ -2674,27 +2706,22 @@ bool special_parameter_operand(const syntax::Word& word, std::string_view source
 
 std::vector<std::string> ShellScriptInterpreter::expand_word_fields(const syntax::Word& word,
                                                                     std::string_view source) {
-    if (mixed_brace_word(word, source)) {
-        ExpansionEngine brace_engine(shell.get());
-        const std::string text(source.substr(word.span.begin, word.span.end - word.span.begin));
+    if (auto choices = mixed_brace_choices(word, source)) {
         std::vector<std::string> expanded;
-        for (const auto& alternative : brace_engine.expand_braces(text)) {
-            if (alternative == text) {
-                break;
-            }
-            const auto scan = syntax::Parser::scan(
-                alternative, syntax::with_runtime_extensions(syntax::current_grammar_rules()));
-            if (scan.tokens.size() != 1 ||
-                scan.tokens.front().kind != syntax::ScanTokenKind::Word) {
-                return {text};
-            }
-            auto fields = expand_word_fields(scan.tokens.front().word, alternative);
+        size_t start = choices->open + 1;
+        choices->commas.push_back(choices->close);
+        for (const size_t end : choices->commas) {
+            syntax::Word selected;
+            selected.span = word.span;
+            append_word_range(selected, word, word.span.begin, choices->open);
+            append_word_range(selected, word, start, end);
+            append_word_range(selected, word, choices->close + 1, word.span.end);
+            auto fields = expand_word_fields(selected, source);
             expanded.insert(expanded.end(), std::make_move_iterator(fields.begin()),
                             std::make_move_iterator(fields.end()));
+            start = end + 1;
         }
-        if (!expanded.empty()) {
-            return expanded;
-        }
+        return expanded;
     }
     const std::string ifs = cjsh_env::shell_variable_is_set("IFS")
                                 ? cjsh_env::get_shell_variable_value("IFS")
