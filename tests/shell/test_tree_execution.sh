@@ -946,6 +946,8 @@ for source in file stdin; do
     fi
 done
 
+check "a quoted pipeline command keeps its literal name" "127" \
+    'true | "if" 2>/dev/null; echo $?' 'command file stdin'
 # Process substitutions run from the tree, also for builtins, functions, and stages.
 check_tree "process substitutions" "a
 fn

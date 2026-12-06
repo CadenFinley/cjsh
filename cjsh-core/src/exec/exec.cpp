@@ -335,44 +335,14 @@ std::shared_ptr<Job> make_single_process_job(pid_t pid, const std::string& comma
 // path applies redirections in the child and also runs functions and builtins there.
 bool is_background_command_job(const Command& cmd) {
     std::vector<std::pair<std::string, std::string>> assignments;
-    return cmd.background &&
-           cjsh_env::collect_env_assignments(cmd.args, assignments) < cmd.args.size();
+    return cmd.background && (cmd.tree_action || cjsh_env::collect_env_assignments(
+                                                     cmd.args, assignments) < cmd.args.size());
 }
 
-bool is_shell_control_structure(const Command& cmd) {
-    if (cmd.args.empty()) {
-        return false;
-    }
-
-    return command_lookup::is_shell_control_structure_leader(cmd.args[0]);
-}
-
-// structured pipeline stages need original syntax, not a lossy join of expanded
-// arguments. joined text is only a fallback for commands built without source text.
-std::string command_text_for_interpretation(const Command& cmd) {
-    if (!cmd.original_text.empty()) {
-        return cmd.original_text;
-    }
-    return join_arguments(cmd.args);
-}
-
-// jobs output shows a subshell or brace group as its body in brackets, not as the
-// internal command name that runs it.
 std::string job_display_text(const Command& cmd) {
-    if (cmd.args.size() == 2 && cmd.args[0] == "__INTERNAL_SUBSHELL__") {
-        return "(" + cmd.args[1] + ")";
-    }
-    if (cmd.args.size() == 2 && cmd.args[0] == "__INTERNAL_BRACE_GROUP__") {
-        return "{ " + cmd.args[1] + "; }";
-    }
-    if (cmd.args.size() == 2 && cmd.args[0] == "__CJSH_TREE_COMMAND__" && shell &&
-        shell->get_interpreter() != nullptr) {
-        return shell->get_interpreter()->tree_node_text(cmd.args[1]);
-    }
-    return join_arguments(cmd.args);
+    return cmd.tree_action ? cmd.original_text : join_arguments(cmd.args);
 }
 
-// bash prints job start notices only in an interactive shell.
 bool prints_job_notices() {
     return config::interactive_mode || config::force_interactive;
 }
@@ -1429,6 +1399,14 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
     // builtins/functions before choosing the external-child path.
     if (commands.size() == 1 && !is_background_command_job(commands[0])) {
         Command cmd = commands[0];
+        if (cmd.tree_action) {
+            const int status =
+                requires_fork(cmd)
+                    ? run_with_command_redirections(cmd, cmd.tree_action, cmd.original_text, false)
+                    : cmd.tree_action();
+            set_last_pipeline_statuses({status});
+            return finalize_exit(status);
+        }
         std::vector<std::pair<std::string, std::string>> env_assignments;
         size_t cmd_start_idx = cjsh_env::collect_env_assignments(cmd.args, env_assignments);
         const size_t original_arg_count = cmd.args.size();
@@ -1760,7 +1738,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                 cached_exec_path = cjsh_filesystem::resolve_executable_for_execution(cmd.args[0]);
             }
 
-            if (cmd.args.empty()) {
+            if (cmd.args.empty() && !cmd.tree_action) {
                 set_error(ErrorType::INVALID_ARGUMENT, "",
                           "command " + std::to_string(i + 1) + " in pipeline is empty");
                 print_last_error();
@@ -1875,12 +1853,10 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
 
                 ShellScriptInterpreter* interpreter = shell ? shell->get_interpreter() : nullptr;
 
-                if (is_shell_control_structure(cmd)) {
-                    int exit_code = 1;
+                if (cmd.tree_action) {
+                    int exit_code;
                     try {
-                        if (shell) {
-                            exit_code = shell->execute(command_text_for_interpretation(cmd));
-                        }
+                        exit_code = cmd.tree_action();
                     } catch (...) {
                         exec_utils::exit_child_after_exception();
                     }
@@ -1958,9 +1934,8 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
         return finalize_exit(1);
     }
 
-    const std::string job_name = commands[0].args[0].rfind("__INTERNAL_", 0) == 0
-                                     ? job_display_text(commands[0])
-                                     : commands[0].args[0];
+    const std::string job_name =
+        commands[0].tree_action ? commands[0].original_text : commands[0].args.front();
     auto job =
         std::make_shared<Job>(0, pgid, pids, job_name + (commands.size() > 1 ? " | ..." : ""),
                               commands.back().background, false, monitor_mode);
@@ -2146,7 +2121,7 @@ int Exec::run_with_command_redirections(Command& cmd, const std::function<int()>
         if (!apply_ordered_redirections(
                 cmd, [&](ErrorType, const std::string& message) { redirection_error = message; })) {
             restore_descriptors(true);
-            if (cmd.args.size() == 2 && cmd.args.front() == "__CJSH_TREE_COMMAND__") {
+            if (cmd.tree_action) {
                 const std::string source = job_display_text(cmd);
                 const auto leader = source.substr(0, source.find_first_of(" \t\n;"));
                 set_error(ErrorType::RUNTIME_ERROR, leader, redirection_error);

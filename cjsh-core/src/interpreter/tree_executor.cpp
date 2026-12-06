@@ -865,34 +865,6 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
                 }
                 continue;
             }
-            std::vector<size_t> nodes;
-            struct NodeScope {
-                std::unordered_map<size_t, TreeNode>& table;
-                std::vector<size_t>& ids;
-                ~NodeScope() {
-                    for (const size_t id : ids) {
-                        (void)table.erase(id);
-                    }
-                }
-            } node_scope{tree_nodes, nodes};
-            const auto register_node = [&](const syntax::Command& command) {
-                const size_t id = next_tree_node++;
-                const auto stage =
-                    std::find_if(pipeline.commands.begin(), pipeline.commands.end(),
-                                 [&](const auto& item) { return &item == &command; });
-                const size_t stage_index =
-                    stage == pipeline.commands.end()
-                        ? 0
-                        : static_cast<size_t>(stage - pipeline.commands.begin()) + 1;
-                tree_nodes[id] = {&command,
-                                  source,
-                                  line_at(command.span.begin),
-                                  stage_index,
-                                  pipeline.commands.size(),
-                                  {}};
-                nodes.push_back(id);
-                return std::to_string(id);
-            };
             next_block_line_base = pipeline_line;
             std::vector<std::string> validation_lines;
             if (!next_block_validation) {
@@ -912,7 +884,7 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
                 int status;
                 try {
                     tree_status_exempt = false;
-                    status = execute_expanded_pipeline(pipeline, source, terminator, register_node);
+                    status = execute_expanded_pipeline(pipeline, source, terminator, pipeline_line);
                 } catch (const std::runtime_error& error) {
                     status = handle_runtime_exception(
                         std::string(source.substr(pipeline.span.begin,
@@ -1020,9 +992,10 @@ std::optional<int> ShellScriptInterpreter::try_alias_pipeline(const syntax::Pipe
     });
 }
 
-int ShellScriptInterpreter::execute_expanded_pipeline(
-    const syntax::Pipeline& pipeline, std::string_view source, std::string_view terminator,
-    cjsh::FunctionRef<std::string(const syntax::Command&)> register_node) {
+int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pipeline,
+                                                      std::string_view source,
+                                                      std::string_view terminator,
+                                                      size_t pipeline_line) {
     if (pipeline.commands.empty()) {
         return 0;
     }
@@ -1045,22 +1018,6 @@ int ShellScriptInterpreter::execute_expanded_pipeline(
         return 127;
     }
     const auto arguments = [&](const syntax::Command& stage, std::vector<std::string>& args) {
-        if (stage.kind != syntax::CommandKind::Simple) {
-            args = {"__CJSH_TREE_COMMAND__", register_node(stage)};
-            return;
-        }
-        if (stage.words.empty()) {
-            const std::string id = register_node(stage);
-            if (pipeline.commands.size() > 1 && !stage.assignments.empty()) {
-                expand_arguments(stage, source, [&](size_t, std::string value, size_t) {
-                    args.push_back(std::move(value));
-                });
-                const size_t node = static_cast<size_t>(std::strtoull(id.c_str(), nullptr, 10));
-                tree_nodes[node].assignment_command = args.empty() ? std::string{} : args.front();
-            }
-            args = {"__CJSH_TREE_COMMAND__", id};
-            return;
-        }
         expand_arguments(stage, source, [&](size_t, std::string value, size_t) {
             args.push_back(std::move(value));
         });
@@ -1093,6 +1050,8 @@ int ShellScriptInterpreter::execute_expanded_pipeline(
         args.insert(args.begin(), prefix.begin(), prefix.end());
     };
     if (pipeline.commands.size() == 1 && !pipeline.negated && terminator.empty() &&
+        pipeline.commands.front().kind == syntax::CommandKind::Simple &&
+        !pipeline.commands.front().words.empty() &&
         pipeline.commands.front().redirections.empty() &&
         substitutions(pipeline.commands.front()).empty()) {
         const auto& command = pipeline.commands.front();
@@ -1103,8 +1062,27 @@ int ShellScriptInterpreter::execute_expanded_pipeline(
     }
     std::vector<Command> stages(pipeline.commands.size());
     for (size_t i = 0; i < stages.size(); ++i) {
-        arguments(pipeline.commands[i], stages[i].args);
-        stages[i].process_substitutions = substitutions(pipeline.commands[i]);
+        const auto& stage = pipeline.commands[i];
+        auto& prepared = stages[i];
+        if (stage.kind != syntax::CommandKind::Simple || stage.words.empty()) {
+            const auto prefix =
+                source.substr(pipeline.span.begin, stage.span.begin - pipeline.span.begin);
+            const size_t line = pipeline_line + std::count(prefix.begin(), prefix.end(), '\n');
+            TreeNode node{&stage, source, line, i + 1, stages.size(), {}};
+            if (stages.size() > 1 && !stage.assignments.empty()) {
+                std::vector<std::string> assignments;
+                arguments(stage, assignments);
+                if (!assignments.empty()) {
+                    node.assignment_command = std::move(assignments.front());
+                }
+            }
+            prepared.original_text =
+                source.substr(stage.span.begin, stage.span.end - stage.span.begin);
+            prepared.tree_action = [this, node = std::move(node)] { return run_tree_node(node); };
+        } else {
+            arguments(stage, prepared.args);
+            prepared.process_substitutions = substitutions(stage);
+        }
         for (const auto& redirect : pipeline.commands[i].redirections) {
             auto type = tree_redirection_type(redirect);
             std::string value;
@@ -3251,12 +3229,7 @@ void ShellScriptInterpreter::expand_arguments(
     }
 }
 
-int ShellScriptInterpreter::run_tree_node(const std::string& id) {
-    const auto it = tree_nodes.find(static_cast<size_t>(std::strtoull(id.c_str(), nullptr, 10)));
-    if (it == tree_nodes.end()) {
-        return 1;
-    }
-    const TreeNode node = it->second;
+int ShellScriptInterpreter::run_tree_node(const TreeNode& node) {
     if (node.command->kind == syntax::CommandKind::Simple && node.command->words.empty()) {
         if (!node.command->assignments.empty()) {
             if (node.pipeline_size > 1) {
@@ -3290,13 +3263,4 @@ int ShellScriptInterpreter::run_tree_node(const std::string& id) {
         status = stop_input(status);
     }
     return status;
-}
-
-std::string ShellScriptInterpreter::tree_node_text(const std::string& id) const {
-    const auto it = tree_nodes.find(static_cast<size_t>(std::strtoull(id.c_str(), nullptr, 10)));
-    if (it == tree_nodes.end()) {
-        return id;
-    }
-    const syntax::Span span = it->second.command->span;
-    return std::string(it->second.source.substr(span.begin, span.end - span.begin));
 }

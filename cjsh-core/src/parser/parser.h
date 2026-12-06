@@ -31,6 +31,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <stdexcept>
@@ -74,6 +75,7 @@ struct CommandRedirection {
 struct Command {
     std::vector<std::string> args;
     std::string original_text;
+    std::function<int()> tree_action;
     bool background = false;
     bool auto_background_on_stop = false;
     bool auto_background_on_stop_silent = false;

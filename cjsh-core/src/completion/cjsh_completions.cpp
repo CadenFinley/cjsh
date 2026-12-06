@@ -452,12 +452,6 @@ bool iterate_directory_entries(ic_completion_env_t* cenv, const std::filesystem:
     return std::all_of(deferred_entries.begin(), deferred_entries.end(), emit_completion);
 }
 
-bool is_interactive_builtin(const std::string& cmd) {
-    static const std::unordered_set<std::string> script_only_builtins = {"__INTERNAL_SUBSHELL__"};
-
-    return script_only_builtins.find(cmd) == script_only_builtins.end();
-}
-
 std::vector<std::string> collect_map_keys(
     const std::unordered_map<std::string, std::string>& values) {
     std::vector<std::string> keys;
@@ -489,10 +483,9 @@ std::string builtin_summary_for_command(const std::string& cmd) {
 void add_builtin_command_candidates(ic_completion_env_t* cenv,
                                     const std::vector<std::string>& builtin_cmds,
                                     const std::string& prefix, size_t prefix_len) {
-    auto builtin_filter = [](const std::string& cmd) { return is_interactive_builtin(cmd); };
     process_command_candidates(
         cenv, builtin_cmds, prefix, prefix_len, "builtin",
-        [](const std::string& value) { return value; }, builtin_filter,
+        [](const std::string& value) { return value; }, std::function<bool(const std::string&)>{},
         builtin_summary_for_command);
 }
 
@@ -609,8 +602,8 @@ void add_command_spell_corrections(ic_completion_env_t* cenv,
 
     completion_spell::collect_spell_correction_candidates(
         sources.builtin_cmds, [](const std::string& value) { return value; },
-        [](const std::string& cmd) { return is_interactive_builtin(cmd); }, normalized_prefix,
-        spell_matches, high_confidence_only);
+        std::function<bool(const std::string&)>{}, normalized_prefix, spell_matches,
+        high_confidence_only);
 
     completion_spell::collect_spell_correction_candidates(
         sources.function_names, [](const std::string& value) { return value; },
@@ -677,7 +670,7 @@ void add_command_name_completions(ic_completion_env_t* cenv,
         std::function<std::string(const std::string&)> describe;
     };
     const CandidateGroup groups[] = {
-        {sources.builtin_cmds, "builtin", is_interactive_builtin, builtin_summary_for_command},
+        {sources.builtin_cmds, "builtin", {}, builtin_summary_for_command},
         {command_lookup::shell_control_structure_keywords(),
          "control structure",
          {},
@@ -1811,9 +1804,8 @@ void prepare_history_completions(HistoryCompletionBatch& batch,
                     // Let the regular command supply its description and trailing space.
                     // Keep history as a fallback if that completion cannot be emitted.
                     match.defer_to_command_completion =
-                        resolution.is_keyword ||
-                        (resolution.is_builtin && is_interactive_builtin(command_name)) ||
-                        resolution.has_alias || resolution.has_function ||
+                        resolution.is_keyword || resolution.is_builtin || resolution.has_alias ||
+                        resolution.has_function ||
                         (shell && shell->get_abbreviations().count(command_name) != 0) ||
                         !cjsh_filesystem::find_executable_in_path(command_name).empty();
                 }

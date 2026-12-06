@@ -71,10 +71,6 @@ class ShellScriptInterpreter {
     // ALIASES_EXPANDED, the text of its complete commands has its aliases expanded.
     int execute_source(const std::string& source, size_t first_line = 0,
                        bool aliases_expanded = false, bool skip_validation = false);
-    // Run the compound command that a pipeline stage names as __CJSH_TREE_COMMAND__ ID.
-    int run_tree_node(const std::string& id);
-    // The source text of that compound command, for job lists.
-    std::string tree_node_text(const std::string& id) const;
     bool needs_additional_input(const std::vector<std::string>& lines);
 
     enum class ErrorCategory : std::uint8_t {
@@ -229,9 +225,8 @@ class ShellScriptInterpreter {
                              std::optional<bool> preexpanded, cjsh::FunctionRef<int()> action);
     std::optional<int> try_alias_pipeline(const syntax::Pipeline& pipeline, std::string_view source,
                                           std::string_view terminator, size_t line);
-    int execute_expanded_pipeline(
-        const syntax::Pipeline& pipeline, std::string_view source, std::string_view terminator,
-        cjsh::FunctionRef<std::string(const syntax::Command&)> register_node);
+    int execute_expanded_pipeline(const syntax::Pipeline& pipeline, std::string_view source,
+                                  std::string_view terminator, size_t pipeline_line);
     void expand_arguments(const syntax::Command& command, std::string_view source,
                           cjsh::FunctionRef<void(size_t, std::string, size_t)> emit);
     std::optional<int> try_execute_quick_command(const std::string& command);
@@ -300,13 +295,8 @@ class ShellScriptInterpreter {
     // Expand a word into fields: field splitting of unquoted expansions and pathname
     // expansion. Call only when word_fields_supported is true for the word.
     std::vector<std::string> expand_word_fields(const syntax::Word& word, std::string_view source);
-    // The text of a simple command for the legacy bridge, with each word expanded
-    // from its parts and written as quoted fields. No value when a word needs the
-    // legacy expansion.
     // expand_value_part writes nothing for this part, which an append already holds.
     const syntax::WordPart* skipped_part_ = nullptr;
-    // The compound commands that pipeline stages name, by ID. Each entry lives while
-    // its pipeline runs. A forked child keeps a copy.
     struct TreeNode {
         const syntax::Command* command = nullptr;
         std::string_view source;
@@ -315,8 +305,7 @@ class ShellScriptInterpreter {
         size_t pipeline_size = 0;
         std::string assignment_command;
     };
-    std::unordered_map<size_t, TreeNode> tree_nodes;
-    size_t next_tree_node = 0;
+    int run_tree_node(const TreeNode& node);
     // True after run_tree_node ran a compound command other than a subshell. Its
     // commands applied errexit and the ERR trap, so the status does not again.
     bool tree_status_exempt = false;
