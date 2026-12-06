@@ -779,10 +779,12 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
             input_stop_depth = 0;
             // set -v prints each pipeline before it runs. A compound command prints the
             // pipelines of its body instead.
+            const bool compound_alone = pipeline.commands.size() == 1 && terminator.empty() &&
+                                        !pipeline.negated &&
+                                        body_checks_status(pipeline.commands.front().kind) &&
+                                        pipeline.commands.front().redirections.empty();
             if (shell->get_shell_option(ShellOption::Verbose) && !verbose_printed &&
-                !(pipeline.commands.size() == 1 && terminator.empty() && !pipeline.negated &&
-                  body_checks_status(pipeline.commands.front().kind) &&
-                  pipeline.commands.front().redirections.empty())) {
+                !compound_alone) {
                 std::cerr << source.substr(pipeline.span.begin,
                                            pipeline.span.end - pipeline.span.begin)
                           << '\n';

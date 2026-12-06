@@ -1470,9 +1470,11 @@ List Parser::parse_list(bool top_level) {
 
 List Parser::parse_compound_list(std::string_view closer) {
     List list = parse_list(false);
-    if (list.items.empty() &&
-        !(rules_.empty_compound_list && (closer == "fi" || closer == "done") &&
-          peek().kind == TokenKind::Word && peek_keyword(closer))) {
+    // Execution accepts an empty then or do body, as the legacy executor did.
+    const bool empty_body_allowed = rules_.empty_compound_list &&
+                                    (closer == "fi" || closer == "done") &&
+                                    peek().kind == TokenKind::Word && peek_keyword(closer);
+    if (list.items.empty() && !empty_body_allowed) {
         const Token& token = peek();
         unexpected(token,
                    token.kind == TokenKind::End ? "'" + std::string(closer) + "'" : "a command");
