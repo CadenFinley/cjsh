@@ -1191,26 +1191,31 @@ int ShellScriptInterpreter::execute_expanded_pipeline(
                 if (fd < 0) {
                     fd = redirect.op == ">&" ? STDOUT_FILENO : STDIN_FILENO;
                 }
+                const bool move = value.size() > 1 && value.back() == '-';
+                const auto number =
+                    std::string_view(value).substr(0, value.size() - (move ? 1 : 0));
+                const bool digits = !number.empty() && number.find_first_not_of("0123456789") ==
+                                                           std::string_view::npos;
                 if (value == "-") {
                     type = CommandRedirectionType::Close;
-                } else if (!numeric_utils::parse_int_strict(value, target) &&
-                           (value.empty() ||
-                            !std::all_of(value.begin(), value.end(),
-                                         [](unsigned char ch) { return std::isdigit(ch) != 0; })) &&
-                           redirect.op == ">&" && fd == STDOUT_FILENO && !config::is_posix_mode()) {
-                    type = CommandRedirectionType::Output;
+                } else if (digits && numeric_utils::parse_int_strict(number, target)) {
+                    if (move) {
+                        if (target != fd) {
+                            stages[i].add_redirection(type, "", fd, target);
+                        }
+                        stages[i].add_redirection(CommandRedirectionType::Close, "", target);
+                        continue;
+                    }
+                } else if (!digits && redirect.op == ">&" && redirect.fd == -1 &&
+                           !config::is_posix_mode()) {
+                    type = CommandRedirectionType::BothOutput;
                 } else {
-                    value.clear();
+                    throw std::runtime_error("invalid file descriptor: " + value);
                 }
             } else if (type == CommandRedirectionType::ReadWrite && fd < 0) {
                 fd = STDIN_FILENO;
             }
             stages[i].add_redirection(type, std::move(value), fd, target);
-            if (redirect.op == ">&" && type == CommandRedirectionType::Output &&
-                fd == STDOUT_FILENO) {
-                stages[i].add_redirection(CommandRedirectionType::Duplicate, "", STDERR_FILENO,
-                                          STDOUT_FILENO);
-            }
             if (redirect.op == "&>>") {
                 stages[i].add_redirection(CommandRedirectionType::Duplicate, "", STDERR_FILENO,
                                           STDOUT_FILENO);

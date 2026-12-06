@@ -822,6 +822,9 @@ status=127' 'alias a=b b="echo one"; a 2>/dev/null; printf "chain=%s\n" "$?"
 alias echo="echo two"; echo
 alias left=right right=left; left 2>/dev/null; printf "status=%s" "$?"' native
 
+check_tree "a descriptor moves after duplication" 'msg
+hello' 'sh -c "echo msg >&3" 3>&1-; : 3>&3-; echo hello'
+
 check_tree "an alias reads its own pending here-documents" 'last $HOME
 after' 'alias reader=cat
 reader <<FIRST <<-"SECOND"; echo after
