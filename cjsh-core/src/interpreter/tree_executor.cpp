@@ -72,9 +72,9 @@
 #include "shell_dialect.h"
 #include "shell_env.h"
 #include "signal_handler.h"
+#include "suggestion_utils.h"
 #include "syntax_parser.h"
 #include "syntax_tree.h"
-#include "suggestion_utils.h"
 
 // The syntax tree finds each complete command and controls its command lists.
 // The tree executor runs compound commands from tree nodes. It sends pipeline text
@@ -869,8 +869,7 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
                 }
                 continue;
             }
-            if (auto status =
-                    try_alias_pipeline(pipeline, source, terminator, pipeline_line)) {
+            if (auto status = try_alias_pipeline(pipeline, source, terminator, pipeline_line)) {
                 last_code = *status;
                 next_block_validation = BlockValidation{};
                 if (control_flow.pending() || cjsh_env::exit_requested() ||
@@ -892,16 +891,19 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
             } node_scope{tree_nodes, nodes};
             const auto register_node = [&](const syntax::Command& command) {
                 const size_t id = next_tree_node++;
-                const auto stage = std::find_if(pipeline.commands.begin(), pipeline.commands.end(),
-                                                [&](const auto& item) {
-                                                    return &item == &command;
-                                                });
+                const auto stage =
+                    std::find_if(pipeline.commands.begin(), pipeline.commands.end(),
+                                 [&](const auto& item) { return &item == &command; });
                 const size_t stage_index =
                     stage == pipeline.commands.end()
                         ? 0
                         : static_cast<size_t>(stage - pipeline.commands.begin()) + 1;
-                tree_nodes[id] = {&command, source, line_at(command.span.begin), stage_index,
-                                  pipeline.commands.size(), {}};
+                tree_nodes[id] = {&command,
+                                  source,
+                                  line_at(command.span.begin),
+                                  stage_index,
+                                  pipeline.commands.size(),
+                                  {}};
                 nodes.push_back(id);
                 return std::to_string(id);
             };
@@ -1908,19 +1910,18 @@ std::optional<ArrayFields> array_fields(std::string_view text) {
 size_t parameter_operator_offset(std::string_view text) {
     const auto expr = parameter_name(text);
     const size_t posix = posix_parameter_name_end(expr);
-    if (posix == std::string_view::npos) {
-        if (auto array = array_fields(text); array && !array->operation.empty()) {
-            return expr.size() - array->operation.size();
-        }
+    if (posix != std::string_view::npos || config::is_posix_mode()) {
+        return posix;
     }
-    if (!config::is_posix_mode() && posix == std::string_view::npos) {
-        const size_t slash = expr.find('/');
-        if (slash != std::string_view::npos &&
-            is_valid_identifier(std::string(expr.substr(0, slash)))) {
-            return slash;
-        }
+    if (auto array = array_fields(text); array && !array->operation.empty()) {
+        return expr.size() - array->operation.size();
     }
-    return posix;
+    const size_t end = expr.find_first_of(":/^,");
+    if (end != std::string_view::npos &&
+        (is_plain_parameter(expr.substr(0, end)) || expr.substr(0, end) == "@")) {
+        return end;
+    }
+    return std::string_view::npos;
 }
 
 // A scalar operator reads the parameter and evaluates its operand only when selected.
@@ -1966,28 +1967,8 @@ std::optional<syntax::Span> parameter_subscript(const syntax::WordPart& part,
     return std::nullopt;
 }
 
-// True for a ${...} without nested expansions that the parameter evaluator reads
-// as one value, such as ${a[1]}, ${#a[@]}, ${!v}, or ${v^^}. An operator on all
-// elements or parameters, such as ${a[@]:1} or ${@:2}, gives fields in bash.
-bool evaluated_parameter(const syntax::WordPart& part, std::string_view text) {
-    if (text.size() <= 3 || text.substr(0, 2) != "${" || !part.parts.empty() ||
-        text.find_first_of("$`'\"\\", 2) != std::string_view::npos) {
-        return false;
-    }
-    const std::string_view expr = parameter_name(text);
-    if (expr.front() == '@' || expr.front() == '*' || array_fields(text)) {
-        return array_fields(text).has_value();
-    }
-    const size_t all = std::min(expr.find("[@]"), expr.find("[*]"));
-    if (all != std::string_view::npos) {
-        return expr.front() == '#' && all + 3 == expr.size();
-    }
-    return expr.front() != '!' || (expr.back() != '@' && expr.back() != '*');
-}
-
 // True when expand_value_part can expand the part, without side effects.
 bool value_part_supported(const syntax::WordPart& part, std::string_view source, bool quoted) {
-    const std::string_view text = source.substr(part.span.begin, part.span.end - part.span.begin);
     switch (part.kind) {
         case syntax::WordPartKind::Literal:
         case syntax::WordPartKind::Escape:
@@ -2008,25 +1989,10 @@ bool value_part_supported(const syntax::WordPart& part, std::string_view source,
                                [&](const syntax::WordPart& inner) {
                                    return value_part_supported(inner, source, true);
                                });
-        case syntax::WordPartKind::Parameter: {
-            const bool braced = text.size() > 2 && text[1] == '{';
-            if (parameter_subscript(part, source)) {
-                return std::all_of(part.parts.begin(), part.parts.end(), [&](const auto& child) {
-                    return value_part_supported(child, source, quoted);
-                });
-            }
-            if (scalar_operator(text)) {
-                return std::all_of(
-                    part.parts.begin(), part.parts.end(), [&](const syntax::WordPart& child) {
-                        return (!quoted || child.kind != syntax::WordPartKind::SingleQuoted) &&
-                               value_part_supported(child, source, quoted);
-                    });
-            }
-            return (part.parts.empty() &&
-                    is_plain_parameter(braced ? text.substr(2, text.size() - 3)
-                                              : text.substr(1))) ||
-                   evaluated_parameter(part, text);
-        }
+        case syntax::WordPartKind::Parameter:
+            return std::all_of(part.parts.begin(), part.parts.end(), [&](const auto& child) {
+                return value_part_supported(child, source, quoted);
+            });
         default:
             return false;
     }
@@ -2136,6 +2102,9 @@ std::string ShellScriptInterpreter::expand_tree_parameter(
                                         alternate ? emit_default : nullptr);
     };
     const auto expand_pattern = [&](const std::string& pattern) {
+        if (op >= expr.size()) {
+            return pattern;
+        }
         const bool doubled = op + 1 < expr.size() && expr[op] == expr[op + 1];
         const size_t begin = part.span.begin + 2 + op + (doubled ? 2 : 1);
         return expand_parameter_operand(part, source, false, {begin, begin + pattern.size()}, {},
@@ -2150,6 +2119,20 @@ std::string ShellScriptInterpreter::expand_tree_parameter(
         resolved += expr.substr(op);
         return expand_parameter_expression(resolved, quoted, expand_operand, name_end,
                                            expand_pattern);
+    }
+    if (!config::is_posix_mode() && op < expr.size() && expr[op] == ':' && !part.parts.empty() &&
+        symbol < expr.size() &&
+        std::string_view("-+=?").find(expr[symbol]) == std::string_view::npos) {
+        const auto numbers = expand_parameter_operand(
+            part, source, false, {part.span.begin + 3 + op, part.span.end - 1}, {});
+        const size_t colon = numbers.find(':');
+        std::string slice(expr.substr(0, op));
+        slice += ": " + std::to_string(evaluate_arithmetic_expression(numbers.substr(0, colon)));
+        if (colon != std::string::npos) {
+            slice +=
+                ":" + std::to_string(evaluate_arithmetic_expression(numbers.substr(colon + 1)));
+        }
+        return expand_parameter_expression(slice, quoted);
     }
     return expand_parameter_expression(std::string(expr), quoted, expand_operand, 1,
                                        expand_pattern);
@@ -2168,7 +2151,13 @@ std::string ShellScriptInterpreter::expand_parameter_operand(
                               [&](const auto& item) { return item.span.begin >= begin; });
     while (pos < end) {
         if (child != part.parts.end() && child->span.begin == pos) {
+            if (child->span.end > end) {
+                throw std::runtime_error("invalid parameter operand");
+            }
             word.parts.push_back(*child);
+            if (quoted && child->kind == syntax::WordPartKind::SingleQuoted) {
+                word.parts.back().kind = syntax::WordPartKind::Literal;
+            }
             pos = child->span.end;
             ++child;
             continue;
@@ -2282,15 +2271,8 @@ bool ShellScriptInterpreter::expand_value_part(const syntax::WordPart& part,
         case syntax::WordPartKind::Parameter: {
             const bool braced = text.size() > 2 && text[1] == '{';
             const std::string_view name = braced ? text.substr(2, text.size() - 3) : text.substr(1);
-            if (scalar_operator(text) || parameter_subscript(part, source)) {
+            if (braced && (!is_plain_parameter(name) || !part.parts.empty())) {
                 out += expand_tree_parameter(part, source, quoted);
-                return !parameter_expansion_failed();
-            }
-            if (!part.parts.empty() || !is_plain_parameter(name)) {
-                if (!evaluated_parameter(part, text)) {
-                    return false;
-                }
-                out += expand_parameter_expression(std::string(name), quoted);
                 return !parameter_expansion_failed();
             }
             if (scalar_special_parameter(name)) {
@@ -2559,8 +2541,8 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(const syntax::Co
             }
         };
         const size_t equals_offset = word.span.begin + equals;
-        const bool dynamic_target = std::any_of(
-            word.parts.begin(), word.parts.end(), [&](const auto& part) {
+        const bool dynamic_target =
+            std::any_of(word.parts.begin(), word.parts.end(), [&](const auto& part) {
                 return part.span.begin < equals_offset &&
                        has_dynamic_target_part(has_dynamic_target_part, part);
             });
@@ -2659,8 +2641,7 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(const syntax::Co
                 return set_last_status(1);
             }
         }
-        const std::string normalized_target =
-            normalize_assignment_target(expanded_target, append);
+        const std::string normalized_target = normalize_assignment_target(expanded_target, append);
         const std::string name = assignment_target_base_name(normalized_target);
         if (!expand_word_value(word, source, word.span.begin + assignments[i].size(),
                                assignments[i]) ||
@@ -2675,7 +2656,8 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(const syntax::Co
         }
         if (config::is_posix_mode() &&
             (append || normalized_target.find('[') != std::string::npos)) {
-            print_error({ErrorType::SYNTAX_ERROR, "assignment",
+            print_error({ErrorType::SYNTAX_ERROR,
+                         "assignment",
                          append ? "[POSIX006] += assignments are disabled in POSIX mode"
                                 : "[POSIX005] Arrays are disabled in POSIX mode",
                          {}});
@@ -2839,15 +2821,7 @@ bool field_part_supported(const syntax::WordPart& part, std::string_view source,
                                    return field_part_supported(inner, source, true);
                                });
         case syntax::WordPartKind::Parameter:
-            if (array_fields(text)) {
-                return std::all_of(part.parts.begin(), part.parts.end(), [&](const auto& child) {
-                    return field_part_supported(child, source, quoted);
-                });
-            }
-            return ((scalar_operator(text) || parameter_subscript(part, source)) &&
-                    value_part_supported(part, source, quoted)) ||
-                   (part.parts.empty() && is_field_parameter(parameter_name(text))) ||
-                   evaluated_parameter(part, text);
+            return value_part_supported(part, source, quoted);
         default:
             return false;
     }
@@ -3187,7 +3161,8 @@ std::vector<std::string> ShellScriptInterpreter::expand_word_fields(const syntax
                     }
                     break;
                 }
-                if (scalar_operator(text) || parameter_subscript(part, source)) {
+                if (text.substr(0, 2) == "${" &&
+                    (!is_field_parameter(name) || !part.parts.empty())) {
                     const std::string result = expand_tree_parameter(part, source, quoted, emit);
                     if (!emitted) {
                         if (quoted) {
@@ -3315,9 +3290,7 @@ bool can_expand_arguments(const syntax::Command& command, std::string_view sourc
     };
     if (command.words.empty()) {
         return std::all_of(command.assignments.begin(), command.assignments.end(),
-                           [&](const auto& word) {
-                               return scalar_supported(word);
-                           });
+                           [&](const auto& word) { return scalar_supported(word); });
     }
     const syntax::Word& name = command.words.front();
     // A subscript with quotes, as in d['key']=value, makes a word that the legacy
@@ -3503,8 +3476,8 @@ int ShellScriptInterpreter::run_tree_node(const std::string& id) {
             return set_last_status(dispatch_arguments(std::move(arguments)));
         }
         if (node.pipeline_size > 1) {
-            const std::string message = "command " + std::to_string(node.pipeline_stage) +
-                                        " in pipeline is empty";
+            const std::string message =
+                "command " + std::to_string(node.pipeline_stage) + " in pipeline is empty";
             print_error({ErrorType::INVALID_ARGUMENT, "", message, {}});
             return set_last_status(1);
         }
