@@ -235,6 +235,24 @@ else
     FAILED=$((FAILED + 1))
 fi
 
+actual=$("$CJSH_PATH" --no-config -c 'printf hi | x=1' 2>&1)
+status=$?
+if [ "$status" -eq 127 ] && printf '%s' "$actual" | grep -Fq 'cjsh: x=1: command not found'; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: assignment-only pipeline stage returned %s: <%s>\n' "$status" "$actual"
+    FAILED=$((FAILED + 1))
+fi
+
+actual=$("$CJSH_PATH" --no-config -c "printf hi | >'$work/empty-stage'" 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && [ "$actual" = "cjsh: invalid argument: command 2 in pipeline is empty" ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: redirection-only pipeline stage returned %s: <%s>\n' "$status" "$actual"
+    FAILED=$((FAILED + 1))
+fi
+
 check "scalar special parameters preserve separators and process IDs" "a b::c
 yes" 'set -- "a b" "" c; IFS=:; v="$*"; printf "%s\\n" "$v"; p=$$; : & j=$!; [ "$p" = "$$" ] && [ "$j" = "$!" ] && echo yes; wait "$j"' "command file stdin"
 check "a compound pipeline keeps marker bytes and exit status" "3

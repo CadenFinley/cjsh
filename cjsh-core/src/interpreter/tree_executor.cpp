@@ -74,6 +74,7 @@
 #include "signal_handler.h"
 #include "syntax_parser.h"
 #include "syntax_tree.h"
+#include "suggestion_utils.h"
 
 // The syntax tree finds each complete command and controls its command lists.
 // The tree executor runs compound commands from tree nodes. It sends pipeline text
@@ -869,7 +870,16 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
             } node_scope{tree_nodes, nodes};
             const auto register_node = [&](const syntax::Command& command) {
                 const size_t id = next_tree_node++;
-                tree_nodes[id] = {&command, source, line_at(command.span.begin)};
+                const auto stage = std::find_if(pipeline.commands.begin(), pipeline.commands.end(),
+                                                [&](const auto& item) {
+                                                    return &item == &command;
+                                                });
+                const size_t stage_index =
+                    stage == pipeline.commands.end()
+                        ? 0
+                        : static_cast<size_t>(stage - pipeline.commands.begin()) + 1;
+                tree_nodes[id] = {&command, source, line_at(command.span.begin), stage_index,
+                                  pipeline.commands.size(), {}};
                 nodes.push_back(id);
                 return std::to_string(id);
             };
@@ -1133,6 +1143,18 @@ int ShellScriptInterpreter::execute_expanded_pipeline(
             args = {"__CJSH_TREE_COMMAND__", register_node(stage)};
             return;
         }
+        if (stage.words.empty()) {
+            const std::string id = register_node(stage);
+            if (pipeline.commands.size() > 1 && !stage.assignments.empty()) {
+                expand_arguments(stage, source, [&](size_t, std::string value, size_t) {
+                    args.push_back(std::move(value));
+                });
+                const size_t node = static_cast<size_t>(std::strtoull(id.c_str(), nullptr, 10));
+                tree_nodes[node].assignment_command = args.empty() ? std::string{} : args.front();
+            }
+            args = {"__CJSH_TREE_COMMAND__", id};
+            return;
+        }
         expand_arguments(stage, source, [&](size_t, std::string value, size_t) {
             args.push_back(std::move(value));
         });
@@ -1154,8 +1176,9 @@ int ShellScriptInterpreter::execute_expanded_pipeline(
     if (pipeline.commands.size() == 1 && !pipeline.negated && terminator.empty() &&
         pipeline.commands.front().redirections.empty() &&
         substitutions(pipeline.commands.front()).empty()) {
+        const auto& command = pipeline.commands.front();
         std::vector<std::string> args;
-        arguments(pipeline.commands.front(), args);
+        arguments(command, args);
         return dispatch_arguments(std::move(args));
     }
     std::vector<Command> stages(pipeline.commands.size());
@@ -3236,8 +3259,19 @@ std::vector<std::string> ShellScriptInterpreter::expand_word_fields(const syntax
 namespace {
 bool can_expand_arguments(const syntax::Command& command, std::string_view source,
                           bool accepts_computed_name) {
-    if (command.kind != syntax::CommandKind::Simple || command.words.empty()) {
+    if (command.kind != syntax::CommandKind::Simple) {
         return false;
+    }
+    const auto scalar_supported = [&](const syntax::Word& word) {
+        return std::all_of(word.parts.begin(), word.parts.end(), [&](const auto& part) {
+            return value_part_supported(part, source, false);
+        });
+    };
+    if (command.words.empty()) {
+        return std::all_of(command.assignments.begin(), command.assignments.end(),
+                           [&](const auto& word) {
+                               return scalar_supported(word);
+                           });
     }
     const syntax::Word& name = command.words.front();
     // A subscript with quotes, as in d['key']=value, makes a word that the legacy
@@ -3270,11 +3304,6 @@ bool can_expand_arguments(const syntax::Command& command, std::string_view sourc
     if (declaration && !accepts_computed_name) {
         return false;
     }
-    const auto scalar_supported = [&](const syntax::Word& word) {
-        return std::all_of(word.parts.begin(), word.parts.end(), [&](const auto& part) {
-            return value_part_supported(part, source, false);
-        });
-    };
     for (const auto& word : command.assignments) {
         if (assignment_prefix(word, source) == 0 || !scalar_supported(word)) {
             return false;
@@ -3318,7 +3347,12 @@ void ShellScriptInterpreter::expand_arguments(
         emit(word.span.begin, std::move(value), prefix);
     };
     for (const auto& word : command.assignments) {
-        emit_assignment(word, assignment_prefix(word, source));
+        const auto text = source.substr(word.span.begin, word.span.end - word.span.begin);
+        const size_t equals = text.find('=');
+        emit_assignment(word, equals == std::string_view::npos ? 0 : equals + 1);
+    }
+    if (command.words.empty()) {
+        return;
     }
     const auto& name = command.words.front();
     auto names = expand_word_fields(name, source);
@@ -3404,6 +3438,32 @@ int ShellScriptInterpreter::run_tree_node(const std::string& id) {
         return 1;
     }
     const TreeNode node = it->second;
+    if (node.command->kind == syntax::CommandKind::Simple && node.command->words.empty()) {
+        if (!node.command->assignments.empty()) {
+            if (node.pipeline_size > 1) {
+                print_error({ErrorType::COMMAND_NOT_FOUND, ErrorSeverity::ERROR,
+                             node.assignment_command, "",
+                             suggestion_utils::generate_command_suggestions_if_enabled(
+                                 node.assignment_command)});
+                return set_last_status(exit_command_not_found);
+            }
+            if (const auto status = try_tree_assignments(*node.command, node.source, true)) {
+                return *status;
+            }
+            std::vector<std::string> arguments;
+            expand_arguments(*node.command, node.source, [&](size_t, std::string value, size_t) {
+                arguments.push_back(std::move(value));
+            });
+            return set_last_status(dispatch_arguments(std::move(arguments)));
+        }
+        if (node.pipeline_size > 1) {
+            const std::string message = "command " + std::to_string(node.pipeline_stage) +
+                                        " in pipeline is empty";
+            print_error({ErrorType::INVALID_ARGUMENT, "", message, {}});
+            return set_last_status(1);
+        }
+        return set_last_status(0);
+    }
     int status = execute_compound(*node.command, node.source, node.line);
     tree_status_exempt = body_checks_status(node.command->kind);
     // Errexit in the body stops the input of the block that runs this command.

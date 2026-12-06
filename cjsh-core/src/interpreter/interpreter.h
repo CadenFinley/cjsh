@@ -346,6 +346,9 @@ class ShellScriptInterpreter {
         const syntax::Command* command = nullptr;
         std::string_view source;
         size_t line = 0;
+        size_t pipeline_stage = 0;
+        size_t pipeline_size = 0;
+        std::string assignment_command;
     };
     std::unordered_map<size_t, TreeNode> tree_nodes;
     size_t next_tree_node = 0;
