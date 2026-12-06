@@ -309,8 +309,6 @@ class ShellScriptInterpreter {
     // no field splitting and no pathname expansion. False when a part needs the
     // legacy expansion.
     std::string expand_match_word(const syntax::Word& word, std::string_view source, bool pattern);
-    std::optional<int> try_string_comparisons(const syntax::Command& command,
-                                              std::string_view source);
     std::string expand_tree_parameter(
         const syntax::WordPart& part, std::string_view source, bool quoted,
         const std::function<void(const syntax::Word&, const std::optional<std::string>&)>&

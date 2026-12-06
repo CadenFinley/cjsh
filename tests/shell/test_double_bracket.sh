@@ -155,6 +155,22 @@ else
     fail_test "double bracket regex anchors"
 fi
 
+if "$CJSH_PATH" -c '[[ "literalXdot" =~ "literal.dot" ]]'; then
+    fail_test "quoted regex operators stay literal"
+else
+    pass_test "quoted regex operators stay literal"
+fi
+
+SHORT_CIRCUIT_FILE=$(mktemp "${TMPDIR:-/tmp}/cjsh-test-short-circuit.XXXXXX")
+rm -f "$SHORT_CIRCUIT_FILE"
+"$CJSH_PATH" -c "[[ a == b && \$(touch '$SHORT_CIRCUIT_FILE') ]]"
+if [ ! -e "$SHORT_CIRCUIT_FILE" ]; then
+    pass_test "double bracket skips a short-circuited substitution"
+else
+    fail_test "double bracket skips a short-circuited substitution"
+fi
+rm -f "$SHORT_CIRCUIT_FILE"
+
 if "$CJSH_PATH" -c '[[ 5 -eq 5 ]]'; then
     pass_test "double bracket numeric equality"
 else

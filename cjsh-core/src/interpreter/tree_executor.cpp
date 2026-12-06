@@ -42,6 +42,7 @@
 #include <iostream>
 #include <memory>
 #include <optional>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -51,6 +52,7 @@
 
 #include "cjsh_filesystem.h"
 #include "command_substitution_evaluator.h"
+#include "conditional_evaluator.h"
 #include "control_flow.h"
 #include "coproc_command.h"
 #include "error_out.h"
@@ -89,6 +91,7 @@ bool can_expand_arguments(const syntax::Command& command, std::string_view sourc
 bool match_word_supported(const syntax::Word& word, std::string_view source);
 bool redirect_target_supported(const syntax::Word& word, std::string_view source);
 bool process_substitution(const syntax::Word& word);
+bool scalar_operator(std::string_view text);
 std::string_view tilde_prefix(const syntax::Word& word, std::string_view source);
 std::optional<std::string> tilde_home(std::string_view prefix);
 bool word_fields_supported(const syntax::Word& word, std::string_view source);
@@ -1736,23 +1739,112 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
             return result == "0" ? 1 : 0;
         }
         case syntax::CommandKind::Test: {
-            if (!config::is_posix_mode()) {
-                if (const auto result = try_string_comparisons(command, source)) {
-                    return *result;
+            std::unordered_map<std::string, size_t> word_markers;
+            std::string expression;
+            for (size_t i = 0; i < command.words.size(); ++i) {
+                const auto& word = command.words[i];
+                const auto span = word.span;
+                const std::string_view text = source.substr(span.begin, span.end - span.begin);
+                if (word.parts.empty()) {
+                    expression += text;
+                } else {
+                    const std::string marker = "CJSH_WORD_" + std::to_string(i);
+                    word_markers.emplace(marker, i);
+                    expression += marker;
                 }
+                expression += ' ';
             }
-            std::vector<Edit> edits;
-            EditCollector(source, edits).words(command.words);
-            std::sort(edits.begin(), edits.end(),
-                      [](const Edit& a, const Edit& b) { return a.begin < b.begin; });
-            const size_t end = command.redirections.empty()
-                                   ? command.span.end
-                                   : command.redirections.front().span.begin;
-            const auto text = render(source, command.span.begin, end, edits);
-            const auto expanded = expand_all_substitutions(
-                text, [this](const std::string& body) { return execute_source(body); }, true);
-            return runtime_commands::execute_runtime_command(parser->parse_command(expanded),
-                                                             shell.get());
+            const auto execute_test = [&](const std::string& segment) {
+                const std::string trimmed = shell_script_interpreter::detail::trim(segment);
+                if (trimmed == "true") {
+                    return 0;
+                }
+                if (trimmed == "false") {
+                    return 1;
+                }
+                std::istringstream words(trimmed);
+                std::vector<std::string> args{"[["};
+                std::vector<std::optional<size_t>> source_words{std::nullopt};
+                std::string token;
+                while (words >> token) {
+                    const auto marker = word_markers.find(token);
+                    if (marker == word_markers.end()) {
+                        args.push_back(std::move(token));
+                        source_words.push_back(std::nullopt);
+                        continue;
+                    }
+                    const syntax::Word& word = command.words[marker->second];
+                    const std::string op = args.size() > 1 ? args.back() : std::string{};
+                    if (op == "=~") {
+                        std::string regex;
+                        for (const auto& part : word.parts) {
+                            std::string value;
+                            (void)expand_value_part(part, source, false, value);
+                            const bool quoted =
+                                part.kind == syntax::WordPartKind::SingleQuoted ||
+                                part.kind == syntax::WordPartKind::DoubleQuoted ||
+                                part.kind == syntax::WordPartKind::DollarSingleQuoted ||
+                                part.kind == syntax::WordPartKind::Escape;
+                            for (const char ch : value) {
+                                if (quoted && std::string_view("\\.^$|()[]{}*+?").find(ch) !=
+                                                  std::string_view::npos) {
+                                    regex += '\\';
+                                }
+                                regex += ch;
+                            }
+                        }
+                        args.push_back(std::move(regex));
+                    } else {
+                        const bool pattern = op == "=" || op == "==" || op == "!=";
+                        args.push_back(pattern ? expand_match_word(word, source, true)
+                                               : expand_match_word(word, source, false));
+                    }
+                    source_words.push_back(marker->second);
+                }
+                if (parameter_expansion_failed()) {
+                    return 1;
+                }
+                size_t left = 1;
+                bool negate = false;
+                if (args.size() == 5 && args[1] == "!") {
+                    left = 2;
+                    negate = true;
+                }
+                const size_t op = left + 1;
+                const size_t right = left + 2;
+                if (args.size() == right + 1 && source_words[right] &&
+                    (args[op] == "=" || args[op] == "==" || args[op] == "!=")) {
+                    const auto& right_word = command.words[*source_words[right]];
+                    const std::string pattern = expand_match_word(right_word, source, true);
+                    bool escaped = false;
+                    bool active_pattern = false;
+                    for (size_t i = 0; i < pattern.size(); ++i) {
+                        if (escaped) {
+                            escaped = false;
+                        } else if (pattern[i] == '\\') {
+                            escaped = true;
+                        } else if (std::string_view("*?[").find(pattern[i]) !=
+                                       std::string_view::npos ||
+                                   (config::extglob_enabled && i + 1 < pattern.size() &&
+                                    pattern[i + 1] == '(' &&
+                                    std::string_view("?*+@!").find(pattern[i]) !=
+                                        std::string_view::npos)) {
+                            active_pattern = true;
+                            break;
+                        }
+                    }
+                    bool matched = active_pattern
+                                       ? pattern_matcher.matches_pattern(args[left], pattern)
+                                       : args[left] == expand_match_word(right_word, source, false);
+                    if (args[op] == "!=" || negate) {
+                        matched = !matched;
+                    }
+                    return matched ? 0 : 1;
+                }
+                args.emplace_back("]]");
+                return runtime_commands::execute_runtime_command(args, shell.get());
+            };
+            return conditional_evaluator::evaluate_logical_condition(expression, execute_test);
         }
         case syntax::CommandKind::ArithmeticFor: {
             const syntax::Span span = command.arithmetic;
@@ -2334,16 +2426,33 @@ std::string ShellScriptInterpreter::expand_match_word(const syntax::Word& word,
     std::string result;
     const auto append = [&](const std::string& value, bool quoted) {
         for (const char ch : value) {
-            if (pattern && (quoted || ch == '\'' || ch == '"')) {
+            if (pattern && quoted &&
+                (std::string_view("*?[]\\").find(ch) != std::string_view::npos ||
+                 (config::extglob_enabled &&
+                  std::string_view("+@!()|").find(ch) != std::string_view::npos))) {
                 result += '\\';
             }
             result += ch;
         }
     };
-    for (const auto& part : word.parts) {
+    std::function<void(const syntax::WordPart&)> append_part;
+    append_part = [&](const syntax::WordPart& part) {
+        if (part.kind == syntax::WordPartKind::ExtendedGlob) {
+            result += '(';
+            size_t pos = part.span.begin + 1;
+            for (const auto& child : part.parts) {
+                result.append(source.substr(pos, child.span.begin - pos));
+                append_part(child);
+                pos = child.span.end;
+            }
+            result.append(source.substr(pos, part.span.end - pos - 1));
+            result += ')';
+            return;
+        }
         std::string value;
-        if (pattern && part.kind == syntax::WordPartKind::Parameter &&
-            scalar_operator(source.substr(part.span.begin, part.span.end - part.span.begin))) {
+        const std::string_view text =
+            source.substr(part.span.begin, part.span.end - part.span.begin);
+        if (pattern && part.kind == syntax::WordPartKind::Parameter && scalar_operator(text)) {
             value = expand_tree_parameter(
                 part, source, false,
                 [&](const syntax::Word& operand, const std::optional<std::string>& home) {
@@ -2360,66 +2469,11 @@ std::string ShellScriptInterpreter::expand_match_word(const syntax::Word& word,
                             part.kind == syntax::WordPartKind::DollarSingleQuoted ||
                             part.kind == syntax::WordPartKind::Escape;
         append(value, quoted);
+    };
+    for (const auto& part : word.parts) {
+        append_part(part);
     }
     return result;
-}
-
-std::optional<int> ShellScriptInterpreter::try_string_comparisons(const syntax::Command& command,
-                                                                  std::string_view source) {
-    const auto& words = command.words;
-    const auto token = [&](size_t i) {
-        const auto span = words[i].span;
-        return source.substr(span.begin, span.end - span.begin);
-    };
-    // Check the entire expression before a substitution can change shell state.
-    struct Comparison {
-        size_t left;
-        bool negate;
-        bool starts_or;
-    };
-    std::vector<Comparison> comparisons;
-    bool starts_or = false;
-    for (size_t i = 0; i < words.size();) {
-        bool negate = false;
-        while (i < words.size() && token(i) == "!") {
-            negate = !negate;
-            ++i;
-        }
-        if (words.size() - i < 3 || !match_word_supported(words[i], source) ||
-            !match_word_supported(words[i + 2], source)) {
-            return std::nullopt;
-        }
-        const auto op = token(i + 1);
-        if (op != "=" && op != "==" && op != "!=") {
-            return std::nullopt;
-        }
-        comparisons.push_back({i, negate != (op == "!="), starts_or});
-        i += 3;
-        if (i == words.size()) {
-            break;
-        }
-        const auto connector = token(i++);
-        starts_or = connector == "||";
-        if ((!starts_or && connector != "&&") || i == words.size()) {
-            return std::nullopt;
-        }
-    }
-    if (comparisons.empty()) {
-        return std::nullopt;
-    }
-    bool matched = true;
-    for (const auto& comparison : comparisons) {
-        if (comparison.starts_or && matched) {
-            break;
-        }
-        if (!comparison.starts_or && !matched) {
-            continue;
-        }
-        const auto value = expand_match_word(words[comparison.left], source, false);
-        const auto pattern = expand_match_word(words[comparison.left + 2], source, true);
-        matched = pattern_matcher.matches_pattern(value, pattern) != comparison.negate;
-    }
-    return matched ? 0 : 1;
 }
 
 bool ShellScriptInterpreter::expand_word_value(const syntax::Word& word, std::string_view source,
