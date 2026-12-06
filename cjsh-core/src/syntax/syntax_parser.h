@@ -279,6 +279,8 @@ class Parser {
     size_t pos_ = 0;
     size_t depth_ = 0;
     bool in_double_bracket_ = false;
+    bool compact_function_brace_body_ = false;
+    bool function_body_group_ = false;
     size_t ticks_ = 0;
     size_t interrupt_checks_ = 0;
     std::optional<Token> peeked_;

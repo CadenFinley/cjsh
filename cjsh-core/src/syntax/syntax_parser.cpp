@@ -459,6 +459,20 @@ Parser::Token Parser::lex() {
         return token;
     }
 
+    if (compact_function_brace_body_ && ch == '}') {
+        token.kind = TokenKind::Word;
+        token.text = source_.substr(pos_, 1);
+        token.literal = true;
+        token.word.span = {pos_, pos_ + 1};
+        WordPart part;
+        part.kind = WordPartKind::Literal;
+        part.span = token.word.span;
+        token.word.parts.push_back(std::move(part));
+        ++pos_;
+        token.span.end = pos_;
+        return token;
+    }
+
     const bool process_substitution =
         (ch == '<' || ch == '>') && paren_at(pos_ + 1) != std::string_view::npos;
     if (process_substitution && !rules_.process_substitution && scan_ == nullptr) {
@@ -545,6 +559,9 @@ Word Parser::scan_word() {
     word.span.begin = pos_;
     while (pos_ < source_.size()) {
         const char ch = source_[pos_];
+        if (compact_function_brace_body_ && ch == '}') {
+            break;
+        }
         if (is_metachar(ch)) {
             const size_t paren = paren_at(pos_ + 1);
             if ((ch == '<' || ch == '>') && paren != std::string_view::npos &&
@@ -614,7 +631,8 @@ Word Parser::scan_word() {
             }
             default: {
                 const size_t begin = pos_;
-                while (pos_ < source_.size() && !is_word_special(source_[pos_])) {
+                while (pos_ < source_.size() && !is_word_special(source_[pos_]) &&
+                       !(compact_function_brace_body_ && source_[pos_] == '}')) {
                     ++pos_;
                 }
                 append_literal(word, begin, pos_);
@@ -1471,9 +1489,10 @@ List Parser::parse_list(bool top_level) {
 List Parser::parse_compound_list(std::string_view closer) {
     List list = parse_list(false);
     // Execution accepts an empty then or do body, as the legacy executor did.
-    const bool empty_body_allowed = rules_.empty_compound_list &&
-                                    (closer == "fi" || closer == "done") &&
-                                    peek().kind == TokenKind::Word && peek_keyword(closer);
+    const bool empty_body_allowed =
+        (function_body_group_ ||
+         (rules_.empty_compound_list && (closer == "fi" || closer == "done"))) &&
+        peek().kind == TokenKind::Word && peek_keyword(closer);
     if (list.items.empty() && !empty_body_allowed) {
         const Token& token = peek();
         unexpected(token,
@@ -1710,6 +1729,9 @@ Command Parser::parse_simple_command(std::optional<Word> first) {
             continue;
         }
         const Token& token = peek();
+        if (compact_function_brace_body_ && peek_keyword("}")) {
+            break;
+        }
         if (token.kind != TokenKind::Word) {
             break;
         }
@@ -1815,7 +1837,10 @@ Command Parser::parse_function(size_t begin, const Token& name, bool keyword) {
     function.name = std::string(name.text);  // without line continuations
     skip_newlines();
     const Token& body = peek();
-    const bool compound = (body.kind == TokenKind::Operator && body.text == "(") ||
+    const bool compact_brace = body.kind == TokenKind::Word && body.literal &&
+                               body.text.size() > 1 && body.text.front() == '{';
+    const bool compound = compact_brace ||
+                          (body.kind == TokenKind::Operator && body.text == "(") ||
                           (body.kind == TokenKind::Word && body.literal &&
                            (is_one_of(body.text, {"{", "if", "while", "until", "for", "case"}) ||
                             (rules_.select_loop && body.text == "select") ||
@@ -1823,7 +1848,35 @@ Command Parser::parse_function(size_t begin, const Token& name, bool keyword) {
     if (!compound) {
         unexpected(body, "a compound command for the function body");
     }
-    function.children.push_back(parse_command());
+    const bool was_compact_brace = compact_function_brace_body_;
+    const bool was_function_group = function_body_group_;
+    if (compact_brace) {
+        const size_t opening = body.span.begin;
+        pos_ = opening + 1;
+        peeked_.reset();
+        compact_function_brace_body_ = true;
+        Token open;
+        open.kind = TokenKind::Word;
+        open.text = "{";
+        open.literal = true;
+        open.span = {opening, opening + 1};
+        open.word.span = open.span;
+        WordPart part;
+        part.kind = WordPartKind::Literal;
+        part.span = open.span;
+        open.word.parts.push_back(std::move(part));
+        peeked_ = std::move(open);
+    }
+    function_body_group_ = true;
+    try {
+        function.children.push_back(parse_command());
+    } catch (...) {
+        compact_function_brace_body_ = was_compact_brace;
+        function_body_group_ = was_function_group;
+        throw;
+    }
+    compact_function_brace_body_ = was_compact_brace;
+    function_body_group_ = was_function_group;
     function.span = {begin, function.children.back().span.end};
     return function;
 }
