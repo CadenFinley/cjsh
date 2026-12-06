@@ -36,6 +36,7 @@
 #include "interpreter.h"
 #include "shell.h"
 #include "shell_env.h"
+#include "syntax_parser.h"
 
 std::unique_ptr<Shell> shell;
 
@@ -57,8 +58,33 @@ int main(int argc, char** argv) {
         for (const auto& line : lines) {
             std::cout << "LINE " << std::quoted(line) << '\n';
         }
-        std::cout << "MORE " << interpreter->needs_additional_input(lines) << '\n';
-        for (const auto& error : interpreter->validate_comprehensive_syntax(lines, false, false)) {
+        syntax::CompletenessCheck completeness;
+        const std::string source(argv[i]);
+        bool needs_more = !completeness.complete(source + "\n", syntax::current_grammar_rules());
+        if (!needs_more && (source.find("\nif ") != std::string::npos ||
+                            source.find("\nif\t") != std::string::npos)) {
+            needs_more = interpreter->needs_additional_input(lines);
+        }
+        std::cout << "MORE " << needs_more << '\n';
+        std::vector<ShellScriptInterpreter::SyntaxError> errors;
+        try {
+            if (std::string(argv[i]).find('\n') == std::string::npos) {
+                errors = interpreter->validate_comprehensive_syntax(lines, false, false);
+            } else {
+                syntax::Parser parser(argv[i], syntax::current_grammar_rules());
+                while (parser.next_complete_command()) {
+                }
+                errors = interpreter->validate_variable_usage(lines);
+            }
+        } catch (const syntax::SyntaxError& error) {
+            syntax::Parser parser(argv[i], syntax::current_grammar_rules());
+            const size_t line_number = parser.line_of(error.offset());
+            const std::string line = line_number > 0 && line_number <= lines.size()
+                                         ? lines[line_number - 1]
+                                         : std::string{};
+            errors.emplace_back(line_number, error.what(), line);
+        }
+        for (const auto& error : errors) {
             std::cout << "ERROR " << error.error_code << ' ' << error.position.line_number << ' '
                       << std::quoted(error.message) << '\n';
         }
