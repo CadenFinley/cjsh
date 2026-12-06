@@ -1625,10 +1625,15 @@ bool value_part_supported(const syntax::WordPart& part, std::string_view source,
         case syntax::WordPartKind::Literal:
         case syntax::WordPartKind::Escape:
         case syntax::WordPartKind::SingleQuoted:
-        case syntax::WordPartKind::Arithmetic:
         case syntax::WordPartKind::CommandSubstitution:
         case syntax::WordPartKind::Backquote:
             return true;
+        case syntax::WordPartKind::Arithmetic:
+            return std::all_of(part.parts.begin(), part.parts.end(), [&](const auto& child) {
+                return child.kind != syntax::WordPartKind::SingleQuoted &&
+                       child.kind != syntax::WordPartKind::DollarSingleQuoted &&
+                       value_part_supported(child, source, true);
+            });
         case syntax::WordPartKind::DollarSingleQuoted:
             return !quoted;
         case syntax::WordPartKind::DoubleQuoted:
@@ -1689,14 +1694,6 @@ void check_parameter_set(std::string_view name) {
         return;
     }
     throw std::runtime_error(std::string(name) + ": parameter not set");
-}
-
-// The text of a part for the legacy expansion, as the bridge writes it: without
-// line continuations, and with each $'...' decoded.
-// The text of the parts of a substitution result without the protection markers.
-std::string without_markers(std::string text) {
-    (void)strip_subst_literal_markers(text);
-    return strip_noenv_sentinels(text).first;
 }
 
 }  // namespace
@@ -1878,16 +1875,26 @@ bool ShellScriptInterpreter::expand_value_part(const syntax::WordPart& part,
             return !parameter_expansion_failed();
         }
         case syntax::WordPartKind::Arithmetic: {
-            std::vector<Edit> edits;
-            syntax::Word word;
-            word.parts.push_back(part);
-            EditCollector(source, edits).word(word);
-            std::sort(edits.begin(), edits.end(),
-                      [](const Edit& a, const Edit& b) { return a.begin < b.begin; });
-            const auto expression = render(source, part.span.begin, part.span.end, edits);
-            out += without_markers(expand_all_substitutions(
-                expression, [this](const std::string& body) { return execute_source(body); }));
-            return !parameter_expansion_failed();
+            // The grammar permits a line continuation between either pair of parentheses.
+            size_t pos = source.find('(', source.find('(', part.span.begin) + 1) + 1;
+            const size_t end = source.rfind(')', part.span.end - 2);
+            const size_t begin = pos;
+            std::string expression;
+            for (const auto& child : part.parts) {
+                expression += render(source, pos, child.span.begin, {});
+                if (!expand_value_part(child, source, true, expression)) {
+                    return false;
+                }
+                pos = child.span.end;
+            }
+            expression += render(source, pos, end, {});
+            try {
+                out += std::to_string(evaluate_arithmetic_expression(expression));
+            } catch (const std::runtime_error& error) {
+                throw std::runtime_error(std::string(error.what()) + " while evaluating $((" +
+                                         render(source, begin, end, {}) + "))");
+            }
+            return true;
         }
         case syntax::WordPartKind::CommandSubstitution:
         case syntax::WordPartKind::Backquote: {
@@ -2339,10 +2346,11 @@ bool field_part_supported(const syntax::WordPart& part, std::string_view source,
             return config::is_posix_mode() || text.find('{') == std::string_view::npos;
         case syntax::WordPartKind::Escape:
         case syntax::WordPartKind::SingleQuoted:
-        case syntax::WordPartKind::Arithmetic:
         case syntax::WordPartKind::CommandSubstitution:
         case syntax::WordPartKind::Backquote:
             return true;
+        case syntax::WordPartKind::Arithmetic:
+            return value_part_supported(part, source, quoted);
         case syntax::WordPartKind::DollarSingleQuoted:
             return !quoted;
         case syntax::WordPartKind::ExtendedGlob:

@@ -751,6 +751,13 @@ check "a computed command wrapper preserves scalar assignment operands" "a b:a b
 check "a failed group redirection stops the group and preserves the error status" "1" \
     '(set -e; { echo wrong; } > /; echo wrong) 2>/dev/null; echo $?' "command file stdin"
 
+check "arithmetic expands nested words in source order" "8:1" \
+    'n=0; value=$(( ${x:-$(printf 2)} + $((n+=1)) + `printf 5` )); printf "%s:%s" "$value" "$n"' \
+    "command file stdin"
+
+check "an arithmetic assignment preserves its nested substitution status" "7:7" \
+    'v=$(( $(printf 6; exit 7) + 1 )); printf "%s:%s" "$?" "$v"' "command file stdin"
+
 # A line continuation in a loop variable or a function name is not part of it.
 check "line continuations in loop and function names" "1
 2

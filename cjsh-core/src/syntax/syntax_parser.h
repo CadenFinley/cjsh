@@ -220,8 +220,9 @@ class Parser {
     std::optional<WordPart> scan_dollar(bool in_double_quotes);
     void scan_nested_construct(std::vector<WordPart>& parts, bool in_double_quotes);
     WordPart scan_braced_parameter(size_t begin, size_t body, bool in_double_quotes);
-    bool try_arithmetic(size_t begin, size_t body, bool command);
-    bool scan_arithmetic();
+    bool try_arithmetic(size_t begin, size_t body, bool command,
+                        std::vector<WordPart>* parts = nullptr);
+    bool scan_arithmetic(std::vector<WordPart>* parts = nullptr);
     WordPart scan_backquote(bool in_double_quotes);
     WordPart scan_nested_list(size_t begin, size_t body_begin, WordPartKind kind);
     WordPart scan_array_literal(size_t begin);

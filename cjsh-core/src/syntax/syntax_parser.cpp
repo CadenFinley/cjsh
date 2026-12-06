@@ -729,7 +729,7 @@ std::optional<WordPart> Parser::scan_dollar(bool in_double_quotes) {
         const size_t second = skip_continuations(after + 1);
         if (second < source_.size() && source_[second] == '(') {
             const DepthGuard guard = enter(begin);
-            if (try_arithmetic(begin, second + 1, false)) {
+            if (try_arithmetic(begin, second + 1, false, &part.parts)) {
                 part.kind = WordPartKind::Arithmetic;
                 part.span = {begin, pos_};
                 record(RegionKind::Arithmetic, part.span);
@@ -839,7 +839,7 @@ WordPart Parser::scan_braced_parameter(size_t begin, size_t body, bool in_double
 // Read the text after (( as arithmetic if it ends with )). Remember a failure:
 // an enclosing attempt that fails reads the same text again, and without the
 // record each nested level would double the time.
-bool Parser::try_arithmetic(size_t begin, size_t body, bool command) {
+bool Parser::try_arithmetic(size_t begin, size_t body, bool command, std::vector<WordPart>* parts) {
     if (not_arithmetic_.count(begin) != 0) {
         return false;
     }
@@ -848,7 +848,7 @@ bool Parser::try_arithmetic(size_t begin, size_t body, bool command) {
     const bool in_double_bracket = in_double_bracket_;
     pos_ = body;
     try {
-        if (scan_arithmetic()) {
+        if (scan_arithmetic(parts)) {
             return true;
         }
     } catch (const SyntaxError&) {
@@ -871,7 +871,7 @@ bool Parser::try_arithmetic(size_t begin, size_t body, bool command) {
     return false;
 }
 
-bool Parser::scan_arithmetic() {
+bool Parser::scan_arithmetic(std::vector<WordPart>* parts) {
     size_t parens = 0;
     std::vector<WordPart> ignored;
     while (pos_ < source_.size()) {
@@ -891,7 +891,7 @@ bool Parser::scan_arithmetic() {
             --parens;
             ++pos_;
         } else {
-            scan_nested_construct(ignored, false);
+            scan_nested_construct(parts ? *parts : ignored, false);
         }
     }
     return false;
