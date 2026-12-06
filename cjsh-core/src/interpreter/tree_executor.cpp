@@ -3367,7 +3367,7 @@ bool can_expand_arguments(const syntax::Command& command, std::string_view sourc
     if (computed && (!accepts_computed_name || !word_fields_supported(name, source))) {
         return false;
     }
-    if (literal == "coproc") {
+    if (literal == "coproc" && !config::is_posix_mode()) {
         return false;
     }
     const bool wrapper = command_wrapper(literal);

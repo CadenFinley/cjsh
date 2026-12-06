@@ -1150,6 +1150,9 @@ check_timed_tree "timed brace group reports unsupported" "cjsh: time: invalid ar
 check_timed_tree "timed subshell reports unsupported" "cjsh: time: invalid argument: timed compound commands are not supported
 127" 'time -p ( echo hi ); echo $?' none "native posix"
 check_missing_let
+check_tree "POSIX coproc reaches restricted-name dispatch" \
+    "cjsh: coproc: invalid argument: 'coproc' is not available in POSIX mode" \
+    'coproc echo hi' posix
 check_tree "tilde words without HOME" "<$HOME><$HOME/x>" 'unset HOME; printf "<%s>" ~ ~/x; echo' native
 check_tree "escaped brace words" "<x{br,ace}><a{b,c}><a><b}c>" 'printf "<%s>" x\{br,ace\} a\{b,c} {a,b\}c}' native
 check_tree "a literal word is not split" "1" 'IFS=:; set -- a:b:c; echo $#'
