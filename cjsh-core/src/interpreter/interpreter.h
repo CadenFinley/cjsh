@@ -232,9 +232,8 @@ class ShellScriptInterpreter {
                              std::optional<bool> preexpanded,
                              function_evaluator::SyntaxValidationCache* syntax_cache,
                              cjsh::FunctionRef<int(bool)> action);
-    std::optional<int> try_alias_pipeline(const syntax::Pipeline& pipeline,
-                                                 std::string_view source,
-                                                 std::string_view terminator, size_t line);
+    std::optional<int> try_alias_pipeline(const syntax::Pipeline& pipeline, std::string_view source,
+                                          std::string_view terminator, size_t line);
     int execute_expanded_pipeline(
         const syntax::Pipeline& pipeline, std::string_view source, std::string_view terminator,
         cjsh::FunctionRef<std::string(const syntax::Command&)> register_node);
@@ -314,6 +313,11 @@ class ShellScriptInterpreter {
         const syntax::WordPart& part, std::string_view source, bool quoted,
         const std::function<void(const syntax::Word&, const std::optional<std::string>&)>&
             emit_default = {});
+    std::string expand_parameter_operand(
+        const syntax::WordPart& part, std::string_view source, bool quoted,
+        std::string_view operand,
+        const std::function<void(const syntax::Word&, const std::optional<std::string>&)>&
+            emit_default);
     bool expand_word_value(const syntax::Word& word, std::string_view source, size_t begin,
                            std::string& out);
     bool expand_value_part(const syntax::WordPart& part, std::string_view source, bool quoted,
