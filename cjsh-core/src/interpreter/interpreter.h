@@ -107,6 +107,7 @@ class ShellScriptInterpreter {
         std::string suggestion;
         std::vector<std::string> related_info;
         std::string documentation_url;
+        bool check_on_expansion = false;
 
         SyntaxError(size_t line_num, const std::string& msg, const std::string& line_content);
         SyntaxError(ErrorPosition pos, ErrorSeverity sev, ErrorCategory cat,

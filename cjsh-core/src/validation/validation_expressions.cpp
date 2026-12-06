@@ -136,12 +136,17 @@ ShellScriptInterpreter::validate_parameter_expansions(const std::vector<std::str
 
         if (config::is_posix_mode() && c == '$' && i + 1 < line.size() && line[i + 1] == '{') {
             const size_t end = find_matching_brace(line, i + 1);
-            if (end != std::string::npos &&
-                posix_parameter_name_end(line.substr(i + 2, end - i - 2)) == std::string::npos) {
-                line_errors.push_back(SyntaxError({display_line, i, end + 1}, ErrorSeverity::ERROR,
-                                                  ErrorCategory::SYNTAX, "POSIX014",
-                                                  "Parameter expansion is disabled in POSIX mode",
-                                                  line, "Use POSIX parameter operators"));
+            if (end != std::string::npos) {
+                const auto expression = line.substr(i + 2, end - i - 2);
+                if (posix_parameter_name_end(expression) == std::string::npos) {
+                    auto& error = line_errors.emplace_back(
+                        ErrorPosition{display_line, i, end + 1}, ErrorSeverity::ERROR,
+                        ErrorCategory::SYNTAX, "POSIX014",
+                        "Parameter expansion is disabled in POSIX mode", line,
+                        "Use POSIX parameter operators");
+                    error.check_on_expansion =
+                        variable_manager.is_array_element_reference(expression);
+                }
             }
         }
 

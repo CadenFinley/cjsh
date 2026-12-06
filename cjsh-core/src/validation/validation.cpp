@@ -1205,7 +1205,7 @@ bool ShellScriptInterpreter::has_syntax_errors(const std::vector<std::string>& l
             }
             // Dispatch and expansion check these restrictions when the selected branch runs.
             if (error.error_code == "POSIX009" || error.error_code == "POSIX010" ||
-                error.error_code == "POSIX011" || error.error_code == "POSIX014") {
+                error.error_code == "POSIX011" || error.check_on_expansion) {
                 return false;
             }
         }

@@ -170,6 +170,12 @@ fi; echo loaded' "loaded"
 run_expect_fail "a selected branch rejects a native parameter expansion" 'if true; then
     echo "${values[0]}"
 fi' "disabled in POSIX mode"
+run_expect_posix_code "malformed parameter expansion in a skipped branch" 'if false; then
+    echo "${%}"
+fi' "POSIX014"
+run_expect_posix_code "invalid space in an array reference in a skipped branch" 'if false; then
+    echo "${values[0] }"
+fi' "POSIX014"
 run_expect_fail "source disabled through command builtin" "command source '$tmp_source_file'" \
     "'source' is disabled in POSIX mode"
 run_expect_fail "local disabled through command builtin" "command local foo=1" \
