@@ -2368,26 +2368,45 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(const syntax::Co
         }
     }
     std::vector<std::string> assignments;
+    std::vector<bool> append_targets;
     bool extended_target = false;
     for (const auto& word : command.assignments) {
-        if (word.parts.empty() || word.parts.front().kind != syntax::WordPartKind::Literal) {
-            return std::nullopt;
-        }
-        const auto first = word.parts.front().span;
-        const auto literal = source.substr(first.begin, first.end - first.begin);
+        const auto literal = source.substr(word.span.begin, word.span.end - word.span.begin);
         const size_t equals = literal.find('=');
         if (equals == std::string_view::npos || !equals) {
             return std::nullopt;
         }
-        std::string prefix(literal.substr(0, equals + 1));
-        if (!is_valid_identifier(prefix.substr(0, equals))) {
-            if (config::is_posix_mode() || command.assignments.size() != 1 ||
-                !looks_like_assignment(prefix)) {
-                return std::nullopt;
+        const auto has_dynamic_target_part = [&](const auto& self,
+                                                 const syntax::WordPart& part) -> bool {
+            switch (part.kind) {
+                case syntax::WordPartKind::Parameter:
+                case syntax::WordPartKind::Arithmetic:
+                case syntax::WordPartKind::CommandSubstitution:
+                case syntax::WordPartKind::Backquote:
+                case syntax::WordPartKind::ProcessSubstitution:
+                    return true;
+                default:
+                    return std::any_of(part.parts.begin(), part.parts.end(),
+                                       [&](const auto& nested) { return self(self, nested); });
             }
-            extended_target = true;
+        };
+        const size_t equals_offset = word.span.begin + equals;
+        if (std::any_of(word.parts.begin(), word.parts.end(), [&](const auto& part) {
+                return part.span.begin < equals_offset && has_dynamic_target_part(
+                                                             has_dynamic_target_part, part);
+            })) {
+            return std::nullopt;
         }
-        assignments.push_back(std::move(prefix));
+        std::string target(literal.substr(0, equals));
+        bool append = false;
+        target = normalize_assignment_target(std::move(target), append);
+        const std::string base_name = assignment_target_base_name(target);
+        if (!is_valid_identifier(base_name)) {
+            return std::nullopt;
+        }
+        extended_target = extended_target || append || target.find('[') != std::string::npos;
+        assignments.emplace_back(literal.substr(0, equals + 1));
+        append_targets.push_back(append);
     }
     // The status of the last command substitution becomes the status of the command.
     last_substitution_exit_status.reset();
@@ -2452,7 +2471,10 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(const syntax::Co
     std::optional<int> substitution_status;
     for (size_t i = 0; i < assignments.size(); ++i) {
         const syntax::Word& word = command.assignments[i];
-        const std::string name = assignments[i].substr(0, assignments[i].size() - 1);
+        const std::string target = assignments[i].substr(0, assignments[i].size() - 1);
+        bool append = append_targets[i];
+        const std::string name = assignment_target_base_name(
+            normalize_assignment_target(target, append));
         if (!expand_word_value(word, source, word.span.begin + assignments[i].size(),
                                assignments[i]) ||
             parameter_expansion_failed()) {
@@ -2465,10 +2487,14 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(const syntax::Co
             substitution_status = pending_assignment_exit_status;
         }
         // A readonly target reports its error and ends the command.
-        if (extended_target || readonly_manager_is(name)) {
+        if (readonly_manager_is(name)) {
             return set_last_status(handle_env_assignment({assignments[i]}));
         }
-        (void)handle_env_assignment({assignments[i]});
+        const std::string normalized_target = normalize_assignment_target(target, append);
+        if (!variable_manager.assign_variable(
+                normalized_target, assignments[i].substr(assignments[i].find('=') + 1), append)) {
+            return set_last_status(handle_env_assignment({assignments[i]}));
+        }
     }
     return set_last_status(substitution_status.value_or(0));
 } catch (const std::runtime_error& error) {
