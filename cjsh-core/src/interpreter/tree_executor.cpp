@@ -2051,15 +2051,38 @@ bool ShellScriptInterpreter::expand_value_part(const syntax::WordPart& part,
         }
         case syntax::WordPartKind::CommandSubstitution:
         case syntax::WordPartKind::Backquote: {
-            const auto run = [this](const std::string& body) {
-                return shell->get_shell_option(ShellOption::Errtrace) ? shell->execute(body)
-                                                                      : execute_source(body);
+            if (!part.body) {
+                return false;
+            }
+            const bool backquote = part.kind == syntax::WordPartKind::Backquote;
+            const std::string_view body_source = backquote ? part.unescaped_text : source;
+            const size_t body_begin = backquote ? 0 : part.body->span.begin;
+            const size_t body_line = count_lines(source, 0, part.span.begin);
+            const auto run = [this, &part, body_source, body_begin, body_line](const std::string&) {
+                log_execution_path("tree");
+                return execute_subshell_body([&] {
+                    const bool previous_runtime_aliases = std::exchange(runtime_aliases, true);
+                    const bool previous_expand_aliases =
+                        shell->get_shell_option(ShellOption::ExpandAliases);
+                    if (config::is_posix_mode()) {
+                        shell->set_shell_option(ShellOption::ExpandAliases, true);
+                    }
+                    int status = 0;
+                    try {
+                        status = execute_tree_list(*part.body, body_source, body_begin, body_line);
+                    } catch (...) {
+                        runtime_aliases = previous_runtime_aliases;
+                        shell->set_shell_option(ShellOption::ExpandAliases,
+                                                previous_expand_aliases);
+                        throw;
+                    }
+                    runtime_aliases = previous_runtime_aliases;
+                    shell->set_shell_option(ShellOption::ExpandAliases, previous_expand_aliases);
+                    return status;
+                });
             };
             auto capture = CommandSubstitutionEvaluator::create_command_executor(run);
-            const auto [value, status] = capture(
-                part.kind == syntax::WordPartKind::Backquote
-                    ? part.unescaped_text
-                    : std::string(text.substr(0, text.size() - 1).substr(text.find('(') + 1)));
+            const auto [value, status] = capture(std::string{});
             check_expansion_signals();
             last_substitution_exit_status = status;
             pending_assignment_exit_status = status;
