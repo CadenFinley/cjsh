@@ -1018,8 +1018,23 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
 }
 
 int ShellScriptInterpreter::execute_source(const std::string& source, size_t first_line,
-                                           bool aliases_expanded, bool skip_validation) {
+                                           bool aliases_expanded, bool skip_validation,
+                                           bool sourced_file) {
     ValidationScope validation_scope(skip_validation_mode, skip_validation);
+    struct SourcedFileScope {
+        size_t& depth;
+        bool active;
+        explicit SourcedFileScope(size_t& value, bool enabled) : depth(value), active(enabled) {
+            if (active) {
+                ++depth;
+            }
+        }
+        ~SourcedFileScope() {
+            if (active) {
+                --depth;
+            }
+        }
+    } sourced_scope(sourced_file_depth, sourced_file);
     syntax::GrammarRules rules = syntax::current_grammar_rules();
     size_t base = 0;  // the offset in source of the text that the parser reads
     std::optional<syntax::Parser> tree;
@@ -1139,13 +1154,16 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
                 break;
             }
             print_error({ErrorType::SYNTAX_ERROR, "", parse_error_message(error, failed), {}});
-            if (block_depth() == 0 && eval_execution_depth == 0) {
+            const bool missing_redirection_target =
+                error.expected().rfind("a word after '", 0) == 0;
+            if (missing_redirection_target &&
+                (eval_execution_depth != 0 || sourced_file_depth != 0)) {
+                return 2;
+            }
+            if (block_depth() == 0) {
                 return stop_input(cjsh_env::script_error_exit(2));
             }
             if (config::is_posix_mode()) {
-                if (eval_execution_depth != 0) {
-                    return 2;
-                }
                 return stop_input(cjsh_env::posix_error_exit(2));
             }
             return 2;

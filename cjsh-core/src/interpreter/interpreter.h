@@ -69,7 +69,8 @@ class ShellScriptInterpreter {
     // FIRST_LINE counts the lines before source, for error line numbers. With
     // ALIASES_EXPANDED, the text of its complete commands has its aliases expanded.
     int execute_source(const std::string& source, size_t first_line = 0,
-                       bool aliases_expanded = false, bool skip_validation = false);
+                       bool aliases_expanded = false, bool skip_validation = false,
+                       bool sourced_file = false);
     int execute_eval(const std::string& source);
     bool needs_additional_input(const std::vector<std::string>& lines);
 
@@ -312,6 +313,7 @@ class ShellScriptInterpreter {
     // path stops the rest of its input only after a block that it called itself.
     int input_stop_depth = 0;
     size_t eval_execution_depth = 0;
+    size_t sourced_file_depth = 0;
     int stop_input(int status);
     static int block_depth();
 };

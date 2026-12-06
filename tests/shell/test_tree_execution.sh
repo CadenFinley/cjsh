@@ -474,6 +474,51 @@ for mode in command file stdin; do
     fi
 done
 
+# POSIX syntax errors in a sourced file or eval return to their callers only when
+# the parser found a missing redirection target. Incomplete compounds stay fatal.
+printf 'echo >\n' > "$work/redirection-error.sh"
+actual=$("$CJSH_PATH" --no-config --posix -c ". '$work/redirection-error.sh'; echo source-status=\$?" 2>/dev/null)
+if [ "$actual" = "source-status=2" ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: a POSIX source redirection error returns to its caller: <%s>\n' "$actual"
+    FAILED=$((FAILED + 1))
+fi
+actual=$("$CJSH_PATH" --no-config --posix -c "eval 'echo >'; echo eval-status=\$?" 2>/dev/null)
+if [ "$actual" = "eval-status=2" ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: a POSIX eval redirection error returns to its caller: <%s>\n' "$actual"
+    FAILED=$((FAILED + 1))
+fi
+actual=$("$CJSH_PATH" --no-config --posix -c "eval \"eval 'echo >'; echo nested-after\"; echo caller-after" 2>/dev/null)
+if [ "$actual" = "nested-after
+caller-after" ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: nested POSIX eval redirection errors return to callers: <%s>\n' "$actual"
+    FAILED=$((FAILED + 1))
+fi
+printf 'if\n' > "$work/incomplete-if.sh"
+actual=$("$CJSH_PATH" --no-config --posix -c 'eval "if"; echo after' 2>/dev/null)
+status=$?
+if [ -z "$actual" ] && [ "$status" -eq 2 ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: an incomplete POSIX eval aborts its caller (status=%s, output=<%s>)\n' \
+        "$status" "$actual"
+    FAILED=$((FAILED + 1))
+fi
+actual=$("$CJSH_PATH" --no-config --posix -c ". '$work/incomplete-if.sh'; echo after" 2>/dev/null)
+status=$?
+if [ -z "$actual" ] && [ "$status" -eq 2 ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: an incomplete POSIX sourced file aborts its caller (status=%s, output=<%s>)\n' \
+        "$status" "$actual"
+    FAILED=$((FAILED + 1))
+fi
+
 # $'...' inside an unquoted backquote is decoded, as the legacy path did.
 check "\$'...' in a backquote" "q
 [a	b]" "x=\`echo \$'q'\`; echo \"\$x\"

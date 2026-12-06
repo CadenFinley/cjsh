@@ -548,10 +548,11 @@ int Shell::execute_script_file(const std::filesystem::path& path, bool optional)
 
     std::stringstream buffer;
     buffer << file.rdbuf();
-    return execute_script_content(buffer.str(), display_path);
+    return execute_script_content(buffer.str(), display_path, true);
 }
 
-int Shell::execute_script_content(const std::string& content, const std::string& source_path) {
+int Shell::execute_script_content(const std::string& content, const std::string& source_path,
+                                  bool sourced_file) {
     if (!interpreter) {
         print_error({ErrorType::FATAL_ERROR, "", "shell not initialized properly", {}});
     }
@@ -560,7 +561,7 @@ int Shell::execute_script_content(const std::string& content, const std::string&
     const std::string previous_error_source = interpreter->get_error_source();
     interpreter->set_error_source(source_path);
     interpreter->push_source_scope();
-    int exit_code = interpreter->execute_source(content);
+    int exit_code = interpreter->execute_source(content, 0, false, false, sourced_file);
     interpreter->pop_source_scope();
     interpreter->set_error_source(previous_error_source);
 
