@@ -31,8 +31,14 @@
 
 #include <cstddef>
 #include <string>
+#include <vector>
+
+#include "interpreter.h"
 
 namespace status_line {
+
+std::vector<ShellScriptInterpreter::SyntaxError> validate_multiline_input(
+    ShellScriptInterpreter* interpreter, const std::string& input);
 
 const char* create_below_syntax_message(const char* input_buffer, void* user_data);
 // Explicit byte-offset variant for callers without an active line editor.

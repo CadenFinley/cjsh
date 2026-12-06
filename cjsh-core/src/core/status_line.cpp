@@ -782,10 +782,7 @@ std::string build_cjsh_status_reporting_message(Shell* shell, const std::string&
         if (current_input.find('\n') == std::string::npos) {
             errors = interpreter->validate_comprehensive_syntax(lines);
         } else {
-            syntax::Parser parser(current_input, syntax::current_grammar_rules());
-            while (parser.next_complete_command()) {
-            }
-            errors = interpreter->validate_variable_usage(lines);
+            errors = validate_multiline_input(interpreter, current_input);
         }
     } catch (const syntax::SyntaxError& ex) {
         syntax::Parser parser(current_input, syntax::current_grammar_rules());
@@ -923,6 +920,23 @@ std::string previous_passed_buffer;
 bool previous_passed_buffer_valid = false;
 
 }  // namespace
+
+std::vector<ShellScriptInterpreter::SyntaxError> validate_multiline_input(
+    ShellScriptInterpreter* interpreter, const std::string& input) {
+    const std::vector<std::string> lines = source_lines(input);
+    try {
+        syntax::Parser parser(input, syntax::current_grammar_rules());
+        while (parser.next_complete_command()) {
+        }
+        return interpreter->validate_variable_usage(lines);
+    } catch (const syntax::SyntaxError& ex) {
+        syntax::Parser parser(input, syntax::current_grammar_rules());
+        const size_t line_number = parser.line_of(ex.offset());
+        const std::string line =
+            line_number > 0 && line_number <= lines.size() ? lines[line_number - 1] : std::string{};
+        return {ShellScriptInterpreter::SyntaxError(line_number, ex.what(), line)};
+    }
+}
 
 const char* create_below_syntax_message(const char* input_buffer, void*) {
     size_t cursor_pos = input_buffer != nullptr ? std::char_traits<char>::length(input_buffer) : 0;

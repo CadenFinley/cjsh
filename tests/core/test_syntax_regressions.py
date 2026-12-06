@@ -119,21 +119,29 @@ def main():
                              if line.startswith(("ERROR SYN", "ERROR FUNC", "ERROR POSIX"))]
             if more == case["complete"]:
                 problems.append(f"continuation requested: {more}")
-            if case["complete"] and syntax_errors:
+            if case["complete"] and syntax_errors and not case.get("invalid", False):
                 problems.extend(syntax_errors)
+            if case.get("invalid", False) and not syntax_errors:
+                problems.append("expected a syntax error")
             if case["complete"]:
                 syntax_only = subprocess.run(
                     [binary, "--no-config", "-nc", case["script"]],
                     input="", capture_output=True, text=True, timeout=5,
                 )
-                if syntax_only.returncode != 0 or syntax_only.stdout:
+                if case.get("invalid", False):
+                    if syntax_only.returncode == 0:
+                        problems.append("syntax-only mode accepted invalid input")
+                elif syntax_only.returncode != 0 or syntax_only.stdout:
                     problems.append(f"syntax-only mode rejected or executed valid input: {syntax_only!r}")
             mode = "-c" if case["complete"] else "-nc"
             actual = subprocess.run(
                 [binary, "--no-config", mode, case["script"]],
                 input=case.get("stdin", ""), capture_output=True, text=True, timeout=5,
             )
-            if case["complete"]:
+            if case["complete"] and case.get("invalid", False):
+                if actual.returncode == 0:
+                    problems.append("execution mode accepted invalid input")
+            elif case["complete"]:
                 if actual.returncode != case["status"] or actual.stdout != case["stdout"]:
                     problems.append(
                         f"expected status={case['status']}, stdout={case['stdout']!r}; "
