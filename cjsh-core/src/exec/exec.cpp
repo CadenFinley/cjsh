@@ -779,13 +779,22 @@ ProcessSubstitutionResources setup_process_substitutions(Command& cmd) {
 
 // wait for substitution children before unlinking their rendezvous paths. failure
 // cleanup first requests termination; normal cleanup lets helpers finish their I/O.
+// Send SIGTERM to a substitution child that still exists. waitpid(-1) at other places,
+// such as the SIGCHLD processing, can reap the child first. Its ID can then belong to
+// another process. A child that is not reaped keeps its ID, so the check must come first.
+// The main thread does all such reaping, so no reap can come between the check and kill.
+void stop_substitution_child(pid_t pid) {
+    int status = 0;
+    if (pid > 0 && waitpid(pid, &status, WNOHANG) == 0) {
+        (void)kill(pid, SIGTERM);
+    }
+}
+
 void cleanup_process_substitutions(ProcessSubstitutionResources& resources,
                                    bool terminate_children) {
     if (terminate_children) {
         for (pid_t pid : resources.child_pids) {
-            if (pid > 0) {
-                (void)kill(pid, SIGTERM);
-            }
+            stop_substitution_child(pid);
         }
     }
 
@@ -794,7 +803,7 @@ void cleanup_process_substitutions(ProcessSubstitutionResources& resources,
     std::vector<int> writers;
     for (size_t i = 0; i < resources.child_pids.size(); ++i) {
         if (i < resources.inputs.size() && resources.inputs[i]) {
-            (void)kill(resources.child_pids[i], SIGTERM);
+            stop_substitution_child(resources.child_pids[i]);
         } else if (i < resources.fifo_paths.size()) {
             const int fd = open(resources.fifo_paths[i].c_str(), O_WRONLY | O_NONBLOCK | O_CLOEXEC);
             if (fd >= 0) {
