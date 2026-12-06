@@ -1145,10 +1145,10 @@ check_timed_tree "time followed by negation keeps C4 status" "time: !: No such f
 check_timed_tree "timed pipeline output and status" "hi
 0" 'time -p printf "hi\\n" | cat; echo $?' posix "native posix"
 check_timed_tree "timed pipeline final status" "1" 'time -p true | false; echo $?' posix "native posix"
-check_timed_tree "timed brace group keeps C4 status" "time: {: No such file or directory
-127" 'time -p { echo hi; }; echo $?' posix "native posix"
-check_timed_tree "timed subshell keeps C4 status" "time: (: No such file or directory
-127" 'time -p ( echo hi ); echo $?' posix "native posix"
+check_timed_tree "timed brace group reports unsupported" "cjsh: time: invalid argument: timed compound commands are not supported
+127" 'time -p { echo hi; }; echo $?' none "native posix"
+check_timed_tree "timed subshell reports unsupported" "cjsh: time: invalid argument: timed compound commands are not supported
+127" 'time -p ( echo hi ); echo $?' none "native posix"
 check_missing_let
 check_tree "tilde words without HOME" "<$HOME><$HOME/x>" 'unset HOME; printf "<%s>" ~ ~/x; echo' native
 check_tree "escaped brace words" "<x{br,ace}><a{b,c}><a><b}c>" 'printf "<%s>" x\{br,ace\} a\{b,c} {a,b\}c}' native

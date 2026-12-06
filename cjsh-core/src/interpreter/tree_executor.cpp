@@ -1165,14 +1165,17 @@ std::optional<int> ShellScriptInterpreter::try_alias_pipeline(const syntax::Pipe
 int ShellScriptInterpreter::execute_expanded_pipeline(
     const syntax::Pipeline& pipeline, std::string_view source, std::string_view terminator,
     cjsh::FunctionRef<std::string(const syntax::Command&)> register_node) {
+    if (pipeline.timed && std::any_of(pipeline.commands.begin(), pipeline.commands.end(),
+                                      [](const syntax::Command& command) {
+                                          return command.kind != syntax::CommandKind::Simple;
+                                      })) {
+        print_error(
+            {ErrorType::INVALID_ARGUMENT, "time", "timed compound commands are not supported", {}});
+        return 127;
+    }
     const auto arguments = [&](const syntax::Command& stage, std::vector<std::string>& args) {
         if (stage.kind != syntax::CommandKind::Simple) {
-            if (pipeline.timed && &stage == &pipeline.commands.front()) {
-                args = {pipeline.time_command_negated ? "!"
-                                                      : std::string(1, source[stage.span.begin])};
-            } else {
-                args = {"__CJSH_TREE_COMMAND__", register_node(stage)};
-            }
+            args = {"__CJSH_TREE_COMMAND__", register_node(stage)};
             return;
         }
         if (stage.words.empty()) {
@@ -1308,8 +1311,6 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
                                            bool aliases_expanded, bool skip_validation) {
     ValidationScope validation_scope(skip_validation_mode, skip_validation);
     syntax::GrammarRules rules = syntax::current_grammar_rules();
-    // The legacy POSIX command path also invokes the system time utility.
-    rules.time_keyword = true;
     size_t base = 0;  // the offset in source of the text that the parser reads
     std::optional<syntax::Parser> tree;
     tree.emplace(std::string_view(source), syntax::with_runtime_extensions(rules));
