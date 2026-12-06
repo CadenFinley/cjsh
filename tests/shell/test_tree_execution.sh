@@ -917,6 +917,8 @@ status=127' 'alias a=b b="echo one"; a 2>/dev/null; printf "chain=%s\n" "$?"
 alias echo="echo two"; echo
 alias left=right right=left; left 2>/dev/null; printf "status=%s" "$?"' native
 
+check "an escaped quote matches a literal suffix" "abc" \
+    "v=\"abcd'\"; printf '%s' \"\${v%d\\'}\"" 'command file stdin'
 check_tree "a computed substring offset reads its parsed value" "bc" 'v=abc; i=1; printf "%s" "${v:$i}"' native
 
 check_tree "a descriptor moves after duplication" 'msg

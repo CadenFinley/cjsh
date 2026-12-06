@@ -2202,10 +2202,11 @@ std::string ShellScriptInterpreter::expand_match_word(const syntax::Word& word,
     std::string result;
     const auto append = [&](const std::string& value, bool quoted) {
         for (const char ch : value) {
-            if (pattern && quoted &&
-                (std::string_view("*?[]\\").find(ch) != std::string_view::npos ||
-                 (config::extglob_enabled &&
-                  std::string_view("+@!()|").find(ch) != std::string_view::npos))) {
+            if (pattern &&
+                (ch == '\'' || ch == '"' ||
+                 (quoted && (std::string_view("*?[]\\").find(ch) != std::string_view::npos ||
+                             (config::extglob_enabled &&
+                              std::string_view("+@!()|").find(ch) != std::string_view::npos))))) {
                 result += '\\';
             }
             result += ch;
