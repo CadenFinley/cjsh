@@ -164,10 +164,6 @@ std::string sanitize_command_substitutions_for_validation(const std::string& inp
     return output;
 }
 
-std::vector<std::string> sanitize_lines_for_validation(const std::vector<std::string>& lines) {
-    return lines;
-}
-
 bool starts_with_keyword_token(const std::string& line, const std::string& keyword) {
     return parser_starts_with_keyword_token(line, keyword, true);
 }

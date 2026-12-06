@@ -45,12 +45,14 @@
 #include "command_lookup.h"
 #include "error_out.h"
 #include "external_sub_completions.h"
+#include "grammar_rules.h"
 #include "interpreter.h"
 #include "isocline.h"
 #include "pipeline_status_utils.h"
 #include "shell.h"
 #include "shell_env.h"
 #include "suggestion_utils.h"
+#include "syntax_parser.h"
 #include "validation/command_analysis.h"
 
 namespace status_line {
@@ -777,7 +779,20 @@ std::string build_cjsh_status_reporting_message(Shell* shell, const std::string&
 
     std::vector<ShellScriptInterpreter::SyntaxError> errors;
     try {
-        errors = interpreter->validate_comprehensive_syntax(lines);
+        if (current_input.find('\n') == std::string::npos) {
+            errors = interpreter->validate_comprehensive_syntax(lines);
+        } else {
+            syntax::Parser parser(current_input, syntax::current_grammar_rules());
+            while (parser.next_complete_command()) {
+            }
+            errors = interpreter->validate_variable_usage(lines);
+        }
+    } catch (const syntax::SyntaxError& ex) {
+        syntax::Parser parser(current_input, syntax::current_grammar_rules());
+        const size_t line_number = parser.line_of(ex.offset());
+        const std::string line =
+            line_number > 0 && line_number <= lines.size() ? lines[line_number - 1] : std::string{};
+        errors.emplace_back(line_number, ex.what(), line);
     } catch (const std::exception& ex) {
         std::string failure_message = "Validation failed: ";
         (void)failure_message.append(sanitize_for_status(ex.what()));

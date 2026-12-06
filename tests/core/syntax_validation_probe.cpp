@@ -29,7 +29,9 @@
 #include <iomanip>
 #include <iostream>
 #include <memory>
+#include <sstream>
 #include <string>
+#include <vector>
 #include "interpreter.h"
 #include "shell.h"
 #include "shell_env.h"
@@ -45,7 +47,11 @@ int main(int argc, char** argv) {
     shell->set_interactive_mode(false);
     auto* interpreter = shell->get_interpreter();
     for (int i = 1; i < argc; ++i) {
-        auto lines = interpreter->parse_into_lines(argv[i]);
+        std::istringstream input(argv[i]);
+        std::vector<std::string> lines;
+        for (std::string line; std::getline(input, line);) {
+            lines.push_back(std::move(line));
+        }
         std::cout << "INPUT " << std::quoted(argv[i]) << '\n';
         for (const auto& line : lines) {
             std::cout << "LINE " << std::quoted(line) << '\n';

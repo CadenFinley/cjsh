@@ -32,23 +32,44 @@
 #include <cstdio>
 #include <locale>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include "command_analysis.h"
 #include "error_out.h"
+#include "grammar_rules.h"
 #include "interpreter.h"
 #include "parser_utils.h"
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
+#include "syntax_parser.h"
 #include "test_support.h"
 #include "validation_common.h"
 
 std::unique_ptr<Shell> shell;
 
 namespace {
+
+bool syntax_accepts(const std::string& source) {
+    try {
+        (void)syntax::parse_program(source, syntax::current_grammar_rules());
+        return true;
+    } catch (const syntax::SyntaxError&) {
+        return false;
+    }
+}
+
+std::vector<std::string> source_lines(const std::string& source) {
+    std::istringstream input(source);
+    std::vector<std::string> lines;
+    for (std::string line; std::getline(input, line);) {
+        lines.push_back(std::move(line));
+    }
+    return lines;
+}
 
 // The time of one call of function, in seconds. A time check compares two inputs
 // on the same machine, so that a slow test machine does not change the result.
@@ -230,7 +251,7 @@ bool test_assignment_diagnostics() {
     };
     bool ok = true;
     for (const auto& script : defined) {
-        const auto lines = interpreter->parse_into_lines(script);
+        const auto lines = source_lines(script);
         ok = expect(interpreter->validate_variable_usage(lines).empty(),
                     ("assignments are recognized throughout command lists: " + script).c_str()) &&
              ok;
@@ -256,8 +277,8 @@ bool test_assignment_diagnostics() {
         ": # __audit_argument=1",
     };
     for (const auto& command : arguments) {
-        const auto errors = interpreter->validate_variable_usage(
-            interpreter->parse_into_lines(command + "\n: $__audit_argument"));
+        const auto errors =
+            interpreter->validate_variable_usage(source_lines(command + "\n: $__audit_argument"));
         ok = expect(errors.size() == 1 && errors.front().error_code == "VAR002" &&
                         errors.front().position.line_number == 2 &&
                         errors.front().message.find("__audit_argument") != std::string::npos,
@@ -279,7 +300,6 @@ bool test_assignment_diagnostics() {
 }
 
 bool test_inline_prime_loop_diagnostics() {
-    auto* interpreter = shell->get_interpreter();
     bool ok = true;
     for (const std::string suffix : {"", "\n     "}) {
         const std::string script =
@@ -287,12 +307,8 @@ bool test_inline_prime_loop_diagnostics() {
             "if [ $((n%d)) -eq 0 ]; then p=0; break; fi; d=$((d+1)); done; "
             "[ $p -eq 1 ] && printf '%s ' \"$n" +
             suffix + "\"; done; echo";
-        const auto lines = interpreter->parse_into_lines(script);
-        ok = expect(!interpreter->needs_additional_input(lines),
-                    "the prime loop is complete with either single-line or multiline quotes") &&
-             ok;
-        ok = expect(interpreter->validate_comprehensive_syntax(lines, false, false).empty(),
-                    "the prime loop has no advisory or blocking diagnostics") &&
+        ok = expect(syntax_accepts(script),
+                    "the syntax tree accepts the prime loop with either quote layout") &&
              ok;
     }
     return ok;
@@ -330,13 +346,10 @@ bool test_control_validator_filter() {
 
 bool test_literal_control_keywords() {
     auto* interpreter = shell->get_interpreter();
-    const std::string marker_text = subst_literal_start() + "hidden" + subst_literal_end() +
-                                    noenv_start_plain() + "hidden" + noenv_end_plain();
-    const std::vector<std::string> lines = {
-        "prefix " + marker_text + " tail",
-    };
-    bool ok = expect(shell_validation::internal::sanitize_lines_for_validation(lines) == lines,
-                     "validation preserves literal marker-shaped bytes");
+    const std::string marker_text =
+        std::string("\x1E__SUBST_LITERAL_START__\x1Ehidden\x1E__SUBST_LITERAL_END__\x1E") +
+        "__NOENV_START__hidden__NOENV_END__";
+    bool ok = true;
     const std::string input = "echo " + marker_text + " $(echo if)";
     const std::string expected = "echo " + marker_text + " $(" + substitution_placeholder() + ")";
     ok = expect(shell_validation::internal::sanitize_command_substitutions_for_validation(input) ==
@@ -398,12 +411,8 @@ bool test_unexpected_then() {
              "[ 1 -eq 1 ]; then :; fi",
              "if true; then :; fi; true; then :; fi",
          }) {
-        const auto lines = interpreter->parse_into_lines(script);
-        ok = expect(interpreter->has_syntax_errors(lines, false),
-                    "unexpected then blocks execution in every layout") &&
-             ok;
-        ok = expect(!interpreter->needs_additional_input(lines),
-                    "a malformed completed conditional does not request more input") &&
+        ok = expect(!syntax_accepts(script),
+                    "the syntax tree rejects an unexpected then in every layout") &&
              ok;
     }
     for (const auto& script : {
@@ -424,7 +433,7 @@ bool test_unexpected_then() {
              "cat <<EOF\nf [ 1 -eq 1 ]; then\nEOF",
          }) {
         ok = expect(
-                 !interpreter->has_syntax_errors(interpreter->parse_into_lines(script), false),
+                 syntax_accepts(script),
                  ("valid conditional and literal keywords remain accepted: " + std::string(script))
                      .c_str()) &&
              ok;

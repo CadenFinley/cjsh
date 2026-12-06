@@ -67,7 +67,6 @@ using validation_internal::IterationAction;
 using validation_internal::quote_state_at;
 using validation_internal::QuoteState;
 using validation_internal::sanitize_command_substitutions_for_validation;
-using validation_internal::sanitize_lines_for_validation;
 using validation_internal::starts_with_keyword_token;
 using validation_internal::tokenize_whitespace;
 
@@ -550,8 +549,7 @@ void push_function_context(
 std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validate_script_syntax(
     const std::vector<std::string>& lines, bool in_function_body) {
     std::vector<SyntaxError> errors;
-    std::vector<std::string> sanitized_lines =
-        sanitize_lines_for_validation(merge_command_group_lines(lines));
+    std::vector<std::string> sanitized_lines = merge_command_group_lines(lines);
 
     if (auto error = find_unexpected_then(sanitized_lines)) {
         errors.push_back(std::move(*error));

@@ -134,11 +134,6 @@ bool decode_dollar_single_quote(std::string_view text, size_t start, size_t& end
     return false;
 }
 
-const std::string& subst_literal_start() {
-    static const std::string kValue = "\x1E__SUBST_LITERAL_START__\x1E";
-    return kValue;
-}
-
 size_t posix_parameter_name_end(std::string_view expression) {
     if (expression.empty()) {
         return std::string_view::npos;
@@ -174,41 +169,6 @@ size_t posix_parameter_name_end(std::string_view expression) {
         return end;
     }
     return std::string_view::npos;
-}
-
-const std::string& subst_literal_end() {
-    static const std::string kValue = "\x1E__SUBST_LITERAL_END__\x1E";
-    return kValue;
-}
-
-const std::string& noenv_start() {
-    static const std::string kValue = "\x1E__NOENV_START__\x1E";
-    return kValue;
-}
-
-const std::string& noenv_end() {
-    static const std::string kValue = "\x1E__NOENV_END__\x1E";
-    return kValue;
-}
-
-const std::string& subst_literal_start_plain() {
-    static const std::string kValue = "__SUBST_LITERAL_START__";
-    return kValue;
-}
-
-const std::string& subst_literal_end_plain() {
-    static const std::string kValue = "__SUBST_LITERAL_END__";
-    return kValue;
-}
-
-const std::string& noenv_start_plain() {
-    static const std::string kValue = "__NOENV_START__";
-    return kValue;
-}
-
-const std::string& noenv_end_plain() {
-    static const std::string kValue = "__NOENV_END__";
-    return kValue;
 }
 
 const std::string& substitution_placeholder() {
@@ -1125,70 +1085,6 @@ bool has_line_continuation_suffix(const std::string& text, bool trim_newlines) {
     }
 
     return (slash_count % 2) == 1;
-}
-
-std::pair<std::string, bool> strip_noenv_sentinels(const std::string& s) {
-    if (s.find('\x1E') == std::string::npos) {
-        return {s, false};
-    }
-    const std::string& start = noenv_start();
-    const std::string& end = noenv_end();
-
-    bool changed = false;
-    std::string result;
-    result.reserve(s.size());
-
-    for (size_t i = 0; i < s.size();) {
-        if (s.compare(i, start.size(), start) == 0) {
-            i += start.size();
-            changed = true;
-            continue;
-        }
-        if (s.compare(i, end.size(), end) == 0) {
-            i += end.size();
-            changed = true;
-            continue;
-        }
-        result += s[i];
-        ++i;
-    }
-
-    if (!changed) {
-        return {s, false};
-    }
-
-    return {result, true};
-}
-
-bool strip_subst_literal_markers(std::string& value) {
-    if (value.find('\x1E') == std::string::npos) {
-        return false;
-    }
-    const std::string& start = subst_literal_start();
-    const std::string& end = subst_literal_end();
-
-    bool changed = false;
-    std::string result;
-    result.reserve(value.size());
-
-    for (size_t i = 0; i < value.size();) {
-        if (value.compare(i, start.size(), start) == 0) {
-            i += start.size();
-            changed = true;
-        } else if (value.compare(i, end.size(), end) == 0) {
-            i += end.size();
-            changed = true;
-        } else {
-            result += value[i];
-            ++i;
-        }
-    }
-
-    if (changed) {
-        value = std::move(result);
-    }
-
-    return changed;
 }
 
 namespace {

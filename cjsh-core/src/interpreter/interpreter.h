@@ -64,7 +64,6 @@ class ShellScriptInterpreter {
     void set_error_source(const std::string& source);
     const std::string& get_error_source() const;
 
-    std::vector<std::string> parse_into_lines(const std::string& script);
     // Run each complete command of the source in turn. The syntax tree decides
     // where each one ends and which branches to execute.
     // FIRST_LINE counts the lines before source, for error line numbers. With

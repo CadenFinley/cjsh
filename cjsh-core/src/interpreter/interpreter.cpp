@@ -58,7 +58,6 @@
 
 #include "arithmetic_evaluator.h"
 #include "builtin.h"
-#include "command_substitution_evaluator.h"
 #include "coproc_command.h"
 #include "error_out.h"
 #include "exec.h"
@@ -73,7 +72,6 @@
 #include "parser.h"
 #include "parser_utils.h"
 #include "pipeline_status_utils.h"
-#include "quote_info.h"
 #include "readonly_command.h"
 #include "redirection_utils.h"
 #include "shell.h"
@@ -82,7 +80,6 @@
 #include "signal_handler.h"
 #include "string_utils.h"
 #include "suggestion_utils.h"
-#include "tokenizer.h"
 #include "variable_manager.h"
 #include "wait_status_utils.h"
 
@@ -479,64 +476,6 @@ int ShellScriptInterpreter::handle_runtime_exception(const std::string& text,
                                   suggestions, status);
 }
 
-namespace {
-
-// The value of ${...} goes back into the command text, where its quotes are still
-// syntax. Its words are already expanded, so an operator outside quotes is data.
-std::string escape_unquoted_operators(const std::string& value) {
-    std::string out;
-    out.reserve(value.size());
-    char quote = '\0';
-    int group_depth = 0;
-    for (size_t i = 0; i < value.size(); ++i) {
-        const char ch = value[i];
-        if (ch == '\\' && quote != '\'' && i + 1 < value.size()) {
-            out.append(value, i, 2);
-            ++i;
-            continue;
-        }
-        // An extglob group keeps its parentheses and | as a pattern.
-        const bool opens_group =
-            ch == '(' && i > 0 && std::strchr("?*+@!", value[i - 1]) != nullptr;
-        if (quote != '\0') {
-            quote = ch == quote ? '\0' : quote;
-        } else if (ch == '\'' || ch == '"') {
-            quote = ch;
-        } else if (opens_group || (group_depth > 0 && (ch == '(' || ch == '|'))) {
-            ++group_depth;
-            group_depth -= ch == '|' ? 1 : 0;
-        } else if (group_depth > 0 && ch == ')') {
-            --group_depth;
-        } else if (std::strchr("|&;<>()", ch) != nullptr) {
-            // The legacy tokenizer reads an escaped > as a redirection, but not a quoted one.
-            out += '\'';
-            out += ch;
-            out += '\'';
-            continue;
-        }
-        out += ch;
-    }
-    return out;
-}
-
-}  // namespace
-
-int ShellScriptInterpreter::execute_arithmetic_command(const std::string& expression, bool negate) {
-    if (config::is_posix_mode()) {
-        print_error({ErrorType::SYNTAX_ERROR,
-                     "arithmetic",
-                     "arithmetic commands are disabled in POSIX mode",
-                     {}});
-        return cjsh_env::posix_error_exit(2);
-    }
-    std::string expanded = expand_all_substitutions(expression);
-    if (parser != nullptr) {
-        parser->expand_env_vars(expanded);
-    }
-    const bool nonzero = evaluate_arithmetic_expression(expanded) != 0;
-    return set_last_status(nonzero != negate ? 0 : 1);
-}
-
 ShellScriptInterpreter::ShellScriptInterpreter() : parser(nullptr) {
 }
 
@@ -565,13 +504,6 @@ int ShellScriptInterpreter::block_depth() {
 
 bool ShellScriptInterpreter::parameter_expansion_failed() {
     return g_parameter_expansion_fatal_error;
-}
-
-std::vector<std::string> ShellScriptInterpreter::parse_into_lines(const std::string& script) {
-    if (!parser) {
-        return {};
-    }
-    return parser->parse_into_lines(script);
 }
 
 ShellScriptInterpreter::SyntaxError::SyntaxError(size_t line_num, const std::string& msg,
@@ -1022,111 +954,8 @@ std::string ShellScriptInterpreter::expand_parameter_expression(
         return variable_manager.get_array_keys(name);
     };
 
-    auto word_expander = [this](const std::string& word) -> std::string {
-        std::string expanded = expand_all_substitutions(word);
-        std::string value;
-        size_t start = 0;
-        bool single = false;
-        for (size_t i = 0; i <= expanded.size(); ++i) {
-            if (i != expanded.size() && (expanded[i] != '\'' || is_char_escaped(expanded, i))) {
-                continue;
-            }
-            std::string part = expanded.substr(start, i - start);
-            if (!single) {
-                parser->expand_env_vars_selective(part);
-            }
-            value += part;
-            if (i < expanded.size()) {
-                value += '\'';
-            }
-            single = !single;
-            start = i + 1;
-        }
-        expanded = std::move(value);
-        (void)strip_subst_literal_markers(expanded);
-        expanded = strip_noenv_sentinels(expanded).first;
-
-        if (!word.empty() && word[0] == '~' && (word.size() == 1 || word[1] == '/')) {
-            std::string home = get_variable_value("HOME");
-            if (!home.empty()) {
-                expanded = home + expanded.substr(1);
-            }
-        }
-        return expanded;
-    };
-
-    auto value_word_expander = [this, quoted, &word_expander,
-                                &operand_expander](const std::string& word) {
-        if (operand_expander) {
-            return operand_expander(word);
-        }
-        if (!config::is_posix_mode() || !quoted) {
-            return word_expander(word);
-        }
-        std::string source = expand_all_substitutions(word);
-        std::string value;
-        std::string part;
-        char quote = '\0';
-        auto flush = [&] {
-            if (quote != '\'') {
-                parser->expand_env_vars_selective(part);
-            }
-            (void)strip_subst_literal_markers(part);
-            value += strip_noenv_sentinels(part).first;
-            part.clear();
-        };
-        for (size_t i = 0; i < source.size(); ++i) {
-            const bool substitution =
-                source.compare(i, subst_literal_start().size(), subst_literal_start()) == 0;
-            const auto& begin_marker = substitution ? subst_literal_start() : noenv_start();
-            const auto& end_marker = substitution ? subst_literal_end() : noenv_end();
-            if (source.compare(i, begin_marker.size(), begin_marker) == 0) {
-                const size_t end = source.find(end_marker, i + begin_marker.size());
-                if (end != std::string::npos) {
-                    flush();
-                    std::string content =
-                        strip_noenv_sentinels(
-                            source.substr(i + begin_marker.size(), end - i - begin_marker.size()))
-                            .first;
-                    if (quote == '"') {
-                        std::string decoded;
-                        for (size_t j = 0; j < content.size(); ++j) {
-                            if (content[j] == '\\' && j + 1 < content.size() &&
-                                (content[j + 1] == '\\' || content[j + 1] == '"')) {
-                                ++j;
-                            }
-                            decoded += content[j];
-                        }
-                        content = std::move(decoded);
-                    }
-                    value += content;
-                    i = end + end_marker.size() - 1;
-                    continue;
-                }
-            }
-            char ch = source[i];
-            if (ch == '\\' && quote != '\'' && i + 1 < source.size()) {
-                char next = source[++i];
-                if (next == '$') {
-                    part += '\\';
-                }
-                if (quote == '"' && std::string("$`\"\\\n").find(next) == std::string::npos) {
-                    part += '\\';
-                }
-                if (next != '\n') {
-                    part += next;
-                }
-                continue;
-            }
-            if ((ch == '\'' || ch == '"') && (quote == '\0' || quote == ch)) {
-                flush();
-                quote = quote == '\0' ? ch : '\0';
-            } else {
-                part += ch;
-            }
-        }
-        flush();
-        return value;
+    auto value_word_expander = [&operand_expander](const std::string& word) {
+        return operand_expander ? operand_expander(word) : word;
     };
 
     auto indirect_reader = [this](const std::string& name) -> std::string {
@@ -1139,7 +968,7 @@ std::string ShellScriptInterpreter::expand_parameter_expression(
         [this](const std::string& text, const std::string& pattern, bool longest) {
             return pattern_matcher.match_end_positions(text, pattern, longest);
         },
-        pattern_expander ? pattern_expander : word_expander);
+        pattern_expander ? pattern_expander : [](const std::string& pattern) { return pattern; });
     return evaluator.expand(param_expr, name_end);
 }
 
@@ -1208,236 +1037,4 @@ void ShellScriptInterpreter::pop_source_scope() {
 
 bool ShellScriptInterpreter::in_source_scope() const {
     return source_depth > 0;
-}
-
-// expand command substitutions before arithmetic and parameter expressions, while
-// preserving quote/protection markers needed by later parser expansion. remember
-// substitution status separately for a surrounding assignment-only command.
-std::string ShellScriptInterpreter::expand_all_substitutions(const std::string& input,
-                                                             bool command_context) {
-    auto substitution_executor = [&](const std::string& command) {
-        if (shell && shell->get_shell_option(ShellOption::Errtrace)) {
-            return shell->execute(command);
-        }
-        return execute_source(command);
-    };
-    CommandSubstitutionEvaluator cmd_subst_evaluator(
-        CommandSubstitutionEvaluator::create_command_executor(substitution_executor));
-
-    auto expansion_result = cmd_subst_evaluator.expand_substitutions(input);
-    if (!expansion_result.exit_codes.empty()) {
-        last_substitution_exit_status = expansion_result.exit_codes.back();
-        pending_assignment_exit_status = last_substitution_exit_status;
-    } else {
-        last_substitution_exit_status.reset();
-    }
-    std::string result = expansion_result.text;
-
-    std::string out;
-    out.reserve(result.size());
-
-    bool in_quotes = false;
-    char q = '\0';
-    bool escaped = false;
-
-    auto append_protected_substitution_output = [&](size_t& index, const std::string& start_marker,
-                                                    const std::string& end_marker) {
-        if (result.compare(index, start_marker.size(), start_marker) != 0) {
-            return false;
-        }
-
-        size_t end = result.find(end_marker, index + start_marker.size());
-        if (end == std::string::npos) {
-            return false;
-        }
-
-        size_t end_after_marker = end + end_marker.size();
-        (void)out.append(result, index, end_after_marker - index);
-        index = end_after_marker - 1;
-        return true;
-    };
-
-    for (size_t i = 0; i < result.size(); ++i) {
-        // long expansion scans need signal safe points too. unwind through the
-        // internal status exception because this function returns text, not a status.
-        if ((i & 255U) == 0U) {
-            check_expansion_signals();
-        }
-
-        // output already protected by substitution is data, not fresh shell syntax.
-        // copy it intact rather than evaluating embedded dollar expressions again.
-        if (append_protected_substitution_output(i, noenv_start(), noenv_end()) ||
-            append_protected_substitution_output(i, subst_literal_start(), subst_literal_end())) {
-            continue;
-        }
-
-        char c = result[i];
-
-        if (escaped) {
-            out += '\\';
-            out += c;
-            escaped = false;
-            continue;
-        }
-
-        if (c == '\\' && (!in_quotes || q != '\'')) {
-            escaped = true;
-            continue;
-        }
-
-        if ((c == '"' || c == '\'') && (!in_quotes)) {
-            in_quotes = true;
-            q = c;
-            out += c;
-            continue;
-        }
-        if (in_quotes && c == q) {
-            in_quotes = false;
-            q = '\0';
-            out += c;
-            continue;
-        }
-
-        if (!in_quotes || q == '"') {
-            if (c == '$' && i + 2 < result.size() && result[i + 1] == '(' && result[i + 2] == '(') {
-                size_t inner_start = i + 3;
-                int depth = 1;
-                size_t j = inner_start;
-                bool found = false;
-
-                for (; j < result.size(); ++j) {
-                    if (j + 1 < result.size() && result[j] == '(' && result[j - 1] != '\\') {
-                        depth++;
-                    } else if (result[j] == ')' && (j == 0 || result[j - 1] != '\\')) {
-                        depth--;
-                        if (depth == 0 && j + 1 < result.size() && result[j + 1] == ')') {
-                            found = true;
-                            break;
-                        }
-                    }
-                }
-
-                if (found) {
-                    size_t expr_len = (j > inner_start) ? (j - inner_start) : 0;
-                    std::string expr = result.substr(inner_start, expr_len);
-
-                    std::string expanded_expr;
-                    for (size_t k = 0; k < expr.size(); ++k) {
-                        if (expr[k] == '$' && k + 1 < expr.size()) {
-                            if (isdigit(expr[k + 1])) {
-                                std::string param_name(1, expr[k + 1]);
-                                expanded_expr += get_variable_value(param_name);
-                                k++;
-                            } else if (isalpha(expr[k + 1]) || expr[k + 1] == '_') {
-                                size_t var_start = k + 1;
-                                size_t var_end = var_start;
-                                while (var_end < expr.size() &&
-                                       (isalnum(expr[var_end]) || expr[var_end] == '_')) {
-                                    var_end++;
-                                }
-                                std::string var_name = expr.substr(var_start, var_end - var_start);
-                                expanded_expr += get_variable_value(var_name);
-                                k = var_end - 1;
-                            } else if (expr[k + 1] == '{') {
-                                size_t close_brace = expr.find('}', k + 2);
-                                if (close_brace != std::string::npos) {
-                                    std::string var_name =
-                                        expr.substr(k + 2, close_brace - (k + 2));
-                                    expanded_expr += get_variable_value(var_name);
-                                    k = close_brace;
-                                } else {
-                                    expanded_expr += expr[k];
-                                }
-                            } else if (expr[k + 1] == '(' && k + 2 < expr.size() &&
-                                       expr[k + 2] == '(') {
-                                int nested_depth = 1;
-                                size_t nested_start = k + 3;
-                                size_t nested_end = nested_start;
-                                for (; nested_end < expr.size(); ++nested_end) {
-                                    if (expr[nested_end] == '(' &&
-                                        (nested_end == 0 || expr[nested_end - 1] != '\\')) {
-                                        nested_depth++;
-                                    } else if (expr[nested_end] == ')' &&
-                                               (nested_end == 0 || expr[nested_end - 1] != '\\')) {
-                                        nested_depth--;
-                                        if (nested_depth == 0 && nested_end + 1 < expr.size() &&
-                                            expr[nested_end + 1] == ')') {
-                                            std::string nested_expr = expr.substr(
-                                                nested_start, nested_end - nested_start);
-                                            try {
-                                                expanded_expr += std::to_string(
-                                                    evaluate_arithmetic_expression(nested_expr));
-                                            } catch (...) {
-                                                expanded_expr += '0';
-                                            }
-                                            k = nested_end + 1;
-                                            break;
-                                        }
-                                    }
-                                }
-                            } else {
-                                expanded_expr += expr[k];
-                            }
-                        } else {
-                            expanded_expr += expr[k];
-                        }
-                    }
-
-                    try {
-                        const std::string value =
-                            std::to_string(evaluate_arithmetic_expression(expanded_expr));
-                        const bool posix = config::is_posix_mode();
-                        // A standalone scalar assignment skips field splitting.
-                        const bool scalar_assignment =
-                            posix && command_context && !in_quotes && j + 2 == result.size() &&
-                            !out.empty() && out.back() == '=' &&
-                            is_valid_identifier(out.substr(0, out.size() - 1));
-                        if (posix && !scalar_assignment) {
-                            CommandSubstitutionEvaluator::append_substitution_result(
-                                value, in_quotes, out);
-                        } else {
-                            out += value;
-                        }
-                    } catch (const std::runtime_error& e) {
-                        throw std::runtime_error(std::string(e.what()) + " while evaluating $((" +
-                                                 expr + "))");
-                    }
-                    i = j + 1;
-                    continue;
-                }
-            }
-
-            if (c == '$' && i + 1 < result.size() && result[i + 1] == '{') {
-                size_t j = 0;
-                const bool found = parser_find_matching_parameter_expansion_end(result, i + 1, j);
-
-                if (found) {
-                    std::string param_expr = result.substr(i + 2, j - (i + 2));
-                    std::string expanded_result =
-                        expand_parameter_expression(param_expr, in_quotes);
-
-                    const size_t operator_pos = posix_parameter_name_end(param_expr);
-                    const bool quoted_default =
-                        operator_pos != std::string::npos && operator_pos < param_expr.size() &&
-                        std::string(":-+=?").find(param_expr[operator_pos]) != std::string::npos &&
-                        param_expr.find_first_of("\"'") != std::string::npos;
-                    if (config::is_posix_mode() && (in_quotes || !quoted_default)) {
-                        CommandSubstitutionEvaluator::append_substitution_result(expanded_result,
-                                                                                 in_quotes, out);
-                    } else {
-                        out += in_quotes ? expanded_result
-                                         : escape_unquoted_operators(expanded_result);
-                    }
-                    i = j;
-                    continue;
-                } else {
-                    throw std::runtime_error("syntax error near unexpected token '{'");
-                }
-            }
-        }
-
-        out += c;
-    }
-
-    return out;
 }

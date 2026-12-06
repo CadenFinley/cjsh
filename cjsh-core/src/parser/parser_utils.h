@@ -60,14 +60,6 @@ std::optional<ParserControlToken> parse_parser_control_token(std::string_view to
 bool parser_control_token_is_opening(ParserControlToken token);
 bool parser_control_token_is_closing(ParserControlToken token);
 
-const std::string& subst_literal_start();
-const std::string& subst_literal_end();
-const std::string& noenv_start();
-const std::string& noenv_end();
-const std::string& subst_literal_start_plain();
-const std::string& subst_literal_end_plain();
-const std::string& noenv_start_plain();
-const std::string& noenv_end_plain();
 const std::string& substitution_placeholder();
 
 std::string trim_trailing_whitespace(const std::string& s);
@@ -132,8 +124,6 @@ struct HereDocHeader {
 bool parse_here_doc_header(std::string_view text, size_t operator_pos, HereDocHeader& header_out);
 std::string trim_here_doc_compare_line(const std::string& line);
 bool has_line_continuation_suffix(const std::string& text, bool trim_newlines = false);
-std::pair<std::string, bool> strip_noenv_sentinels(const std::string& s);
-bool strip_subst_literal_markers(std::string& value);
 
 bool is_hex_digit(char c);
 int from_hex_digit(char c);
