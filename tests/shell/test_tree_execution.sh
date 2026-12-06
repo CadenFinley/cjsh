@@ -113,11 +113,17 @@ f} prefix ${f:\
 +$(printf 'x')}
 echo "quoted${g:-\
 $(printf 'y')}"
+v='a*bcd'
+printf '<%s>\n' "${v#a\
+\*b}" "${v%\
+cd}"
 EOF
 expected='foo
 prefix
 x
-quotedy'
+quotedy
+<cd>
+<a*b>'
 for dialect in "" --posix; do
     actual=$("$CJSH_PATH" --no-config $dialect "$work/parameter-continuation.sh" 2>&1)
     if [ "$actual" = "$expected" ]; then
