@@ -700,6 +700,7 @@ ProcessSubstitutionResources setup_process_substitutions(Command& cmd) {
         }
         // Replace each field from right to left to preserve its original byte offsets.
         std::vector<size_t> order;
+        order.reserve(cmd.process_substitutions.size());
         for (size_t i = 0; i < cmd.process_substitutions.size(); ++i) {
             order.push_back(i);
         }
