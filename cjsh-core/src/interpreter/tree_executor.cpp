@@ -1501,6 +1501,73 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
                     }
                     return matched ? 0 : 1;
                 }
+                if (args.size() > right && args[op] == "=~") {
+                    size_t operator_word = command.words.size();
+                    for (size_t i = 0; i < command.words.size(); ++i) {
+                        const auto span = command.words[i].span;
+                        if (source.substr(span.begin, span.end - span.begin) == "=~") {
+                            operator_word = i;
+                            break;
+                        }
+                    }
+                    if (operator_word + 1 < command.words.size()) {
+                        const size_t first = operator_word + 1;
+                        size_t last = first;
+                        while (last < command.words.size()) {
+                            const auto span = command.words[last].span;
+                            const auto text = source.substr(span.begin, span.end - span.begin);
+                            if (text == "&&" || text == "||") {
+                                break;
+                            }
+                            ++last;
+                        }
+                        std::string regex;
+                        size_t cursor = command.words[first].span.begin;
+                        for (size_t i = first; i < last; ++i) {
+                            const auto& word = command.words[i];
+                            regex.append(source.substr(cursor, word.span.begin - cursor));
+                            if (word.parts.empty()) {
+                                regex.append(source.substr(word.span.begin,
+                                                           word.span.end - word.span.begin));
+                            } else {
+                                for (size_t part_index = 0; part_index < word.parts.size();
+                                     ++part_index) {
+                                    const auto& part = word.parts[part_index];
+                                    const auto part_text = source.substr(
+                                        part.span.begin, part.span.end - part.span.begin);
+                                    if (part.kind == syntax::WordPartKind::Literal &&
+                                        part_text == "$" && part_index + 1 < word.parts.size() &&
+                                        word.parts[part_index + 1].kind ==
+                                            syntax::WordPartKind::DoubleQuoted &&
+                                        part.span.end == word.parts[part_index + 1].span.begin) {
+                                        continue;
+                                    }
+                                    std::string value;
+                                    (void)expand_value_part(part, source, false, value);
+                                    const bool quoted =
+                                        part.kind == syntax::WordPartKind::SingleQuoted ||
+                                        part.kind == syntax::WordPartKind::DoubleQuoted ||
+                                        part.kind == syntax::WordPartKind::DollarSingleQuoted ||
+                                        part.kind == syntax::WordPartKind::Escape;
+                                    for (const char ch : value) {
+                                        if (quoted &&
+                                            std::string_view("\\.^$|()[]{}*+?").find(ch) !=
+                                                std::string_view::npos) {
+                                            regex += '\\';
+                                        }
+                                        regex += ch;
+                                    }
+                                }
+                            }
+                            cursor = word.span.end;
+                        }
+                        std::vector<std::string> regex_args{"[[", args[left], "=~",
+                                                            std::move(regex), "]]"};
+                        const int result = runtime_commands::execute_runtime_command(
+                            regex_args, shell.get());
+                        return negate ? (result == 0 ? 1 : 0) : result;
+                    }
+                }
                 args.emplace_back("]]");
                 return runtime_commands::execute_runtime_command(args, shell.get());
             };
@@ -1741,6 +1808,11 @@ bool value_part_supported(const syntax::WordPart& part, std::string_view source,
                                [&](const syntax::WordPart& inner) {
                                    return value_part_supported(inner, source, true);
                                });
+        case syntax::WordPartKind::ExtendedGlob:
+            return config::extglob_enabled && !quoted &&
+                   std::all_of(part.parts.begin(), part.parts.end(), [&](const auto& child) {
+                       return value_part_supported(child, source, false);
+                   });
         case syntax::WordPartKind::Parameter:
             return std::all_of(part.parts.begin(), part.parts.end(), [&](const auto& child) {
                 return value_part_supported(child, source, quoted);
@@ -1990,6 +2062,21 @@ bool ShellScriptInterpreter::expand_value_part(const syntax::WordPart& part,
                 out += ch;
                 ++pos;
             }
+            return true;
+        }
+        case syntax::WordPartKind::ExtendedGlob: {
+            out += '(';
+            size_t pos = part.span.begin + 1;
+            const size_t end = part.span.end - 1;
+            for (const auto& child : part.parts) {
+                out.append(source.substr(pos, child.span.begin - pos));
+                if (!expand_value_part(child, source, quoted, out)) {
+                    return false;
+                }
+                pos = child.span.end;
+            }
+            out.append(source.substr(pos, end - pos));
+            out += ')';
             return true;
         }
         case syntax::WordPartKind::Parameter: {

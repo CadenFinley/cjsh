@@ -78,6 +78,18 @@ else
     fail_test "double bracket string inequality"
 fi
 
+if "$CJSH_PATH" -c "[[ 'bar' =~ foo|bar ]] && [[ a =~ c|a ]]"; then
+    pass_test "regex alternation keeps an unquoted pipe"
+else
+    fail_test "regex alternation keeps an unquoted pipe"
+fi
+
+if "$CJSH_PATH" -c "[[ '|' =~ \$\"|\" ]]"; then
+    pass_test "localized double quotes keep a literal regex pipe"
+else
+    fail_test "localized double quotes keep a literal regex pipe"
+fi
+
 if "$CJSH_PATH" -c "shopt -s extglob
 prefix=no
 [[ --no-long-option == --@(help|\$prefix-@(long|short)-'option') ]] &&
@@ -85,6 +97,14 @@ prefix=no
     pass_test "mixed quotes and variables in an extended glob"
 else
     fail_test "mixed quotes and variables in an extended glob"
+fi
+
+if "$CJSH_PATH" -c "shopt -s extglob
+g=--@(help|verbose)
+[[ --help == \$g ]] && [[ --verbose == \$g ]]"; then
+    pass_test "extended glob assignment remains a pattern in a test"
+else
+    fail_test "extended glob assignment remains a pattern in a test"
 fi
 
 comparison_dir=$(mktemp -d) || exit 1
