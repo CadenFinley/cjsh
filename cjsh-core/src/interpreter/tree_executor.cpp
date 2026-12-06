@@ -49,6 +49,7 @@
 #include <utility>
 #include <vector>
 
+#include "cjsh_filesystem.h"
 #include "command_substitution_evaluator.h"
 #include "control_flow.h"
 #include "coproc_command.h"
@@ -1767,8 +1768,12 @@ std::string_view tilde_prefix(const syntax::Word& word, std::string_view source)
 }
 
 std::optional<std::string> tilde_home(std::string_view prefix) {
-    if (prefix == "~" && cjsh_env::shell_variable_is_set("HOME")) {
-        return cjsh_env::get_shell_variable_value("HOME");
+    if (prefix == "~") {
+        if (cjsh_env::shell_variable_is_set("HOME")) {
+            return cjsh_env::get_shell_variable_value("HOME");
+        }
+        const auto& home = cjsh_filesystem::g_user_home_path();
+        return home.empty() ? std::nullopt : std::optional<std::string>(home.string());
     }
     if (prefix.size() > 1) {
         if (const passwd* entry = getpwnam(std::string(prefix.substr(1)).c_str())) {
@@ -2644,7 +2649,7 @@ bool word_fields_supported(const syntax::Word& word, std::string_view source) {
                             return std::isalnum(static_cast<unsigned char>(ch)) != 0 || ch == '_' ||
                                    ch == '.' || ch == '-';
                         }) &&
-            (tilde.size() > 1 || cjsh_env::shell_variable_is_set("HOME")) && tilde != "~-";
+            tilde != "~-";
         if (!ends_in_part || !name_ok) {
             return false;
         }
