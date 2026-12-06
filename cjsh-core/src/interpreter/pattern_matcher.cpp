@@ -439,6 +439,32 @@ const CompiledPattern& compiled_pattern_for(const std::string& pattern,
 
 }  // namespace
 
+bool PatternMatcher::can_match_substitution(const std::string& pattern) {
+    if (pattern.find("[!]") == std::string::npos && pattern.find("[^]") == std::string::npos) {
+        return true;
+    }
+    // Bash counts the first ] after negation as the class end when it computes a fixed width.
+    // The matcher consumes the full class, so a fixed-width substitution cannot match it.
+    const auto& compiled = compiled_pattern_for(pattern, false);
+    for (const auto& sequence : compiled.alternatives) {
+        bool width_mismatch = false;
+        for (const auto& node : sequence) {
+            if (node.kind == PatternNodeKind::AnyString || node.kind == PatternNodeKind::ExtendedGroup) {
+                return true;
+            }
+            if (node.kind == PatternNodeKind::CharacterClass &&
+                (node.character_class.compare(0, 3, "[!]") == 0 ||
+                 node.character_class.compare(0, 3, "[^]") == 0)) {
+                width_mismatch = true;
+            }
+        }
+        if (!width_mismatch) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool PatternMatcher::matches_pattern(const std::string& text, const std::string& pattern,
                                      bool top_level_alternatives) const {
     const auto& compiled = compiled_pattern_for(pattern, top_level_alternatives);

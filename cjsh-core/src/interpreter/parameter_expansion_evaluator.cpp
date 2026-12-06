@@ -28,6 +28,7 @@
 
 #include "parameter_expansion_evaluator.h"
 #include "parser_utils.h"
+#include "pattern_matcher.h"
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
@@ -485,7 +486,7 @@ std::string ParameterExpansionEvaluator::pattern_substitute(const std::string& v
     if (anchor_prefix || anchor_suffix) {
         (void)pattern.erase(0, 1);
     }
-    if (pattern.empty()) {
+    if (pattern.empty() || !::PatternMatcher::can_match_substitution(pattern)) {
         return value;
     }
 

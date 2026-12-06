@@ -57,6 +57,12 @@ else
     exit 1
 fi
 
+OUT=$("$CJSH_PATH" -c 's=abc; for p in "[^]]" "[!]a]" "a[^]]" "[^]]*"; do echo "${s//$p/z}"; done')
+if [ "$OUT" != "$(printf '%s\n' abc abc abc z)" ]; then
+    echo "FAIL: negated bracket class in a substitution pattern (got: '$OUT')"
+    exit 1
+fi
+
 OUT=$("$CJSH_PATH" -c "var='hello world'; echo \${var^}" 2>&1)
 if [ "$OUT" = "Hello world" ]; then
     echo "PASS: uppercase first character"
