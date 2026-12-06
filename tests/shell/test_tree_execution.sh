@@ -188,6 +188,21 @@ else
     FAILED=$((FAILED + 1))
 fi
 
+actual=$("$CJSH_PATH" --no-config -c 'x=1; x+=2; printf "%s" "$x"')
+if [ "$actual" = "12" ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: standalone append produced <%s>\n' "$actual"
+    FAILED=$((FAILED + 1))
+fi
+actual=$("$CJSH_PATH" --no-config -c 'declare -A m; m["key with spaces"]=ok; m["key with spaces"]+=!; printf "%s" "${m[key with spaces]}"')
+if [ "$actual" = "ok!" ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: quoted associative target produced <%s>\n' "$actual"
+    FAILED=$((FAILED + 1))
+fi
+
 actual=$("$CJSH_PATH" --no-config -c 'a=(")" "" "two words"); a+=("("); printf "<%s>" "${a[0]}" "${a[1]}" "${a[2]}" "${a[3]}"')
 if [ "$actual" = "<)><><two words><(>" ]; then
     PASSED=$((PASSED + 1))

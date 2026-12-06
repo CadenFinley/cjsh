@@ -1753,11 +1753,7 @@ void Parser::reject_array_literal(const Word& word) const {
 }
 
 bool Parser::is_assignment(const Word& word) const {
-    if (word.parts.empty() || word.parts.front().kind != WordPartKind::Literal) {
-        return false;
-    }
-    const Span span = word.parts.front().span;
-    return assignment_equals(source_.substr(span.begin, span.end - span.begin),
+    return assignment_equals(source_.substr(word.span.begin, word.span.end - word.span.begin),
                              rules_.array_assignment)
         .has_value();
 }
