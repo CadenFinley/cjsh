@@ -1060,6 +1060,70 @@ hi
 same" 'cat <(echo a) | cat; f() { cat "$1"; }; f <(echo fn)
 while read l; do printf "<%s>" "$l"; done < <(printf "x\ny\n"); echo
 echo hi > >(cat); wait; diff <(seq 1 300) <(seq 1 300) && echo same' native
+if python3 - "$CJSH_PATH" "$work" <<'PY'
+import os
+import pathlib
+import signal
+import stat
+import subprocess
+import sys
+
+binary = sys.argv[1]
+work = pathlib.Path(sys.argv[2])
+fifo_root = work / "background-procsub-tmp"
+fifo_root.mkdir()
+env = os.environ.copy()
+env["TMPDIR"] = str(fifo_root)
+env["OUT"] = str(work / "background-procsub")
+script = '''cat <(sleep 0.1; printf single) > "$OUT.single" &
+single_pid=$!
+case "$single_pid" in ''|*[!0-9]*) exit 7;; esac
+wait "$single_pid"
+single_status=$?
+cat <(sleep 0.1; printf multi) | cat | cat > "$OUT.multi" &
+multi_pid=$!
+case "$multi_pid" in ''|*[!0-9]*) exit 7;; esac
+wait "$multi_pid"
+multi_status=$?
+false | true
+printf 'single=%s multi=%s pipeline=%s flow=' "$single_status" "$multi_status" "${PIPESTATUS[*]}"
+if [ "$single_status" -eq 0 ] && [ "$multi_status" -eq 0 ]; then echo ok; fi
+'''
+try:
+    process = subprocess.Popen([binary, "--no-config", "-c", script], env=env,
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                               start_new_session=True)
+    stdout, stderr = process.communicate(timeout=8)
+except subprocess.TimeoutExpired:
+    os.killpg(process.pid, signal.SIGKILL)
+    process.communicate()
+    print("FAIL: background process substitutions exceeded the 8-second deadline")
+    sys.exit(1)
+remaining_dirs = list(fifo_root.glob("cjsh_procsub_*"))
+remaining_fifos = [path for path in fifo_root.rglob("*")
+                   if stat.S_ISFIFO(path.lstat().st_mode)]
+single_output = work / "background-procsub.single"
+multi_output = work / "background-procsub.multi"
+output_ok = single_output.exists() and multi_output.exists() and \
+            single_output.read_text() == "single" and multi_output.read_text() == "multi"
+expected = "single=0 multi=0 pipeline=1 0 flow=ok\n"
+if process.returncode == 0 and stdout == expected and not stderr and output_ok and \
+        not remaining_dirs and not remaining_fifos:
+    sys.exit(0)
+print("FAIL: background process substitution cleanup")
+print("status:", process.returncode)
+print("stdout:", repr(stdout))
+print("stderr:", repr(stderr))
+print("remaining directories:", [str(path) for path in remaining_dirs])
+print("remaining FIFOs:", [str(path) for path in remaining_fifos])
+print("outputs valid:", output_ok)
+sys.exit(1)
+PY
+then
+    PASSED=$((PASSED + 1))
+else
+    FAILED=$((FAILED + 1))
+fi
 check_tree "process-substitution FIFO opens survive completed helpers" "done" \
     'i=0; while [ "$i" -lt 300 ]; do while read line; do :; done < <(printf "x\\n"); i=$((i+1)); done; echo done' native
 check_tree "an unread process substitution does not keep a builtin open" "done" \

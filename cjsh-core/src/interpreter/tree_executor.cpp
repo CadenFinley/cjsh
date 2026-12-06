@@ -266,6 +266,30 @@ std::string_view background_terminator(const syntax::ListItem& item, std::string
     return {};
 }
 
+bool part_has_process_substitution(const syntax::WordPart& part) {
+    return part.kind == syntax::WordPartKind::ProcessSubstitution ||
+           std::any_of(part.parts.begin(), part.parts.end(), part_has_process_substitution);
+}
+
+bool word_has_process_substitution(const syntax::Word& word) {
+    return std::any_of(word.parts.begin(), word.parts.end(), part_has_process_substitution);
+}
+
+bool pipeline_has_process_substitution(const syntax::Pipeline& pipeline) {
+    for (const auto& command : pipeline.commands) {
+        if (std::any_of(command.assignments.begin(), command.assignments.end(),
+                        word_has_process_substitution) ||
+            std::any_of(command.words.begin(), command.words.end(), word_has_process_substitution) ||
+            std::any_of(command.redirections.begin(), command.redirections.end(),
+                        [](const syntax::Redirection& redirection) {
+                            return word_has_process_substitution(redirection.target);
+                        })) {
+            return true;
+        }
+    }
+    return false;
+}
+
 // The number of newlines in source between begin and end.
 size_t count_lines(std::string_view source, size_t begin, size_t end) {
     return static_cast<size_t>(std::count(source.begin() + static_cast<std::ptrdiff_t>(begin),
@@ -622,7 +646,11 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
         const std::string_view item_terminator = background_terminator(item, source);
         // A background and-or list runs as one job.
         std::optional<syntax::AndOr> background;
-        if (!item_terminator.empty() && item.and_or.pipelines.size() > 1) {
+        const bool background_pipeline_with_process_substitution =
+            item_terminator == "&" && item.and_or.pipelines.size() == 1 &&
+            pipeline_has_process_substitution(item.and_or.pipelines.front());
+        if (!item_terminator.empty() &&
+            (item.and_or.pipelines.size() > 1 || background_pipeline_with_process_substitution)) {
             auto& pipeline = background.emplace().pipelines.emplace_back();
             pipeline.span = item.and_or.span;
             auto& group = pipeline.commands.emplace_back();
