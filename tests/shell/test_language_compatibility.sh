@@ -186,6 +186,21 @@ run_expect_output "numbered force-output redirections override noclobber" \
     'new'
 rm -f "$FORCE_FILE"
 
+run_expect_output "numbered here strings target the selected descriptor" \
+    'read -u 3 value 3<<<hello; printf "%s" "$value"' \
+    'hello'
+run_expect_output "numbered here documents target the selected descriptor" \
+    'read -u 3 value 3<<EOF
+hello
+EOF
+printf "%s" "$value"' \
+    'hello'
+if "$CJSH_PATH" -c 'read -u 99999 value 99999<<<hello' >/dev/null 2>&1; then
+    fail_test "numbered here strings reject invalid descriptors"
+else
+    pass_test "numbered here strings reject invalid descriptors"
+fi
+
 if "$CJSH_PATH" -c 'fd=99999; echo invalid >&$fd' >/dev/null 2>&1; then
     fail_test "expanded descriptor operands reject invalid descriptors"
 else

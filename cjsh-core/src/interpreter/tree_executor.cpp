@@ -366,10 +366,7 @@ std::optional<CommandRedirectionType> tree_redirection_type(const syntax::Redire
         return std::nullopt;
     }
     if (redirect.here_document) {
-        if (redirect.fd <= STDIN_FILENO) {
-            return Type::HereDoc;
-        }
-        return std::nullopt;
+        return Type::HereDoc;
     }
     if (!redirect_target_supported(redirect.target, source)) {
         return std::nullopt;
@@ -399,8 +396,8 @@ std::optional<CommandRedirectionType> tree_redirection_type(const syntax::Redire
     if (redirect.op == "&>>" && fd == -1) {
         return Type::Append;
     }
-    if (redirect.op == "<<<" && fd <= STDIN_FILENO) {
-        return Type::HereDoc;
+    if (redirect.op == "<<<") {
+        return Type::HereString;
     }
     if (redirect.op == ">&" || redirect.op == "<&") {
         return Type::Duplicate;
@@ -1189,8 +1186,6 @@ int ShellScriptInterpreter::execute_expanded_pipeline(
                 }
             } else if (type == CommandRedirectionType::ReadWrite && fd < 0) {
                 fd = STDIN_FILENO;
-            } else if (redirect.op == "<<<") {
-                value += '\n';
             }
             stages[i].add_redirection(type, std::move(value), fd, target);
             if (redirect.op == ">&" && type == CommandRedirectionType::Output &&

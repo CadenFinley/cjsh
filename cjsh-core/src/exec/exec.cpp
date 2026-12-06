@@ -934,9 +934,11 @@ bool apply_ordered_redirections(const Command& cmd, ErrorHandler&& on_error) {
             case CommandRedirectionType::HereDoc:
             case CommandRedirectionType::HereString: {
                 const bool is_document = redirection.type == CommandRedirectionType::HereDoc;
-                auto result = is_document
-                                  ? cjsh_filesystem::setup_here_document_stdin(redirection.value)
-                                  : cjsh_filesystem::setup_here_string_stdin(redirection.value);
+                const int target_fd = redirection.fd >= 0 ? redirection.fd : STDIN_FILENO;
+                auto result =
+                    is_document
+                        ? cjsh_filesystem::setup_here_document_stdin(redirection.value, target_fd)
+                        : cjsh_filesystem::setup_here_string_stdin(redirection.value, target_fd);
                 if (result.is_error()) {
                     const char* input = is_document ? "here document" : "here string";
                     return fail(ErrorType::RUNTIME_ERROR,
