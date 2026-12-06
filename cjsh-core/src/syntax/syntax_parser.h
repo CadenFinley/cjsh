@@ -62,8 +62,8 @@ class SyntaxError : public std::runtime_error {
     size_t offset_;
 };
 
-// The parser rejected both interpretations of a $(( substitution.
-class InvalidSubstitution : public SyntaxError {
+// The grammar rejected the input. The text executor must not reinterpret it.
+class FatalSyntaxError : public SyntaxError {
    public:
     using SyntaxError::SyntaxError;
 };

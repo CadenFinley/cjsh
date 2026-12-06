@@ -917,7 +917,7 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
         try {
             command = tree->next_complete_command();
             end = base + tree->offset();
-        } catch (const syntax::InvalidSubstitution& error) {
+        } catch (const syntax::FatalSyntaxError& error) {
             const auto prefix = std::string_view(source).substr(0, base + error.offset());
             const size_t number = first_line + 1 + std::count(prefix.begin(), prefix.end(), '\n');
             print_error({ErrorType::SYNTAX_ERROR,

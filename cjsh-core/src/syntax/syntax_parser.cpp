@@ -709,7 +709,7 @@ std::optional<WordPart> Parser::scan_dollar(bool in_double_quotes) {
             // bash 5.3 counts the parentheses of such text raw, also in a here-document
             // body. When they do not balance, it reaches the end of the file.
             if (scan_ == nullptr && !raw_parentheses_balance(source_.substr(after, pos_ - after))) {
-                throw InvalidSubstitution("unexpected end of file (expected ')')", begin);
+                throw FatalSyntaxError("unexpected end of file (expected ')')", begin);
             }
             return substitution;
         }
@@ -1919,7 +1919,7 @@ Command Parser::parse_test() {
             ++depth;
         } else if (token.kind == TokenKind::Operator && token.text == ")") {
             if (depth == 0) {
-                unexpected(token);
+                throw FatalSyntaxError("unexpected ')' in conditional expression", token.span.begin);
             }
             --depth;
         }

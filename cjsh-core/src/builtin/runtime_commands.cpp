@@ -42,9 +42,9 @@
 namespace runtime_commands {
 
 bool is_runtime_command_name(std::string_view command_name) {
-    return (command_name == "[[" && Shell::legacy_execution()) ||
-           command_name == "__INTERNAL_SUBSHELL__" ||
-           command_name == "__INTERNAL_BRACE_GROUP__" || command_name == "__CJSH_TREE_COMMAND__";
+    return (command_name == "[[" && (config::is_posix_mode() || Shell::legacy_execution())) ||
+           command_name == "__INTERNAL_SUBSHELL__" || command_name == "__INTERNAL_BRACE_GROUP__" ||
+           command_name == "__CJSH_TREE_COMMAND__";
 }
 
 int execute_runtime_command(const std::vector<std::string>& command_args, Shell* shell) {
