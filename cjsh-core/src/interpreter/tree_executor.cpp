@@ -412,28 +412,29 @@ bool body_checks_status(syntax::CommandKind kind) {
            kind != syntax::CommandKind::Test && kind != syntax::CommandKind::Arithmetic;
 }
 
-// True when the first word of the simple command is an alias name.
-bool starts_with_alias(const syntax::Command& command, std::string_view source) {
+// Return the alias of an unquoted command name.
+const std::string* command_alias(const syntax::Command& command, std::string_view source) {
     const auto& aliases = shell->get_aliases();
     if (aliases.empty() || command.kind != syntax::CommandKind::Simple || command.words.empty()) {
-        return false;
+        return nullptr;
     }
     // Line continuations split a literal word into parts. A word with a quote is
     // never an alias name.
     std::string name;
     for (const auto& part : command.words.front().parts) {
         if (part.kind != syntax::WordPartKind::Literal) {
-            return false;
+            return nullptr;
         }
         name.append(source.substr(part.span.begin, part.span.end - part.span.begin));
     }
-    return aliases.count(name) != 0;
+    const auto alias = aliases.find(name);
+    return alias == aliases.end() ? nullptr : &alias->second;
 }
 
 bool list_has_alias(const syntax::List& list, std::string_view source);
 
 bool command_has_alias(const syntax::Command& command, std::string_view source) {
-    return starts_with_alias(command, source) ||
+    return command_alias(command, source) ||
            std::any_of(command.lists.begin(), command.lists.end(),
                        [&](const syntax::List& list) { return list_has_alias(list, source); }) ||
            std::any_of(command.items.begin(), command.items.end(),
@@ -849,6 +850,17 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
                 continue;
             }
             const size_t pipeline_line = line_at(pipeline.span.begin);
+            if (auto status =
+                    try_native_alias_pipeline(pipeline, source, terminator, pipeline_line)) {
+                last_code = *status;
+                next_block_validation = BlockValidation{};
+                if (control_flow.pending() || cjsh_env::exit_requested() ||
+                    input_stop_depth == block_depth() + 1 || parameter_expansion_failed() ||
+                    shell_script_interpreter::detail::is_terminating_signal_exit_code(last_code)) {
+                    return last_code;
+                }
+                continue;
+            }
             std::vector<size_t> nodes;
             struct NodeScope {
                 std::unordered_map<size_t, TreeNode>& table;
@@ -1024,6 +1036,57 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
         return cjsh_env::script_error_exit(last_code);
     }
     return last_code;
+}
+
+std::optional<int> ShellScriptInterpreter::try_native_alias_pipeline(
+    const syntax::Pipeline& pipeline, std::string_view source, std::string_view terminator,
+    size_t line) {
+    if (config::is_posix_mode() || shell->get_aliases().empty() ||
+        !shell->get_shell_option(ShellOption::ExpandAliases) ||
+        shell->get_shell_option(ShellOption::Verbose)) {
+        return std::nullopt;
+    }
+    std::string expanded;
+    size_t start = pipeline.span.begin;
+    for (const auto& stage : pipeline.commands) {
+        // A compound body expands its aliases when its own commands run.
+        if (stage.kind != syntax::CommandKind::Simple ||
+            std::any_of(stage.redirections.begin(), stage.redirections.end(),
+                        [](const auto& redirect) { return bool(redirect.here_document); })) {
+            return std::nullopt;
+        }
+        if (const auto* alias = command_alias(stage, source)) {
+            const auto name = stage.words.front().span;
+            expanded.append(source.substr(start, name.begin - start));
+            expanded.append(*alias);
+            start = name.end;
+        }
+    }
+    if (start == pipeline.span.begin) {
+        return std::nullopt;
+    }
+    expanded.append(source.substr(start, pipeline.span.end - start));
+    if (!terminator.empty()) {
+        expanded += ' ';
+        expanded += terminator;
+    }
+    syntax::Parser reader(expanded,
+                          syntax::with_runtime_extensions(syntax::current_grammar_rules()));
+    std::optional<syntax::List> replacement;
+    try {
+        replacement = reader.next_complete_command();
+        if (!replacement || reader.next_complete_command() ||
+            list_has_alias(*replacement, expanded)) {
+            return std::nullopt;
+        }
+    } catch (const syntax::SyntaxError&) {
+        return std::nullopt;
+    }
+    next_block_line_base = line;
+    return with_validated_input({}, false, true, nullptr, [&](bool) {
+        const int status = execute_tree_list(*replacement, expanded, 0, line, nullptr);
+        return input_stop_depth == block_depth() + 1 ? stop_input(status) : status;
+    });
 }
 
 int ShellScriptInterpreter::execute_expanded_pipeline(
@@ -2517,7 +2580,7 @@ bool can_expand_arguments(const syntax::Command& command, std::string_view sourc
         }
     }
     const syntax::Word& name = command.words.front();
-    if (starts_with_alias(command, source)) {
+    if (command_alias(command, source)) {
         return false;
     }
     std::string literal;
