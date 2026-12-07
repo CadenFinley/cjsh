@@ -435,7 +435,16 @@ def run_posix_sigterm_at_prompt(binary: str) -> None:
         session.wait_for_prompt(after=mark, timeout_s=3.0, command_completed=True)
         assert session.process is not None
         os.kill(session.process.pid, signal.SIGTERM)
-        session.write(b"exit 37\r")
+        mark = len(session.output)
+        session.write(b"exit 37")
+        # Wait for the editor to redraw before sending Enter.
+        deadline = time.monotonic() + 3.0
+        while PROMPT_INPUT_START + b"exit 37" not in session.output[mark:]:
+            session.assert_running()
+            if time.monotonic() >= deadline:
+                raise AssertionError(f"POSIX prompt did not redraw: {bytes(session.output[mark:])!r}")
+            session.pump(0.05)
+        session.write(b"\r")
         status = session.wait_for_exit(timeout_s=3.0)
         if status != 37:
             raise AssertionError(f"POSIX shell returned {status} after SIGTERM, expected 37")
