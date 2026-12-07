@@ -172,6 +172,7 @@ void Exec::put_job_in_foreground(int job_id, bool cont) {
     const bool shell_modes_saved =
         main_shell_controls_terminal && tcgetattr(shell_terminal, &shell_modes) == 0;
     if (main_shell_controls_terminal) {
+        const SignalMask block_ttou(SIGTTOU);
         if (tcsetpgrp(shell_terminal, job->pgid) == 0) {
             terminal_control_acquired = true;
         } else {
@@ -186,6 +187,7 @@ void Exec::put_job_in_foreground(int job_id, bool cont) {
     // restore a stopped program's terminal settings before sending SIGCONT, not
     // afterward when it could already be reading or rewriting terminal state.
     if (terminal_control_acquired && cont && job->tmodes_saved) {
+        const SignalMask block_ttou(SIGTTOU);
         (void)tcsetattr(shell_terminal, TCSADRAIN, &job->tmodes);
     }
 
@@ -218,6 +220,7 @@ void Exec::put_job_in_foreground(int job_id, bool cont) {
     lock.lock();
 
     if (terminal_control_acquired && main_shell_controls_terminal) {
+        const SignalMask block_ttou(SIGTTOU);
         auto current = jobs.find(job_id);
         if (current != jobs.end() && current->second->stopped() &&
             tcgetattr(shell_terminal, &current->second->tmodes) == 0) {

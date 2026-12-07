@@ -341,7 +341,7 @@ def check_stopped_subshell(binary: str) -> None:
             pid_file = Path(directory) / "child.pid"
             child = shlex.join([
                 sys.executable, "-c",
-                "import os, signal, sys; from pathlib import Path; "
+                "import os, sys; from pathlib import Path; "
                 "Path(sys.argv[1]).write_text(str(os.getpid())); "
                 "assert os.tcgetpgrp(0) == os.getpgrp(); "
                 "os.kill(os.getpid(), int(sys.argv[2])); "
@@ -349,19 +349,23 @@ def check_stopped_subshell(binary: str) -> None:
                 str(pid_file), str(int(stop)),
             ])
             result = run_controlling_terminal_case(
-                binary, f"(case $- in *m*) ;; *) exit 1 ;; esac; exec {child}); "
+                binary, "trap 'echo unexpected-terminal-signal' TTOU; "
+                f"(case $- in *m*) ;; *) exit 1 ;; esac; exec {child}); "
                 "echo stopped=$?; fg >/dev/null; exit $?",
                 timeout_cleanup=lambda: kill_test_children(pid_file),
             )
             try:
                 require(
                     not result.timed_out
+                    and "unexpected-terminal-signal" not in result.output.splitlines()
+                    and "tcsetpgrp" not in result.output
                     and f"stopped={128 + stop}" in result.output.splitlines()
                     and result.return_code == 7,
                     f"{stop.name} subshell returned {result.return_code}\n{result.output}",
                 )
             except AssertionError:
-                kill_test_children(pid_file)
+                if not result.timed_out:
+                    kill_test_children(pid_file)
                 raise
 
 
@@ -890,6 +894,10 @@ def main(argv: list[str]) -> int:
             "sh -c 'sleep 0.2' | sh -c 'exit 7' & p=$!; "
             "sleep 0.05; jobs -r; wait $p; printf 'pipeline_status=%s\\n' \"$?\"",
         )
+        subshell_exec_parent = run_controlling_terminal_case(
+            argv[0],
+            """(p=$(exec sh -c 'echo "$PPID"'); sh -c 'test "$PPID" = "$1"' sh "$p")""",
+        )
         partial_pipeline_result = run_partial_pipeline_case(argv[0])
         delayed_partial_pipeline_result = run_partial_pipeline_case(
             argv[0], startup_delay=0.6, exit_delay=0.6,
@@ -965,6 +973,13 @@ def main(argv: list[str]) -> int:
         return 1
 
     checks: list[tuple[str, Callable[[], None]]] = [
+        (
+            "exec inside a monitored substitution preserves its parent PID",
+            lambda: require(
+                not subshell_exec_parent.timed_out and subshell_exec_parent.return_code == 0,
+                f"exec reported a different parent PID\n{subshell_exec_parent.output}",
+            ),
+        ),
         ("fg resumes a stopped subshell", lambda: check_stopped_subshell(argv[0])),
         (
             "function pipeline command completes",

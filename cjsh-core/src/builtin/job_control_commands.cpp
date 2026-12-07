@@ -259,6 +259,7 @@ int fg_command(const std::vector<std::string>& args) {
     const bool shell_modes_saved = terminal_fd >= 0 && tcgetattr(terminal_fd, &shell_modes) == 0;
     auto restore_terminal_control = [&](bool restore_modes = true) {
         if (terminal_control_acquired) {
+            const SignalMask block_ttou(SIGTTOU);
             (void)tcsetpgrp(terminal_fd, getpgrp());
             if (restore_modes && shell_modes_saved) {
                 (void)tcsetattr(terminal_fd, TCSADRAIN, &shell_modes);
@@ -272,6 +273,7 @@ int fg_command(const std::vector<std::string>& args) {
     };
 
     if (terminal_fd >= 0 && job->process_group) {
+        const SignalMask block_ttou(SIGTTOU);
         if (tcsetpgrp(terminal_fd, job->pgid) < 0) {
             const int tcsetpgrp_error = errno;
             job_manager.update_job_statuses();
