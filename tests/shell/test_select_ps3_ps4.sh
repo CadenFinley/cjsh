@@ -179,6 +179,15 @@ case "$output" in
         fail_test "native PS4 replacement should expand the directory escape, got: '$output'"
         ;;
 esac
+# A path component can end in a literal backslash.
+backslash_path="$PS4_DIR/"'a\/b'
+mkdir -p "$backslash_path"
+output=$(cd "$backslash_path" && TRACE_OTHER="$PS4_DIR/a/b" PS4='${PWD/\w/X} ${TRACE_OTHER/\w/X}> ' "$CJSH_PATH" -c 'set -x; : hello' 2>&1)
+if [ "$output" = "X $PS4_DIR/a/b> : hello" ]; then
+    pass_test "native PS4 matches the exact path across a backslash and a slash"
+else
+    fail_test "PS4 should distinguish both paths, got '$output'"
+fi
 for basename in '8+8' 15; do
     output=$(cd "$PS4_DIR/$basename" && PS4='$((1+\W))> ' "$CJSH_PATH" -c 'set -x; : hello' 2>&1)
     expected=1

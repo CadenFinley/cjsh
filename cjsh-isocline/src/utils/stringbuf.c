@@ -265,6 +265,7 @@ ic_private ssize_t str_take_while_fit(const char* s, ssize_t max_width) {
 ic_private ssize_t str_prev_ofs(const char* s, ssize_t pos, ssize_t* width) {
     ssize_t ofs = 0;
     if (s != NULL && pos > 0) {
+        const bool strict = (caret_buffer_end(s + pos - 1) != NULL);
         ofs = 1;
         while (pos > ofs) {
             uint8_t u = (uint8_t)s[pos - ofs];
@@ -272,10 +273,13 @@ ic_private ssize_t str_prev_ofs(const char* s, ssize_t pos, ssize_t* width) {
                 break;  // continue while follower
             }
             ofs++;
+            if (strict && ofs >= 4) {
+                break;
+            }
         }
         // In a caret buffer, followers belong to a character only after a lead byte.
         // Otherwise the last byte is a stray byte with its own glyph.
-        if (ofs > 1 && caret_buffer_end(s + pos - 1) != NULL) {
+        if (ofs > 1 && strict) {
             unicode_codepoint_t codepoint = 0;
             ssize_t bytes_read = 0;
             const bool valid =

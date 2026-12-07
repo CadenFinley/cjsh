@@ -220,7 +220,7 @@ void VariableExpander::expand_env_vars(std::string& arg, const PromptLiterals* l
                 }
                 for (const char ch : *literal) {
                     if (pattern &&
-                        std::string_view("*?[]\\\"'+@!()|").find(ch) != std::string_view::npos) {
+                        std::string_view("/*?[]\\\"'+@!()|").find(ch) != std::string_view::npos) {
                         result += '\\';
                     }
                     result += ch;
