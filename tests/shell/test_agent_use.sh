@@ -29,6 +29,7 @@
 set -eu
 cjsh=${CJSH:-"$(dirname "$0")/../../build/release/cjsh"}
 exec python3 - "$cjsh" <<'PYTHON'
+from contextlib import contextmanager
 import os
 from pathlib import Path
 import signal
@@ -42,6 +43,7 @@ CJSH = str(Path(sys.argv.pop()).resolve())
 
 
 class AgentUse(unittest.TestCase):
+    @contextmanager
     def start(self, args, **env):
         home = Path(self.enter_home())
         history = home / "history"
@@ -53,26 +55,25 @@ class AgentUse(unittest.TestCase):
         child = subprocess.Popen([CJSH, "--no-config", *args], env=child_env, cwd=home,
                                  stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                  stderr=subprocess.PIPE, start_new_session=True, text=True)
-        self.addCleanup(self.stop, child)
-        return child, home
+        try:
+            yield child, home
+        finally:
+            child.poll()
+            try:
+                os.killpg(child.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            child.communicate(timeout=3)
 
     def enter_home(self):
         directory = tempfile.TemporaryDirectory(prefix="cjsh-agent-use-")
         self.addCleanup(directory.cleanup)
         return directory.name
 
-    @staticmethod
-    def stop(child):
-        try:
-            os.killpg(child.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-        child.communicate(timeout=3)
-
     def run_case(self, args, **env):
-        child, _ = self.start(args, **env)
-        out, err = child.communicate(timeout=4)
-        return child.returncode, out, err
+        with self.start(args, **env) as (child, _):
+            out, err = child.communicate(timeout=4)
+            return child.returncode, out, err
 
     def test_substitution_signals(self):
         delay = 5
@@ -81,8 +82,8 @@ class AgentUse(unittest.TestCase):
                         f"cat <({sleeper})", f"x=$({sleeper} >&-)", f"x=$(x=$({sleeper}))",
                         f"x=$( ( {sleeper} ) )", f"x=$({sleeper} | cat)"):
             for sig in (signal.SIGTERM, signal.SIGHUP):
-                with self.subTest(command=command, signal=sig):
-                    child, home = self.start(["-c", command + "; echo unexpected"])
+                run = self.start(["-c", command + "; echo unexpected"])
+                with self.subTest(command=command, signal=sig), run as (child, home):
                     ready = home / "ready"
                     deadline = time.monotonic() + 3
                     while not ready.exists() and time.monotonic() < deadline:
@@ -194,7 +195,7 @@ class AgentUse(unittest.TestCase):
 
 if __name__ == "__main__":
     result = unittest.main(exit=False).result
-    failed = len(result.failures) + len(result.errors)
+    failed = len({getattr(case, "test_case", case).id() for case, _ in result.failures + result.errors})
     print(f"CJSH_TEST_COUNTS passed={result.testsRun - failed} failed={failed} skipped=0")
     sys.exit(not result.wasSuccessful())
 PYTHON
