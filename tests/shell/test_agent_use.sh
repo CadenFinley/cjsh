@@ -35,6 +35,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 CJSH = str(Path(sys.argv.pop()).resolve())
@@ -72,6 +73,35 @@ class AgentUse(unittest.TestCase):
         child, _ = self.start(args, **env)
         out, err = child.communicate(timeout=4)
         return child.returncode, out, err
+
+    def test_substitution_signals(self):
+        delay = 5
+        sleeper = f"""sh -c 'echo "$$ $PPID" > starting; mv starting ready; exec sleep {delay}'"""
+        for command in (f"x=$({sleeper})", f"x=`{sleeper}`", f"echo $({sleeper})",
+                        f"cat <({sleeper})", f"x=$({sleeper} >&-)", f"x=$(x=$({sleeper}))",
+                        f"x=$( ( {sleeper} ) )", f"x=$({sleeper} | cat)"):
+            for sig in (signal.SIGTERM, signal.SIGHUP):
+                with self.subTest(command=command, signal=sig):
+                    child, home = self.start(["-c", command + "; echo unexpected"])
+                    ready = home / "ready"
+                    deadline = time.monotonic() + 3
+                    while not ready.exists() and time.monotonic() < deadline:
+                        time.sleep(.01)
+                    self.assertTrue(ready.exists(), "Substitution missed its startup deadline")
+                    pids = [int(pid) for pid in ready.read_text().split()]
+                    start = time.monotonic()
+                    child.send_signal(sig)
+                    out, err = child.communicate(timeout=delay / 5)
+                    self.assertLess(time.monotonic() - start, delay / 5)
+                    self.assertEqual((child.returncode, out), (-sig, ""), err)
+                    for pid in pids:
+                        with self.assertRaises(ProcessLookupError, msg=f"PID {pid} survived"):
+                            os.kill(pid, 0)
+
+    def test_trapped_term(self):
+        command = ('owner=$$; trap "echo caught" TERM; '
+                   'x=$(kill -TERM "$owner"; echo result); echo "$x"')
+        self.assertEqual(self.run_case(["-c", command]), (0, "caught\nresult\n", ""))
 
     def test_fc(self):
         for command in ("fc", "fc -e true", "fc -s", "fc -l"):

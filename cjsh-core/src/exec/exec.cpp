@@ -32,6 +32,7 @@
 #include <poll.h>
 #include <signal.h>
 #include <sys/ioctl.h>
+#include <sys/select.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -728,6 +729,7 @@ ProcessSubstitutionResources setup_process_substitutions(
 
                 int result = 0;
                 try {
+                    SignalHandler::prepare_substitution_child();
                     result = read_exit_code_or(substitution.execute());
                 } catch (...) {
                     exec_utils::exit_child_after_exception();
@@ -827,7 +829,8 @@ bool open_unused_output_substitution_fifo(const std::string& path, int readiness
         }
 
         const int open_error = errno;
-        if ((open_error != ENXIO && open_error != EINTR) || SignalHandler::exit_signal_pending()) {
+        if ((open_error != ENXIO && open_error != EINTR) ||
+            SignalHandler::pending_exit_signal() != 0) {
             return false;
         }
 
@@ -2292,6 +2295,31 @@ namespace {
 pid_t g_capture_child = 0;
 pid_t g_capture_parent = 0;
 
+pid_t wait_for_substitution(pid_t pid, int* status, bool private_group) {
+    ForegroundWait foreground_wait;
+    SignalMask mask({SIGCHLD, SIGHUP, SIGTERM});
+    int forwarded = 0;
+    for (;;) {
+        const pid_t waited = waitpid(pid, status, WNOHANG);
+        if (waited == pid) {
+            ForegroundWait::child_finished(*status);
+            return waited;
+        }
+        if (waited < 0 && errno != EINTR) {
+            return waited;
+        }
+        if (const int signum = SignalHandler::pending_exit_signal();
+            signum && signum != forwarded) {
+            (void)kill(private_group ? -pid : pid, signum);
+            forwarded = signum;
+        }
+        // Unblock signals atomically with the wait. A child can close stdout before it exits.
+        // Some forked shells use the default SIGCHLD disposition and need the timeout.
+        const timespec interval{0, 10'000'000};
+        (void)pselect(0, nullptr, nullptr, nullptr, &interval, mask.previous_mask());
+    }
+}
+
 // capture a private child independently of interactive job tables. drain output
 // while the child runs so pipe capacity cannot block completion; polling additionally
 // supports progress, separate stderr, and interactive startup cancellation.
@@ -2393,16 +2421,27 @@ CommandOutput execute_with_stdout_capture_impl(const std::function<int()>& child
                                      !SignalHandler::executing_trap();
     if (!progress_callback && !startup_cancellable && !separate_stderr) {
         char buffer[4096];
-        ssize_t bytes_read;
-        while ((bytes_read = read(pipefd[0], buffer, sizeof(buffer) - 1)) != 0) {
+        pollfd input{pipefd[0], POLLIN, 0};
+        while (SignalHandler::pending_exit_signal() == 0) {
+            const int ready = poll(&input, 1, 100);
+            if (ready == 0 || (ready < 0 && errno == EINTR)) {
+                continue;
+            }
+            if (ready < 0) {
+                break;
+            }
+            const ssize_t bytes_read = read(pipefd[0], buffer, sizeof(buffer));
+            if (bytes_read == 0) {
+                break;
+            }
             if (bytes_read > 0) {
                 result.output.append(buffer, static_cast<size_t>(bytes_read));
-            } else if (errno != EINTR || SignalHandler::exit_signal_pending()) {
+            } else if (errno != EINTR || SignalHandler::pending_exit_signal() != 0) {
                 break;
             }
         }
         cjsh_filesystem::safe_close(pipefd[0]);
-        if (wait_for_child(pid, &status) == -1) {
+        if (wait_for_substitution(pid, &status, private_group) == -1) {
             return result;
         }
     } else {
@@ -2416,10 +2455,16 @@ CommandOutput execute_with_stdout_capture_impl(const std::function<int()>& child
         bool child_reaped = false;
         bool io_failed = false;
         bool cancellation_requested = false;
+        bool termination_forwarded = false;
 
         // child exit and pipe EOF are separate events: descendants may still hold
         // writers open, and buffered output can remain after the direct child exits.
         while (descriptors[0].fd >= 0 || descriptors[1].fd >= 0 || !child_reaped) {
+            if (const int signum = SignalHandler::pending_exit_signal();
+                signum && !child_reaped && !termination_forwarded) {
+                (void)kill(private_group ? -pid : pid, signum);
+                termination_forwarded = true;
+            }
             if ((!child_reaped && cancellation_callback && cancellation_callback()) ||
                 (!cancellation_requested && startup_cancellable &&
                  SignalHandler::startup_interrupted())) {
@@ -2567,6 +2612,9 @@ void exit_child_after_exception() noexcept {
 }
 
 pid_t wait_for_child(pid_t pid, int* status) {
+    if (SignalHandler::in_substitution()) {
+        return wait_for_substitution(pid, status, false);
+    }
     ForegroundWait foreground_wait;
     for (;;) {
         const pid_t waited = waitpid(pid, status, 0);
@@ -2574,7 +2622,7 @@ pid_t wait_for_child(pid_t pid, int* status) {
             ForegroundWait::child_finished(*status);
             return waited;
         }
-        if (errno != EINTR || SignalHandler::exit_signal_pending()) {
+        if (errno != EINTR || SignalHandler::pending_exit_signal() != 0) {
             return waited;
         }
     }
@@ -2582,8 +2630,14 @@ pid_t wait_for_child(pid_t pid, int* status) {
 
 CommandOutput execute_with_stdout_capture(const std::function<int()>& child_executor,
                                           bool capture_stderr, bool suppress_stderr) {
-    return execute_with_stdout_capture_impl(child_executor, capture_stderr, suppress_stderr, {}, 0,
-                                            {});
+    return execute_with_stdout_capture_impl(
+        [&] {
+            if (shell) {
+                SignalHandler::prepare_substitution_child();
+            }
+            return child_executor();
+        },
+        capture_stderr, suppress_stderr, {}, 0, {});
 }
 
 CommandOutput execute_command_for_output(const std::string& command) {
