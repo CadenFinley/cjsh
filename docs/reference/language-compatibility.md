@@ -76,6 +76,8 @@ Both dialects expand substitutions inside arithmetic expressions before calculat
 For example, `value=$(( $(printf 6; exit 7) + 1 ))` sets `value` to `7` and returns status 7.
 In a native array literal, `values=(")" "" "two words")` preserves all three elements.
 
+Both dialects set `PPID` to the parent process ID at shell startup. A subshell retains that value.
+
 ## Script error rules
 
 A runtime diagnostic identifies the input and the command's line. Lines start at one.

@@ -232,6 +232,13 @@ void setup_environment_variables(const char* argv0) {
     (void)setenv("SHELL", shell_value.c_str(), 1);
     (void)setenv("_", shell_value.c_str(), 1);
 
+    const std::string parent_pid = std::to_string(getppid());
+    if (getenv("PPID") != nullptr) {
+        (void)setenv("PPID", parent_pid.c_str(), 1);
+    } else {
+        env_vars().insert_or_assign("PPID", parent_pid);
+    }
+
     // account lookup only supplies missing identity fields. inherited empty user
     // labels are intentional, while an empty HOME still needs the account default.
     const char* inherited_home = getenv("HOME");

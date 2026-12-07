@@ -103,6 +103,25 @@ else
     fail_test "\$\$ (PID) should have value"
 fi
 
+for mode in native posix; do
+    set --
+    if [ "$mode" = posix ]; then set -- --posix; fi
+    if env -u PPID "$CJSH_PATH" "$@" -c '
+        test "$PPID" = "$1" && (test "$PPID" = "$1") && ! env | grep -q "^PPID="
+    ' cjsh "$$"; then
+        pass_test "$mode shell and subshell retain the parent PID"
+    else
+        fail_test "$mode shell and subshell retain the parent PID"
+    fi
+    if env PPID=stale "$CJSH_PATH" "$@" -c '
+        test "$PPID" = "$1" && env | grep -qx "PPID=$1"
+    ' cjsh "$$"; then
+        pass_test "$mode shell updates the inherited parent PID"
+    else
+        fail_test "$mode shell updates the inherited parent PID"
+    fi
+done
+
 OUT=$("$CJSH_PATH" -c "echo \$?")
 if [ "$OUT" = "0" ]; then
     pass_test "\$? should be 0 after successful command"
