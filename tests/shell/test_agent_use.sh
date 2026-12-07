@@ -169,6 +169,16 @@ class AgentUse(unittest.TestCase):
         self.assertEqual((code, out, err),
                          (127, "", "cjsh: line 1: ehco: command not found Did you mean: echo?\n"))
 
+    def test_cjshopt_usage(self):
+        status, out, err = self.run_case(["-c", "cjshopt"])
+        self.assertEqual((status, out, len(err.splitlines())), (1, "", 1))
+        self.assertIn("Usage: cjshopt <subcommand> [options]", err)
+        self.assertIn("cjshopt --help", err)
+        status, out, err = self.run_case(["-c", "cjshopt --help"])
+        self.assertEqual((status, err), (0, ""))
+        self.assertIn("keybind", out)
+        self.assertIn("agent-mode", out)
+
     def test_fc(self):
         for command in ("fc", "fc -e true", "fc -s", "fc -l"):
             with self.subTest(command=command):

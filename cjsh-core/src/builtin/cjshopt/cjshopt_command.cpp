@@ -42,11 +42,12 @@
 
 namespace {
 
+constexpr const char* kCjshoptUsage = "Usage: cjshopt <subcommand> [options]";
+
 const std::vector<std::string>& cjshopt_usage_lines() {
     static const std::vector<std::string> usage = [] {
         std::vector<std::string> lines = {
-            "Usage: cjshopt <subcommand> [options]", "",
-            "Configure shell behavior and interactive editing.",
+            kCjshoptUsage, "", "Configure shell behavior and interactive editing.",
             "Use 'cjshopt <subcommand> --help' for details and examples."};
         std::vector<const CjshoptSubcommandDescriptor*> commands;
         for (const auto& command : cjshopt_subcommands()) {
@@ -106,9 +107,11 @@ int cjshopt_command(const std::vector<std::string>& args) {
     }
 
     if (args.size() < 2) {
-        print_error({ErrorType::INVALID_ARGUMENT, "cjshopt", "Missing subcommand argument",
-                     cjshopt_usage_lines()});
-
+        print_error({ErrorType::UNKNOWN_ERROR,
+                     ErrorSeverity::INFO,
+                     "cjshopt",
+                     std::string(kCjshoptUsage) + ". See 'cjshopt --help'.",
+                     {}});
         return 1;
     }
 
