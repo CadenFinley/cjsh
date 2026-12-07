@@ -1354,6 +1354,9 @@ x="a b"; printf "<%s>" "$x" $x"$x" x$x; echo
 IFS=:; x="a::b:"; printf "<%s>" $x; echo
 IFS=" ,"; x="a, ,b ,c"; printf "<%s>" $x; echo
 IFS=; x="a b"; printf "<%s>" $x; echo'
+check_tree "literal arguments beside split and empty expansions" \
+    '<a:b><a><b><><a:b><*><end>' \
+    'IFS=:; x=a:b; set --; printf "<%s>" a:b $x "" "$@" "a:b" "*" end'
 check_tree "positional parameters in fields" "<a b><c><>
 <a><b><c>
 <a b c >

@@ -281,9 +281,9 @@ class ShellScriptInterpreter {
                            std::string& out);
     std::optional<int> try_tree_assignments(const syntax::Command& command, std::string_view source,
                                             bool redirections_applied = false);
-    std::vector<std::string> expand_word_fields(
-        const syntax::Word& word, std::string_view source,
-        std::vector<ProcessSubstitution>* substitutions = nullptr);
+    void expand_word_fields(const syntax::Word& word, std::string_view source,
+                            std::vector<std::string>& out,
+                            std::vector<ProcessSubstitution>* substitutions = nullptr);
     // expand_value_part writes nothing for this part, which an append already holds.
     const syntax::WordPart* skipped_part_ = nullptr;
     struct TreeNode {

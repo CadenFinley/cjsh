@@ -41,7 +41,6 @@
 #include <exception>
 #include <functional>
 #include <iostream>
-#include <iterator>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -1535,9 +1534,7 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
                 items = flags::get_positional_parameters();
             } else {
                 for (const auto& word : command.words) {
-                    for (auto& field : expand_word_fields(word, source)) {
-                        items.push_back(std::move(field));
-                    }
+                    expand_word_fields(word, source, items);
                 }
             }
             if (parameter_expansion_failed()) {
@@ -2512,9 +2509,7 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(const syntax::Co
         pending_assignment_exit_status.reset();
         std::vector<std::string> values;
         for (const auto& element : elements) {
-            for (auto& field : expand_word_fields(element, source)) {
-                values.push_back(std::move(field));
-            }
+            expand_word_fields(element, source, values);
         }
         check_expansion_signals();
         return set_last_status(assign_array_values(name, values, append));
@@ -2705,7 +2700,7 @@ class FieldBuilder {
         bool glob = false;  // an unquoted character can match file names
     };
 
-    explicit FieldBuilder(std::string_view ifs) : ifs_(ifs) {
+    explicit FieldBuilder(std::string_view ifs) {
         if (std::any_of(ifs.begin(), ifs.end(), [](unsigned char ch) { return ch >= 0x80; }) &&
             MB_CUR_MAX > 1) {
             std::mbstate_t state{};
@@ -2714,46 +2709,75 @@ class FieldBuilder {
                 ifs_characters_.push_back(ifs.substr(0, length));
                 ifs.remove_prefix(length);
             }
+        } else {
+            for (const unsigned char ch : ifs) {
+                ifs_bytes_[ch] = true;
+            }
         }
     }
 
     void quoted(std::string_view text) {
         started_ = true;
         pending_ = false;
+        field_.text.append(text);
         for (const char ch : text) {
-            field_.text += ch;
             field_.pattern += kQuoteMarker;
             field_.pattern += ch;
         }
     }
 
-    // Unquoted source text. It gets no field splitting.
+    // Append unquoted text that belongs to one field.
     void literal(std::string_view text) {
         if (text.empty()) {
             return;
         }
         started_ = true;
         pending_ = false;
-        unquoted(text);
+        field_.text.append(text);
+        field_.glob = field_.glob || std::any_of(text.begin(), text.end(), [](char ch) {
+                          return ch == '*' || ch == '?' || ch == '[';
+                      });
+        if (text.find(kQuoteMarker) == std::string_view::npos) {
+            field_.pattern.append(text);
+            return;
+        }
+        for (const char ch : text) {
+            if (ch == kQuoteMarker) {
+                // A literal marker must not quote the next character.
+                field_.pattern += kQuoteMarker;
+            }
+            field_.pattern += ch;
+        }
     }
 
     // The result of an unquoted expansion. IFS splits it into fields. Each
     // non-whitespace IFS character and the IFS whitespace next to it end one field.
     void expansion(std::string_view text) {
+        size_t begin = 0;
+        const auto split = [&](size_t offset, size_t length) {
+            literal(text.substr(begin, offset - begin));
+            delimiter(text.substr(offset, length));
+            begin = offset + length;
+        };
         if (ifs_characters_.empty()) {
-            for (const char ch : text) {
-                append_character(std::string_view(&ch, 1), ifs_.find(ch) != std::string_view::npos);
+            for (size_t i = 0; i < text.size(); ++i) {
+                if (ifs_bytes_[static_cast<unsigned char>(text[i])]) {
+                    split(i, 1);
+                }
             }
-            return;
+        } else {
+            std::mbstate_t state{};
+            for (size_t i = 0; i < text.size();) {
+                const size_t length = string_utils::character_length(text.substr(i), state);
+                const auto ch = text.substr(i, length);
+                if (std::find(ifs_characters_.begin(), ifs_characters_.end(), ch) !=
+                    ifs_characters_.end()) {
+                    split(i, length);
+                }
+                i += length;
+            }
         }
-        std::mbstate_t state{};
-        while (!text.empty()) {
-            const auto ch = text.substr(0, string_utils::character_length(text, state));
-            const bool delimiter = std::find(ifs_characters_.begin(), ifs_characters_.end(), ch) !=
-                                   ifs_characters_.end();
-            append_character(ch, delimiter);
-            text.remove_prefix(ch.size());
-        }
+        literal(text.substr(begin));
     }
 
     void mark_started() {
@@ -2787,12 +2811,8 @@ class FieldBuilder {
     }
 
    private:
-    void append_character(std::string_view ch, bool delimiter) {
-        if (!delimiter) {
-            started_ = true;
-            pending_ = false;
-            unquoted(ch);
-        } else if (ch == " " || ch == "\t" || ch == "\n") {
+    void delimiter(std::string_view ch) {
+        if (ch == " " || ch == "\t" || ch == "\n") {
             if (started_) {
                 finish();
                 pending_ = true;
@@ -2805,25 +2825,13 @@ class FieldBuilder {
         }
     }
 
-    void unquoted(std::string_view text) {
-        field_.text.append(text);
-        for (const char ch : text) {
-            // A quote marker in the data must not quote the next character.
-            if (ch == kQuoteMarker) {
-                field_.pattern += kQuoteMarker;
-            }
-            field_.pattern += ch;
-            field_.glob = field_.glob || ch == '*' || ch == '?' || ch == '[';
-        }
-    }
-
     void finish() {
         fields_.push_back(std::move(field_));
         field_ = {};
         started_ = false;
     }
 
-    std::string_view ifs_;
+    std::array<bool, 256> ifs_bytes_{};
     std::vector<std::string_view> ifs_characters_;
     std::vector<Field> fields_;
     Field field_;
@@ -3117,13 +3125,28 @@ ProcessSubstitution ShellScriptInterpreter::prepare_process_substitution(
     return result;
 }
 
-std::vector<std::string> ShellScriptInterpreter::expand_word_fields(
-    const syntax::Word& word, std::string_view source,
-    std::vector<ProcessSubstitution>* substitutions) {
+void ShellScriptInterpreter::expand_word_fields(const syntax::Word& word, std::string_view source,
+                                                std::vector<std::string>& out,
+                                                std::vector<ProcessSubstitution>* substitutions) {
+    if (word.parts.size() == 1) {
+        const auto& part = word.parts.front();
+        const auto text = source.substr(part.span.begin, part.span.end - part.span.begin);
+        if (part.kind == syntax::WordPartKind::Literal && part.unescaped_text.empty() &&
+            !text.empty() && text.front() != '~' &&
+            text.find_first_of("{*?[") == std::string_view::npos) {
+            out.emplace_back(text);
+            return;
+        }
+        if (part.kind == syntax::WordPartKind::SingleQuoted ||
+            (part.kind == syntax::WordPartKind::DoubleQuoted && part.parts.empty() &&
+             text.find('\\') == std::string_view::npos)) {
+            out.emplace_back(text.substr(1, text.size() - 2));
+            return;
+        }
+    }
     const auto choices = mixed_brace_choices(word, source);
     const auto range = mixed_brace_range(word, source);
     if (range && (!choices || range->open < choices->open)) {
-        std::vector<std::string> expanded;
         for (const auto& value : range->values) {
             syntax::Word selected;
             selected.span = word.span;
@@ -3134,19 +3157,11 @@ std::vector<std::string> ShellScriptInterpreter::expand_word_fields(
             generated.unescaped_text = value;
             selected.parts.push_back(std::move(generated));
             append_word_range(selected, word, range->close + 1, word.span.end);
-            std::vector<ProcessSubstitution> nested;
-            auto fields = expand_word_fields(selected, source, substitutions ? &nested : nullptr);
-            for (auto& item : nested) {
-                item.index += expanded.size();
-                substitutions->push_back(std::move(item));
-            }
-            expanded.insert(expanded.end(), std::make_move_iterator(fields.begin()),
-                            std::make_move_iterator(fields.end()));
+            expand_word_fields(selected, source, out, substitutions);
         }
-        return expanded;
+        return;
     }
     if (choices) {
-        std::vector<std::string> expanded;
         size_t start = choices->open + 1;
         auto commas = choices->commas;
         commas.push_back(choices->close);
@@ -3156,21 +3171,12 @@ std::vector<std::string> ShellScriptInterpreter::expand_word_fields(
             append_word_range(selected, word, word.span.begin, choices->open);
             append_word_range(selected, word, start, end);
             append_word_range(selected, word, choices->close + 1, word.span.end);
-            std::vector<ProcessSubstitution> nested;
-            auto fields = expand_word_fields(selected, source, substitutions ? &nested : nullptr);
-            for (auto& item : nested) {
-                item.index += expanded.size();
-                substitutions->push_back(std::move(item));
-            }
-            expanded.insert(expanded.end(), std::make_move_iterator(fields.begin()),
-                            std::make_move_iterator(fields.end()));
+            expand_word_fields(selected, source, out, substitutions);
             start = end + 1;
         }
-        return expanded;
+        return;
     }
-    const std::string ifs = cjsh_env::shell_variable_is_set("IFS")
-                                ? cjsh_env::get_shell_variable_value("IFS")
-                                : std::string(" \t\n");
+    const std::string ifs = cjsh_env::get_ifs_delimiters();
     FieldBuilder fields(ifs);
     const auto positional = [] { return flags::get_positional_parameters(); };
     // The elements or keys of an array. A set scalar is element 0.
@@ -3485,7 +3491,6 @@ std::vector<std::string> ShellScriptInterpreter::expand_word_fields(
         expand_part(part, false);
     }
 
-    std::vector<std::string> out;
     for (auto& field : fields.done()) {
         const size_t start = out.size();
         if (field.glob && !shell->get_shell_option(ShellOption::Noglob)) {
@@ -3504,7 +3509,6 @@ std::vector<std::string> ShellScriptInterpreter::expand_word_fields(
             }
         }
     }
-    return out;
 }
 
 void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
@@ -3514,16 +3518,7 @@ void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
         (void)expand_word_value(word, source, word.span.begin + prefix, value);
         prepared.args.push_back(std::move(value));
     };
-    const auto emit_fields = [&](const syntax::Word& word) {
-        std::vector<ProcessSubstitution> substitutions;
-        auto fields = expand_word_fields(word, source, &substitutions);
-        for (auto& substitution : substitutions) {
-            substitution.index += prepared.args.size();
-            prepared.process_substitutions.push_back(std::move(substitution));
-        }
-        prepared.args.insert(prepared.args.end(), std::make_move_iterator(fields.begin()),
-                             std::make_move_iterator(fields.end()));
-    };
+    prepared.args.reserve(command.assignments.size() + command.words.size());
     for (const auto& word : command.assignments) {
         const auto text = source.substr(word.span.begin, word.span.end - word.span.begin);
         const size_t equals = text.find('=');
@@ -3538,7 +3533,8 @@ void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
                 prepared.args.emplace_back(source.substr(word.span.begin, prefix));
                 prepared.args.emplace_back("(");
                 for (const auto& element : array->elements) {
-                    emit_fields(element);
+                    expand_word_fields(element, source, prepared.args,
+                                       &prepared.process_substitutions);
                 }
                 prepared.args.emplace_back(")");
                 continue;
@@ -3554,7 +3550,7 @@ void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
             }
         }
         const bool needs_name = prepared.args.size() == first;
-        emit_fields(word);
+        expand_word_fields(word, source, prepared.args, &prepared.process_substitutions);
         if (needs_name && prepared.args.size() > first) {
             scalar_operands =
                 declaration_utility(prepared.args[first]) || command_wrapper(prepared.args[first]);
