@@ -308,17 +308,16 @@ else
 fi
 rm -f "/tmp/shell_pid_$$" "/tmp/bg_pid_$$"
 
-log_test "Signal inheritance"
-result=$("$SHELL_TO_TEST" -c "trap 'echo parent' USR1; (kill -USR1 \$PPID) & wait" 2>/dev/null)
-if echo "$result" | grep -q "parent"; then
+log_test "Background subshell signals the parent shell"
+result=$("$SHELL_TO_TEST" -c '
+    trap "echo parent" USR1
+    parent=$$
+    (kill -USR1 "$parent") & wait
+' 2>/dev/null)
+if [ "$result" = parent ]; then
     pass
 else
-    result=$("$SHELL_TO_TEST" -c "trap 'echo trapped' USR1; kill -USR1 \$\$; sleep 0.1" 2>/dev/null)
-    if echo "$result" | grep -q "trapped"; then
-        pass  # Basic trap is working, inheritance test structure may need adjustment
-    else
-        fail "Signal inheritance complex to test"
-    fi
+    fail "The parent shell did not run its USR1 trap"
 fi
 
 log_test "Child process cleanup"
@@ -698,17 +697,17 @@ else
     fail "Multiple trap assignment not working"
 fi
 
-log_test "Trap persistence across subshells"
-result=$("$SHELL_TO_TEST" -c "
-trap 'echo trapped' USR1
-(kill -USR1 \$PPID; sleep 0.1)
-wait
-echo done
-" 2>/dev/null)
-if echo "$result" | grep -q "done"; then
+log_test "Parent trap survives a foreground subshell"
+result=$("$SHELL_TO_TEST" -c '
+    trap "echo trapped" USR1
+    parent=$$
+    (kill -USR1 "$parent"; sleep 0.1)
+    echo done
+' 2>/dev/null)
+if [ "$result" = "$(printf 'trapped\ndone')" ]; then
     pass
 else
-    fail "Trap persistence test complex"
+    fail "Expected the parent trap to run before the next command"
 fi
 
 echo "================================================================="
