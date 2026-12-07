@@ -71,6 +71,8 @@ A scalar parameter such as `${name:-word}` expands its operand only when the ope
 Quoted parts of a default word stay together during field splitting.
 In UTF-8 locales, both dialects split fields on whole `IFS` characters.
 Quoted `"$*"` joins positional parameters with the first `IFS` character.
+In prefix and suffix removal, ANSI-C quotes preserve literal pattern characters.
+For example, `"${value%$'b'*}"` removes the shortest suffix that starts with `b`.
 In a native string comparison, `[[ $name == "a*" ]]` compares against the two literal characters.
 An unquoted `a*` matches a shell pattern.
 

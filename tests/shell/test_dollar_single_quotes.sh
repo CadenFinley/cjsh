@@ -49,9 +49,19 @@ for dialect in "" --posix; do
     check "$label: quote and bang as hex" "it's!" "printf '%s' \$'it\\x27s\\x21'" $dialect
     check "$label: escaped quote" "it's" "printf '%s' \$'it\\'s'" $dialect
     check "$label: joined with other quotes" 'pre"x"post' "printf '%s' 'pre'\$'\"x\"'post" $dialect
+    check "$label: ANSI-C quoted suffix pattern" "$(printf 'a\na')" \
+        "x=abc; printf '%s\\n' \${x%\$'b'*}; printf '%s\\n' \"\${x%\$'b'*}\"" $dialect
+    check "$label: ANSI-C quoted prefix pattern" bc \
+        "x=abc; printf '%s' \"\${x#\$'a'*}\"" $dialect
+    check "$label: literal and active wildcards in a pattern" a \
+        "x='ab*c'; printf '%s' \"\${x%%\$'b*'*}\"" $dialect
+    check "$label: pattern on a numbered parameter" a \
+        "set -- a b c d e f g h i abc; printf '%s' \"\${10%\$'b'*}\"" $dialect
     check "$label: control escape" "$(printf '\001z')" "printf '%s' \$'\\cAz'" $dialect
     check "$label: double quotes stay literal" "\$'x'" "printf '%s' \"\$'x'\"" $dialect
 done
+check "native: suffix patterns in array assignments and subscripts" a \
+    "x=abc; arr=(\"\${x%\$'b'*}\"); other=(abc); printf '%s' \"\${other[0]%\$'b'*}\"; [ \"\${arr[0]}\" = a ] || echo failed"
 # shortcut: native "$$" before a quote does not expand yet (brief 07); check POSIX only.
 check "posix: \$\$ before a quote" same "x=\$\$'y'; [ \"\$x\" = \"\$\$y\" ] && echo same" --posix
 printf 'CJSH_TEST_COUNTS passed=%s failed=%s skipped=0\n' "$passed" "$failed"

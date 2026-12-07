@@ -1986,6 +1986,7 @@ bool value_part_supported(const syntax::WordPart& part, std::string_view source,
         case syntax::WordPartKind::Literal:
         case syntax::WordPartKind::Escape:
         case syntax::WordPartKind::SingleQuoted:
+        case syntax::WordPartKind::DollarSingleQuoted:
         case syntax::WordPartKind::CommandSubstitution:
         case syntax::WordPartKind::Backquote:
             return true;
@@ -1995,8 +1996,6 @@ bool value_part_supported(const syntax::WordPart& part, std::string_view source,
                        child.kind != syntax::WordPartKind::DollarSingleQuoted &&
                        value_part_supported(child, source, true);
             });
-        case syntax::WordPartKind::DollarSingleQuoted:
-            return !quoted;
         case syntax::WordPartKind::DoubleQuoted:
             return std::all_of(part.parts.begin(), part.parts.end(),
                                [&](const syntax::WordPart& inner) {

@@ -789,6 +789,7 @@ var-sub-quote#168	The string to strip is space sensitive
 var-sub-quote#17	"${empty:-}"
 var-sub-quote#173	The string to strip can be single quoted, outer is unquoted
 var-sub-quote#178	Syntax error for single quote in double quote
+var-sub-quote#217	$'' allowed within VarSub arguments
 var-sub-quote#22	${empty:-}
 var-sub-quote#231	# operator with single quoted arg (dash/ash and bash/mksh disagree, reported by Crestwave)
 var-sub-quote#314	Var substitution with newlines (#2492)

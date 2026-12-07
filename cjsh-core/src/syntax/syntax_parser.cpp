@@ -818,20 +818,20 @@ WordPart Parser::scan_braced_parameter(size_t begin, size_t body, bool in_double
     WordPart part;
     part.kind = WordPartKind::Parameter;
     pos_ = body;
-    size_t op = pos_;
-    if (op < source_.size() && is_name_start(source_[op])) {
-        while (op < source_.size() && is_name_char(source_[op])) {
-            ++op;
+    size_t op = skip_continuations(body);
+    if (op < source_.size() && is_name_char(source_[op])) {
+        const auto name_char = is_digit(source_[op]) ? is_digit : is_name_char;
+        while (op < source_.size() && name_char(source_[op])) {
+            op = skip_continuations(op + 1);
         }
     } else {
-        ++op;
+        op = skip_continuations(op + 1);
     }
-    const bool pattern = op < source_.size() && (source_[op] == '#' || source_[op] == '%');
     if (!rules_.bash_parameter_operators && scan_ == nullptr) {
         check_posix_parameter(begin, body);
     }
-    const bool quotes_literal =
-        in_double_quotes && !pattern && !rules_.quotes_in_double_quoted_parameter;
+    size_t subscript_depth = 0;
+    bool pattern = false;
     bool closed = true;
     for (;;) {
         if (pos_ >= source_.size()) {
@@ -843,6 +843,15 @@ WordPart Parser::scan_braced_parameter(size_t begin, size_t body, bool in_double
             ++pos_;
             break;
         }
+        if (ch == '[' && (pos_ == op || subscript_depth != 0)) {
+            ++subscript_depth;
+        } else if (ch == ']' && subscript_depth != 0 && --subscript_depth == 0) {
+            op = skip_continuations(pos_ + 1);
+        } else if (pos_ == op) {
+            pattern = ch == '#' || ch == '%';
+        }
+        const bool quotes_literal =
+            in_double_quotes && !pattern && !rules_.quotes_in_double_quoted_parameter;
         if (ch == '\'' && in_double_quotes && !pattern && !quotes_literal) {
             const size_t opening = pos_++;
             while (pos_ < source_.size() && source_[pos_] != '\'') {
@@ -861,7 +870,7 @@ WordPart Parser::scan_braced_parameter(size_t begin, size_t body, bool in_double
         } else if (ch == '\'') {
             ++pos_;
         } else {
-            scan_nested_construct(part.parts, in_double_quotes);
+            scan_nested_construct(part.parts, in_double_quotes && !pattern);
         }
     }
     part.span = {begin, pos_};
