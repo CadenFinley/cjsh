@@ -39,19 +39,25 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-07
+
 ### Added
 
 - Add `cjshopt prompt-refresh` to redraw `PS1` and `RPROMPT` at an interval while you edit. It keeps clocks and the Git segment current, and it is off by default.
 
 ### Changed
 
+- Speed up word expansion by appending literal arguments directly and scanning unquoted text between IFS delimiters.
+- Speed up terminal redraws in the line editor.
+- Organize the user documentation into guides for installation, daily use, editing, configuration, themes, and scripting.
+
 - `cjsh -n` reads scripts with a new lexer, syntax tree, and parser. All 78 scripts of the release corpus pass, each in less than 0.2 seconds. This includes `configure` scripts with 59,000 lines. Before this change, 28 of these scripts took more than 20 seconds, and 36 failed with a syntax error.
 - `cjsh -n` reports the first syntax error with its line number and exits with status 2, as dash does. It now rejects a `$( … )`, a quote, or a compound command that the script does not close.
 - One set of grammar rules defines the differences between native and `--posix` mode for `cjsh -n`. In `--posix` mode, `cjsh -n` reports each bash extension, such as `[[ … ]]` or `${x:1}`, as not available in POSIX mode.
 - `cjsh -n` reads all of standard input before it checks the syntax. A 2,000-line function on standard input takes about 0.01 seconds. Piped scripts use the tree executor.
 - Piped standard input and the continuation prompt of the interactive command line find the end of each command with the syntax tree parser. Each check reads only the new line, so a 1,000-line function on standard input takes about 0.1 seconds. Before this change, it took 11 seconds. A backslash at the end of a comment no longer joins the next line to the comment.
-- `cjsh -c`, script files, piped standard input, sourced files, `eval`, and the interactive command line read and run one complete command at a time, as bash and dash do. The commands before a syntax error run, and the error names its line in the script. Before this change, a syntax error anywhere in the script stopped all commands. Both dialects now use the syntax tree for every pipeline and substitution. C5 removes the legacy executor and its environment setting.
-- The syntax tree now runs loops, conditionals, case branches, functions, and command groups. Native aliases expand when the command runs. POSIX aliases expand before execution. Word expansion still uses the text evaluator. Multiline command substitutions run one complete command at a time.
+- `cjsh -c`, script files, piped standard input, sourced files, `eval`, and the interactive command line read and run one complete command at a time, as bash and dash do. The commands before a syntax error run, and the error names its line in the script. Before this change, a syntax error anywhere in the script stopped all commands. Both dialects now use the syntax tree for every pipeline and substitution. This release removes the legacy executor and its environment setting.
+- The syntax tree now runs loops, conditionals, case branches, functions, and command groups. Native aliases expand when the command runs. POSIX aliases expand before execution. Multiline command substitutions run one complete command at a time.
 - On the new path, each here-document body comes from the syntax tree. In native mode, an unquoted body now joins a line that ends with a backslash to the next line, as bash does.
 - SIGINT and SIGTERM stop a long `cjsh -n` check within one second. Before this change, cjsh ignored both signals until the check ended.
 - History expansion reads quotes and words with the lexer of `cjsh -n`. A `!` in a comment stays literal, as in bash. Word designators such as `!:2` count a command substitution as one word.
@@ -1275,7 +1281,8 @@ The v1.5.11 release did not complete. This release includes all changes since v1
 - Included JSON prompt themes, a shared-library plugin engine, and an optional built-in AI assistant.
 - Included CMake builds, installation helpers, and shell compatibility tests.
 
-[Unreleased]: https://github.com/CadenFinley/cjsh/compare/v1.5.15...HEAD
+[Unreleased]: https://github.com/CadenFinley/cjsh/compare/v2.0.0...HEAD
+[2.0.0]: https://github.com/CadenFinley/cjsh/compare/v1.5.15...v2.0.0
 [1.5.15]: https://github.com/CadenFinley/cjsh/compare/v1.5.14...v1.5.15
 [1.5.14]: https://github.com/CadenFinley/cjsh/compare/v1.5.13...v1.5.14
 [1.5.13]: https://github.com/CadenFinley/cjsh/compare/v1.5.12...v1.5.13
