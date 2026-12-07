@@ -29,6 +29,7 @@
 #ifndef CJSH_CORE_SRC_CORE_ERROR_OUT_H
 #define CJSH_CORE_SRC_CORE_ERROR_OUT_H
 
+#include <cstddef>
 #include <string>
 #include <vector>
 
@@ -68,6 +69,19 @@ struct ErrorInfo {
               const std::vector<std::string>& sugg);
 
     static ErrorSeverity get_default_severity(ErrorType type);
+};
+
+class ActiveLineScope {
+   public:
+    explicit ActiveLineScope(size_t line);
+    ~ActiveLineScope();
+    ActiveLineScope(const ActiveLineScope&) = delete;
+    ActiveLineScope& operator=(const ActiveLineScope&) = delete;
+
+    static size_t current_line();
+
+   private:
+    size_t previous_;
 };
 
 void print_error(const ErrorInfo& error);

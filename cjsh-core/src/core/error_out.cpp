@@ -40,6 +40,7 @@
 #include <vector>
 
 #include "error_out.h"
+#include "interpreter.h"
 #include "shell.h"
 #include "shell_env.h"
 
@@ -47,6 +48,7 @@ namespace {
 
 constexpr const char* kResetColor = "\x1b[0m";
 constexpr const char* kErrorLogEnvVar = "CJSH_ERROR_LOG";
+thread_local size_t active_error_line = 0;
 
 std::string expand_log_path(const char* raw_path) {
     if (!raw_path || raw_path[0] == '\0') {
@@ -71,19 +73,34 @@ std::string expand_log_path(const char* raw_path) {
 }
 
 void append_error_header(std::ostream& out, const ErrorInfo& error) {
-    std::string header = cjsh_env::get_shell_variable_value("0");
-    if (header.empty()) {
-        header = "cjsh";
-    } else {
-        header = std::filesystem::path(header).filename().string();
+    const size_t line = ActiveLineScope::current_line();
+    ShellScriptInterpreter* interpreter = line > 0 && error.type != ErrorType::SYNTAX_ERROR && shell
+                                              ? shell->get_interpreter()
+                                              : nullptr;
+    const std::string source = error.type != ErrorType::SYNTAX_ERROR && line > 0 && interpreter
+                                   ? interpreter->get_error_source()
+                                   : std::string{};
+    const bool add_line = error.type != ErrorType::SYNTAX_ERROR && line > 0 &&
+                          (!config::interactive_mode || !source.empty());
+    const bool use_source = add_line && !source.empty();
+    std::string header = use_source ? source : cjsh_env::get_shell_variable_value("0");
+    if (!use_source) {
         if (header.empty()) {
             header = "cjsh";
+        } else {
+            header = std::filesystem::path(header).filename().string();
+            if (header.empty()) {
+                header = "cjsh";
+            }
+        }
+        if (config::login_mode && (header.empty() || header.front() != '-')) {
+            (void)header.insert(header.begin(), '-');
         }
     }
-    if (config::login_mode && (header.empty() || header.front() != '-')) {
-        (void)header.insert(header.begin(), '-');
-    }
     out << header << ": ";
+    if (add_line) {
+        out << "line " << line << ": ";
+    }
 
     if (!error.command_used.empty()) {
         out << error.command_used;
@@ -232,6 +249,18 @@ bool should_colorize_output() {
 }
 
 }  // namespace
+
+ActiveLineScope::ActiveLineScope(size_t line) : previous_(active_error_line) {
+    active_error_line = line;
+}
+
+ActiveLineScope::~ActiveLineScope() {
+    active_error_line = previous_;
+}
+
+size_t ActiveLineScope::current_line() {
+    return active_error_line;
+}
 
 ErrorInfo::ErrorInfo() : type(ErrorType::UNKNOWN_ERROR), severity(ErrorSeverity::ERROR) {
 }

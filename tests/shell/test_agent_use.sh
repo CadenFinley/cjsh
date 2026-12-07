@@ -103,6 +103,32 @@ class AgentUse(unittest.TestCase):
                    'x=$(kill -TERM "$owner"; echo result); echo "$x"')
         self.assertEqual(self.run_case(["-c", command]), (0, "caught\nresult\n", ""))
 
+    def test_runtime_lines(self):
+        source = ("echo start\nx=1\nehco typo\ncd /nope\ncat < /nope/file\n"
+                  'if [ "$x" = 1 ]; then\n  echo $((1/0))\nfi\necho end\n')
+        script = Path(self.enter_home()) / "err.sh"
+        script.write_text(source)
+        for name, args in (("script", [str(script)]), ("command", ["-c", source]),
+                           ("source", ["-c", '. "$1"', "cjsh", str(script)]),
+                           ("eval", ["-c", 'eval "$1"', "cjsh", source])):
+            with self.subTest(entry=name):
+                log = script.parent / (name + ".log")
+                status, out, err = self.run_case(args, CJSH_ERROR_LOG=str(log))
+                self.assertEqual((status, out), (0, "start\nend\n"))
+                prefix = {"script": script.name, "source": str(script)}.get(name, "cjsh")
+                for line, cause in ((3, "ehco: command not found"), (4, "/nope"),
+                                    (5, "/nope/file"), (7, "Division by zero")):
+                    for diagnostic in (err, log.read_text()):
+                        self.assertTrue(any(text.startswith(f"{prefix}: line {line}: ")
+                                            and cause in text for text in diagnostic.splitlines()),
+                                        diagnostic)
+        for stage in ("cat < /nope/file", "echo $((1/0))"):
+            _, _, err = self.run_case(["-c", "echo start |\n" + stage])
+            self.assertTrue(err.startswith("cjsh: line 2: "), err)
+        _, _, err = self.run_case(["-c", "x=$(echo $((1/0)))\nehco typo"])
+        self.assertIn("line 1: runtime error: Division by zero", err)
+        self.assertIn("line 2: ehco: command not found", err)
+
     def test_fc(self):
         for command in ("fc", "fc -e true", "fc -s", "fc -l"):
             with self.subTest(command=command):

@@ -1467,6 +1467,9 @@ int Exec::execute_prepared_command_async(cjsh_env::PreparedCommand command) {
 // process; multi-stage pipelines run members in children connected by pipes.
 int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
     const auto& commands = input_commands;
+    ActiveLineScope single_command_line(commands.size() == 1 && commands[0].source_line > 0
+                                            ? commands[0].source_line
+                                            : ActiveLineScope::current_line());
     const bool pipeline_negated = (!commands.empty() && commands[0].negate_pipeline);
     if (shell) {
         shell->mark_terminal_dirty();
@@ -1850,6 +1853,8 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
 
         for (size_t i = 0; i < commands.size(); i++) {
             Command cmd = commands[i];
+            ActiveLineScope stage_line(cmd.source_line > 0 ? cmd.source_line
+                                                           : ActiveLineScope::current_line());
             if (!cmd.process_substitutions.empty()) {
                 stage_substitutions.push_back(
                     setup_process_substitutions(cmd, &pipeline_descriptors));

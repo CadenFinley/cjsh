@@ -78,6 +78,9 @@ In a native array literal, `values=(")" "" "two words")` preserves all three ele
 
 ## Script error rules
 
+A runtime diagnostic identifies the input and the command's line. Lines start at one.
+For sourced files, the location uses the source path. For `eval`, lines count from the start of its argument.
+
 A non-interactive shell stops a script after the errors that stop it in bash 5.3.
 In `--posix` mode, it stops after the errors that stop it in dash. These rules apply
 to `-c` strings, script files, and scripts on standard input.

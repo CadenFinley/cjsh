@@ -715,6 +715,8 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
                 last_code = 0;
                 continue;
             }
+            const size_t pipeline_line = line_at(pipeline.span.begin);
+            ActiveLineScope pipeline_line_scope(pipeline_line + 1);
             // A command with only assignments runs from its word parts.
             if (pipeline.commands.size() == 1 && terminator.empty() && !pipeline.negated &&
                 pipeline.span.begin == pipeline.commands.front().span.begin &&
@@ -756,7 +758,6 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
                 }
                 continue;
             }
-            const size_t pipeline_line = line_at(pipeline.span.begin);
             if (pipeline.timed && pipeline.commands.empty()) {
                 if (pipeline.time_command_negated) {
                     std::vector<std::string> args{"time"};
@@ -784,7 +785,6 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
                         shell_script_interpreter::detail::collect_pending_signal_exit_code()) {
                     return set_last_status(*signal);
                 }
-                current_line_number = pipeline_line + 1;
                 if (SignalHandler::startup_interrupted() && !SignalHandler::executing_trap()) {
                     return set_last_status(128 + SIGINT);
                 }
@@ -942,95 +942,108 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
         prepared.args.insert(prepared.args.begin(), prefix.begin(), prefix.end());
     };
     std::vector<Command> stages(pipeline.commands.size());
+    size_t stage_counted = pipeline.span.begin;
+    size_t stage_line = pipeline_line;
     for (size_t i = 0; i < stages.size(); ++i) {
         const auto& stage = pipeline.commands[i];
-        auto& prepared = stages[i];
-        if (stage.kind != syntax::CommandKind::Simple || stage.words.empty()) {
-            const auto prefix =
-                source.substr(pipeline.span.begin, stage.span.begin - pipeline.span.begin);
-            const size_t line = pipeline_line + std::count(prefix.begin(), prefix.end(), '\n');
-            TreeNode node{&stage, source, line, i + 1, stages.size(), {}};
-            if (stages.size() > 1 && !stage.assignments.empty()) {
-                Command assignments;
-                expand_arguments(stage, source, assignments);
-                if (!assignments.args.empty()) {
-                    node.assignment_command = std::move(assignments.args.front());
-                }
-            }
-            prepared.original_text =
-                source.substr(stage.span.begin, stage.span.end - stage.span.begin);
-            prepared.tree_action = [this, node = std::move(node)] { return run_tree_node(node); };
-        } else {
-            expand_arguments(stage, source, prepared);
-        }
-        for (const auto& redirect : pipeline.commands[i].redirections) {
-            auto type = tree_redirection_type(redirect);
-            std::string value;
-            const size_t redirection_index = stages[i].redirection_order.size();
-            if (redirect.here_document) {
-                value = here_document_body(source, *redirect.here_document);
-            } else if (process_substitution(redirect.target)) {
-                value = source.substr(redirect.target.span.begin,
-                                      redirect.target.span.end - redirect.target.span.begin);
-                auto substitution =
-                    prepare_process_substitution(redirect.target.parts.front(), source);
-                substitution.destination = ProcessSubstitutionDestination::Redirection;
-                substitution.index = redirection_index;
-                prepared.process_substitutions.push_back(std::move(substitution));
-            } else if (const auto tilde = tilde_prefix(redirect.target, source); tilde) {
-                // The target expands as a word without its tilde prefix, after the home.
-                syntax::Word rest = word_after_tilde_prefix(redirect.target, *tilde);
-                const auto home = tilde_home(tilde->text);
-                value = home ? *home + expand_match_word(rest, source, false)
-                             : expand_match_word(redirect.target, source, false);
-            } else {
-                value = expand_match_word(redirect.target, source, false);
-            }
-            if (redirect.here_document && !redirect.here_document->quoted) {
-                expand_here_document(value);
-                if (parameter_expansion_failed()) {
-                    return 1;
-                }
-            }
-            int fd = redirect.fd;
-            int target = -1;
-            if (type == CommandRedirectionType::Duplicate) {
-                if (fd < 0) {
-                    fd = redirect.op == ">&" ? STDOUT_FILENO : STDIN_FILENO;
-                }
-                const bool move = value.size() > 1 && value.back() == '-';
-                const auto number =
-                    std::string_view(value).substr(0, value.size() - (move ? 1 : 0));
-                const bool digits = !number.empty() && number.find_first_not_of("0123456789") ==
-                                                           std::string_view::npos;
-                if (value == "-") {
-                    type = CommandRedirectionType::Close;
-                } else if (digits && numeric_utils::parse_int_strict(number, target)) {
-                    if (move) {
-                        if (target != fd) {
-                            stages[i].add_redirection(type, "", fd, target);
-                        }
-                        stages[i].add_redirection(CommandRedirectionType::Close, "", target);
-                        continue;
+        stage_line += static_cast<size_t>(
+            std::count(source.begin() + static_cast<std::ptrdiff_t>(stage_counted),
+                       source.begin() + static_cast<std::ptrdiff_t>(stage.span.begin), '\n'));
+        stage_counted = stage.span.begin;
+        ActiveLineScope line_scope(stage_line + 1);
+        try {
+            auto& prepared = stages[i];
+            prepared.source_line = stage_line + 1;
+            if (stage.kind != syntax::CommandKind::Simple || stage.words.empty()) {
+                TreeNode node{&stage, source, stage_line, i + 1, stages.size(), {}};
+                if (stages.size() > 1 && !stage.assignments.empty()) {
+                    Command assignments;
+                    expand_arguments(stage, source, assignments);
+                    if (!assignments.args.empty()) {
+                        node.assignment_command = std::move(assignments.args.front());
                     }
-                } else if (!digits && redirect.op == ">&" && redirect.fd == -1 &&
-                           !config::is_posix_mode()) {
-                    type = CommandRedirectionType::BothOutput;
-                } else {
-                    throw std::runtime_error("invalid file descriptor: " + value);
                 }
-            } else if (type == CommandRedirectionType::ReadWrite && fd < 0) {
-                fd = STDIN_FILENO;
+                prepared.original_text =
+                    source.substr(stage.span.begin, stage.span.end - stage.span.begin);
+                prepared.tree_action = [this, node = std::move(node)] {
+                    return run_tree_node(node);
+                };
+            } else {
+                expand_arguments(stage, source, prepared);
             }
-            stages[i].add_redirection(type, std::move(value), fd, target);
-            if (redirect.op == "&>>") {
+            for (const auto& redirect : pipeline.commands[i].redirections) {
+                auto type = tree_redirection_type(redirect);
+                std::string value;
+                const size_t redirection_index = stages[i].redirection_order.size();
+                if (redirect.here_document) {
+                    value = here_document_body(source, *redirect.here_document);
+                } else if (process_substitution(redirect.target)) {
+                    value = source.substr(redirect.target.span.begin,
+                                          redirect.target.span.end - redirect.target.span.begin);
+                    auto substitution =
+                        prepare_process_substitution(redirect.target.parts.front(), source);
+                    substitution.destination = ProcessSubstitutionDestination::Redirection;
+                    substitution.index = redirection_index;
+                    prepared.process_substitutions.push_back(std::move(substitution));
+                } else if (const auto tilde = tilde_prefix(redirect.target, source); tilde) {
+                    // The target expands as a word without its tilde prefix, after the home.
+                    syntax::Word rest = word_after_tilde_prefix(redirect.target, *tilde);
+                    const auto home = tilde_home(tilde->text);
+                    value = home ? *home + expand_match_word(rest, source, false)
+                                 : expand_match_word(redirect.target, source, false);
+                } else {
+                    value = expand_match_word(redirect.target, source, false);
+                }
+                if (redirect.here_document && !redirect.here_document->quoted) {
+                    expand_here_document(value);
+                    if (parameter_expansion_failed()) {
+                        return 1;
+                    }
+                }
+                int fd = redirect.fd;
+                int target = -1;
+                if (type == CommandRedirectionType::Duplicate) {
+                    if (fd < 0) {
+                        fd = redirect.op == ">&" ? STDOUT_FILENO : STDIN_FILENO;
+                    }
+                    const bool move = value.size() > 1 && value.back() == '-';
+                    const auto number =
+                        std::string_view(value).substr(0, value.size() - (move ? 1 : 0));
+                    const bool digits = !number.empty() && number.find_first_not_of("0123456789") ==
+                                                               std::string_view::npos;
+                    if (value == "-") {
+                        type = CommandRedirectionType::Close;
+                    } else if (digits && numeric_utils::parse_int_strict(number, target)) {
+                        if (move) {
+                            if (target != fd) {
+                                stages[i].add_redirection(type, "", fd, target);
+                            }
+                            stages[i].add_redirection(CommandRedirectionType::Close, "", target);
+                            continue;
+                        }
+                    } else if (!digits && redirect.op == ">&" && redirect.fd == -1 &&
+                               !config::is_posix_mode()) {
+                        type = CommandRedirectionType::BothOutput;
+                    } else {
+                        throw std::runtime_error("invalid file descriptor: " + value);
+                    }
+                } else if (type == CommandRedirectionType::ReadWrite && fd < 0) {
+                    fd = STDIN_FILENO;
+                }
+                stages[i].add_redirection(type, std::move(value), fd, target);
+                if (redirect.op == "&>>") {
+                    stages[i].add_redirection(CommandRedirectionType::Duplicate, "", STDERR_FILENO,
+                                              STDOUT_FILENO);
+                }
+            }
+            if (i < pipeline.operators.size() && pipeline.operators[i] == "|&") {
                 stages[i].add_redirection(CommandRedirectionType::Duplicate, "", STDERR_FILENO,
                                           STDOUT_FILENO);
             }
-        }
-        if (i < pipeline.operators.size() && pipeline.operators[i] == "|&") {
-            stages[i].add_redirection(CommandRedirectionType::Duplicate, "", STDERR_FILENO,
-                                      STDOUT_FILENO);
+        } catch (const std::runtime_error& error) {
+            return handle_runtime_exception(
+                std::string(source.substr(stage.span.begin, stage.span.end - stage.span.begin)),
+                error, stage_line + 1);
         }
     }
     prepend_timer(stages.front());
@@ -2330,9 +2343,9 @@ bool ShellScriptInterpreter::expand_value_part(const syntax::WordPart& part,
                     if (config::is_posix_mode()) {
                         shell->set_shell_option(ShellOption::ExpandAliases, true);
                     }
-                    const int status =
-                        execute_tree_list(*part.body, body_source, body_begin,
-                                          current_line_number ? current_line_number - 1 : 0, true);
+                    const size_t active_line = ActiveLineScope::current_line();
+                    const int status = execute_tree_list(*part.body, body_source, body_begin,
+                                                         active_line ? active_line - 1 : 0, true);
                     std::cout.flush();
                     std::cerr.flush();
                     std::clog.flush();
@@ -2671,7 +2684,8 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(const syntax::Co
 } catch (const std::runtime_error& error) {
     // The expansion stops at a signal or an expansion error with an exception.
     const auto text = source.substr(command.span.begin, command.span.end - command.span.begin);
-    return set_last_status(handle_runtime_exception(std::string(text), error, current_line_number));
+    return set_last_status(
+        handle_runtime_exception(std::string(text), error, ActiveLineScope::current_line()));
 }
 
 namespace {
@@ -3069,7 +3083,7 @@ ProcessSubstitution ShellScriptInterpreter::prepare_process_substitution(
     const syntax::WordPart& part, std::string_view source) {
     ProcessSubstitution result;
     result.spelling = source.substr(part.span.begin, part.span.end - part.span.begin);
-    result.execute = [this, body = part.body, source, line = current_line_number] {
+    result.execute = [this, body = part.body, source, line = ActiveLineScope::current_line()] {
         return execute_tree_list(*body, source, body->span.begin, line ? line - 1 : 0, true);
     };
     return result;
@@ -3520,6 +3534,7 @@ void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
 }
 
 int ShellScriptInterpreter::run_tree_node(const TreeNode& node) {
+    ActiveLineScope line_scope(node.line + 1);
     if (node.command->kind == syntax::CommandKind::Simple && node.command->words.empty()) {
         if (!node.command->assignments.empty()) {
             if (node.pipeline_size > 1) {
