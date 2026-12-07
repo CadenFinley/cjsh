@@ -39,7 +39,7 @@ The project builds into a single `cjsh` binary and vendors its line-editing depe
 
 ## Install
 
-Detailed install and onboarding guides are available in the [documentation site](https://cadenfinley.github.io/cjsh/getting-started/quick-start/).
+Detailed install and onboarding guides are available in the [documentation site](https://cadenfinley.github.io/cjsh/how-to/install/).
 
 ### Prebuilt binaries
 

@@ -173,7 +173,7 @@ the same name until the declaring function returns.
 
 ## Known boundaries
 
-- [`--posix`](posix-mode.md) targets POSIX.1-2024, with explicit extension restrictions and dedicated mode tests. It is not a standards certification.
+- [`--posix`](../how-to/scripting.md#strict-posix-mode) targets POSIX.1-2024, with explicit extension restrictions and dedicated mode tests. It is not a standards certification.
 - Only one coprocess connection is retained by the parent shell at a time. Starting another
   coprocess closes the parent's previous coprocess descriptors.
 - Associative-array enumeration is deterministic and key-sorted in CJSH. Scripts should not depend

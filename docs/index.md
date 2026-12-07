@@ -44,4 +44,14 @@ I chose to make cjsh POSIX-based so that it is actually usable in normal and bas
 
 ## Why use cjsh?
 
-cjsh was designed to just work. No need for shell frameworks, plugin managers, or hand-curated completion scripts. Prompts and visuals are defined directly in your configuration files by editing `PS1`, `RPS1`, `PROMPT_COMMAND`, and `PROMPT_EOL_MARK` with the BBCode markup described in [Prompt Markup and Styling](themes/thedetails.md), so there is no separate theme DSL to learn or ship. `cjshopt style_def` and prompt layout toggles like `cjshopt prompt-newline` let you dial visuals in precisely, while every interactive feature—keybinds, completions, syntax highlighting, hints, and more—can be customized from the same place.
+cjsh was designed to just work. No need for shell frameworks, plugin managers, or hand-curated completion scripts. Prompts and visuals are defined directly in your configuration files by editing `PS1`, `RPS1`, `PROMPT_COMMAND`, and `PROMPT_EOL_MARK` with the BBCode markup described in [Configuring and theming](how-to/configuring.md), so there is no separate theme DSL to learn or ship. `cjshopt style_def` and prompt layout toggles like `cjshopt prompt-newline` let you dial visuals in precisely, while every interactive feature—keybinds, completions, syntax highlighting, hints, and more—can be customized from the same place.
+
+## Start here
+
+- [Install cjsh](how-to/install.md) — packages, prebuilt binaries, and building from source.
+- [Using cjsh](how-to/using-cjsh.md) — the prompt, completions, history, navigation, and daily shortcuts.
+- [Editing](how-to/editing.md) — the multiline editor, key bindings, menus, and mouse support.
+- [Configuring and theming](how-to/configuring.md) — `cjshopt`, startup files, prompts, hooks, and styles.
+- [Scripting](how-to/scripting.md) — running scripts and the POSIX+ syntax cjsh adds.
+
+> cjsh is under active development. For the most stable experience, prefer tagged releases or package-manager builds.

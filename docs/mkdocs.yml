@@ -114,21 +114,11 @@ markdown_extensions:
 
 nav:
   - Home: index.md
-  - Getting Started:
-    - Quick Start: getting-started/quick-start.md
-    - What You Need to Know: getting-started/what-to-know.md
-    - Want to help?: getting-started/development.md
-  - Reference:
-    - Features Overview: reference/features.md
-    - Interactive Editing: reference/editing.md
-    - Completion Authoring: reference/completions.md
-    - Language Compatibility: reference/language-compatibility.md
-    - Non-POSIX Features: reference/non-posix-features.md
-    - POSIX Mode: reference/posix-mode.md
-    - Hooks: reference/hooks.md
-    - Built-in Commands: reference/commands.md
-  - Themes:
-    - The Details: themes/thedetails.md
+  - Install: how-to/install.md
+  - Using cjsh: how-to/using-cjsh.md
+  - Editing: how-to/editing.md
+  - Configuring: how-to/configuring.md
+  - Scripting: how-to/scripting.md
 
 extra:
   social:
