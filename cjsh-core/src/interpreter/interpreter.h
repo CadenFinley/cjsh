@@ -228,7 +228,6 @@ class ShellScriptInterpreter {
     ProcessSubstitution prepare_process_substitution(const syntax::WordPart& part,
                                                      std::string_view source);
 
-    size_t current_line_number = 1;
     std::optional<int> last_substitution_exit_status;
     std::optional<int> pending_assignment_exit_status;
 

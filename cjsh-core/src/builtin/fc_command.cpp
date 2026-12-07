@@ -447,12 +447,18 @@ int fc_command(const std::vector<std::string>& args, Shell* shell) {
         }
     }
 
-    std::vector<std::string> entries = read_history_entries();
-    int last_non_fc_index = find_last_non_fc_index(entries);
-
     if (command_mode) {
         return edit_and_execute_string(initial_command, editor, shell);
     }
+
+    if (!shell->get_interactive_mode()) {
+        print_error(
+            {ErrorType::RUNTIME_ERROR, "fc", "Saved history requires an interactive shell", {}});
+        return 1;
+    }
+
+    std::vector<std::string> entries = read_history_entries();
+    int last_non_fc_index = find_last_non_fc_index(entries);
 
     if (entries.empty()) {
         print_error({ErrorType::RUNTIME_ERROR, "fc", "No commands in history", {}});

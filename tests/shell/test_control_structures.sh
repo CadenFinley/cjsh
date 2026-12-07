@@ -137,13 +137,13 @@ MULTILINE_UNTIL_MISSING_DO='until false
 echo ok
 done'
 assert_stdin_error_contains "multiline until missing do" "$MULTILINE_UNTIL_MISSING_DO" "missing 'do' keyword"
-assert_error_contains "if missing fi" "if true; then echo ok" "missing 'fi'"
-assert_error_contains "if missing then" "if true echo ok" "missing 'then' keyword"
+assert_error_contains "if missing fi" "if true; then echo ok" "expected 'fi'"
+assert_error_contains "if missing then" "if true echo ok" "expected 'then'"
 assert_error_contains "if missing condition" "if then" "missing condition"
 MULTILINE_IF_MISSING_THEN='if true
 echo ok
 fi'
-assert_stdin_error_contains "multiline if missing then" "$MULTILINE_IF_MISSING_THEN" "missing 'then' keyword"
+assert_stdin_error_contains "multiline if missing then" "$MULTILINE_IF_MISSING_THEN" "expected 'then'"
 assert_error_contains "case missing esac" "case foo in foo) echo ok ;;" "missing 'esac'"
 assert_error_contains "case missing in keyword" "case foo foo) echo ok ;; esac" "missing 'in' keyword"
 MULTILINE_CASE_MISSING_IN='case foo

@@ -28,6 +28,7 @@
 
 #include "signal_handler.h"
 
+#include <fcntl.h>
 #include <signal.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -98,6 +99,11 @@ SignalHandler* SignalHandler::instance() {
 // these flags coalesce receipt rather than counting deliveries. direct flags also
 // keep work visible when a consumer clears the shared pending hint but leaves a
 // specific action, such as child reaping, for its owning waiter.
+namespace {
+volatile sig_atomic_t substitution_pid = 0;
+volatile sig_atomic_t substitution_owner = 0;
+}  // namespace
+
 volatile sig_atomic_t SignalHandler::s_sigint_received = 0;
 volatile sig_atomic_t SignalHandler::s_startup_interrupt_received = 0;
 volatile sig_atomic_t SignalHandler::s_sigchld_received = 0;
@@ -330,6 +336,10 @@ void SignalHandler::finish_shutdown() {
     // re-raise after cleanup so the parent can observe signal death rather than
     // only a numeric exit code. _exit is the fallback if delivery does not end us.
     (void)fflush(nullptr);
+    terminate_by_signal(signum);
+}
+
+void SignalHandler::terminate_by_signal(int signum) {
     (void)signal(signum, SIG_DFL);
     sigset_t mask{};
     sigemptyset(&mask);
@@ -383,9 +393,11 @@ void ForegroundWait::child_finished(int status) {
 
 // an untrapped hangup or termination ends the shell. a waiter stops for it, but
 // keeps waiting after a trapped signal so the child's output and status stay whole.
-bool SignalHandler::exit_signal_pending() {
-    return (s_sighup_received != 0 && !is_signal_observed(SIGHUP)) ||
-           (s_sigterm_received != 0 && !is_signal_observed(SIGTERM));
+int SignalHandler::pending_exit_signal() {
+    if (s_sighup_received != 0 && !is_signal_observed(SIGHUP)) {
+        return SIGHUP;
+    }
+    return s_sigterm_received != 0 && !is_signal_observed(SIGTERM) ? SIGTERM : 0;
 }
 
 bool SignalHandler::take_pending_sigint() {
@@ -667,13 +679,79 @@ bool SignalHandler::startup_interrupted() {
     return s_startup_interrupt_received != 0 && cjsh_env::startup_active() && !is_forked_child();
 }
 
+void SignalHandler::prepare_substitution_child() {
+    SignalMask mask({SIGHUP, SIGTERM});
+    // The parent owns the jobs that existed before the fork.
+    shell->executor->abandon_all_child_processes();
+    substitution_pid = getpid();
+    if (substitution_owner == 0) {
+        substitution_owner = substitution_pid;
+    }
+    s_sighup_received = 0;
+    s_sigterm_received = 0;
+    for (const int signum : {SIGHUP, SIGTERM, SIGINT, SIGQUIT}) {
+        if (!child_ignored(signum)) {
+            unobserve_signal(signum);
+            install_signal_handler(signum, nullptr);
+        }
+    }
+}
+
+bool SignalHandler::owns_substitution_group() {
+    return substitution_owner != 0 && substitution_owner == getpid() &&
+           getpgrp() != substitution_owner;
+}
+
+pid_t SignalHandler::fork_substitution_member(bool background) {
+    if (!owns_substitution_group()) {
+        return fork();
+    }
+    // Keep foreground commands with other readers of the controlling terminal.
+    if (!background) {
+        const int tty = open("/dev/tty", O_RDONLY | O_NOCTTY | O_CLOEXEC);
+        if (tty >= 0) {
+            (void)close(tty);
+            return fork();
+        }
+    }
+    const pid_t original_group = getpgrp();
+    SignalMask mask({SIGINT, SIGQUIT, SIGHUP, SIGTERM});
+    if (setpgid(0, 0) < 0) {
+        return -1;
+    }
+    const pid_t pid = fork();
+    const int fork_error = errno;
+    if (pid != 0 && setpgid(0, original_group) < 0) {
+        // The original group vanished while its shell was exiting.
+        (void)kill(-substitution_owner, SIGKILL);
+        _exit(128 + SIGHUP);
+    }
+    errno = fork_error;
+    return pid;
+}
+
+bool SignalHandler::in_substitution() {
+    return substitution_pid != 0;
+}
+
+void SignalHandler::prepare_nested_substitution_child() {
+    if (substitution_pid != 0 && substitution_pid != getpid()) {
+        prepare_substitution_child();
+    }
+}
+
 // asynchronous entry point: do not add allocation, ordinary diagnostics, or trap
 // evaluation here. record work and wake readline where needed; child defaults and
 // immediate non-interactive interrupt/quit exits are handled directly below.
 void SignalHandler::signal_handler(int signum) {
+    if ((signum == SIGINT || signum == SIGQUIT || signum == SIGCONT || signum == SIGTSTP) &&
+        owns_substitution_group()) {
+        (void)kill(-substitution_owner, signum);
+    }
     // a child still carrying this handler must not mutate the parent's copied
     // shell state. restore the signal's default action and deliver it again.
-    if (is_forked_child()) {
+    if (is_forked_child() &&
+        ((signum != SIGHUP && signum != SIGTERM) || getpid() != substitution_pid)) {
         struct sigaction sa{};
         sa.sa_handler = SIG_DFL;
         sigemptyset(&sa.sa_mask);
@@ -980,6 +1058,9 @@ SignalProcessingResult SignalHandler::process_pending_signals(Exec* executor, bo
             result.trapped_signals.push_back(signum);
         } else {
             terminating = true;
+            if (executor != nullptr && substitution_pid == getpid()) {
+                executor->terminate_all_child_process(signum);
+            }
             if (s_termination_signal == 0) {
                 s_termination_signal = signum;
             }

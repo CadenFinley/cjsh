@@ -78,6 +78,9 @@ In a native array literal, `values=(")" "" "two words")` preserves all three ele
 
 ## Script error rules
 
+A runtime diagnostic identifies the input and the command's line. Lines start at one.
+For sourced files, the location uses the source path. For `eval`, lines count from the start of its argument.
+
 A non-interactive shell stops a script after the errors that stop it in bash 5.3.
 In `--posix` mode, it stops after the errors that stop it in dash. These rules apply
 to `-c` strings, script files, and scripts on standard input.
@@ -93,6 +96,9 @@ to `-c` strings, script files, and scripts on standard input.
 
 If a redirection on a foreground brace group fails, the shell skips the group and returns status 1.
 During interactive startup, Ctrl-C in a command substitution also cancels the enclosing command and its redirections.
+An untrapped TERM or HUP cancels active command and process substitutions.
+Without a controlling terminal, the shell also signals the substitution's process group, including background jobs and external grandchildren.
+With a controlling terminal, foreground commands share terminal input and Ctrl-C with the surrounding pipeline.
 
 The shell reads and runs one complete command at a time, as bash and dash do. A
 complete command ends at a newline that is not inside a quote, a substitution, or a
@@ -106,6 +112,9 @@ in `--posix` mode.
 
 `exit` asks for confirmation only in an interactive top-level shell. A script or a
 subshell exits immediately, also when background jobs run.
+
+`fc` reads, edits, and replays history only in an interactive shell. Its explicit
+`-c` and `--command` forms remain available in non-interactive shells.
 
 ### ERR trap
 

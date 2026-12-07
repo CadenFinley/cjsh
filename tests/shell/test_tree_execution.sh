@@ -290,7 +290,7 @@ fi
 
 actual=$("$CJSH_PATH" --no-config -c 'printf hi | x=1' 2>&1)
 status=$?
-if [ "$status" -eq 127 ] && printf '%s' "$actual" | grep -Fq 'cjsh: x=1: command not found'; then
+if [ "$status" -eq 127 ] && printf '%s' "$actual" | grep -Fq 'cjsh: line 1: x=1: command not found'; then
     PASSED=$((PASSED + 1))
 else
     printf 'FAIL: assignment-only pipeline stage returned %s: <%s>\n' "$status" "$actual"
@@ -299,7 +299,7 @@ fi
 
 actual=$("$CJSH_PATH" --no-config -c "printf hi | >'$work/empty-stage'" 2>&1)
 status=$?
-if [ "$status" -eq 1 ] && [ "$actual" = "cjsh: invalid argument: command 2 in pipeline is empty" ]; then
+if [ "$status" -eq 1 ] && [ "$actual" = "cjsh: line 1: invalid argument: command 2 in pipeline is empty" ]; then
     PASSED=$((PASSED + 1))
 else
     printf 'FAIL: redirection-only pipeline stage returned %s: <%s>\n' "$status" "$actual"
@@ -562,10 +562,9 @@ else
         "$status" "$actual"
     FAILED=$((FAILED + 1))
 fi
-if grep -Fq "[SYN004] 'if' statement missing condition and 'then' keyword (line 1, source $work/incomplete-if.sh)" \
+if grep -Fq "syntax error: [SYN004] 'if' statement missing condition and 'then' keyword (line 1, source $work/incomplete-if.sh)" \
     "$work/incomplete-if.stderr" &&
-   grep -Fq "Critical syntax errors detected in script block, process aborted" \
-    "$work/incomplete-if.stderr"; then
+   [ "$(wc -l < "$work/incomplete-if.stderr")" -eq 1 ]; then
     PASSED=$((PASSED + 1))
 else
     printf 'FAIL: an incomplete POSIX sourced if reports its grammar error: <%s>\n' \
@@ -644,31 +643,36 @@ check_tree() {
     done
 }
 
+mkdir "$work/timer" || exit 1
+cat > "$work/timer/time" <<'TIMER'
+#!/bin/sh
+format=default
+if [ "$1" = -p ]; then
+    format=posix
+    shift
+fi
+printf '%s\n' "$format" >> "$HOME/timer.log"
+[ "$#" -gt 0 ] || exit 0
+if [ "$1" = '!' ]; then
+    printf 'literal !\n' >&2
+    exit 127
+fi
+exec "$@"
+TIMER
+chmod +x "$work/timer/time" || exit 1
+
 check_timed_tree() {
     name=$1 expected=$2 script=$3 format=$4 modes=$5
     for dialect in $modes; do
         [ "$dialect" = posix ] && dialect=--posix || dialect=
-
-        actual=$("$CJSH_PATH" --no-config $dialect \
-            -c "$script" 2>&1 < /dev/null)
-        visible=$(printf '%s\n' "$actual" | sed -E \
-            '/real.*user.*sys/d; /^(real|user|sys) [0-9]/d')
-
-        case $format in
-            none) timing=0 ;;
-            default) timing=$(printf '%s\n' "$actual" | grep -E -c 'real.*user.*sys' || true) ;;
-            posix) timing=$(printf '%s\n' "$actual" | grep -E -c '^(real|user|sys) [0-9]' || true) ;;
-        esac
-        case $format in
-            none) wanted=0 ;;
-            default) wanted=1 ;;
-            posix) wanted=3 ;;
-        esac
-        if [ "$visible" = "$expected" ] && [ "$timing" = "$wanted" ]; then
+        : > "$work/timer.log"
+        actual=$(PATH="$work/timer:$PATH" "$CJSH_PATH" --no-config $dialect -c "$script" 2>&1 < /dev/null)
+        timing=$(cat "$work/timer.log")
+        if [ "$actual" = "$expected" ] && [ "${timing:-none}" = "$format" ]; then
             PASSED=$((PASSED + 1))
         else
-            printf 'FAIL: %s (%s, timing=%s)\nexpected: <%s>\nactual: <%s>\n' \
-                "$name" "${dialect:-native}" "$timing" "$expected" "$visible"
+            printf 'FAIL: %s (%s, timer=%s)\nexpected: <%s>\nactual: <%s>\n' \
+                "$name" "${dialect:-native}" "${timing:-none}" "$expected" "$actual"
             FAILED=$((FAILED + 1))
         fi
     done
@@ -1366,25 +1370,50 @@ x="*.nomatch"; printf "<%s>" $x "$x"; echo
 printf "<%s>" $((1+2))x "$((3*3))"; echo
 x="a|b;c>d"; printf "<%s>" $x; echo
 x="\$HOME"; printf "<%s>" $x; echo'
+if python3 - "$CJSH_PATH" <<'PYTHON'
+import os
+import signal
+import subprocess
+import sys
+
+for mode in ([], ["--posix"]):
+    child = subprocess.Popen([sys.argv[1], "--no-config", *mode, "-c", "time -p printf ok"],
+                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE, start_new_session=True)
+    try:
+        out, err = child.communicate(timeout=5)
+    except subprocess.TimeoutExpired:
+        os.killpg(child.pid, signal.SIGKILL)
+        child.communicate()
+        sys.exit("Host time exceeded five seconds")
+    if child.returncode != 0 or out != b"ok" or not err.strip():
+        sys.exit(f"Host time failed in {mode}: {child.returncode}, {out!r}, {err!r}")
+PYTHON
+then
+    PASSED=$((PASSED + 1))
+else
+    FAILED=$((FAILED + 1))
+fi
+
 check_timed_tree "empty time keywords" "" 'time; time -p' none "native posix"
-check_timed_tree "negated empty time status" "1" '! time; echo $?' none native
-check_timed_tree "empty time followed by negation" "time: !: No such file or directory" 'time !' default native
-check_timed_tree "empty POSIX time followed by negation" "time: !: No such file or directory" 'time -p !' posix native
+check_timed_tree "negated empty time status" "1" '! time; echo $?' default native
+check_timed_tree "empty time followed by negation" "literal !" 'time !' default native
+check_timed_tree "empty POSIX time followed by negation" "literal !" 'time -p !' posix native
 check_timed_tree "timed command status" "1" 'time -p false; echo $?' posix "native posix"
 check_timed_tree "negated timed command status" "0" '! time -p false; echo $?' posix "native posix"
 check_timed_tree "default timed command status" "1" 'time false; echo $?' default "native posix"
-check_timed_tree "time followed by negation keeps C4 status" "time: !: No such file or directory
+check_timed_tree "time followed by negation keeps C4 status" "literal !
 127" 'time ! false; echo $?' default "native posix"
 check_timed_tree "timed pipeline output and status" "hi
 0" 'time -p printf "hi\\n" | cat; echo $?' posix "native posix"
 check_timed_tree "timed pipeline final status" "1" 'time -p true | false; echo $?' posix "native posix"
-check_timed_tree "timed brace group reports unsupported" "cjsh: time: invalid argument: timed compound commands are not supported
+check_timed_tree "timed brace group reports unsupported" "cjsh: line 1: time: invalid argument: timed compound commands are not supported
 127" 'time -p { echo hi; }; echo $?' none "native posix"
-check_timed_tree "timed subshell reports unsupported" "cjsh: time: invalid argument: timed compound commands are not supported
+check_timed_tree "timed subshell reports unsupported" "cjsh: line 1: time: invalid argument: timed compound commands are not supported
 127" 'time -p ( echo hi ); echo $?' none "native posix"
 check_missing_let
 check_tree "POSIX coproc reaches restricted-name dispatch" \
-    "cjsh: coproc: invalid argument: 'coproc' is not available in POSIX mode" \
+    "cjsh: line 1: coproc: invalid argument: 'coproc' is not available in POSIX mode" \
     'coproc echo hi' posix
 check_tree "tilde words without HOME" "<$HOME><$HOME/x>" 'unset HOME; printf "<%s>" ~ ~/x; echo' native
 check_tree "tilde before a quoted suffix" "</tmp/home base/foo bar>" \

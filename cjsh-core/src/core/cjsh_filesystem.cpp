@@ -972,22 +972,23 @@ Result<void> redirect_fd(const std::string& file, int target_fd, int flags, bool
                            shell->get_shell_option(ShellOption::Noclobber);
     // under noclobber, inspect an existing target without truncating it. if absent,
     // exclusive creation prevents overwriting a file created between open attempts.
-    auto open_result = safe_open(file, noclobber ? flags & ~(O_TRUNC | O_CREAT) : flags, 0666);
-    if (noclobber && open_result.is_error() && errno == ENOENT) {
-        open_result = safe_open(file, (flags & ~O_TRUNC) | O_CREAT | O_EXCL, 0666);
-    } else if (noclobber && open_result.is_ok()) {
+    int fd = open(file.c_str(), noclobber ? flags & ~(O_TRUNC | O_CREAT) : flags, 0666);
+    if (noclobber && fd < 0 && errno == ENOENT) {
+        fd = open(file.c_str(), (flags & ~O_TRUNC) | O_CREAT | O_EXCL, 0666);
+    } else if (noclobber && fd >= 0) {
         struct stat opened{};
-        if (fstat(open_result.value(), &opened) == -1 || S_ISREG(opened.st_mode)) {
-            safe_close(open_result.value());
+        if (fstat(fd, &opened) == -1 || S_ISREG(opened.st_mode)) {
+            safe_close(fd);
             errno = EEXIST;
-            return Result<void>::error("cannot overwrite existing file (noclobber is set)");
+            return Result<void>::error(file +
+                                       ": cannot overwrite existing file (noclobber is set)");
         }
     }
-    if (open_result.is_error()) {
-        return Result<void>::error(open_result.error());
+    if (fd < 0) {
+        return Result<void>::error(file + ": " + describe_errno(errno));
     }
 
-    ScopedFd file_fd(open_result.value());
+    ScopedFd file_fd(fd);
     // open may reuse a closed target slot. transfer that fd instead of allowing
     // the temporary owner to close the newly installed redirection on return.
     if (file_fd.get() == target_fd) {

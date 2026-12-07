@@ -27,6 +27,7 @@
 */
 
 #include <unistd.h>
+#include <algorithm>
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
@@ -36,10 +37,12 @@
 #include <iostream>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <vector>
 
 #include "error_out.h"
+#include "interpreter.h"
 #include "shell.h"
 #include "shell_env.h"
 
@@ -47,6 +50,7 @@ namespace {
 
 constexpr const char* kResetColor = "\x1b[0m";
 constexpr const char* kErrorLogEnvVar = "CJSH_ERROR_LOG";
+thread_local const ActiveLineScope* active_location = nullptr;
 
 std::string expand_log_path(const char* raw_path) {
     if (!raw_path || raw_path[0] == '\0') {
@@ -71,19 +75,34 @@ std::string expand_log_path(const char* raw_path) {
 }
 
 void append_error_header(std::ostream& out, const ErrorInfo& error) {
-    std::string header = cjsh_env::get_shell_variable_value("0");
-    if (header.empty()) {
-        header = "cjsh";
-    } else {
-        header = std::filesystem::path(header).filename().string();
+    const size_t line = ActiveLineScope::current_line();
+    ShellScriptInterpreter* interpreter = line > 0 && error.type != ErrorType::SYNTAX_ERROR && shell
+                                              ? shell->get_interpreter()
+                                              : nullptr;
+    const std::string source = error.type != ErrorType::SYNTAX_ERROR && line > 0 && interpreter
+                                   ? interpreter->get_error_source()
+                                   : std::string{};
+    const bool add_line = error.type != ErrorType::SYNTAX_ERROR && line > 0 &&
+                          (!config::interactive_mode || !source.empty());
+    const bool use_source = add_line && !source.empty();
+    std::string header = use_source ? source : cjsh_env::get_shell_variable_value("0");
+    if (!use_source) {
         if (header.empty()) {
             header = "cjsh";
+        } else {
+            header = std::filesystem::path(header).filename().string();
+            if (header.empty()) {
+                header = "cjsh";
+            }
+        }
+        if (config::login_mode && (header.empty() || header.front() != '-')) {
+            (void)header.insert(header.begin(), '-');
         }
     }
-    if (config::login_mode && (header.empty() || header.front() != '-')) {
-        (void)header.insert(header.begin(), '-');
-    }
     out << header << ": ";
+    if (add_line) {
+        out << "line " << line << ": ";
+    }
 
     if (!error.command_used.empty()) {
         out << error.command_used;
@@ -120,8 +139,18 @@ void append_error_header(std::ostream& out, const ErrorInfo& error) {
     }
 
     if (!error.message.empty()) {
-        out << ": " << error.message;
+        if (error.type != ErrorType::UNKNOWN_ERROR || !error.command_used.empty()) {
+            out << ": ";
+        }
+        out << error.message;
     }
+}
+
+const char* diagnostic_separator(const ErrorInfo& error) {
+    return error.type == ErrorType::COMMAND_NOT_FOUND && config::error_suggestions_enabled &&
+                   !error.suggestions.empty()
+               ? ". "
+               : "\n";
 }
 
 void append_fatal_error_context(std::ostream& out, const ErrorInfo& error) {
@@ -176,7 +205,7 @@ void append_error_suggestions(std::ostream& out, const ErrorInfo& error) {
 std::string build_error_log_message(const ErrorInfo& error) {
     std::ostringstream out;
     append_error_header(out, error);
-    out << '\n';
+    out << diagnostic_separator(error);
     append_fatal_error_context(out, error);
     append_error_suggestions(out, error);
     return out.str();
@@ -233,6 +262,30 @@ bool should_colorize_output() {
 
 }  // namespace
 
+ActiveLineScope::ActiveLineScope(size_t line, std::string_view source, size_t offset)
+    : previous_(active_location), line_(line), source_(source), offset_(offset) {
+    active_location = this;
+}
+
+ActiveLineScope::~ActiveLineScope() {
+    active_location = previous_;
+}
+
+size_t ActiveLineScope::current_line() {
+    return active_location ? active_location->line_ : 0;
+}
+
+size_t ActiveLineScope::line_at(std::string_view source, size_t offset) {
+    for (auto scope = active_location; scope; scope = scope->previous_) {
+        if (scope->source_.data() == source.data() && scope->offset_ <= offset) {
+            const auto prefix = source.substr(scope->offset_, offset - scope->offset_);
+            return scope->line_ +
+                   static_cast<size_t>(std::count(prefix.begin(), prefix.end(), '\n'));
+        }
+    }
+    return current_line();
+}
+
 ErrorInfo::ErrorInfo() : type(ErrorType::UNKNOWN_ERROR), severity(ErrorSeverity::ERROR) {
 }
 
@@ -283,7 +336,7 @@ void print_error(const ErrorInfo& error) {
     }
 
     append_error_header(std::cerr, error);
-    std::cerr << '\n';
+    std::cerr << diagnostic_separator(error);
     append_error_suggestions(std::cerr, error);
 
     if (colorize_output) {

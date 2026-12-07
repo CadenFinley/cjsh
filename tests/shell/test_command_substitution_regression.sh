@@ -501,7 +501,7 @@ rm -rf "$INJECT_DIR"
 # Test 43: Command substitution drops NUL bytes with a warning, as bash does
 NUL_OUT=$("$CJSH_PATH" -c 'a=$(printf "a\000b"); b=`printf ":\000:"`; echo "${#a} $a ${#b} $b"' 2>/dev/null)
 NUL_ERR=$("$CJSH_PATH" -c 'a=$(printf "a\000b")' 2>&1 >/dev/null)
-if [ "$NUL_OUT" = "2 ab 2 ::" ] && [ "$NUL_ERR" = "cjsh: warning: command substitution: ignored null byte in input" ]; then
+if [ "$NUL_OUT" = "2 ab 2 ::" ] && [ "$NUL_ERR" = "cjsh: line 1: warning: command substitution: ignored null byte in input" ]; then
   echo "PASS: command substitution drops NUL bytes"
 else
   echo "FAIL: NUL bytes in command substitution (got: $NUL_OUT / $NUL_ERR)"

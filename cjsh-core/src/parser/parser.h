@@ -85,6 +85,7 @@ struct Command {
     std::vector<std::string> args;
     std::string original_text;
     std::function<int()> tree_action;
+    size_t source_line = 0;
     bool background = false;
     bool auto_background_on_stop = false;
     bool auto_background_on_stop_silent = false;

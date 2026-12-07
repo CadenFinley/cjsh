@@ -465,12 +465,8 @@ int ShellScriptInterpreter::handle_runtime_exception(const std::string& text,
         (void)cjsh_env::posix_error_exit(2);
     }
 
-    if (config::error_suggestions_enabled) {
-        suggestions.push_back("Check command syntax and system resources.");
-    }
-    add_context();
-    return report_error_with_code(ErrorType::RUNTIME_ERROR, ErrorSeverity::ERROR, "", message,
-                                  suggestions, status);
+    return report_error_with_code(ErrorType::RUNTIME_ERROR, ErrorSeverity::ERROR, "", message, {},
+                                  status);
 }
 
 ShellScriptInterpreter::ShellScriptInterpreter() : parser(nullptr) {
@@ -534,7 +530,7 @@ VariableManager& ShellScriptInterpreter::get_variable_manager() {
 // evaluate a parenthesized body in a forked copy of shell state. the parent sees
 // its status, not variable or directory mutations made while running the body.
 int ShellScriptInterpreter::execute_subshell_body(cjsh::FunctionRef<int()> body) {
-    pid_t pid = fork();
+    pid_t pid = SignalHandler::fork_substitution_member();
     if (pid == 0) {
         // without job control, stay in the shell's group so a group SIGINT reaches us.
         if (shell->is_job_control_enabled() && setpgid(0, 0) < 0) {

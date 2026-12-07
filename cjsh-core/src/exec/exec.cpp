@@ -32,11 +32,13 @@
 #include <poll.h>
 #include <signal.h>
 #include <sys/ioctl.h>
+#include <sys/select.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <sysexits.h>
 #include <termios.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -101,7 +103,7 @@ void flush_standard_streams_before_fork() {
     (void)std::fflush(nullptr);
 }
 
-pid_t fork_command_child() {
+pid_t fork_command_child(bool background = false) {
     // a signal can arrive before fork finishes restoring the child's runtime.
     // keep it pending until reset_child_signals installs the command's defaults;
     // inherited handlers (including raise on macOS) are not safe in that window.
@@ -112,7 +114,7 @@ pid_t fork_command_child() {
         return -1;
     }
 
-    const pid_t pid = fork();
+    const pid_t pid = SignalHandler::fork_substitution_member(background);
     const int fork_errno = errno;
     if (pid != 0) {
         (void)sigprocmask(SIG_SETMASK, &previous_mask, nullptr);
@@ -393,17 +395,6 @@ std::string create_process_substitution_directory() {
     }
 
     return created_directory;
-}
-
-ErrorType classify_filesystem_error(int err) {
-    switch (err) {
-        case ENOENT:
-            return ErrorType::FILE_NOT_FOUND;
-        case EACCES:
-            return ErrorType::PERMISSION_DENIED;
-        default:
-            return ErrorType::RUNTIME_ERROR;
-    }
 }
 
 [[noreturn]] void child_exit_with_error(ErrorType type, const std::string& command,
@@ -728,6 +719,8 @@ ProcessSubstitutionResources setup_process_substitutions(
 
                 int result = 0;
                 try {
+                    (void)shell->set_job_control_enabled(false);
+                    SignalHandler::prepare_substitution_child();
                     result = read_exit_code_or(substitution.execute());
                 } catch (...) {
                     exec_utils::exit_child_after_exception();
@@ -772,12 +765,41 @@ ProcessSubstitutionResources setup_process_substitutions(
     return resources;
 }
 
-// wait for substitution children before unlinking their rendezvous paths. failure
-// cleanup first requests termination; normal cleanup lets helpers finish their I/O.
-// Send SIGTERM to a substitution child that still exists. waitpid(-1) at other places,
-// such as the SIGCHLD processing, can reap the child first. Its ID can then belong to
-// another process. A child that is not reaped keeps its ID, so the check must come first.
-// The main thread does all such reaping, so no reap can come between the check and kill.
+// Keep the worker waitable while checking its group. Its PID reserves the group ID.
+bool signal_substitution_member(pid_t pid, int signum) {
+    siginfo_t status{};
+    int result;
+    do {
+        result = waitid(P_PID, static_cast<id_t>(pid), &status, WEXITED | WNOHANG | WNOWAIT);
+    } while (result < 0 && errno == EINTR);
+    if (result < 0) {
+        return false;
+    }
+    const bool group_exists = kill(-pid, signum) == 0 || errno != ESRCH;
+    if (signum != 0 && status.si_pid == 0 &&
+        (signum == SIGKILL || !group_exists || getpgid(pid) != pid)) {
+        (void)kill(pid, signum);
+    }
+    return group_exists || status.si_pid == 0;
+}
+
+void signal_substitutions(const std::vector<pid_t>& pids, int signum) {
+    for (pid_t pid : pids) {
+        (void)signal_substitution_member(pid, signum);
+    }
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(100);
+    while (std::any_of(pids.begin(), pids.end(),
+                       [](pid_t pid) { return signal_substitution_member(pid, 0); })) {
+        if (std::chrono::steady_clock::now() >= deadline) {
+            for (pid_t pid : pids) {
+                (void)signal_substitution_member(pid, SIGKILL);
+            }
+            return;
+        }
+        (void)poll(nullptr, 0, 2);
+    }
+}
+
 void stop_substitution_child(pid_t pid) {
     if (pid <= 0) {
         return;
@@ -827,7 +849,8 @@ bool open_unused_output_substitution_fifo(const std::string& path, int readiness
         }
 
         const int open_error = errno;
-        if ((open_error != ENXIO && open_error != EINTR) || SignalHandler::exit_signal_pending()) {
+        if ((open_error != ENXIO && open_error != EINTR) ||
+            SignalHandler::pending_exit_signal() != 0) {
             return false;
         }
 
@@ -862,37 +885,44 @@ bool open_unused_output_substitution_fifo(const std::string& path, int readiness
 
 void cleanup_process_substitutions(ProcessSubstitutionResources& resources,
                                    bool terminate_children) {
-    if (terminate_children) {
-        for (pid_t pid : resources.child_pids) {
-            stop_substitution_child(pid);
-        }
+    if (resources.directory_path.empty()) {
+        return;
     }
+    bool cancelled = false;
+    const auto cancel_if_pending = [&] {
+        if (!cancelled) {
+            const int pending = SignalHandler::pending_exit_signal();
+            const int signum = pending ? pending : SignalHandler::termination_signal();
+            if (signum == SIGHUP || signum == SIGTERM) {
+                signal_substitutions(resources.child_pids, signum);
+                cancelled = true;
+            }
+        }
+        return cancelled;
+    };
 
-    // Nothing reads the FIFO of a <( ) after the command, so its writer stops. A >( )
-    // reader that the command never opened waits in open(). One writer lets it end.
-    for (size_t i = 0; i < resources.child_pids.size(); ++i) {
-        if (i < resources.inputs.size() && resources.inputs[i]) {
-            if (!terminate_children) {
-                stop_substitution_child(resources.child_pids[i]);
-            }
-        } else if (i < resources.fifo_paths.size()) {
-            if (terminate_children) {
-                continue;
-            }
-            const int readiness_fd =
-                i < resources.readiness_read_fds.size() ? resources.readiness_read_fds[i] : -1;
+    for (size_t i = 0; i < resources.child_pids.size() && !cancel_if_pending(); ++i) {
+        // A peer may never have opened the FIFO. Release the writer or supply EOF to the reader.
+        if (!terminate_children && !resources.inputs[i]) {
+            const int readiness_fd = resources.readiness_read_fds[i];
             if (open_unused_output_substitution_fifo(resources.fifo_paths[i], readiness_fd)) {
                 continue;
             }
-            stop_substitution_child(resources.child_pids[i]);
         }
+        stop_substitution_child(resources.child_pids[i]);
     }
+
+    SignalMask mask({SIGCHLD, SIGHUP, SIGTERM});
     for (pid_t pid : resources.child_pids) {
-        if (pid <= 0) {
-            continue;
-        }
         int status = 0;
-        while (waitpid(pid, &status, 0) == -1 && errno == EINTR) {
+        while (pid > 0) {
+            (void)cancel_if_pending();
+            const pid_t waited = waitpid(pid, &status, WNOHANG);
+            if (waited == pid || (waited < 0 && errno != EINTR)) {
+                break;
+            }
+            const timespec interval{0, 10'000'000};
+            (void)pselect(0, nullptr, nullptr, nullptr, &interval, mask.previous_mask());
         }
     }
 
@@ -923,8 +953,7 @@ bool apply_ordered_redirections(const Command& cmd, ErrorHandler&& on_error) {
         return false;
     };
 
-    auto redirect_file = [&](const std::string& path, int fd, int flags, bool force_overwrite,
-                             const std::string& label) {
+    auto redirect_file = [&](const std::string& path, int fd, int flags, bool force_overwrite) {
         if ((flags & O_WRONLY) != 0 && (flags & O_TRUNC) != 0 &&
             cjsh_filesystem::should_noclobber_prevent_overwrite(path, force_overwrite)) {
             return fail(ErrorType::PERMISSION_DENIED,
@@ -933,8 +962,7 @@ bool apply_ordered_redirections(const Command& cmd, ErrorHandler&& on_error) {
 
         auto redirect_result = cjsh_filesystem::redirect_fd(path, fd, flags, force_overwrite);
         if (redirect_result.is_error()) {
-            return fail(classify_filesystem_error(errno),
-                        label + path + ": " + redirect_result.error());
+            return fail(ErrorType::UNKNOWN_ERROR, redirect_result.error());
         }
         return true;
     };
@@ -952,44 +980,44 @@ bool apply_ordered_redirections(const Command& cmd, ErrorHandler&& on_error) {
         const auto& redirection = cmd.redirection_order[i];
         switch (redirection.type) {
             case CommandRedirectionType::ReadWrite:
-                if (!redirect_file(redirection.value, redirection.fd, O_RDWR | O_CREAT, true, "")) {
+                if (!redirect_file(redirection.value, redirection.fd, O_RDWR | O_CREAT, true)) {
                     return false;
                 }
                 break;
             case CommandRedirectionType::Input:
-                if (!redirect_file(redirection.value, STDIN_FILENO, O_RDONLY, false, "")) {
+                if (!redirect_file(redirection.value, STDIN_FILENO, O_RDONLY, false)) {
                     return false;
                 }
                 break;
             case CommandRedirectionType::Output:
                 if (!redirect_file(redirection.value, STDOUT_FILENO, O_WRONLY | O_CREAT | O_TRUNC,
-                                   false, "")) {
+                                   false)) {
                     return false;
                 }
                 break;
             case CommandRedirectionType::Append:
                 if (!redirect_file(redirection.value,
                                    redirection.fd >= 0 ? redirection.fd : STDOUT_FILENO,
-                                   O_WRONLY | O_CREAT | O_APPEND, true, "")) {
+                                   O_WRONLY | O_CREAT | O_APPEND, true)) {
                     return false;
                 }
                 break;
             case CommandRedirectionType::ForceOutput:
                 if (!redirect_file(redirection.value,
                                    redirection.fd >= 0 ? redirection.fd : STDOUT_FILENO,
-                                   O_WRONLY | O_CREAT | O_TRUNC, true, "")) {
+                                   O_WRONLY | O_CREAT | O_TRUNC, true)) {
                     return false;
                 }
                 break;
             case CommandRedirectionType::StderrOutput:
                 if (!redirect_file(redirection.value, STDERR_FILENO, O_WRONLY | O_CREAT | O_TRUNC,
-                                   false, "")) {
+                                   false)) {
                     return false;
                 }
                 break;
             case CommandRedirectionType::StderrAppend:
                 if (!redirect_file(redirection.value, STDERR_FILENO, O_WRONLY | O_CREAT | O_APPEND,
-                                   true, "")) {
+                                   true)) {
                     return false;
                 }
                 break;
@@ -1008,7 +1036,7 @@ bool apply_ordered_redirections(const Command& cmd, ErrorHandler&& on_error) {
                 break;
             case CommandRedirectionType::BothOutput: {
                 if (!redirect_file(redirection.value, STDOUT_FILENO, O_WRONLY | O_CREAT | O_TRUNC,
-                                   false, "")) {
+                                   false)) {
                     return false;
                 }
                 auto dup_result = cjsh_filesystem::safe_dup2(STDOUT_FILENO, STDERR_FILENO);
@@ -1034,13 +1062,13 @@ bool apply_ordered_redirections(const Command& cmd, ErrorHandler&& on_error) {
                 break;
             }
             case CommandRedirectionType::FdInput:
-                if (!redirect_file(redirection.value, redirection.fd, O_RDONLY, false, "")) {
+                if (!redirect_file(redirection.value, redirection.fd, O_RDONLY, false)) {
                     return false;
                 }
                 break;
             case CommandRedirectionType::FdOutput:
                 if (!redirect_file(redirection.value, redirection.fd, O_WRONLY | O_CREAT | O_TRUNC,
-                                   false, "")) {
+                                   false)) {
                     return false;
                 }
                 break;
@@ -1048,6 +1076,12 @@ bool apply_ordered_redirections(const Command& cmd, ErrorHandler&& on_error) {
     }
 
     return true;
+}
+
+void apply_child_redirections(const Command& command) {
+    (void)apply_ordered_redirections(command, [](ErrorType type, const std::string& message) {
+        child_exit_with_error(type, "", message);
+    });
 }
 
 // native extension dispatch can select an interpreter before ordinary exec. use
@@ -1396,7 +1430,7 @@ int Exec::execute_prepared_command_async(cjsh_env::PreparedCommand command) {
         return *handler_exit_code;
     }
 
-    pid_t pid = fork_command_child();
+    pid_t pid = fork_command_child(true);
 
     if (pid == -1) {
         std::string cmd_name = cmd_args_value.empty() ? "unknown" : cmd_args_value[0];
@@ -1464,6 +1498,9 @@ int Exec::execute_prepared_command_async(cjsh_env::PreparedCommand command) {
 // process; multi-stage pipelines run members in children connected by pipes.
 int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
     const auto& commands = input_commands;
+    ActiveLineScope single_command_line(commands.size() == 1 && commands[0].source_line > 0
+                                            ? commands[0].source_line
+                                            : ActiveLineScope::current_line());
     const bool pipeline_negated = (!commands.empty() && commands[0].negate_pipeline);
     if (shell) {
         shell->mark_terminal_dirty();
@@ -1632,7 +1669,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
         auto launch_barrier =
             make_launch_barrier(monitor_mode && shell_is_interactive, shell_terminal);
 
-        pid_t pid = fork_command_child();
+        pid_t pid = fork_command_child(commands.back().background);
 
         if (pid == -1) {
             cleanup_process_substitutions(proc_resources, true);
@@ -1653,12 +1690,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
             }
             prepare_single_command_child(monitor_mode, launch_barrier, output_pty, command_name);
 
-            auto ordered_error = [&](ErrorType type, const std::string& message) {
-                child_exit_with_error(type, command_name, message);
-            };
-            if (!apply_ordered_redirections(cmd, ordered_error)) {
-                _exit(EXIT_FAILURE);
-            }
+            apply_child_redirections(cmd);
 
             const char* exec_override =
                 cached_exec_path.empty() ? nullptr : cached_exec_path.c_str();
@@ -1847,6 +1879,8 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
 
         for (size_t i = 0; i < commands.size(); i++) {
             Command cmd = commands[i];
+            ActiveLineScope stage_line(cmd.source_line > 0 ? cmd.source_line
+                                                           : ActiveLineScope::current_line());
             if (!cmd.process_substitutions.empty()) {
                 stage_substitutions.push_back(
                     setup_process_substitutions(cmd, &pipeline_descriptors));
@@ -1884,7 +1918,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                 return finalize_exit(1);
             }
 
-            pid_t pid = fork_command_child();
+            pid_t pid = fork_command_child(commands.back().background);
 
             if (pid == -1) {
                 std::string cmd_name = cmd.args.empty() ? "unknown" : cmd.args[0];
@@ -1964,10 +1998,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
 
                 // explicit redirections override pipeline wiring in source order.
                 // a stage can intentionally read from a file instead of its upstream pipe.
-                if (!apply_ordered_redirections(cmd, child_error)) {
-                    child_error(ErrorType::RUNTIME_ERROR,
-                                "failed to apply ordered redirections for pipeline child");
-                }
+                apply_child_redirections(cmd);
 
                 close_output_pty(output_pty);
 
@@ -2245,18 +2276,13 @@ int Exec::run_with_command_redirections(Command& cmd, const std::function<int()>
     try {
         proc_resources = setup_process_substitutions(cmd);
 
-        std::string redirection_error;
-        if (!apply_ordered_redirections(
-                cmd, [&](ErrorType, const std::string& message) { redirection_error = message; })) {
+        ErrorInfo redirection_error;
+        if (!apply_ordered_redirections(cmd, [&](ErrorType type, const std::string& message) {
+                redirection_error = {type, "", message, {}};
+            })) {
             restore_descriptors(true);
-            if (cmd.tree_action) {
-                const std::string source = job_display_text(cmd);
-                const auto leader = source.substr(0, source.find_first_of(" \t\n;"));
-                set_error(ErrorType::RUNTIME_ERROR, leader, redirection_error);
-                return EXIT_FAILURE;
-            }
-            set_error(ErrorType::RUNTIME_ERROR, command_name, redirection_error);
-            return EX_OSERR;
+            set_error(redirection_error);
+            return cmd.tree_action ? EXIT_FAILURE : EX_OSERR;
         }
 
         (void)std::cout.flush();
@@ -2291,6 +2317,31 @@ namespace {
 // from the capture child has another pid, so the check does not apply to it.
 pid_t g_capture_child = 0;
 pid_t g_capture_parent = 0;
+
+pid_t wait_for_substitution(pid_t pid, int* status) {
+    ForegroundWait foreground_wait;
+    SignalMask mask({SIGCHLD, SIGHUP, SIGTERM});
+    int forwarded = 0;
+    for (;;) {
+        if (const int signum = SignalHandler::pending_exit_signal();
+            signum && signum != forwarded) {
+            signal_substitutions({pid}, signum);
+            forwarded = signum;
+        }
+        const pid_t waited = waitpid(pid, status, WNOHANG);
+        if (waited == pid) {
+            ForegroundWait::child_finished(*status);
+            return waited;
+        }
+        if (waited < 0 && errno != EINTR) {
+            return waited;
+        }
+        // Unblock signals atomically with the wait. A child can close stdout before it exits.
+        // Some forked shells use the default SIGCHLD disposition and need the timeout.
+        const timespec interval{0, 10'000'000};
+        (void)pselect(0, nullptr, nullptr, nullptr, &interval, mask.previous_mask());
+    }
+}
 
 // capture a private child independently of interactive job tables. drain output
 // while the child runs so pipe capacity cannot block completion; polling additionally
@@ -2327,7 +2378,7 @@ CommandOutput execute_with_stdout_capture_impl(const std::function<int()>& child
     const bool private_group =
         (shell && shell->is_job_control_enabled()) || static_cast<bool>(cancellation_callback);
     const pid_t parent_pid = getpid();
-    pid_t pid = fork();
+    pid_t pid = SignalHandler::fork_substitution_member();
     if (pid == -1) {
         cjsh_filesystem::close_pipe(pipefd);
         cjsh_filesystem::close_pipe(stderr_pipefd);
@@ -2393,16 +2444,27 @@ CommandOutput execute_with_stdout_capture_impl(const std::function<int()>& child
                                      !SignalHandler::executing_trap();
     if (!progress_callback && !startup_cancellable && !separate_stderr) {
         char buffer[4096];
-        ssize_t bytes_read;
-        while ((bytes_read = read(pipefd[0], buffer, sizeof(buffer) - 1)) != 0) {
+        pollfd input{pipefd[0], POLLIN, 0};
+        while (SignalHandler::pending_exit_signal() == 0) {
+            const int ready = poll(&input, 1, 100);
+            if (ready == 0 || (ready < 0 && errno == EINTR)) {
+                continue;
+            }
+            if (ready < 0) {
+                break;
+            }
+            const ssize_t bytes_read = read(pipefd[0], buffer, sizeof(buffer));
+            if (bytes_read == 0) {
+                break;
+            }
             if (bytes_read > 0) {
                 result.output.append(buffer, static_cast<size_t>(bytes_read));
-            } else if (errno != EINTR || SignalHandler::exit_signal_pending()) {
+            } else if (errno != EINTR || SignalHandler::pending_exit_signal() != 0) {
                 break;
             }
         }
         cjsh_filesystem::safe_close(pipefd[0]);
-        if (wait_for_child(pid, &status) == -1) {
+        if (wait_for_substitution(pid, &status) == -1) {
             return result;
         }
     } else {
@@ -2413,23 +2475,30 @@ CommandOutput execute_with_stdout_capture_impl(const std::function<int()>& child
         auto last_progress = std::chrono::steady_clock::now();
         const short events = POLLIN | POLLHUP | POLLERR;
         std::array<pollfd, 2> descriptors{{{pipefd[0], events, 0}, {stderr_pipefd[0], events, 0}}};
-        bool child_reaped = false;
+        bool child_exited = false;
         bool io_failed = false;
         bool cancellation_requested = false;
+        bool termination_forwarded = false;
 
         // child exit and pipe EOF are separate events: descendants may still hold
         // writers open, and buffered output can remain after the direct child exits.
-        while (descriptors[0].fd >= 0 || descriptors[1].fd >= 0 || !child_reaped) {
-            if ((!child_reaped && cancellation_callback && cancellation_callback()) ||
+        while (descriptors[0].fd >= 0 || descriptors[1].fd >= 0 || !child_exited) {
+            if (const int signum = SignalHandler::pending_exit_signal();
+                signum && !termination_forwarded) {
+                signal_substitutions({pid}, signum);
+                termination_forwarded = true;
+            }
+            if ((!child_exited && cancellation_callback && cancellation_callback()) ||
                 (!cancellation_requested && startup_cancellable &&
                  SignalHandler::startup_interrupted())) {
                 cancellation_requested = true;
-                if (kill(-pid, SIGINT) < 0 && !child_reaped) {
+                if (kill(-pid, SIGINT) < 0 && !child_exited) {
                     (void)kill(pid, SIGINT);
                 }
             }
 
-            int poll_result = poll(descriptors.data(), descriptors.size(), interval_ms);
+            int poll_result =
+                poll(descriptors.data(), descriptors.size(), std::min(interval_ms, 100));
             if (poll_result < 0 && errno != EINTR) {
                 io_failed = true;
                 break;
@@ -2463,10 +2532,12 @@ CommandOutput execute_with_stdout_capture_impl(const std::function<int()>& child
                 break;
             }
 
-            if (!child_reaped) {
-                pid_t waited = waitpid(pid, &status, WNOHANG);
-                if (waited == pid) {
-                    child_reaped = true;
+            if (!child_exited) {
+                siginfo_t ended{};
+                const int waited =
+                    waitid(P_PID, static_cast<id_t>(pid), &ended, WEXITED | WNOHANG | WNOWAIT);
+                if (waited == 0 && ended.si_pid == pid) {
+                    child_exited = true;
                 } else if (waited < 0 && errno != EINTR) {
                     io_failed = true;
                     break;
@@ -2474,7 +2545,7 @@ CommandOutput execute_with_stdout_capture_impl(const std::function<int()>& child
             }
 
             auto now = std::chrono::steady_clock::now();
-            if (!child_reaped &&
+            if (!child_exited &&
                 std::chrono::duration_cast<std::chrono::milliseconds>(now - last_progress)
                         .count() >= interval_ms) {
                 if (!cancellation_requested && progress_callback) {
@@ -2487,13 +2558,8 @@ CommandOutput execute_with_stdout_capture_impl(const std::function<int()>& child
         for (const auto& descriptor : descriptors) {
             cjsh_filesystem::safe_close(descriptor.fd);
         }
-        if (!child_reaped) {
-            while (waitpid(pid, &status, 0) < 0) {
-                if (errno != EINTR) {
-                    io_failed = true;
-                    break;
-                }
-            }
+        if (wait_for_substitution(pid, &status) < 0) {
+            io_failed = true;
         }
         if (io_failed) {
             return result;
@@ -2567,6 +2633,9 @@ void exit_child_after_exception() noexcept {
 }
 
 pid_t wait_for_child(pid_t pid, int* status) {
+    if (SignalHandler::in_substitution()) {
+        return wait_for_substitution(pid, status);
+    }
     ForegroundWait foreground_wait;
     for (;;) {
         const pid_t waited = waitpid(pid, status, 0);
@@ -2574,7 +2643,7 @@ pid_t wait_for_child(pid_t pid, int* status) {
             ForegroundWait::child_finished(*status);
             return waited;
         }
-        if (errno != EINTR || SignalHandler::exit_signal_pending()) {
+        if (errno != EINTR || SignalHandler::pending_exit_signal() != 0) {
             return waited;
         }
     }
@@ -2582,8 +2651,14 @@ pid_t wait_for_child(pid_t pid, int* status) {
 
 CommandOutput execute_with_stdout_capture(const std::function<int()>& child_executor,
                                           bool capture_stderr, bool suppress_stderr) {
-    return execute_with_stdout_capture_impl(child_executor, capture_stderr, suppress_stderr, {}, 0,
-                                            {});
+    return execute_with_stdout_capture_impl(
+        [&] {
+            if (shell) {
+                SignalHandler::prepare_substitution_child();
+            }
+            return child_executor();
+        },
+        capture_stderr, suppress_stderr, {}, 0, {});
 }
 
 CommandOutput execute_command_for_output(const std::string& command) {

@@ -58,6 +58,9 @@ class SignalMask {
     explicit SignalMask(const std::vector<int>& signals);
 
     ~SignalMask();
+    const sigset_t* previous_mask() const {
+        return active ? &old_mask : nullptr;
+    }
 
     SignalMask(const SignalMask&) = delete;
     SignalMask& operator=(const SignalMask&) = delete;
@@ -95,7 +98,13 @@ class SignalHandler {
     static bool has_pending_signals();
     static void reap_pending_children(Exec* executor, bool managed_jobs_only = false);
     static bool has_pending_termination_signal();
-    static bool exit_signal_pending();
+    static int pending_exit_signal();
+    static void prepare_substitution_child();
+    static pid_t fork_substitution_member(bool background = false);
+    static bool in_substitution();
+    static bool owns_substitution_group();
+    [[noreturn]] static void terminate_by_signal(int signum);
+    static void prepare_nested_substitution_child();
     static bool take_pending_sigint();
     static void note_startup_interrupt();
     static bool startup_interrupted();
