@@ -84,6 +84,14 @@ class ExecutionJobsSignalsTests(unittest.TestCase):
         self.assert_result("/bin/echo ext > h & wait; cat h", "ext\n")
         self.assert_result("echo in > in; cat < in > out & wait; cat out", "in\n")
 
+    def test_orphaned_group_discards_default_tstp(self) -> None:
+        # run_shell starts a new session, so its process group is orphaned.
+        previous = signal.signal(signal.SIGTSTP, signal.SIG_DFL)
+        self.addCleanup(signal.signal, signal.SIGTSTP, previous)
+        self.assert_result("(kill -s TSTP $$ && kill -s CONT $$) || exit 1\n"
+                           "trap 'echo trapped' TSTP\nkill -s TSTP $$\n"
+                           "trap - TSTP\nkill -s TSTP $$\necho done", "trapped\ndone\n")
+
     def test_interactive_term_follows_the_active_dialect(self) -> None:
         script = """trap 'echo trapped' TERM
 kill -s TERM $$

@@ -45,27 +45,11 @@ fail_test() {
     TESTS_FAILED=$((TESTS_FAILED + 1))
 }
 
-wait_for_process_start() {
-    pid="$1"
-    retries=0
-
-    while [ "$retries" -lt 40 ]; do
-        if kill -0 "$pid" 2>/dev/null; then
-            return 0
-        fi
-        sleep 0.05
-        retries=$((retries + 1))
-    done
-
-    return 1
-}
-
 wait_for_stopped_state() {
     pid="$1"
     retries=0
 
     while [ "$retries" -lt 80 ]; do
-        kill -TSTP "$pid" 2>/dev/null || true
         state=$(ps -o stat= -p "$pid" 2>/dev/null | tr -d ' ')
         case "$state" in
             T*)
@@ -77,26 +61,6 @@ wait_for_stopped_state() {
     done
 
     return 1
-}
-
-cleanup_pid() {
-    pid="$1"
-
-    if [ -z "$pid" ]; then
-        return
-    fi
-
-    if kill -0 "$pid" 2>/dev/null; then
-        kill -CONT "$pid" 2>/dev/null || true
-        kill -INT "$pid" 2>/dev/null || true
-        sleep 0.05
-    fi
-
-    if kill -0 "$pid" 2>/dev/null; then
-        kill -KILL "$pid" 2>/dev/null || true
-    fi
-
-    wait "$pid" 2>/dev/null || true
 }
 
 run_sigint_loop_test() {
@@ -120,22 +84,26 @@ run_sigtstp_loop_test() {
     test_name="$1"
     loop_cmd="$2"
 
-    "$CJSH_PATH" -c "$loop_cmd" >/dev/null 2>&1 &
+    # The test driver supervises the shell from another group in the same session.
+    python3 -c 'import os, signal, sys
+os.setpgid(0, 0)
+signal.signal(signal.SIGTSTP, signal.SIG_DFL)
+os.execv(sys.argv[1], sys.argv[1:])' "$CJSH_PATH" -c "$loop_cmd" >/dev/null 2>&1 &
     shell_pid=$!
 
-    if ! wait_for_process_start "$shell_pid"; then
-        cleanup_pid "$shell_pid"
-        fail_test "$test_name (process did not start)"
+    if ! wait_for_stopped_state "$shell_pid"; then
+        kill -KILL "$shell_pid" 2>/dev/null || true
+        wait "$shell_pid" 2>/dev/null || true
+        fail_test "$test_name (process did not enter stopped state)"
         return
     fi
 
-    if wait_for_stopped_state "$shell_pid"; then
+    kill -CONT "$shell_pid"
+    if wait "$shell_pid"; then
         pass_test "$test_name"
     else
-        fail_test "$test_name (process did not enter stopped state)"
+        fail_test "$test_name (loop failed after SIGCONT)"
     fi
-
-    cleanup_pid "$shell_pid"
 }
 
 run_sigint_abort_multicommand_loop_body_test() {
@@ -173,9 +141,10 @@ run_sigint_loop_test "SIGINT interrupts while loop" "while :; do sleep 1; done"
 run_sigint_loop_test "SIGINT interrupts until loop" "until false; do sleep 1; done"
 run_sigint_loop_test "SIGINT interrupts for loop" "for i in 1 2 3 4 5 6 7 8 9 10; do sleep 1; done"
 
-run_sigtstp_loop_test "SIGTSTP stops while loop" "while :; do sleep 1; done"
-run_sigtstp_loop_test "SIGTSTP stops until loop" "until false; do sleep 1; done"
-run_sigtstp_loop_test "SIGTSTP stops for loop" "for i in 1 2 3 4 5 6 7 8 9 10; do sleep 1; done"
+stop_loop="sh -c 'kill -s TSTP \$PPID'; break"
+run_sigtstp_loop_test "SIGTSTP stops while loop" "while :; do $stop_loop; done"
+run_sigtstp_loop_test "SIGTSTP stops until loop" "until false; do $stop_loop; done"
+run_sigtstp_loop_test "SIGTSTP stops for loop" "for i in 1; do $stop_loop; done"
 run_sigint_abort_multicommand_loop_body_test "SIGINT aborts multi-command while body"
 
 echo ""

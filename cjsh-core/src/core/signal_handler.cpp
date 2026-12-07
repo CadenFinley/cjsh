@@ -820,13 +820,6 @@ void SignalHandler::signal_handler(int signum) {
         case SIGTSTP: {
             s_sigtstp_received = 1;
             should_mark_pending = true;
-
-            if (!config::interactive_mode && !is_observed) {
-                // orphaned process groups can discard default SIGTSTP. force a
-                // real stop for an untrapped non-interactive suspension request.
-                (void)kill(getpid(), SIGSTOP);
-            }
-
             break;
         }
 
@@ -937,13 +930,6 @@ void SignalHandler::setup_signal_handlers() {
     install_signal_handler(SIGINT, nullptr);
     install_signal_handler(SIGHUP, nullptr);
     install_signal_handler(SIGTERM, nullptr);
-
-#ifdef SIGTSTP
-    if (!config::interactive_mode) {
-        install_signal_handler(SIGTSTP, nullptr);
-        s_signal_states[SIGTSTP].disposition = SignalDisposition::SYSTEM;
-    }
-#endif
 
     s_signal_states[SIGCHLD].disposition = SignalDisposition::SYSTEM;
     s_signal_states[SIGHUP].disposition = SignalDisposition::SYSTEM;

@@ -103,6 +103,10 @@ When untrapped TERM or HUP terminates the shell, it also cancels active command 
 Without a controlling terminal, the shell also signals the substitution's process group, including background jobs and external grandchildren.
 With a controlling terminal, foreground commands share terminal input and Ctrl-C with the surrounding pipeline.
 
+In both dialects, a non-interactive shell keeps the inherited action for untrapped `SIGTSTP`.
+With the default action, `SIGTSTP` suspends the shell unless its process group is orphaned.
+Use `SIGSTOP` to suspend a shell in an orphaned process group.
+
 The shell reads and runs one complete command at a time, as bash and dash do. A
 complete command ends at a newline that is not inside a quote, a substitution, or a
 compound command. The commands before a syntax error run, and the error then stops
