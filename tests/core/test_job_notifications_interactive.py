@@ -41,6 +41,7 @@ import tempfile
 import termios
 
 from test_idle_hook_interactive import IdleHookSession, normalize_terminal_output
+from pty_support import cjsh_binary_argument
 
 
 class NotificationSession(IdleHookSession):
@@ -109,10 +110,9 @@ class NotificationSession(IdleHookSession):
 
 
 def main() -> int:
-    if len(sys.argv) != 2:
-        print(f"usage: {sys.argv[0]} <cjsh>", file=sys.stderr)
+    binary = cjsh_binary_argument()
+    if binary is None:
         return 2
-    binary = os.path.abspath(sys.argv[1])
     with tempfile.TemporaryDirectory(prefix="cjsh-job-notifications-") as home:
         session = NotificationSession(binary, home)
         try:

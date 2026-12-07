@@ -153,7 +153,7 @@ int getopts_parse(const std::vector<std::string>& args, Shell* shell) {
         return 1;
     }
 
-    static int char_index = 1;
+    int char_index = 1;
     if (cjsh_env::shell_variable_is_set("GETOPTS_POS")) {
         std::string optarg_env = cjsh_env::get_shell_variable_value("GETOPTS_POS");
         try {
@@ -161,13 +161,13 @@ int getopts_parse(const std::vector<std::string>& args, Shell* shell) {
         } catch (...) {
             char_index = 1;
         }
-    } else {
+    }
+    if (char_index < 1) {
         char_index = 1;
     }
 
     if (char_index >= static_cast<int>(current_arg.size())) {
         optind++;
-        char_index = 1;
         set_special_var(shell, "OPTIND", optind);
         (void)cjsh_env::set_shell_variable_value("GETOPTS_POS", "1");
         return getopts_command(args, shell);
@@ -176,7 +176,8 @@ int getopts_parse(const std::vector<std::string>& args, Shell* shell) {
     char opt = current_arg[static_cast<size_t>(char_index)];
     char_index++;
 
-    size_t opt_pos = optstring.find(opt);
+    const bool silent_errors = !optstring.empty() && optstring.front() == ':';
+    const size_t opt_pos = optstring.find(opt);
     if (opt_pos == std::string::npos) {
         set_special_var(shell, name, "?", true);
 
@@ -190,7 +191,7 @@ int getopts_parse(const std::vector<std::string>& args, Shell* shell) {
         set_special_var(shell, "OPTIND", optind);
         set_getopts_pos(char_index);
 
-        if (!optstring.empty() && optstring[0] == ':') {
+        if (silent_errors) {
             set_special_var(shell, name, "?", true);
             return 0;
         }
@@ -216,7 +217,7 @@ int getopts_parse(const std::vector<std::string>& args, Shell* shell) {
                 optarg = argv_list[static_cast<size_t>(optind - 1)];
                 optind++;
             } else {
-                if (!optstring.empty() && optstring[0] == ':') {
+                if (silent_errors) {
                     set_special_var(shell, name, ":", true);
                     set_special_var(shell, "OPTARG", opt_val);
                 } else {

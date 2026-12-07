@@ -29,6 +29,7 @@ from __future__ import annotations
 import errno
 import os
 import re
+import sys
 import time
 from collections.abc import Callable
 
@@ -36,6 +37,13 @@ CURSOR_QUERY = b"\x1b[6n"
 CURSOR_RESPONSE = b"\x1b[1;1R"
 ANSI_CSI_RE = re.compile(rb"\x1b\[[0-?]*[ -/]*[@-~]")
 ANSI_OSC_RE = re.compile(rb"\x1b\].*?(?:\x07|\x1b\\)", re.S)
+
+
+def cjsh_binary_argument() -> str | None:
+    if len(sys.argv) != 2:
+        print(f"usage: {sys.argv[0]} <cjsh>", file=sys.stderr)
+        return None
+    return os.path.abspath(sys.argv[1])
 
 
 def normalize_terminal_output(output: bytes) -> bytes:

@@ -31,6 +31,7 @@ from __future__ import annotations
 import errno
 import fcntl
 import os
+import stat
 import struct
 import subprocess
 import sys
@@ -80,8 +81,9 @@ esac
 def run_in_pty(arguments: list[str], environment: dict[str, str]) -> tuple[int, bytes]:
     master_fd, slave_fd = os.openpty()
     fcntl.ioctl(slave_fd, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 100, 0, 0))
+    # The caller supplies the test binary and a fixture command.
     process = subprocess.Popen(
-        arguments,
+        arguments,  # nosemgrep: dangerous-subprocess-use-tainted-env-args
         stdin=slave_fd,
         stdout=slave_fd,
         stderr=slave_fd,
@@ -162,7 +164,7 @@ def main() -> int:
         fake_man = os.path.join(temp_dir, "fake-man")
         with open(fake_man, "w", encoding="utf-8") as script:
             script.write(FAKE_MAN)
-        os.chmod(fake_man, 0o755)
+        os.chmod(fake_man, stat.S_IRWXU)
 
         environment = os.environ.copy()
         environment.update(

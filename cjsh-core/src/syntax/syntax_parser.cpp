@@ -1937,12 +1937,17 @@ Command Parser::parse_group() {
     return command;
 }
 
-Command Parser::parse_if() {
+Command Parser::begin_keyword_command(CommandKind kind) {
     Command command;
-    command.kind = CommandKind::If;
+    command.kind = kind;
     command.span.begin = next().span.begin;
-    const size_t opener_count = opener_offsets_.size();
     opener_offsets_.push_back(command.span.begin);
+    return command;
+}
+
+Command Parser::parse_if() {
+    const size_t opener_count = opener_offsets_.size();
+    Command command = begin_keyword_command(CommandKind::If);
     // A completeness check does not read the branches before the last elif again.
     const size_t key = command.span.begin;
     if (!resume_at(key, ResumeKind::IfBranches)) {
@@ -1995,11 +2000,8 @@ void Parser::parse_do_group(Command& command) {
 }
 
 Command Parser::parse_loop(CommandKind kind) {
-    Command command;
-    command.kind = kind;
-    command.span.begin = next().span.begin;
     const size_t opener_count = opener_offsets_.size();
-    opener_offsets_.push_back(command.span.begin);
+    Command command = begin_keyword_command(kind);
     if (peek_keyword("do")) {
         fail("loop missing condition expression", peek().span.begin);
     }
@@ -2010,11 +2012,8 @@ Command Parser::parse_loop(CommandKind kind) {
 }
 
 Command Parser::parse_for(CommandKind kind) {
-    Command command;
-    command.kind = kind;
-    command.span.begin = next().span.begin;
     const size_t opener_count = opener_offsets_.size();
-    opener_offsets_.push_back(command.span.begin);
+    Command command = begin_keyword_command(kind);
     if (resume_at(command.span.begin, ResumeKind::ForWords)) {
         // A completeness check jumps over the words before the last continuation.
         command.has_in = true;
@@ -2136,11 +2135,8 @@ void Parser::read_for_words(Command& command) {
 }
 
 Command Parser::parse_case() {
-    Command command;
-    command.kind = CommandKind::Case;
-    command.span.begin = next().span.begin;
     const size_t opener_count = opener_offsets_.size();
-    opener_offsets_.push_back(command.span.begin);
+    Command command = begin_keyword_command(CommandKind::Case);
     Token subject = next();
     if (subject.kind != TokenKind::Word) {
         unexpected(subject, "a word after 'case'");

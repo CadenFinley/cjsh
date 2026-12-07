@@ -61,6 +61,8 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ### Fixed
 
+- `getopts` starts at the first option character when `GETOPTS_POS` is below one.
+- If a pipeline reaches the file descriptor limit during setup, cjsh closes the pipes it already opened. Later commands can use those descriptors.
 - Retry interrupted waits for child processes during shell and subshell exit.
 - Display malformed UTF-8 bytes individually in the editor and preserve their original values when the command runs.
 - Preserve control bytes in `PS4` and match directory names literally in trace prefix and suffix patterns.

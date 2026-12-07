@@ -34,6 +34,7 @@ import pty
 import re
 import shlex
 import signal
+import stat
 import struct
 import sys
 import tempfile
@@ -45,6 +46,7 @@ from pty_support import (
     CURSOR_RESPONSE,
     normalize_terminal_output,
     pump_pty_output,
+    cjsh_binary_argument,
     write_pty,
 )
 
@@ -79,7 +81,8 @@ class IdleHookSession:
             env["HOME"] = home
             env["XDG_CONFIG_HOME"] = os.path.join(home, ".config")
             env["TERM"] = "xterm-256color"
-            os.execve(
+            # The fixture starts the selected test binary directly on its PTY.
+            os.execve(  # nosemgrep: dangerous-os-exec-tainted-env-args
                 binary,
                 argv if argv is not None else [
                     binary,
@@ -88,7 +91,7 @@ class IdleHookSession:
                     *editor_args,
                 ],
                 env,
-            )  # nosemgrep
+            )
 
         flags = fcntl.fcntl(self.fd, fcntl.F_GETFL)
         fcntl.fcntl(self.fd, fcntl.F_SETFL, flags | os.O_NONBLOCK)
@@ -166,6 +169,17 @@ class IdleHookSession:
                 return os.waitstatus_to_exitcode(status)
         raise AssertionError("cjsh did not exit after the idle-hook test")
 
+    def wait_for_stop(self, signum: int, timeout_s: float, failure: str) -> None:
+        deadline = time.monotonic() + timeout_s
+        while time.monotonic() < deadline:
+            self.pump()
+            waited, status = os.waitpid(self.pid, os.WNOHANG | os.WUNTRACED)
+            if waited == self.pid and os.WIFSTOPPED(status):
+                if os.WSTOPSIG(status) != signum:
+                    raise AssertionError(f"expected stop signal {signum}, got {os.WSTOPSIG(status)}")
+                return
+        raise AssertionError(failure)
+
 
 LIVE_STAMP_RE = re.compile(rb"live-(\d+)> ")
 
@@ -224,11 +238,9 @@ def check_live_prompt_refresh(binary: str, home: str) -> None:
 
 
 def main() -> int:
-    if len(sys.argv) != 2:
-        print(f"usage: {sys.argv[0]} <cjsh>", file=sys.stderr)
+    binary = cjsh_binary_argument()
+    if binary is None:
         return 2
-
-    binary = os.path.abspath(sys.argv[1])
     with tempfile.TemporaryDirectory(prefix="cjsh-idle-hook-") as home:
         foreground_probe = os.path.join(home, "foreground-widget-probe")
         with open(foreground_probe, "w", encoding="utf-8") as probe_file:
@@ -238,7 +250,7 @@ def main() -> int:
                 "IFS= read -r response </dev/tty\n"
                 "printf 'echo FOREGROUND-%s' \"$response\" >&2\n"
             )
-        os.chmod(foreground_probe, 0o755)
+        os.chmod(foreground_probe, stat.S_IRWXU)
 
         session = IdleHookSession(binary, home)
         try:

@@ -197,11 +197,10 @@ std::optional<PtyPair> create_output_pty(int terminal_fd) {
 // when forwarding is disabled so a silenced background child cannot fill the pty;
 // discarded output is not buffered for a later foreground transition.
 std::shared_ptr<OutputRelayState> start_output_relay(int master_fd, bool forward) {
-    auto relay = std::make_shared<OutputRelayState>();
-    relay->master_fd = master_fd;
-    relay->forward.store(forward);
-
     try {
+        auto relay = std::make_shared<OutputRelayState>();
+        relay->master_fd = master_fd;
+        relay->forward.store(forward);
         std::thread t([relay] {
             char buffer[4096];
             while (true) {
@@ -223,12 +222,11 @@ std::shared_ptr<OutputRelayState> start_output_relay(int master_fd, bool forward
             cjsh_filesystem::safe_close(relay->master_fd);
         });
         t.detach();
+        return relay;
     } catch (...) {
-        cjsh_filesystem::safe_close(relay->master_fd);
+        cjsh_filesystem::safe_close(master_fd);
         throw;
     }
-
-    return relay;
 }
 
 struct CommandExecutionPlan {
@@ -361,6 +359,13 @@ struct PipelineDescriptors {
     const std::vector<std::array<int, 2>>& pipes;
     const std::array<int, 2>& launch_barrier;
     const std::optional<PtyPair>& output_pty;
+
+    void close_pipes() const {
+        for (const auto& ends : pipes) {
+            cjsh_filesystem::safe_close(ends[0]);
+            cjsh_filesystem::safe_close(ends[1]);
+        }
+    }
 };
 
 void cleanup_process_substitutions(ProcessSubstitutionResources& resources,
@@ -660,10 +665,7 @@ ProcessSubstitutionResources setup_process_substitutions(
 
             if (pid == 0) {
                 if (pipeline_descriptors != nullptr) {
-                    for (const auto& pipe : pipeline_descriptors->pipes) {
-                        cjsh_filesystem::safe_close(pipe[0]);
-                        cjsh_filesystem::safe_close(pipe[1]);
-                    }
+                    pipeline_descriptors->close_pipes();
                     cjsh_filesystem::safe_close(pipeline_descriptors->launch_barrier[0]);
                     cjsh_filesystem::safe_close(pipeline_descriptors->launch_barrier[1]);
                     close_output_pty(pipeline_descriptors->output_pty);
@@ -1829,7 +1831,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
 
     // allocate the whole pipe topology before forking stages. every child inherits
     // these endpoints and must close all originals once its stdin/stdout are wired.
-    std::vector<std::array<int, 2>> pipes(commands.size() - 1);
+    std::vector<std::array<int, 2>> pipes(commands.size() - 1, {-1, -1});
     // The FIFOs and children of process substitutions in the stages.
     std::vector<ProcessSubstitutionResources> stage_substitutions;
     auto cleanup_stage_substitutions = [&](bool terminate_children) {
@@ -1861,6 +1863,19 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
         monitor_mode && !commands.back().background && shell_is_interactive, shell_terminal);
     const PipelineDescriptors pipeline_descriptors{pipes, launch_barrier, output_pty};
 
+    const auto fail_pipeline = [&](int status) {
+        pipeline_descriptors.close_pipes();
+        close_output_pty(output_pty);
+        cjsh_filesystem::safe_close(launch_barrier[0]);
+        cjsh_filesystem::safe_close(launch_barrier[1]);
+        for (pid_t child : pids) {
+            (void)kill(child, SIGTERM);
+        }
+        cleanup_stage_substitutions(true);
+        set_last_pipeline_statuses({status});
+        return finalize_exit(status);
+    };
+
     try {
         stage_substitutions.reserve(commands.size());
         for (size_t i = 0; i < commands.size() - 1; i++) {
@@ -1868,11 +1883,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                 set_error(ErrorType::RUNTIME_ERROR, "",
                           "failed to create pipe " + std::to_string(i + 1) +
                               " for pipeline: " + std::string(strerror(errno)));
-                set_last_pipeline_statuses({EX_OSERR});
-                close_output_pty(output_pty);
-                cjsh_filesystem::safe_close(launch_barrier[0]);
-                cjsh_filesystem::safe_close(launch_barrier[1]);
-                return finalize_exit(EX_OSERR);
+                return fail_pipeline(EX_OSERR);
             }
         }
 
@@ -1901,20 +1912,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                           "command " + std::to_string(i + 1) + " in pipeline is empty");
                 print_last_error();
 
-                for (size_t j = 0; j < commands.size() - 1; j++) {
-                    (void)close(pipes[j][0]);
-                    (void)close(pipes[j][1]);
-                }
-
-                set_last_pipeline_statuses({1});
-                close_output_pty(output_pty);
-                cjsh_filesystem::safe_close(launch_barrier[0]);
-                cjsh_filesystem::safe_close(launch_barrier[1]);
-                for (pid_t child : pids) {
-                    (void)kill(child, SIGTERM);
-                }
-                cleanup_stage_substitutions(true);
-                return finalize_exit(1);
+                return fail_pipeline(1);
             }
 
             pid_t pid = fork_command_child(commands.back().background);
@@ -1924,15 +1922,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                 set_error(ErrorType::RUNTIME_ERROR, cmd_name,
                           "failed to create process (command " + std::to_string(i + 1) +
                               " in pipeline): " + std::string(strerror(errno)));
-                set_last_pipeline_statuses({EX_OSERR});
-                close_output_pty(output_pty);
-                cjsh_filesystem::safe_close(launch_barrier[0]);
-                cjsh_filesystem::safe_close(launch_barrier[1]);
-                for (pid_t child : pids) {
-                    (void)kill(child, SIGTERM);
-                }
-                cleanup_stage_substitutions(true);
-                return finalize_exit(EX_OSERR);
+                return fail_pipeline(EX_OSERR);
             }
 
             if (pid == 0) {
@@ -2003,10 +1993,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
 
                 // inherited unused writers would keep downstream readers from
                 // seeing EOF even after the actual producing stage exits.
-                for (size_t j = 0; j < commands.size() - 1; j++) {
-                    (void)close(pipes[j][0]);
-                    (void)close(pipes[j][1]);
-                }
+                pipeline_descriptors.close_pipes();
 
                 ShellScriptInterpreter* interpreter = shell ? shell->get_interpreter() : nullptr;
 
@@ -2066,30 +2053,21 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
             pids.push_back(pid);
         }
 
-        for (size_t i = 0; i < commands.size() - 1; i++) {
-            (void)close(pipes[i][0]);
-            (void)close(pipes[i][1]);
-        }
-        cjsh_filesystem::safe_close(launch_barrier[0]);
+        pipeline_descriptors.close_pipes();
+        pipes.clear();
+        cjsh_filesystem::safe_close(std::exchange(launch_barrier[0], -1));
 
         if (output_pty.has_value()) {
-            cjsh_filesystem::safe_close(output_pty->slave_fd);
-            output_relay = start_output_relay(output_pty->master_fd, !commands.back().background);
+            cjsh_filesystem::safe_close(std::exchange(output_pty->slave_fd, -1));
+            output_relay = start_output_relay(std::exchange(output_pty->master_fd, -1),
+                                              !commands.back().background);
         }
 
     } catch (const std::exception& e) {
         set_error(ErrorType::RUNTIME_ERROR, "pipeline",
                   "Error executing pipeline: " + std::string(e.what()));
         print_last_error();
-        for (pid_t pid : pids) {
-            (void)kill(pid, SIGTERM);
-        }
-        cleanup_stage_substitutions(true);
-        set_last_pipeline_statuses({1});
-        close_output_pty(output_pty);
-        cjsh_filesystem::safe_close(launch_barrier[0]);
-        cjsh_filesystem::safe_close(launch_barrier[1]);
-        return finalize_exit(1);
+        return fail_pipeline(1);
     }
 
     const std::string job_name =

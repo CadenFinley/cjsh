@@ -264,6 +264,7 @@ class Parser {
     Command parse_function(size_t begin, const Token& name, bool keyword);
     Command parse_subshell();
     Command parse_group();
+    Command begin_keyword_command(CommandKind kind);
     Command parse_if();
     void parse_do_group(Command& command);
     Command parse_loop(CommandKind kind);

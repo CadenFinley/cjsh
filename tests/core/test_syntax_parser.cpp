@@ -39,6 +39,7 @@
 #include "shell_dialect.h"
 #include "syntax_parser.h"
 #include "syntax_tree.h"
+#include "test_support.h"
 #include "word_scanner.h"
 
 std::unique_ptr<Shell> shell;
@@ -47,26 +48,7 @@ namespace {
 
 // The time of one call of function, in seconds. A time check compares two inputs
 // on the same machine, so that a slow test machine does not change the result.
-// Each batch repeats the call for at least 10 ms, and the shortest of three
-// batches counts, so that a short call or one pause does not decide the check.
-template <typename Function>
-double fastest_run(Function&& function) {
-    double best = 0;
-    for (int batch = 0; batch < 3; ++batch) {
-        const auto start = std::chrono::steady_clock::now();
-        size_t calls = 0;
-        double seconds = 0;
-        do {
-            function();
-            ++calls;
-            seconds =
-                std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-        } while (seconds < 0.01);
-        const double per_call = seconds / static_cast<double>(calls);
-        best = batch == 0 ? per_call : std::min(best, per_call);
-    }
-    return best;
-}
+using test_support::fastest_run;
 
 size_t checks = 0;
 size_t failures = 0;

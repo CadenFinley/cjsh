@@ -225,15 +225,9 @@ class TerminalRecoveryTests(unittest.TestCase):
         session.write(b"cho resize-ok")
         session.wait_for(b"cho resize-ok", start)
         os.kill(session.pid, signal.SIGSTOP)
-        deadline = time.monotonic() + 5
-        while time.monotonic() < deadline:
-            session.pump()
-            waited, status = os.waitpid(session.pid, os.WNOHANG | os.WUNTRACED)
-            if waited == session.pid and os.WIFSTOPPED(status):
-                self.assertEqual(os.WSTOPSIG(status), signal.SIGSTOP)
-                break
-        else:
-            self.fail("cjsh did not suspend before the terminal resize")
+        session.wait_for_stop(
+            signal.SIGSTOP, 5, "cjsh did not suspend before the terminal resize"
+        )
         fcntl.ioctl(session.fd, termios.TIOCSWINSZ, struct.pack("HHHH", 18, 48, 0, 0))
         start = len(session.output)
         os.write(output_fd, b"parent-output-on-tty\r\n")

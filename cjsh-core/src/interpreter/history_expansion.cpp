@@ -40,14 +40,6 @@
 
 namespace {
 
-bool begin_history_event(const std::string& command, size_t& pos, size_t& start) {
-    if (pos >= command.length() || command[pos] != '!') {
-        return false;
-    }
-    start = pos++;
-    return true;
-}
-
 // bash 5.3 keeps a ! after any backslash literal, also after an escaped backslash.
 bool after_backslash(const std::string& command, size_t i) {
     return i > 0 && command[i - 1] == '\\';
@@ -155,10 +147,7 @@ bool HistoryExpansion::expand_double_bang(const std::string& command, size_t& po
 bool HistoryExpansion::expand_history_number(const std::string& command, size_t& pos,
                                              const std::vector<std::string>& history,
                                              std::string& result, std::string& error) {
-    size_t start = 0;
-    if (!begin_history_event(command, pos, start)) {
-        return false;
-    }
+    const size_t start = pos++;
 
     int number;
     if (!parse_number(command, pos, number)) {
@@ -193,10 +182,7 @@ bool HistoryExpansion::expand_history_number(const std::string& command, size_t&
 bool HistoryExpansion::expand_history_search(const std::string& command, size_t& pos,
                                              const std::vector<std::string>& history,
                                              std::string& result, std::string& error) {
-    size_t start = 0;
-    if (!begin_history_event(command, pos, start)) {
-        return false;
-    }
+    const size_t start = pos++;
 
     bool search_substring = false;
     if (pos < command.length() && command[pos] == '?') {

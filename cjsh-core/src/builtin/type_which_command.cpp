@@ -36,7 +36,10 @@
 #include <array>
 #include <cstddef>
 #include <iostream>
+#include <optional>
+#include <set>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 #include "cjsh_filesystem.h"
@@ -102,6 +105,21 @@ bool emit_which_match(const ResolutionEntries& entries, ResolutionKind kind, boo
     return true;
 }
 
+std::optional<std::set<char>> lookup_flags(const std::vector<std::string>& args, size_t& first_name,
+                                           const char* command, std::string_view allowed) {
+    std::set<char> flags;
+    if (!builtin_parse_short_options(args, first_name, command, [&](char option) {
+            if (allowed.find(option) == std::string_view::npos) {
+                return false;
+            }
+            flags.insert(option);
+            return true;
+        })) {
+        return std::nullopt;
+    }
+    return flags;
+}
+
 }  // namespace
 
 int type_command(const std::vector<std::string>& args, Shell* shell) {
@@ -117,38 +135,15 @@ int type_command(const std::vector<std::string>& args, Shell* shell) {
         return 1;
     }
 
-    bool show_all = false;
-    bool force_path = false;
-    bool show_type_only = false;
-    bool inhibit_functions = false;
-
     size_t start_index = 1;
-    const bool options_ok =
-        builtin_parse_short_options(args, start_index, "type", [&](char option) {
-            switch (option) {
-                case 'a':
-                    show_all = true;
-                    return true;
-                case 'f':
-                    inhibit_functions = true;
-                    return true;
-                case 'p':
-                    force_path = true;
-                    return true;
-                case 't':
-                    show_type_only = true;
-                    return true;
-                case 'P':
-                    force_path = true;
-                    inhibit_functions = true;
-                    return true;
-                default:
-                    return false;
-            }
-        });
-    if (!options_ok) {
+    const auto flags = lookup_flags(args, start_index, "type", "afptP");
+    if (!flags) {
         return 1;
     }
+    const bool show_all = flags->count('a') != 0;
+    const bool force_path = flags->count('P') != 0 || flags->count('p') != 0;
+    const bool inhibit_functions = flags->count('P') != 0 || flags->count('f') != 0;
+    const bool show_type_only = flags->count('t') != 0;
 
     int return_code = 0;
 
@@ -247,26 +242,13 @@ int which_command(const std::vector<std::string>& args, Shell* shell) {
         return 1;
     }
 
-    bool show_all = false;
-    bool silent = false;
-
     size_t start_index = 1;
-    const bool options_ok =
-        builtin_parse_short_options(args, start_index, "which", [&](char option) {
-            switch (option) {
-                case 'a':
-                    show_all = true;
-                    return true;
-                case 's':
-                    silent = true;
-                    return true;
-                default:
-                    return false;
-            }
-        });
-    if (!options_ok) {
+    const auto flags = lookup_flags(args, start_index, "which", "as");
+    if (!flags) {
         return 1;
     }
+    const bool show_all = flags->count('a') != 0;
+    const bool silent = flags->count('s') != 0;
 
     int return_code = 0;
 

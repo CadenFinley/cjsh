@@ -106,6 +106,8 @@ def run_startup_test(binary: Path) -> float:
         while True:
             remaining = deadline - time.monotonic()
             if remaining <= 0 or not select.select([master_fd], [], [], remaining)[0]:
+                # TimeoutExpired only records the command that timed out.
+                # nosemgrep: dangerous-subprocess-use-tainted-env-args
                 raise subprocess.TimeoutExpired(process.args, 10, bytes(output))
             try:
                 chunk = os.read(master_fd, 1024)

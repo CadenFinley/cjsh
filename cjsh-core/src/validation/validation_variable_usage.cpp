@@ -51,6 +51,8 @@ using namespace shell_validation::internal;
 
 namespace {
 
+using VariableLines = std::map<std::string, std::vector<size_t>>;
+
 enum class SeparatorToken : std::uint8_t {
     Newline,
     Semicolon,
@@ -240,9 +242,20 @@ std::string normalize_assignment_identifier(const std::string& token) {
     return lhs;
 }
 
-void collect_leading_assignments_from_tokens(
-    const std::vector<TokenInfo>& tokens, const std::string& original_line, size_t display_line,
-    std::map<std::string, std::vector<size_t>>& defined_vars) {
+struct DefinitionLine {
+    const std::string& source;
+    size_t number;
+    VariableLines& definitions;
+
+    void record(const std::string& name, size_t offset) const {
+        if (is_valid_identifier(name)) {
+            definitions[name].push_back(adjust_display_line(source, number, offset));
+        }
+    }
+};
+
+void collect_leading_assignments_from_tokens(const std::vector<TokenInfo>& tokens,
+                                             const DefinitionLine& line) {
     bool command_started = false;
     bool in_double_bracket_test = false;
 
@@ -274,10 +287,7 @@ void collect_leading_assignments_from_tokens(
             }
             if (is_assignment_token(token.text)) {
                 std::string var_name = normalize_assignment_identifier(token.text);
-                if (!var_name.empty() && is_valid_identifier(var_name)) {
-                    defined_vars[var_name].push_back(
-                        adjust_display_line(original_line, display_line, token.start));
-                }
+                line.record(var_name, token.start);
                 continue;
             }
             in_double_bracket_test = token.text == "[[";
@@ -320,8 +330,7 @@ bool is_declaration_command(const std::string& command_name) {
 }
 
 void collect_declaration_definitions(const std::vector<TokenInfo>& tokens,
-                                     const std::string& original_line, size_t display_line,
-                                     std::map<std::string, std::vector<size_t>>& defined_vars) {
+                                     const DefinitionLine& line) {
     size_t idx = 0;
     while (idx < tokens.size()) {
         const auto& token = tokens[idx];
@@ -409,10 +418,7 @@ void collect_declaration_definitions(const std::vector<TokenInfo>& tokens,
                                             ? normalize_assignment_identifier(operand.text)
                                             : extract_identifier_from_token(operand.text);
 
-            if (!declared_name.empty() && is_valid_identifier(declared_name)) {
-                defined_vars[declared_name].push_back(
-                    adjust_display_line(original_line, display_line, operand.start));
-            }
+            line.record(declared_name, operand.start);
 
             ++idx;
         }
@@ -420,8 +426,7 @@ void collect_declaration_definitions(const std::vector<TokenInfo>& tokens,
 }
 
 void collect_read_variable_definitions(const std::vector<TokenInfo>& tokens,
-                                       const std::string& original_line, size_t display_line,
-                                       std::map<std::string, std::vector<size_t>>& defined_vars) {
+                                       const DefinitionLine& line) {
     size_t idx = 0;
     while (idx < tokens.size()) {
         if (tokens[idx].text != "read") {
@@ -453,10 +458,7 @@ void collect_read_variable_definitions(const std::vector<TokenInfo>& tokens,
             }
 
             std::string var_name = extract_identifier_from_token(current.text);
-            if (!var_name.empty() && is_valid_identifier(var_name)) {
-                defined_vars[var_name].push_back(
-                    adjust_display_line(original_line, display_line, current.start));
-            }
+            line.record(var_name, current.start);
             ++j;
         }
 
@@ -469,8 +471,8 @@ void collect_read_variable_definitions(const std::vector<TokenInfo>& tokens,
 std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validate_variable_usage(
     const std::vector<std::string>& lines, bool include_usage) {
     std::vector<SyntaxError> errors;
-    std::map<std::string, std::vector<size_t>> defined_vars;
-    std::map<std::string, std::vector<size_t>> used_vars;
+    VariableLines defined_vars;
+    VariableLines used_vars;
 
     for (size_t line_num = 0; line_num < lines.size(); ++line_num) {
         const std::string& original_line = lines[line_num];
@@ -492,27 +494,23 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
         }
 
         if (include_usage) {
+            const DefinitionLine line{original_line, display_line, defined_vars};
             if (starts_with_keyword_token(trimmed_line, "for")) {
                 auto tokens = tokenize_whitespace(trimmed_line);
                 if (tokens.size() >= 2) {
                     std::string loop_var = extract_identifier_from_token(tokens[1]);
-                    if (!loop_var.empty() && is_valid_identifier(loop_var)) {
-                        size_t var_pos = line_without_comments.find(loop_var);
-                        size_t offset = (var_pos != std::string::npos) ? var_pos : 0;
-                        defined_vars[loop_var].push_back(
-                            adjust_display_line(original_line, display_line, offset));
-                    }
+                    const size_t offset = line_without_comments.find(loop_var);
+                    line.record(loop_var, offset == std::string::npos ? 0 : offset);
                 }
             }
 
             const auto tokens =
                 tokenize_shell_segment(line_without_comments, 0, line_without_comments.size());
-            collect_declaration_definitions(tokens, original_line, display_line, defined_vars);
+            collect_declaration_definitions(tokens, line);
 
-            collect_leading_assignments_from_tokens(tokens, original_line, display_line,
-                                                    defined_vars);
+            collect_leading_assignments_from_tokens(tokens, line);
 
-            collect_read_variable_definitions(tokens, original_line, display_line, defined_vars);
+            collect_read_variable_definitions(tokens, line);
         }
 
         const syntax::QuoteMap quotes(line_without_comments);

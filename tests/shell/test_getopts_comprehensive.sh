@@ -295,6 +295,13 @@ else
 fi
 rm -f /tmp/test_getopts12.sh
 
+OUT=$("$CJSH_PATH" -c 'GETOPTS_POS=-1; getopts a opt -a && echo "$opt"')
+if [ "$OUT" = a ]; then
+    pass_test "getopts resets a negative option position"
+else
+    fail_test "getopts with a negative option position (got '$OUT')"
+fi
+
 # A readonly OPTIND keeps its value with an error. A readonly NAME gives status 2 (bash 5.3).
 OUT=$("$CJSH_PATH" -c 'OPTIND=1; readonly OPTIND; getopts a opt -a; echo "g=$? O=$OPTIND opt=$opt"' 2>&1)
 OUT2=$("$CJSH_PATH" -c 'readonly opt; getopts a opt -a; echo "g=$?"' 2>&1)

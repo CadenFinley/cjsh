@@ -44,7 +44,6 @@
 #include <cstring>
 #include <initializer_list>
 #include <optional>
-#include <sstream>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -66,19 +65,11 @@ using validation_internal::IterationAction;
 using validation_internal::quote_state_at;
 using validation_internal::QuoteState;
 using validation_internal::sanitize_command_substitutions_for_validation;
+using validation_internal::source_lines;
 using validation_internal::starts_with_keyword_token;
 using validation_internal::tokenize_whitespace;
 
 namespace {
-
-std::vector<std::string> source_lines(const std::string& source) {
-    std::istringstream input(source);
-    std::vector<std::string> lines;
-    for (std::string line; std::getline(input, line);) {
-        lines.push_back(std::move(line));
-    }
-    return lines;
-}
 
 enum class ControlToken : std::uint8_t {
     If,

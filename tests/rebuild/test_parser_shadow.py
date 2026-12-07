@@ -46,6 +46,8 @@ def main():
     records = []
 
     def run(args, source=None):
+        # CTest supplies the parser probe. The suite supplies its arguments.
+        # nosemgrep: dangerous-subprocess-use-tainted-env-args
         result = subprocess.run([probe, *args], input=source, text=True, env=env,
                                 capture_output=True, timeout=120, check=True)
         return result.stdout

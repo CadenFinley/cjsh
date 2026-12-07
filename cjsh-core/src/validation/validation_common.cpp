@@ -44,6 +44,7 @@
 #include <iterator>
 #include <locale>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -54,6 +55,15 @@ using shell_script_interpreter::detail::trim;
 using ErrorCategory = ShellScriptInterpreter::ErrorCategory;
 
 namespace shell_validation::internal {
+
+std::vector<std::string> source_lines(const std::string& source) {
+    std::istringstream input(source);
+    std::vector<std::string> lines;
+    for (std::string line; std::getline(input, line);) {
+        lines.push_back(std::move(line));
+    }
+    return lines;
+}
 
 namespace {
 

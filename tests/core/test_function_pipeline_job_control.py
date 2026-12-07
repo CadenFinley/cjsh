@@ -97,6 +97,28 @@ def wait_for_pty_child(
     return None
 
 
+def finish_pty_child(
+    pid: int, master_fd: int, timeout_s: float,
+    timeout_cleanup: Callable[[], None] | None = None,
+) -> JobControlResult:
+    output = bytearray()
+    timed_out = False
+    try:
+        wait_status = wait_for_pty_child(pid, master_fd, output, timeout_s)
+        if wait_status is None:
+            timed_out = True
+            if timeout_cleanup is not None:
+                timeout_cleanup()
+            os.kill(pid, signal.SIGKILL)
+            _, wait_status = os.waitpid(pid, 0)
+        drain_pty_output(master_fd, output)
+    finally:
+        os.close(master_fd)
+
+    return_code = None if wait_status is None else os.waitstatus_to_exitcode(wait_status)
+    return JobControlResult(return_code, sanitize_output(output.decode(errors="replace")), timed_out)
+
+
 def abort_command() -> str:
     # Exercise a real SIGABRT without collecting an intentional crash. RLIMIT_CORE
     # alone does not suppress Linux piped core handlers or macOS crash dialogs.
@@ -300,28 +322,7 @@ def run_controlling_terminal_case(
         )
 
     os.set_blocking(master_fd, False)
-    output = bytearray()
-    timed_out = False
-
-    try:
-        wait_status = wait_for_pty_child(pid, master_fd, output, 5.0)
-
-        if wait_status is None:
-            timed_out = True
-            if timeout_cleanup is not None:
-                timeout_cleanup()
-            os.kill(pid, signal.SIGKILL)
-            _, wait_status = os.waitpid(pid, 0)
-
-        drain_pty_output(master_fd, output)
-    finally:
-        os.close(master_fd)
-
-    return_code = (
-        None if wait_status is None else os.waitstatus_to_exitcode(wait_status)
-    )
-    cleaned = sanitize_output(output.decode(errors="replace"))
-    return JobControlResult(return_code, cleaned, timed_out)
+    return finish_pty_child(pid, master_fd, 5.0, timeout_cleanup)
 
 
 def kill_test_children(*pid_files: Path) -> None:
@@ -715,25 +716,7 @@ def run_background_shell_startup_case(
         os._exit(0 if expected else 1)
 
     os.set_blocking(master_fd, False)
-    output = bytearray()
-    timed_out = False
-    try:
-        wait_status = wait_for_pty_child(driver_pid, master_fd, output, 8.0)
-
-        if wait_status is None:
-            timed_out = True
-            os.kill(driver_pid, signal.SIGKILL)
-            _, wait_status = os.waitpid(driver_pid, 0)
-
-        drain_pty_output(master_fd, output)
-    finally:
-        os.close(master_fd)
-
-    return_code = (
-        None if wait_status is None else os.waitstatus_to_exitcode(wait_status)
-    )
-    cleaned = sanitize_output(output.decode(errors="replace"))
-    return JobControlResult(return_code, cleaned, timed_out)
+    return finish_pty_child(driver_pid, master_fd, 8.0)
 
 
 def run_injected_foreground_race_case(

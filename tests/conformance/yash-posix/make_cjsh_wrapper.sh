@@ -29,8 +29,17 @@
 # Write a cjsh wrapper for the yash harness. The harness runs the testee with HOME unset,
 # so the wrapper sets HOME. Paths are baked in because the harness may clear other variables.
 # Usage: make_cjsh_wrapper.sh CJSH_BINARY OUTPUT_PATH [extra cjsh args, e.g. --posix]
-bin=$1; out=$2; shift 2
-home=${WORK:-/tmp/cjsh-yash}/home
-mkdir -p "$home"
-printf '#!/bin/sh\nHOME=%s exec %s %s "$@"\n' "$home" "$bin" "$*" > "$out"
-chmod +x "$out"
+exec python3 -I - "$@" <<'PY'
+import os
+from pathlib import Path
+import shlex
+import sys
+
+binary, output, *args = sys.argv[1:]
+home = Path(os.environ.get("WORK") or "/tmp/cjsh-yash") / "home"
+home.mkdir(parents=True, exist_ok=True)
+wrapper = Path(output)
+command = shlex.join([binary, *args])
+wrapper.write_text(f'#!/bin/sh\nHOME={shlex.quote(str(home))} exec {command} "$@"\n')
+wrapper.chmod(0o700)
+PY

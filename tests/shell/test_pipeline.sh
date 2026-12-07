@@ -51,6 +51,16 @@ else
   exit 1
 fi
 
+if OUTPUT=$("$CJSH_PATH" -c '
+    ulimit -n 16 || exit 1
+    true | true | true | true | true | true | true | true | true && exit 1
+    printf recovered | cat
+' 2>/dev/null) && [ "$OUTPUT" = recovered ]; then
+    pass_test "pipeline releases descriptors after pipe creation fails"
+else
+    fail_test "short pipeline failed after the shell reached its descriptor limit"
+fi
+
 "$CJSH_PATH" -c "! true" >/dev/null 2>&1
 EXIT_CODE=$?
 if [ "$EXIT_CODE" -eq 1 ]; then

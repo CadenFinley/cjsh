@@ -112,8 +112,9 @@ class EditorControlByteTests(unittest.TestCase):
         session.wait_for_prompt(start, command_completed=True)
         self.assertEqual(self.out.read_bytes(), b"[" + self.raw + b"]")
 
-    def test_history_recall(self) -> None:
-        (self.home / ".cache" / "cjsh" / "history.txt").write_bytes(
+    def recall_history(self) -> None:
+        history = self.home / ".cache" / "cjsh" / "history.txt"
+        history.write_bytes(
             b"# timestamp=1 frequency=1 code=0 ms=0 cwd=%2F\n" + self.command + b"\n"
         )
         session = self.start()
@@ -121,16 +122,13 @@ class EditorControlByteTests(unittest.TestCase):
         session.write(b"\x1b[A")
         self.check_buffer(session, start)
 
+    def test_history_recall(self) -> None:
+        self.recall_history()
+
     def test_malformed_multibyte_history_recall(self) -> None:
         self.use_text(VALID_RAW + b" before\xe2\x9bafter",
                       VALID_SHOWN + b" before\\xE2<9b>after")
-        (self.home / ".cache" / "cjsh" / "history.txt").write_bytes(
-            b"# timestamp=1 frequency=1 code=0 ms=0 cwd=%2F\n" + self.command + b"\n"
-        )
-        session = self.start()
-        start = len(session.output)
-        session.write(b"\x1b[A")
-        self.check_buffer(session, start)
+        self.recall_history()
 
     def test_agent_suggestion(self) -> None:
         self.use_text(VALID_RAW, VALID_SHOWN)

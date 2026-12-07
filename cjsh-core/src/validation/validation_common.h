@@ -69,6 +69,7 @@ enum class IterationAction : std::uint8_t {
 };
 
 std::string sanitize_command_substitutions_for_validation(const std::string& input);
+std::vector<std::string> source_lines(const std::string& source);
 
 bool starts_with_keyword_token(const std::string& line, const std::string& keyword);
 std::string extract_identifier_from_token(const std::string& token);

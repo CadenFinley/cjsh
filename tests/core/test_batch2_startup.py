@@ -60,45 +60,42 @@ class StartupTests(unittest.TestCase):
         return subprocess.run([self.binary, *args], input=input, env=self.env,
                               text=True, capture_output=True, timeout=8)
 
-    def test_positional_length(self):
-        command = 'set --; echo ${#}; set -- a b; echo ${#}'
-        script = self.home / "position-count.sh"
+    def check_command_sources(self, command, check_result):
+        script = self.home / "source-case.sh"
         script.write_text(command + "\n")
         for flags in ((), ("--posix",)):
             for source in (("-c", command), (str(script),)):
                 with self.subTest(flags=flags, source=source):
                     result = self.run_shell("--no-config", *flags, *source)
                     self.assertEqual(result.returncode, 0, result.stderr)
-                    self.assertEqual(result.stdout, "0\n2\n")
+                    check_result(result)
+
+    def test_positional_length(self):
+        command = 'set --; echo ${#}; set -- a b; echo ${#}'
+        self.check_command_sources(command, lambda result: self.assertEqual(result.stdout, "0\n2\n"))
 
     def test_positional_count_pattern_removal(self):
         command = (
             "set -- " + " ".join(str(number) for number in range(1, 26)) + "\n"
             "printf '<%s>\\n' \"${##}\" \"${###}\" \"${####}\" \"${##2}\" \"${###2}\""
         )
-        script = self.home / "position-count-pattern.sh"
-        script.write_text(command + "\n")
-        for flags in ((), ("--posix",)):
-            for source in (("-c", command), (str(script),)):
-                with self.subTest(flags=flags, input=source[0]):
-                    result = self.run_shell("--no-config", *flags, *source)
-                    self.assertEqual(result.returncode, 0, result.stderr)
-                    self.assertEqual(result.stderr, "")
-                    self.assertEqual(result.stdout, "<2>\n<25>\n<25>\n<5>\n<5>\n")
+
+        def check_result(result):
+            self.assertEqual(result.stderr, "")
+            self.assertEqual(result.stdout, "<2>\n<25>\n<25>\n<5>\n<5>\n")
+
+        self.check_command_sources(command, check_result)
 
     def test_shell_pid_is_stable_in_subshells(self):
         command = '(echo $$); echo $$; echo $(echo $$); (echo ${$})'
-        script = self.home / "shell-pid.sh"
-        script.write_text(command + "\n")
-        for flags in ((), ("--posix",)):
-            for source in (("-c", command), (str(script),)):
-                with self.subTest(flags=flags, source=source):
-                    result = self.run_shell("--no-config", *flags, *source)
-                    self.assertEqual(result.returncode, 0, result.stderr)
-                    pids = result.stdout.splitlines()
-                    self.assertEqual(len(pids), 4)
-                    self.assertTrue(pids[0].isdigit())
-                    self.assertEqual(pids, [pids[0]] * 4)
+
+        def check_result(result):
+            pids = result.stdout.splitlines()
+            self.assertEqual(len(pids), 4)
+            self.assertTrue(pids[0].isdigit())
+            self.assertEqual(pids, [pids[0]] * 4)
+
+        self.check_command_sources(command, check_result)
 
     def test_dynamic_local_scope(self):
         cases = (

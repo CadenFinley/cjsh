@@ -32,6 +32,7 @@ import fcntl
 import os
 import re
 import shlex
+import stat
 import struct
 import subprocess
 import sys
@@ -123,8 +124,9 @@ class Session:
         arguments = [binary, "--no-titleline"]
         if not prompt_vars:
             arguments.append("--no-prompt-vars")
+        # CTest supplies the binary. This fixture supplies the editor flags.
         self.process = subprocess.Popen(
-            arguments,
+            arguments,  # nosemgrep: dangerous-subprocess-use-tainted-env-args
             stdin=slave_fd,
             stdout=slave_fd if stdout_fd is None else stdout_fd,
             stderr=slave_fd,
@@ -309,13 +311,13 @@ def main() -> int:
                 "\"description\":\"selected\"}]\n"
                 "JSON\n"
             )
-        os.chmod(executor, 0o755)
+        os.chmod(executor, stat.S_IRWXU)
         with open(external_tty_probe, "w", encoding="utf-8") as script:
             script.write(
                 "#!/bin/sh\n"
                 f"stty -a > {shlex.quote(external_tty_state)}\n"
             )
-        os.chmod(external_tty_probe, 0o755)
+        os.chmod(external_tty_probe, stat.S_IRWXU)
         with open(
             os.path.join(configured_home, ".cjshrc"), "w", encoding="utf-8"
         ) as rc_file:

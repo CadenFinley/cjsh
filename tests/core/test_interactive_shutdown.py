@@ -32,6 +32,7 @@ import fcntl
 import os
 import shlex
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -284,7 +285,7 @@ def run_dot_slash_directory_is_execution_error(binary: str) -> None:
         executable_path = os.path.join(resolved_working_directory, "x", "tool")
         with open(executable_path, "w", encoding="utf-8") as executable:
             executable.write("#!/bin/sh\nprintf '__NESTED_EXEC_RAN__\\n'\n")
-        os.chmod(executable_path, 0o755)
+        os.chmod(executable_path, stat.S_IRWXU)
 
         with InteractiveSession(binary, "dot-slash directory") as session:
             session.wait_for_prompt(after=0, timeout_s=3.0, command_completed=False)

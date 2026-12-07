@@ -36,8 +36,9 @@ import sys
 
 
 def check_child(binary: str, command: str) -> str | None:
+    # The stress test supplies both signal scripts for the selected binary.
     process = subprocess.Popen(
-        [binary, "--secure", "-c", command],
+        [binary, "--secure", "-c", command],  # nosemgrep: dangerous-subprocess-use-tainted-env-args
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,

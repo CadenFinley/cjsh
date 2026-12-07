@@ -29,6 +29,8 @@
 #ifndef CJSH_TESTS_CORE_TEST_SUPPORT_H
 #define CJSH_TESTS_CORE_TEST_SUPPORT_H
 
+#include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <cstdio>
 #include <memory>
@@ -41,6 +43,27 @@
 #include "status_line.h"
 
 namespace test_support {
+
+// A time check compares inputs on the same machine, so a slow test machine does not change it.
+// Each batch runs for at least 10 ms, and the shortest of three batches counts.
+template <typename Function>
+double fastest_run(Function&& function) {
+    double best = 0;
+    for (int batch = 0; batch < 3; ++batch) {
+        const auto start = std::chrono::steady_clock::now();
+        size_t calls = 0;
+        double seconds = 0;
+        do {
+            function();
+            ++calls;
+            seconds =
+                std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+        } while (seconds < 0.01);
+        const double per_call = seconds / static_cast<double>(calls);
+        best = batch == 0 ? per_call : std::min(best, per_call);
+    }
+    return best;
+}
 
 struct Counts {
     size_t passed = 0;

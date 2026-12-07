@@ -425,6 +425,8 @@ class Runner:
             raise ValueError(route)
         expected = case.stdout.replace("@HOME@", str(home))
         try:
+            # Each case supplies a fixture script to the selected test binary.
+            # nosemgrep: dangerous-subprocess-use-tainted-env-args
             process = subprocess.Popen(argv, cwd=work, env=env, stdin=subprocess.PIPE,
                                        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                        text=True, errors="backslashreplace", start_new_session=True)

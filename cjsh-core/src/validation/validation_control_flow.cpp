@@ -229,53 +229,46 @@ std::vector<ShellScriptInterpreter::SyntaxError>
 ShellScriptInterpreter::validate_conditional_syntax(const std::vector<std::string>& lines) {
     // conditional validator feeds both syntax reporting and interactive continuation checks
     auto validate_header = [](TokenizedLineContext& ctx) {
-        const auto& [line_errors, line, trimmed_line, display_line, tokens, first_token, all_lines,
-                     line_index] = ctx;
+        const auto report = [&](const char* code, const char* message, const char* suggestion) {
+            ctx.line_errors.emplace_back(ErrorPosition{ctx.display_line, 0, 0},
+                                         ErrorSeverity::ERROR, ErrorCategory::CONTROL_FLOW, code,
+                                         message, ctx.line, suggestion);
+        };
 
-        if (first_token == "if") {
+        if (ctx.first_token == "if") {
             // validate if headers so incomplete if statements are detected before execution
-            auto if_check = analyze_if_syntax(tokens, trimmed_line);
+            auto if_check = analyze_if_syntax(ctx.tokens, ctx.trimmed_line);
             const bool missing_then = if_check.missing_then_keyword;
             const bool missing_condition = if_check.missing_condition;
             const bool missing_then_effective =
                 missing_then &&
-                !next_effective_line_starts_with_keyword(all_lines, line_index, "then");
+                !next_effective_line_starts_with_keyword(ctx.all_lines, ctx.line_index, "then");
 
             if (missing_then_effective && missing_condition) {
-                line_errors.push_back(SyntaxError(
-                    {display_line, 0, 0}, ErrorSeverity::ERROR, ErrorCategory::CONTROL_FLOW,
-                    "SYN004", "'if' statement missing condition and 'then' keyword", line,
-                    "Use syntax: if [ condition ]; then"));
+                report("SYN004", "'if' statement missing condition and 'then' keyword",
+                       "Use syntax: if [ condition ]; then");
             } else {
                 if (missing_then_effective) {
-                    line_errors.push_back(SyntaxError({display_line, 0, 0}, ErrorSeverity::ERROR,
-                                                      ErrorCategory::CONTROL_FLOW, "SYN004",
-                                                      "'if' statement missing 'then' keyword", line,
-                                                      "Add 'then' keyword: if condition; then"));
+                    report("SYN004", "'if' statement missing 'then' keyword",
+                           "Add 'then' keyword: if condition; then");
                 }
 
                 if (missing_condition) {
-                    line_errors.push_back(SyntaxError({display_line, 0, 0}, ErrorSeverity::ERROR,
-                                                      ErrorCategory::CONTROL_FLOW, "SYN004",
-                                                      "'if' statement missing condition", line,
-                                                      "Add condition: if [ condition ]; then"));
+                    report("SYN004", "'if' statement missing condition",
+                           "Add condition: if [ condition ]; then");
                 }
             }
-        } else if (first_token == "case") {
-            auto case_check = analyze_case_syntax(tokens);
+        } else if (ctx.first_token == "case") {
+            auto case_check = analyze_case_syntax(ctx.tokens);
             bool missing_in_effective =
                 case_check.missing_in_keyword &&
-                !next_effective_line_starts_with_keyword(all_lines, line_index, "in");
+                !next_effective_line_starts_with_keyword(ctx.all_lines, ctx.line_index, "in");
             if (missing_in_effective) {
-                line_errors.push_back(SyntaxError({display_line, 0, 0}, ErrorSeverity::ERROR,
-                                                  ErrorCategory::CONTROL_FLOW, "SYN008",
-                                                  "'case' statement missing 'in' keyword", line,
-                                                  "Add 'in' keyword: case variable in"));
+                report("SYN008", "'case' statement missing 'in' keyword",
+                       "Add 'in' keyword: case variable in");
             } else if (case_check.incomplete) {
-                line_errors.push_back(SyntaxError({display_line, 0, 0}, ErrorSeverity::ERROR,
-                                                  ErrorCategory::CONTROL_FLOW, "SYN008",
-                                                  "'case' statement incomplete", line,
-                                                  "Complete case statement: case variable in"));
+                report("SYN008", "'case' statement incomplete",
+                       "Complete case statement: case variable in");
             }
         }
     };

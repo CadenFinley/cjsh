@@ -33,7 +33,6 @@ import signal
 import sys
 import tempfile
 import termios
-import time
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "core"))
@@ -64,15 +63,7 @@ class TerminalContractTests(unittest.TestCase):
 
     def test_background_continue_keeps_terminal_modes(self):
         session = self.start("background")
-        deadline = time.monotonic() + 5
-        while time.monotonic() < deadline:
-            session.pump()
-            waited, status = os.waitpid(session.pid, os.WNOHANG | os.WUNTRACED)
-            if waited == session.pid and os.WIFSTOPPED(status):
-                self.assertEqual(os.WSTOPSIG(status), signal.SIGSTOP)
-                break
-        else:
-            self.fail("terminal contract driver did not suspend")
+        session.wait_for_stop(signal.SIGSTOP, 5, "terminal contract driver did not suspend")
         os.kill(session.pid, signal.SIGCONT)
         self.assertEqual(session.wait_for_exit(timeout_s=8), 0, bytes(session.output))
 

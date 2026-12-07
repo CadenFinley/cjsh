@@ -28,9 +28,7 @@
 
 #include <cstdio>
 #include <memory>
-#include <sstream>
 #include <string>
-#include <utility>
 #include <vector>
 
 #include "interpreter.h"
@@ -39,20 +37,13 @@
 #include "shell_env.h"
 #include "test_support.h"
 #include "token_classifier.h"
+#include "validation_common.h"
 
 std::unique_ptr<Shell> shell;
 
 namespace {
 
-std::vector<std::string> source_lines(const std::string& source) {
-    std::istringstream input(source);
-    std::vector<std::string> lines;
-    for (std::string line; std::getline(input, line);) {
-        lines.push_back(std::move(line));
-    }
-    return lines;
-}
-
+using shell_validation::internal::source_lines;
 using test_support::expect;
 
 bool test_function_keyword_with_parentheses() {

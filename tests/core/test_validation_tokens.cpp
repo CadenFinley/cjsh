@@ -28,11 +28,9 @@
 
 #include <algorithm>
 #include <array>
-#include <chrono>
 #include <cstdio>
 #include <locale>
 #include <memory>
-#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -62,37 +60,8 @@ bool syntax_accepts(const std::string& source) {
     }
 }
 
-std::vector<std::string> source_lines(const std::string& source) {
-    std::istringstream input(source);
-    std::vector<std::string> lines;
-    for (std::string line; std::getline(input, line);) {
-        lines.push_back(std::move(line));
-    }
-    return lines;
-}
-
-// The time of one call of function, in seconds. A time check compares two inputs
-// on the same machine, so that a slow test machine does not change the result.
-// Each batch repeats the call for at least 10 ms, and the shortest of three
-// batches counts, so that a short call or one pause does not decide the check.
-template <typename Function>
-double fastest_run(Function&& function) {
-    double best = 0;
-    for (int batch = 0; batch < 3; ++batch) {
-        const auto start = std::chrono::steady_clock::now();
-        size_t calls = 0;
-        double seconds = 0;
-        do {
-            function();
-            ++calls;
-            seconds =
-                std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-        } while (seconds < 0.01);
-        const double per_call = seconds / static_cast<double>(calls);
-        best = batch == 0 ? per_call : std::min(best, per_call);
-    }
-    return best;
-}
+using shell_validation::internal::source_lines;
+using test_support::fastest_run;
 
 bool expect(bool condition, const char* message) {
     if (!condition) {

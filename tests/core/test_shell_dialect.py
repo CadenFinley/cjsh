@@ -56,6 +56,8 @@ def run(shell, prefix, script, source="command", extra=()):
                 argv += ["-c", ". ./script; cjshopt dialect status"]
             else:
                 argv += ["-c", "./script.cjsh" + ("; :" if source == "cjsh_compound" else "")]
+        # The dialect cases supply the script and flags for the selected binary.
+        # nosemgrep: dangerous-subprocess-use-tainted-env-args
         proc = subprocess.Popen(argv, cwd=tmp, env=env, stdin=subprocess.PIPE,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                 text=True, start_new_session=True)

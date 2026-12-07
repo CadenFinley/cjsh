@@ -50,6 +50,13 @@ class ExecutionJobsSignalsTests(unittest.TestCase):
         self.addCleanup(self.directory.cleanup)
         self.root = Path(self.directory.name)
 
+    def start_shell(self, script: str, dialect: list[str], env: dict[str, str]):
+        return subprocess.Popen(
+            [self.binary, *dialect, "-c", script],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            cwd=self.root, env=env, text=True, start_new_session=True,
+        )
+
     def run_shell(self, script: str, dialect: list[str],
                   timeout: float = 10) -> tuple[subprocess.CompletedProcess[str], float]:
         env = os.environ.copy()
@@ -58,11 +65,7 @@ class ExecutionJobsSignalsTests(unittest.TestCase):
         # the ASan quarantine keeps freed memory, so an RSS check needs it off.
         env["ASAN_OPTIONS"] = (env.get("ASAN_OPTIONS", "") + ":quarantine_size_mb=0").lstrip(":")
         start = time.monotonic()
-        process = subprocess.Popen(
-            [self.binary, *dialect, "-c", script],
-            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            cwd=self.root, env=env, text=True, start_new_session=True,
-        )
+        process = self.start_shell(script, dialect, env)
         try:
             stdout, stderr = process.communicate(timeout=timeout)
         except subprocess.TimeoutExpired:
@@ -70,6 +73,8 @@ class ExecutionJobsSignalsTests(unittest.TestCase):
             process.communicate()
             self.fail(f"cjsh did not finish: {script!r}")
         elapsed = time.monotonic() - start
+        # CompletedProcess only records the result.
+        # nosemgrep: dangerous-subprocess-use-tainted-env-args
         return subprocess.CompletedProcess(process.args, process.returncode, stdout,
                                            stderr), elapsed
 
@@ -140,11 +145,7 @@ echo survived
         ready.unlink(missing_ok=True)
         env = os.environ.copy()
         env["HOME"] = str(self.root)
-        process = subprocess.Popen(
-            [self.binary, *dialect, "-c", script],
-            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            cwd=self.root, env=env, text=True, start_new_session=True,
-        )
+        process = self.start_shell(script, dialect, env)
         deadline = time.monotonic() + 10
         while not ready.exists() and process.poll() is None and time.monotonic() < deadline:
             time.sleep(0.01)
@@ -156,6 +157,8 @@ echo survived
             os.killpg(process.pid, signal.SIGKILL)
             process.communicate()
             self.fail(f"cjsh did not finish after SIGINT: {script!r}")
+        # CompletedProcess only records the result.
+        # nosemgrep: dangerous-subprocess-use-tainted-env-args
         return subprocess.CompletedProcess(process.args, process.returncode, stdout, stderr)
 
     def test_sigint_waits_for_child_that_handles_it(self) -> None:

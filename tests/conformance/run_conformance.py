@@ -40,6 +40,7 @@ import json
 import os
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 
@@ -74,15 +75,15 @@ def prepare_oils_bin(oils_dir, work):
         data = open(os.path.join(src, name), 'rb').read().replace(b'python2', b'python3')
         path = os.path.join(out, name)
         open(path, 'wb').write(data)
-        os.chmod(path, 0o755)
+        os.chmod(path, stat.S_IRWXU)
     # The Oils argv.py prints Python 2 style byte strings. Ours does the same under Python 3.
     shutil.copy(os.path.join(HERE, 'oils-spec', 'argv.py'), os.path.join(out, 'argv.py'))
-    os.chmod(os.path.join(out, 'argv.py'), 0o755)
+    os.chmod(os.path.join(out, 'argv.py'), stat.S_IRWXU)
     # Many specs call tac, which a clean macOS does not have. Give every machine the same one.
     tac = os.path.join(out, 'tac')
     with open(tac, 'w') as f:
         f.write('#!/bin/sh\nexec awk \'{ line[NR] = $0 } END { for (i = NR; i > 0; i--) print line[i] }\' "$@"\n')
-    os.chmod(tac, 0o755)
+    os.chmod(tac, stat.S_IRWXU)
     return out
 
 
@@ -99,7 +100,8 @@ def run_ratchet(args, update, baseline):
     cmd = [sys.executable, '-I', os.path.join(HERE, 'ratchet.py')] + args + [baseline]
     if update:
         cmd += ['--write-new', baseline]
-    return subprocess.run(cmd).returncode
+    # The selected interpreter runs the repository ratchet script.
+    return subprocess.run(cmd).returncode  # nosemgrep: dangerous-subprocess-use-tainted-env-args
 
 
 def rerun_oils_regressions(run_spec, env, specs, out_json, label, baseline):
@@ -121,6 +123,8 @@ def rerun_oils_regressions(run_spec, env, specs, out_json, label, baseline):
     rerun_specs = [path for path in specs if os.path.basename(path)[:-len('.test.sh')] in names]
     rerun_json = out_json[:-len('.json')] + '-rerun.json'
     rerun_env = dict(env, JOBS='1', OUT=rerun_json, WORK=env['WORK'] + '-rerun')
+    # The retry uses a subset of the same manifest.
+    # nosemgrep: dangerous-subprocess-use-tainted-env-args
     if subprocess.run(run_spec + rerun_specs, env=rerun_env).returncode != 0:
         return
     rerun = json.load(open(rerun_json))
@@ -186,6 +190,8 @@ def main():
                    JOBS=os.environ.get('JOBS', '4'), OILS_ROOT=a.suite_dir, WORK=os.path.join(a.work, 'cases'),
                    OUT=out_json, LOCALE=a.locale, SPEC_BIN=prepare_oils_bin(a.suite_dir, a.work))
         run_spec = [sys.executable, '-I', os.path.join(HERE, 'oils-spec', 'run_spec.py')]
+        # The checked-in manifest supplies each spec name to the Python driver.
+        # nosemgrep: dangerous-subprocess-use-tainted-env-args
         rc = subprocess.run(run_spec + specs, env=env).returncode
         if rc != 0:
             sys.exit('run_spec.py failed with status %d' % rc)
@@ -197,7 +203,11 @@ def main():
     run_id = '%d-%s' % (os.getpid(), label)
     env = dict(os.environ, WORK=a.work, YASH_SRC=a.suite_dir, HARNESS_SH=find_harness(a.suite_dir, a.harness),
                CJSH_YASH_RUN_ID=run_id)
+    # The wrapper generator quotes each argument before writing shell source.
+    # nosemgrep: dangerous-subprocess-use-tainted-env-args
     subprocess.run([os.path.join(HERE, 'yash-posix', 'make_cjsh_wrapper.sh'), a.cjsh, wrapper] + extra, env=env, check=True)
+    # The repository driver receives the wrapper path as one argument.
+    # nosemgrep: dangerous-subprocess-use-tainted-env-args
     rc = subprocess.run([os.path.join(HERE, 'yash-posix', 'run_all.sh'), label, wrapper], env=env).returncode
     leftover = kill_marked_processes('CJSH_YASH_RUN_ID=' + run_id)
     if leftover:
