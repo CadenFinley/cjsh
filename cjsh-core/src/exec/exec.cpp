@@ -765,39 +765,34 @@ ProcessSubstitutionResources setup_process_substitutions(
     return resources;
 }
 
-// wait for substitution children before unlinking their rendezvous paths. failure
-// cleanup first requests termination; normal cleanup lets helpers finish their I/O.
-// Send SIGTERM to a substitution child that still exists. waitpid(-1) at other places,
-// such as the SIGCHLD processing, can reap the child first. Its ID can then belong to
-// another process. A child that is not reaped keeps its ID, so the check must come first.
-// The main thread does all such reaping, so no reap can come between the check and kill.
-void signal_substitution(pid_t pid, int signum) {
+// Keep the worker waitable while checking its group. Its PID reserves the group ID.
+bool signal_substitution_member(pid_t pid, int signum) {
     siginfo_t status{};
-    const auto owns_child = [&] {
-        int result;
-        do {
-            result = waitid(P_PID, static_cast<id_t>(pid), &status, WEXITED | WNOHANG | WNOWAIT);
-        } while (result < 0 && errno == EINTR);
-        return result == 0;
-    };
-    if (!owns_child()) {
-        return;
+    int result;
+    do {
+        result = waitid(P_PID, static_cast<id_t>(pid), &status, WEXITED | WNOHANG | WNOWAIT);
+    } while (result < 0 && errno == EINTR);
+    if (result < 0) {
+        return false;
     }
-
-    // Keep the child waitable until its group finishes. Its PID reserves the group ID.
-    (void)kill(-pid, signum);
-    if (status.si_pid == 0 && getpgid(pid) != pid) {
+    const bool group_exists = kill(-pid, signum) == 0 || errno != ESRCH;
+    if (signum != 0 && status.si_pid == 0 &&
+        (signum == SIGKILL || !group_exists || getpgid(pid) != pid)) {
         (void)kill(pid, signum);
     }
+    return group_exists || status.si_pid == 0;
+}
+
+void signal_substitutions(const std::vector<pid_t>& pids, int signum) {
+    for (pid_t pid : pids) {
+        (void)signal_substitution_member(pid, signum);
+    }
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(100);
-    while (owns_child()) {
-        if (status.si_pid != 0 && kill(-pid, 0) < 0 && errno == ESRCH) {
-            return;
-        }
+    while (std::any_of(pids.begin(), pids.end(),
+                       [](pid_t pid) { return signal_substitution_member(pid, 0); })) {
         if (std::chrono::steady_clock::now() >= deadline) {
-            (void)kill(-pid, SIGKILL);
-            if (status.si_pid == 0) {
-                (void)kill(pid, SIGKILL);
+            for (pid_t pid : pids) {
+                (void)signal_substitution_member(pid, SIGKILL);
             }
             return;
         }
@@ -824,18 +819,11 @@ void stop_substitution_child(pid_t pid) {
         }
     };
 
-    const int pending = SignalHandler::pending_exit_signal();
-    const int signum = pending != 0 ? pending : SignalHandler::termination_signal();
-    if (signum == SIGHUP || signum == SIGTERM) {
-        signal_substitution(pid, signum);
-    }
     if (has_exited()) {
         return;
     }
 
-    if (signum != SIGHUP && signum != SIGTERM) {
-        (void)kill(pid, SIGTERM);
-    }
+    (void)kill(pid, SIGTERM);
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(100);
     while (std::chrono::steady_clock::now() < deadline) {
         if (has_exited()) {
@@ -897,40 +885,44 @@ bool open_unused_output_substitution_fifo(const std::string& path, int readiness
 
 void cleanup_process_substitutions(ProcessSubstitutionResources& resources,
                                    bool terminate_children) {
-    if (terminate_children) {
-        for (pid_t pid : resources.child_pids) {
-            stop_substitution_child(pid);
-        }
+    if (resources.directory_path.empty()) {
+        return;
     }
+    bool cancelled = false;
+    const auto cancel_if_pending = [&] {
+        if (!cancelled) {
+            const int pending = SignalHandler::pending_exit_signal();
+            const int signum = pending ? pending : SignalHandler::termination_signal();
+            if (signum == SIGHUP || signum == SIGTERM) {
+                signal_substitutions(resources.child_pids, signum);
+                cancelled = true;
+            }
+        }
+        return cancelled;
+    };
 
-    // Nothing reads the FIFO of a <( ) after the command, so its writer stops. A >( )
-    // reader that the command never opened waits in open(). One writer lets it end.
-    for (size_t i = 0; i < resources.child_pids.size(); ++i) {
-        if (i < resources.inputs.size() && resources.inputs[i]) {
-            if (!terminate_children) {
-                stop_substitution_child(resources.child_pids[i]);
-            }
-        } else if (i < resources.fifo_paths.size()) {
-            if (terminate_children) {
-                continue;
-            }
-            const int readiness_fd =
-                i < resources.readiness_read_fds.size() ? resources.readiness_read_fds[i] : -1;
+    for (size_t i = 0; i < resources.child_pids.size() && !cancel_if_pending(); ++i) {
+        // A peer may never have opened the FIFO. Release the writer or supply EOF to the reader.
+        if (!terminate_children && !resources.inputs[i]) {
+            const int readiness_fd = resources.readiness_read_fds[i];
             if (open_unused_output_substitution_fifo(resources.fifo_paths[i], readiness_fd)) {
                 continue;
             }
-            stop_substitution_child(resources.child_pids[i]);
         }
+        stop_substitution_child(resources.child_pids[i]);
     }
+
+    SignalMask mask({SIGCHLD, SIGHUP, SIGTERM});
     for (pid_t pid : resources.child_pids) {
-        if (pid <= 0) {
-            continue;
-        }
         int status = 0;
-        while (waitpid(pid, &status, 0) == -1 && errno == EINTR) {
-            if (const int signum = SignalHandler::pending_exit_signal()) {
-                signal_substitution(pid, signum);
+        while (pid > 0) {
+            (void)cancel_if_pending();
+            const pid_t waited = waitpid(pid, &status, WNOHANG);
+            if (waited == pid || (waited < 0 && errno != EINTR)) {
+                break;
             }
+            const timespec interval{0, 10'000'000};
+            (void)pselect(0, nullptr, nullptr, nullptr, &interval, mask.previous_mask());
         }
     }
 
@@ -2335,7 +2327,7 @@ pid_t wait_for_substitution(pid_t pid, int* status) {
     for (;;) {
         if (const int signum = SignalHandler::pending_exit_signal();
             signum && signum != forwarded) {
-            signal_substitution(pid, signum);
+            signal_substitutions({pid}, signum);
             forwarded = signum;
         }
         const pid_t waited = waitpid(pid, status, WNOHANG);
@@ -2496,7 +2488,7 @@ CommandOutput execute_with_stdout_capture_impl(const std::function<int()>& child
         while (descriptors[0].fd >= 0 || descriptors[1].fd >= 0 || !child_exited) {
             if (const int signum = SignalHandler::pending_exit_signal();
                 signum && !termination_forwarded) {
-                signal_substitution(pid, signum);
+                signal_substitutions({pid}, signum);
                 termination_forwarded = true;
             }
             if ((!child_exited && cancellation_callback && cancellation_callback()) ||

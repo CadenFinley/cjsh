@@ -273,6 +273,47 @@ class AgentUse(unittest.TestCase):
                    'x=$(kill -TERM "$owner"; echo result); echo "$x"')
         self.assertEqual(self.run_case(["-c", command]), (0, "caught\nresult\n", ""))
 
+    def test_multiple_process_substitution_cancellation(self):
+        import shlex
+
+        cases = (("input producers ignoring TERM", 12, True),
+                 ("ordinary output consumers", 2, False))
+        for name, count, ignore_term in cases:
+            with self.subTest(kind=name):
+                home = Path(self.enter_home())
+                markers = [home / f"ready-{index}" for index in range(count)]
+                substitutions = []
+                for marker in markers:
+                    worker = ("trap '' TERM HUP; " if ignore_term else "")
+                    worker += 'touch "$1"; exec sleep 5'
+                    direction = "<" if ignore_term else ">"
+                    substitutions.append(
+                        direction + "(sh -c " + shlex.quote(worker) + " sh " +
+                        shlex.quote(str(marker)) + ")")
+
+                if ignore_term:
+                    command = "sh -c 'for fifo do cat \"$fifo\" >/dev/null & done; wait' sh "
+                    command += " ".join(substitutions)
+                else:
+                    command = "tee " + " ".join(substitutions) + " < /dev/null"
+
+                with self.start(["-c", command]) as (child, _):
+                    ready_deadline = time.monotonic() + 3
+                    while (sum(marker.exists() for marker in markers) < count and
+                           time.monotonic() < ready_deadline):
+                        time.sleep(.01)
+                    self.assertTrue(all(marker.exists() for marker in markers),
+                                    "Process substitutions missed their startup deadline")
+
+                    started = time.monotonic()
+                    child.send_signal(signal.SIGTERM)
+                    try:
+                        child.wait(timeout=1)
+                    except subprocess.TimeoutExpired:
+                        self.fail("Shell did not cancel all process substitutions within one second")
+                    self.assertLess(time.monotonic() - started, 1,
+                                    "Cancellation exceeded one fifth of the five second sleep")
+
     def test_runtime_lines(self):
         source = ("echo start\nx=1\nehco typo\ncd /nope\ncat < /nope/file\n"
                   'if [ "$x" = 1 ]; then\n  echo $((1/0))\nfi\necho end\n')
