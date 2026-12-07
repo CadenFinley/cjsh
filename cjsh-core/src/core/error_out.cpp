@@ -144,6 +144,13 @@ void append_error_header(std::ostream& out, const ErrorInfo& error) {
     }
 }
 
+char diagnostic_separator(const ErrorInfo& error) {
+    return error.type == ErrorType::COMMAND_NOT_FOUND && config::error_suggestions_enabled &&
+                   !error.suggestions.empty()
+               ? ' '
+               : '\n';
+}
+
 void append_fatal_error_context(std::ostream& out, const ErrorInfo& error) {
     if (ErrorType::FATAL_ERROR != error.type) {
         return;
@@ -196,7 +203,7 @@ void append_error_suggestions(std::ostream& out, const ErrorInfo& error) {
 std::string build_error_log_message(const ErrorInfo& error) {
     std::ostringstream out;
     append_error_header(out, error);
-    out << '\n';
+    out << diagnostic_separator(error);
     append_fatal_error_context(out, error);
     append_error_suggestions(out, error);
     return out.str();
@@ -315,7 +322,7 @@ void print_error(const ErrorInfo& error) {
     }
 
     append_error_header(std::cerr, error);
-    std::cerr << '\n';
+    std::cerr << diagnostic_separator(error);
     append_error_suggestions(std::cerr, error);
 
     if (colorize_output) {

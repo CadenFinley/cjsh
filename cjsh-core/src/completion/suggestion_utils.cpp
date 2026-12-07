@@ -167,8 +167,11 @@ std::vector<std::string> generate_command_suggestions(const std::string& command
     }
 
     auto ordered_matches = completion_spell::order_spell_correction_matches(spell_matches);
-    for (size_t i = 0; i < ordered_matches.size() && i < 5; ++i) {
-        suggestions.push_back("Did you mean '" + ordered_matches[i].candidate + "'?");
+    for (const auto& match : ordered_matches) {
+        if (match.distance > 1 || suggestions.size() == 5) {
+            break;
+        }
+        suggestions.push_back("Did you mean '" + match.candidate + "'?");
     }
 
     return suggestions;

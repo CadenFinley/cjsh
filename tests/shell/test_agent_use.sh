@@ -160,6 +160,15 @@ class AgentUse(unittest.TestCase):
                 self.assertEqual((code, out, len(err.splitlines())), (status, "", 1))
                 self.assertIn(cause, err)
 
+    def test_command_suggestions(self):
+        commands = Path(self.enter_home())
+        for name in ("pico", "who", "shcomp"):
+            command = commands / name
+            command.touch(mode=0o755)
+        code, out, err = self.run_case(["-c", "ehco hi"], PATH=str(commands))
+        self.assertEqual((code, out, err),
+                         (127, "", "cjsh: line 1: ehco: command not found Did you mean: echo?\n"))
+
     def test_fc(self):
         for command in ("fc", "fc -e true", "fc -s", "fc -l"):
             with self.subTest(command=command):
