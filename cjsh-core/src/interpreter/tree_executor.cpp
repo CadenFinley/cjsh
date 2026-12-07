@@ -1089,11 +1089,6 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
         const size_t error_line =
             first_line + 1 + static_cast<size_t>(std::count(prefix.begin(), prefix.end(), '\n'));
         std::string message = "line " + std::to_string(error_line) + ": " + error.what();
-        if (error.expected() == "'fi'") {
-            message += "; missing 'fi'";
-        } else if (error.expected() == "'then'") {
-            message += "; missing 'then' keyword";
-        }
         if (error.expected() == "'in'" && error.opener_offset() != static_cast<size_t>(-1)) {
             const size_t opener = std::min(base + error.opener_offset(), source.size());
             if (source.substr(opener, 4) == "case") {
@@ -1219,14 +1214,10 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
                 const std::string location = " (line " + std::to_string(opener_line) + ", source " +
                                              get_error_source() + ")";
                 print_error(
-                    {ErrorType::RUNTIME_ERROR,
+                    {ErrorType::SYNTAX_ERROR,
                      "",
                      "[SYN004] 'if' statement missing condition and 'then' keyword" + location,
                      {}});
-                print_error({ErrorType::SYNTAX_ERROR,
-                             "",
-                             "Critical syntax errors detected in script block, process aborted",
-                             {}});
             } else {
                 print_error({ErrorType::SYNTAX_ERROR, "", parse_error_message(error, failed), {}});
             }

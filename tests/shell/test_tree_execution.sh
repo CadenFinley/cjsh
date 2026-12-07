@@ -562,10 +562,9 @@ else
         "$status" "$actual"
     FAILED=$((FAILED + 1))
 fi
-if grep -Fq "[SYN004] 'if' statement missing condition and 'then' keyword (line 1, source $work/incomplete-if.sh)" \
+if grep -Fq "syntax error: [SYN004] 'if' statement missing condition and 'then' keyword (line 1, source $work/incomplete-if.sh)" \
     "$work/incomplete-if.stderr" &&
-   grep -Fq "Critical syntax errors detected in script block, process aborted" \
-    "$work/incomplete-if.stderr"; then
+   [ "$(wc -l < "$work/incomplete-if.stderr")" -eq 1 ]; then
     PASSED=$((PASSED + 1))
 else
     printf 'FAIL: an incomplete POSIX sourced if reports its grammar error: <%s>\n' \

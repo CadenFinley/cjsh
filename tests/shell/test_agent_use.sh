@@ -136,6 +136,18 @@ class AgentUse(unittest.TestCase):
                 self.assertEqual(self.run_case(["-c", command], LC_ALL="C"),
                                  (status, "", "cjsh: line 1: missing/file: No such file or directory\n"))
 
+    def test_syntax_diagnostic(self):
+        for args, output in ((["-c", "echo before\nif true; then echo x"], "before\n"),
+                             (["-c", "echo before; done"], "")):
+            status, out, err = self.run_case(args)
+            self.assertEqual((status, out, len(err.splitlines())), (2, output, 1))
+            self.assertIn("syntax error", err)
+        script = Path(self.enter_home()) / "incomplete.sh"
+        script.write_text("if\n")
+        status, out, err = self.run_case(["--posix", "-c", '. "$1"; echo after', "cjsh", str(script)])
+        self.assertEqual((status, out, len(err.splitlines())), (2, "", 1))
+        self.assertIn("syntax error: [SYN004]", err)
+
     def test_fc(self):
         for command in ("fc", "fc -e true", "fc -s", "fc -l"):
             with self.subTest(command=command):
