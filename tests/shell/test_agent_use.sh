@@ -129,6 +129,13 @@ class AgentUse(unittest.TestCase):
         self.assertIn("line 1: runtime error: Division by zero", err)
         self.assertIn("line 2: ehco: command not found", err)
 
+    def test_redirection_diagnostic(self):
+        for command, status in (("cat < missing/file", 1), ("echo v > missing/file", 71),
+                                ("{ echo v; } > missing/file", 1), ("echo v | cat < missing/file", 1)):
+            with self.subTest(command=command):
+                self.assertEqual(self.run_case(["-c", command], LC_ALL="C"),
+                                 (status, "", "cjsh: line 1: missing/file: No such file or directory\n"))
+
     def test_fc(self):
         for command in ("fc", "fc -e true", "fc -s", "fc -l"):
             with self.subTest(command=command):

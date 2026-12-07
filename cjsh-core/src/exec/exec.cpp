@@ -396,17 +396,6 @@ std::string create_process_substitution_directory() {
     return created_directory;
 }
 
-ErrorType classify_filesystem_error(int err) {
-    switch (err) {
-        case ENOENT:
-            return ErrorType::FILE_NOT_FOUND;
-        case EACCES:
-            return ErrorType::PERMISSION_DENIED;
-        default:
-            return ErrorType::RUNTIME_ERROR;
-    }
-}
-
 [[noreturn]] void child_exit_with_error(ErrorType type, const std::string& command,
                                         const std::string& message) {
     ErrorInfo info{type, ErrorSeverity::ERROR, command, message, {}};
@@ -926,8 +915,7 @@ bool apply_ordered_redirections(const Command& cmd, ErrorHandler&& on_error) {
         return false;
     };
 
-    auto redirect_file = [&](const std::string& path, int fd, int flags, bool force_overwrite,
-                             const std::string& label) {
+    auto redirect_file = [&](const std::string& path, int fd, int flags, bool force_overwrite) {
         if ((flags & O_WRONLY) != 0 && (flags & O_TRUNC) != 0 &&
             cjsh_filesystem::should_noclobber_prevent_overwrite(path, force_overwrite)) {
             return fail(ErrorType::PERMISSION_DENIED,
@@ -936,8 +924,7 @@ bool apply_ordered_redirections(const Command& cmd, ErrorHandler&& on_error) {
 
         auto redirect_result = cjsh_filesystem::redirect_fd(path, fd, flags, force_overwrite);
         if (redirect_result.is_error()) {
-            return fail(classify_filesystem_error(errno),
-                        label + path + ": " + redirect_result.error());
+            return fail(ErrorType::UNKNOWN_ERROR, redirect_result.error());
         }
         return true;
     };
@@ -955,44 +942,44 @@ bool apply_ordered_redirections(const Command& cmd, ErrorHandler&& on_error) {
         const auto& redirection = cmd.redirection_order[i];
         switch (redirection.type) {
             case CommandRedirectionType::ReadWrite:
-                if (!redirect_file(redirection.value, redirection.fd, O_RDWR | O_CREAT, true, "")) {
+                if (!redirect_file(redirection.value, redirection.fd, O_RDWR | O_CREAT, true)) {
                     return false;
                 }
                 break;
             case CommandRedirectionType::Input:
-                if (!redirect_file(redirection.value, STDIN_FILENO, O_RDONLY, false, "")) {
+                if (!redirect_file(redirection.value, STDIN_FILENO, O_RDONLY, false)) {
                     return false;
                 }
                 break;
             case CommandRedirectionType::Output:
                 if (!redirect_file(redirection.value, STDOUT_FILENO, O_WRONLY | O_CREAT | O_TRUNC,
-                                   false, "")) {
+                                   false)) {
                     return false;
                 }
                 break;
             case CommandRedirectionType::Append:
                 if (!redirect_file(redirection.value,
                                    redirection.fd >= 0 ? redirection.fd : STDOUT_FILENO,
-                                   O_WRONLY | O_CREAT | O_APPEND, true, "")) {
+                                   O_WRONLY | O_CREAT | O_APPEND, true)) {
                     return false;
                 }
                 break;
             case CommandRedirectionType::ForceOutput:
                 if (!redirect_file(redirection.value,
                                    redirection.fd >= 0 ? redirection.fd : STDOUT_FILENO,
-                                   O_WRONLY | O_CREAT | O_TRUNC, true, "")) {
+                                   O_WRONLY | O_CREAT | O_TRUNC, true)) {
                     return false;
                 }
                 break;
             case CommandRedirectionType::StderrOutput:
                 if (!redirect_file(redirection.value, STDERR_FILENO, O_WRONLY | O_CREAT | O_TRUNC,
-                                   false, "")) {
+                                   false)) {
                     return false;
                 }
                 break;
             case CommandRedirectionType::StderrAppend:
                 if (!redirect_file(redirection.value, STDERR_FILENO, O_WRONLY | O_CREAT | O_APPEND,
-                                   true, "")) {
+                                   true)) {
                     return false;
                 }
                 break;
@@ -1011,7 +998,7 @@ bool apply_ordered_redirections(const Command& cmd, ErrorHandler&& on_error) {
                 break;
             case CommandRedirectionType::BothOutput: {
                 if (!redirect_file(redirection.value, STDOUT_FILENO, O_WRONLY | O_CREAT | O_TRUNC,
-                                   false, "")) {
+                                   false)) {
                     return false;
                 }
                 auto dup_result = cjsh_filesystem::safe_dup2(STDOUT_FILENO, STDERR_FILENO);
@@ -1037,13 +1024,13 @@ bool apply_ordered_redirections(const Command& cmd, ErrorHandler&& on_error) {
                 break;
             }
             case CommandRedirectionType::FdInput:
-                if (!redirect_file(redirection.value, redirection.fd, O_RDONLY, false, "")) {
+                if (!redirect_file(redirection.value, redirection.fd, O_RDONLY, false)) {
                     return false;
                 }
                 break;
             case CommandRedirectionType::FdOutput:
                 if (!redirect_file(redirection.value, redirection.fd, O_WRONLY | O_CREAT | O_TRUNC,
-                                   false, "")) {
+                                   false)) {
                     return false;
                 }
                 break;
@@ -1051,6 +1038,12 @@ bool apply_ordered_redirections(const Command& cmd, ErrorHandler&& on_error) {
     }
 
     return true;
+}
+
+void apply_child_redirections(const Command& command) {
+    (void)apply_ordered_redirections(command, [](ErrorType type, const std::string& message) {
+        child_exit_with_error(type, "", message);
+    });
 }
 
 // native extension dispatch can select an interpreter before ordinary exec. use
@@ -1659,12 +1652,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
             }
             prepare_single_command_child(monitor_mode, launch_barrier, output_pty, command_name);
 
-            auto ordered_error = [&](ErrorType type, const std::string& message) {
-                child_exit_with_error(type, command_name, message);
-            };
-            if (!apply_ordered_redirections(cmd, ordered_error)) {
-                _exit(EXIT_FAILURE);
-            }
+            apply_child_redirections(cmd);
 
             const char* exec_override =
                 cached_exec_path.empty() ? nullptr : cached_exec_path.c_str();
@@ -1972,10 +1960,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
 
                 // explicit redirections override pipeline wiring in source order.
                 // a stage can intentionally read from a file instead of its upstream pipe.
-                if (!apply_ordered_redirections(cmd, child_error)) {
-                    child_error(ErrorType::RUNTIME_ERROR,
-                                "failed to apply ordered redirections for pipeline child");
-                }
+                apply_child_redirections(cmd);
 
                 close_output_pty(output_pty);
 
@@ -2253,18 +2238,13 @@ int Exec::run_with_command_redirections(Command& cmd, const std::function<int()>
     try {
         proc_resources = setup_process_substitutions(cmd);
 
-        std::string redirection_error;
-        if (!apply_ordered_redirections(
-                cmd, [&](ErrorType, const std::string& message) { redirection_error = message; })) {
+        ErrorInfo redirection_error;
+        if (!apply_ordered_redirections(cmd, [&](ErrorType type, const std::string& message) {
+                redirection_error = {type, "", message, {}};
+            })) {
             restore_descriptors(true);
-            if (cmd.tree_action) {
-                const std::string source = job_display_text(cmd);
-                const auto leader = source.substr(0, source.find_first_of(" \t\n;"));
-                set_error(ErrorType::RUNTIME_ERROR, leader, redirection_error);
-                return EXIT_FAILURE;
-            }
-            set_error(ErrorType::RUNTIME_ERROR, command_name, redirection_error);
-            return EX_OSERR;
+            set_error(redirection_error);
+            return cmd.tree_action ? EXIT_FAILURE : EX_OSERR;
         }
 
         (void)std::cout.flush();

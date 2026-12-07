@@ -137,7 +137,10 @@ void append_error_header(std::ostream& out, const ErrorInfo& error) {
     }
 
     if (!error.message.empty()) {
-        out << ": " << error.message;
+        if (error.type != ErrorType::UNKNOWN_ERROR || !error.command_used.empty()) {
+            out << ": ";
+        }
+        out << error.message;
     }
 }
 
