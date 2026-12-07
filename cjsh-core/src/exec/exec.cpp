@@ -1551,7 +1551,8 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
 
     // preserve parent-shell effects for assignment-only commands and eligible
     // builtins/functions before choosing the external-child path.
-    if (commands.size() == 1 && !is_background_command_job(commands[0])) {
+    if (commands.size() == 1 && !commands[0].subshell_job &&
+        !is_background_command_job(commands[0])) {
         Command cmd = commands[0];
         if (cmd.tree_action) {
             const int status =
@@ -2375,8 +2376,8 @@ CommandOutput execute_with_stdout_capture_impl(const std::function<int()>& child
     flush_standard_streams_before_fork();
 
     // without job control, $(...) stays in the shell's group so a group SIGINT reaches it.
-    const bool private_group =
-        (shell && shell->is_job_control_enabled()) || static_cast<bool>(cancellation_callback);
+    const bool private_group = (shell && shell->get_shell_option(ShellOption::Monitor)) ||
+                               static_cast<bool>(cancellation_callback);
     const pid_t parent_pid = getpid();
     pid_t pid = SignalHandler::fork_substitution_member();
     if (pid == -1) {

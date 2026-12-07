@@ -831,6 +831,11 @@ bool Shell::reclaim_terminal() const {
     return result == 0;
 }
 
+// A subshell keeps the monitor option in $- while its parent controls the job.
+void Shell::inherit_job_process_group() {
+    job_control_enabled = false;
+}
+
 bool Shell::is_job_control_enabled() const {
     return job_control_enabled;
 }

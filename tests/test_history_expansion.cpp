@@ -336,6 +336,26 @@ static bool test_lexer_decides_quotes_and_words() {
     EXPECT_FALSE(double_quoted_body.was_expanded, test_name,
                  "the source text of a quoted backquote body decides its quotes");
 
+    const auto unmatched_quote =
+        HistoryExpansion::expand("echo `echo it's !!` z !!", history, false);
+    if (!expect_streq(unmatched_quote.expanded_command, "echo `echo it's x` z x", test_name,
+                      "a backquote closes its body after an unmatched apostrophe")) {
+        return false;
+    }
+
+    const auto comment_quote = HistoryExpansion::expand("echo `ls # it's` !!", history, false);
+    if (!expect_streq(comment_quote.expanded_command, "echo `ls # it's` x", test_name,
+                      "an apostrophe in a backquote comment does not hide later history")) {
+        return false;
+    }
+
+    const auto after_backquote =
+        HistoryExpansion::expand("echo `echo it's` $(echo !!)", history, false);
+    if (!expect_streq(after_backquote.expanded_command, "echo `echo it's` $(echo x)", test_name,
+                      "history expands after a backquote with an unmatched apostrophe")) {
+        return false;
+    }
+
     // A command substitution is one word, as in bash.
     const std::vector<std::string> substitution = {"echo $(printf '%s' a b) c"};
     const auto second = HistoryExpansion::expand("!:2", substitution, false);

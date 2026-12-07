@@ -52,6 +52,7 @@
 #include "numeric_utils.h"
 #include "pipeline_status_utils.h"
 #include "shell.h"
+#include "shell_dialect.h"
 #include "shell_env.h"
 #include "trap_command.h"
 
@@ -762,6 +763,10 @@ void SignalHandler::signal_handler(int signum) {
     }
 
     bool is_observed = is_signal_observed(signum);
+    if (signum == SIGTERM && !is_observed && config::interactive_mode && config::is_posix_mode() &&
+        !is_forked_child()) {
+        return;
+    }
     if ((signum == SIGHUP || signum == SIGTERM) && shutting_down()) {
         if (!is_observed && s_termination_signal == 0) {
             s_termination_signal = signum;

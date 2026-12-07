@@ -324,6 +324,51 @@ def run_controlling_terminal_case(
     return JobControlResult(return_code, cleaned, timed_out)
 
 
+def kill_test_children(*pid_files: Path) -> None:
+    for pid_file in pid_files:
+        if pid_file.exists():
+            pid_text = pid_file.read_text().strip()
+            if pid_text.isdecimal() and int(pid_text) > 0:
+                try:
+                    os.kill(int(pid_text), signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+
+
+def check_stopped_subshell(binary: str) -> None:
+    for stop in (signal.SIGSTOP, signal.SIGTSTP):
+        with tempfile.TemporaryDirectory() as directory:
+            pid_file = Path(directory) / "child.pid"
+            child = shlex.join([
+                sys.executable, "-c",
+                "import os, sys; from pathlib import Path; "
+                "Path(sys.argv[1]).write_text(str(os.getpid())); "
+                "assert os.tcgetpgrp(0) == os.getpgrp(); "
+                "os.kill(os.getpid(), int(sys.argv[2])); "
+                "assert os.tcgetpgrp(0) == os.getpgrp(); sys.exit(7)",
+                str(pid_file), str(int(stop)),
+            ])
+            result = run_controlling_terminal_case(
+                binary, "trap 'echo unexpected-terminal-signal' TTOU; "
+                f"(case $- in *m*) ;; *) exit 1 ;; esac; exec {child}); "
+                "echo stopped=$?; fg >/dev/null; exit $?",
+                timeout_cleanup=lambda: kill_test_children(pid_file),
+            )
+            try:
+                require(
+                    not result.timed_out
+                    and "unexpected-terminal-signal" not in result.output.splitlines()
+                    and "tcsetpgrp" not in result.output
+                    and f"stopped={128 + stop}" in result.output.splitlines()
+                    and result.return_code == 7,
+                    f"{stop.name} subshell returned {result.return_code}\n{result.output}",
+                )
+            except AssertionError:
+                if not result.timed_out:
+                    kill_test_children(pid_file)
+                raise
+
+
 def run_partial_pipeline_case(
     binary: str, startup_delay: float = 0, exit_delay: float = 0
 ) -> JobControlResult:
@@ -364,26 +409,16 @@ def run_partial_pipeline_case(
             "printf 'all-stopped-end\\n'; kill -CONT %1; "
             "wait $p; printf 'partial-pipeline-status=%s\\n' \"$?\"; exit 0"
         )
-        def cleanup_members() -> None:
-            for pid_file in (left_pid, right_pid):
-                if pid_file.exists():
-                    pid_text = pid_file.read_text().strip()
-                    if pid_text.isdecimal() and int(pid_text) > 0:
-                        try:
-                            os.kill(int(pid_text), signal.SIGKILL)
-                        except ProcessLookupError:
-                            pass
-
         completed = False
         try:
             result = run_controlling_terminal_case(
-                binary, command, timeout_cleanup=cleanup_members
+                binary, command, timeout_cleanup=lambda: kill_test_children(left_pid, right_pid)
             )
             completed = not result.timed_out and result.return_code == 0
             return result
         finally:
             if not completed:
-                cleanup_members()
+                kill_test_children(left_pid, right_pid)
 
 
 def require_partial_pipeline_state(result: JobControlResult) -> None:
@@ -859,6 +894,10 @@ def main(argv: list[str]) -> int:
             "sh -c 'sleep 0.2' | sh -c 'exit 7' & p=$!; "
             "sleep 0.05; jobs -r; wait $p; printf 'pipeline_status=%s\\n' \"$?\"",
         )
+        subshell_exec_parent = run_controlling_terminal_case(
+            argv[0],
+            """(p=$(exec sh -c 'echo "$PPID"'); sh -c 'test "$PPID" = "$1"' sh "$p")""",
+        )
         partial_pipeline_result = run_partial_pipeline_case(argv[0])
         delayed_partial_pipeline_result = run_partial_pipeline_case(
             argv[0], startup_delay=0.6, exit_delay=0.6,
@@ -934,6 +973,14 @@ def main(argv: list[str]) -> int:
         return 1
 
     checks: list[tuple[str, Callable[[], None]]] = [
+        (
+            "exec inside a monitored substitution preserves its parent PID",
+            lambda: require(
+                not subshell_exec_parent.timed_out and subshell_exec_parent.return_code == 0,
+                f"exec reported a different parent PID\n{subshell_exec_parent.output}",
+            ),
+        ),
+        ("fg resumes a stopped subshell", lambda: check_stopped_subshell(argv[0])),
         (
             "function pipeline command completes",
             lambda: require(

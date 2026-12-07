@@ -527,57 +527,54 @@ VariableManager& ShellScriptInterpreter::get_variable_manager() {
     return variable_manager;
 }
 
-// evaluate a parenthesized body in a forked copy of shell state. the parent sees
-// its status, not variable or directory mutations made while running the body.
-int ShellScriptInterpreter::execute_subshell_body(cjsh::FunctionRef<int()> body) {
-    pid_t pid = SignalHandler::fork_substitution_member();
-    if (pid == 0) {
-        // without job control, stay in the shell's group so a group SIGINT reaches us.
-        if (shell->is_job_control_enabled() && setpgid(0, 0) < 0) {
-            print_error_errno(
-                {ErrorType::RUNTIME_ERROR, "subshell", "setpgid failed in subshell child", {}});
-        }
-
-        int exit_code = 0;
-        try {
-            exit_code = body();
-        } catch (...) {
-            // Run the EXIT trap below, as bash and dash do after an error.
-            exit_code = exec_utils::exception_exit_status();
-        }
-        exit_code = read_exit_code_or(exit_code);
-
-        int child_status = 0;
-        while (waitpid(-1, &child_status, WNOHANG) > 0) {
-        }
-
-        // exit() destroys function-local statics (including JobManager) before
-        // the inherited shell cleanup callback, which then accesses freed state.
-        // run shell hooks explicitly and leave C++ teardown to the parent.
-        try {
-            shell->run_exit_handlers(exit_code);
-        } catch (...) {
-            exec_utils::exit_child_after_exception();
-        }
-        exit_code = read_exit_code_or(exit_code);
-        (void)std::cout.flush();
-        (void)std::cerr.flush();
-        (void)std::clog.flush();
-        (void)std::fflush(nullptr);
-        _exit(exit_code);
-    } else if (pid > 0) {
-        int status = 0;
-        (void)exec_utils::wait_for_child(pid, &status);
-        int exit_code = wait_status_utils::to_exit_code(status, 1);
-        return set_last_status(exit_code);
+int ShellScriptInterpreter::execute_subshell_body(cjsh::FunctionRef<int()> body, bool job_child) {
+    if (job_child) {
+        shell->inherit_job_process_group();
     } else {
-        print_error({ErrorType::RUNTIME_ERROR,
-                     ErrorSeverity::ERROR,
-                     "subshell",
-                     "failed to fork for subshell execution",
-                     {"Check system process limits."}});
-        return 1;
+        const pid_t pid = SignalHandler::fork_substitution_member();
+        if (pid < 0) {
+            print_error({ErrorType::RUNTIME_ERROR,
+                         ErrorSeverity::ERROR,
+                         "subshell",
+                         "failed to fork for subshell execution",
+                         {"Check system process limits."}});
+            return 1;
+        }
+        if (pid > 0) {
+            int status = 0;
+            if (exec_utils::wait_for_child(pid, &status) < 0) {
+                return set_last_status(1);
+            }
+            return set_last_status(wait_status_utils::to_exit_code(status, 1));
+        }
     }
+    int exit_code = 0;
+    try {
+        exit_code = body();
+    } catch (...) {
+        // Run the EXIT trap below, as bash and dash do after an error.
+        exit_code = exec_utils::exception_exit_status();
+    }
+    exit_code = read_exit_code_or(exit_code);
+
+    int child_status = 0;
+    while (waitpid(-1, &child_status, WNOHANG) > 0) {
+    }
+
+    // exit() destroys function-local statics (including JobManager) before
+    // the inherited shell cleanup callback, which then accesses freed state.
+    // run shell hooks explicitly and leave C++ teardown to the parent.
+    try {
+        shell->run_exit_handlers(exit_code);
+    } catch (...) {
+        exec_utils::exit_child_after_exception();
+    }
+    exit_code = read_exit_code_or(exit_code);
+    (void)std::cout.flush();
+    (void)std::cerr.flush();
+    (void)std::clog.flush();
+    (void)std::fflush(nullptr);
+    _exit(exit_code);
 }
 
 // invoke already expanded arguments with temporary positional parameters and a

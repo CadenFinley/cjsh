@@ -76,6 +76,8 @@ Both dialects expand substitutions inside arithmetic expressions before calculat
 For example, `value=$(( $(printf 6; exit 7) + 1 ))` sets `value` to `7` and returns status 7.
 In a native array literal, `values=(")" "" "two words")` preserves all three elements.
 
+Both dialects set `PPID` to the parent process ID at shell startup. A subshell retains that value.
+
 ## Script error rules
 
 A runtime diagnostic identifies the input and the command's line. Lines start at one.
@@ -96,7 +98,8 @@ to `-c` strings, script files, and scripts on standard input.
 
 If a redirection on a foreground brace group fails, the shell skips the group and returns status 1.
 During interactive startup, Ctrl-C in a command substitution also cancels the enclosing command and its redirections.
-An untrapped TERM or HUP cancels active command and process substitutions.
+An interactive POSIX shell ignores untrapped TERM. An interactive native shell exits on untrapped TERM.
+When untrapped TERM or HUP terminates the shell, it also cancels active command and process substitutions.
 Without a controlling terminal, the shell also signals the substitution's process group, including background jobs and external grandchildren.
 With a controlling terminal, foreground commands share terminal input and Ctrl-C with the surrounding pipeline.
 
@@ -115,6 +118,12 @@ subshell exits immediately, also when background jobs run.
 
 `fc` reads, edits, and replays history only in an interactive shell. Its explicit
 `-c` and `--command` forms remain available in non-interactive shells.
+
+History expansion uses the shell grammar inside backquotes.
+In `` echo `ls # it's` !! ``, the apostrophe belongs to the comment, and cjsh expands the final `!!`.
+An unmatched apostrophe inside backquotes also leaves later history events active.
+For example, cjsh expands both events in `` echo `echo it's !!` z !! ``.
+Bash 5.3 leaves both example lines unchanged during interactive history expansion.
 
 ### ERR trap
 

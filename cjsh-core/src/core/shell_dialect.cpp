@@ -29,6 +29,7 @@
 #include "shell_dialect.h"
 
 #include <array>
+#include <atomic>
 #include <cstdlib>
 #include <optional>
 #include <string>
@@ -38,7 +39,9 @@
 
 namespace config {
 namespace {
-ShellDialect current_dialect = ShellDialect::Cjsh;
+// The SIGTERM handler reads the active dialect.
+static_assert(std::atomic<ShellDialect>::is_always_lock_free);
+std::atomic<ShellDialect> current_dialect{ShellDialect::Cjsh};
 std::array<bool, 7> saved_native_settings{};
 std::optional<std::string> saved_posixly_correct;
 std::optional<std::string> saved_posixly_correct_variable;
@@ -51,10 +54,10 @@ std::array<bool*, 7> posix_settings() {
 }  // namespace
 
 ShellDialect shell_dialect() {
-    return current_dialect;
+    return current_dialect.load(std::memory_order_relaxed);
 }
 bool is_posix_mode() {
-    return current_dialect == ShellDialect::Posix;
+    return shell_dialect() == ShellDialect::Posix;
 }
 
 std::optional<ShellDialect> parse_shell_dialect(std::string_view name) {
@@ -68,7 +71,7 @@ std::optional<ShellDialect> parse_shell_dialect(std::string_view name) {
 }
 
 const char* shell_dialect_name() {
-    switch (current_dialect) {
+    switch (shell_dialect()) {
         case ShellDialect::Cjsh:
             return "cjsh";
         case ShellDialect::Posix:
@@ -78,7 +81,7 @@ const char* shell_dialect_name() {
 }
 
 void set_shell_dialect(ShellDialect dialect) {
-    if (dialect == current_dialect) {
+    if (dialect == shell_dialect()) {
         return;
     }
     const auto settings = posix_settings();
@@ -113,7 +116,7 @@ void set_shell_dialect(ShellDialect dialect) {
         (void)setenv("POSIXLY_CORRECT", "1", 1);
         (void)cjsh_env::set_shell_variable_value("POSIXLY_CORRECT", "1");
     }
-    current_dialect = dialect;
+    current_dialect.store(dialect, std::memory_order_relaxed);
 }
 
 }  // namespace config

@@ -133,7 +133,7 @@ std::string get_special_parameter_value(const std::string& var_name, const Shell
 
         if (owner != nullptr) {
             append_flag('i', owner->get_interactive_mode());
-            append_flag('m', owner->is_job_control_enabled());
+            append_flag('m', owner->get_shell_option(ShellOption::Monitor));
             for (const auto& descriptor : get_shell_option_descriptors()) {
                 if (descriptor.short_flag == 0) {
                     continue;
