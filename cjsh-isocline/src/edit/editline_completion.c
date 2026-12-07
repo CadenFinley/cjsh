@@ -470,7 +470,8 @@ static ssize_t edit_completion_preview_input_rows(ic_env_t* env, editor_t* eb, s
         sbuf_get_rc_at_pos(preview, eb->termw, promptw, cpromptw, env->line_wrap_marker_width,
                            sbuf_len(preview), &rc_dummy);
 
-    ssize_t max_preview_rows = edit_available_terminal_rows(env, eb) - reserved_rows;
+    ssize_t max_preview_rows =
+        edit_available_terminal_rows(env, eb) - reserved_rows - edit_menu_status_rows(env, eb);
     if (max_preview_rows < 1) {
         max_preview_rows = 1;
     }

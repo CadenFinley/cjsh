@@ -967,6 +967,21 @@ ic_public ic_status_hint_mode_t ic_get_status_hint_mode(void) {
     return env->status_hint_mode;
 }
 
+ic_public bool ic_enable_status_line_under_menu(bool enable) {
+    ic_env_t* env = ic_get_env();
+    if (env == NULL) {
+        return false;
+    }
+    const bool prev = env->status_line_under_menu;
+    env->status_line_under_menu = enable;
+    return prev;
+}
+
+ic_public bool ic_status_line_under_menu_is_enabled(void) {
+    const ic_env_t* env = ic_get_env();
+    return env != NULL && env->status_line_under_menu;
+}
+
 static ic_mouse_clicking_mode_t ic_normalize_mouse_clicking_mode(ic_mouse_clicking_mode_t mode) {
     switch (mode) {
         case IC_MOUSE_CLICKING_DISABLED:

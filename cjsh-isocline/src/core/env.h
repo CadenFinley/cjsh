@@ -104,6 +104,7 @@ struct ic_env_s {
                                                    // capture active?
     bool mouse_reporting_status_line_enabled;      // show mouse-reporting indicator in the status
                                                    // line?
+    bool status_line_under_menu;                   // show the status line below menus?
     const char* match_braces;                      // matching braces, e.g "()[]{}"
     const char* auto_braces;                       // auto insertion braces, e.g "()[]{}\"\"''"
     const char* initial_input;                     // initial input text to insert into editor

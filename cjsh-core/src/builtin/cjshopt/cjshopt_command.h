@@ -83,6 +83,7 @@ int multiline_bottom_lines_command(const std::vector<std::string>& args);
 int inline_help_command(const std::vector<std::string>& args);
 int status_hints_command(const std::vector<std::string>& args);
 int status_line_command(const std::vector<std::string>& args);
+int status_line_under_menu_command(const std::vector<std::string>& args);
 int status_reporting_command(const std::vector<std::string>& args);
 int status_line_callback_command(const std::vector<std::string>& args);
 int mouse_clicking_command(const std::vector<std::string>& args);

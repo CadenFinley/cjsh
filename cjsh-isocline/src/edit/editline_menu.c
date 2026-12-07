@@ -721,22 +721,6 @@ static ssize_t edit_menu_input_rows(ic_env_t* env, editor_t* eb) {
     return edit_visible_input_row_count(env, eb, input_rows);
 }
 
-static ssize_t edit_menu_available_lines(ic_env_t* env, editor_t* eb, ssize_t reserved_rows,
-                                         ssize_t min_lines, size_t max_lines, bool maximized) {
-    if (env == NULL || eb == NULL) {
-        return min_lines;
-    }
-
-    ssize_t available_lines = edit_available_terminal_rows(env, eb) - reserved_rows;
-    if (available_lines < min_lines) {
-        available_lines = min_lines;
-    }
-    if (!maximized && available_lines > (ssize_t)max_lines) {
-        available_lines = (ssize_t)max_lines;
-    }
-    return available_lines;
-}
-
 static ssize_t edit_menu_rendered_rows(ic_env_t* env, editor_t* eb, const char* text) {
     if (env == NULL || eb == NULL || text == NULL || text[0] == '\0') {
         return 0;
@@ -757,6 +741,28 @@ static ssize_t edit_menu_rendered_rows(ic_env_t* env, editor_t* eb, const char* 
     }
     sbuf_free(rendered);
     return (rows > 0 ? rows : 1);
+}
+
+static ssize_t edit_menu_status_rows(ic_env_t* env, editor_t* eb) {
+    return (env->status_line_under_menu ? edit_menu_rendered_rows(env, eb, sbuf_string(eb->status))
+                                        : 0);
+}
+
+static ssize_t edit_menu_available_lines(ic_env_t* env, editor_t* eb, ssize_t reserved_rows,
+                                         ssize_t min_lines, size_t max_lines, bool maximized) {
+    if (env == NULL || eb == NULL) {
+        return min_lines;
+    }
+
+    ssize_t available_lines =
+        edit_available_terminal_rows(env, eb) - reserved_rows - edit_menu_status_rows(env, eb);
+    if (available_lines < min_lines) {
+        available_lines = min_lines;
+    }
+    if (!maximized && available_lines > (ssize_t)max_lines) {
+        available_lines = (ssize_t)max_lines;
+    }
+    return available_lines;
 }
 
 static edit_menu_window_t edit_menu_window_for(ic_env_t* env, ssize_t item_count,

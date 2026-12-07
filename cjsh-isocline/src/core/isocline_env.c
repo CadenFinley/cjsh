@@ -225,6 +225,7 @@ static ic_env_t* ic_env_create(ic_malloc_fun_t* _malloc, ic_realloc_fun_t* _real
     env->custom_menu_max_line_count = 15;
     env->last_readline_disposition = IC_READLINE_DISPOSITION_ERROR;
     env->status_hint_mode = IC_STATUS_HINT_NORMAL;  // default to legacy behavior
+    env->status_line_under_menu = false;
     env->mouse_reporting_mode =
         IC_MOUSE_CLICKING_MENU_ONLY;  // capture only inside menus by default
     env->history_search_sort = IC_HISTORY_SEARCH_SORT_RECENT;  // newest history entries first

@@ -30,12 +30,16 @@
 
 from __future__ import annotations
 
+import fcntl
 import os
 from pathlib import Path
 import re
 import shlex
+import signal
+import struct
 import sys
 import tempfile
+import termios
 
 from test_idle_hook_interactive import IdleHookSession, normalize_terminal_output
 
@@ -59,6 +63,65 @@ def type_text(session: IdleHookSession, text: str) -> int:
         session.write(char.encode())
         session.wait_for_normalized(b"cjsh> " + text[:end].encode(), start)
     return start
+
+
+def check_status_below_menu(binary: str, home: Path, commands: Path) -> None:
+    rows = 8
+    session = IdleHookSession(
+        binary, str(home), editor_args=["--no-syntax-highlighting", "--no-history"],
+        terminal_size=(rows, 120),
+    )
+    status = b"MENU_STATUS_FIRST\nMENU_STATUS_SECOND"
+    try:
+        session.wait_for_prompt(0)
+        start = session.run_command(
+            (
+                f"export PATH={shlex.quote(str(commands))}; "
+                f"cd {shlex.quote(str(home))}; "
+                "PS1='cjsh> '; unset RPS1 RPROMPT PS1_FINAL RPS1_FINAL; "
+                "cjshopt hint off; cjshopt status-hints off; cjshopt status-reporting off; "
+                "menu_status() { CJSH_STATUS_OUTPUT=$'MENU_STATUS_FIRST\\nMENU_STATUS_SECOND'; }; "
+                "cjshopt status-line-callback menu_status; cjshopt completion-auto-menu on"
+            ).encode()
+        )
+        session.wait_for_normalized(status, start)
+        start = type_text(session, "automenu-")
+        session.wait_for(b"tab:activate", start)
+        if status in normalize_terminal_output(bytes(session.output[start:])):
+            raise AssertionError("the automatic menu showed the status by default")
+        cancel(session)
+
+        session.run_command(b"cjshopt status-line-under-menu on")
+        start = type_text(session, "automenu-")
+        for key, footer in (
+            (b"", b"tab:activate"),
+            (b"\n", b"tab:activate"),
+            (b"\t", b"esc:cancel"),
+        ):
+            if key:
+                start = len(session.output)
+                session.write(key)
+            session.wait_for(footer, start)
+            session.wait_for_normalized(status, start)
+            output = normalize_terminal_output(bytes(session.output[start:]))
+            menu = output.rsplit(b"Completions", 1)[1]
+            if b"automenu-tool1" not in menu:
+                raise AssertionError(f"expected a completion entry: {menu!r}")
+            if not (0 <= menu.find(footer) < menu.find(status)):
+                raise AssertionError(f"expected the status below the menu: {menu!r}")
+            if len(menu.splitlines()) >= rows:
+                raise AssertionError(f"menu and status left no input row: {menu!r}")
+
+        start = len(session.output)
+        fcntl.ioctl(session.fd, termios.TIOCSWINSZ, struct.pack("HHHH", 2, 120, 0, 0))
+        os.kill(session.pid, signal.SIGWINCH)
+        session.write(b"\x1b[B")
+        session.wait_for_normalized(b"\nMENU_STATUS_FIRST", start)
+        output = normalize_terminal_output(bytes(session.output[start:]))
+        if b"cjsh> automenu-" not in output or b"MENU_STATUS_SECOND" in output:
+            raise AssertionError(f"expected room for the input and one status row: {output!r}")
+    finally:
+        session.close()
 
 
 def main(binary: str) -> None:
@@ -257,7 +320,8 @@ def main(binary: str) -> None:
                 cancel(session)
         finally:
             session.close()
-    print("All 13 automatic completion menu integration tests passed")
+        check_status_below_menu(os.path.abspath(binary), home, commands)
+    print("All 18 automatic completion menu integration tests passed")
 
 
 if __name__ == "__main__":

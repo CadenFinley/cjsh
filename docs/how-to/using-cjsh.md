@@ -224,6 +224,7 @@ get the same treatment.
 
 ```bash
 cjshopt status-line on|off|status          # hide or show the entire row
+cjshopt status-line-under-menu on|off|status  # show status below menus (default off)
 cjshopt status-reporting on|off|status     # keep the row but mute validation text
 cjshopt status-hints off|normal|transient|persistent|status
 cjshopt inline-help on|off|status

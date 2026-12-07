@@ -151,6 +151,7 @@ typedef struct editor_s {
     ssize_t completion_auto_menu_header_rows;  // passive layout used for click activation
     ssize_t completion_auto_menu_item_rows;
     ssize_t completion_auto_menu_rows;
+    ssize_t view_menu_status_rows;
     bool clear_to_end_on_refresh;
     bool history_prefix_active;         // whether prefix-prioritized history is active
     bool request_submit;                // request submission of current line
@@ -847,6 +848,9 @@ static bool edit_view_row_to_logical_row(const editor_t* eb, ssize_t view_row,
     if (view_row < eb->view_input_rows) {
         *logical_row = eb->view_first_row + view_row;
     } else {
+        if (view_row >= eb->view_rows - eb->view_menu_status_rows) {
+            return false;
+        }
         *logical_row = eb->input_rows + (view_row - eb->view_input_rows);
     }
     return (*logical_row >= 0 && *logical_row < eb->cur_rows);
@@ -1674,29 +1678,42 @@ static void edit_write_row_text(ic_env_t* env, const char* text, ssize_t len, co
     term_set_attr(env->term, default_attr);
 }
 
-static stringbuf_t* edit_ensure_extra_buffer(editor_t* eb, stringbuf_t* extra) {
-    if (extra == NULL && eb != NULL) {
-        extra = sbuf_new(eb->mem);
-    }
-    return extra;
-}
-
 static stringbuf_t* edit_append_extra_block(ic_env_t* env, editor_t* eb, stringbuf_t* extra,
-                                            stringbuf_t* block) {
-    if (env == NULL || eb == NULL || block == NULL || sbuf_len(block) <= 0) {
+                                            stringbuf_t* block, attrbuf_t* attrs, ssize_t* pos) {
+    if (sbuf_len(block) <= 0) {
         return extra;
     }
 
-    extra = edit_ensure_extra_buffer(eb, extra);
     if (extra == NULL) {
-        return NULL;
+        extra = sbuf_new(eb->mem);
+        if (extra == NULL) {
+            return NULL;
+        }
     }
 
     if (sbuf_len(extra) > 0 && !sbuf_ends_with_newline(extra)) {
-        bbcode_append(env->bbcode, "\n", extra, eb->attrs_extra);
+        bbcode_append(env->bbcode, "\n", extra, attrs);
     }
 
-    bbcode_append(env->bbcode, sbuf_string(block), extra, eb->attrs_extra);
+    if (pos != NULL) {
+        *pos = sbuf_len(extra);
+    }
+    bbcode_append(env->bbcode, sbuf_string(block), extra, attrs);
+    return extra;
+}
+
+static stringbuf_t* edit_render_extra(ic_env_t* env, editor_t* eb, attrbuf_t* attrs,
+                                      ssize_t* menu_status_pos) {
+    stringbuf_t* extra = NULL;
+    const bool menu_active = (sbuf_len(eb->extra) > 0);
+    if (!menu_active) {
+        extra = edit_append_extra_block(env, eb, extra, eb->status, attrs, NULL);
+    }
+    extra = edit_append_extra_block(env, eb, extra, eb->hint_help, attrs, NULL);
+    extra = edit_append_extra_block(env, eb, extra, eb->extra, attrs, NULL);
+    if (menu_active && env->status_line_under_menu) {
+        extra = edit_append_extra_block(env, eb, extra, eb->status, attrs, menu_status_pos);
+    }
     return extra;
 }
 
@@ -1992,30 +2009,20 @@ static void edit_refresh_impl(ic_env_t* env, editor_t* eb, bool full_input) {
         (void)sbuf_insert_at(eb->input, sbuf_string(eb->hint), eb->pos);
     }
 
-    // render extra (like a completion menu) and status message
-    stringbuf_t* extra = NULL;
     const bool menu_active = (sbuf_len(eb->extra) > 0);
-
-    if (!menu_active && sbuf_len(eb->status) > 0) {
-        extra = sbuf_new(eb->mem);
-        if (extra != NULL) {
-            bbcode_append(env->bbcode, sbuf_string(eb->status), extra, eb->attrs_extra);
-        }
+    ssize_t menu_status_pos = -1;
+    stringbuf_t* extra = edit_render_extra(env, eb, eb->attrs_extra, &menu_status_pos);
+    rowcol_t rc_extra = {0};
+    ssize_t rows_extra = 0;
+    if (extra != NULL) {
+        rows_extra = sbuf_get_rc_at_pos(extra, eb->termw, 0, 0, env->line_wrap_marker_width,
+                                        menu_status_pos, &rc_extra);
     }
-
-    if (sbuf_len(eb->hint_help) > 0) {
-        extra = edit_append_extra_block(env, eb, extra, eb->hint_help);
-    }
-
-    if (menu_active) {
-        extra = edit_append_extra_block(env, eb, extra, eb->extra);
-    }
+    const ssize_t status_rows = (menu_status_pos < 0 ? 0 : rows_extra - rc_extra.row);
 
     // calculate rows and row/col position (account for dynamic line number width)
     rowcol_t rc = {0};
-    rowcol_t rc_extra = {0};
     ssize_t rows_input = 0;
-    ssize_t rows_extra = 0;
     ssize_t rows = 0;
     ssize_t indent_target = compute_continuation_indent_target(env, eb, promptw);
     int layout_adjustments = 0;
@@ -2043,14 +2050,6 @@ static void edit_refresh_impl(ic_env_t* env, editor_t* eb, bool full_input) {
         rc = (rowcol_t){0};
         rows_input = sbuf_get_rc_at_pos(eb->input, eb->inputw, promptw, cpromptw,
                                         env->line_wrap_marker_width, eb->pos, &rc);
-
-        if (extra != NULL) {
-            rc_extra = (rowcol_t){0};
-            rows_extra = sbuf_get_rc_at_pos(extra, eb->termw, 0, 0, env->line_wrap_marker_width,
-                                            0 /*pos*/, &rc_extra);
-        } else {
-            rows_extra = 0;
-        }
 
         rows = rows_input + rows_extra;
         cursor_row_for_display = (eb->force_linear_line_numbers ? -1 : rc.row);
@@ -2119,6 +2118,9 @@ static void edit_refresh_impl(ic_env_t* env, editor_t* eb, bool full_input) {
     const ssize_t first_input_row = viewport.input_first_row;
     const ssize_t last_input_row = first_input_row + viewport.input_row_count - 1;
     const ssize_t view_rows = viewport.input_row_count + viewport.extra_row_count;
+    const ssize_t visible_status_rows =
+        (status_rows < viewport.extra_row_count ? status_rows : viewport.extra_row_count);
+    const ssize_t visible_extra_rows = viewport.extra_row_count - visible_status_rows;
     const ssize_t visible_cursor_row = rc.row - first_input_row;
     assert(viewport.input_row_count >= 1);
     assert(visible_cursor_row >= 0 && visible_cursor_row < viewport.input_row_count);
@@ -2160,10 +2162,17 @@ static void edit_refresh_impl(ic_env_t* env, editor_t* eb, bool full_input) {
     edit_refresh_rows(env, eb, eb->input, eb->attrs, promptw, cpromptw, false, first_input_row,
                       last_input_row, viewport.extra_row_count > 0, cursor_row_for_display,
                       cursor_line_for_display);
-    if (viewport.extra_row_count > 0) {
+    if (visible_extra_rows > 0) {
         assert(extra != NULL);
-        edit_refresh_rows(env, eb, extra, eb->attrs_extra, 0, 0, true, 0,
-                          viewport.extra_row_count - 1, false, cursor_row_for_display, -1);
+        edit_refresh_rows(env, eb, extra, eb->attrs_extra, 0, 0, true, 0, visible_extra_rows - 1,
+                          visible_status_rows > 0, cursor_row_for_display, -1);
+    }
+    if (visible_status_rows > 0) {
+        // Preserve the status when a resize or a status update leaves too little room.
+        assert(extra != NULL);
+        edit_refresh_rows(env, eb, extra, eb->attrs_extra, 0, 0, true, rc_extra.row,
+                          rc_extra.row + visible_status_rows - 1, false, cursor_row_for_display,
+                          -1);
     }
 
     // overwrite trailing rows we do not use anymore
@@ -2242,6 +2251,7 @@ static void edit_refresh_impl(ic_env_t* env, editor_t* eb, bool full_input) {
     eb->view_first_row = first_input_row;
     eb->view_input_rows = viewport.input_row_count;
     eb->view_rows = view_rows;
+    eb->view_menu_status_rows = visible_status_rows;
     eb->clear_to_end_on_refresh = false;
     eb->force_linear_line_numbers = false;
 }
@@ -2397,40 +2407,7 @@ static bool edit_resize(ic_env_t* env, editor_t* eb) {
     (void)sbuf_insert_at(eb->input, sbuf_string(eb->hint),
                          eb->pos);  // insert used hint
 
-    // render extra (status lines, hint help, completion menu)
-    stringbuf_t* extra = NULL;
-    const bool menu_active = (sbuf_len(eb->extra) > 0);
-
-    if (!menu_active && sbuf_len(eb->status) > 0) {
-        extra = sbuf_new(eb->mem);
-        if (extra != NULL) {
-            bbcode_append(env->bbcode, sbuf_string(eb->status), extra, NULL);
-        }
-    }
-
-    if (sbuf_len(eb->hint_help) > 0) {
-        if (extra == NULL) {
-            extra = sbuf_new(eb->mem);
-        }
-        if (extra != NULL) {
-            if (sbuf_len(extra) > 0 && !sbuf_ends_with_newline(extra)) {
-                bbcode_append(env->bbcode, "\n", extra, NULL);
-            }
-            bbcode_append(env->bbcode, sbuf_string(eb->hint_help), extra, NULL);
-        }
-    }
-
-    if (menu_active) {
-        if (extra == NULL) {
-            extra = sbuf_new(eb->mem);
-        }
-        if (extra != NULL) {
-            if (sbuf_len(extra) > 0 && !sbuf_ends_with_newline(extra)) {
-                bbcode_append(env->bbcode, "\n", extra, NULL);
-            }
-            bbcode_append(env->bbcode, sbuf_string(eb->extra), extra, NULL);
-        }
-    }
+    stringbuf_t* extra = edit_render_extra(env, eb, NULL, NULL);
     rowcol_t rc = {0};
     const ssize_t rows_input =
         sbuf_get_wrapped_rc_at_pos(eb->input, eb->inputw, newtermw, promptw, cpromptw,

@@ -178,10 +178,14 @@ cjshopt hint on|off|status                       # inline ghost-text hints (defa
 cjshopt hint-delay <milliseconds|status>         # default 0
 cjshopt inline-help on|off|status                # shortcut messages in menus (default on)
 cjshopt status-line on|off|status                # the whole status row (default on)
+cjshopt status-line-under-menu on|off|status     # show status below menus (default off)
 cjshopt status-reporting on|off|status           # validation and error text
 cjshopt status-hints off|normal|transient|persistent|status
 cjshopt status-line-callback <function|off|status>
 ```
+
+Use `cjshopt status-line-under-menu on` to show the status below menus, including automatic completions.
+The editor shows fewer menu entries when it needs space for the status.
 
 `status-line-callback` lets a shell function write the status row. The function receives the buffer
 as `$1` and in `CJSH_STATUS_INPUT`, and sets `CJSH_STATUS_OUTPUT` to the text to display.

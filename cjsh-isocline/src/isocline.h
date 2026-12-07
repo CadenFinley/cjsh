@@ -319,6 +319,13 @@ ic_status_hint_mode_t ic_set_status_hint_mode(ic_status_hint_mode_t mode);
 /// Get the current status hint rendering mode.
 ic_status_hint_mode_t ic_get_status_hint_mode(void);
 
+/// Show the status line below menus. The default is off.
+/// Return the previous setting.
+bool ic_enable_status_line_under_menu(bool enable);
+
+/// Return whether the editor shows the status line below menus.
+bool ic_status_line_under_menu_is_enabled(void);
+
 /// Mouse capture behavior for readline sessions.
 /// - `IC_MOUSE_CLICKING_DISABLED`: never capture mouse events, including in menus.
 /// - `IC_MOUSE_CLICKING_SIMPLE`: start with mouse capture enabled; only manual toggle changes it.
