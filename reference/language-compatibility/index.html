@@ -1251,6 +1251,8 @@ An unquoted <code>a*</code> matches a shell pattern.</p>
 For example, <code>value=$(( $(printf 6; exit 7) + 1 ))</code> sets <code>value</code> to <code>7</code> and returns status 7.
 In a native array literal, <code>values=(")" "" "two words")</code> preserves all three elements.</p>
 <h2 id="script-error-rules">Script error rules</h2>
+<p>A runtime diagnostic identifies the input and the command's line. Lines start at one.
+For sourced files, the location uses the source path. For <code>eval</code>, lines count from the start of its argument.</p>
 <p>A non-interactive shell stops a script after the errors that stop it in bash 5.3.
 In <code>--posix</code> mode, it stops after the errors that stop it in dash. These rules apply
 to <code>-c</code> strings, script files, and scripts on standard input.</p>
@@ -1296,7 +1298,10 @@ to <code>-c</code> strings, script files, and scripts on standard input.</p>
 </tbody>
 </table>
 <p>If a redirection on a foreground brace group fails, the shell skips the group and returns status 1.
-During interactive startup, Ctrl-C in a command substitution also cancels the enclosing command and its redirections.</p>
+During interactive startup, Ctrl-C in a command substitution also cancels the enclosing command and its redirections.
+An untrapped TERM or HUP cancels active command and process substitutions.
+Without a controlling terminal, the shell also signals the substitution's process group, including background jobs and external grandchildren.
+With a controlling terminal, foreground commands share terminal input and Ctrl-C with the surrounding pipeline.</p>
 <p>The shell reads and runs one complete command at a time, as bash and dash do. A
 complete command ends at a newline that is not inside a quote, a substitution, or a
 compound command. The commands before a syntax error run, and the error then stops
@@ -1307,6 +1312,8 @@ For the two parameter errors above, the child exits with status 1 in native mode
 in <code>--posix</code> mode.</p>
 <p><code>exit</code> asks for confirmation only in an interactive top-level shell. A script or a
 subshell exits immediately, also when background jobs run.</p>
+<p><code>fc</code> reads, edits, and replays history only in an interactive shell. Its explicit
+<code>-c</code> and <code>--command</code> forms remain available in non-interactive shells.</p>
 <h3 id="err-trap">ERR trap</h3>
 <p>The native dialect supports <code>trap COMMAND ERR</code> with bash semantics. The ERR trap runs
 after a command returns a nonzero status, in the cases where <code>set -e</code> would stop the

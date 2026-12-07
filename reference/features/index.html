@@ -1396,7 +1396,8 @@ secure mode, completions, and disabling history expansion).</p>
 <h2 id="built-in-tooling-highlights">Built-in Tooling Highlights</h2>
 <ul>
 <li><code>approot</code> – Jump straight to cjsh config/cache/history/firstboot/completion roots or the cjsh executable directory.</li>
-<li><code>firstboot</code> – Suppress the welcome banner by creating its marker once.</li>
+<li><code>firstboot</code> – Suppress the welcome banner by creating its marker once.
+  <code>TERM=dumb</code> also hides this banner during interactive startup.</li>
 <li><code>restart</code> – Re-exec the current shell process, with an option to drop startup flags.</li>
 <li><code>generate-completions</code> – Pre-populate completion caches by scraping manual pages in parallel.</li>
 <li><code>hash</code> – Inspect or reset execution caches.</li>
