@@ -152,6 +152,14 @@ class AgentUse(unittest.TestCase):
         self.assertEqual(self.run_case(["-c", "cd --bogus"]),
                          (2, "", "cjsh: line 1: cd: invalid option: --bogus\n"))
 
+    def test_expansion_diagnostics(self):
+        for command, cause, status in (("unset NOPE; set -u; echo $NOPE", "NOPE: parameter not set", 127),
+                                       ("echo $((1/0))", "Division by zero", 2)):
+            with self.subTest(command=command):
+                code, out, err = self.run_case(["-c", command])
+                self.assertEqual((code, out, len(err.splitlines())), (status, "", 1))
+                self.assertIn(cause, err)
+
     def test_fc(self):
         for command in ("fc", "fc -e true", "fc -s", "fc -l"):
             with self.subTest(command=command):

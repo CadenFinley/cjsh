@@ -465,12 +465,8 @@ int ShellScriptInterpreter::handle_runtime_exception(const std::string& text,
         (void)cjsh_env::posix_error_exit(2);
     }
 
-    if (config::error_suggestions_enabled) {
-        suggestions.push_back("Check command syntax and system resources.");
-    }
-    add_context();
-    return report_error_with_code(ErrorType::RUNTIME_ERROR, ErrorSeverity::ERROR, "", message,
-                                  suggestions, status);
+    return report_error_with_code(ErrorType::RUNTIME_ERROR, ErrorSeverity::ERROR, "", message, {},
+                                  status);
 }
 
 ShellScriptInterpreter::ShellScriptInterpreter() : parser(nullptr) {
