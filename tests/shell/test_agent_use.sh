@@ -148,6 +148,10 @@ class AgentUse(unittest.TestCase):
         self.assertEqual((status, out, len(err.splitlines())), (2, "", 1))
         self.assertIn("syntax error: [SYN004]", err)
 
+    def test_cd_option(self):
+        self.assertEqual(self.run_case(["-c", "cd --bogus"]),
+                         (2, "", "cjsh: line 1: cd: invalid option: --bogus\n"))
+
     def test_fc(self):
         for command in ("fc", "fc -e true", "fc -s", "fc -l"):
             with self.subTest(command=command):

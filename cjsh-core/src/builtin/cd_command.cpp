@@ -135,10 +135,11 @@ int cd_command(const std::vector<std::string>& args, std::string& current_direct
         }
 
         if (!token.empty() && token[0] == '-') {
-            print_error({ErrorType::INVALID_ARGUMENT,
+            print_error({ErrorType::UNKNOWN_ERROR,
+                         ErrorSeverity::INFO,
                          "cd",
                          "invalid option: " + token,
-                         {"Usage: cd [-L|-P] [directory]"}});
+                         {}});
             return 2;
         }
 
