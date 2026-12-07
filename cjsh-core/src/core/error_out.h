@@ -31,6 +31,7 @@
 
 #include <cstddef>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <cstdint>
@@ -73,15 +74,19 @@ struct ErrorInfo {
 
 class ActiveLineScope {
    public:
-    explicit ActiveLineScope(size_t line);
+    explicit ActiveLineScope(size_t line, std::string_view source = {}, size_t offset = 0);
     ~ActiveLineScope();
     ActiveLineScope(const ActiveLineScope&) = delete;
     ActiveLineScope& operator=(const ActiveLineScope&) = delete;
 
     static size_t current_line();
+    static size_t line_at(std::string_view source, size_t offset);
 
    private:
-    size_t previous_;
+    const ActiveLineScope* previous_;
+    size_t line_;
+    std::string_view source_;
+    size_t offset_;
 };
 
 void print_error(const ErrorInfo& error);

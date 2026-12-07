@@ -298,6 +298,16 @@ class AgentUse(unittest.TestCase):
         _, _, err = self.run_case(["-c", "x=$(echo $((1/0)))\nehco typo"])
         self.assertIn("line 1: runtime error: Division by zero", err)
         self.assertIn("line 2: ehco: command not found", err)
+        substitution_cases = (
+            ("command", "true\nx=$(\ntrue\n\n\n\necho $((1/0))\n)", 2),
+            ("process", "true\ncat <(\ntrue\n\n\n\necho $((1/0))\n)", 0),
+            ("backquote", "true\nx=`\ntrue\n\n\n\necho $((1/0))\n`", 2),
+        )
+        for name, command, expected_status in substitution_cases:
+            with self.subTest(substitution=name):
+                status, out, err = self.run_case(["-c", command])
+                self.assertEqual((status, out), (expected_status, ""), err)
+                self.assertIn("line 7: runtime error: Division by zero", err)
 
     def test_redirection_diagnostic(self):
         for command, status in (("cat < missing/file", 1), ("echo v > missing/file", 71),

@@ -716,7 +716,7 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
                 continue;
             }
             const size_t pipeline_line = line_at(pipeline.span.begin);
-            ActiveLineScope pipeline_line_scope(pipeline_line + 1);
+            ActiveLineScope pipeline_line_scope(pipeline_line + 1, source, pipeline.span.begin);
             // A command with only assignments runs from its word parts.
             if (pipeline.commands.size() == 1 && terminator.empty() && !pipeline.negated &&
                 pipeline.span.begin == pipeline.commands.front().span.begin &&
@@ -950,7 +950,7 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
             std::count(source.begin() + static_cast<std::ptrdiff_t>(stage_counted),
                        source.begin() + static_cast<std::ptrdiff_t>(stage.span.begin), '\n'));
         stage_counted = stage.span.begin;
-        ActiveLineScope line_scope(stage_line + 1);
+        ActiveLineScope line_scope(stage_line + 1, source, stage.span.begin);
         try {
             auto& prepared = stages[i];
             prepared.source_line = stage_line + 1;
@@ -2326,7 +2326,8 @@ bool ShellScriptInterpreter::expand_value_part(const syntax::WordPart& part,
             }
             const bool backquote = part.kind == syntax::WordPartKind::Backquote;
             const std::string_view body_source = backquote ? part.unescaped_text : source;
-            const size_t body_begin = backquote ? 0 : part.body->span.begin;
+            const size_t body_begin = backquote ? 0 : part.span.begin;
+            const size_t active_line = ActiveLineScope::line_at(source, part.span.begin);
             auto captured = exec_utils::execute_with_stdout_capture(
                 [&] {
                     runtime_aliases = true;
@@ -2334,7 +2335,6 @@ bool ShellScriptInterpreter::expand_value_part(const syntax::WordPart& part,
                     if (config::is_posix_mode()) {
                         shell->set_shell_option(ShellOption::ExpandAliases, true);
                     }
-                    const size_t active_line = ActiveLineScope::current_line();
                     const int status = execute_tree_list(*part.body, body_source, body_begin,
                                                          active_line ? active_line - 1 : 0, true);
                     std::cout.flush();
@@ -3074,8 +3074,9 @@ ProcessSubstitution ShellScriptInterpreter::prepare_process_substitution(
     const syntax::WordPart& part, std::string_view source) {
     ProcessSubstitution result;
     result.spelling = source.substr(part.span.begin, part.span.end - part.span.begin);
-    result.execute = [this, body = part.body, source, line = ActiveLineScope::current_line()] {
-        return execute_tree_list(*body, source, body->span.begin, line ? line - 1 : 0, true);
+    const size_t line = ActiveLineScope::line_at(source, part.span.begin);
+    result.execute = [this, body = part.body, source, begin = part.span.begin, line] {
+        return execute_tree_list(*body, source, begin, line ? line - 1 : 0, true);
     };
     return result;
 }
@@ -3525,7 +3526,7 @@ void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
 }
 
 int ShellScriptInterpreter::run_tree_node(const TreeNode& node) {
-    ActiveLineScope line_scope(node.line + 1);
+    ActiveLineScope line_scope(node.line + 1, node.source, node.command->span.begin);
     if (node.command->kind == syntax::CommandKind::Simple && node.command->words.empty()) {
         if (!node.command->assignments.empty()) {
             if (node.pipeline_size > 1) {
