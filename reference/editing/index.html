@@ -1899,6 +1899,7 @@ character can come from a recalled history entry or an agent suggestion.</p>
   as <code>^[</code> for ESC and <code>^?</code> for DEL. A tab shows as <code>^I</code>.</li>
 <li>A C1 control character, or a byte from 0x80 to 0x9F that is not part of a UTF-8
   character, shows as its hexadecimal code, such as <code>&lt;9b&gt;</code>, and takes four columns.</li>
+<li>The editor shows other malformed UTF-8 bytes as four characters each. For example, it displays the bytes <code>E2 9B</code> as <code>\xE2&lt;9b&gt;</code>.</li>
 </ul>
 <p>The command runs with the original bytes.</p>
 <h3 id="syntax-highlighting">Syntax Highlighting</h3>

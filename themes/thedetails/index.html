@@ -1050,6 +1050,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#trace-prefixes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Trace Prefixes
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#right-aligned-prompt-and-continuation-lines" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1308,6 +1319,12 @@ tags freely; the parser keeps a stack so <code>[b][color=hotpink]...[/color][/b]
 <li>Octal escapes (<code>\033</code>) for arbitrary characters</li>
 </ul>
 <p>All escape processing happens before markup is interpreted.</p>
+<h2 id="trace-prefixes">Trace Prefixes</h2>
+<p>When <code>set -x</code> is active, cjsh expands <code>PS4</code> before it prints each command. In both dialects,
+directory and Git escapes contribute literal text, including inside a prefix or suffix removal pattern.
+This example removes the working directory's basename from the end of <code>$PWD</code>.</p>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="nv">PS4</span><span class="o">=</span><span class="s1">'${PWD%\W}&gt; '</span>
+</span></code></pre></div>
 <h2 id="right-aligned-prompt-and-continuation-lines">Right-Aligned Prompt and Continuation Lines</h2>
 <ul>
 <li><code>RPS1</code> (preferred) or <code>RPROMPT</code> controls the inline right prompt. Markup and escapes work the
@@ -1331,39 +1348,39 @@ tags freely; the parser keeps a stack so <code>[b][color=hotpink]...[/color][/b]
 <li><code>PROMPT_EOL_MARK</code> supports prompt escapes and BBCode markup, so you can style it like any other
   prompt fragment.</li>
 </ul>
-<div class="language-bash highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="c1"># Use a custom visible marker</span>
-</span><span id="__span-3-2"><a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="nb">export</span><span class="w"> </span><span class="nv">PROMPT_EOL_MARK</span><span class="o">=</span><span class="s1">'[b reverse]![/]'</span>
-</span><span id="__span-3-3"><a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a>
-</span><span id="__span-3-4"><a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="c1"># Hide the marker text while still preserving the partial line</span>
-</span><span id="__span-3-5"><a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a><span class="nb">export</span><span class="w"> </span><span class="nv">PROMPT_EOL_MARK</span><span class="o">=</span><span class="s1">''</span>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="c1"># Use a custom visible marker</span>
+</span><span id="__span-4-2"><a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="nb">export</span><span class="w"> </span><span class="nv">PROMPT_EOL_MARK</span><span class="o">=</span><span class="s1">'[b reverse]![/]'</span>
+</span><span id="__span-4-3"><a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a>
+</span><span id="__span-4-4"><a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a><span class="c1"># Hide the marker text while still preserving the partial line</span>
+</span><span id="__span-4-5"><a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a><span class="nb">export</span><span class="w"> </span><span class="nv">PROMPT_EOL_MARK</span><span class="o">=</span><span class="s1">''</span>
 </span></code></pre></div>
 <h2 id="prompt-layout-options">Prompt Layout Options</h2>
 <p>Use <code>cjshopt</code> to control how the prompt behaves after command execution:</p>
-<div class="language-bash highlight"><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>cjshopt<span class="w"> </span>prompt-newline<span class="w"> </span>on<span class="p">|</span>off<span class="w">                 </span><span class="c1"># Always print a blank line after commands</span>
-</span><span id="__span-4-2"><a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a>cjshopt<span class="w"> </span>right-prompt-follow-cursor<span class="w"> </span>on<span class="p">|</span>off<span class="w">     </span><span class="c1"># Make the inline right prompt follow the cursor row</span>
-</span><span id="__span-4-3"><a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a>cjshopt<span class="w"> </span>prompt-refresh<span class="w"> </span>&lt;seconds<span class="p">|</span>off&gt;<span class="w">          </span><span class="c1"># Redraw the prompt while you edit, such as for \t</span>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-5-1"><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>cjshopt<span class="w"> </span>prompt-newline<span class="w"> </span>on<span class="p">|</span>off<span class="w">                 </span><span class="c1"># Always print a blank line after commands</span>
+</span><span id="__span-5-2"><a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>cjshopt<span class="w"> </span>right-prompt-follow-cursor<span class="w"> </span>on<span class="p">|</span>off<span class="w">     </span><span class="c1"># Make the inline right prompt follow the cursor row</span>
+</span><span id="__span-5-3"><a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a>cjshopt<span class="w"> </span>prompt-refresh<span class="w"> </span>&lt;seconds<span class="p">|</span>off&gt;<span class="w">          </span><span class="c1"># Redraw the prompt while you edit, such as for \t</span>
 </span></code></pre></div>
 <p>Each toggle prints guidance on how to persist the setting. Add the chosen command to <code>~/.cjshrc</code>
 to make it stick.</p>
 <h2 id="examples">Examples</h2>
-<div class="language-bash highlight"><pre><span></span><code><span id="__span-5-1"><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="c1"># Minimal prompt that still highlights errors</span>
-</span><span id="__span-5-2"><a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a><span class="nb">export</span><span class="w"> </span><span class="nv">PS1</span><span class="o">=</span><span class="s1">'[ic-error]\$[/ic-error] '</span>
-</span><span id="__span-5-3"><a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a>
-</span><span id="__span-5-4"><a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a><span class="c1"># Git-aware prompt via PROMPT_COMMAND</span>
-</span><span id="__span-5-5"><a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a>prompt_git_info<span class="o">()</span><span class="w"> </span><span class="o">{</span>
-</span><span id="__span-5-6"><a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a><span class="w">  </span><span class="k">if</span><span class="w"> </span>git<span class="w"> </span>rev-parse<span class="w"> </span>--is-inside-work-tree<span class="w"> </span>&gt;/dev/null<span class="w"> </span><span class="m">2</span>&gt;<span class="p">&amp;</span><span class="m">1</span><span class="p">;</span><span class="w"> </span><span class="k">then</span>
-</span><span id="__span-5-7"><a id="__codelineno-5-7" name="__codelineno-5-7" href="#__codelineno-5-7"></a><span class="w">    </span><span class="nb">local</span><span class="w"> </span>branch
-</span><span id="__span-5-8"><a id="__codelineno-5-8" name="__codelineno-5-8" href="#__codelineno-5-8"></a><span class="w">    </span><span class="nv">branch</span><span class="o">=</span><span class="k">$(</span>git<span class="w"> </span>branch<span class="w"> </span>--show-current<span class="w"> </span><span class="m">2</span>&gt;/dev/null<span class="k">)</span>
-</span><span id="__span-5-9"><a id="__codelineno-5-9" name="__codelineno-5-9" href="#__codelineno-5-9"></a><span class="w">    </span><span class="nb">export</span><span class="w"> </span><span class="nv">GIT_SEG</span><span class="o">=</span><span class="s2">"[color=gold](</span><span class="si">${</span><span class="nv">branch</span><span class="k">:-</span><span class="nv">detached</span><span class="si">}</span><span class="s2">)[/color] "</span>
-</span><span id="__span-5-10"><a id="__codelineno-5-10" name="__codelineno-5-10" href="#__codelineno-5-10"></a><span class="w">  </span><span class="k">else</span>
-</span><span id="__span-5-11"><a id="__codelineno-5-11" name="__codelineno-5-11" href="#__codelineno-5-11"></a><span class="w">    </span><span class="nb">unset</span><span class="w"> </span>GIT_SEG
-</span><span id="__span-5-12"><a id="__codelineno-5-12" name="__codelineno-5-12" href="#__codelineno-5-12"></a><span class="w">  </span><span class="k">fi</span>
-</span><span id="__span-5-13"><a id="__codelineno-5-13" name="__codelineno-5-13" href="#__codelineno-5-13"></a><span class="o">}</span>
-</span><span id="__span-5-14"><a id="__codelineno-5-14" name="__codelineno-5-14" href="#__codelineno-5-14"></a><span class="nb">export</span><span class="w"> </span><span class="nv">PROMPT_COMMAND</span><span class="o">=</span>prompt_git_info
-</span><span id="__span-5-15"><a id="__codelineno-5-15" name="__codelineno-5-15" href="#__codelineno-5-15"></a><span class="nb">export</span><span class="w"> </span><span class="nv">PS1</span><span class="o">=</span><span class="s1">'[b]\u[/b] [color=#6cb6ff]\w[/color] ${GIT_SEG}\$ '</span>
-</span><span id="__span-5-16"><a id="__codelineno-5-16" name="__codelineno-5-16" href="#__codelineno-5-16"></a>
-</span><span id="__span-5-17"><a id="__codelineno-5-17" name="__codelineno-5-17" href="#__codelineno-5-17"></a><span class="c1"># Right prompt that shows the time and exit code when non-zero</span>
-</span><span id="__span-5-18"><a id="__codelineno-5-18" name="__codelineno-5-18" href="#__codelineno-5-18"></a><span class="nb">export</span><span class="w"> </span><span class="nv">RPS1</span><span class="o">=</span><span class="s1">'[dim]\A[/dim][if $?&gt;0][space][ic-error]✗ $?[ic-error][/if]'</span>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-6-1"><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="c1"># Minimal prompt that still highlights errors</span>
+</span><span id="__span-6-2"><a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="nb">export</span><span class="w"> </span><span class="nv">PS1</span><span class="o">=</span><span class="s1">'[ic-error]\$[/ic-error] '</span>
+</span><span id="__span-6-3"><a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a>
+</span><span id="__span-6-4"><a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a><span class="c1"># Git-aware prompt via PROMPT_COMMAND</span>
+</span><span id="__span-6-5"><a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a>prompt_git_info<span class="o">()</span><span class="w"> </span><span class="o">{</span>
+</span><span id="__span-6-6"><a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a><span class="w">  </span><span class="k">if</span><span class="w"> </span>git<span class="w"> </span>rev-parse<span class="w"> </span>--is-inside-work-tree<span class="w"> </span>&gt;/dev/null<span class="w"> </span><span class="m">2</span>&gt;<span class="p">&amp;</span><span class="m">1</span><span class="p">;</span><span class="w"> </span><span class="k">then</span>
+</span><span id="__span-6-7"><a id="__codelineno-6-7" name="__codelineno-6-7" href="#__codelineno-6-7"></a><span class="w">    </span><span class="nb">local</span><span class="w"> </span>branch
+</span><span id="__span-6-8"><a id="__codelineno-6-8" name="__codelineno-6-8" href="#__codelineno-6-8"></a><span class="w">    </span><span class="nv">branch</span><span class="o">=</span><span class="k">$(</span>git<span class="w"> </span>branch<span class="w"> </span>--show-current<span class="w"> </span><span class="m">2</span>&gt;/dev/null<span class="k">)</span>
+</span><span id="__span-6-9"><a id="__codelineno-6-9" name="__codelineno-6-9" href="#__codelineno-6-9"></a><span class="w">    </span><span class="nb">export</span><span class="w"> </span><span class="nv">GIT_SEG</span><span class="o">=</span><span class="s2">"[color=gold](</span><span class="si">${</span><span class="nv">branch</span><span class="k">:-</span><span class="nv">detached</span><span class="si">}</span><span class="s2">)[/color] "</span>
+</span><span id="__span-6-10"><a id="__codelineno-6-10" name="__codelineno-6-10" href="#__codelineno-6-10"></a><span class="w">  </span><span class="k">else</span>
+</span><span id="__span-6-11"><a id="__codelineno-6-11" name="__codelineno-6-11" href="#__codelineno-6-11"></a><span class="w">    </span><span class="nb">unset</span><span class="w"> </span>GIT_SEG
+</span><span id="__span-6-12"><a id="__codelineno-6-12" name="__codelineno-6-12" href="#__codelineno-6-12"></a><span class="w">  </span><span class="k">fi</span>
+</span><span id="__span-6-13"><a id="__codelineno-6-13" name="__codelineno-6-13" href="#__codelineno-6-13"></a><span class="o">}</span>
+</span><span id="__span-6-14"><a id="__codelineno-6-14" name="__codelineno-6-14" href="#__codelineno-6-14"></a><span class="nb">export</span><span class="w"> </span><span class="nv">PROMPT_COMMAND</span><span class="o">=</span>prompt_git_info
+</span><span id="__span-6-15"><a id="__codelineno-6-15" name="__codelineno-6-15" href="#__codelineno-6-15"></a><span class="nb">export</span><span class="w"> </span><span class="nv">PS1</span><span class="o">=</span><span class="s1">'[b]\u[/b] [color=#6cb6ff]\w[/color] ${GIT_SEG}\$ '</span>
+</span><span id="__span-6-16"><a id="__codelineno-6-16" name="__codelineno-6-16" href="#__codelineno-6-16"></a>
+</span><span id="__span-6-17"><a id="__codelineno-6-17" name="__codelineno-6-17" href="#__codelineno-6-17"></a><span class="c1"># Right prompt that shows the time and exit code when non-zero</span>
+</span><span id="__span-6-18"><a id="__codelineno-6-18" name="__codelineno-6-18" href="#__codelineno-6-18"></a><span class="nb">export</span><span class="w"> </span><span class="nv">RPS1</span><span class="o">=</span><span class="s1">'[dim]\A[/dim][if $?&gt;0][space][ic-error]✗ $?[ic-error][/if]'</span>
 </span></code></pre></div>
 <p>The last example demonstrates mixing markup with shell substitutions. Because prompt evaluation
 occurs inside CJ's Shell, you can use regular shell parameter expansion to build dynamic strings
