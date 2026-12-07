@@ -119,6 +119,12 @@ subshell exits immediately, also when background jobs run.
 `fc` reads, edits, and replays history only in an interactive shell. Its explicit
 `-c` and `--command` forms remain available in non-interactive shells.
 
+History expansion uses the shell grammar inside backquotes.
+In `` echo `ls # it's` !! ``, the apostrophe belongs to the comment, and cjsh expands the final `!!`.
+An unmatched apostrophe inside backquotes also leaves later history events active.
+For example, cjsh expands both events in `` echo `echo it's !!` z !! ``.
+Bash 5.3 leaves both example lines unchanged during interactive history expansion.
+
 ### ERR trap
 
 The native dialect supports `trap COMMAND ERR` with bash semantics. The ERR trap runs
