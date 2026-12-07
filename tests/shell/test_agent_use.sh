@@ -30,6 +30,7 @@ set -eu
 cjsh=${CJSH:-"$(dirname "$0")/../../build/release/cjsh"}
 exec python3 - "$cjsh" <<'PYTHON'
 from contextlib import contextmanager
+import errno
 import os
 from pathlib import Path
 import shutil
@@ -242,8 +243,10 @@ class AgentUse(unittest.TestCase):
                         if ready:
                             try:
                                 output.extend(os.read(master, 4096))
-                            except OSError:
-                                break
+                            except OSError as error:
+                                if error.errno != errno.EIO:
+                                    raise
+                                time.sleep(.01)
                         if not sent and b"READY" in output:
                             os.write(master, ("typed-" + name + "\n").encode())
                             sent = True
