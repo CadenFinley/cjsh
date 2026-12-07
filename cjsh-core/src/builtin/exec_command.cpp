@@ -170,33 +170,30 @@ int try_substitution_exec(const std::vector<std::string>& launch_args) {
     }
     int exec_error = 0;
     int status = 0;
-    {
-        SubstitutionTerminal terminal;
-        const pid_t pid = SignalHandler::fork_substitution_member(&terminal);
-        if (pid < 0) {
-            const int error = errno;
-            cjsh_filesystem::close_pipe(result_pipe);
-            return error;
-        }
-        if (pid == 0) {
-            (void)close(result_pipe[0]);
-            const int error = try_exec(launch_args);
-            while (write(result_pipe[1], &error, sizeof(error)) < 0 && errno == EINTR) {
-            }
-            _exit(exec_failure_exit_code(error));
-        }
-        (void)close(result_pipe[1]);
-        ssize_t count;
-        do {
-            count = read(result_pipe[0], &exec_error, sizeof(exec_error));
-        } while (count < 0 && errno == EINTR);
-        if (count < 0) {
-            exec_error = errno;
-        }
+    const pid_t pid = SignalHandler::fork_substitution_member();
+    if (pid < 0) {
+        const int error = errno;
+        cjsh_filesystem::close_pipe(result_pipe);
+        return error;
+    }
+    if (pid == 0) {
         (void)close(result_pipe[0]);
-        if (exec_utils::wait_for_child(pid, &status) < 0) {
-            return errno;
+        const int error = try_exec(launch_args);
+        while (write(result_pipe[1], &error, sizeof(error)) < 0 && errno == EINTR) {
         }
+        _exit(exec_failure_exit_code(error));
+    }
+    (void)close(result_pipe[1]);
+    ssize_t count;
+    do {
+        count = read(result_pipe[0], &exec_error, sizeof(exec_error));
+    } while (count < 0 && errno == EINTR);
+    if (count < 0) {
+        exec_error = errno;
+    }
+    (void)close(result_pipe[0]);
+    if (exec_utils::wait_for_child(pid, &status) < 0) {
+        return errno;
     }
     if (exec_error != 0) {
         return exec_error;

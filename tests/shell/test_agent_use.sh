@@ -212,10 +212,76 @@ class AgentUse(unittest.TestCase):
                         self.assertIn("after\n", out)
                         self.assertEqual(child.returncode, 0, err)
 
-    def test_substitution_tty_reads(self):
+    def run_pty_case(self, argv, home, ready_markers, input_bytes=None, interrupt=False, timeout=4):
         import pty
         import select
+        output = bytearray()
+        markers = tuple(ready_markers)
+        pid, master = pty.fork()
+        if pid == 0:
+            os.chdir(home)
+            child_env = dict(os.environ, HOME=str(home),
+                             CJSH_HISTORY_FILE=str(home / "history"),
+                             XDG_CONFIG_HOME=str(home / "config"),
+                             XDG_CACHE_HOME=str(home / "cache"),
+                             XDG_DATA_HOME=str(home / "data"),
+                             XDG_STATE_HOME=str(home / "state"), LC_ALL="C", TERM="dumb")
+            os.execve(argv[0], argv, child_env)
+        status = None
+        sent = False
+        seen = set()
+        deadline = time.monotonic() + timeout
+        try:
+            while time.monotonic() < deadline and status is None:
+                ready, _, _ = select.select([master], [], [], .03)
+                if ready:
+                    try:
+                        chunk = os.read(master, 4096)
+                        if not chunk:
+                            break
+                        output.extend(chunk)
+                    except OSError as error:
+                        if error.errno != errno.EIO:
+                            raise
+                        break
+                seen.update(marker for marker in markers if marker in output)
+                if not sent and len(seen) == len(markers):
+                    os.write(master, b"\x03" if interrupt else input_bytes or b"")
+                    sent = True
+                waited, result = os.waitpid(pid, os.WNOHANG)
+                if waited:
+                    status = result
+            self.assertEqual(seen, set(markers), f"PTY markers missed deadline: {output!r}")
+            self.assertTrue(sent, f"PTY input was not sent: {output!r}")
+            reap_deadline = time.monotonic() + 1
+            while status is None and time.monotonic() < reap_deadline:
+                waited, result = os.waitpid(pid, os.WNOHANG)
+                if waited:
+                    status = result
+                else:
+                    time.sleep(.01)
+            self.assertIsNotNone(status, f"PTY child did not exit after EOF or EIO: {output!r}")
+            return os.waitstatus_to_exitcode(status), bytes(output)
+        finally:
+            kill_session_groups(pid)
+            if status is None:
+                reap_deadline = time.monotonic() + 1
+                while status is None and time.monotonic() < reap_deadline:
+                    try:
+                        waited, result = os.waitpid(pid, os.WNOHANG)
+                    except ChildProcessError:
+                        status = 0
+                        break
+                    if waited:
+                        status = result
+                    else:
+                        time.sleep(.01)
+                if status is None:
+                    os.kill(pid, signal.SIGKILL)
+                    os.waitpid(pid, 0)
+            os.close(master)
 
+    def test_substitution_tty_reads(self):
         cases = (
             ("command", "x=$(sh -c 'printf READY >&2; IFS= read -r value < /dev/tty; printf \"%s\" \"$value\"'); printf '<%s>\\n' \"$x\"", b"<typed-command>"),
             ("process", "cat <(sh -c 'printf READY >&2; IFS= read -r value < /dev/tty; printf \"<%s>\" \"$value\"')", b"<typed-process>"),
@@ -223,50 +289,46 @@ class AgentUse(unittest.TestCase):
         for name, command, expected in cases:
             with self.subTest(entry=name):
                 home = Path(self.enter_home())
-                child_env = dict(os.environ, HOME=str(home),
-                                 CJSH_HISTORY_FILE=str(home / "history"),
-                                 XDG_CONFIG_HOME=str(home / "config"),
-                                 XDG_CACHE_HOME=str(home / "cache"),
-                                 XDG_DATA_HOME=str(home / "data"),
-                                 XDG_STATE_HOME=str(home / "state"))
-                pid, master = pty.fork()
-                if pid == 0:
-                    os.chdir(home)
-                    os.execve(CJSH, [CJSH, "--no-config", "-c", command], child_env)
-                output = bytearray()
-                deadline = time.monotonic() + 4
-                sent = False
-                status = None
-                try:
-                    while time.monotonic() < deadline:
-                        ready, _, _ = select.select([master], [], [], .05)
-                        if ready:
-                            try:
-                                output.extend(os.read(master, 4096))
-                            except OSError as error:
-                                if error.errno != errno.EIO:
-                                    raise
-                                time.sleep(.01)
-                        if not sent and b"READY" in output:
-                            os.write(master, ("typed-" + name + "\n").encode())
-                            sent = True
-                        waited, result = os.waitpid(pid, os.WNOHANG)
-                        if waited:
-                            status = result
-                            break
-                    self.assertTrue(sent, f"{name} substitution did not request terminal input: {output!r}")
-                    self.assertIsNotNone(status, f"{name} substitution missed its deadline: {output!r}")
-                    self.assertTrue(os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0,
-                                    f"{name} substitution failed: {status}, {output!r}")
-                    self.assertIn(expected, output, output.decode(errors="replace"))
-                finally:
-                    kill_session_groups(pid)
-                    if status is None:
-                        try:
-                            os.waitpid(pid, 0)
-                        except ChildProcessError:
-                            pass
-                    os.close(master)
+                (home / "history").touch()
+                code, output = self.run_pty_case([CJSH, "--no-config", "-c", command], home,
+                                                 (b"READY",), ("typed-" + name + "\n").encode())
+                self.assertEqual(code, 0, output.decode(errors="replace"))
+                self.assertIn(expected, output, output.decode(errors="replace"))
+
+    def test_process_substitution_tty_and_pipeline_sigint(self):
+        import shlex
+
+        shell = shutil.which("sh")
+        self.assertIsNotNone(shell, "The host sh executable is required")
+        with self.subTest(issue="external process substitution reads the terminal"):
+            home = Path(self.enter_home())
+            (home / "history").touch()
+            command = (
+                "sh -c 'exec 3<\"$1\"; sleep .15; echo MAIN-READ >&2; "
+                "IFS= read -r value < /dev/tty; printf \"read:%s:%s\\n\" \"$?\" \"$value\"; cat <&3' "
+                "sh <(sh -c 'echo WORKER >&2; sleep .75; echo stream-data')"
+            )
+            code, output = self.run_pty_case([CJSH, "--no-config", "-c", command], home,
+                                             (b"MAIN-READ",), b"typed-main\n")
+            self.assertEqual(code, 0, output.decode(errors="replace"))
+            self.assertIn(b"read:0:typed-main", output, output.decode(errors="replace"))
+            self.assertIn(b"stream-data", output, output.decode(errors="replace"))
+
+        with self.subTest(issue="Ctrl-C reaches the caller pipeline"):
+            home = Path(self.enter_home())
+            (home / "history").touch()
+            inner = "x=$(sh -c 'echo CMD-READY >&2; exec sleep 5'); echo CJSH-DONE"
+            sibling = "echo SIBLING-READY >&2; sleep 5; echo SIBLING-DONE"
+            pipeline = f"{shlex.quote(CJSH)} --no-config -c {shlex.quote(inner)} | sh -c {shlex.quote(sibling)}"
+            started = time.monotonic()
+            code, output = self.run_pty_case([shell, "-c", pipeline], home,
+                                             (b"CMD-READY", b"SIBLING-READY"), interrupt=True,
+                                             timeout=2.5)
+            self.assertLess(time.monotonic() - started, 1.5, output.decode(errors="replace"))
+            self.assertIn(code, (-signal.SIGINT, 128 + signal.SIGINT),
+                          f"Caller returned status {code}: {output!r}")
+            self.assertNotIn(b"CJSH-DONE", output, output.decode(errors="replace"))
+            self.assertNotIn(b"SIBLING-DONE", output, output.decode(errors="replace"))
 
     def test_trapped_term(self):
         command = ('owner=$$; trap "echo caught" TERM; '

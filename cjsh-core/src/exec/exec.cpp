@@ -103,7 +103,7 @@ void flush_standard_streams_before_fork() {
     (void)std::fflush(nullptr);
 }
 
-pid_t fork_command_child(SubstitutionTerminal* terminal = nullptr) {
+pid_t fork_command_child(bool background = false) {
     // a signal can arrive before fork finishes restoring the child's runtime.
     // keep it pending until reset_child_signals installs the command's defaults;
     // inherited handlers (including raise on macOS) are not safe in that window.
@@ -114,7 +114,7 @@ pid_t fork_command_child(SubstitutionTerminal* terminal = nullptr) {
         return -1;
     }
 
-    const pid_t pid = SignalHandler::fork_substitution_member(terminal);
+    const pid_t pid = SignalHandler::fork_substitution_member(background);
     const int fork_errno = errno;
     if (pid != 0) {
         (void)sigprocmask(SIG_SETMASK, &previous_mask, nullptr);
@@ -1325,8 +1325,7 @@ int Exec::execute_prepared_command_sync(cjsh_env::PreparedCommand command,
 
     auto launch_barrier = make_launch_barrier(monitor_mode && shell_is_interactive, shell_terminal);
 
-    SubstitutionTerminal terminal;
-    pid_t pid = fork_command_child(&terminal);
+    pid_t pid = fork_command_child();
 
     if (pid == -1) {
         set_error(ErrorType::RUNTIME_ERROR, cmd_args_value.empty() ? "unknown" : cmd_args_value[0],
@@ -1431,7 +1430,7 @@ int Exec::execute_prepared_command_async(cjsh_env::PreparedCommand command) {
         return *handler_exit_code;
     }
 
-    pid_t pid = fork_command_child();
+    pid_t pid = fork_command_child(true);
 
     if (pid == -1) {
         std::string cmd_name = cmd_args_value.empty() ? "unknown" : cmd_args_value[0];
@@ -1499,7 +1498,6 @@ int Exec::execute_prepared_command_async(cjsh_env::PreparedCommand command) {
 // process; multi-stage pipelines run members in children connected by pipes.
 int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
     const auto& commands = input_commands;
-    SubstitutionTerminal terminal;
     ActiveLineScope single_command_line(commands.size() == 1 && commands[0].source_line > 0
                                             ? commands[0].source_line
                                             : ActiveLineScope::current_line());
@@ -1671,7 +1669,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
         auto launch_barrier =
             make_launch_barrier(monitor_mode && shell_is_interactive, shell_terminal);
 
-        pid_t pid = fork_command_child(commands.back().background ? nullptr : &terminal);
+        pid_t pid = fork_command_child(commands.back().background);
 
         if (pid == -1) {
             cleanup_process_substitutions(proc_resources, true);
@@ -1920,7 +1918,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                 return finalize_exit(1);
             }
 
-            pid_t pid = fork_command_child(commands.back().background ? nullptr : &terminal);
+            pid_t pid = fork_command_child(commands.back().background);
 
             if (pid == -1) {
                 std::string cmd_name = cmd.args.empty() ? "unknown" : cmd.args[0];
@@ -2380,8 +2378,7 @@ CommandOutput execute_with_stdout_capture_impl(const std::function<int()>& child
     const bool private_group =
         (shell && shell->is_job_control_enabled()) || static_cast<bool>(cancellation_callback);
     const pid_t parent_pid = getpid();
-    SubstitutionTerminal terminal;
-    pid_t pid = SignalHandler::fork_substitution_member(&terminal);
+    pid_t pid = SignalHandler::fork_substitution_member();
     if (pid == -1) {
         cjsh_filesystem::close_pipe(pipefd);
         cjsh_filesystem::close_pipe(stderr_pipefd);
