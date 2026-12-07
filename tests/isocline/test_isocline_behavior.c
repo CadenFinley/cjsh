@@ -1804,6 +1804,10 @@ static bool test_str_next_ofs_with_utf8_and_escape_sequences(void) {
     EXPECT_TRUE(ofs_end == 0, "str_next_ofs should return zero at end of buffer");
 
     static const char continuation_cluster[] = {'x', (char)0x80, (char)0x81, 'y', 0};
+    EXPECT_TRUE(str_next_ofs(continuation_cluster, 4, 0, &width) == 3 && width == 1,
+                "plain text should group stray followers with the preceding ASCII byte");
+    EXPECT_TRUE(str_next_ofs(continuation_cluster, 1, 0, &width) == 1 && width == 1,
+                "a bounded scan should stop at the final ASCII byte");
     ssize_t ofs_cluster = str_next_ofs(continuation_cluster, 4, 1, NULL);
     EXPECT_TRUE(ofs_cluster == 2,
                 "invalid leading byte should still advance through contiguous continuation bytes");

@@ -494,6 +494,27 @@ static bool test_ascii_and_unicode_widths(void) {
     return true;
 }
 
+static bool test_wrapped_ascii_layout(void) {
+    char text[8192];
+    memset(text, 'x', sizeof(text));
+    stringbuf_t* input = sbuf_new(&allocator);
+    CHECK(input != NULL);
+    CHECK(sbuf_append_n(input, text, sizeof(text)) == sizeof(text));
+    sbuf_set_caret_controls(input, true);
+
+    clock_t start = clock();
+    for (ssize_t i = 0; i < 80; ++i) {
+        const ssize_t pos = sbuf_len(input) - i % 2;
+        rowcol_t rc;
+        CHECK(sbuf_get_rc_at_pos(input, 80, 0, 0, 0, pos, &rc) == 103);
+        CHECK(rc.row == pos / 80 && rc.col == pos % 80);
+    }
+    (void)printf("BENCH wrapped_ascii_80_layouts_ms=%.3f\n",
+                 1000.0 * (double)(clock() - start) / CLOCKS_PER_SEC);
+    sbuf_free(input);
+    return true;
+}
+
 static bool test_history_cache_reuse(void) {
     const char* filename = "./isocline_optimization_history.log";
     FILE* file = fopen(filename, "w");
@@ -611,6 +632,7 @@ int main(void) {
         {"undo_allocation_failures", test_undo_allocation_failures},
         {"stringbuf_growth_and_failure", test_stringbuf_growth_and_failure},
         {"ascii_and_unicode_widths", test_ascii_and_unicode_widths},
+        {"wrapped_ascii_layout", test_wrapped_ascii_layout},
         {"history_cache_reuse", test_history_cache_reuse},
         {"history_cache_invalidation", test_history_cache_invalidation},
     };

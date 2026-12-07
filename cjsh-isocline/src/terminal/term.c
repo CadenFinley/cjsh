@@ -418,8 +418,7 @@ ic_private void term_write(term_t* term, const char* s) {
     if (s == NULL || s[0] == 0) {
         return;
     }
-    ssize_t n = ic_strlen(s);
-    term_write_n(term, s, n);
+    term_write_n(term, s, to_ssize_t(strlen(s)));
 }
 
 // Write terminal metadata without making it authoritative for prompt newline detection.
@@ -666,40 +665,26 @@ static void term_append_buf(term_t* term, const char* s, ssize_t len) {
         term->cursor_state_tracked = true;
     }
     while (pos < len) {
-        // handle ascii sequences in bulk
-        ssize_t ascii = 0;
-        ssize_t next;
-        while ((next = str_next_ofs(s, len, pos + ascii, NULL)) > 0 &&
-               (uint8_t)s[pos + ascii] > '\x1B' && (uint8_t)s[pos + ascii] <= 0x7F) {
-            ascii += next;
-        }
-        if (ascii > 0) {
-            (void)sbuf_append_n(term->buf, s + pos, ascii);
-            if (track_output) {
-                term->line_has_visible = true;
-                term->cursor_at_line_start = false;
-            }
-            pos += ascii;
-        }
-        if (next <= 0) {
-            break;
-        }
-
         const uint8_t c = (uint8_t)s[pos];
-        // handle utf-8 sequences: append raw bytes for correct display
-        if (c >= 0x80) {
-            (void)sbuf_append_n(term->buf, s + pos, next);
+        if (c > '\x1B') {
+            // UTF-8 bytes and printable ASCII use the same terminal write.
+            const ssize_t start = pos++;
+            while (pos < len && (uint8_t)s[pos] > '\x1B') {
+                pos++;
+            }
+            (void)sbuf_append_bytes(term->buf, (const uint8_t*)s + start, (size_t)(pos - start));
             if (track_output) {
                 term->line_has_visible = true;
                 term->cursor_at_line_start = false;
             }
-            pos += next;
             continue;
         }
 
-        // handle escape sequence (note: str_next_ofs considers whole CSI escape
-        // sequences at a time)
-        else if (next > 1 && c == '\x1B') {
+        const ssize_t next = str_next_ofs(s, len, pos, NULL);
+        if (next <= 0) {
+            break;
+        }
+        if (next > 1 && c == '\x1B') {
             term_append_esc(term, s + pos, next);
         } else if (c < ' ' && c != 0 && (c < '\x07' || c > '\x0D')) {
             // ignore control characters except \a, \b, \t, \n, \r, and

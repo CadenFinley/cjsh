@@ -351,6 +351,14 @@ ic_private bool skip_esc(const char* s, ssize_t len, ssize_t* esclen) {
 ic_private ssize_t str_next_ofs(const char* s, ssize_t len, ssize_t pos, ssize_t* cwidth) {
     ssize_t ofs = 0;
     if (s != NULL && len > pos) {
+        // Plain strings can group stray UTF-8 followers with the preceding ASCII byte.
+        const uint8_t c = (uint8_t)s[pos];
+        if (c >= ' ' && c < 0x7F && (pos + 1 == len || !utf8_is_cont((uint8_t)s[pos + 1]))) {
+            if (cwidth != NULL) {
+                *cwidth = 1;
+            }
+            return 1;
+        }
         if ((ofs = str_caret_unit(s + pos, NULL)) > 0) {
             // each control character is one visible glyph, also ESC
         } else if (skip_esc(s + pos, len - pos, &ofs)) {
