@@ -168,7 +168,7 @@ class AgentUse(unittest.TestCase):
             command.touch(mode=0o755)
         code, out, err = self.run_case(["-c", "ehco hi"], PATH=str(commands))
         self.assertEqual((code, out, err),
-                         (127, "", "cjsh: line 1: ehco: command not found Did you mean: echo?\n"))
+                         (127, "", "cjsh: line 1: ehco: command not found. Did you mean: echo?\n"))
 
     def test_cjshopt_usage(self):
         status, out, err = self.run_case(["-c", "cjshopt"])

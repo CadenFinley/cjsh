@@ -144,11 +144,11 @@ void append_error_header(std::ostream& out, const ErrorInfo& error) {
     }
 }
 
-char diagnostic_separator(const ErrorInfo& error) {
+const char* diagnostic_separator(const ErrorInfo& error) {
     return error.type == ErrorType::COMMAND_NOT_FOUND && config::error_suggestions_enabled &&
                    !error.suggestions.empty()
-               ? ' '
-               : '\n';
+               ? ". "
+               : "\n";
 }
 
 void append_fatal_error_context(std::ostream& out, const ErrorInfo& error) {
