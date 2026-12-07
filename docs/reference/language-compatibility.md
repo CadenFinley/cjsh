@@ -69,6 +69,8 @@ quotes, or in comments does not complete an unfinished block.
 
 A scalar parameter such as `${name:-word}` expands its operand only when the operator selects it.
 Quoted parts of a default word stay together during field splitting.
+In UTF-8 locales, both dialects split fields on whole `IFS` characters.
+Quoted `"$*"` joins positional parameters with the first `IFS` character.
 In a native string comparison, `[[ $name == "a*" ]]` compares against the two literal characters.
 An unquoted `a*` matches a shell pattern.
 

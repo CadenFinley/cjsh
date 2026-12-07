@@ -2705,7 +2705,16 @@ class FieldBuilder {
         bool glob = false;  // an unquoted character can match file names
     };
 
-    explicit FieldBuilder(std::string ifs) : ifs_(std::move(ifs)) {
+    explicit FieldBuilder(std::string_view ifs) : ifs_(ifs) {
+        if (std::any_of(ifs.begin(), ifs.end(), [](unsigned char ch) { return ch >= 0x80; }) &&
+            MB_CUR_MAX > 1) {
+            std::mbstate_t state{};
+            while (!ifs.empty()) {
+                const size_t length = string_utils::character_length(ifs, state);
+                ifs_characters_.push_back(ifs.substr(0, length));
+                ifs.remove_prefix(length);
+            }
+        }
     }
 
     void quoted(std::string_view text) {
@@ -2731,22 +2740,19 @@ class FieldBuilder {
     // The result of an unquoted expansion. IFS splits it into fields. Each
     // non-whitespace IFS character and the IFS whitespace next to it end one field.
     void expansion(std::string_view text) {
-        for (const char ch : text) {
-            if (ifs_.find(ch) == std::string::npos) {
-                started_ = true;
-                pending_ = false;
-                unquoted(std::string_view(&ch, 1));
-            } else if (ch == ' ' || ch == '\t' || ch == '\n') {
-                if (started_) {
-                    finish();
-                    pending_ = true;
-                }
-            } else {
-                if (started_ || !pending_) {
-                    finish();
-                }
-                pending_ = false;
+        if (ifs_characters_.empty()) {
+            for (const char ch : text) {
+                append_character(std::string_view(&ch, 1), ifs_.find(ch) != std::string_view::npos);
             }
+            return;
+        }
+        std::mbstate_t state{};
+        while (!text.empty()) {
+            const auto ch = text.substr(0, string_utils::character_length(text, state));
+            const bool delimiter = std::find(ifs_characters_.begin(), ifs_characters_.end(), ch) !=
+                                   ifs_characters_.end();
+            append_character(ch, delimiter);
+            text.remove_prefix(ch.size());
         }
     }
 
@@ -2781,6 +2787,24 @@ class FieldBuilder {
     }
 
    private:
+    void append_character(std::string_view ch, bool delimiter) {
+        if (!delimiter) {
+            started_ = true;
+            pending_ = false;
+            unquoted(ch);
+        } else if (ch == " " || ch == "\t" || ch == "\n") {
+            if (started_) {
+                finish();
+                pending_ = true;
+            }
+        } else {
+            if (started_ || !pending_) {
+                finish();
+            }
+            pending_ = false;
+        }
+    }
+
     void unquoted(std::string_view text) {
         field_.text.append(text);
         for (const char ch : text) {
@@ -2799,7 +2823,8 @@ class FieldBuilder {
         started_ = false;
     }
 
-    std::string ifs_;
+    std::string_view ifs_;
+    std::vector<std::string_view> ifs_characters_;
     std::vector<Field> fields_;
     Field field_;
     bool started_ = false;  // the field exists, also when it is empty
@@ -3164,10 +3189,11 @@ std::vector<std::string> ShellScriptInterpreter::expand_word_fields(
         return values;
     };
     const auto joined = [&](const std::vector<std::string>& values) {
+        const auto separator = string_utils::first_character(ifs);
         std::string out;
         for (size_t i = 0; i < values.size(); ++i) {
-            if (i > 0 && !ifs.empty()) {
-                out += ifs.front();
+            if (i > 0) {
+                out += separator;
             }
             out += values[i];
         }

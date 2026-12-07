@@ -1079,6 +1079,7 @@ word-split#394	IFS='' with ${!a[@]} and ${!a[*]} (bug #627)
 word-split#442	Bug #698, similar crash
 word-split#450	Bug #1664, \\ with noglob
 word-split#48	$*
+word-split#519	Unicode in IFS
 word-split#53	"$*"
 word-split#58	$@
 word-split#64	"$@"

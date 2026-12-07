@@ -38,16 +38,25 @@
 
 namespace string_utils {
 
+inline size_t character_length(std::string_view text, std::mbstate_t& state) {
+    const size_t length = std::mbrlen(text.data(), text.size(), &state);
+    if (length == static_cast<size_t>(-1) || length == static_cast<size_t>(-2) || length == 0) {
+        state = {};
+        return 1;
+    }
+    return length;
+}
+
+inline std::string_view first_character(std::string_view text) {
+    std::mbstate_t state{};
+    return text.empty() ? text : text.substr(0, character_length(text, state));
+}
+
 inline std::vector<size_t> character_offsets(std::string_view text) {
     std::vector<size_t> offsets{0};
     std::mbstate_t state{};
     for (size_t pos = 0; pos < text.size();) {
-        size_t length = std::mbrlen(text.data() + pos, text.size() - pos, &state);
-        if (length == static_cast<size_t>(-1) || length == static_cast<size_t>(-2) || length == 0) {
-            state = {};
-            length = 1;
-        }
-        pos += length;
+        pos += character_length(text.substr(pos), state);
         offsets.push_back(pos);
     }
     return offsets;
