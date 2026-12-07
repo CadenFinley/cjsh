@@ -324,6 +324,47 @@ def run_controlling_terminal_case(
     return JobControlResult(return_code, cleaned, timed_out)
 
 
+def kill_test_children(*pid_files: Path) -> None:
+    for pid_file in pid_files:
+        if pid_file.exists():
+            pid_text = pid_file.read_text().strip()
+            if pid_text.isdecimal() and int(pid_text) > 0:
+                try:
+                    os.kill(int(pid_text), signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+
+
+def check_stopped_subshell(binary: str) -> None:
+    for stop in (signal.SIGSTOP, signal.SIGTSTP):
+        with tempfile.TemporaryDirectory() as directory:
+            pid_file = Path(directory) / "child.pid"
+            child = shlex.join([
+                sys.executable, "-c",
+                "import os, signal, sys; from pathlib import Path; "
+                "Path(sys.argv[1]).write_text(str(os.getpid())); "
+                "assert os.tcgetpgrp(0) == os.getpgrp(); "
+                "os.kill(os.getpid(), int(sys.argv[2])); "
+                "assert os.tcgetpgrp(0) == os.getpgrp(); sys.exit(7)",
+                str(pid_file), str(int(stop)),
+            ])
+            result = run_controlling_terminal_case(
+                binary, f"(case $- in *m*) ;; *) exit 1 ;; esac; exec {child}); "
+                "echo stopped=$?; fg >/dev/null; exit $?",
+                timeout_cleanup=lambda: kill_test_children(pid_file),
+            )
+            try:
+                require(
+                    not result.timed_out
+                    and f"stopped={128 + stop}" in result.output.splitlines()
+                    and result.return_code == 7,
+                    f"{stop.name} subshell returned {result.return_code}\n{result.output}",
+                )
+            except AssertionError:
+                kill_test_children(pid_file)
+                raise
+
+
 def run_partial_pipeline_case(
     binary: str, startup_delay: float = 0, exit_delay: float = 0
 ) -> JobControlResult:
@@ -364,26 +405,16 @@ def run_partial_pipeline_case(
             "printf 'all-stopped-end\\n'; kill -CONT %1; "
             "wait $p; printf 'partial-pipeline-status=%s\\n' \"$?\"; exit 0"
         )
-        def cleanup_members() -> None:
-            for pid_file in (left_pid, right_pid):
-                if pid_file.exists():
-                    pid_text = pid_file.read_text().strip()
-                    if pid_text.isdecimal() and int(pid_text) > 0:
-                        try:
-                            os.kill(int(pid_text), signal.SIGKILL)
-                        except ProcessLookupError:
-                            pass
-
         completed = False
         try:
             result = run_controlling_terminal_case(
-                binary, command, timeout_cleanup=cleanup_members
+                binary, command, timeout_cleanup=lambda: kill_test_children(left_pid, right_pid)
             )
             completed = not result.timed_out and result.return_code == 0
             return result
         finally:
             if not completed:
-                cleanup_members()
+                kill_test_children(left_pid, right_pid)
 
 
 def require_partial_pipeline_state(result: JobControlResult) -> None:
@@ -934,6 +965,7 @@ def main(argv: list[str]) -> int:
         return 1
 
     checks: list[tuple[str, Callable[[], None]]] = [
+        ("fg resumes a stopped subshell", lambda: check_stopped_subshell(argv[0])),
         (
             "function pipeline command completes",
             lambda: require(

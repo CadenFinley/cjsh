@@ -152,6 +152,7 @@ class Shell {
     // Undo return_terminal_to_original_group(true) after an exec failed.
     void retake_terminal_after_failed_exec() const;
     bool is_job_control_enabled() const;
+    void inherit_job_process_group();
     bool set_job_control_enabled(bool enabled);
 
     void set_interactive_mode(bool flag);

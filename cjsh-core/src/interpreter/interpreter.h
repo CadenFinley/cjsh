@@ -262,7 +262,7 @@ class ShellScriptInterpreter {
                                         size_t line);
     int execute_conditional(const std::vector<syntax::Word>& words, std::string_view source);
     int execute_compound(const syntax::Command& command, std::string_view source, size_t line);
-    int execute_subshell_body(cjsh::FunctionRef<int()> body);
+    int execute_subshell_body(cjsh::FunctionRef<int()> body, bool job_child);
     // Expand word parts after begin without field splitting or pathname expansion.
     // Return false when the tree does not support a part.
     std::string expand_match_word(const syntax::Word& word, std::string_view source, bool pattern);

@@ -954,7 +954,20 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
         try {
             auto& prepared = stages[i];
             prepared.source_line = stage_line + 1;
-            if (stage.kind != syntax::CommandKind::Simple || stage.words.empty()) {
+            if (stage.kind == syntax::CommandKind::Subshell) {
+                prepared.original_text =
+                    source.substr(stage.span.begin, stage.span.end - stage.span.begin);
+                prepared.subshell_job = shell->is_job_control_enabled();
+                prepared.tree_action = [this, &stage, source, stage_line,
+                                        job = prepared.subshell_job] {
+                    return execute_subshell_body(
+                        [&] {
+                            return execute_tree_list(stage.lists.front(), source, stage.span.begin,
+                                                     stage_line);
+                        },
+                        job);
+                };
+            } else if (stage.kind != syntax::CommandKind::Simple || stage.words.empty()) {
                 TreeNode node{&stage, source, stage_line, i + 1, stages.size(), {}};
                 if (stages.size() > 1 && !stage.assignments.empty()) {
                     Command assignments;
@@ -1470,8 +1483,6 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
                                  shell.get(), [&] { return run(command.lists.front()); });
         case syntax::CommandKind::Group:
             return run(command.lists.front());
-        case syntax::CommandKind::Subshell:
-            return execute_subshell_body([&] { return run(command.lists.front()); });
         case syntax::CommandKind::If: {
             // lists: condition, body, [condition, body]..., [else body]
             const auto& lists = command.lists;

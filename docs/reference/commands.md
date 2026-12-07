@@ -476,6 +476,9 @@ Bring a job to the foreground.
 fg [job_spec|pid]
 ```
 
+With job control enabled, `fg` can resume a stopped parenthesized command, including one that used `exec`.
+It returns the resumed command’s exit status.
+
 ### bg
 Resume a job in the background.
 

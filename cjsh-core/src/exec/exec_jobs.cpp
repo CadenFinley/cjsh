@@ -335,7 +335,7 @@ void Exec::wait_for_job(int job_id) {
             JobManager::instance().set_last_background_pid(job->last_pid);
             std::cerr << "\n[" << job_id << "]+ " << job->display_command() << " &" << '\n';
         } else {
-            last_exit_code = 128 + SIGTSTP;
+            last_exit_code = 128 + (job->stop_signal > 0 ? job->stop_signal : SIGTSTP);
             job->defer_stop_notification = false;
             if (job->job_id != 0) {
                 JobManager::instance().notify_job_stopped(job);

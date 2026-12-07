@@ -1551,7 +1551,8 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
 
     // preserve parent-shell effects for assignment-only commands and eligible
     // builtins/functions before choosing the external-child path.
-    if (commands.size() == 1 && !is_background_command_job(commands[0])) {
+    if (commands.size() == 1 && !commands[0].subshell_job &&
+        !is_background_command_job(commands[0])) {
         Command cmd = commands[0];
         if (cmd.tree_action) {
             const int status =
