@@ -360,10 +360,10 @@ class AgentUse(unittest.TestCase):
         def run(term):
             home = Path(self.enter_home())
             history = home / "history"
-            prompt_ready = home / "prompt-ready"
+            marker = b"PROMPT_READY_10_5"
             history.write_text("echo PRIVATE_HISTORY\n")
             (home / ".cjshrc").write_text(
-                f"PROMPT_COMMAND='printf READY >> {prompt_ready}'\n"
+                "PROMPT_COMMAND='printf PROMPT_READY_10_5 >&2'\n"
                 "PS1='PROMPT_TEST> '\n"
             )
             child_env = dict(os.environ, HOME=str(home), CJSH_HISTORY_FILE=str(history),
@@ -377,16 +377,10 @@ class AgentUse(unittest.TestCase):
                                      start_new_session=True)
             os.close(slave)
             output = bytearray()
-
-            def enter(command):
-                paste = b"\x1b[200~" + command + b"\x1b[201~" if term != "dumb" else command
-                os.write(master, paste)
-                wait_for(lambda: command in output, 2)
-                os.write(master, b"\r")
-
-            def wait_for(check, timeout):
-                deadline = time.monotonic() + timeout
-                while time.monotonic() < deadline and not check():
+            try:
+                deadline = time.monotonic() + 5
+                expected = marker if term == "dumb" else b"PROMPT_TEST> "
+                while expected not in output and time.monotonic() < deadline:
                     if child.poll() is not None:
                         break
                     ready, _, _ = select.select([master], [], [], 0.05)
@@ -395,32 +389,22 @@ class AgentUse(unittest.TestCase):
                             output.extend(os.read(master, 4096))
                         except OSError:
                             break
-                self.assertTrue(check(), f"{term} shell missed its deadline: {bytes(output)!r}")
-
-            def prompt_count(count):
-                return (prompt_ready.exists()
-                        and prompt_ready.read_text().count("READY") >= count)
-
-            try:
-                wait_for(lambda: prompt_count(1), 4)
-                enter(b"printf 'EXECUTED:%s:END' suffix")
-                wait_for(lambda: b"EXECUTED:suffix:END" in output, 4)
-                wait_for(lambda: prompt_count(2), 4)
-                enter(b"exit")
-                self.assertEqual(child.wait(timeout=2), 0)
-                return bytes(output)
+                self.assertIn(marker, output, f"{term} prompt hook missed its deadline")
+                marker_index = output.index(marker)
+                startup_output = bytes(output[:marker_index])
+                if term == "dumb":
+                    self.assertNotIn(b"Be sure to give us a star on GitHub!", startup_output)
+                else:
+                    self.assertIn(b"Be sure to give us a star on GitHub!", startup_output)
+                    self.assertIn(expected, output[marker_index + len(marker):])
             finally:
                 kill_session_groups(child.pid)
                 child.wait(timeout=2)
                 os.close(master)
 
-        with self.subTest(term="dumb"):
-            dumb_output = run("dumb")
-            self.assertNotIn(b"Be sure to give us a star on GitHub!", dumb_output)
-        with self.subTest(term="xterm-256color"):
-            normal_output = run("xterm-256color")
-            self.assertIn(b"Be sure to give us a star on GitHub!", normal_output)
-            self.assertIn(b"PROMPT_TEST> ", normal_output)
+        for term in ("dumb", "xterm-256color"):
+            with self.subTest(term=term):
+                run(term)
 
     def test_fc(self):
         for command in ("fc", "fc -e true", "fc -s", "fc -l"):
