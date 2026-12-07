@@ -32,6 +32,7 @@ exec python3 - "$cjsh" <<'PYTHON'
 from contextlib import contextmanager
 import os
 from pathlib import Path
+import shutil
 import signal
 import subprocess
 import sys
@@ -166,6 +167,10 @@ class AgentUse(unittest.TestCase):
         for name in ("pico", "who", "shcomp"):
             command = commands / name
             command.touch(mode=0o755)
+        for name in ("atos", "llvm-symbolizer"):
+            symbolizer = shutil.which(name)
+            if symbolizer:
+                (commands / name).symlink_to(symbolizer)
         code, out, err = self.run_case(["-c", "ehco hi"], PATH=str(commands))
         self.assertEqual((code, out, err),
                          (127, "", "cjsh: line 1: ehco: command not found. Did you mean: echo?\n"))
