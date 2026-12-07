@@ -2885,6 +2885,8 @@ open completion/search menu or bracketed paste finishes before the prompt is red
 <p>Bring a job to the foreground.</p>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-40-1"><a id="__codelineno-40-1" name="__codelineno-40-1" href="#__codelineno-40-1"></a><span class="nb">fg</span><span class="w"> </span><span class="o">[</span>job_spec<span class="p">|</span>pid<span class="o">]</span>
 </span></code></pre></div>
+<p>With job control enabled, <code>fg</code> can resume a stopped parenthesized command, including one that used <code>exec</code>.
+It returns the resumed command’s exit status.</p>
 <h3 id="bg">bg</h3>
 <p>Resume a job in the background.</p>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-41-1"><a id="__codelineno-41-1" name="__codelineno-41-1" href="#__codelineno-41-1"></a><span class="nb">bg</span><span class="w"> </span><span class="o">[</span>job_spec<span class="p">|</span>pid...<span class="o">]</span>

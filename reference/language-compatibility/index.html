@@ -1245,11 +1245,16 @@ keywords only where a command can begin. Using those words as arguments, in
 quotes, or in comments does not complete an unfinished block.</p>
 <p>A scalar parameter such as <code>${name:-word}</code> expands its operand only when the operator selects it.
 Quoted parts of a default word stay together during field splitting.
+In UTF-8 locales, both dialects split fields on whole <code>IFS</code> characters.
+Quoted <code>"$*"</code> joins positional parameters with the first <code>IFS</code> character.
+In prefix and suffix removal, ANSI-C quotes preserve literal pattern characters.
+For example, <code>"${value%$'b'*}"</code> removes the shortest suffix that starts with <code>b</code>.
 In a native string comparison, <code>[[ $name == "a*" ]]</code> compares against the two literal characters.
 An unquoted <code>a*</code> matches a shell pattern.</p>
 <p>Both dialects expand substitutions inside arithmetic expressions before calculating the result.
 For example, <code>value=$(( $(printf 6; exit 7) + 1 ))</code> sets <code>value</code> to <code>7</code> and returns status 7.
 In a native array literal, <code>values=(")" "" "two words")</code> preserves all three elements.</p>
+<p>Both dialects set <code>PPID</code> to the parent process ID at shell startup. A subshell retains that value.</p>
 <h2 id="script-error-rules">Script error rules</h2>
 <p>A runtime diagnostic identifies the input and the command's line. Lines start at one.
 For sourced files, the location uses the source path. For <code>eval</code>, lines count from the start of its argument.</p>
@@ -1299,9 +1304,13 @@ to <code>-c</code> strings, script files, and scripts on standard input.</p>
 </table>
 <p>If a redirection on a foreground brace group fails, the shell skips the group and returns status 1.
 During interactive startup, Ctrl-C in a command substitution also cancels the enclosing command and its redirections.
-An untrapped TERM or HUP cancels active command and process substitutions.
+An interactive POSIX shell ignores untrapped TERM. An interactive native shell exits on untrapped TERM.
+When untrapped TERM or HUP terminates the shell, it also cancels active command and process substitutions.
 Without a controlling terminal, the shell also signals the substitution's process group, including background jobs and external grandchildren.
 With a controlling terminal, foreground commands share terminal input and Ctrl-C with the surrounding pipeline.</p>
+<p>In both dialects, a non-interactive shell keeps the inherited action for untrapped <code>SIGTSTP</code>.
+With the default action, <code>SIGTSTP</code> suspends the shell unless its process group is orphaned.
+Use <code>SIGSTOP</code> to suspend a shell in an orphaned process group.</p>
 <p>The shell reads and runs one complete command at a time, as bash and dash do. A
 complete command ends at a newline that is not inside a quote, a substitution, or a
 compound command. The commands before a syntax error run, and the error then stops
@@ -1314,6 +1323,11 @@ in <code>--posix</code> mode.</p>
 subshell exits immediately, also when background jobs run.</p>
 <p><code>fc</code> reads, edits, and replays history only in an interactive shell. Its explicit
 <code>-c</code> and <code>--command</code> forms remain available in non-interactive shells.</p>
+<p>History expansion uses the shell grammar inside backquotes.
+In <code>echo `ls # it's` !!</code>, the apostrophe belongs to the comment, and cjsh expands the final <code>!!</code>.
+An unmatched apostrophe inside backquotes also leaves later history events active.
+For example, cjsh expands both events in <code>echo `echo it's !!` z !!</code>.
+Bash 5.3 leaves both example lines unchanged during interactive history expansion.</p>
 <h3 id="err-trap">ERR trap</h3>
 <p>The native dialect supports <code>trap COMMAND ERR</code> with bash semantics. The ERR trap runs
 after a command returns a nonzero status, in the cases where <code>set -e</code> would stop the
