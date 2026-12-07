@@ -107,6 +107,9 @@ in `--posix` mode.
 `exit` asks for confirmation only in an interactive top-level shell. A script or a
 subshell exits immediately, also when background jobs run.
 
+`fc` reads, edits, and replays history only in an interactive shell. Its explicit
+`-c` and `--command` forms remain available in non-interactive shells.
+
 ### ERR trap
 
 The native dialect supports `trap COMMAND ERR` with bash semantics. The ERR trap runs
