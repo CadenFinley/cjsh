@@ -35,6 +35,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cerrno>
 #include <csignal>
 #include <cstdint>
 #include <cstdio>
@@ -557,9 +558,10 @@ int ShellScriptInterpreter::execute_subshell_body(cjsh::FunctionRef<int()> body,
     }
     exit_code = read_exit_code_or(exit_code);
 
-    int child_status = 0;
-    while (waitpid(-1, &child_status, WNOHANG) > 0) {
-    }
+    pid_t reaped;
+    do {
+        reaped = waitpid(-1, nullptr, WNOHANG);
+    } while (reaped > 0 || (reaped < 0 && errno == EINTR));
 
     // exit() destroys function-local statics (including JobManager) before
     // the inherited shell cleanup callback, which then accesses freed state.

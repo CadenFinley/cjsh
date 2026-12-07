@@ -33,17 +33,34 @@
 #include <exception>
 #include <functional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 class Shell;
 struct Command;
+
+// Resolve references only in the trace template. Expanded shell values are literal output.
+class PromptLiterals {
+   public:
+    explicit PromptLiterals(std::string_view source);
+    void append(std::string& source, std::string value);
+    const std::string* consume(std::string_view source, size_t& offset) const;
+    bool contains(std::string_view source) const;
+    std::string render(std::string_view source, bool arithmetic) const;
+
+   private:
+    std::string prefix_ = "\x1d~";
+    std::vector<std::string> values_;
+};
 
 class VariableExpander {
    public:
     VariableExpander(Shell* shell, const std::unordered_map<std::string, std::string>& env_vars);
 
-    void expand_env_vars(std::string& arg);
+    void expand_env_vars(std::string& arg, const PromptLiterals* literals = nullptr,
+                         bool pattern = false);
     void expand_exported_env_vars_only(std::string& arg);
 
     std::string get_variable_value(const std::string& var_name);

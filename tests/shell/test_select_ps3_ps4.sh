@@ -79,6 +79,7 @@ fi
 # A directory name in PS4 is literal text. Before the fix, `\W` inserted the
 # name before variable expansion, so a directory named `$NAME` showed NAME's value.
 PS4_DIR=$(mktemp -d)
+PS4_DIR=$(cd "$PS4_DIR" && pwd -P)
 mkdir "$PS4_DIR/\$PS4_MARK"
 output=$(cd "$PS4_DIR/\$PS4_MARK" &&
     PS4_MARK=EXPANDED "$CJSH_PATH" -c 'PS4="${PS4_MARK} \W> "; set -x; : hello' 2>&1)
@@ -106,6 +107,88 @@ if [ "$output" = 'value=unset' ]; then
 else
     fail_test "PS4 should not evaluate \$((PS4_SET=7)) in a directory name, got: '$output'"
 fi
+
+# PS4's private markers must not collide with literal control bytes in its text.
+PS4_MARK=$(printf '\035')
+PS4_MARKER_END=$(printf '\036')
+PS4_MARKER_TOKEN="${PS4_MARK}~0${PS4_MARKER_END}"
+PS4_GLOB_DIR='safe*dir'
+mkdir "$PS4_DIR/$PS4_GLOB_DIR"
+mkdir "$PS4_DIR/8+8" "$PS4_DIR/15"
+PS4_PARENT=$(cd "$PS4_DIR" && pwd -P)/
+
+run_trace() {
+    trace_dialect=$1
+    trace_ps4=$2
+    trace_marker=${3-}
+    set --
+    if [ "$trace_dialect" = posix ]; then
+        set -- --posix
+    fi
+    cd "$PS4_DIR/$PS4_GLOB_DIR" &&
+        TRACE_MARKER="$trace_marker" PS4="$trace_ps4" "$CJSH_PATH" "$@" -c 'set -x; : hello' 2>&1
+}
+
+for dialect in native posix; do
+    output=$(run_trace "$dialect" "L${PS4_MARK}0\\W> ")
+    expected="L${PS4_MARK}0${PS4_GLOB_DIR}> : hello"
+    if [ "$output" = "$expected" ]; then
+        pass_test "PS4 preserves a literal control byte before a prompt escape ($dialect)"
+    else
+        fail_test "PS4 should preserve the control byte and expand the path ($dialect), got: '$output'"
+    fi
+
+    output=$(run_trace "$dialect" '+${PWD%\W}> ')
+    expected="+${PS4_PARENT}> : hello"
+    if [ "$output" = "$expected" ]; then
+        pass_test "PS4 prompt text participates in suffix removal ($dialect)"
+    else
+        fail_test "PS4 should remove the literal glob directory name ($dialect), got: '$output'"
+    fi
+
+    output=$(run_trace "$dialect" "B\\\\\\W> ")
+    expected="B\\${PS4_GLOB_DIR}> : hello"
+    if [ "$output" = "$expected" ]; then
+        pass_test "PS4 keeps a literal backslash separate from a prompt escape ($dialect)"
+    else
+        fail_test "PS4 should show a backslash before the directory name ($dialect), got: '$output'"
+    fi
+
+    output=$(run_trace "$dialect" '${TRACE_MARKER}\W> ' "$PS4_MARKER_TOKEN")
+    expected="${PS4_MARKER_TOKEN}${PS4_GLOB_DIR}> : hello"
+    if [ "$output" = "$expected" ]; then
+        pass_test "PS4 keeps marker bytes in a variable literal ($dialect)"
+    else
+        fail_test "PS4 should keep marker bytes from a variable literal ($dialect), got: '$output'"
+    fi
+
+    output=$(run_trace "$dialect" "${PS4_MARKER_TOKEN}\\W> ")
+    if [ "$output" = "$expected" ]; then
+        pass_test "PS4 keeps literal text matching its marker ($dialect)"
+    else
+        fail_test "PS4 should keep literal text matching its marker ($dialect), got: '$output'"
+    fi
+done
+
+output=$(cd "$PS4_DIR/8+8" 2>/dev/null && PS4='${PWD//+/\W}> ' "$CJSH_PATH" -c 'set -x; : hello' 2>&1)
+case "$output" in
+    *"/88+88> : hello")
+        pass_test "native PS4 replacement expands a directory escape"
+        ;;
+    *)
+        fail_test "native PS4 replacement should expand the directory escape, got: '$output'"
+        ;;
+esac
+for basename in '8+8' 15; do
+    output=$(cd "$PS4_DIR/$basename" && PS4='$((1+\W))> ' "$CJSH_PATH" -c 'set -x; : hello' 2>&1)
+    expected=1
+    [ "$basename" = 15 ] && expected=16
+    if [ "$output" = "$expected> : hello" ]; then
+        pass_test "PS4 arithmetic accepts a whole integer from a directory escape ($basename)"
+    else
+        fail_test "PS4 arithmetic produced '$output' for the directory '$basename'"
+    fi
+done
 rm -rf "$PS4_DIR"
 
 output=$(printf '2\n' | "$CJSH_PATH" -c 'select choice in alpha beta; do printf "choice=%s reply=%s\n" "$choice" "$REPLY"; break; done' 2>&1)

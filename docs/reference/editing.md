@@ -239,6 +239,7 @@ character can come from a recalled history entry or an agent suggestion.
   as `^[` for ESC and `^?` for DEL. A tab shows as `^I`.
 - A C1 control character, or a byte from 0x80 to 0x9F that is not part of a UTF-8
   character, shows as its hexadecimal code, such as `<9b>`, and takes four columns.
+- The editor shows other malformed UTF-8 bytes as four characters each. For example, it displays the bytes `E2 9B` as `\xE2<9b>`.
 
 The command runs with the original bytes.
 

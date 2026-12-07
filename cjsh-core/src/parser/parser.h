@@ -125,7 +125,7 @@ class Parser {
     std::string expand_aliases(const std::string& source) const;
     bool is_env_assignment(const std::string& command, std::string& var_name,
                            std::string& var_value);
-    void expand_env_vars(std::string& arg);
+    void expand_env_vars(std::string& arg, const PromptLiterals* literals = nullptr);
     long long evaluate_arithmetic(const std::string& expr);
 
     void set_aliases(const std::unordered_map<std::string, std::string>& new_aliases);

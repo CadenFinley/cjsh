@@ -30,11 +30,13 @@
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 from pathlib import Path
 import shlex
 import signal
+import struct
 import sys
 import tempfile
 import termios
@@ -205,6 +207,113 @@ class TerminalRecoveryTests(unittest.TestCase):
         start = len(session.output)
         session.write(b"\x01e\r")
         session.wait_for(b"resumed-ok\r\n", start)
+
+    def test_background_continue_keeps_terminal_modes(self) -> None:
+        helper = Path(self.directory.name) / "background_terminal.py"
+        pid_file = Path(self.directory.name) / "background_terminal.pid"
+        self.track_job(pid_file)
+        helper.write_text("""
+import os
+import signal
+import sys
+import termios
+
+shell_pgid = int(sys.argv[1])
+pid_file = sys.argv[2]
+tty = os.open('/dev/tty', os.O_RDWR)
+signal.signal(signal.SIGTTOU, signal.SIG_IGN)
+
+def foreground(signum, frame):
+    os.tcsetpgrp(tty, shell_pgid)
+    os.kill(shell_pgid, signal.SIGCONT)
+
+signal.signal(signal.SIGUSR1, foreground)
+modes = termios.tcgetattr(tty)
+modes[0] |= termios.ICRNL
+modes[3] |= termios.ICANON | termios.ECHO | termios.ISIG
+termios.tcsetattr(tty, termios.TCSANOW, modes)
+os.tcsetpgrp(tty, os.getpgrp())
+with open(pid_file, 'w') as output:
+    output.write(str(os.getpid()))
+while True:
+    signal.pause()
+""", encoding="utf-8")
+        self.session.run_command(b"set -m")
+        shell_pgid = os.getpgid(self.session.pid)
+        command = shlex.join([sys.executable, str(helper), str(shell_pgid), str(pid_file)])
+        self.session.run_command((command + " &").encode())
+
+        deadline = time.monotonic() + 5
+        while not pid_file.exists() and time.monotonic() < deadline:
+            self.session.pump()
+        self.assertTrue(pid_file.exists(), "background helper did not take the terminal")
+        helper_pid = int(pid_file.read_text())
+
+        helper_pgid = os.getpgid(helper_pid)
+        self.assertNotEqual(helper_pgid, shell_pgid)
+        self.assertEqual(os.tcgetpgrp(self.session.fd), helper_pgid)
+        os.kill(self.session.pid, signal.SIGSTOP)
+
+        def wait_for_stop() -> int:
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                self.session.pump()
+                waited, status = os.waitpid(self.session.pid, os.WNOHANG | os.WUNTRACED)
+                if waited == self.session.pid and os.WIFSTOPPED(status):
+                    return os.WSTOPSIG(status)
+            self.fail("cjsh did not suspend")
+            return 0
+
+        self.assertEqual(wait_for_stop(), signal.SIGSTOP)
+        os.kill(self.session.pid, signal.SIGCONT)
+        self.session.pump(0.2)
+        modes = termios.tcgetattr(self.session.fd)
+        self.assertEqual(os.tcgetpgrp(self.session.fd), helper_pgid)
+        self.assertTrue(modes[3] & termios.ICANON, "background resume enabled raw input")
+        self.assertTrue(modes[3] & termios.ECHO, "background resume disabled terminal echo")
+
+        start = len(self.session.output)
+        os.kill(helper_pid, signal.SIGUSR1)
+        self.session.wait_for_normalized(b"cjsh> ", start)
+        self.assert_prompt_recovered()
+        os.kill(helper_pid, signal.SIGTERM)
+        self.session.run_command(b"wait")
+
+    def test_continue_redraws_input_after_resize_while_stopped(self) -> None:
+        session = IdleHookSession(self.binary, self.directory.name, terminal_size=(24, 100))
+        self.addCleanup(session.close)
+        session.wait_for_prompt(0)
+        tty_file = Path(self.directory.name) / "tty-path"
+        tty_probe = Path(self.directory.name) / "tty_path.py"
+        tty_probe.write_text(
+            "import os, sys\nopen(sys.argv[1], 'w').write(os.ttyname(0))\n",
+            encoding="utf-8",
+        )
+        session.run_command(shlex.join([sys.executable, str(tty_probe), str(tty_file)]).encode())
+        output_fd = os.open(tty_file.read_text(), os.O_WRONLY | os.O_NOCTTY)
+        self.addCleanup(os.close, output_fd)
+        start = len(session.output)
+        session.write(b"cho resize-ok")
+        session.wait_for(b"cho resize-ok", start)
+        os.kill(session.pid, signal.SIGSTOP)
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            session.pump()
+            waited, status = os.waitpid(session.pid, os.WNOHANG | os.WUNTRACED)
+            if waited == session.pid and os.WIFSTOPPED(status):
+                self.assertEqual(os.WSTOPSIG(status), signal.SIGSTOP)
+                break
+        else:
+            self.fail("cjsh did not suspend before the terminal resize")
+        fcntl.ioctl(session.fd, termios.TIOCSWINSZ, struct.pack("HHHH", 18, 48, 0, 0))
+        start = len(session.output)
+        os.write(output_fd, b"parent-output-on-tty\r\n")
+        session.wait_for(b"parent-output-on-tty", start)
+        start = len(session.output)
+        os.kill(session.pid, signal.SIGCONT)
+        session.wait_for_normalized(b"cjsh> cho resize-ok", start)
+        session.write(b"\x01e\r")
+        session.wait_for(b"resize-ok\r\n", start)
 
     def run_job_control_shell(self, script: str) -> bytes:
         """Run `script` in `cjsh -i -m` on a new terminal, then report the foreground."""

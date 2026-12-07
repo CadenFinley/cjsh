@@ -161,6 +161,15 @@ static int injected_tcsetpgrp(int fd, pid_t pgrp) {
 }
 
 static pid_t injected_waitpid(pid_t pid, int* status, int options) {
+    const char* cleanup_marker = getenv("CJSH_TEST_CLEANUP_RETRY_FILE");
+    if (cleanup_marker != NULL && pid == -1 && options == WNOHANG) {
+        if (!injection_fired) {
+            injection_fired = 1;
+            errno = EINTR;
+            return -1;
+        }
+        record_injection(cleanup_marker);
+    }
     const char* result_path = getenv("CJSH_TEST_WAIT_STOP_RACE_RESULT_FILE");
     if (!injection_fired && result_path != NULL && pid != 0 && (options & WUNTRACED) != 0 &&
         (options & WNOHANG) == 0) {
