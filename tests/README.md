@@ -182,6 +182,11 @@ fails prints a `REGRESSION` line and the test fails. A case that passes and is n
 `NEW_PASS`. The crash matrix reads `conformance/baseline/known-crashes.txt`. A case on that list that
 no longer crashes prints `NEW_PASS`. Remove it from the list. A crash that is not on the list fails the test.
 
+Two native yash cases once passed because an empty `PPID` prevented the child from sending SIGTERM.
+Cases `sigterm5-p.tst:7001` and `sigterm7-p.tst:8001` require the interactive shell to survive.
+Both still count toward each dialect's conformance score. The POSIX pass list retains both cases.
+The native shutdown test checks that SIGTERM closes the native prompt.
+
 The Oils and yash pass lists come from the audit of commit `535b97aa` and hold only cases that pass on
 every run. A run on another machine can pass a few more cases that depend on the file system or on the
 user ID (for example `test -g`, `cd -L` with symlinks, and `[ -O ]`). Do not add such a case to a list

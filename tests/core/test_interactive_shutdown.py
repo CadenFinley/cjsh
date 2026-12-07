@@ -426,6 +426,20 @@ def run_sigterm_at_prompt(binary: str) -> None:
             )
 
 
+def run_posix_sigterm_at_prompt(binary: str) -> None:
+    with InteractiveSession(binary, "POSIX SIGTERM at prompt") as session:
+        session.wait_for_prompt(after=0, timeout_s=3.0, command_completed=False)
+        mark = len(session.output)
+        session.write(b"cjshopt dialect posix\r")
+        session.wait_for_prompt(after=mark, timeout_s=3.0, command_completed=True)
+        assert session.process is not None
+        os.kill(session.process.pid, signal.SIGTERM)
+        session.write(b"exit 37\r")
+        status = session.wait_for_exit(timeout_s=3.0)
+        if status != 37:
+            raise AssertionError(f"POSIX shell returned {status} after SIGTERM, expected 37")
+
+
 def run_cases(cases: list[tuple[str, Callable[[], None]]], suite_name: str) -> int:
     failures = 0
     for label, case in cases:
@@ -476,6 +490,7 @@ def main(argv: list[str]) -> int:
             ("ctrl-c then exit", lambda: run_interrupt_then_exit(binary)),
             ("ctrl-c queued exit", lambda: run_interrupt_with_queued_exit(binary)),
             ("sigterm at prompt", lambda: run_sigterm_at_prompt(binary)),
+            ("POSIX SIGTERM at prompt", lambda: run_posix_sigterm_at_prompt(binary)),
         ]
     )
 

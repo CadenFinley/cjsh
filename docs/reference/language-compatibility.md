@@ -98,7 +98,8 @@ to `-c` strings, script files, and scripts on standard input.
 
 If a redirection on a foreground brace group fails, the shell skips the group and returns status 1.
 During interactive startup, Ctrl-C in a command substitution also cancels the enclosing command and its redirections.
-An untrapped TERM or HUP cancels active command and process substitutions.
+An interactive POSIX shell ignores untrapped TERM. An interactive native shell exits on untrapped TERM.
+When untrapped TERM or HUP terminates the shell, it also cancels active command and process substitutions.
 Without a controlling terminal, the shell also signals the substitution's process group, including background jobs and external grandchildren.
 With a controlling terminal, foreground commands share terminal input and Ctrl-C with the surrounding pipeline.
 

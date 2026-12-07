@@ -84,6 +84,25 @@ class ExecutionJobsSignalsTests(unittest.TestCase):
         self.assert_result("/bin/echo ext > h & wait; cat h", "ext\n")
         self.assert_result("echo in > in; cat < in > out & wait; cat out", "in\n")
 
+    def test_interactive_term_follows_the_active_dialect(self) -> None:
+        script = """trap 'echo trapped' TERM
+kill -s TERM $$
+trap - TERM
+/bin/sh -c 'kill -s TERM "$PPID"'
+/bin/sh -c 'kill -s TERM $$'
+echo child=$?
+"""
+        for args, switch in ((["--posix", "-i"], ""), (["-i"], "cjshopt dialect posix\n")):
+            with self.subTest(args=args):
+                result, _ = self.run_shell(switch + script, args)
+                self.assertEqual((result.returncode, result.stdout), (0, "trapped\nchild=143\n"))
+        native_script = """cjshopt dialect cjsh
+/bin/sh -c 'kill -TERM "$PPID"'
+echo survived
+"""
+        result, _ = self.run_shell(native_script, ["--posix", "-i"])
+        self.assertEqual((result.returncode, result.stdout), (-signal.SIGTERM, ""))
+
     def test_background_function_runs(self) -> None:
         self.assert_result("f() { echo func; }; f > g & wait; cat g", "func\n")
         self.assert_result("f() { echo func; }; f & wait", "func\n")
