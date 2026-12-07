@@ -121,6 +121,13 @@ ic_private ssize_t str_caret_unit(const char* s, ssize_t* width) {
     } else if (c >= 0x80 && c <= 0x9F) {
         unit = 1;  // a stray byte that an 8-bit terminal reads as a C1 control: "<9b>"
         glyph = 4;
+    } else if (c >= 0xA0) {
+        unicode_codepoint_t codepoint = 0;
+        ssize_t bytes_read = 0;
+        if (!unicode_decode_utf8((const uint8_t*)s, end - s, &codepoint, &bytes_read)) {
+            unit = 1;
+            glyph = 4;
+        }
     }
     if (width != NULL) {
         *width = glyph;
@@ -140,6 +147,15 @@ ic_private ssize_t str_caret_glyph(const char* s, char out[5]) {
         return 2;
     }
     static const char kHex[] = "0123456789abcdef";
+    if (unit == 1 && (uint8_t)s[0] >= 0xA0) {
+        static const char kHexUpper[] = "0123456789ABCDEF";
+        const uint8_t code = (uint8_t)s[0];
+        out[0] = '\\';
+        out[1] = 'x';
+        out[2] = kHexUpper[code >> 4];
+        out[3] = kHexUpper[code & 0xF];
+        return 4;
+    }
     const uint8_t code = (uint8_t)s[unit - 1];
     out[0] = '<';
     out[1] = kHex[code >> 4];
@@ -249,6 +265,7 @@ ic_private ssize_t str_take_while_fit(const char* s, ssize_t max_width) {
 ic_private ssize_t str_prev_ofs(const char* s, ssize_t pos, ssize_t* width) {
     ssize_t ofs = 0;
     if (s != NULL && pos > 0) {
+        const bool strict = (caret_buffer_end(s + pos - 1) != NULL);
         ofs = 1;
         while (pos > ofs) {
             uint8_t u = (uint8_t)s[pos - ofs];
@@ -256,13 +273,20 @@ ic_private ssize_t str_prev_ofs(const char* s, ssize_t pos, ssize_t* width) {
                 break;  // continue while follower
             }
             ofs++;
+            if (strict && ofs >= 4) {
+                break;
+            }
         }
         // In a caret buffer, followers belong to a character only after a lead byte.
         // Otherwise the last byte is a stray byte with its own glyph.
-        if (ofs > 1 && caret_buffer_end(s + pos - 1) != NULL &&
-            ((uint8_t)s[pos - ofs] < 0xC0 ||
-             ofs - 1 > utf8_follower_count((uint8_t)s[pos - ofs]))) {
-            ofs = 1;
+        if (ofs > 1 && strict) {
+            unicode_codepoint_t codepoint = 0;
+            ssize_t bytes_read = 0;
+            const bool valid =
+                unicode_decode_utf8((const uint8_t*)(s + pos - ofs), ofs, &codepoint, &bytes_read);
+            if (!valid || bytes_read != ofs) {
+                ofs = 1;
+            }
         }
     }
     if (width != NULL) {

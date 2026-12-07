@@ -223,7 +223,7 @@ bool unicode_decode_utf8(const uint8_t* data, ssize_t length, unicode_codepoint_
         return true;
     }
 
-    if ((c0 & 0xF8) == 0xF0) {
+    if ((c0 & 0xF8) == 0xF0 && c0 <= 0xF4) {
         if (length < 4) {
             goto invalid_sequence;
         }

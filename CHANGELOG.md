@@ -61,6 +61,9 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ### Fixed
 
+- Retry interrupted waits for child processes during shell and subshell exit.
+- Display malformed UTF-8 bytes individually in the editor and preserve their original values when the command runs.
+- Preserve control bytes in `PS4` and match directory names literally in trace prefix and suffix patterns.
 - Split expanded fields on whole UTF-8 characters in `IFS`. Quoted `"$*"` uses the first complete character between parameters.
 - Honor ANSI-C quotes inside prefix and suffix removal patterns, including when double quotes surround the expansion.
 - Resume a stopped non-interactive shell after `SIGCONT` even when the terminal stop arrived during a foreground command.

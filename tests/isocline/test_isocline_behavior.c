@@ -214,6 +214,22 @@ static bool test_caret_control_widths(void) {
                 "moving back should take the stray byte alone");
     EXPECT_TRUE(sbuf_prev(input, 2, &width) == 0 && width == 1,
                 "moving back over e acute should take both bytes");
+    sbuf_replace(input, "\xe2\x9b");
+    EXPECT_TRUE(sbuf_prev(input, 2, &width) == 1 && width == 4,
+                "Left should cross only the last byte of an incomplete UTF-8 character");
+    (void)sbuf_delete_char_before(input, 2);
+    EXPECT_TRUE(strcmp(sbuf_string(input), "\xe2") == 0,
+                "Backspace should preserve the incomplete lead byte");
+    sbuf_replace(input, "\xf5\x80\x80\x80\x80");
+    EXPECT_TRUE(sbuf_next(input, 0, &width) == 1 && width == 4,
+                "an above-range UTF-8 lead should display as one byte in caret mode");
+    EXPECT_TRUE(sbuf_next(input, 1, &width) == 2 && width == 4,
+                "a follower after an invalid lead should remain its own glyph");
+    EXPECT_TRUE(sbuf_prev(input, 5, &width) == 4 && width == 4,
+                "backward caret movement should treat a long follower run as stray bytes");
+    static const char malformed_followers[] = "\xf5\x80\x80\x80\x80";
+    EXPECT_TRUE(str_prev_ofs(malformed_followers, 5, NULL) == 5,
+                "non-caret backward movement should keep its existing follower scan");
     sbuf_free(input);  // also leaves the caret registry
     return true;
 }
@@ -1638,6 +1654,9 @@ static bool test_unicode_decode_utf8_invalid_sequences(void) {
     static const uint8_t overlong_four[] = {0xF0, 0x80, 0x80, 0x80};
     static const uint8_t surrogate_half[] = {0xED, 0xA0, 0x80};
     static const uint8_t too_large[] = {0xF4, 0x90, 0x80, 0x80};
+    static const uint8_t above_max_f5[] = {0xF5, 0x80, 0x80, 0x80};
+    static const uint8_t above_max_f6[] = {0xF6, 0x80, 0x80, 0x80};
+    static const uint8_t above_max_f7[] = {0xF7, 0x80, 0x80, 0x80};
     static const uint8_t bad_continuation[] = {0xE2, 0x28, 0xA1};
     static const uint8_t truncated_three[] = {0xE2};
 
@@ -1648,6 +1667,9 @@ static bool test_unicode_decode_utf8_invalid_sequences(void) {
         {overlong_four, (ssize_t)sizeof(overlong_four), 0xF0},
         {surrogate_half, (ssize_t)sizeof(surrogate_half), 0xED},
         {too_large, (ssize_t)sizeof(too_large), 0xF4},
+        {above_max_f5, (ssize_t)sizeof(above_max_f5), 0xF5},
+        {above_max_f6, (ssize_t)sizeof(above_max_f6), 0xF6},
+        {above_max_f7, (ssize_t)sizeof(above_max_f7), 0xF7},
         {bad_continuation, (ssize_t)sizeof(bad_continuation), 0xE2},
         {truncated_three, (ssize_t)sizeof(truncated_three), 0xE2},
     };

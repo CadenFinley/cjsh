@@ -1127,18 +1127,16 @@ Exec::Exec()
 // finish bounded nonblocking zombie cleanup and release our terminal descriptor.
 // the Shell shutdown path handles signaling or abandoning managed jobs beforehand.
 Exec::~Exec() {
-    int status = 0;
-    int zombie_count = 0;
+    int attempts = 0;
     const int max_cleanup_iterations = 50;
-    while (zombie_count < max_cleanup_iterations) {
-        pid_t reap_pid = waitpid(-1, &status, WNOHANG);
-        if (reap_pid <= 0) {
+    for (; attempts < max_cleanup_iterations; ++attempts) {
+        const pid_t reaped = waitpid(-1, nullptr, WNOHANG);
+        if (reaped == 0 || (reaped < 0 && errno != EINTR)) {
             break;
         }
-        zombie_count++;
     }
 
-    if (zombie_count >= max_cleanup_iterations) {
+    if (attempts == max_cleanup_iterations) {
         print_error({ErrorType::RUNTIME_ERROR,
                      ErrorSeverity::WARNING,
                      "exec",

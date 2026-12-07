@@ -37,6 +37,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/types.h>
+#include <sys/wait.h>
+#include <termios.h>
 #include <unistd.h>
 #include "common.h"
 
@@ -114,8 +116,53 @@ int main(int argc, char** argv) {
     // Allow the Python PTY peer to be scheduled between query and response on
     // busy CI runners. Incomplete escape sequences still time out promptly.
     tty_set_esc_delay(tty, 1000, 100);
-    if (strcmp(scenario, "query") == 0 || strcmp(scenario, "osc") == 0 ||
-        strcmp(scenario, "osc-late") == 0) {
+    if (strcmp(scenario, "background") == 0) {
+        if (!tty_start_raw(tty)) {
+            return 6;
+        }
+        (void)signal(SIGTTOU, SIG_IGN);
+        int release_pipe[2];
+        if (pipe(release_pipe) != 0) {
+            return 7;
+        }
+        const pid_t helper = fork();
+        if (helper < 0) {
+            return 8;
+        }
+        if (helper == 0) {
+            (void)close(release_pipe[1]);
+            (void)setpgid(0, 0);
+            char byte;
+            while (read(release_pipe[0], &byte, 1) < 0 && errno == EINTR) {
+            }
+            _exit(0);
+        }
+        (void)close(release_pipe[0]);
+        (void)setpgid(helper, helper);
+        struct termios cooked;
+        if (tcgetattr(STDIN_FILENO, &cooked) != 0) {
+            return 11;
+        }
+        cooked.c_lflag |= ICANON | ECHO;
+        if (tcsetattr(STDIN_FILENO, TCSANOW, &cooked) != 0 ||
+            tcsetpgrp(STDIN_FILENO, helper) != 0) {
+            return 12;
+        }
+        (void)write(STDERR_FILENO, "BACKGROUND_READY\n", 17);
+        (void)raise(SIGSTOP);
+        struct termios resumed;
+        const int modes_ok = tcgetattr(STDIN_FILENO, &resumed) == 0 &&
+                             (resumed.c_lflag & (ICANON | ECHO)) == (ICANON | ECHO);
+        const int owner_ok = tcgetpgrp(STDIN_FILENO) == helper;
+        (void)printf("BACKGROUND:%d:%d\n", modes_ok, owner_ok);
+        (void)fflush(stdout);
+        (void)tcsetpgrp(STDIN_FILENO, getpgrp());
+        (void)close(release_pipe[1]);
+        (void)waitpid(helper, NULL, 0);
+        tty_free(tty);
+        return modes_ok && owner_ok ? 0 : 13;
+    } else if (strcmp(scenario, "query") == 0 || strcmp(scenario, "osc") == 0 ||
+               strcmp(scenario, "osc-late") == 0) {
         term_t* term = term_new(&memory, tty, true, true, STDOUT_FILENO);
         if (term == NULL) {
             return 4;

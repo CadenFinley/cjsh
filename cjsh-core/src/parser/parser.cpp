@@ -669,11 +669,11 @@ bool Parser::is_env_assignment(const std::string& command, std::string& var_name
 // retain text for each logical-list member without expanding it. the operator
 // stored on a member determines whether its successor runs, allowing evaluation
 // to defer side effects until after short-circuit selection.
-void Parser::expand_env_vars(std::string& arg) {
+void Parser::expand_env_vars(std::string& arg, const PromptLiterals* literals) {
     if (!variableExpander) {
         variableExpander = std::make_unique<VariableExpander>(shell, env_vars);
     }
-    variableExpander->expand_env_vars(arg);
+    variableExpander->expand_env_vars(arg, literals);
 }
 
 long long Parser::evaluate_arithmetic(const std::string& expr) {

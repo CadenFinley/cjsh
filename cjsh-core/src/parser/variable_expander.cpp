@@ -29,11 +29,14 @@
 #include "variable_expander.h"
 
 #include <cctype>
+#include <charconv>
 #include <cstddef>
 #include <filesystem>
 #include <functional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
+#include <system_error>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -57,6 +60,57 @@ std::string trim_command_output(std::string value) {
 }
 
 }  // namespace
+
+PromptLiterals::PromptLiterals(std::string_view source) {
+    while (source.find(prefix_) != std::string_view::npos) {
+        prefix_.append(prefix_.size(), '_');
+    }
+}
+
+void PromptLiterals::append(std::string& source, std::string value) {
+    source += prefix_ + std::to_string(values_.size()) + '\x1e';
+    values_.push_back(std::move(value));
+}
+
+bool PromptLiterals::contains(std::string_view source) const {
+    return source.find(prefix_) != std::string_view::npos;
+}
+
+const std::string* PromptLiterals::consume(std::string_view source, size_t& offset) const {
+    if (source.compare(offset, prefix_.size(), prefix_) != 0) {
+        return nullptr;
+    }
+    size_t index = 0;
+    const char* end = source.data() + source.size();
+    const auto parsed = std::from_chars(source.data() + offset + prefix_.size(), end, index);
+    if (parsed.ec != std::errc{} || parsed.ptr == end || *parsed.ptr != '\x1e' ||
+        index >= values_.size()) {
+        return nullptr;
+    }
+    offset = static_cast<size_t>(parsed.ptr - source.data());
+    return &values_[index];
+}
+
+std::string PromptLiterals::render(std::string_view source, bool arithmetic) const {
+    std::string result;
+    for (size_t i = 0; i < source.size(); ++i) {
+        if (const auto* value = consume(source, i)) {
+            if (arithmetic) {
+                // Accept only whole integers so path bytes cannot introduce operators.
+                long long number = 0;
+                const auto end = value->data() + value->size();
+                const auto parsed = std::from_chars(value->data(), end, number);
+                result +=
+                    parsed.ec == std::errc{} && parsed.ptr == end ? std::to_string(number) : "0";
+            } else {
+                result += *value;
+            }
+        } else {
+            result += source[i];
+        }
+    }
+    return result;
+}
 
 VariableExpander::VariableExpander(Shell* shell,
                                    const std::unordered_map<std::string, std::string>& env_vars)
@@ -145,8 +199,9 @@ std::string VariableExpander::resolve_parameter_value(const std::string& var_nam
     return value;
 }
 
-void VariableExpander::expand_env_vars(std::string& arg) {
-    if (arg.find('$') == std::string::npos) {
+void VariableExpander::expand_env_vars(std::string& arg, const PromptLiterals* literals,
+                                       bool pattern) {
+    if (!literals && arg.find('$') == std::string::npos) {
         return;
     }
     std::string result;
@@ -157,8 +212,37 @@ void VariableExpander::expand_env_vars(std::string& arg) {
     var_name.reserve(64);
 
     for (size_t i = 0; i < arg.length(); ++i) {
+        if (literals) {
+            if (const auto* literal = literals->consume(arg, i)) {
+                if (in_var) {
+                    result += resolve_parameter_value(var_name);
+                    in_var = false;
+                }
+                for (const char ch : *literal) {
+                    if (pattern &&
+                        std::string_view("/*?[]\\\"'+@!()|").find(ch) != std::string_view::npos) {
+                        result += '\\';
+                    }
+                    result += ch;
+                }
+                continue;
+            }
+        }
+        const size_t before = result.size();
         if (try_append_arithmetic_expansion(
-                arg, i, result, [this](std::string& s) { expand_env_vars(s); }, false)) {
+                arg, i, result,
+                [&](std::string& expr) {
+                    if (literals && literals->contains(expr)) {
+                        expr = literals->render(expr, true);
+                    }
+                    expand_env_vars(expr);
+                },
+                false)) {
+            // Invalid arithmetic returns template text. Restore its literal parts once.
+            const auto appended = std::string_view(result).substr(before);
+            if (literals && literals->contains(appended)) {
+                result.replace(before, appended.size(), literals->render(appended, false));
+            }
             continue;
         }
 
@@ -177,17 +261,32 @@ void VariableExpander::expand_env_vars(std::string& arg) {
                 std::string param_expr = arg.substr(start, end - start);
                 std::string value;
 
-                if (!config::is_posix_mode() && (param_expr.find(':') != std::string::npos ||
-                                                 param_expr.find('-') != std::string::npos)) {
+                const bool has_literals = literals && literals->contains(param_expr);
+                if (!has_literals && !config::is_posix_mode() &&
+                    (param_expr.find(':') != std::string::npos ||
+                     param_expr.find('-') != std::string::npos)) {
                     value = expand_parameter_with_default(
                         param_expr,
                         [this](const std::string& name) { return get_variable_value(name); },
-                        [this](std::string& val) { expand_env_vars(val); });
+                        [this, literals, pattern](std::string& val) {
+                            expand_env_vars(val, literals, pattern);
+                        });
                 } else {
                     if ((shell != nullptr) && (shell->get_interpreter() != nullptr)) {
                         try {
-                            value =
-                                shell->get_interpreter()->expand_parameter_expression(param_expr);
+                            auto* interpreter = shell->get_interpreter();
+                            if (has_literals) {
+                                auto expand = [&](std::string word, bool as_pattern) {
+                                    expand_env_vars(word, literals, as_pattern);
+                                    return word;
+                                };
+                                value = interpreter->expand_parameter_expression(
+                                    param_expr, false,
+                                    [&](const std::string& word) { return expand(word, pattern); },
+                                    1, [&](const std::string& word) { return expand(word, true); });
+                            } else {
+                                value = interpreter->expand_parameter_expression(param_expr);
+                            }
                         } catch (...) {
                             if (config::is_posix_mode()) {
                                 throw;

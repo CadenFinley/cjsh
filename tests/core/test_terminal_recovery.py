@@ -30,11 +30,13 @@
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 from pathlib import Path
 import shlex
 import signal
+import struct
 import sys
 import tempfile
 import termios
@@ -205,6 +207,42 @@ class TerminalRecoveryTests(unittest.TestCase):
         start = len(session.output)
         session.write(b"\x01e\r")
         session.wait_for(b"resumed-ok\r\n", start)
+
+    def test_continue_redraws_input_after_resize_while_stopped(self) -> None:
+        session = IdleHookSession(self.binary, self.directory.name, terminal_size=(24, 100))
+        self.addCleanup(session.close)
+        session.wait_for_prompt(0)
+        tty_file = Path(self.directory.name) / "tty-path"
+        tty_probe = Path(self.directory.name) / "tty_path.py"
+        tty_probe.write_text(
+            "import os, sys\nopen(sys.argv[1], 'w').write(os.ttyname(0))\n",
+            encoding="utf-8",
+        )
+        session.run_command(shlex.join([sys.executable, str(tty_probe), str(tty_file)]).encode())
+        output_fd = os.open(tty_file.read_text(), os.O_WRONLY | os.O_NOCTTY)
+        self.addCleanup(os.close, output_fd)
+        start = len(session.output)
+        session.write(b"cho resize-ok")
+        session.wait_for(b"cho resize-ok", start)
+        os.kill(session.pid, signal.SIGSTOP)
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            session.pump()
+            waited, status = os.waitpid(session.pid, os.WNOHANG | os.WUNTRACED)
+            if waited == session.pid and os.WIFSTOPPED(status):
+                self.assertEqual(os.WSTOPSIG(status), signal.SIGSTOP)
+                break
+        else:
+            self.fail("cjsh did not suspend before the terminal resize")
+        fcntl.ioctl(session.fd, termios.TIOCSWINSZ, struct.pack("HHHH", 18, 48, 0, 0))
+        start = len(session.output)
+        os.write(output_fd, b"parent-output-on-tty\r\n")
+        session.wait_for(b"parent-output-on-tty", start)
+        start = len(session.output)
+        os.kill(session.pid, signal.SIGCONT)
+        session.wait_for_normalized(b"cjsh> cho resize-ok", start)
+        session.write(b"\x01e\r")
+        session.wait_for(b"resize-ok\r\n", start)
 
     def run_job_control_shell(self, script: str) -> bytes:
         """Run `script` in `cjsh -i -m` on a new terminal, then report the foreground."""

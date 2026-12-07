@@ -136,6 +136,16 @@ Prompt templates use familiar POSIX/Bash escapes. CJ's Shell expands the followi
 
 All escape processing happens before markup is interpreted.
 
+## Trace Prefixes
+
+When `set -x` is active, cjsh expands `PS4` before it prints each command. In both dialects,
+directory and Git escapes contribute literal text, including inside a prefix or suffix removal pattern.
+This example removes the working directory's basename from the end of `$PWD`.
+
+```bash
+PS4='${PWD%\W}> '
+```
+
 ## Right-Aligned Prompt and Continuation Lines
 
 - `RPS1` (preferred) or `RPROMPT` controls the inline right prompt. Markup and escapes work the

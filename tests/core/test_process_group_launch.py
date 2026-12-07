@@ -112,6 +112,19 @@ print('launched', flush=True)
                 self.assertIn("failed to set process group", result.stderr)
                 self.assertIn("Operation not permitted", result.stderr)
 
+    def test_cleanup_retries_interrupted_wait(self) -> None:
+        preload = "DYLD_INSERT_LIBRARIES" if sys.platform == "darwin" else "LD_PRELOAD"
+        env = {**os.environ, preload: self.injector, "HOME": str(self.root)}
+        for name in ("parent", "subshell"):
+            with self.subTest(name=name):
+                marker = self.root / name
+                command = "export CJSH_TEST_CLEANUP_RETRY_FILE=" + shlex.quote(str(marker))
+                if name == "subshell":
+                    command = f"({command})"
+                subprocess.run([self.binary, "--no-source", "--minimal", "-c", command],
+                               env=env, check=True, timeout=5)
+                self.assertTrue(marker.exists(), f"{name} cleanup stopped after EINTR")
+
     def test_file_scanning_function_preserves_counts(self) -> None:
         sample = self.root / "sample"
         sample.write_text("one\ntwo\n", encoding="utf-8")
