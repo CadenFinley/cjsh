@@ -96,6 +96,8 @@ to `-c` strings, script files, and scripts on standard input.
 
 If a redirection on a foreground brace group fails, the shell skips the group and returns status 1.
 During interactive startup, Ctrl-C in a command substitution also cancels the enclosing command and its redirections.
+An untrapped TERM or HUP stops an active command or process substitution and its jobs.
+This includes background commands and children of external programs in the substitution’s process group.
 
 The shell reads and runs one complete command at a time, as bash and dash do. A
 complete command ends at a newline that is not inside a quote, a substitution, or a

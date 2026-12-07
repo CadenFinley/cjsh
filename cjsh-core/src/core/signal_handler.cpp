@@ -28,6 +28,7 @@
 
 #include "signal_handler.h"
 
+#include <fcntl.h>
 #include <signal.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -100,7 +101,11 @@ SignalHandler* SignalHandler::instance() {
 // specific action, such as child reaping, for its owning waiter.
 namespace {
 volatile sig_atomic_t substitution_pid = 0;
-}
+volatile sig_atomic_t substitution_owner = 0;
+volatile sig_atomic_t substitution_parent = 0;
+volatile sig_atomic_t substitution_tty = -1;
+volatile sig_atomic_t previous_foreground = 0;
+}  // namespace
 
 volatile sig_atomic_t SignalHandler::s_sigint_received = 0;
 volatile sig_atomic_t SignalHandler::s_startup_interrupt_received = 0;
@@ -334,6 +339,10 @@ void SignalHandler::finish_shutdown() {
     // re-raise after cleanup so the parent can observe signal death rather than
     // only a numeric exit code. _exit is the fallback if delivery does not end us.
     (void)fflush(nullptr);
+    terminate_by_signal(signum);
+}
+
+void SignalHandler::terminate_by_signal(int signum) {
     (void)signal(signum, SIG_DFL);
     sigset_t mask{};
     sigemptyset(&mask);
@@ -678,14 +687,80 @@ void SignalHandler::prepare_substitution_child() {
     // The parent owns the jobs that existed before the fork.
     shell->executor->abandon_all_child_processes();
     substitution_pid = getpid();
+    if (substitution_owner == 0) {
+        substitution_owner = substitution_pid;
+        substitution_parent = getppid();
+    }
     s_sighup_received = 0;
     s_sigterm_received = 0;
-    for (const int signum : {SIGHUP, SIGTERM}) {
+    for (const int signum : {SIGHUP, SIGTERM, SIGINT, SIGQUIT}) {
         if (!child_ignored(signum)) {
             unobserve_signal(signum);
             install_signal_handler(signum, nullptr);
         }
     }
+}
+
+bool SubstitutionTerminal::give_to(pid_t group, pid_t previous) {
+    if (fd_ >= 0) {
+        return true;
+    }
+    const int terminal = open("/dev/tty", O_RDWR | O_NOCTTY | O_CLOEXEC);
+    if (terminal < 0) {
+        return false;
+    }
+    if (tcgetpgrp(terminal) == previous && tcsetpgrp(terminal, group) == 0) {
+        fd_ = terminal;
+        previous_ = previous;
+        group_ = group;
+        substitution_tty = terminal;
+        previous_foreground = previous;
+        return true;
+    }
+    (void)close(terminal);
+    return false;
+}
+
+SubstitutionTerminal::~SubstitutionTerminal() {
+    if (fd_ >= 0) {
+        SignalMask mask({SIGTTOU, SIGINT, SIGQUIT, SIGHUP, SIGTERM});
+        if (getpid() == group_) {
+            if (tcgetpgrp(fd_) == group_) {
+                (void)tcsetpgrp(fd_, previous_);
+            }
+            (void)setpgid(0, previous_);
+            substitution_tty = -1;
+        }
+        (void)close(fd_);
+    }
+}
+
+bool SignalHandler::owns_substitution_group() {
+    return substitution_owner != 0 && substitution_owner == getpid() &&
+           getpgrp() != substitution_owner;
+}
+
+pid_t SignalHandler::fork_substitution_member(SubstitutionTerminal* terminal) {
+    if (!owns_substitution_group()) {
+        return fork();
+    }
+    // Children inherit an owned group. The worker receives interrupts with the calling shell.
+    const pid_t original_group = getpgrp();
+    SignalMask mask({SIGINT, SIGQUIT, SIGHUP, SIGTERM, SIGTTOU});
+    if (setpgid(0, 0) < 0) {
+        return -1;
+    }
+    const bool owns_terminal =
+        terminal != nullptr && terminal->give_to(substitution_owner, original_group);
+    const pid_t pid = fork();
+    const int fork_error = errno;
+    if (pid != 0 && !owns_terminal && setpgid(0, original_group) < 0) {
+        // The original group vanished while its shell was exiting.
+        (void)kill(-substitution_owner, SIGKILL);
+        _exit(128 + SIGHUP);
+    }
+    errno = fork_error;
+    return pid;
 }
 
 bool SignalHandler::in_substitution() {
@@ -702,10 +777,21 @@ void SignalHandler::prepare_nested_substitution_child() {
 // evaluation here. record work and wake readline where needed; child defaults and
 // immediate non-interactive interrupt/quit exits are handled directly below.
 void SignalHandler::signal_handler(int signum) {
+    if ((signum == SIGINT || signum == SIGQUIT || signum == SIGCONT || signum == SIGTSTP) &&
+        owns_substitution_group()) {
+        (void)kill(-substitution_owner, signum);
+    }
+    // The terminal sent the signal to the foreground job. Notify its waiting shell.
+    if ((signum == SIGINT || signum == SIGQUIT) && substitution_tty >= 0 &&
+        substitution_owner == getpid() && getppid() == substitution_parent &&
+        tcgetpgrp(substitution_tty) == substitution_owner) {
+        (void)tcsetpgrp(substitution_tty, previous_foreground);
+        (void)kill(substitution_parent, signum);
+    }
     // a child still carrying this handler must not mutate the parent's copied
     // shell state. restore the signal's default action and deliver it again.
     if (is_forked_child() &&
-        !((signum == SIGHUP || signum == SIGTERM) && getpid() == substitution_pid)) {
+        ((signum != SIGHUP && signum != SIGTERM) || getpid() != substitution_pid)) {
         struct sigaction sa{};
         sa.sa_handler = SIG_DFL;
         sigemptyset(&sa.sa_mask);

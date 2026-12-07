@@ -85,6 +85,20 @@ struct SignalState {
     struct sigaction original_action{};
 };
 
+class SubstitutionTerminal {
+   public:
+    SubstitutionTerminal() = default;
+    ~SubstitutionTerminal();
+    SubstitutionTerminal(const SubstitutionTerminal&) = delete;
+    SubstitutionTerminal& operator=(const SubstitutionTerminal&) = delete;
+    bool give_to(pid_t group, pid_t previous);
+
+   private:
+    int fd_ = -1;
+    pid_t previous_ = -1;
+    pid_t group_ = -1;
+};
+
 class SignalHandler {
    public:
     SignalHandler();
@@ -100,7 +114,10 @@ class SignalHandler {
     static bool has_pending_termination_signal();
     static int pending_exit_signal();
     static void prepare_substitution_child();
+    static pid_t fork_substitution_member(SubstitutionTerminal* terminal = nullptr);
     static bool in_substitution();
+    static bool owns_substitution_group();
+    [[noreturn]] static void terminate_by_signal(int signum);
     static void prepare_nested_substitution_child();
     static bool take_pending_sigint();
     static void note_startup_interrupt();

@@ -38,6 +38,7 @@
 #include <sys/wait.h>
 #include <sysexits.h>
 #include <termios.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -102,7 +103,7 @@ void flush_standard_streams_before_fork() {
     (void)std::fflush(nullptr);
 }
 
-pid_t fork_command_child() {
+pid_t fork_command_child(SubstitutionTerminal* terminal = nullptr) {
     // a signal can arrive before fork finishes restoring the child's runtime.
     // keep it pending until reset_child_signals installs the command's defaults;
     // inherited handlers (including raise on macOS) are not safe in that window.
@@ -113,7 +114,7 @@ pid_t fork_command_child() {
         return -1;
     }
 
-    const pid_t pid = fork();
+    const pid_t pid = SignalHandler::fork_substitution_member(terminal);
     const int fork_errno = errno;
     if (pid != 0) {
         (void)sigprocmask(SIG_SETMASK, &previous_mask, nullptr);
@@ -718,6 +719,7 @@ ProcessSubstitutionResources setup_process_substitutions(
 
                 int result = 0;
                 try {
+                    (void)shell->set_job_control_enabled(false);
                     SignalHandler::prepare_substitution_child();
                     result = read_exit_code_or(substitution.execute());
                 } catch (...) {
@@ -769,6 +771,40 @@ ProcessSubstitutionResources setup_process_substitutions(
 // such as the SIGCHLD processing, can reap the child first. Its ID can then belong to
 // another process. A child that is not reaped keeps its ID, so the check must come first.
 // The main thread does all such reaping, so no reap can come between the check and kill.
+void signal_substitution(pid_t pid, int signum) {
+    siginfo_t status{};
+    const auto owns_child = [&] {
+        int result;
+        do {
+            result = waitid(P_PID, static_cast<id_t>(pid), &status, WEXITED | WNOHANG | WNOWAIT);
+        } while (result < 0 && errno == EINTR);
+        return result == 0;
+    };
+    if (!owns_child()) {
+        return;
+    }
+
+    // Keep the child waitable until its group finishes. Its PID reserves the group ID.
+    (void)kill(-pid, signum);
+    if (status.si_pid == 0 && getpgid(pid) != pid) {
+        (void)kill(pid, signum);
+    }
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(100);
+    while (owns_child()) {
+        if (status.si_pid != 0 && kill(-pid, 0) < 0 && errno == ESRCH) {
+            return;
+        }
+        if (std::chrono::steady_clock::now() >= deadline) {
+            (void)kill(-pid, SIGKILL);
+            if (status.si_pid == 0) {
+                (void)kill(pid, SIGKILL);
+            }
+            return;
+        }
+        (void)poll(nullptr, 0, 2);
+    }
+}
+
 void stop_substitution_child(pid_t pid) {
     if (pid <= 0) {
         return;
@@ -788,11 +824,18 @@ void stop_substitution_child(pid_t pid) {
         }
     };
 
+    const int pending = SignalHandler::pending_exit_signal();
+    const int signum = pending != 0 ? pending : SignalHandler::termination_signal();
+    if (signum == SIGHUP || signum == SIGTERM) {
+        signal_substitution(pid, signum);
+    }
     if (has_exited()) {
         return;
     }
 
-    (void)kill(pid, SIGTERM);
+    if (signum != SIGHUP && signum != SIGTERM) {
+        (void)kill(pid, SIGTERM);
+    }
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(100);
     while (std::chrono::steady_clock::now() < deadline) {
         if (has_exited()) {
@@ -885,6 +928,9 @@ void cleanup_process_substitutions(ProcessSubstitutionResources& resources,
         }
         int status = 0;
         while (waitpid(pid, &status, 0) == -1 && errno == EINTR) {
+            if (const int signum = SignalHandler::pending_exit_signal()) {
+                signal_substitution(pid, signum);
+            }
         }
     }
 
@@ -1287,7 +1333,8 @@ int Exec::execute_prepared_command_sync(cjsh_env::PreparedCommand command,
 
     auto launch_barrier = make_launch_barrier(monitor_mode && shell_is_interactive, shell_terminal);
 
-    pid_t pid = fork_command_child();
+    SubstitutionTerminal terminal;
+    pid_t pid = fork_command_child(&terminal);
 
     if (pid == -1) {
         set_error(ErrorType::RUNTIME_ERROR, cmd_args_value.empty() ? "unknown" : cmd_args_value[0],
@@ -1460,6 +1507,7 @@ int Exec::execute_prepared_command_async(cjsh_env::PreparedCommand command) {
 // process; multi-stage pipelines run members in children connected by pipes.
 int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
     const auto& commands = input_commands;
+    SubstitutionTerminal terminal;
     ActiveLineScope single_command_line(commands.size() == 1 && commands[0].source_line > 0
                                             ? commands[0].source_line
                                             : ActiveLineScope::current_line());
@@ -1631,7 +1679,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
         auto launch_barrier =
             make_launch_barrier(monitor_mode && shell_is_interactive, shell_terminal);
 
-        pid_t pid = fork_command_child();
+        pid_t pid = fork_command_child(commands.back().background ? nullptr : &terminal);
 
         if (pid == -1) {
             cleanup_process_substitutions(proc_resources, true);
@@ -1880,7 +1928,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                 return finalize_exit(1);
             }
 
-            pid_t pid = fork_command_child();
+            pid_t pid = fork_command_child(commands.back().background ? nullptr : &terminal);
 
             if (pid == -1) {
                 std::string cmd_name = cmd.args.empty() ? "unknown" : cmd.args[0];
@@ -2280,11 +2328,16 @@ namespace {
 pid_t g_capture_child = 0;
 pid_t g_capture_parent = 0;
 
-pid_t wait_for_substitution(pid_t pid, int* status, bool private_group) {
+pid_t wait_for_substitution(pid_t pid, int* status) {
     ForegroundWait foreground_wait;
     SignalMask mask({SIGCHLD, SIGHUP, SIGTERM});
     int forwarded = 0;
     for (;;) {
+        if (const int signum = SignalHandler::pending_exit_signal();
+            signum && signum != forwarded) {
+            signal_substitution(pid, signum);
+            forwarded = signum;
+        }
         const pid_t waited = waitpid(pid, status, WNOHANG);
         if (waited == pid) {
             ForegroundWait::child_finished(*status);
@@ -2292,11 +2345,6 @@ pid_t wait_for_substitution(pid_t pid, int* status, bool private_group) {
         }
         if (waited < 0 && errno != EINTR) {
             return waited;
-        }
-        if (const int signum = SignalHandler::pending_exit_signal();
-            signum && signum != forwarded) {
-            (void)kill(private_group ? -pid : pid, signum);
-            forwarded = signum;
         }
         // Unblock signals atomically with the wait. A child can close stdout before it exits.
         // Some forked shells use the default SIGCHLD disposition and need the timeout.
@@ -2340,7 +2388,8 @@ CommandOutput execute_with_stdout_capture_impl(const std::function<int()>& child
     const bool private_group =
         (shell && shell->is_job_control_enabled()) || static_cast<bool>(cancellation_callback);
     const pid_t parent_pid = getpid();
-    pid_t pid = fork();
+    SubstitutionTerminal terminal;
+    pid_t pid = SignalHandler::fork_substitution_member(&terminal);
     if (pid == -1) {
         cjsh_filesystem::close_pipe(pipefd);
         cjsh_filesystem::close_pipe(stderr_pipefd);
@@ -2426,7 +2475,7 @@ CommandOutput execute_with_stdout_capture_impl(const std::function<int()>& child
             }
         }
         cjsh_filesystem::safe_close(pipefd[0]);
-        if (wait_for_substitution(pid, &status, private_group) == -1) {
+        if (wait_for_substitution(pid, &status) == -1) {
             return result;
         }
     } else {
@@ -2437,29 +2486,30 @@ CommandOutput execute_with_stdout_capture_impl(const std::function<int()>& child
         auto last_progress = std::chrono::steady_clock::now();
         const short events = POLLIN | POLLHUP | POLLERR;
         std::array<pollfd, 2> descriptors{{{pipefd[0], events, 0}, {stderr_pipefd[0], events, 0}}};
-        bool child_reaped = false;
+        bool child_exited = false;
         bool io_failed = false;
         bool cancellation_requested = false;
         bool termination_forwarded = false;
 
         // child exit and pipe EOF are separate events: descendants may still hold
         // writers open, and buffered output can remain after the direct child exits.
-        while (descriptors[0].fd >= 0 || descriptors[1].fd >= 0 || !child_reaped) {
+        while (descriptors[0].fd >= 0 || descriptors[1].fd >= 0 || !child_exited) {
             if (const int signum = SignalHandler::pending_exit_signal();
-                signum && !child_reaped && !termination_forwarded) {
-                (void)kill(private_group ? -pid : pid, signum);
+                signum && !termination_forwarded) {
+                signal_substitution(pid, signum);
                 termination_forwarded = true;
             }
-            if ((!child_reaped && cancellation_callback && cancellation_callback()) ||
+            if ((!child_exited && cancellation_callback && cancellation_callback()) ||
                 (!cancellation_requested && startup_cancellable &&
                  SignalHandler::startup_interrupted())) {
                 cancellation_requested = true;
-                if (kill(-pid, SIGINT) < 0 && !child_reaped) {
+                if (kill(-pid, SIGINT) < 0 && !child_exited) {
                     (void)kill(pid, SIGINT);
                 }
             }
 
-            int poll_result = poll(descriptors.data(), descriptors.size(), interval_ms);
+            int poll_result =
+                poll(descriptors.data(), descriptors.size(), std::min(interval_ms, 100));
             if (poll_result < 0 && errno != EINTR) {
                 io_failed = true;
                 break;
@@ -2493,10 +2543,12 @@ CommandOutput execute_with_stdout_capture_impl(const std::function<int()>& child
                 break;
             }
 
-            if (!child_reaped) {
-                pid_t waited = waitpid(pid, &status, WNOHANG);
-                if (waited == pid) {
-                    child_reaped = true;
+            if (!child_exited) {
+                siginfo_t ended{};
+                const int waited =
+                    waitid(P_PID, static_cast<id_t>(pid), &ended, WEXITED | WNOHANG | WNOWAIT);
+                if (waited == 0 && ended.si_pid == pid) {
+                    child_exited = true;
                 } else if (waited < 0 && errno != EINTR) {
                     io_failed = true;
                     break;
@@ -2504,7 +2556,7 @@ CommandOutput execute_with_stdout_capture_impl(const std::function<int()>& child
             }
 
             auto now = std::chrono::steady_clock::now();
-            if (!child_reaped &&
+            if (!child_exited &&
                 std::chrono::duration_cast<std::chrono::milliseconds>(now - last_progress)
                         .count() >= interval_ms) {
                 if (!cancellation_requested && progress_callback) {
@@ -2517,13 +2569,8 @@ CommandOutput execute_with_stdout_capture_impl(const std::function<int()>& child
         for (const auto& descriptor : descriptors) {
             cjsh_filesystem::safe_close(descriptor.fd);
         }
-        if (!child_reaped) {
-            while (waitpid(pid, &status, 0) < 0) {
-                if (errno != EINTR) {
-                    io_failed = true;
-                    break;
-                }
-            }
+        if (wait_for_substitution(pid, &status) < 0) {
+            io_failed = true;
         }
         if (io_failed) {
             return result;
@@ -2598,7 +2645,7 @@ void exit_child_after_exception() noexcept {
 
 pid_t wait_for_child(pid_t pid, int* status) {
     if (SignalHandler::in_substitution()) {
-        return wait_for_substitution(pid, status, false);
+        return wait_for_substitution(pid, status);
     }
     ForegroundWait foreground_wait;
     for (;;) {

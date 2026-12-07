@@ -530,7 +530,8 @@ VariableManager& ShellScriptInterpreter::get_variable_manager() {
 // evaluate a parenthesized body in a forked copy of shell state. the parent sees
 // its status, not variable or directory mutations made while running the body.
 int ShellScriptInterpreter::execute_subshell_body(cjsh::FunctionRef<int()> body) {
-    pid_t pid = fork();
+    SubstitutionTerminal terminal;
+    pid_t pid = SignalHandler::fork_substitution_member(&terminal);
     if (pid == 0) {
         // without job control, stay in the shell's group so a group SIGINT reaches us.
         if (shell->is_job_control_enabled() && setpgid(0, 0) < 0) {

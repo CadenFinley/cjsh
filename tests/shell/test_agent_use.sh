@@ -43,6 +43,46 @@ import unittest
 CJSH = str(Path(sys.argv.pop()).resolve())
 
 
+def session_process_groups(session_id):
+    if sys.platform.startswith("linux"):
+        processes = []
+        for path in Path("/proc").glob("[0-9]*/stat"):
+            try:
+                state = path.read_bytes().rsplit(b") ", 1)[1][:1]
+                processes.append((int(path.parent.name), state == b"Z"))
+            except (OSError, IndexError):
+                continue
+    else:
+        result = subprocess.run(["ps", "-axo", "pid=,stat="], capture_output=True,
+                                text=True, timeout=2, check=True)
+        processes = [(int(pid), state.startswith("Z")) for pid, state in
+                     (line.split() for line in result.stdout.splitlines())]
+    groups = set()
+    for pid, zombie in processes:
+        try:
+            if not zombie and os.getsid(pid) == session_id:
+                groups.add(os.getpgid(pid))
+        except (ProcessLookupError, PermissionError):
+            pass
+    return groups
+
+
+def kill_session_groups(session_id, timeout=2):
+    deadline = time.monotonic() + timeout
+    while True:
+        groups = session_process_groups(session_id)
+        if not groups:
+            return
+        for pgid in groups:
+            try:
+                os.killpg(pgid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        if time.monotonic() >= deadline:
+            raise AssertionError(f"Processes remain in private session {session_id}: {sorted(groups)}")
+        time.sleep(.02)
+
+
 class AgentUse(unittest.TestCase):
     @contextmanager
     def start(self, args, **env):
@@ -59,11 +99,8 @@ class AgentUse(unittest.TestCase):
         try:
             yield child, home
         finally:
-            child.poll()
-            try:
-                os.killpg(child.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+            kill_session_groups(child.pid)
+            child.wait(timeout=3)
             child.communicate(timeout=3)
 
     def enter_home(self):
@@ -76,10 +113,44 @@ class AgentUse(unittest.TestCase):
             out, err = child.communicate(timeout=4)
             return child.returncode, out, err
 
+    def test_cleanup_kills_private_session_groups(self):
+        home = Path(self.enter_home())
+        marker = home / "worker.pid"
+        fixture = (
+            "import os, pathlib, sys, time\n"
+            "pid = os.fork()\n"
+            "if pid == 0:\n"
+            " os.setpgid(0, 0)\n"
+            " os.close(1); os.close(2)\n"
+            " pathlib.Path(sys.argv[1]).write_text(str(os.getpid()))\n"
+            " while True: time.sleep(1)\n"
+            "while not pathlib.Path(sys.argv[1]).exists(): time.sleep(.01)\n"
+        )
+        child = subprocess.Popen([sys.executable, "-c", fixture, str(marker)],
+                                 cwd=home, stdout=subprocess.PIPE,
+                                 stderr=subprocess.PIPE, start_new_session=True, text=True)
+        try:
+            out, err = child.communicate(timeout=3)
+            self.assertEqual((child.returncode, out, err), (0, "", ""))
+            worker_pid = int(marker.read_text())
+        finally:
+            kill_session_groups(child.pid)
+            child.wait(timeout=1)
+        groups = session_process_groups(child.pid)
+        self.assertFalse(groups, f"Fixture worker {worker_pid} remained active in {groups}")
+
     def test_substitution_signals(self):
         delay = 5
         sleeper = f"""sh -c 'echo "$$ $PPID" > starting; mv starting ready; exec sleep {delay}'"""
-        for command in (f"x=$({sleeper})", f"x=`{sleeper}`", f"echo $({sleeper})",
+        background = 'sleep 5 & echo $! > starting; mv starting ready'
+        grandchild = """sh -c 'sleep 5 & echo "$$ $!" > starting; mv starting ready; wait'"""
+        orphan = """sh -c 'sleep 5 & echo "$!" > starting; mv starting ready'"""
+        redirected_orphan = """sh -c 'sleep 5 >/dev/null & echo $! > starting; mv starting ready'; sleep 5"""
+        stubborn = """sh -c 'trap "" TERM HUP; echo "$$ $PPID" > starting; mv starting ready; exec sleep 5'"""
+        for command in (f"x=$(exec {grandchild})", f"x=$({stubborn})", f"x=$({background})", f"x=$({grandchild})", f"x=`{grandchild}`",
+                        f"cat <({grandchild})", f"x=$({orphan})", f"cat <({orphan})",
+                        f"x=$({redirected_orphan})", f"cat <({redirected_orphan})",
+                        f"x=$({sleeper})", f"x=`{sleeper}`", f"echo $({sleeper})",
                         f"cat <({sleeper})", f"x=$({sleeper} >&-)", f"x=$(x=$({sleeper}))",
                         f"x=$( ( {sleeper} ) )", f"x=$({sleeper} | cat)"):
             for sig in (signal.SIGTERM, signal.SIGHUP):
@@ -91,14 +162,108 @@ class AgentUse(unittest.TestCase):
                         time.sleep(.01)
                     self.assertTrue(ready.exists(), "Substitution missed its startup deadline")
                     pids = [int(pid) for pid in ready.read_text().split()]
+                    worker = os.getpgid(pids[0])
                     start = time.monotonic()
                     child.send_signal(sig)
                     out, err = child.communicate(timeout=delay / 5)
                     self.assertLess(time.monotonic() - start, delay / 5)
                     self.assertEqual((child.returncode, out), (-sig, ""), err)
+                    if worker != child.pid:
+                        with self.assertRaises(ProcessLookupError, msg=f"Worker {worker} remained"):
+                            os.kill(worker, 0)
                     for pid in pids:
+                        if sys.platform.startswith("linux"):
+                            try:
+                                state = Path(f"/proc/{pid}/stat").read_bytes().rsplit(b") ", 1)[1][:1]
+                            except FileNotFoundError:
+                                continue
+                            if state == b"Z" and pid != worker:
+                                continue  # The system reaper owns this exited grandchild.
                         with self.assertRaises(ProcessLookupError, msg=f"PID {pid} survived"):
                             os.kill(pid, 0)
+
+    def test_substitution_sigint_delivery(self):
+        for target_group in (False, True):
+            with self.subTest(target_group=target_group):
+                home = Path(self.enter_home())
+                marker = home / "sleep-ready"
+                tools = home / "tools"
+                tools.mkdir()
+                sleeper = tools / "sleep"
+                sleeper.write_text('#!/bin/sh\n: > "$CJSH_TEST_READY"\nexec /bin/sleep .3\n')
+                sleeper.chmod(0o755)
+                run = self.start(["-c", "x=$(sleep .3); echo after"],
+                                 PATH=f"{tools}:{os.environ.get('PATH', '')}",
+                                 CJSH_TEST_READY=str(marker))
+                with run as (child, _):
+                    deadline = time.monotonic() + 3
+                    while not marker.exists() and time.monotonic() < deadline:
+                        time.sleep(.01)
+                    self.assertTrue(marker.exists(), "Command substitution missed its startup deadline")
+                    if target_group:
+                        os.killpg(child.pid, signal.SIGINT)
+                    else:
+                        child.send_signal(signal.SIGINT)
+                    out, err = child.communicate(timeout=3)
+                    if target_group:
+                        self.assertEqual((child.returncode, out), (-signal.SIGINT, ""), err)
+                    else:
+                        self.assertIn("after\n", out)
+                        self.assertEqual(child.returncode, 0, err)
+
+    def test_substitution_tty_reads(self):
+        import pty
+        import select
+
+        cases = (
+            ("command", "x=$(sh -c 'printf READY >&2; IFS= read -r value < /dev/tty; printf \"%s\" \"$value\"'); printf '<%s>\\n' \"$x\"", b"<typed-command>"),
+            ("process", "cat <(sh -c 'printf READY >&2; IFS= read -r value < /dev/tty; printf \"<%s>\" \"$value\"')", b"<typed-process>"),
+        )
+        for name, command, expected in cases:
+            with self.subTest(entry=name):
+                home = Path(self.enter_home())
+                child_env = dict(os.environ, HOME=str(home),
+                                 CJSH_HISTORY_FILE=str(home / "history"),
+                                 XDG_CONFIG_HOME=str(home / "config"),
+                                 XDG_CACHE_HOME=str(home / "cache"),
+                                 XDG_DATA_HOME=str(home / "data"),
+                                 XDG_STATE_HOME=str(home / "state"))
+                pid, master = pty.fork()
+                if pid == 0:
+                    os.chdir(home)
+                    os.execve(CJSH, [CJSH, "--no-config", "-c", command], child_env)
+                output = bytearray()
+                deadline = time.monotonic() + 4
+                sent = False
+                status = None
+                try:
+                    while time.monotonic() < deadline:
+                        ready, _, _ = select.select([master], [], [], .05)
+                        if ready:
+                            try:
+                                output.extend(os.read(master, 4096))
+                            except OSError:
+                                break
+                        if not sent and b"READY" in output:
+                            os.write(master, ("typed-" + name + "\n").encode())
+                            sent = True
+                        waited, result = os.waitpid(pid, os.WNOHANG)
+                        if waited:
+                            status = result
+                            break
+                    self.assertTrue(sent, f"{name} substitution did not request terminal input: {output!r}")
+                    self.assertIsNotNone(status, f"{name} substitution missed its deadline: {output!r}")
+                    self.assertTrue(os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0,
+                                    f"{name} substitution failed: {status}, {output!r}")
+                    self.assertIn(expected, output, output.decode(errors="replace"))
+                finally:
+                    kill_session_groups(pid)
+                    if status is None:
+                        try:
+                            os.waitpid(pid, 0)
+                        except ChildProcessError:
+                            pass
+                    os.close(master)
 
     def test_trapped_term(self):
         command = ('owner=$$; trap "echo caught" TERM; '
@@ -242,12 +407,8 @@ class AgentUse(unittest.TestCase):
                 self.assertEqual(child.wait(timeout=2), 0)
                 return bytes(output)
             finally:
-                if child.poll() is None:
-                    try:
-                        os.killpg(child.pid, signal.SIGKILL)
-                    except ProcessLookupError:
-                        pass
-                    child.wait(timeout=2)
+                kill_session_groups(child.pid)
+                child.wait(timeout=2)
                 os.close(master)
 
         with self.subTest(term="dumb"):

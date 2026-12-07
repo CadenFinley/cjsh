@@ -28,6 +28,8 @@
 
 #include "exec_command.h"
 #include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
 #include <cstdint>
 
 #include "builtin_help.h"
@@ -43,6 +45,7 @@
 
 #include "cjsh_filesystem.h"
 #include "error_out.h"
+#include "exec.h"
 #include "script_dispatch.h"
 #include "shell.h"
 #include "shell_dialect.h"
@@ -147,22 +150,69 @@ FdOpOutcome try_apply_fd_operation(const std::vector<std::string>& args, size_t&
     return apply_fd_duplication(fd_num, op);
 }
 
+int try_exec(const std::vector<std::string>& launch_args) {
+    cjsh_env::ReplacementShellLevel level;
+    ExecSignalGuard signals;
+    const bool returned = shell && shell->return_terminal_to_original_group(true);
+    script_dispatch::exec_command_file(launch_args);
+    const int error = errno;
+    if (returned) {
+        shell->retake_terminal_after_failed_exec();
+    }
+    return error;
+}
+
+int try_substitution_exec(const std::vector<std::string>& launch_args) {
+    // Keep the worker in the caller's group to relay terminal signals after exec.
+    int result_pipe[2]{};
+    if (cjsh_filesystem::create_pipe_cloexec(result_pipe).is_error()) {
+        return errno;
+    }
+    int exec_error = 0;
+    int status = 0;
+    {
+        SubstitutionTerminal terminal;
+        const pid_t pid = SignalHandler::fork_substitution_member(&terminal);
+        if (pid < 0) {
+            const int error = errno;
+            cjsh_filesystem::close_pipe(result_pipe);
+            return error;
+        }
+        if (pid == 0) {
+            (void)close(result_pipe[0]);
+            const int error = try_exec(launch_args);
+            while (write(result_pipe[1], &error, sizeof(error)) < 0 && errno == EINTR) {
+            }
+            _exit(exec_failure_exit_code(error));
+        }
+        (void)close(result_pipe[1]);
+        ssize_t count;
+        do {
+            count = read(result_pipe[0], &exec_error, sizeof(exec_error));
+        } while (count < 0 && errno == EINTR);
+        if (count < 0) {
+            exec_error = errno;
+        }
+        (void)close(result_pipe[0]);
+        if (exec_utils::wait_for_child(pid, &status) < 0) {
+            return errno;
+        }
+    }
+    if (exec_error != 0) {
+        return exec_error;
+    }
+    if (WIFSIGNALED(status)) {
+        SignalHandler::terminate_by_signal(WTERMSIG(status));
+    }
+    _exit(WEXITSTATUS(status));
+}
+
 int exec_replacing_shell(const std::vector<std::string>& exec_args) {
     const auto interpreter_args = script_dispatch::build_extension_interpreter_args(exec_args);
     const auto& launch_args = interpreter_args ? *interpreter_args : exec_args;
-    int saved_errno;
-    {
-        cjsh_env::ReplacementShellLevel level;
-        ExecSignalGuard signals;
-        // The new program takes this shell's place, so it also takes the place of the
-        // shell's caller on the terminal, as bash does.
-        const bool returned = shell && shell->return_terminal_to_original_group(true);
-        script_dispatch::exec_command_file(launch_args);
-        saved_errno = errno;
-        if (returned) {
-            shell->retake_terminal_after_failed_exec();
-        }
-    }
+    const int saved_errno = SignalHandler::owns_substitution_group()
+                                ? try_substitution_exec(launch_args)
+                                : try_exec(launch_args);
     print_exec_runtime_error(launch_args[0] + ": " + std::strerror(saved_errno));
     if (config::is_posix_mode() && !config::interactive_mode) {
         cjsh_env::request_exit();
