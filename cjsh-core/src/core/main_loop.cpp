@@ -775,11 +775,14 @@ void start_interactive_process() {
         pipeline_status_utils::set_last_status_env(128 + SIGINT);
     }
     cjsh_env::set_startup_active(false);
-    bool first_boot = cjsh_filesystem::is_first_boot();
+    const bool first_boot = cjsh_filesystem::is_first_boot();
+    const char* term = std::getenv("TERM");
+    const bool show_first_boot_banner =
+        first_boot && (term == nullptr || std::strcmp(term, "dumb") != 0);
 
     // stop timing before printing banners so their output is not part of the duration.
     std::chrono::microseconds startup_duration(0);
-    if (config::show_startup_time || first_boot) {
+    if (config::show_startup_time || show_first_boot_banner) {
         auto startup_end_time = std::chrono::steady_clock::now();
         startup_duration = std::chrono::duration_cast<std::chrono::microseconds>(
             startup_end_time - startup_begin_time());
@@ -803,7 +806,7 @@ void start_interactive_process() {
     }
 
     // display first boot message if this is the first time cjsh has been run
-    if (first_boot) {
+    if (show_first_boot_banner) {
         std::cout << " Be sure to give us a star on GitHub!" << '\n';
         std::cout << " Type 'help' to see available commands and options." << '\n';
         std::cout << " For additional help and documentation, please visit: "
@@ -824,7 +827,7 @@ void start_interactive_process() {
     }
 
     // scale the startup duration for readability without losing subsecond detail.
-    if (config::show_startup_time || first_boot) {
+    if (config::show_startup_time || show_first_boot_banner) {
         long long microseconds = startup_duration.count();
         std::string startup_time_str;
         if (microseconds < 1000) {

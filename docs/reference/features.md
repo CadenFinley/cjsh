@@ -211,6 +211,7 @@ Other switches:
 
 - `approot` – Jump straight to cjsh config/cache/history/firstboot/completion roots or the cjsh executable directory.
 - `firstboot` – Suppress the welcome banner by creating its marker once.
+  `TERM=dumb` also hides this banner during interactive startup.
 - `restart` – Re-exec the current shell process, with an option to drop startup flags.
 - `generate-completions` – Pre-populate completion caches by scraping manual pages in parallel.
 - `hash` – Inspect or reset execution caches.
