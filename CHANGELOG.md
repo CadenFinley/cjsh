@@ -61,6 +61,9 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ### Fixed
 
+- Split expanded fields on whole UTF-8 characters in `IFS`. Quoted `"$*"` uses the first complete character between parameters.
+- Honor ANSI-C quotes inside prefix and suffix removal patterns, including when double quotes surround the expansion.
+- Resume a stopped non-interactive shell after `SIGCONT` even when the terminal stop arrived during a foreground command.
 - POSIX login shells can load profiles that define functions with guarded calls to native builtins.
 
 - Native `[[ ]]` string comparisons preserve spaces and quoted pattern characters in their operands.

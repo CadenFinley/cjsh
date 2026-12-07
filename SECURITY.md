@@ -58,6 +58,9 @@ latest fixed stable release. Development builds are not a substitute for a suppo
 Reports affecting older versions are still welcome, especially if the latest release may also
 be affected.
 
+Version 1.5.15 includes fixes for the Git prompt, home directory selection, and agent output.
+See the [1.5.15 security notes](CHANGELOG.md#1515---2026-12-03).
+
 ## Security boundaries
 
 cjsh is a command interpreter, **not a sandbox**. Commands and scripts run with the user's
