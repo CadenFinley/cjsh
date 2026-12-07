@@ -85,6 +85,14 @@ else
   exit 1
 fi
 
+OUT_QUOTED=$("$CJSH_PATH" --no-config -c 'alias check="[["; pattern="a*"; check abc == "$pattern" ]]; echo $?; check abc == $pattern ]]; echo $?')
+if [ "$OUT_QUOTED" = "1
+0" ]; then
+  pass_test "a conditional alias preserves pattern quotes"
+else
+  fail_test "a conditional alias changed its pattern quotes"
+fi
+
 TMP_FILE=$(mktemp)
 "$CJSH_PATH" -c "alias saver='echo hello'; saver > \"$TMP_FILE\""
 OUT_RED=$(cat "$TMP_FILE")

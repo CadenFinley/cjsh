@@ -158,8 +158,10 @@ else
 fi
 
 echo "Testing multiple semicolons..."
+# ;; outside case is a syntax error, as in bash and dash. The line does not run.
 "$CJSH_PATH" -c "echo hello;;; echo world" >/tmp/multi_semicolon_test.out 2>&1
-if [ $? -eq 0 ]; then
+if [ $? -eq 2 ] && grep -q "unexpected token ';;'" /tmp/multi_semicolon_test.out &&
+   ! grep -q '^hello$' /tmp/multi_semicolon_test.out; then
     pass_test "multiple semicolons handling"
 else
     fail_test "multiple semicolons handling"

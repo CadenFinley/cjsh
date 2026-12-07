@@ -213,6 +213,11 @@ bool check_coprocess_support(Shell* shell) {
 
 }  // namespace
 
+int run_coprocess(const std::string& name, const std::string& display, Shell* shell,
+                  const std::function<int()>& child) {
+    return check_coprocess_support(shell) ? launch_coprocess(name, display, shell, child) : 1;
+}
+
 int coproc_command(const std::vector<std::string>& args, Shell* shell) {
     if (builtin_handle_help(
             args, {"Usage: coproc COMMAND [ARG ...]", "       coproc [NAME] COMPOUND_COMMAND",
@@ -263,9 +268,6 @@ int coproc_script_command(const std::string& command_text, Shell* shell) {
     }
 
     return launch_coprocess(variable_name, "coproc " + remainder, shell, [shell, script] {
-        if (Shell::legacy_execution()) {
-            return shell->get_interpreter()->execute_block({script});
-        }
         return shell->get_interpreter()->execute_source(script);
     });
 }

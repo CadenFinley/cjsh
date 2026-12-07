@@ -335,44 +335,14 @@ std::shared_ptr<Job> make_single_process_job(pid_t pid, const std::string& comma
 // path applies redirections in the child and also runs functions and builtins there.
 bool is_background_command_job(const Command& cmd) {
     std::vector<std::pair<std::string, std::string>> assignments;
-    return cmd.background &&
-           cjsh_env::collect_env_assignments(cmd.args, assignments) < cmd.args.size();
+    return cmd.background && (cmd.tree_action || cjsh_env::collect_env_assignments(
+                                                     cmd.args, assignments) < cmd.args.size());
 }
 
-bool is_shell_control_structure(const Command& cmd) {
-    if (cmd.args.empty()) {
-        return false;
-    }
-
-    return command_lookup::is_shell_control_structure_leader(cmd.args[0]);
-}
-
-// structured pipeline stages need original syntax, not a lossy join of expanded
-// arguments. joined text is only a fallback for commands built without source text.
-std::string command_text_for_interpretation(const Command& cmd) {
-    if (!cmd.original_text.empty()) {
-        return cmd.original_text;
-    }
-    return join_arguments(cmd.args);
-}
-
-// jobs output shows a subshell or brace group as its body in brackets, not as the
-// internal command name that runs it.
 std::string job_display_text(const Command& cmd) {
-    if (cmd.args.size() == 2 && cmd.args[0] == "__INTERNAL_SUBSHELL__") {
-        return "(" + cmd.args[1] + ")";
-    }
-    if (cmd.args.size() == 2 && cmd.args[0] == "__INTERNAL_BRACE_GROUP__") {
-        return "{ " + cmd.args[1] + "; }";
-    }
-    if (cmd.args.size() == 2 && cmd.args[0] == "__CJSH_TREE_COMMAND__" && shell &&
-        shell->get_interpreter() != nullptr) {
-        return shell->get_interpreter()->tree_node_text(cmd.args[1]);
-    }
-    return join_arguments(cmd.args);
+    return cmd.tree_action ? cmd.original_text : join_arguments(cmd.args);
 }
 
-// bash prints job start notices only in an interactive shell.
 bool prints_job_notices() {
     return config::interactive_mode || config::force_interactive;
 }
@@ -381,6 +351,14 @@ struct ProcessSubstitutionResources {
     std::string directory_path;
     std::vector<std::string> fifo_paths;
     std::vector<pid_t> child_pids;
+    std::vector<bool> inputs;  // true for <( ), false for >( )
+    std::vector<int> readiness_read_fds;
+};
+
+struct PipelineDescriptors {
+    const std::vector<std::array<int, 2>>& pipes;
+    const std::array<int, 2>& launch_barrier;
+    const std::optional<PtyPair>& output_pty;
 };
 
 void cleanup_process_substitutions(ProcessSubstitutionResources& resources,
@@ -415,14 +393,6 @@ std::string create_process_substitution_directory() {
     }
 
     return created_directory;
-}
-
-void replace_all_instances(std::string& target, const std::string& from, const std::string& to) {
-    size_t pos = 0;
-    while ((pos = target.find(from, pos)) != std::string::npos) {
-        (void)target.replace(pos, from.length(), to);
-        pos += to.length();
-    }
 }
 
 ErrorType classify_filesystem_error(int err) {
@@ -500,15 +470,6 @@ void prepare_single_command_child(bool monitor_mode, const std::array<int, 2>& l
         }
         close_output_pty(output_pty);
     }
-}
-
-bool replace_first_instance(std::string& target, const std::string& from, const std::string& to) {
-    size_t pos = target.find(from);
-    if (pos == std::string::npos) {
-        return false;
-    }
-    (void)target.replace(pos, from.length(), to);
-    return true;
 }
 
 std::atomic<int> g_command_not_found_handler_depth{0};
@@ -640,13 +601,19 @@ bool should_try_command_not_found_handler(const std::vector<std::string>& args, 
 }
 
 bool strip_temporary_env_assignments(
-    std::vector<std::string>& args, size_t cmd_start_idx, size_t original_arg_count,
+    Command& cmd, size_t cmd_start_idx, size_t original_arg_count,
     const std::vector<std::pair<std::string, std::string>>& assignments) {
     const bool has_temporary_env = !assignments.empty() && cmd_start_idx < original_arg_count;
     if (has_temporary_env && cmd_start_idx > 0) {
-        auto erase_end =
-            args.begin() + static_cast<std::vector<std::string>::difference_type>(cmd_start_idx);
-        (void)args.erase(args.begin(), erase_end);
+        auto erase_end = cmd.args.begin() +
+                         static_cast<std::vector<std::string>::difference_type>(cmd_start_idx);
+        (void)cmd.args.erase(cmd.args.begin(), erase_end);
+        for (auto& location : cmd.process_substitutions) {
+            if (location.destination == ProcessSubstitutionDestination::Argument &&
+                location.index >= cmd_start_idx) {
+                location.index -= cmd_start_idx;
+            }
+        }
     }
     return has_temporary_env;
 }
@@ -656,7 +623,8 @@ using cjsh_env::TemporaryEnvAssignmentScope;
 // replace process-substitution syntax with private FIFO paths and launch producers
 // or consumers in forked shell contexts. update argv and redirection records alike;
 // callers must retain these resources until the command no longer needs the FIFOs.
-ProcessSubstitutionResources setup_process_substitutions(Command& cmd) {
+ProcessSubstitutionResources setup_process_substitutions(
+    Command& cmd, const PipelineDescriptors* pipeline_descriptors = nullptr) {
     ProcessSubstitutionResources resources;
 
     if (!shell || cmd.process_substitutions.empty()) {
@@ -667,36 +635,55 @@ ProcessSubstitutionResources setup_process_substitutions(Command& cmd) {
         resources.directory_path = create_process_substitution_directory();
         resources.fifo_paths.reserve(cmd.process_substitutions.size());
         resources.child_pids.reserve(cmd.process_substitutions.size());
-
+        resources.readiness_read_fds.reserve(cmd.process_substitutions.size());
         for (size_t i = 0; i < cmd.process_substitutions.size(); ++i) {
-            const std::string& proc_sub = cmd.process_substitutions[i];
-
-            if (proc_sub.length() < 4 || proc_sub.back() != ')' ||
-                (proc_sub[0] != '<' && proc_sub[0] != '>') || proc_sub[1] != '(') {
-                throw std::runtime_error("cjsh: invalid process substitution: " + proc_sub);
-            }
-
-            bool is_input = proc_sub[0] == '<';
-            std::string command = proc_sub.substr(2, proc_sub.length() - 3);
-
+            const auto& substitution = cmd.process_substitutions[i];
+            const std::string& proc_sub = substitution.spelling;
+            const bool is_input = proc_sub.front() == '<';
             std::string fifo_path = resources.directory_path + "/fifo_" + std::to_string(i);
             if (mkfifo(fifo_path.c_str(), 0600) == -1) {
                 throw std::runtime_error("cjsh: failed to create FIFO for process substitution '" +
                                          proc_sub + "': " + std::string(strerror(errno)));
             }
 
-            pid_t pid = fork();
+            int readiness_pipe[2]{-1, -1};
+            if (!is_input) {
+                auto pipe_result = cjsh_filesystem::create_pipe_cloexec(readiness_pipe);
+                if (pipe_result.is_error()) {
+                    (void)unlink(fifo_path.c_str());
+                    throw std::runtime_error(
+                        "cjsh: failed to create process-substitution readiness pipe: " +
+                        pipe_result.error());
+                }
+            }
+
+            pid_t pid = fork_command_child();
             if (pid == -1) {
+                const int fork_error = errno;
+                cjsh_filesystem::safe_close(readiness_pipe[0]);
+                cjsh_filesystem::safe_close(readiness_pipe[1]);
                 (void)unlink(fifo_path.c_str());
                 throw std::runtime_error("cjsh: failed to fork for process substitution '" +
-                                         proc_sub + "': " + std::string(strerror(errno)));
+                                         proc_sub + "': " + std::string(strerror(fork_error)));
             }
 
             if (pid == 0) {
-                const std::string substitution_label =
-                    command.empty() ? "process substitution" : command;
+                if (pipeline_descriptors != nullptr) {
+                    for (const auto& pipe : pipeline_descriptors->pipes) {
+                        cjsh_filesystem::safe_close(pipe[0]);
+                        cjsh_filesystem::safe_close(pipe[1]);
+                    }
+                    cjsh_filesystem::safe_close(pipeline_descriptors->launch_barrier[0]);
+                    cjsh_filesystem::safe_close(pipeline_descriptors->launch_barrier[1]);
+                    close_output_pty(pipeline_descriptors->output_pty);
+                }
+                for (const int fd : resources.readiness_read_fds) {
+                    cjsh_filesystem::safe_close(fd);
+                }
+                cjsh_filesystem::safe_close(readiness_pipe[0]);
+                reset_child_signals();
                 auto exit_with_error = [&](ErrorType type, const std::string& message) {
-                    child_exit_with_error(type, substitution_label, message);
+                    child_exit_with_error(type, proc_sub, message);
                 };
 
                 if (is_input) {
@@ -735,35 +722,45 @@ ProcessSubstitutionResources setup_process_substitutions(Command& cmd) {
                     cjsh_filesystem::safe_close(fifo_result.value());
                 }
 
+                if (readiness_pipe[1] >= 0) {
+                    cjsh_filesystem::safe_close(readiness_pipe[1]);
+                }
+
                 int result = 0;
                 try {
-                    result = shell->execute(command);
+                    result = read_exit_code_or(substitution.execute());
                 } catch (...) {
                     exec_utils::exit_child_after_exception();
                 }
                 _exit(result);
             }
 
+            cjsh_filesystem::safe_close(readiness_pipe[1]);
             resources.child_pids.push_back(pid);
             resources.fifo_paths.push_back(fifo_path);
-
-            bool replaced_arg = false;
-            for (auto& arg : cmd.args) {
-                if (replace_first_instance(arg, proc_sub, fifo_path)) {
-                    replaced_arg = true;
-                    break;
-                }
+            resources.inputs.push_back(is_input);
+            resources.readiness_read_fds.push_back(readiness_pipe[0]);
+        }
+        // Replace each field from right to left to preserve its original byte offsets.
+        std::vector<size_t> order;
+        order.reserve(cmd.process_substitutions.size());
+        for (size_t i = 0; i < cmd.process_substitutions.size(); ++i) {
+            order.push_back(i);
+        }
+        std::sort(order.begin(), order.end(), [&](size_t left, size_t right) {
+            return cmd.process_substitutions[left].byte_offset >
+                   cmd.process_substitutions[right].byte_offset;
+        });
+        for (const size_t i : order) {
+            const auto& slot = cmd.process_substitutions[i];
+            auto& field = slot.destination == ProcessSubstitutionDestination::Argument
+                              ? cmd.args.at(slot.index)
+                              : cmd.redirection_order.at(slot.index).value;
+            if (slot.byte_offset > field.size() ||
+                field.compare(slot.byte_offset, slot.spelling.size(), slot.spelling) != 0) {
+                throw std::runtime_error("cjsh: invalid process substitution destination");
             }
-
-            for (auto& redirection : cmd.redirection_order) {
-                (void)replace_first_instance(redirection.value, proc_sub, fifo_path);
-            }
-
-            if (!replaced_arg) {
-                for (auto& arg : cmd.args) {
-                    replace_all_instances(arg, proc_sub, fifo_path);
-                }
-            }
+            field.replace(slot.byte_offset, slot.spelling.size(), resources.fifo_paths[i]);
         }
     } catch (...) {
         // roll back helpers already launched before propagating a partial setup
@@ -777,16 +774,119 @@ ProcessSubstitutionResources setup_process_substitutions(Command& cmd) {
 
 // wait for substitution children before unlinking their rendezvous paths. failure
 // cleanup first requests termination; normal cleanup lets helpers finish their I/O.
+// Send SIGTERM to a substitution child that still exists. waitpid(-1) at other places,
+// such as the SIGCHLD processing, can reap the child first. Its ID can then belong to
+// another process. A child that is not reaped keeps its ID, so the check must come first.
+// The main thread does all such reaping, so no reap can come between the check and kill.
+void stop_substitution_child(pid_t pid) {
+    if (pid <= 0) {
+        return;
+    }
+
+    auto has_exited = [&] {
+        int status = 0;
+        while (true) {
+            const pid_t waited = waitpid(pid, &status, WNOHANG);
+            if (waited == pid || (waited < 0 && errno == ECHILD)) {
+                return true;
+            }
+            if (waited < 0 && errno == EINTR) {
+                continue;
+            }
+            return false;
+        }
+    };
+
+    if (has_exited()) {
+        return;
+    }
+
+    (void)kill(pid, SIGTERM);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(100);
+    while (std::chrono::steady_clock::now() < deadline) {
+        if (has_exited()) {
+            return;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+
+    if (!has_exited()) {
+        (void)kill(pid, SIGKILL);
+    }
+}
+
+bool open_unused_output_substitution_fifo(const std::string& path, int readiness_fd) {
+    const auto unopened_deadline =
+        std::chrono::steady_clock::now() + std::chrono::milliseconds(250);
+    bool helper_finished_opening = false;
+    while (true) {
+        const int fd = open(path.c_str(), O_WRONLY | O_NONBLOCK | O_CLOEXEC);
+        if (fd >= 0) {
+            (void)close(fd);
+            return true;
+        }
+
+        const int open_error = errno;
+        if ((open_error != ENXIO && open_error != EINTR) || SignalHandler::exit_signal_pending()) {
+            return false;
+        }
+
+        if (helper_finished_opening) {
+            if (open_error == ENXIO) {
+                return true;
+            }
+            continue;
+        }
+
+        if (std::chrono::steady_clock::now() >= unopened_deadline) {
+            return false;
+        }
+
+        if (readiness_fd >= 0) {
+            struct pollfd readiness_poll{};
+            readiness_poll.fd = readiness_fd;
+            readiness_poll.events = POLLHUP;
+            const int poll_result = poll(&readiness_poll, 1, 5);
+            if (poll_result < 0 && errno != EINTR) {
+                return false;
+            }
+            if (poll_result > 0 && (readiness_poll.revents & (POLLHUP | POLLERR)) != 0) {
+                // A pipe hangup confirms the helper opened the FIFO or exited.
+                helper_finished_opening = true;
+            }
+        } else {
+            (void)poll(nullptr, 0, 5);
+        }
+    }
+}
+
 void cleanup_process_substitutions(ProcessSubstitutionResources& resources,
                                    bool terminate_children) {
     if (terminate_children) {
         for (pid_t pid : resources.child_pids) {
-            if (pid > 0) {
-                (void)kill(pid, SIGTERM);
-            }
+            stop_substitution_child(pid);
         }
     }
 
+    // Nothing reads the FIFO of a <( ) after the command, so its writer stops. A >( )
+    // reader that the command never opened waits in open(). One writer lets it end.
+    for (size_t i = 0; i < resources.child_pids.size(); ++i) {
+        if (i < resources.inputs.size() && resources.inputs[i]) {
+            if (!terminate_children) {
+                stop_substitution_child(resources.child_pids[i]);
+            }
+        } else if (i < resources.fifo_paths.size()) {
+            if (terminate_children) {
+                continue;
+            }
+            const int readiness_fd =
+                i < resources.readiness_read_fds.size() ? resources.readiness_read_fds[i] : -1;
+            if (open_unused_output_substitution_fifo(resources.fifo_paths[i], readiness_fd)) {
+                continue;
+            }
+            stop_substitution_child(resources.child_pids[i]);
+        }
+    }
     for (pid_t pid : resources.child_pids) {
         if (pid <= 0) {
             continue;
@@ -799,11 +899,16 @@ void cleanup_process_substitutions(ProcessSubstitutionResources& resources,
     for (const std::string& path : resources.fifo_paths) {
         (void)unlink(path.c_str());
     }
+    for (const int fd : resources.readiness_read_fds) {
+        cjsh_filesystem::safe_close(fd);
+    }
     if (!resources.directory_path.empty()) {
         (void)rmdir(resources.directory_path.c_str());
     }
 
     resources.child_pids.clear();
+    resources.inputs.clear();
+    resources.readiness_read_fds.clear();
     resources.fifo_paths.clear();
     resources.directory_path.clear();
 }
@@ -834,7 +939,17 @@ bool apply_ordered_redirections(const Command& cmd, ErrorHandler&& on_error) {
         return true;
     };
 
-    for (const auto& redirection : cmd.redirection_order) {
+    for (size_t i = 0; i < cmd.redirection_order.size(); ++i) {
+        // A sibling can exit while this open waits for its FIFO peer.
+        std::optional<SignalMask> fifo_mask;
+        for (const auto& substitution : cmd.process_substitutions) {
+            if (substitution.destination == ProcessSubstitutionDestination::Redirection &&
+                substitution.index == i) {
+                fifo_mask.emplace(SIGCHLD);
+                break;
+            }
+        }
+        const auto& redirection = cmd.redirection_order[i];
         switch (redirection.type) {
             case CommandRedirectionType::ReadWrite:
                 if (!redirect_file(redirection.value, redirection.fd, O_RDWR | O_CREAT, true, "")) {
@@ -853,14 +968,16 @@ bool apply_ordered_redirections(const Command& cmd, ErrorHandler&& on_error) {
                 }
                 break;
             case CommandRedirectionType::Append:
-                if (!redirect_file(redirection.value, STDOUT_FILENO, O_WRONLY | O_CREAT | O_APPEND,
-                                   true, "")) {
+                if (!redirect_file(redirection.value,
+                                   redirection.fd >= 0 ? redirection.fd : STDOUT_FILENO,
+                                   O_WRONLY | O_CREAT | O_APPEND, true, "")) {
                     return false;
                 }
                 break;
             case CommandRedirectionType::ForceOutput:
-                if (!redirect_file(redirection.value, STDOUT_FILENO, O_WRONLY | O_CREAT | O_TRUNC,
-                                   true, "")) {
+                if (!redirect_file(redirection.value,
+                                   redirection.fd >= 0 ? redirection.fd : STDOUT_FILENO,
+                                   O_WRONLY | O_CREAT | O_TRUNC, true, "")) {
                     return false;
                 }
                 break;
@@ -904,9 +1021,11 @@ bool apply_ordered_redirections(const Command& cmd, ErrorHandler&& on_error) {
             case CommandRedirectionType::HereDoc:
             case CommandRedirectionType::HereString: {
                 const bool is_document = redirection.type == CommandRedirectionType::HereDoc;
-                auto result = is_document
-                                  ? cjsh_filesystem::setup_here_document_stdin(redirection.value)
-                                  : cjsh_filesystem::setup_here_string_stdin(redirection.value);
+                const int target_fd = redirection.fd >= 0 ? redirection.fd : STDIN_FILENO;
+                auto result =
+                    is_document
+                        ? cjsh_filesystem::setup_here_document_stdin(redirection.value, target_fd)
+                        : cjsh_filesystem::setup_here_string_stdin(redirection.value, target_fd);
                 if (result.is_error()) {
                     const char* input = is_document ? "here document" : "here string";
                     return fail(ErrorType::RUNTIME_ERROR,
@@ -1148,28 +1267,9 @@ int Exec::execute_prepared_command_sync(cjsh_env::PreparedCommand command,
     const auto& env_assignments = command.assignments;
     auto& cmd_args_value = command.args;
 
-    Command proc_cmd;
-    proc_cmd.args = cmd_args_value;
-    for (const auto& arg : cmd_args_value) {
-        if (arg.size() >= 4 && arg.back() == ')' &&
-            (arg.rfind("<(", 0) == 0 || arg.rfind(">(", 0) == 0)) {
-            proc_cmd.process_substitutions.push_back(arg);
-        }
-    }
-
+    // An argument is never a process substitution here, also when its text looks like
+    // one. The parser marks each process substitution in Command::process_substitutions.
     ProcessSubstitutionResources proc_resources;
-    if (!proc_cmd.process_substitutions.empty()) {
-        try {
-            proc_resources = setup_process_substitutions(proc_cmd);
-            cmd_args_value = proc_cmd.args;
-        } catch (const std::exception& e) {
-            set_error(ErrorType::RUNTIME_ERROR,
-                      cmd_args_value.empty() ? "command" : cmd_args_value[0], e.what(), {});
-            last_exit_code = EX_OSERR;
-            set_last_pipeline_statuses({EX_OSERR});
-            return EX_OSERR;
-        }
-    }
 
     auto [is_builtin, cached_exec_path] =
         resolve_command_exec_plan(cmd_args_value, command.is_builtin);
@@ -1232,7 +1332,9 @@ int Exec::execute_prepared_command_sync(cjsh_env::PreparedCommand command,
     std::string full_command = join_arguments(args);
     // these arguments are already expanded. re-parsing their display text can reinterpret
     // literal operators and substitutions; redirections use the pipeline execution path.
-    const bool reads_stdin = job_utils::command_consumes_terminal_stdin(proc_cmd);
+    Command job_command;
+    job_command.args = cmd_args_value;
+    const bool reads_stdin = job_utils::command_consumes_terminal_stdin(job_command);
 
     int new_job_id = JobManager::instance().add_job(job, full_command, reads_stdin);
     job->defer_stop_notification = auto_background_on_stop;
@@ -1414,6 +1516,14 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
     // builtins/functions before choosing the external-child path.
     if (commands.size() == 1 && !is_background_command_job(commands[0])) {
         Command cmd = commands[0];
+        if (cmd.tree_action) {
+            const int status =
+                requires_fork(cmd)
+                    ? run_with_command_redirections(cmd, cmd.tree_action, cmd.original_text, false)
+                    : cmd.tree_action();
+            set_last_pipeline_statuses({status});
+            return finalize_exit(status);
+        }
         std::vector<std::pair<std::string, std::string>> env_assignments;
         size_t cmd_start_idx = cjsh_env::collect_env_assignments(cmd.args, env_assignments);
         const size_t original_arg_count = cmd.args.size();
@@ -1438,7 +1548,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
         }
 
         const bool has_temporary_env = strip_temporary_env_assignments(
-            cmd.args, cmd_start_idx, original_arg_count, env_assignments);
+            cmd, cmd_start_idx, original_arg_count, env_assignments);
         const bool assignments_persist = has_temporary_env && !cmd.background &&
                                          !cmd.args.empty() && is_posix_special_builtin(cmd.args[0]);
 
@@ -1689,6 +1799,13 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
     // allocate the whole pipe topology before forking stages. every child inherits
     // these endpoints and must close all originals once its stdin/stdout are wired.
     std::vector<std::array<int, 2>> pipes(commands.size() - 1);
+    // The FIFOs and children of process substitutions in the stages.
+    std::vector<ProcessSubstitutionResources> stage_substitutions;
+    auto cleanup_stage_substitutions = [&](bool terminate_children) {
+        for (auto& substitutions : stage_substitutions) {
+            cleanup_process_substitutions(substitutions, terminate_children);
+        }
+    };
 
     std::optional<PtyPair> output_pty;
     std::shared_ptr<OutputRelayState> output_relay;
@@ -1711,8 +1828,10 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
 
     auto launch_barrier = make_launch_barrier(
         monitor_mode && !commands.back().background && shell_is_interactive, shell_terminal);
+    const PipelineDescriptors pipeline_descriptors{pipes, launch_barrier, output_pty};
 
     try {
+        stage_substitutions.reserve(commands.size());
         for (size_t i = 0; i < commands.size() - 1; i++) {
             if (pipe(pipes[i].data()) == -1) {
                 set_error(ErrorType::RUNTIME_ERROR, "",
@@ -1728,18 +1847,23 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
 
         for (size_t i = 0; i < commands.size(); i++) {
             Command cmd = commands[i];
+            if (!cmd.process_substitutions.empty()) {
+                stage_substitutions.push_back(
+                    setup_process_substitutions(cmd, &pipeline_descriptors));
+                cmd.process_substitutions.clear();
+            }
             std::vector<std::pair<std::string, std::string>> env_assignments;
             size_t cmd_start_idx = cjsh_env::collect_env_assignments(cmd.args, env_assignments);
             const size_t original_arg_count = cmd.args.size();
             const bool has_temporary_env = strip_temporary_env_assignments(
-                cmd.args, cmd_start_idx, original_arg_count, env_assignments);
+                cmd, cmd_start_idx, original_arg_count, env_assignments);
 
             std::string cached_exec_path;
             if (!cmd.args.empty()) {
                 cached_exec_path = cjsh_filesystem::resolve_executable_for_execution(cmd.args[0]);
             }
 
-            if (cmd.args.empty()) {
+            if (cmd.args.empty() && !cmd.tree_action) {
                 set_error(ErrorType::INVALID_ARGUMENT, "",
                           "command " + std::to_string(i + 1) + " in pipeline is empty");
                 print_last_error();
@@ -1756,6 +1880,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                 for (pid_t child : pids) {
                     (void)kill(child, SIGTERM);
                 }
+                cleanup_stage_substitutions(true);
                 return finalize_exit(1);
             }
 
@@ -1773,6 +1898,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                 for (pid_t child : pids) {
                     (void)kill(child, SIGTERM);
                 }
+                cleanup_stage_substitutions(true);
                 return finalize_exit(EX_OSERR);
             }
 
@@ -1854,12 +1980,10 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
 
                 ShellScriptInterpreter* interpreter = shell ? shell->get_interpreter() : nullptr;
 
-                if (is_shell_control_structure(cmd)) {
-                    int exit_code = 1;
+                if (cmd.tree_action) {
+                    int exit_code;
                     try {
-                        if (shell) {
-                            exit_code = shell->execute(command_text_for_interpretation(cmd));
-                        }
+                        exit_code = cmd.tree_action();
                     } catch (...) {
                         exec_utils::exit_child_after_exception();
                     }
@@ -1930,6 +2054,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
         for (pid_t pid : pids) {
             (void)kill(pid, SIGTERM);
         }
+        cleanup_stage_substitutions(true);
         set_last_pipeline_statuses({1});
         close_output_pty(output_pty);
         cjsh_filesystem::safe_close(launch_barrier[0]);
@@ -1937,9 +2062,8 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
         return finalize_exit(1);
     }
 
-    const std::string job_name = commands[0].args[0].rfind("__INTERNAL_", 0) == 0
-                                     ? job_display_text(commands[0])
-                                     : commands[0].args[0];
+    const std::string job_name =
+        commands[0].tree_action ? commands[0].original_text : commands[0].args.front();
     auto job =
         std::make_shared<Job>(0, pgid, pids, job_name + (commands.size() > 1 ? " | ..." : ""),
                               commands.back().background, false, monitor_mode);
@@ -1977,6 +2101,11 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
         raw_exit = 0;
     } else {
         put_job_in_foreground(job_id, false);
+        // shortcut: a background pipeline leaves its process substitutions running, as
+        // bash does, and their FIFO directory stays until the children exit.
+        for (auto& substitutions : stage_substitutions) {
+            cleanup_process_substitutions(substitutions, false);
+        }
 
         std::lock_guard<std::mutex> lock(jobs_mutex);
         auto it = jobs.find(job_id);
@@ -2001,7 +2130,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
 // run an action with parent-process redirections, restoring descriptors on normal
 // return or caught failure unless persistence was requested. action_invoked reports
 // that the action returned, distinguishing setup failure from its numeric status.
-int Exec::run_with_command_redirections(Command cmd, const std::function<int()>& action,
+int Exec::run_with_command_redirections(Command& cmd, const std::function<int()>& action,
                                         const std::string& command_name, bool persist_fd_changes,
                                         bool* action_invoked, bool preserve_action_fds) {
     if (action_invoked) {
@@ -2097,9 +2226,8 @@ int Exec::run_with_command_redirections(Command cmd, const std::function<int()>&
     }
 
     ProcessSubstitutionResources proc_resources;
+    // The descriptors close before the wait, so a >( ) reader sees the end of its input.
     auto restore_descriptors = [&](bool terminate_process_subs) {
-        cleanup_process_substitutions(proc_resources, terminate_process_subs);
-
         if (!persist_fd_changes) {
             for (const auto& saved : saved_descriptors) {
                 if (saved.backup == -1) {
@@ -2111,15 +2239,25 @@ int Exec::run_with_command_redirections(Command cmd, const std::function<int()>&
             }
         }
         close_backups();
+        cleanup_process_substitutions(proc_resources, terminate_process_subs);
     };
 
     try {
         proc_resources = setup_process_substitutions(cmd);
 
-        auto ordered_error = [&](ErrorType, const std::string& message) {
-            throw std::runtime_error(message);
-        };
-        (void)apply_ordered_redirections(cmd, ordered_error);
+        std::string redirection_error;
+        if (!apply_ordered_redirections(
+                cmd, [&](ErrorType, const std::string& message) { redirection_error = message; })) {
+            restore_descriptors(true);
+            if (cmd.tree_action) {
+                const std::string source = job_display_text(cmd);
+                const auto leader = source.substr(0, source.find_first_of(" \t\n;"));
+                set_error(ErrorType::RUNTIME_ERROR, leader, redirection_error);
+                return EXIT_FAILURE;
+            }
+            set_error(ErrorType::RUNTIME_ERROR, command_name, redirection_error);
+            return EX_OSERR;
+        }
 
         (void)std::cout.flush();
         (void)std::cerr.flush();

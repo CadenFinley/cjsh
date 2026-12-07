@@ -94,6 +94,7 @@ struct Redirection {
 
 enum class CommandKind : std::uint8_t {
     Simple,
+    Coprocess,      // name, lists: child pipeline
     Subshell,       // ( list )
     Group,          // { list; }
     If,             // lists: condition, body, [condition, body]..., [else body]
@@ -128,9 +129,19 @@ struct Command {
     Span arithmetic;
 };
 
+enum class AutoBackground : std::uint8_t {
+    None,
+    Notify,
+    Silent
+};
+
 struct Pipeline {
     Span span;
     bool negated = false;
+    bool timed = false;
+    bool time_posix = false;
+    bool time_command_negated = false;
+    AutoBackground auto_background = AutoBackground::None;
     std::vector<Command> commands;       // empty for a time keyword without a command
     std::vector<std::string> operators;  // | or |& between commands
 };

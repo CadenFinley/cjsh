@@ -26,8 +26,7 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-# The syntax tree decides where each command ends, and runs lists, pipelines, and
-# redirections. C3b moves the compound commands to the tree, one kind at a time.
+# Exercise parsed commands through each shell input mode.
 if [ -n "$CJSH" ]; then CJSH_PATH="$CJSH"; else CJSH_PATH="$(cd "$(dirname "$0")/../../build/release" && pwd)/cjsh"; fi
 work=$(mktemp -d "${TMPDIR:-/tmp}/cjsh-tree-execution.XXXXXX") || exit 1
 trap 'rm -rf "$work"' EXIT
@@ -58,6 +57,83 @@ check() {
     done
 }
 
+check "quoted command word tilde prefixes" "[~][~][~]" \
+    "printf '[%s][%s][%s]' \\~ '~' \"~\"" "file stdin command"
+check "quoted username in command word tilde prefixes" \
+    '[~sample][~$LOGNAME]' \
+    "LOGNAME=sample; printf '[%s][%s]' ~\"\$LOGNAME\" ~'\$LOGNAME'" \
+    "file stdin command"
+check "tilde prefix continues before an unquoted slash" "$HOME/abc" \
+    'printf "%s\n" ~\
+/abc' "file stdin command"
+cat > "$work/tilde-username-continuation.sh" <<'EOF'
+unset missing
+printf '<%s><%s>\n' ~r\
+oot/abc ${missing:-~r\
+oot}
+EOF
+root_home=$(/bin/sh -c 'printf %s ~root')
+for dialect in "" --posix; do
+    if [ -n "$dialect" ]; then
+        expected="<$root_home/abc><$root_home>"
+        label=POSIX
+    else
+        expected="<~root/abc><~root>"
+        label=native
+    fi
+    for mode in file stdin command; do
+        case $mode in
+            file) actual=$("$CJSH_PATH" --no-config $dialect "$work/tilde-username-continuation.sh" 2>&1) ;;
+            stdin) actual=$("$CJSH_PATH" --no-config $dialect < "$work/tilde-username-continuation.sh" 2>&1) ;;
+            command) actual=$("$CJSH_PATH" --no-config $dialect -c "$(cat "$work/tilde-username-continuation.sh")" 2>&1) ;;
+        esac
+        if [ "$actual" = "$expected" ]; then
+            PASSED=$((PASSED + 1))
+        else
+            printf 'FAIL: tilde username continuation (%s %s)\nexpected: <%s>\nactual: <%s>\n' \
+                "$label" "$mode" "$expected" "$actual"
+            FAILED=$((FAILED + 1))
+        fi
+    done
+done
+native_tilde_slash=$("$CJSH_PATH" --no-config -c 'printf "%s\n" ~\/abc')
+posix_tilde_slash=$("$CJSH_PATH" --no-config --posix -c 'printf "%s\n" ~\/abc')
+if [ "$native_tilde_slash" = "$HOME/abc" ] && [ "$posix_tilde_slash" = "~/abc" ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: native and POSIX escaped slash tilde prefixes (native=<%s>, POSIX=<%s>)\n' \
+        "$native_tilde_slash" "$posix_tilde_slash"
+    FAILED=$((FAILED + 1))
+fi
+cat > "$work/parameter-continuation.sh" <<'EOF'
+f=foo
+unset g
+printf '%s\n' ${\
+f} prefix ${f:\
++$(printf 'x')}
+echo "quoted${g:-\
+$(printf 'y')}"
+v='a*bcd'
+printf '<%s>\n' "${v#a\
+\*b}" "${v%\
+cd}"
+EOF
+expected='foo
+prefix
+x
+quotedy
+<cd>
+<a*b>'
+for dialect in "" --posix; do
+    actual=$("$CJSH_PATH" --no-config $dialect "$work/parameter-continuation.sh" 2>&1)
+    if [ "$actual" = "$expected" ]; then
+        PASSED=$((PASSED + 1))
+    else
+        printf 'FAIL: parameter continuations in %s mode: <%s>\n' \
+            "${dialect:-native}" "$actual"
+        FAILED=$((FAILED + 1))
+    fi
+done
 # The fastest of three runs of cjsh with FILE on standard input, in seconds.
 # With "file" as the second argument, cjsh reads FILE as a script instead.
 fastest_stdin_run() {
@@ -143,7 +219,7 @@ for dialect in "" --posix; do
 if' 2>&1)
     status=$?
     first=$(printf '%s\n' "$actual" | head -n 1)
-    if [ "$status" -eq 2 ] && [ "$first" = a ] && printf '%s' "$actual" | grep -q '(line 3'; then
+    if [ "$status" -eq 2 ] && [ "$first" = a ] && printf '%s' "$actual" | grep -q 'syntax error: line 3:'; then
         PASSED=$((PASSED + 1))
     else
         printf 'FAIL: commands before a syntax error run (%s, status %s)\n%s\n' \
@@ -152,39 +228,93 @@ if' 2>&1)
     fi
 done
 
-# CJSH_EXECUTION_PATH_LOG gets one line for each complete command: "tree" for a
-# command that runs on the tree path, and "legacy" for the others.
-# CJSH_LEGACY_EXECUTION=1 runs the whole -c string on the legacy path.
-log="$work/path.log"
-CJSH_EXECUTION_PATH_LOG=$log "$CJSH_PATH" --no-config -c 'echo a
-if true; then echo b; fi
-echo c | cat' > /dev/null 2>&1
-paths=$(tr '\n' ' ' < "$log")
-if [ "$paths" = "tree tree tree " ]; then
+# A backslash at the end of a comment leaves the next line executable.
+check "a backslash at the end of a comment" "d" '# c \
+echo d' "command file stdin"
+
+check "a background command accepts a trailing semicolon" "done" 'true &; wait; echo done' "command file stdin"
+actual=$("$CJSH_PATH" --no-config -c 'n=2; arr[n]="a b"; arr[n]+="$(printf c)"; v=z; v+=" a"; printf "<%s><%s>" "${arr[2]}" "$v"')
+if [ "$actual" = "<a bc><z a>" ]; then
     PASSED=$((PASSED + 1))
 else
-    printf 'FAIL: the path log for -c is <%s>\n' "$paths"
-    FAILED=$((FAILED + 1))
-fi
-rm -f "$log"
-actual=$(CJSH_LEGACY_EXECUTION=1 CJSH_EXECUTION_PATH_LOG=$log "$CJSH_PATH" --no-config -c 'echo a
-if' 2>&1)
-if [ "${actual#a}" = "$actual" ] && [ ! -e "$log" ]; then
-    PASSED=$((PASSED + 1))
-else
-    printf 'FAIL: CJSH_LEGACY_EXECUTION=1 runs the legacy path\n%s\n' "$actual"
-    FAILED=$((FAILED + 1))
-fi
-# With CJSH_LEGACY_EXECUTION=1, piped standard input uses the legacy checks too:
-# a backslash at the end of a comment continues the line, as on master.
-actual=$(printf '# c \\\necho d\n' | CJSH_LEGACY_EXECUTION=1 "$CJSH_PATH" --no-config 2>&1)
-if [ -z "$actual" ]; then
-    PASSED=$((PASSED + 1))
-else
-    printf 'FAIL: CJSH_LEGACY_EXECUTION=1 uses the legacy input checks: <%s>\n' "$actual"
+    printf 'FAIL: native assignment targets produced <%s>\\n' "$actual"
     FAILED=$((FAILED + 1))
 fi
 
+actual=$("$CJSH_PATH" --no-config -c 'x=1; x+=2; printf "%s" "$x"')
+if [ "$actual" = "12" ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: standalone append produced <%s>\n' "$actual"
+    FAILED=$((FAILED + 1))
+fi
+actual=$("$CJSH_PATH" --no-config -c 'declare -A m; m["key with spaces"]=ok; m["key with spaces"]+=!; printf "%s" "${m[key with spaces]}"')
+if [ "$actual" = "ok!" ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: quoted associative target produced <%s>\n' "$actual"
+    FAILED=$((FAILED + 1))
+fi
+
+actual=$("$CJSH_PATH" --no-config -c 'a=(")" "" "two words"); a+=("("); printf "<%s>" "${a[0]}" "${a[1]}" "${a[2]}" "${a[3]}"')
+if [ "$actual" = "<)><><two words><(>" ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: native array elements produced <%s>\\n' "$actual"
+    FAILED=$((FAILED + 1))
+fi
+
+actual=$("$CJSH_PATH" --no-config -c 'i=2; arr[$i]=x; arr[$((i+1))]=y; declare -A m; k="a b"; m["$k"]=ok; echo "${arr[2]}|${arr[3]}|${m[a b]}|${!arr[@]}"')
+if [ "$actual" = "x|y|ok|2 3" ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: dynamic assignment targets produced <%s>\n' "$actual"
+    FAILED=$((FAILED + 1))
+fi
+
+actual=$("$CJSH_PATH" --no-config -c 'set -x; x=1; x+=2; printf "v=%s\n" "$x"' 2>&1)
+if [ "$actual" = "$(printf '+ printf v=%%s\\n 12\nv=12')" ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: traced assignments produced <%s>\n' "$actual"
+    FAILED=$((FAILED + 1))
+fi
+
+actual=$("$CJSH_PATH" --no-config --posix -c 'set -a; x=ok; sh -c "printf %s \\$x"' 2>&1)
+if [ "$actual" = ok ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: allexport assignment produced <%s>\n' "$actual"
+    FAILED=$((FAILED + 1))
+fi
+
+actual=$("$CJSH_PATH" --no-config -c 'printf hi | x=1' 2>&1)
+status=$?
+if [ "$status" -eq 127 ] && printf '%s' "$actual" | grep -Fq 'cjsh: x=1: command not found'; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: assignment-only pipeline stage returned %s: <%s>\n' "$status" "$actual"
+    FAILED=$((FAILED + 1))
+fi
+
+actual=$("$CJSH_PATH" --no-config -c "printf hi | >'$work/empty-stage'" 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && [ "$actual" = "cjsh: invalid argument: command 2 in pipeline is empty" ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: redirection-only pipeline stage returned %s: <%s>\n' "$status" "$actual"
+    FAILED=$((FAILED + 1))
+fi
+
+check "scalar special parameters preserve separators and process IDs" "a b::c
+yes" 'set -- "a b" "" c; IFS=:; v="$*"; printf "%s\\n" "$v"; p=$$; : & j=$!; [ "$p" = "$$" ] && [ "$j" = "$!" ] && echo yes; wait "$j"' "command file stdin"
+check "a compound pipeline keeps marker bytes and exit status" "3
+1" 'set -o pipefail; { printf "\\036x\\037"; false; } | wc -c | tr -d " "; echo $?' 'command file stdin'
+check "declarations preserve scalar operands of a computed name" "<a b><*>" 'v="a b"; cmd=export; "$cmd" first=$v second="*"; printf "<%s><%s>" "$first" "$second"' "command file stdin"
+check "command and exec preserve expanded argument boundaries" "<a b><>" 'x="a b"; command printf "<%s>" "$x"; exec printf "<%s>" ""' "command file stdin"
+check "computed command names expand into fields once" "<a b>
+<>
+ok" 'cmd="printf <%s>\\n"; $cmd "a b" ""; empty=; $empty printf ok' 'command file stdin'
 # Simple commands, and-or lists, pipelines, and background items run from the
 # tree. A $( ) that spans lines stays in one command.
 check "the status of a substitution that spans lines" "s=7" 'x=$(
@@ -225,15 +355,23 @@ case $actual in
     *) PASSED=$((PASSED + 1)) ;;
 esac
 
-# Each nested source contributes a second complete command to the path log.
+actual=$("$CJSH_PATH" --no-config -c 'x=parent; cat <(x=child; printf "%s" "$x" | cat); echo ":$x"')
+if [ "$actual" = "child:parent" ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: process substitution variable scope produced <%s>\n' "$actual"
+    FAILED=$((FAILED + 1))
+fi
+
+# A script and a process substitution can each contain a compound command.
 printf '%s\n' 'if true; then echo child; fi' > "$work/nested.cjsh"
 for script in '"$NESTED_SCRIPT"' 'cat <(if true; then echo child; fi)'; do
-    : > "$log"
-    actual=$(NESTED_SCRIPT="$work/nested.cjsh" CJSH_EXECUTION_PATH_LOG="$log" "$CJSH_PATH" --no-config -c "$script" 2>&1)
-    if [ "$actual" = child ] && [ "$(tr '\n' ' ' < "$log")" = "tree tree " ]; then
+
+    actual=$(NESTED_SCRIPT="$work/nested.cjsh" "$CJSH_PATH" --no-config -c "$script" 2>&1)
+    if [ "$actual" = child ]; then
         PASSED=$((PASSED + 1))
     else
-        printf 'FAIL: nested command %s produced <%s> with path <%s>\n' "$script" "$actual" "$(cat "$log")"
+        printf 'FAIL: nested command %s produced <%s>\n' "$script" "$actual"
         FAILED=$((FAILED + 1))
     fi
 done
@@ -250,19 +388,10 @@ else
     FAILED=$((FAILED + 1))
 fi
 
-# A complete command with an alias and "a && b &" run on the tree path.
-rm -f "$log"
-CJSH_EXECUTION_PATH_LOG=$log "$CJSH_PATH" --no-config -c 'alias say=echo
+check "an alias before a background list" "hi" 'alias say=echo
 say hi
 true && sleep 0 &
-wait' > /dev/null 2>&1
-paths=$(tr '\n' ' ' < "$log")
-if [ "$paths" = "tree tree tree tree " ]; then
-    PASSED=$((PASSED + 1))
-else
-    printf 'FAIL: the path log for an alias and "a && b &" is <%s>\n' "$paths"
-    FAILED=$((FAILED + 1))
-fi
+wait' command
 
 # Here-document bodies come from the tree. An unquoted body joins a line that ends
 # with a line continuation to the next line, as in bash and dash.
@@ -288,17 +417,6 @@ cat <<\END
 hi
 END
 ); echo "x=[$x]"' "command file stdin"
-rm -f "$log"
-CJSH_EXECUTION_PATH_LOG=$log "$CJSH_PATH" --no-config -c 'cat <<E
-x
-E' > /dev/null 2>&1
-paths=$(tr '\n' ' ' < "$log")
-if [ "$paths" = "tree " ]; then
-    PASSED=$((PASSED + 1))
-else
-    printf 'FAIL: the path log for a here-document is <%s>\n' "$paths"
-    FAILED=$((FAILED + 1))
-fi
 
 # A sourced file runs one complete command at a time, from the tree.
 printf '%s\n' 'x=$(' 'sh -c "exit 7"' '); echo "s=$?"' 'cat <<E' 'a\' 'b' 'E' > "$work/sourced.sh"
@@ -329,8 +447,7 @@ echo ")"
 if true; then echo c; fi
 )"; echo "y=[$y]"' "command file stdin"
 
-# The legacy validator reads each complete command as one line, as before. It
-# rejects a pipeline "a=()" alone as a function without a body.
+# An empty array assignment is a valid operand between other assignments.
 printf '%s\n' 'a=(x); a=(); echo "n=${#a[@]}"' > "$work/array.sh"
 for mode in command file stdin; do
     case $mode in
@@ -400,6 +517,62 @@ for mode in command file stdin; do
     fi
 done
 
+# POSIX syntax errors in a sourced file or eval return to their callers only when
+# the parser found a missing redirection target. Incomplete compounds stay fatal.
+printf 'echo >\n' > "$work/redirection-error.sh"
+actual=$("$CJSH_PATH" --no-config --posix -c ". '$work/redirection-error.sh'; echo source-status=\$?" 2>/dev/null)
+if [ "$actual" = "source-status=2" ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: a POSIX source redirection error returns to its caller: <%s>\n' "$actual"
+    FAILED=$((FAILED + 1))
+fi
+actual=$("$CJSH_PATH" --no-config --posix -c "eval 'echo >'; echo eval-status=\$?" 2>/dev/null)
+if [ "$actual" = "eval-status=2" ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: a POSIX eval redirection error returns to its caller: <%s>\n' "$actual"
+    FAILED=$((FAILED + 1))
+fi
+actual=$("$CJSH_PATH" --no-config --posix -c "eval \"eval 'echo >'; echo nested-after\"; echo caller-after" 2>/dev/null)
+if [ "$actual" = "nested-after
+caller-after" ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: nested POSIX eval redirection errors return to callers: <%s>\n' "$actual"
+    FAILED=$((FAILED + 1))
+fi
+printf 'if\n' > "$work/incomplete-if.sh"
+actual=$("$CJSH_PATH" --no-config --posix -c 'eval "if"; echo after' 2>/dev/null)
+status=$?
+if [ -z "$actual" ] && [ "$status" -eq 2 ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: an incomplete POSIX eval aborts its caller (status=%s, output=<%s>)\n' \
+        "$status" "$actual"
+    FAILED=$((FAILED + 1))
+fi
+actual=$("$CJSH_PATH" --no-config --posix -c ". '$work/incomplete-if.sh'; echo after" \
+    2>"$work/incomplete-if.stderr")
+status=$?
+if [ -z "$actual" ] && [ "$status" -eq 2 ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: an incomplete POSIX sourced file aborts its caller (status=%s, output=<%s>)\n' \
+        "$status" "$actual"
+    FAILED=$((FAILED + 1))
+fi
+if grep -Fq "[SYN004] 'if' statement missing condition and 'then' keyword (line 1, source $work/incomplete-if.sh)" \
+    "$work/incomplete-if.stderr" &&
+   grep -Fq "Critical syntax errors detected in script block, process aborted" \
+    "$work/incomplete-if.stderr"; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: an incomplete POSIX sourced if reports its grammar error: <%s>\n' \
+        "$(cat "$work/incomplete-if.stderr")"
+    FAILED=$((FAILED + 1))
+fi
+
 # $'...' inside an unquoted backquote is decoded, as the legacy path did.
 check "\$'...' in a backquote" "q
 [a	b]" "x=\`echo \$'q'\`; echo \"\$x\"
@@ -422,24 +595,23 @@ echo \"[\$x]\"" "command file stdin"
 # POSIX mode: ;& is in POSIX.1-2024, so the tree rules accept it.
 printf '%s\n' 'case a in' 'a) echo a;&' 'b) echo b;;' 'esac' 'x=$(' 'echo two' '); echo "$x"' \
     > "$work/fallthrough.sh"
-rm -f "$log"
-actual=$(CJSH_EXECUTION_PATH_LOG=$log "$CJSH_PATH" --no-config --posix "$work/fallthrough.sh" 2>&1)
-paths=$(tr '\n' ' ' < "$log")
-if [ "$actual" = "$(printf 'a\nb\ntwo')" ] && [ "$paths" = "tree tree tree " ]; then
+
+actual=$("$CJSH_PATH" --no-config --posix "$work/fallthrough.sh" 2>&1)
+
+if [ "$actual" = "$(printf 'a\nb\ntwo')" ]; then
     PASSED=$((PASSED + 1))
 else
-    printf 'FAIL: a POSIX case with ;& (paths <%s>)\n%s\n' "$paths" "$actual"
+    printf 'FAIL: a POSIX case with ;& produced <%s>\n' "$actual"
     FAILED=$((FAILED + 1))
 fi
 
-# A legacy syntax error counts its lines from the start of the script, also in
-# the text of the message.
+# A parser syntax error counts lines from the start of the script.
 printf 'echo a\necho b\nif then\necho c\n' > "$work/lines.sh"
 actual=$("$CJSH_PATH" --no-config "$work/lines.sh" 2>&1)
 case $actual in
-    *"from line 3"*"started on line 3"*) PASSED=$((PASSED + 1)) ;;
+    *"syntax error: line 3:"*) PASSED=$((PASSED + 1)) ;;
     *)
-        printf 'FAIL: legacy error lines: <%s>\n' "$actual"
+        printf 'FAIL: syntax error line: <%s>\n' "$actual"
         FAILED=$((FAILED + 1))
         ;;
 esac
@@ -454,18 +626,67 @@ else
     FAILED=$((FAILED + 1))
 fi
 
-# check_tree NAME EXPECTED SCRIPT: run SCRIPT with -c in both dialects. The output
-# must be EXPECTED, and each complete command must run on the tree path.
+# check_tree NAME EXPECTED SCRIPT [DIALECTS]: run SCRIPT with -c in each dialect,
+# The default dialects are native and POSIX.
 check_tree() {
-    for dialect in "" --posix; do
-        rm -f "$work/paths.log"
-        actual=$(CJSH_EXECUTION_PATH_LOG="$work/paths.log" "$CJSH_PATH" --no-config $dialect -c "$3" 2>&1 < /dev/null)
-        paths=$(sort -u "$work/paths.log" | tr '\n' ' ')
-        if [ "$actual" = "$2" ] && [ "$paths" = "tree " ]; then
+    for dialect in ${4:-native posix}; do
+        [ "$dialect" = posix ] && dialect=--posix || dialect=
+
+        actual=$("$CJSH_PATH" --no-config $dialect -c "$3" 2>&1 < /dev/null)
+
+        if [ "$actual" = "$2" ]; then
             PASSED=$((PASSED + 1))
         else
-            printf 'FAIL: %s (%s, paths <%s>)\nexpected: <%s>\nactual: <%s>\n' "$1" \
-                "${dialect:-native}" "$paths" "$2" "$actual"
+            printf 'FAIL: %s (%s)\nexpected: <%s>\nactual: <%s>\n' "$1" \
+                "${dialect:-native}" "$2" "$actual"
+            FAILED=$((FAILED + 1))
+        fi
+    done
+}
+
+check_timed_tree() {
+    name=$1 expected=$2 script=$3 format=$4 modes=$5
+    for dialect in $modes; do
+        [ "$dialect" = posix ] && dialect=--posix || dialect=
+
+        actual=$("$CJSH_PATH" --no-config $dialect \
+            -c "$script" 2>&1 < /dev/null)
+        visible=$(printf '%s\n' "$actual" | sed -E \
+            '/real.*user.*sys/d; /^(real|user|sys) [0-9]/d')
+
+        case $format in
+            none) timing=0 ;;
+            default) timing=$(printf '%s\n' "$actual" | grep -E -c 'real.*user.*sys' || true) ;;
+            posix) timing=$(printf '%s\n' "$actual" | grep -E -c '^(real|user|sys) [0-9]' || true) ;;
+        esac
+        case $format in
+            none) wanted=0 ;;
+            default) wanted=1 ;;
+            posix) wanted=3 ;;
+        esac
+        if [ "$visible" = "$expected" ] && [ "$timing" = "$wanted" ]; then
+            PASSED=$((PASSED + 1))
+        else
+            printf 'FAIL: %s (%s, timing=%s)\nexpected: <%s>\nactual: <%s>\n' \
+                "$name" "${dialect:-native}" "$timing" "$expected" "$visible"
+            FAILED=$((FAILED + 1))
+        fi
+    done
+}
+
+check_missing_let() {
+    for dialect in native posix; do
+        [ "$dialect" = posix ] && dialect=--posix || dialect=
+
+        actual=$("$CJSH_PATH" --no-config $dialect \
+            -c 'let x=$((1+2))' 2>&1 < /dev/null)
+        status=$?
+
+        if [ "$status" -eq 127 ] && printf '%s\n' "$actual" | grep -qF 'let: command not found'; then
+            PASSED=$((PASSED + 1))
+        else
+            printf 'FAIL: missing let command (%s, status=%s): <%s>\n' \
+                "${dialect:-native}" "$status" "$actual"
             FAILED=$((FAILED + 1))
         fi
     done
@@ -537,16 +758,16 @@ check_tree "break 2 in nested for loops" "1a
 check_tree "a for loop in a pipeline" "A
 B" 'for i in a b; do echo $i; done | tr a-z A-Z'
 check_tree "errexit stops in a for loop" "" 'set -e; for i in 1 2; do false; echo no; done; echo no2'
-rm -f "$work/paths.log"
-actual=$(CJSH_EXECUTION_PATH_LOG="$work/paths.log" "$CJSH_PATH" --no-config -c 'n=2; for ((i=0; i<$n; i++)); do echo $i; done; for ((;;)); do break; done; echo $?' 2>&1)
-if [ "$actual" = "$(printf '0\n1\n0')" ] && [ "$(sort -u "$work/paths.log")" = "tree" ]; then
+
+actual=$("$CJSH_PATH" --no-config -c 'n=2; for ((i=0; i<$n; i++)); do echo $i; done; for ((;;)); do break; done; echo $?' 2>&1)
+if [ "$actual" = "$(printf '0\n1\n0')" ]; then
     PASSED=$((PASSED + 1))
 else
     printf 'FAIL: an arithmetic for loop: <%s>\n' "$actual"
     FAILED=$((FAILED + 1))
 fi
-rm -f "$work/paths.log"
-actual=$(printf '2\n\n9\n' | CJSH_EXECUTION_PATH_LOG="$work/paths.log" "$CJSH_PATH" --no-config -c 'PS3="pick: "; select v in red green; do echo "v=$v r=$REPLY"; done; echo end=$?' 2>&1)
+
+actual=$(printf '2\n\n9\n' | "$CJSH_PATH" --no-config -c 'PS3="pick: "; select v in red green; do echo "v=$v r=$REPLY"; done; echo end=$?' 2>&1)
 expected='1) red
 2) green
 pick: v=green r=2
@@ -555,7 +776,7 @@ pick: 1) red
 pick: v= r=9
 pick: 
 end=1'
-if [ "$actual" = "$expected" ] && [ "$(sort -u "$work/paths.log")" = "tree" ]; then
+if [ "$actual" = "$expected" ]; then
     PASSED=$((PASSED + 1))
 else
     printf 'FAIL: a select loop: <%s>\n' "$actual"
@@ -587,6 +808,14 @@ lit
 ok" 'case b in $(echo b)) echo y;; esac; case ab in $(echo "a*")) echo g;; esac; case "a*" in "$(echo "a*")") echo lit;; esac; case ab in "$(echo "a*")") echo no;; *) echo ok;; esac'
 check_tree "a quoted case pattern is literal" "glob
 quoted" 'x="a*"; case abc in $x) echo glob;; esac; case abc in "$x") echo no;; *) echo quoted;; esac'
+check_tree "case joins quoted and unquoted word parts" "space
+star" 'case a" b" in "a "b) echo space;; esac
+case x"*"y in x"*"*) echo star;; esac'
+check_tree "case preserves quotes in a default pattern" "literal
+escaped
+glob" 'unset x; case abc in ${x:-"a*"}) echo wrong;; *) echo literal;; esac
+case abc in ${x:-a\*}) echo wrong;; *) echo escaped;; esac
+case abc in ${x:-a*}) echo glob;; esac'
 check_tree "case without a match gives 0" "0" 'false; case z in a) echo 1;; esac; echo $?'
 check_tree "case gives the status of its body" "4" 'case a in a) (exit 4);; esac; echo $?'
 check_tree "errexit stops in a case body" "" 'set -e; case a in a) false; echo no;; esac; echo no2'
@@ -596,9 +825,9 @@ check_tree "a case on several lines" "multi" 'case a in
     echo multi
     ;;
 esac'
-rm -f "$work/paths.log"
-actual=$(CJSH_EXECUTION_PATH_LOG="$work/paths.log" "$CJSH_PATH" --no-config -c 'case a in a) echo 1;& b) echo 2;; c) echo 3;; esac; case a in a) false;;& *) echo 4;; esac; echo $?' 2>&1)
-if [ "$actual" = "$(printf '1\n2\n4\n0')" ] && [ "$(sort -u "$work/paths.log")" = "tree" ]; then
+
+actual=$("$CJSH_PATH" --no-config -c 'case a in a) echo 1;& b) echo 2;; c) echo 3;; esac; case a in a) false;;& *) echo 4;; esac; echo $?' 2>&1)
+if [ "$actual" = "$(printf '1\n2\n4\n0')" ]; then
     PASSED=$((PASSED + 1))
 else
     printf 'FAIL: case with ;& and ;;&: <%s>\n' "$actual"
@@ -624,6 +853,23 @@ check_tree "return leaves a loop in a function" "5" 'f() { for i in 1 2; do [ $i
 check_tree "a recursive function" "55" 'fib() { if [ $1 -le 1 ]; then echo $1; else echo $(( $(fib $(($1-1))) + $(fib $(($1-2))) )); fi; }; fib 10'
 check_tree "a function defined in a function" "inner" 'f() { g() { echo inner; }; }; f; g'
 check_tree "errexit applies to a function status" "" 'set -e; f() { false && true; }; f; echo x'
+
+check "a here-document expands its original substitutions once" '$(echo wrong)
+a
+b' 'x="\$(echo wrong)"
+cat <<E
+$x
+$(echo a; printf b)
+E' "command file stdin"
+
+check "a quoted here-document preserves its first bytes" '__EXPAND__$HOME' 'cat <<"E"
+__EXPAND__$HOME
+E' "command file stdin"
+
+check "a quoted here-document keeps its bytes through an alias" '__EXPAND__$HOME' 'alias reader=cat
+reader <<"E"
+__EXPAND__$HOME
+E' "command file stdin"
 
 check "case parameter expansion" "value
 pattern" 'x=yes
@@ -655,9 +901,9 @@ else
 fi
 
 # C3b: [[ ]] and (( )) run on the tree path (native only).
-rm -f "$work/paths.log"
-actual=$(CJSH_EXECUTION_PATH_LOG="$work/paths.log" "$CJSH_PATH" --no-config -c 'x=5; (( x > 3 )) && echo big; i=0; while (( i < 3 )); do (( i++ )); done; echo $i; if [[ ab == a* ]]; then echo glob; fi; set -e; [[ a == b ]] || echo or' 2>&1)
-if [ "$actual" = "$(printf 'big\n3\nglob\nor')" ] && [ "$(sort -u "$work/paths.log")" = "tree" ]; then
+
+actual=$("$CJSH_PATH" --no-config -c 'x=5; (( x > 3 )) && echo big; i=0; while (( i < 3 )); do (( i++ )); done; echo $i; if [[ ab == a* ]]; then echo glob; fi; set -e; [[ a == b ]] || echo or' 2>&1)
+if [ "$actual" = "$(printf 'big\n3\nglob\nor')" ]; then
     PASSED=$((PASSED + 1))
 else
     printf 'FAIL: [[ ]] and (( )) on the tree path: <%s>\n' "$actual"
@@ -665,19 +911,15 @@ else
 fi
 
 # Runtime validation accepts this function name. POSIX mode permits the loop variable in.
-rm -f "$work/paths.log"
-actual=$(CJSH_EXECUTION_PATH_LOG="$work/paths.log" "$CJSH_PATH" --no-config --posix -c 'foo-bar() { for in in d; do echo "$in"; done; }
+
+actual=$("$CJSH_PATH" --no-config --posix -c 'foo-bar() { for in in d; do echo "$in"; done; }
 foo-bar
 echo a; [[ x == x ]] && echo no' 2>&1)
 case $actual in
     "d
 cjsh: syntax error: [POSIX001]"*)
-        if [ "$(sort -u "$work/paths.log")" = "tree" ]; then
-            PASSED=$((PASSED + 1))
-        else
-            printf 'FAIL: POSIX extensions run from the tree (paths %s)\n' "$(tr '\n' ' ' < "$work/paths.log")"
-            FAILED=$((FAILED + 1))
-        fi
+        PASSED=$((PASSED + 1))
+
         ;;
     *)
         printf 'FAIL: POSIX extensions: <%s>\n' "$actual"
@@ -689,6 +931,304 @@ esac
 check_tree "a background and-or list" "first
 second" 'true && sleep 0.2 && echo second & echo first; wait'
 check_tree "the status of a background and-or list" "3" 'true && (exit 3) & wait $!; echo $?'
+
+check "a background and-or list preserves its exit status and parent variables" "before:7" \
+    'v=before; false || { v=child; (exit 7); } & wait $!; printf "%s:%s\n" "$v" "$?"' \
+    "command file stdin"
+
+check "option flags in a braced scalar assignment" "set
+clear" \
+    'set -f; v=${-}; case "$v" in *f*) echo set;; esac
+set +f; case "$-" in *f*) echo wrong;; *) echo clear;; esac' "command file stdin"
+
+# Array elements, keys, and bash parameter operators expand from word parts.
+check_tree "quoted array elements and keys are separate fields" "<a><b c><><0><1><2>[a:b c:]<3>" \
+    'arr=(a "b c" ""); printf "<%s>" "${arr[@]}" "${!arr[@]}"; IFS=:; printf "[%s]" "${arr[*]}"; printf "<%s>" "${#arr[@]}"' native
+check_tree "an empty array gives no quoted field" "<x>" 'arr=(); printf "<%s>" "${arr[@]}" x' native
+check_tree "bash parameter operators" "<HELLO><ell><c><y>" \
+    'v=hello; a=b; b=c; arr=(x y); printf "<%s>" "${v^^}" "${v:1:3}" "${!a}" "${arr[1]}"' native
+
+# An export operand without a literal name before = is an ordinary word, as in bash.
+check_tree "a literal export of a computed name splits its value" "<a><lefta>" \
+    'x="a b"; i=2; export VAR$i=$x; printf "<%s>" "$VAR2"; export L$i=left${x}right; printf "<%s>" "$L2"'
+check_tree "a computed export of a computed name splits its value" "<a><two words>" \
+    'x="a b"; i=2; v=export; "$v" VAR$i=$x; printf "<%s>" "$VAR2"; export VAR$(printf 3)="two words"; printf "<%s>" "$VAR3"'
+
+check "a computed command wrapper preserves scalar assignment operands" "a b:a b" \
+    'x="a b"; c=command; "$c" readonly one=$x; \command export two=$x; printf "%s:%s" "$one" "$two"' \
+    "command file stdin"
+
+check "a failed group redirection stops the group and preserves the error status" "1" \
+    '(set -e; { echo wrong; } > /; echo wrong) 2>/dev/null; echo $?' "command file stdin"
+
+check "arithmetic expands nested words in source order" "8:1" \
+    'n=0; value=$(( ${x:-$(printf 2)} + $((n+=1)) + `printf 5` )); printf "%s:%s" "$value" "$n"' \
+    "command file stdin"
+
+check "an arithmetic assignment preserves its nested substitution status" "7:7" \
+    'v=$(( $(printf 6; exit 7) + 1 )); printf "%s:%s" "$?" "$v"' "command file stdin"
+
+actual=$("$CJSH_PATH" --no-config -c \
+    'shopt -s extglob; case foobar in +(foo|bar)) echo matched;; esac')
+if [ "$actual" = matched ]; then
+    PASSED=$((PASSED + 1))
+else
+    echo "FAIL: an extended pattern after shopt on the same line"
+    FAILED=$((FAILED + 1))
+fi
+
+touch "$work/nested-foo.txt" "$work/nested-bar.txt"
+actual=$("$CJSH_PATH" --no-config -c \
+    "cd '$work'; shopt -s extglob; x=foo; printf '<%s>' nested-@(\$x|bar).txt")
+if [ "$actual" = "<nested-bar.txt><nested-foo.txt>" ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: an extended glob with a parameter part produced <%s>\n' "$actual"
+    FAILED=$((FAILED + 1))
+fi
+
+check "a command separator distinguishes a subshell from arithmetic" "nested:3" \
+    'value=$(( printf nested; )); n=$(( $(printf 2; exit 0) + 1 )); printf "%s:%s" "$value" "$n"' \
+    "command file stdin"
+
+actual=$("$CJSH_PATH" --no-config -c 'false &^ || echo failed; true &^! && echo ran')
+if [ "$actual" = "$(printf 'failed\nran')" ]; then
+    PASSED=$((PASSED + 1))
+else
+    echo "FAIL: a logical operator tests an auto-background job"
+    FAILED=$((FAILED + 1))
+fi
+
+# A line continuation can split || across lines in every input source.
+check "|| split by line continuations" "1" 'false\
+|\
+|\
+\
+echo 1' "command file stdin"
+
+check_tree "chained and recursive native aliases" 'chain=127
+two
+status=127' 'alias a=b b="echo one"; a 2>/dev/null; printf "chain=%s\n" "$?"
+alias echo="echo two"; echo
+alias left=right right=left; left 2>/dev/null; printf "status=%s" "$?"' native
+
+check "an escaped quote matches a literal suffix" "abc" \
+    "v=\"abcd'\"; printf '%s' \"\${v%d\\'}\"" 'command file stdin'
+check "single quotes in a quoted default retain nested expansions" "'a b'" \
+    "v='a b'; unset missing; echo \"\${missing:-'\$v'}\"" 'command file stdin'
+check_tree "a computed substring offset reads its parsed value" "bc" 'v=abc; i=1; printf "%s" "${v:$i}"' native
+
+check "a group reports its redirection error once" 'foo' \
+    '{ exec 4>&3; } 3>&2
+echo foo >&4
+{ exec >&3; } 2>/dev/null' 'command file stdin'
+
+check_tree "a descriptor moves after duplication" 'msg
+hello' 'sh -c "echo msg >&3" 3>&1-; : 3>&3-; echo hello'
+
+check_tree "an alias reads its own pending here-documents" 'last $HOME
+after' 'alias reader=cat
+reader <<FIRST <<-"SECOND"; echo after
+first
+FIRST
+	last $HOME
+	SECOND' native
+
+# A POSIX alias that expands to nothing can leave a pipeline open, in a file and on stdin.
+printf 'alias a=\na\na echo foo | a\ncat\n' > "$work/open-alias.sh"
+for source in file stdin; do
+    if [ "$source" = file ]; then
+        actual=$("$CJSH_PATH" --no-config --posix "$work/open-alias.sh" 2>&1)
+    else
+        actual=$("$CJSH_PATH" --no-config --posix < "$work/open-alias.sh" 2>&1)
+    fi
+    if [ "$actual" = foo ]; then
+        PASSED=$((PASSED + 1))
+    else
+        printf 'FAIL: an empty POSIX alias before | (%s): <%s>\n' "$source" "$actual"
+        FAILED=$((FAILED + 1))
+    fi
+done
+
+check "a quoted pipeline command keeps its literal name" "127" \
+    'true | "if" 2>/dev/null; echo $?' 'command file stdin'
+# Process substitutions run from the tree, also for builtins, functions, and stages.
+check_tree "process substitutions" "a
+fn
+<x><y>
+hi
+same" 'cat <(echo a) | cat; f() { cat "$1"; }; f <(echo fn)
+while read l; do printf "<%s>" "$l"; done < <(printf "x\ny\n"); echo
+echo hi > >(cat); wait; diff <(seq 1 300) <(seq 1 300) && echo same' native
+if python3 - "$CJSH_PATH" "$work" <<'PY'
+import os
+import pathlib
+import signal
+import stat
+import subprocess
+import sys
+
+binary = sys.argv[1]
+work = pathlib.Path(sys.argv[2])
+fifo_root = work / "background-procsub-tmp"
+fifo_root.mkdir()
+env = os.environ.copy()
+env["TMPDIR"] = str(fifo_root)
+env["OUT"] = str(work / "background-procsub")
+script = '''cat <(sleep 0.1; printf single) > "$OUT.single" &
+single_pid=$!
+case "$single_pid" in ''|*[!0-9]*) exit 7;; esac
+wait "$single_pid"
+single_status=$?
+cat <(sleep 0.1; printf multi) | cat | cat > "$OUT.multi" &
+multi_pid=$!
+case "$multi_pid" in ''|*[!0-9]*) exit 7;; esac
+wait "$multi_pid"
+multi_status=$?
+false | true
+printf 'single=%s multi=%s pipeline=%s flow=' "$single_status" "$multi_status" "${PIPESTATUS[*]}"
+if [ "$single_status" -eq 0 ] && [ "$multi_status" -eq 0 ]; then echo ok; fi
+'''
+try:
+    process = subprocess.Popen([binary, "--no-config", "-c", script], env=env,
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                               start_new_session=True)
+    stdout, stderr = process.communicate(timeout=8)
+except subprocess.TimeoutExpired:
+    os.killpg(process.pid, signal.SIGKILL)
+    process.communicate()
+    print("FAIL: background process substitutions exceeded the 8-second deadline")
+    sys.exit(1)
+remaining_dirs = list(fifo_root.glob("cjsh_procsub_*"))
+remaining_fifos = [path for path in fifo_root.rglob("*")
+                   if stat.S_ISFIFO(path.lstat().st_mode)]
+single_output = work / "background-procsub.single"
+multi_output = work / "background-procsub.multi"
+output_ok = single_output.exists() and multi_output.exists() and \
+            single_output.read_text() == "single" and multi_output.read_text() == "multi"
+expected = "single=0 multi=0 pipeline=1 0 flow=ok\n"
+if process.returncode == 0 and stdout == expected and not stderr and output_ok and \
+        not remaining_dirs and not remaining_fifos:
+    sys.exit(0)
+print("FAIL: background process substitution cleanup")
+print("status:", process.returncode)
+print("stdout:", repr(stdout))
+print("stderr:", repr(stderr))
+print("remaining directories:", [str(path) for path in remaining_dirs])
+print("remaining FIFOs:", [str(path) for path in remaining_fifos])
+print("outputs valid:", output_ok)
+sys.exit(1)
+PY
+then
+    PASSED=$((PASSED + 1))
+else
+    FAILED=$((FAILED + 1))
+fi
+check_tree "process-substitution FIFO opens survive completed helpers" "done" \
+    'i=0; while [ "$i" -lt 300 ]; do while read line; do :; done < <(printf "x\\n"); i=$((i+1)); done; echo done' native
+check_tree "an unread process substitution does not keep a builtin open" "done" \
+    'printf "%s" <(printf x) >/dev/null; echo done' native
+check_tree "an early process-substitution reader closes its producer" "xdone" \
+    'head -c 1 <(while :; do printf xxxxxxxxxx; done); printf done' native
+check_tree "unused output substitutions send EOF to their consumers" "2000" \
+    'i=0; while [ "$i" -lt 2000 ]; do : >(read line; printf x >> "$HOME/after-eof"); i=$((i+1)); done; wc -c < "$HOME/after-eof" | tr -d " "' native
+check_tree "an opened process-substitution consumer can finish later" "finished" \
+    'printf data > >(cat >/dev/null; exec 0<&-; sleep 0.5; echo finished)' native
+check_tree "an unused output substitution connects to its first reader" "finished" \
+    ': >(read line; echo finished)' native
+check_tree "one pipeline process substitution closes inherited endpoints" "done" \
+    'i=0; while [ "$i" -lt 50 ]; do printf x | tee >(cat >/dev/null) >/dev/null; i=$((i+1)); done; echo done' native
+check_tree "two pipeline process substitutions close inherited endpoints" "done" \
+    'i=0; while [ "$i" -lt 50 ]; do printf x | tee >(cat >/dev/null) >(cat >/dev/null) >/dev/null; i=$((i+1)); done; echo done' native
+check_tree "an early pipeline stage releases process-substitution endpoints" "done" \
+    'i=0; while [ "$i" -lt 50 ]; do printf x | tee >(cat >/dev/null) | cat >/dev/null; i=$((i+1)); done; echo done' native
+# The text of an expansion never runs as a process substitution.
+actual=$("$CJSH_PATH" --no-config -c 'x="<(touch $HOME/procsub-injected)"; cat "$x" 2>/dev/null; /bin/echo "$x"' 2>&1)
+if [ "$actual" = "<(touch $HOME/procsub-injected)" ] && [ ! -e "$HOME/procsub-injected" ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: an expanded <( ) ran: <%s>\n' "$actual"
+    FAILED=$((FAILED + 1))
+fi
+
+# Only parsed process substitutions become FIFO paths. Equal literal text stays intact.
+procsub_literal="<(printf x)"
+printf literal > "$work/$procsub_literal"
+for command in \
+    "cat '$procsub_literal' <(printf x)" \
+    "VALUE=1 cat '$procsub_literal' <(printf x)" \
+    "time cat '$procsub_literal' <(printf x) 2>/dev/null"; do
+    actual=$("$CJSH_PATH" --no-config -c "cd '$work'; $command" 2>&1)
+    if [ "$actual" = literalx ]; then
+        PASSED=$((PASSED + 1))
+    else
+        printf 'FAIL: process substitution identity (%s): <%s>\n' "$command" "$actual"
+        FAILED=$((FAILED + 1))
+    fi
+done
+
+actual=$("$CJSH_PATH" --no-config -c "cd '$work'; cat '$procsub_literal' - < <(printf x)" 2>&1)
+if [ "$actual" = literalx ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: process substitution redirection identity: <%s>\n' "$actual"
+    FAILED=$((FAILED + 1))
+fi
+
+actual=$("$CJSH_PATH" --no-config -c 'IFS=:; value=first:second; printf "<%s>\\n" $value<(printf x)' 2>&1)
+case $actual in
+    '<first>
+<second/'*) PASSED=$((PASSED + 1)) ;;
+    *)
+        printf 'FAIL: process substitution after field splitting: <%s>\n' "$actual"
+        FAILED=$((FAILED + 1))
+        ;;
+esac
+
+actual=$("$CJSH_PATH" --no-config -c 'printf "%s\\n" <(printf x)<(printf y)' 2>&1)
+case $actual in
+    *'<(printf'*) FAILED=$((FAILED + 1)) ;;
+    *fifo_0*fifo_1*) PASSED=$((PASSED + 1)) ;;
+    *)
+        printf 'FAIL: multiple substitutions in one argument: <%s>\n' "$actual"
+        FAILED=$((FAILED + 1))
+        ;;
+esac
+# set -v prints each pipeline once before it runs, also through an alias.
+check_tree "verbose execution on the tree" "say hi
+hi
+( echo sub )
+echo sub
+sub" 'alias say=echo
+set -v
+say hi
+( echo sub )' native
+
+# Syntax errors: aliases can supply keywords, empty loop and if bodies run, and eval
+# returns 2.
+check_tree "an alias supplies a brace" "one
+two" 'alias LEFT="{"
+LEFT echo one; echo two; }'
+check_tree "empty loop and if bodies" "empty" 'while false; do
+done
+if false; then
+fi
+echo empty'
+check_tree "eval returns 2 after a syntax error" "status=2" "eval 'echo >' 2>/dev/null
+echo status=\$?"
+
+# A redirection target expands its tilde prefix, and &>> appends both outputs.
+check_tree "a tilde redirection target" "a
+b" 'echo a > ~/tilde.out; echo b >> ~/tilde.out; cat < ~/tilde.out'
+check_tree "an append of both outputs" "out
+err
+o2" '{ echo out; echo err >&2; } &>> "$HOME/both.out"; echo o2 &>> "$HOME/both.out"; cat "$HOME/both.out"' native
+
+# A native declaration operand with a subscript or += assigns without splitting.
+check_tree "subscripted and appended local operands keep their values" "<1a b><a b><a b>" \
+    'x="a b"; f() { local y=1; local y+=$x; local a[1]=$x; i=2; local a[$i]=$x; echo "<$y><${a[1]}><${a[2]}>"; }; f' native
+check_tree "declaration array operands" "a b|*nomatch|d|00 aaff" \
+    'x="a b"; f() { local l=(l0 "$x" *nomatch); local l+=(c d); echo "${l[1]}|${l[2]}|${l[4]}"; }; declare -A m=(["k 1"]="00 aaff"); f | tr -d "\n"; echo "|${m[k 1]}"' native
 
 # A line continuation in a loop variable or a function name is not part of it.
 check "line continuations in loop and function names" "1
@@ -710,8 +1250,8 @@ i2" 'echo $((echo a) ); x=$((echo hi); echo there); echo $x; for i in $((echo 1;
 
 # C3b: POSIX mode expands aliases in the text of a complete command, as bash
 # does, also in compound commands and function bodies.
-rm -f "$work/paths.log"
-actual=$(CJSH_EXECUTION_PATH_LOG="$work/paths.log" "$CJSH_PATH" --no-config --posix -c 'alias x="echo hi" a="echo A; echo B" q=b b="echo bb" ls="ls -d" y="ls "
+
+actual=$("$CJSH_PATH" --no-config --posix -c 'alias x="echo hi" a="echo A; echo B" q=b b="echo bb" ls="ls -d" y="ls "
 if true; then x; fi
 f() { x; }; f
 a
@@ -723,15 +1263,14 @@ A
 B
 bb
 /'
-if [ "$actual" = "$expected" ] && [ "$(sort -u "$work/paths.log")" = "tree" ]; then
+if [ "$actual" = "$expected" ]; then
     PASSED=$((PASSED + 1))
 else
     printf 'FAIL: POSIX aliases on the tree path: <%s>\n' "$actual"
     FAILED=$((FAILED + 1))
 fi
 
-# C3b: the legacy executor gets each pipeline of the tree as one pipeline. A ;
-# or && in a backquote does not split it.
+# A command separator or && in a backquote does not split it.
 check_tree "; and && in a backquote" "a
 p q
 b" 'echo `true; echo a`; x=`echo p; echo q`; echo $x; echo `false && echo no; echo b`'
@@ -827,8 +1366,38 @@ x="*.nomatch"; printf "<%s>" $x "$x"; echo
 printf "<%s>" $((1+2))x "$((3*3))"; echo
 x="a|b;c>d"; printf "<%s>" $x; echo
 x="\$HOME"; printf "<%s>" $x; echo'
+check_timed_tree "empty time keywords" "" 'time; time -p' none "native posix"
+check_timed_tree "negated empty time status" "1" '! time; echo $?' none native
+check_timed_tree "empty time followed by negation" "time: !: No such file or directory" 'time !' default native
+check_timed_tree "empty POSIX time followed by negation" "time: !: No such file or directory" 'time -p !' posix native
+check_timed_tree "timed command status" "1" 'time -p false; echo $?' posix "native posix"
+check_timed_tree "negated timed command status" "0" '! time -p false; echo $?' posix "native posix"
+check_timed_tree "default timed command status" "1" 'time false; echo $?' default "native posix"
+check_timed_tree "time followed by negation keeps C4 status" "time: !: No such file or directory
+127" 'time ! false; echo $?' default "native posix"
+check_timed_tree "timed pipeline output and status" "hi
+0" 'time -p printf "hi\\n" | cat; echo $?' posix "native posix"
+check_timed_tree "timed pipeline final status" "1" 'time -p true | false; echo $?' posix "native posix"
+check_timed_tree "timed brace group reports unsupported" "cjsh: time: invalid argument: timed compound commands are not supported
+127" 'time -p { echo hi; }; echo $?' none "native posix"
+check_timed_tree "timed subshell reports unsupported" "cjsh: time: invalid argument: timed compound commands are not supported
+127" 'time -p ( echo hi ); echo $?' none "native posix"
+check_missing_let
+check_tree "POSIX coproc reaches restricted-name dispatch" \
+    "cjsh: coproc: invalid argument: 'coproc' is not available in POSIX mode" \
+    'coproc echo hi' posix
+check_tree "tilde words without HOME" "<$HOME><$HOME/x>" 'unset HOME; printf "<%s>" ~ ~/x; echo' native
+check_tree "tilde before a quoted suffix" "</tmp/home base/foo bar>" \
+    'HOME="/tmp/home base"; printf "<%s>" ~/"foo bar"; echo' native
+check_tree "escaped brace words" "<x{br,ace}><a{b,c}><a><b}c>" 'printf "<%s>" x\{br,ace\} a\{b,c} {a,b\}c}' native
+check_tree "brace words with parameter expansion" "<a><Y>" \
+    'x=Y; printf "<%s>" {a,$x}; echo' native
+check_tree "quoted brace words with an expansion stay literal" "<pre{a,b}Y>" \
+    'x=Y; printf "<%s>" pre{a,b}"$x"; echo' native
 check_tree "a literal word is not split" "1" 'IFS=:; set -- a:b:c; echo $#'
 check_tree "empty parameters in unquoted \$@" "<one><><two>|<one><two>" 'set -- one "" two; IFS=x; printf "<%s>" $@; printf "|"; IFS=" "; printf "<%s>" $@; echo'
+check_tree "line continuation in a substitution opener" "<x>" 'v=$\
+(printf x); echo "<$v>"'
 check_tree "line continuations in substitutions" "3 a" 'echo $((1 \
 + 2)) $(echo \
 a)'
@@ -928,14 +1497,28 @@ else
     FAILED=$((FAILED + 1))
 fi
 
+# Each conditional operand expands once, including separate regular expressions.
+actual=$("$CJSH_PATH" --no-config -c '
+    probe() { echo x >> "$HOME/hits"; printf "%s" "$1"; }
+    [[ $(probe alpha) =~ ^a && $(probe beta) =~ ta$ ]] || exit 1
+    [[ yes == yes || $(probe skipped) =~ skipped ]] || exit 1
+    wc -l < "$HOME/hits" | tr -d " "
+')
+if [ "$actual" = 2 ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: conditional expansions ran %s times\n' "$actual"
+    FAILED=$((FAILED + 1))
+fi
+
 # C4 review: a command substitution in a here-document body keeps its backslashes.
 check "a substitution in a here-document body" 'x\\y a\b' "cat <<E
 \$(printf '%s' 'x\\\\y') a\\\\b
 E" "command file stdin"
 
 # C4 review: the replacement of ${x/pattern/replacement} expands (native only).
-rm -f "$work/paths.log"
-actual=$(CJSH_EXECUTION_PATH_LOG="$work/paths.log" "$CJSH_PATH" --no-config -c 'x=abc; y=Z; printf "<%s>" "${x/b/"$y"}" ${x/b/$y} "${x/b/$(echo Q)}"; echo' 2>&1 < /dev/null)
+
+actual=$("$CJSH_PATH" --no-config -c 'x=abc; y=Z; printf "<%s>" "${x/b/"$y"}" ${x/b/$y} "${x/b/$(echo Q)}"; echo' 2>&1 < /dev/null)
 if [ "$actual" = "<aZc><aZc><aQc>" ]; then
     PASSED=$((PASSED + 1))
 else

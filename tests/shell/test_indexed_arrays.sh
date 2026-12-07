@@ -96,19 +96,23 @@ expect_output "Array append operators follow bash style" \
     "a|bX|c|d"
 
 expect_output "Array count and index expansion work" \
-    'arr=([1]=one [3]=three); printf "%s|%s" "${#arr[@]}" "${!arr[@]}"' \
+    'arr=([1]=one [3]=three); printf "%s|%s" "${#arr[@]}" "${!arr[*]}"' \
     "2|1 3"
 
 expect_output "Scalar variables support array-style indexing" \
     'name=hello; printf "%s|%s|%s|%s" "${name[0]}" "${#name[@]}" "${!name[@]}" "${name[@]}"' \
     "hello|1|0|hello"
 
+expect_output "Quoted array keys are separate fields" \
+    'arr=([1]=one [3]=three); printf "<%s>" "${!arr[@]}" "${arr[@]}"' \
+    "<1><3><one><three>"
+
 expect_output "Sparse arrays keep plain expansion empty" \
     'arr[2]=x; printf "%s|%s|%s" "${arr}" "${arr[2]}" "${arr[@]}"' \
     "|x|x"
 
 expect_output "unset removes indexed elements and whole arrays" \
-    'arr=(a b c); unset "arr[1]"; printf "%s|%s|%s|%s" "${#arr[@]}" "${arr[1]}" "${arr[2]}" "${!arr[@]}"; unset arr; printf "|%s|%s" "${arr[0]}" "${#arr[@]}"' \
+    'arr=(a b c); unset "arr[1]"; printf "%s|%s|%s|%s" "${#arr[@]}" "${arr[1]}" "${arr[2]}" "${!arr[*]}"; unset arr; printf "|%s|%s" "${arr[0]}" "${#arr[@]}"' \
     "2||c|0 2||0"
 
 expect_exit "Negative indexes fail assignment" \

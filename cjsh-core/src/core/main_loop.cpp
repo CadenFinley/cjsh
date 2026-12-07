@@ -68,12 +68,10 @@
 #include "exec.h"
 #include "exit_command.h"
 #include "grammar_rules.h"
-#include "interpreter.h"
 #include "interpreter_utils.h"
 #include "job_control.h"
 #include "keycodes.h"
 #include "parser.h"
-#include "parser_utils.h"
 #include "pipeline_status_utils.h"
 #include "prompt.h"
 #include "shell.h"
@@ -648,10 +646,6 @@ bool should_show_creator_line() {
     return value == "1" || value == "true" || value == "yes" || value == "on";
 }
 
-bool buffer_has_line_continuation_suffix(const std::string& buffer) {
-    return has_line_continuation_suffix(buffer, true);
-}
-
 // distinguish incomplete shell syntax from a complete command without executing
 // the buffer. a trailing continuation escape needs another line immediately.
 bool buffer_requires_additional_input(const std::string& buffer) {
@@ -663,31 +657,8 @@ bool buffer_requires_additional_input(const std::string& buffer) {
         return false;
     }
 
-    // the syntax tree decides whether the buffer holds complete commands. an
-    // open construct, an open here-document, or a line continuation needs more.
-    if (!Shell::legacy_execution()) {
-        syntax::CompletenessCheck check;
-        return !check.complete(buffer + "\n", syntax::current_grammar_rules());
-    }
-
-    if (buffer_has_line_continuation_suffix(buffer)) {
-        return true;
-    }
-
-    Parser* parser = shell->get_parser();
-    ShellScriptInterpreter* interpreter = shell->get_interpreter();
-    if (parser == nullptr || interpreter == nullptr) {
-        return false;
-    }
-
-    // keep our own prepared lines: validation can parse function bodies and replace
-    // the parser's cache while checking whether this buffer is complete.
-    const auto lines = parser->prepare_interactive_input(buffer);
-    if (lines.empty()) {
-        return false;
-    }
-
-    return interpreter->needs_additional_input(lines);
+    syntax::CompletenessCheck check;
+    return !check.complete(buffer + "\n", syntax::current_grammar_rules());
 }
 
 bool continuation_or_return_callback(const char* input_buffer, void*) {

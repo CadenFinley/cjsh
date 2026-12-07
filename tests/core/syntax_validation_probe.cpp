@@ -29,10 +29,15 @@
 #include <iomanip>
 #include <iostream>
 #include <memory>
+#include <sstream>
 #include <string>
+#include <utility>
+#include <vector>
+#include "grammar_rules.h"
 #include "interpreter.h"
 #include "shell.h"
 #include "shell_env.h"
+#include "syntax_parser.h"
 
 std::unique_ptr<Shell> shell;
 
@@ -45,13 +50,20 @@ int main(int argc, char** argv) {
     shell->set_interactive_mode(false);
     auto* interpreter = shell->get_interpreter();
     for (int i = 1; i < argc; ++i) {
-        auto lines = interpreter->parse_into_lines(argv[i]);
+        std::istringstream input(argv[i]);
+        std::vector<std::string> lines;
+        for (std::string line; std::getline(input, line);) {
+            lines.push_back(std::move(line));
+        }
         std::cout << "INPUT " << std::quoted(argv[i]) << '\n';
         for (const auto& line : lines) {
             std::cout << "LINE " << std::quoted(line) << '\n';
         }
-        std::cout << "MORE " << interpreter->needs_additional_input(lines) << '\n';
-        for (const auto& error : interpreter->validate_comprehensive_syntax(lines, false, false)) {
+        syntax::CompletenessCheck completeness;
+        const std::string source(argv[i]);
+        std::cout << "MORE "
+                  << !completeness.complete(source + "\n", syntax::current_grammar_rules()) << '\n';
+        for (const auto& error : interpreter->validate_input(source, false)) {
             std::cout << "ERROR " << error.error_code << ' ' << error.position.line_number << ' '
                       << std::quoted(error.message) << '\n';
         }

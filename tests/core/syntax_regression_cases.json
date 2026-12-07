@@ -1687,7 +1687,8 @@
     },
     {
       "name": "function/incomplete-if-body",
-      "complete": false,
+      "complete": true,
+      "invalid": true,
       "script": "f() {\nif true; then echo fi\n}"
     },
     {

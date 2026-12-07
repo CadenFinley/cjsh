@@ -352,17 +352,9 @@ int Shell::execute(const std::string& script, bool skip_validation) {
         print_error(ErrorInfo{ErrorType::FATAL_ERROR, "", "shell not initialized properly", {}});
         return 1;
     }
-    const int status =
-        legacy_execution()
-            ? interpreter->execute_block(parser->parse_into_lines(script), skip_validation, false)
-            : interpreter->execute_source(script, 0, false, skip_validation);
+    const int status = interpreter->execute_source(script, 0, false, skip_validation);
     last_command = script;
     return status;
-}
-
-bool Shell::legacy_execution() {
-    const char* legacy = std::getenv("CJSH_LEGACY_EXECUTION");
-    return legacy != nullptr && *legacy != '\0';
 }
 
 int Shell::execute_commands(const std::string& script) {
@@ -556,29 +548,20 @@ int Shell::execute_script_file(const std::filesystem::path& path, bool optional)
 
     std::stringstream buffer;
     buffer << file.rdbuf();
-    return execute_script_content(buffer.str(), display_path);
+    return execute_script_content(buffer.str(), display_path, true);
 }
 
-int Shell::execute_script_content(const std::string& content, const std::string& source_path) {
+int Shell::execute_script_content(const std::string& content, const std::string& source_path,
+                                  bool sourced_file) {
     if (!interpreter) {
         print_error({ErrorType::FATAL_ERROR, "", "shell not initialized properly", {}});
     }
-    const bool legacy = legacy_execution();
-    std::vector<std::string> parsed_lines;
-    if (legacy) {
-        parsed_lines = interpreter->parse_into_lines(content);
-        if (parsed_lines.empty()) {
-            return 0;
-        }
-    }
-
     // nested source calls temporarily replace diagnostic context and establish a
     // return boundary without discarding the surrounding shell's state.
     const std::string previous_error_source = interpreter->get_error_source();
     interpreter->set_error_source(source_path);
     interpreter->push_source_scope();
-    int exit_code = legacy ? interpreter->execute_block(parsed_lines, false, false)
-                           : interpreter->execute_source(content);
+    int exit_code = interpreter->execute_source(content, 0, false, false, sourced_file);
     interpreter->pop_source_scope();
     interpreter->set_error_source(previous_error_source);
 

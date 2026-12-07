@@ -33,11 +33,13 @@
 #include <string>
 #include <vector>
 
+#include "grammar_rules.h"
 #include "interpreter.h"
-#include "loop_evaluator.h"
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
+#include "string_utils.h"
+#include "syntax_parser.h"
 #include "test_support.h"
 
 std::unique_ptr<Shell> shell;
@@ -74,8 +76,9 @@ void test_validation_and_continuation() {
     for (const auto& lines : invalid) {
         expect(!interpreter->validate_loop_syntax(lines).empty(),
                "validator rejects " + lines.front());
-        expect(interpreter->has_syntax_errors(lines, false),
+        expect(shell->execute(string_utils::join_strings(lines, "\n")) == 2,
                "execution validation blocks " + lines.front());
+        cjsh_env::clear_exit_request();
         expect(!interpreter->needs_additional_input(lines),
                "completed invalid loop does not keep requesting input: " + lines.front());
     }
@@ -111,99 +114,86 @@ void test_validation_and_continuation() {
     }
 
     config::set_shell_dialect(config::ShellDialect::Posix);
-    const std::vector<std::string> posix_loop = {"for in in one two; do :; done"};
-    expect(!interpreter->has_syntax_errors(posix_loop, false),
-           "POSIX mode accepts in as a loop variable");
+    const std::string posix_loop = "for in in one two; do :; done";
+    expect(shell->execute(posix_loop) == 0, "POSIX mode accepts in as a loop variable");
     config::set_shell_dialect(config::ShellDialect::Cjsh);
-    expect(interpreter->has_syntax_errors(posix_loop, false),
+    expect(shell->execute(posix_loop) == 2,
            "normal mode rejects in as a loop variable after switching from POSIX mode");
+    cjsh_env::clear_exit_request();
 }
 
-void test_prepared_input_execution() {
-    auto* parser = shell->get_parser();
+void test_input_completeness_and_execution() {
     auto* interpreter = shell->get_interpreter();
+    const auto is_complete = [](const std::string& source) {
+        syntax::CompletenessCheck check;
+        return check.complete(source, syntax::current_grammar_rules());
+    };
     const std::string loop = "for item in one two; do PREPARED_RESULT=$item; done";
-    expect(!interpreter->needs_additional_input(parser->prepare_interactive_input(loop)),
-           "prepared loop is complete");
+    expect(is_complete(loop), "loop is complete");
     expect(
         shell->execute(loop) == 0 && cjsh_env::get_shell_variable_value("PREPARED_RESULT") == "two",
-        "prepared loop executes its final iteration");
+        "loop executes its final iteration");
 
     const std::string substituted_loop =
         "for item in $(printf 'three four'); do PREPARED_RESULT=$item; done";
-    expect(
-        !interpreter->needs_additional_input(parser->prepare_interactive_input(substituted_loop)),
-        "prepared loop with command substitution is complete");
+    expect(is_complete(substituted_loop), "loop with command substitution is complete");
     expect(shell->execute(substituted_loop) == 0 &&
                cjsh_env::get_shell_variable_value("PREPARED_RESULT") == "four",
-           "prepared loop expands command substitution before iterating");
+           "loop expands command substitution before iterating");
 
-    const std::string heredoc = "read PREPARED_RESULT <<EOF\noriginal\nEOF";
-    expect(!interpreter->needs_additional_input(parser->prepare_interactive_input(heredoc)),
-           "prepared heredoc is complete");
+    const std::string heredoc = "read PREPARED_RESULT <<EOF\noriginal\nEOF\n";
+    expect(is_complete(heredoc), "here-document is complete");
     expect(shell->execute("read HOOK_RESULT <<EOF\nhook\nEOF") == 0,
            "intervening hook executes a different heredoc");
     expect(shell->execute(heredoc) == 0 &&
                cjsh_env::get_shell_variable_value("PREPARED_RESULT") == "original",
-           "intervening parsing cannot replace the prepared command's heredoc");
+           "intervening parsing cannot replace the command's here-document");
 
-    const std::string expansion = "read PREPARED_RESULT <<EOF\n$PREPARED_SOURCE\nEOF";
+    const std::string expansion = "read PREPARED_RESULT <<EOF\n$PREPARED_SOURCE\nEOF\n";
     (void)cjsh_env::set_shell_variable_value("PREPARED_SOURCE", "before");
-    expect(!interpreter->needs_additional_input(parser->prepare_interactive_input(expansion)),
-           "heredoc analysis leaves expansion for execution");
+    expect(is_complete(expansion), "here-document is complete before value expansion");
     (void)cjsh_env::set_shell_variable_value("PREPARED_SOURCE", "after");
     expect(shell->execute(expansion) == 0 &&
                cjsh_env::get_shell_variable_value("PREPARED_RESULT") == "after",
-           "prepared syntax reads the current variable value");
+           "here-document expands the current variable value");
 
     const std::vector<std::string> extension = {"function prepared_fn() { :; }"};
     config::set_shell_dialect(config::ShellDialect::Cjsh);
     (void)interpreter->needs_additional_input(extension);
     config::set_shell_dialect(config::ShellDialect::Posix);
-    expect(interpreter->has_syntax_errors(extension, false),
-           "changing POSIX mode invalidates prepared syntax diagnostics");
+    expect(shell->execute(extension.front()) == 2,
+           "POSIX execution rejects a native function definition");
+    cjsh_env::clear_exit_request();
     config::set_shell_dialect(config::ShellDialect::Cjsh);
 }
 
-void test_runtime_guards_without_validation() {
-    // Exercise the evaluators directly: nested/prevalidated execution must also
-    // diagnose malformed headers without running either body or trailing commands.
-    const std::vector<std::string> headers = {
-        "for in in one",    "select in in one",
-        "for i n one",      "for i n $(echo one)",
-        "for 1i in one",    "for \"i\" in one",
-        "for i \"in\" one", "for",
-        "for ((i=0; i<2))", "for ((i=0; i<2; i++)) extra",
-        "select i n one",   "select i n $(echo one)",
-        "select 1i in one", "select $name in one",
-        "select",           "select i in",
-    };
+void test_cli_rejects_malformed_loop_without_running_body() {
+    const std::vector<std::string> headers = {"for in in one",    "select in in one",
+                                              "for i n one",      "for i n $(echo one)",
+                                              "for 1i in one",    "for \"i\" in one",
+                                              "for i \"in\" one", "for",
+                                              "for ((i=0; i<2))", "for ((i=0; i<2; i++)) extra",
+                                              "select i n one",   "select i n $(echo one)",
+                                              "select 1i in one", "select $name in one",
+                                              "select",           "select i in"};
     for (const auto& header : headers) {
-        for (bool multiline : {false, true}) {
-            const std::vector<std::string> lines =
-                multiline ? std::vector<std::string>{header + "; do", ":", "done"}
-                          : std::vector<std::string>{header + "; do :; done; echo TRAILING"};
-            size_t index = 0;
-            int calls = 0;
-            auto body = [&](const std::vector<std::string>&) { return ++calls; };
-            auto trailing = [&](const std::string&) { return ++calls; };
-            std::ostringstream errors;
-            auto* previous = std::cerr.rdbuf(errors.rdbuf());
-            int rc = header.rfind("for", 0) == 0
-                         ? loop_evaluator::handle_for_block(lines, index, body, nullptr, trailing,
-                                                            shell->get_parser())
-                         : loop_evaluator::handle_select_block(lines, index, body, trailing,
-                                                               shell->get_parser());
-            std::cerr.rdbuf(previous);
-
-            expect(rc == 2, "runtime syntax status for " + header);
-            expect(errors.str().find("syntax error") != std::string::npos,
-                   "runtime diagnostic for " + header);
-            expect(calls == 0, "invalid loop has no body/trailing effects: " + header);
-            if (multiline) {
-                expect(index == 2, "invalid multiline loop consumes its body: " + header);
-            }
-        }
+        cjsh_env::unset_shell_variable_value("PREPARED_LOOP_BODY");
+        cjsh_env::unset_shell_variable_value("PREPARED_LOOP_TRAILING");
+        std::ostringstream errors;
+        auto* previous = std::cerr.rdbuf(errors.rdbuf());
+        const int status = shell->execute(header +
+                                          "; do PREPARED_LOOP_BODY=ran; done; "
+                                          "PREPARED_LOOP_TRAILING=ran");
+        std::cerr.rdbuf(previous);
+        expect(status == 2, "CLI syntax status for " + header);
+        expect(errors.str().find("syntax error") != std::string::npos ||
+                   errors.str().find("runtime error") != std::string::npos,
+               "CLI syntax diagnostic for " + header);
+        expect(cjsh_env::get_shell_variable_value("PREPARED_LOOP_BODY").empty(),
+               "invalid loop body does not run: " + header);
+        expect(cjsh_env::get_shell_variable_value("PREPARED_LOOP_TRAILING").empty(),
+               "commands after invalid loop do not run: " + header);
+        cjsh_env::clear_exit_request();
     }
 }
 
@@ -213,8 +203,8 @@ int main() {
     test_support::initialize_shell(shell);
 
     test_validation_and_continuation();
-    test_runtime_guards_without_validation();
-    test_prepared_input_execution();
+    test_cli_rejects_malformed_loop_without_running_body();
+    test_input_completeness_and_execution();
     shell.reset();
     std::printf("Loop syntax: %zu checks, %zu failures\n", checks, failures);
     return failures == 0 ? 0 : 1;

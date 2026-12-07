@@ -31,6 +31,7 @@ import json
 import os
 from pathlib import Path
 import shlex
+import subprocess
 import sys
 import tempfile
 import termios
@@ -175,6 +176,42 @@ class InteractiveTests(unittest.TestCase):
                 session.run_command(b'printf "%s\\n" "[$x]" > "$HOME/tree-result"')
                 self.assertEqual(result.read_text(), "[a\nb]\n")
                 result.unlink()
+
+    def test_piped_and_interactive_continuations(self):
+        script = b"printf '%s\\n' one |\ncat\ncat <<EOF\nbody\nEOF\nprintf 'recovered\\n'\n"
+        env = dict(os.environ, HOME=str(self.home), XDG_CONFIG_HOME=str(self.home / ".config"),
+                   XDG_CACHE_HOME=str(self.home), LC_ALL="C")
+        result = subprocess.run(
+            [self.binary, "--no-config", "--no-history"], input=script,
+            cwd=self.home, env=env, capture_output=True, timeout=10,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, b"")
+        self.assertEqual(result.stdout, b"one\nbody\nrecovered\n")
+
+        session = self.session()
+        start = len(session.output)
+        session.write(b"printf '%s\\n' one |\r")
+        session.wait_for_normalized(b"\n    >", start)
+        self.assertNotIn(b"\x1b]133;C", session.output[start:])
+        session.write(b"cat\r")
+        output_start = session.wait_for(b"\x1b]133;C", start)
+        session.wait_for_prompt(output_start, command_completed=True)
+        self.assertIn(b"one\n", normalize_terminal_output(bytes(session.output[output_start:])))
+
+        start = len(session.output)
+        session.write(b"cat <<EOF\r")
+        session.wait_for_normalized(b"\n    >", start)
+        session.write(b"body\rEOF\r")
+        output_start = session.wait_for(b"\x1b]133;C", start)
+        session.wait_for_prompt(output_start, command_completed=True)
+        self.assertIn(b"body\n", normalize_terminal_output(bytes(session.output[output_start:])))
+
+        start = len(session.output)
+        session.write(b"echo interrupted |\x03")
+        session.wait_for_prompt(start)
+        start = session.run_command(b"echo recovered")
+        self.assertIn(b"recovered\n", normalize_terminal_output(bytes(session.output[start:])))
 
     def test_palette_tracks_binding_changes_between_prompts(self):
         # Keep the custom entry below the initial viewport so the search must find it.

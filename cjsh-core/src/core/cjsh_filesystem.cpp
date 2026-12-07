@@ -1124,9 +1124,9 @@ Result<void> write_all(int fd, std::string_view data) {
 }
 
 namespace {
-Result<void> install_here_input(ScopedFd& source) {
-    if (source.get() != STDIN_FILENO) {
-        return safe_dup2(source.get(), STDIN_FILENO);
+Result<void> install_here_input(ScopedFd& source, int target_fd) {
+    if (source.get() != target_fd) {
+        return safe_dup2(source.get(), target_fd);
     }
 
     if (fcntl(source.get(), F_SETFD, 0) == -1) {
@@ -1138,7 +1138,7 @@ Result<void> install_here_input(ScopedFd& source) {
 }
 }  // namespace
 
-Result<void> setup_here_document_stdin(std::string_view content) {
+Result<void> setup_here_document_stdin(std::string_view content, int target_fd) {
     // A larger write can block before the command starts reading the pipe.
     if (content.size() <= _POSIX_PIPE_BUF) {
         int pipe_fds[2];
@@ -1149,7 +1149,7 @@ Result<void> setup_here_document_stdin(std::string_view content) {
         ScopedFd reader(pipe_fds[0]);
         ScopedFd writer(pipe_fds[1]);
         auto written = write_all(writer.get(), content);
-        return written.is_error() ? written : install_here_input(reader);
+        return written.is_error() ? written : install_here_input(reader, target_fd);
     }
 
     std::error_code error;
@@ -1176,16 +1176,16 @@ Result<void> setup_here_document_stdin(std::string_view content) {
     if (lseek(file.get(), 0, SEEK_SET) == -1) {
         return Result<void>::error("Cannot rewind the temporary file: " + describe_errno(errno));
     }
-    return install_here_input(file);
+    return install_here_input(file, target_fd);
 }
 
-Result<void> setup_here_string_stdin(const std::string& here_string) {
+Result<void> setup_here_string_stdin(const std::string& here_string, int target_fd) {
     std::string content = here_string;
     if (shell && (shell->get_parser() != nullptr)) {
         shell->get_parser()->expand_env_vars(content);
     }
     content.push_back('\n');
-    auto result = setup_here_document_stdin(content);
+    auto result = setup_here_document_stdin(content, target_fd);
     std::fill(content.begin(), content.end(), '\0');
     return result;
 }

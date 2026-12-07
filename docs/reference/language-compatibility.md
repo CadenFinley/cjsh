@@ -72,6 +72,10 @@ Quoted parts of a default word stay together during field splitting.
 In a native string comparison, `[[ $name == "a*" ]]` compares against the two literal characters.
 An unquoted `a*` matches a shell pattern.
 
+Both dialects expand substitutions inside arithmetic expressions before calculating the result.
+For example, `value=$(( $(printf 6; exit 7) + 1 ))` sets `value` to `7` and returns status 7.
+In a native array literal, `values=(")" "" "two words")` preserves all three elements.
+
 ## Script error rules
 
 A non-interactive shell stops a script after the errors that stop it in bash 5.3.
@@ -86,6 +90,9 @@ to `-c` strings, script files, and scripts on standard input.
 | A syntax error | 2 | 2 |
 | `break` or `continue` with a count that is not a number | 2 | 1 |
 | `break` or `continue` with a count less than 1 | The loops end with status 1. The script continues. | 2 |
+
+If a redirection on a foreground brace group fails, the shell skips the group and returns status 1.
+During interactive startup, Ctrl-C in a command substitution also cancels the enclosing command and its redirections.
 
 The shell reads and runs one complete command at a time, as bash and dash do. A
 complete command ends at a newline that is not inside a quote, a substitution, or a

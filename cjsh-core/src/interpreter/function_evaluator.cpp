@@ -27,19 +27,15 @@
 */
 
 #include "function_evaluator.h"
-#include <memory>
 
 #include <cctype>
 #include <cstddef>
-#include <functional>
 #include <optional>
 #include <string>
 #include <utility>
 #include <vector>
 
-#include "error_out.h"
 #include "parser_utils.h"
-#include "readonly_command.h"
 
 namespace function_evaluator {
 
@@ -125,61 +121,6 @@ size_t find_function_body_end(const std::string& source, const FunctionHeader& h
     int depth = 0;
     size_t end = parser_find_block_end(body, openers, closer, depth);
     return end == std::string::npos ? end : header.body_start + end + closer.size();
-}
-
-FunctionParseResult parse_and_register_functions(
-    const std::string& line, const std::vector<std::string>& lines, size_t& line_index,
-    FunctionMap& functions, const std::function<std::string(const std::string&)>& trim_func,
-    const std::function<std::string(const std::string&)>& strip_comment_func,
-    const std::function<std::vector<std::string>(const std::string&)>& parse_lines_func) {
-    FunctionParseResult result{false, ""};
-    std::string current_line = line;
-    while (!current_line.empty()) {
-        auto header = parse_function_header(current_line, true);
-        if (!header) {
-            break;
-        }
-        while (header->opening == '\0' && line_index + 1 < lines.size()) {
-            current_line += '\n';
-            current_line += strip_comment_func(lines[++line_index]);
-            header = parse_function_header(current_line, true);
-            if (!header) {
-                break;
-            }
-        }
-        if (!header || header->opening == '\0') {
-            break;
-        }
-        auto find_close = [&] { return find_function_body_end(current_line, *header); };
-        size_t body_close = find_close();
-        while (body_close == std::string::npos && line_index + 1 < lines.size()) {
-            current_line += '\n';
-            current_line += lines[++line_index];
-            body_close = find_close();
-        }
-        if (body_close == std::string::npos) {
-            break;
-        }
-        const bool keyword_body = header->opening == 'k';
-        const size_t begin = header->body_start + (keyword_body ? 0 : 1);
-        const std::string body =
-            current_line.substr(begin, body_close - begin - (keyword_body ? 0 : 1));
-        if (readonly_function_manager_is(header->name)) {
-            print_error({ErrorType::INVALID_ARGUMENT,
-                         "readonly",
-                         header->name + ": readonly function",
-                         {}});
-        } else {
-            functions[header->name] = std::make_shared<FunctionDefinition>(
-                FunctionDefinition{parse_lines_func(body), header->opening == '(', {}});
-        }
-        result.found = true;
-        current_line = trim_func(current_line.substr(body_close));
-        const size_t next = current_line.find_first_not_of("; \t\r\n");
-        current_line = next == std::string::npos ? "" : current_line.substr(next);
-    }
-    result.remaining_line = std::move(current_line);
-    return result;
 }
 
 bool has_function(const FunctionMap& functions, const std::string& name) {

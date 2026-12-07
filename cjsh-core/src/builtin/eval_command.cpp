@@ -33,6 +33,7 @@
 #include "builtin_help.h"
 
 #include "error_out.h"
+#include "interpreter.h"
 #include "shell.h"
 #include "string_utils.h"
 
@@ -49,8 +50,7 @@ int eval_command(const std::vector<std::string>& args, Shell* shell) {
 
     std::string command_to_eval = string_utils::join_strings(args, " ", 1);
     if (shell) {
-        int result = shell->execute_commands(command_to_eval);
-        return result;
+        return shell->get_interpreter()->execute_eval(command_to_eval);
     } else {
         print_error({ErrorType::FATAL_ERROR, "eval", "shell not initialized properly", {}});
         return 1;

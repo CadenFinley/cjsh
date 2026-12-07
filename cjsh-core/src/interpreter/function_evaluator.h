@@ -30,12 +30,10 @@
 #define CJSH_CORE_SRC_INTERPRETER_FUNCTION_EVALUATOR_H
 
 #include <cstddef>
-#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
 #include <unordered_map>
-#include <utility>
 #include <vector>
 
 #include "syntax_tree.h"
@@ -53,14 +51,7 @@ std::optional<FunctionHeader> parse_function_header(const std::string& source,
                                                     bool allow_missing_body = false);
 size_t find_function_body_end(const std::string& source, const FunctionHeader& header);
 
-struct SyntaxValidationCache {
-    std::optional<std::pair<int, bool>> validated_options;
-};
-
 struct FunctionDefinition {
-    std::vector<std::string> body_lines;
-    bool uses_subshell_body = false;
-    SyntaxValidationCache syntax_cache;
     // A function that the tree path defined: a list with one command, the body, and
     // the source text that its spans index. tree_line counts the lines before it.
     std::shared_ptr<const std::string> tree_source;
@@ -69,17 +60,6 @@ struct FunctionDefinition {
 };
 
 using FunctionMap = std::unordered_map<std::string, std::shared_ptr<FunctionDefinition>>;
-
-struct FunctionParseResult {
-    bool found;
-    std::string remaining_line;
-};
-
-FunctionParseResult parse_and_register_functions(
-    const std::string& line, const std::vector<std::string>& lines, size_t& line_index,
-    FunctionMap& functions, const std::function<std::string(const std::string&)>& trim_func,
-    const std::function<std::string(const std::string&)>& strip_comment_func,
-    const std::function<std::vector<std::string>(const std::string&)>& parse_lines_func);
 
 bool has_function(const FunctionMap& functions, const std::string& name);
 

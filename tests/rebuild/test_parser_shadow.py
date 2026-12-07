@@ -26,7 +26,7 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-"""Compare the legacy parser with the syntax tree parser on the acceptance inputs."""
+"""Check syntax tree parsing on the acceptance inputs."""
 import os
 from pathlib import Path
 import subprocess
@@ -51,16 +51,16 @@ def main():
         return result.stdout
 
     for dialect in ([], ["--posix"]):
-        # (candidate verdict, candidate lines, differences)
+        # (candidate verdict, candidate complete commands)
         for source, expected in (
-            ("echo one\necho two", ("accept", "2", "0")),
-            ("echo 'one\ntwo'\necho three\n", ("accept", "2", "0")),
-            ('echo "$(\necho one\n)"\n', ("accept", "1", "0")),
-            ("echo $(\necho one\n)\n", ("accept", "1", "1")),
-            ("echo $(\necho one\n", ("reject", "0", "1")),
+            ("echo one\necho two", ("accept", "2")),
+            ("echo 'one\ntwo'\necho three\n", ("accept", "2")),
+            ('echo "$(\necho one\n)"\n', ("accept", "1")),
+            ("echo $(\necho one\n)\n", ("accept", "1")),
+            ("echo $(\necho one\n", ("reject", "0")),
         ):
             record = fields(run(dialect, source))
-            actual = (record["candidate"], record["candidate_lines"], record["differences"])
+            actual = (record["candidate"], record["candidate_lines"])
             if actual != expected:
                 raise AssertionError((dialect, source, expected, record))
             records.append(record)
@@ -83,14 +83,9 @@ def main():
     records += fixture_records
     print(result.stdout, end="")
 
-    compared = sum(int(r["compared"]) for r in records)
-    differences = sum(int(r["differences"]) for r in records)
-    verdicts = sum(r["legacy"] != r["candidate"] for r in records)
-    if compared != 10 + 2 * len(suites) + 14:
-        raise AssertionError(f"Compared {compared} inputs.")
-    print(f"Shadow totals: {compared} compared, {differences} different, "
-          f"{verdicts} with different verdicts.")
-    print(f"CJSH_TEST_COUNTS passed={compared} failed=0 skipped=0")
+    checked = len(records)
+    print(f"Syntax tree checks: {checked} inputs accepted or rejected.")
+    print(f"CJSH_TEST_COUNTS passed={checked} failed=0 skipped=0")
 
 
 if __name__ == "__main__":

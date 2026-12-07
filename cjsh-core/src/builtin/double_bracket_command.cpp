@@ -131,6 +131,16 @@ bool is_binary_op(const std::string& op) {
 
 }  // namespace
 
+int double_bracket_predicate(const std::vector<std::string>& tokens) {
+    if ((tokens.size() == 1 && is_binary_op(tokens[0])) ||
+        (tokens.size() == 2 && is_binary_op(tokens[1]))) {
+        print_error({ErrorType::SYNTAX_ERROR, "[[", "missing operand", {}});
+        return 2;
+    }
+
+    return evaluate_expression(tokens);
+}
+
 int double_bracket_command(const std::vector<std::string>& args) {
     if (builtin_handle_help(
             args,
@@ -150,12 +160,6 @@ int double_bracket_command(const std::vector<std::string>& args) {
     std::vector<std::string> expression_args(args.begin() + 1, args.end() - 1);
     if (expression_args.empty()) {
         return 1;
-    }
-
-    if ((expression_args.size() == 1 && is_binary_op(expression_args[0])) ||
-        (expression_args.size() == 2 && is_binary_op(expression_args[1]))) {
-        print_error({ErrorType::SYNTAX_ERROR, "[[", "missing operand", {}});
-        return 2;
     }
 
     std::vector<std::vector<std::string>> expressions;
@@ -182,16 +186,16 @@ int double_bracket_command(const std::vector<std::string>& args) {
         return 1;
     }
 
-    int result = evaluate_expression(expressions[0]);
+    int result = double_bracket_predicate(expressions[0]);
 
     for (size_t i = 0; i < operators.size() && i + 1 < expressions.size(); ++i) {
         if (operators[i] == "&&") {
             if (result == 0) {
-                result = evaluate_expression(expressions[i + 1]);
+                result = double_bracket_predicate(expressions[i + 1]);
             }
 
         } else if ((operators[i] == "||") && (result != 0)) {
-            result = evaluate_expression(expressions[i + 1]);
+            result = double_bracket_predicate(expressions[i + 1]);
         }
     }
 

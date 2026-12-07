@@ -33,25 +33,12 @@
 
 namespace syntax {
 
-GrammarRules grammar_rules(config::ShellDialect dialect, bool extended_glob) {
-    GrammarRules rules;
-    if (dialect == config::ShellDialect::Posix) {
-        return rules;
-    }
-    rules.reject_in_loop_variable = true;
-    rules.extended_glob = extended_glob;
-    rules.time_keyword = true;
-    rules.named_descriptor = true;
-    rules.quotes_in_double_quoted_parameter = true;
-    rules.control_escape_takes_quote = false;
-    return with_runtime_extensions(rules);
-}
-
-GrammarRules with_runtime_extensions(GrammarRules rules) {
+static GrammarRules enable_native_extensions(GrammarRules rules) {
     rules.double_bracket_test = true;
     rules.function_keyword = true;
     rules.arithmetic_command = true;
     rules.select_loop = true;
+    rules.coprocess = true;
     rules.array_assignment = true;
     rules.here_string = true;
     rules.pipe_stderr = true;
@@ -63,6 +50,33 @@ GrammarRules with_runtime_extensions(GrammarRules rules) {
     rules.auto_background = true;
     rules.bash_parameter_operators = true;
     rules.reject_special_builtin_function = false;
+    return rules;
+}
+
+GrammarRules grammar_rules(config::ShellDialect dialect, bool extended_glob) {
+    GrammarRules rules;
+    if (dialect == config::ShellDialect::Posix) {
+        return rules;
+    }
+    rules.reject_in_loop_variable = true;
+    rules.runtime_extended_glob = true;
+    rules.extended_glob = extended_glob;
+    rules.time_keyword = true;
+    rules.named_descriptor = true;
+    rules.quotes_in_double_quoted_parameter = true;
+    rules.control_escape_takes_quote = false;
+    return enable_native_extensions(rules);
+}
+
+GrammarRules with_runtime_extensions(GrammarRules rules) {
+    rules.arithmetic_subshell_with_separator = true;
+    rules.background_separator = true;
+    rules.time_keyword = true;
+    // Execution reads extglob groups in both dialects. Expansion checks the option.
+    rules.extended_glob = true;
+    rules.empty_compound_list = true;
+    rules = enable_native_extensions(rules);
+    rules.array_literal_operand = rules.array_assignment;
     return rules;
 }
 

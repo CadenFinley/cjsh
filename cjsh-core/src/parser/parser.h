@@ -31,9 +31,8 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <map>
+#include <functional>
 #include <memory>
-#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -41,8 +40,6 @@
 #include <vector>
 
 class Shell;
-#include "expansion_engine.h"
-#include "tokenizer.h"
 #include "variable_expander.h"
 
 enum class CommandRedirectionType : std::uint8_t {
@@ -71,16 +68,30 @@ struct CommandRedirection {
     int destination_fd() const;
 };
 
+enum class ProcessSubstitutionDestination : std::uint8_t {
+    Argument,
+    Redirection
+};
+
+struct ProcessSubstitution {
+    std::string spelling;
+    std::function<int()> execute;
+    ProcessSubstitutionDestination destination = ProcessSubstitutionDestination::Argument;
+    size_t index = 0;
+    size_t byte_offset = 0;
+};
+
 struct Command {
     std::vector<std::string> args;
     std::string original_text;
+    std::function<int()> tree_action;
     bool background = false;
     bool auto_background_on_stop = false;
     bool auto_background_on_stop_silent = false;
     bool negate_pipeline = false;
 
     std::vector<CommandRedirection> redirection_order;
-    std::vector<std::string> process_substitutions;
+    std::vector<ProcessSubstitution> process_substitutions;
 
     Command();
 
@@ -88,11 +99,6 @@ struct Command {
                          int target_fd = -1);
 
     bool redirects_fd(int fd) const;
-};
-
-struct LogicalCommand {
-    std::string command;
-    std::string op;
 };
 
 class Parser {
@@ -114,32 +120,11 @@ class Parser {
 
     HistoryExpansionResult perform_history_expansion(const std::string& command) const;
 
-    std::vector<std::string> parse_into_lines(const std::string& source);
-    const std::vector<std::string>& prepare_interactive_input(const std::string& script);
-    bool awaiting_here_document() const {
-        return incomplete_here_document;
-    }
-    // The here-document bodies by placeholder. A body that starts with __EXPAND__
-    // gets parameter and command expansion when its command runs.
-    std::map<std::string, std::string>& here_documents() {
-        return current_here_docs;
-    }
-
-    std::vector<std::string> parse_command(const std::string& cmdline);
-    // Reuse lexical words across validation and execution, before live expansion.
-    std::vector<std::string> tokenize_command_cached(const std::string& cmdline);
     std::string expand_aliases(const std::string& source) const;
-    std::vector<Command> parse_pipeline(const std::string& command);
-    std::vector<LogicalCommand> parse_logical_commands(const std::string& command);
-    std::vector<std::string> parse_semicolon_commands(const std::string& command,
-                                                      bool split_on_newlines = false);
     bool is_env_assignment(const std::string& command, std::string& var_name,
                            std::string& var_value);
     void expand_env_vars(std::string& arg);
-    void expand_env_vars_selective(std::string& arg);
     long long evaluate_arithmetic(const std::string& expr);
-
-    std::vector<Command> parse_pipeline_with_preprocessing(const std::string& command);
 
     void set_aliases(const std::unordered_map<std::string, std::string>& new_aliases);
 
@@ -156,32 +141,12 @@ class Parser {
    private:
     void ensure_parsers_initialized();
     std::vector<std::string> tokenize_alias(const std::string& value);
-    std::vector<std::string> prepare_expansion_tokens(std::vector<std::string> args);
-    bool is_control_word_at_position(const std::string& command, size_t i, int paren_depth,
-                                     int brace_depth, bool in_quotes, int& control_depth);
-    void process_heredoc_content(std::string& content);
-    bool handle_fd_redirection(const std::string& value, size_t& i,
-                               const std::vector<std::string>& tokens, Command& cmd,
-                               std::vector<std::string>& filtered_args);
 
     std::unordered_map<std::string, std::string> aliases;
     std::unordered_map<std::string, std::string> env_vars;
     Shell* shell = nullptr;
-    std::map<std::string, std::string> current_here_docs;
-    struct PreparedInput {
-        std::string source;
-        std::vector<std::string> lines;
-    };
-    std::optional<PreparedInput> prepared_input;
-    bool incomplete_here_document = false;
     // Cache only lexical structure, before aliases, variables, IFS, or globbing.
-    std::unordered_map<std::string, std::vector<std::string>> command_tokens;
-    bool command_tokens_extglob = false;
-    int command_tokens_dialect = -1;
-
-    std::unique_ptr<Tokenizer> tokenizer;
     std::unique_ptr<VariableExpander> variableExpander;
-    std::unique_ptr<ExpansionEngine> expansionEngine;
 };
 
 #endif  // CJSH_CORE_SRC_PARSER_PARSER_H

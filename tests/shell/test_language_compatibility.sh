@@ -72,6 +72,22 @@ run_expect_output "brace ranges support character strides" \
     'a c e g
 G E C A'
 
+run_expect_output "brace ranges expand before unquoted parameter suffixes" \
+    'v=x; echo {1..3}$v' \
+    '1x 2x 3x'
+
+run_expect_output "mixed brace choices and descending ranges preserve ordering" \
+    'v=x; echo {a,$v}-{3..1}' \
+    'a-3 a-2 a-1 x-3 x-2 x-1'
+
+run_expect_output "escaped brace delimiters stay literal beside expansions" \
+    'v=x; echo \{1..3\}$v' \
+    '{1..3}x'
+
+run_expect_output "quoted suffix keeps established mixed range behavior" \
+    'v=x; echo {1..3}"$v"' \
+    '{1..3}x'
+
 run_expect_output "wildcard parameter replacement uses leftmost-longest matches" \
     'value=abcabc; printf "%s|%s|%s" "${value/?b/X}" "${value//?b/X}" "${value/a*c/X}"' \
     'Xcabc|XcXc|X'
@@ -136,6 +152,15 @@ touch "$EXTGLOB_DIR/one.txt" "$EXTGLOB_DIR/two.txt" "$EXTGLOB_DIR/three.log" \
 run_expect_output "extglob expands pathnames without implicitly matching dotfiles" \
     "cd '$EXTGLOB_DIR'; shopt -s extglob >/dev/null; echo @(*.txt)" \
     'one.txt two.txt'
+touch "$EXTGLOB_DIR/foo"
+run_expect_output "quoted extglob alternatives do not match wildcard files" \
+    "cd '$EXTGLOB_DIR'; shopt -s extglob >/dev/null; echo @(__nope__*|__nope__?|'*'|'?'|'[:alpha:]'|'|')" \
+    '@(__nope__*|__nope__?|*|?|[:alpha:]||)'
+mkdir "$EXTGLOB_DIR/a" "$EXTGLOB_DIR/b"
+touch "$EXTGLOB_DIR/a/*" "$EXTGLOB_DIR/a/ordinary" "$EXTGLOB_DIR/b/ordinary"
+run_expect_output "quoted extglob alternatives stay literal across wildcard path components" \
+    "cd '$EXTGLOB_DIR'; shopt -s extglob >/dev/null; echo */@(__nope__*|'*')" \
+    'a/*'
 rm -rf "$EXTGLOB_DIR"
 
 run_expect_output "coproc provides two-way descriptors and a waitable pid" \
@@ -145,6 +170,94 @@ run_expect_output "coproc provides two-way descriptors and a waitable pid" \
 run_expect_output "named compound coprocesses publish named descriptors" \
     'coproc WORKER { while read line; do echo reply:$line; break; done; }; echo ping >&${WORKER[1]}; read -u ${WORKER[0]} reply; wait $WORKER_PID; printf "%s|%s" "$reply" "$?"' \
     'reply:ping|0'
+
+run_expect_output "named coprocesses execute nested conditional commands" \
+    'coproc WORKER { read line; if [ "$line" = ping ]; then printf "reply:%s\n" "$line"; else exit 7; fi; }; echo ping >&${WORKER[1]}; read -u ${WORKER[0]} reply; wait "$WORKER_PID"; printf "%s|%s" "$reply" "$?"' \
+    'reply:ping|0'
+
+REDIR_FILE=$(mktemp "${TMPDIR:-/tmp}/cjsh-redirection.XXXXXX")
+run_expect_output "expanded descriptor operands preserve left-to-right redirections" \
+    "fd=3; sh -c 'printf out; printf err >&2' 3> '$REDIR_FILE' 2>&1 >&\$fd" \
+    'err'
+if [ "$(cat "$REDIR_FILE")" = "out" ]; then
+    pass_test "expanded descriptor redirection order"
+else
+    fail_test "expanded descriptor redirection order"
+fi
+run_expect_output "expanded descriptor operands close the target" \
+    'fd=-; sh -c "printf hidden" >&$fd; printf visible' \
+    'visible'
+
+run_expect_output "expanded output descriptor operands accept filenames" \
+    "target='$REDIR_FILE'; sh -c 'printf out; printf err >&2' >&\$target" \
+    ''
+if [ "$(cat "$REDIR_FILE")" = "outerr" ]; then
+    pass_test "expanded >& filename merges stdout and stderr"
+else
+    fail_test "expanded >& filename merges stdout and stderr"
+fi
+rm -f "$REDIR_FILE"
+
+APPEND_FILE=$(mktemp "${TMPDIR:-/tmp}/cjsh-fd-append.XXXXXX")
+run_expect_output "numbered append redirections write to the selected descriptor" \
+    "printf first 3> '$APPEND_FILE'; printf second 3>> '$APPEND_FILE'; cat '$APPEND_FILE'" \
+    'firstsecond'
+rm -f "$APPEND_FILE"
+
+FORCE_FILE=$(mktemp "${TMPDIR:-/tmp}/cjsh-fd-force.XXXXXX")
+printf old >"$FORCE_FILE"
+run_expect_output "numbered force-output redirections override noclobber" \
+    "set -C; printf new 3>| '$FORCE_FILE'; cat '$FORCE_FILE'" \
+    'new'
+rm -f "$FORCE_FILE"
+
+run_expect_output "numbered here strings target the selected descriptor" \
+    'read -u 3 value 3<<<hello; printf "%s" "$value"' \
+    'hello'
+run_expect_output "numbered here documents target the selected descriptor" \
+    'read -u 3 value 3<<EOF
+hello
+EOF
+printf "%s" "$value"' \
+    'hello'
+if "$CJSH_PATH" -c 'read -u 99999 value 99999<<<hello' >/dev/null 2>&1; then
+    fail_test "numbered here strings reject invalid descriptors"
+else
+    pass_test "numbered here strings reject invalid descriptors"
+fi
+
+if "$CJSH_PATH" -c 'fd=99999; echo invalid >&$fd' >/dev/null 2>&1; then
+    fail_test "expanded descriptor operands reject invalid descriptors"
+else
+    pass_test "expanded descriptor operands reject invalid descriptors"
+fi
+
+if "$CJSH_PATH" --posix -c "target='$REDIR_FILE'; printf invalid >&\$target" >/dev/null 2>&1; then
+    fail_test "POSIX mode rejects expanded nonnumeric descriptors"
+else
+    pass_test "POSIX mode rejects expanded nonnumeric descriptors"
+fi
+
+FD_ALLOC_FILE=$(mktemp "${TMPDIR:-/tmp}/cjsh-fd-allocation.XXXXXX")
+rm -f "$FD_ALLOC_FILE"
+if "$CJSH_PATH" -n -c "echo text {fd}> '$FD_ALLOC_FILE'" >/dev/null 2>&1; then
+    pass_test "syntax-only accepts unimplemented descriptor allocation syntax"
+else
+    fail_test "syntax-only accepts unimplemented descriptor allocation syntax"
+fi
+FD_ALLOC_ERROR=$("$CJSH_PATH" -c "echo text {fd}> '$FD_ALLOC_FILE'" 2>&1)
+FD_ALLOC_STATUS=$?
+case "$FD_ALLOC_ERROR" in
+    *"not supported"*)
+        if [ "$FD_ALLOC_STATUS" -ne 0 ] && [ ! -e "$FD_ALLOC_FILE" ]; then
+            pass_test "unimplemented descriptor allocation reports an error"
+        else
+            fail_test "unimplemented descriptor allocation reports an error"
+        fi
+        ;;
+    *) fail_test "unimplemented descriptor allocation reports an error" ;;
+esac
+rm -f "$FD_ALLOC_FILE"
 
 echo ""
 echo "Language Compatibility Tests Summary:"

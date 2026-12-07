@@ -45,7 +45,6 @@
 #include "parameter_utils.h"
 #include "parser.h"
 #include "parser_utils.h"
-#include "quote_info.h"
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
@@ -92,37 +91,10 @@ std::string VariableExpander::resolve_parameter_value(const std::string& var_nam
         return "";
     }
 
-    if (var_name != "-") {
-        std::string special_value = parameter_utils::get_special_parameter_value(var_name, shell);
-        if (!special_value.empty() || parameter_utils::is_named_special_parameter_name(var_name)) {
-            return special_value;
-        }
-    }
-
-    if (var_name == "-") {
-        std::string flags;
-        auto append_flag = [&](char flag, bool enabled) {
-            if (enabled && flags.find(flag) == std::string::npos) {
-                flags.push_back(flag);
-            }
-        };
-
-        append_flag(
-            'h', shell ? shell->get_shell_option(ShellOption::Hashall) : !config::is_posix_mode());
-        append_flag('B', shell ? shell->get_shell_option(ShellOption::BraceExpand)
-                               : !config::is_posix_mode());
-
-        if (shell != nullptr) {
-            append_flag('i', shell->get_interactive_mode());
-            append_flag('m', shell->is_job_control_enabled());
-            for (const auto& descriptor : get_shell_option_descriptors()) {
-                if (descriptor.short_flag == 0) {
-                    continue;
-                }
-                append_flag(descriptor.short_flag, shell->get_shell_option(descriptor.option));
-            }
-        }
-        return flags;
+    std::string special_value = parameter_utils::get_special_parameter_value(var_name, shell);
+    if (!special_value.empty() || var_name == "-" ||
+        parameter_utils::is_named_special_parameter_name(var_name)) {
+        return special_value;
     }
 
     if (!var_name.empty() && (std::isdigit(static_cast<unsigned char>(var_name[0])) != 0) &&
@@ -277,121 +249,6 @@ void VariableExpander::expand_env_vars(std::string& arg) {
     arg = result;
 }
 
-void VariableExpander::expand_word(std::string& arg, std::vector<bool>& expanded_bytes) {
-    expanded_bytes.clear();
-    // An empty mask on a nonempty result marks a literal word.
-    if (arg.find_first_of("$\x1E") == std::string::npos) {
-        return;
-    }
-
-    std::string result;
-    auto append = [&](const std::string& value, bool expanded) {
-        result += value;
-        expanded_bytes.insert(expanded_bytes.end(), value.size(), expanded);
-    };
-    for (size_t i = 0; i < arg.size();) {
-        if (arg.compare(i, subst_literal_start().size(), subst_literal_start()) == 0) {
-            const size_t begin = i + subst_literal_start().size();
-            const size_t end = arg.find(subst_literal_end(), begin);
-            if (end != std::string::npos) {
-                append(strip_noenv_sentinels(arg.substr(begin, end - begin)).first, true);
-                i = end + subst_literal_end().size();
-                continue;
-            }
-        }
-        if (arg.compare(i, noenv_start().size(), noenv_start()) == 0) {
-            const size_t begin = i + noenv_start().size();
-            const size_t end = arg.find(noenv_end(), begin);
-            if (end != std::string::npos) {
-                append(arg.substr(begin, end - begin), false);
-                i = end + noenv_end().size();
-                continue;
-            }
-        }
-        if (arg[i] == QUOTE_PREFIX && i + 1 < arg.size()) {
-            append(arg.substr(i, 2), false);
-            i += 2;
-            continue;
-        }
-        if (arg[i] == '\\' && i + 1 < arg.size() && arg[i + 1] == '$') {
-            append("$", false);
-            i += 2;
-            continue;
-        }
-        size_t end = i;
-        if (arg[i] == '$' && i + 1 < arg.size()) {
-            if (arg[i + 1] == '{') {
-                if (parser_find_matching_parameter_expansion_end(arg, i + 1, end)) {
-                    ++end;
-                } else {
-                    end = i;
-                }
-            } else if (arg[i + 1] == '(') {
-                size_t begin, close;
-                if (!parser_find_balanced_double_parens(arg, i + 1, begin, close, end)) {
-                    end = i;
-                }
-            } else if (std::isdigit(static_cast<unsigned char>(arg[i + 1])) ||
-                       parameter_utils::is_special_parameter_char(arg[i + 1]) ||
-                       arg[i + 1] == '-') {
-                end = i + 2;
-            } else if (is_valid_identifier_start(arg[i + 1])) {
-                end = i + 2;
-                while (end < arg.size() && is_valid_identifier_char(arg[end])) {
-                    ++end;
-                }
-            }
-        }
-        if (end > i) {
-            std::string value = arg.substr(i, end - i);
-            expand_env_vars(value);
-            append(value, true);
-            i = end;
-        } else {
-            append(arg.substr(i++, 1), false);
-        }
-    }
-    arg = std::move(result);
-}
-
-void VariableExpander::expand_env_vars_selective(std::string& arg) {
-    const std::string& start_marker = noenv_start();
-    const std::string& end_marker = noenv_end();
-
-    std::string result;
-    result.reserve(arg.length() + arg.length() / 2);
-
-    size_t pos = 0;
-    while (pos < arg.length()) {
-        size_t start_pos = arg.find(start_marker, pos);
-
-        if (start_pos == std::string::npos) {
-            std::string remaining = arg.substr(pos);
-            expand_env_vars(remaining);
-            result += remaining;
-            break;
-        }
-
-        std::string before_marker = arg.substr(pos, start_pos - pos);
-        expand_env_vars(before_marker);
-        result += before_marker;
-
-        size_t end_pos = arg.find(end_marker, start_pos + start_marker.length());
-        if (end_pos == std::string::npos) {
-            result += arg.substr(start_pos);
-            break;
-        }
-
-        size_t content_start = start_pos + start_marker.length();
-        size_t content_length = end_pos - content_start;
-        result += arg.substr(content_start, content_length);
-
-        pos = end_pos + end_marker.length();
-    }
-
-    arg = result;
-}
-
 void VariableExpander::expand_exported_env_vars_only(std::string& arg) {
     std::string result;
     result.reserve(arg.length() + arg.length() / 2);
@@ -487,67 +344,6 @@ void VariableExpander::expand_exported_env_vars_only(std::string& arg) {
     }
 
     arg = result;
-}
-
-void VariableExpander::expand_command_substitutions_in_string(std::string& text) {
-    if (text.find('$') == std::string::npos && text.find('`') == std::string::npos) {
-        return;
-    }
-
-    std::string result;
-    result.reserve(text.size());
-
-    for (size_t i = 0; i < text.size();) {
-        if (text[i] == '$' && i + 1 < text.size() && text[i + 1] == '(') {
-            size_t pos = find_matching_paren(text, i + 1);
-            if (pos != std::string::npos) {
-                std::string command = text.substr(i + 2, pos - (i + 2));
-                auto output = exec_utils::execute_command_for_output(command);
-                if (output.success) {
-                    result += trim_command_output(output.output);
-                    i = pos + 1;
-                    continue;
-                }
-            }
-        } else if (text[i] == '`') {
-            size_t pos = i + 1;
-            while (pos < text.size()) {
-                if (text[pos] == '\\' && pos + 1 < text.size()) {
-                    pos += 2;
-                    continue;
-                }
-                if (text[pos] == '`') {
-                    break;
-                }
-                pos++;
-            }
-            if (pos < text.size() && text[pos] == '`') {
-                std::string command = text.substr(i + 1, pos - (i + 1));
-                std::string cleaned;
-                cleaned.reserve(command.size());
-                for (size_t k = 0; k < command.size(); ++k) {
-                    if (command[k] == '\\' && k + 1 < command.size() &&
-                        (command[k + 1] == '`' || command[k + 1] == '\\')) {
-                        cleaned.push_back(command[k + 1]);
-                        ++k;
-                    } else {
-                        cleaned.push_back(command[k]);
-                    }
-                }
-                auto output = exec_utils::execute_command_for_output(cleaned);
-                if (output.success) {
-                    result += trim_command_output(output.output);
-                    i = pos + 1;
-                    continue;
-                }
-            }
-        }
-
-        result += text[i];
-        ++i;
-    }
-
-    text.swap(result);
 }
 
 bool VariableExpander::try_append_arithmetic_expansion(

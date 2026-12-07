@@ -41,6 +41,7 @@ struct GrammarRules {
     bool double_bracket_test = false;        // [[ expression ]]
     bool function_keyword = false;           // function name { list; }
     bool arithmetic_command = false;         // (( expression )) and for (( ...; ...; ... ))
+    bool coprocess = false;                  // coproc [name] pipeline
     bool select_loop = false;                // select name in words; do list; done
     bool array_assignment = false;           // name=( words ), name+=value, name[i]=value
     bool here_string = false;                // <<< word
@@ -48,12 +49,19 @@ struct GrammarRules {
     bool redirect_output_and_error = false;  // &> and &>>
     bool process_substitution = false;       // <( list ) and >( list )
     bool case_continue_matching = false;     // ;;& (;& is in POSIX.1-2024)
-    bool auto_background = false;            // &^ and &^! after a command
+    bool arithmetic_subshell_with_separator = false;  // $(( list; )) runs a subshell
+    bool background_separator = false;  // an optional semicolon after a background operator
+    bool auto_background = false;       // &^ and &^! after a command
+    // Execution accepts an empty body before a closing keyword, as the legacy executor did.
+    bool empty_compound_list = false;
+    // Execution accepts name=( words ) as an operand of any command, as in OSH.
+    bool array_literal_operand = false;
     // ${a[0]}, ${x:1:2}, ${x/a/b}, ${!x}, ${x^^}, ${x,,}, and ${x@Q}
     bool bash_parameter_operators = false;
     bool repeated_bang = false;            // ! ! pipeline
     bool any_function_name = false;        // name-with-dashes() ... (POSIX requires a name)
     bool reject_in_loop_variable = false;  // for in in words: a likely typo
+    bool runtime_extended_glob = false;    // the dialect can enable extglob between commands
     bool extended_glob = false;            // @( ... ) and the other extglob groups
     bool time_keyword = false;             // time [-p] pipeline
     bool named_descriptor = false;         // {name}>file

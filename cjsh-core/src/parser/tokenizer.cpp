@@ -28,11 +28,9 @@
 
 #include "tokenizer.h"
 
-#include <pwd.h>
 #include <algorithm>
 #include <cctype>
-#include <cstdlib>
-#include <optional>
+#include <cstddef>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -62,13 +60,11 @@ std::vector<std::string> Tokenizer::tokenize_command(const std::string& cmdline)
     int brace_depth = 0;
     int bracket_depth = 0;
     int extglob_depth = 0;
-    bool in_subst_literal = false;
 
     const auto protect_single_quotes = [&] { return bracket_depth > 0 || config::is_posix_mode(); };
     bool token_saw_single = false;
     bool token_saw_double = false;
     bool token_saw_escape = false;
-    bool token_saw_substitution = false;
     bool token_saw_unquoted = false;
     std::vector<size_t> io_number_tokens;
 
@@ -79,7 +75,6 @@ std::vector<std::string> Tokenizer::tokenize_command(const std::string& cmdline)
             // An IO number must be entirely unquoted and touch the operator.
             // Record this before whitespace and quote information are discarded.
             if (before_redirection && !token_saw_single && !token_saw_double && !token_saw_escape &&
-                !token_saw_substitution &&
                 current_token.find_first_not_of("0123456789") == std::string::npos) {
                 io_number_tokens.push_back(tokens.size());
             }
@@ -93,49 +88,19 @@ std::vector<std::string> Tokenizer::tokenize_command(const std::string& cmdline)
                     token_saw_double || (protect_single_quotes() && token_saw_unquoted)
                         ? QUOTE_DOUBLE
                         : QUOTE_SINGLE;
-                if (protect_single_quotes() && quote_type == QUOTE_SINGLE) {
-                    current_token = strip_noenv_sentinels(current_token).first;
-                }
                 tokens.push_back(create_quote_tag(quote_type, current_token));
             } else {
                 tokens.push_back(current_token);
             }
             current_token.clear();
             token_saw_single = token_saw_double = false;
-            token_saw_escape = token_saw_substitution = false;
+            token_saw_escape = false;
             token_saw_unquoted = false;
         }
     };
 
-    const std::string& subst_start = subst_literal_start();
-    const std::string& subst_end = subst_literal_end();
-
     for (size_t i = 0; i < cmdline_len; ++i) {
-        if (!in_subst_literal && cmdline.compare(i, subst_start.size(), subst_start) == 0) {
-            in_subst_literal = true;
-            token_saw_substitution = true;
-            if (config::is_posix_mode()) {
-                current_token += subst_start;
-            }
-            i += subst_start.size() - 1;
-            continue;
-        }
-
-        if (in_subst_literal && cmdline.compare(i, subst_end.size(), subst_end) == 0) {
-            in_subst_literal = false;
-            if (config::is_posix_mode()) {
-                current_token += subst_end;
-            }
-            i += subst_end.size() - 1;
-            continue;
-        }
-
         char c = cmdline[i];
-
-        if (in_subst_literal) {
-            current_token += c;
-            continue;
-        }
 
         if (escaped) {
             if (c == '\n') {
@@ -165,74 +130,21 @@ std::vector<std::string> Tokenizer::tokenize_command(const std::string& cmdline)
                 current_token += c;
             }
             escaped = false;
-        } else if (!in_subst_literal && c == '\\' && (!in_quotes || quote_char != '\'')) {
+        } else if (c == '\\' && (!in_quotes || quote_char != '\'')) {
             escaped = true;
             token_saw_escape = true;
-        } else if ((c == '"' || c == '\'') && !in_quotes && !in_subst_literal) {
+        } else if ((c == '"' || c == '\'') && !in_quotes) {
             in_quotes = true;
             quote_char = c;
             if (c == '\'') {
                 token_saw_single = true;
-                if (protect_single_quotes()) {
-                    current_token += noenv_start();
-                }
             } else {
                 token_saw_double = true;
             }
-        } else if (c == quote_char && in_quotes && !in_subst_literal) {
-            if (protect_single_quotes() && quote_char == '\'') {
-                current_token += noenv_end();
-            }
+        } else if (c == quote_char && in_quotes) {
             in_quotes = false;
             quote_char = '\0';
         } else if (!in_quotes) {
-            // Resolve tilde from source spelling, before parameter expansion and
-            // quote removal. Protect only the inserted home directory.
-            if (config::is_posix_mode() && c == '~' && brace_depth == 0 && arith_depth == 0) {
-                const size_t assignment_eq = current_token.find('=');
-                const bool assignment_prefix =
-                    assignment_eq != std::string::npos &&
-                    cjsh_env::is_valid_env_name(current_token.substr(0, assignment_eq)) &&
-                    (current_token.back() == '=' || current_token.back() == ':') &&
-                    (std::all_of(tokens.begin(), tokens.end(),
-                                 [](const std::string& token) {
-                                     return looks_like_assignment(QuoteInfo(token).value);
-                                 }) ||
-                     (!tokens.empty() && (tokens[0] == "export" || tokens[0] == "readonly")));
-                if (current_token.empty() || assignment_prefix) {
-                    size_t end = i + 1;
-                    while (end < cmdline_len && !is_whitespace(cmdline[end]) &&
-                           std::string_view("/:;|&<>()").find(cmdline[end]) ==
-                               std::string_view::npos) {
-                        ++end;
-                    }
-                    const std::string login = cmdline.substr(i + 1, end - i - 1);
-                    std::optional<std::string> directory;
-                    if (login.empty() && cjsh_env::shell_variable_is_set("HOME")) {
-                        directory = cjsh_env::get_shell_variable_value("HOME");
-                    } else if (!login.empty()) {
-                        if (const passwd* entry = getpwnam(login.c_str())) {
-                            directory = entry->pw_dir;
-                        }
-                    }
-                    if (directory) {
-                        current_token += noenv_start();
-                        const std::string protected_chars =
-                            cjsh_env::get_ifs_delimiters() + "*?[]\\";
-                        for (const char ch : *directory) {
-                            if (protected_chars.find(ch) != std::string::npos) {
-                                current_token += QUOTE_PREFIX;
-                                token_saw_escape = true;
-                            }
-                            current_token += ch;
-                        }
-                        current_token += noenv_end();
-                        token_saw_unquoted = true;
-                        i = end - 1;
-                        continue;
-                    }
-                }
-            }
             if (extglob_depth > 0) {
                 if (c == '(') {
                     ++extglob_depth;

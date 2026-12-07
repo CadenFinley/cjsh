@@ -88,7 +88,7 @@ def main():
     native("runtime switches", "cjshopt dialect posix; cjshopt dialect status; cjshopt dialect cjsh; cjshopt dialect status", "posix\ncjsh\n")
     native("invalid dialect preserves selection", "cjshopt dialect typo 2>/dev/null; cjshopt dialect status", "cjsh\n")
     native("native pipeline representation", 'false | true; printf "<%s>\\n" "${PIPESTATUS[@]}"', "<1 0>\n")
-    native("native arrays preserved", 'a=(a b); printf "<%s>\\n" "${a[@]}"', "<a b>\n")
+    native("quoted native array elements remain separate", 'a=(a b); printf "<%s>\\n" "${a[@]}"', "<a>\n<b>\n")
     native("native errexit preserved", 'set -e; x=$(false; echo bad); echo bad', "", 1)
     native("native aliases preserved", 'alias cjsh_probe_echo=echo\ncjsh_probe_echo yes', "yes\n")
     native("native regex preserved", '[[ abc =~ b ]]; printf "%s\\n" "${BASH_REMATCH-unset}"', "unset\n")

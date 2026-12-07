@@ -69,10 +69,10 @@ bool test_environment_import() {
     cjsh_env::sync_env_vars_from_system(*shell);
     for (const auto& [name, value] : values) {
         setenv(name.c_str(), "changed", 1);
+        std::string expanded = "$" + name;
+        shell->get_parser()->expand_env_vars(expanded);
         ok = expect(cjsh_env::shell_variable_is_set(name) &&
-                        cjsh_env::get_shell_variable_value(name) == value &&
-                        shell->get_parser()->parse_command(": \"$" + name + "\"") ==
-                            std::vector<std::string>({":", value}),
+                        cjsh_env::get_shell_variable_value(name) == value && expanded == value,
                     "import owns values and preserves empty values and embedded equals") &&
              ok;
     }

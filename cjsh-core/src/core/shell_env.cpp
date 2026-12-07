@@ -39,6 +39,7 @@
 #include <system_error>
 #include <unordered_map>
 #include <utility>
+#include "parser.h"
 #include "shell_dialect.h"
 #if defined(__APPLE__)
 #include <crt_externs.h>
@@ -984,31 +985,19 @@ int handle_non_interactive_mode(const std::string& script_file) {
             }
             // comment-only and blank input should not replace the last command's
             // status with the success result of executing an empty block.
-            bool empty = false;
-            if (Shell::legacy_execution()) {
-                // the legacy checks decide, for comparisons with the old path.
-                if (has_line_continuation_suffix(script_content, true)) {
-                    continue;
-                }
-                const auto lines = shell->get_parser()->prepare_interactive_input(script_content);
-                if (shell->get_parser()->awaiting_here_document() ||
-                    shell->get_interpreter()->needs_additional_input(lines)) {
-                    continue;
-                }
-                empty = std::all_of(lines.begin(), lines.end(), [](const std::string& line) {
-                    return shell_script_interpreter::detail::trim(
-                               shell_script_interpreter::detail::strip_inline_comment(line))
-                        .empty();
-                });
-            } else {
-                // the syntax tree decides when the text holds a complete command.
-                // open constructs, here-documents, and continuations read more input.
-                if (!completeness.complete(script_content, syntax::current_grammar_rules())) {
-                    continue;
-                }
-                empty = completeness.empty();
+            // POSIX aliases expand in the text before it runs, so an alias can leave a
+            // command open. The expanded text decides where the command ends.
+            if (config::is_posix_mode() && !shell->get_aliases().empty()) {
                 completeness.reset();
+                if (!completeness.complete(shell->get_parser()->expand_aliases(script_content),
+                                           syntax::current_grammar_rules())) {
+                    continue;
+                }
+            } else if (!completeness.complete(script_content, syntax::current_grammar_rules())) {
+                continue;
             }
+            const bool empty = completeness.empty();
+            completeness.reset();
             if (empty) {
                 script_content.clear();
                 continue;

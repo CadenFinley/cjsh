@@ -35,7 +35,6 @@
 #include <string>
 #include <unordered_map>
 #include <utility>
-#include <vector>
 
 class Shell;
 struct Command;
@@ -45,15 +44,12 @@ class VariableExpander {
     VariableExpander(Shell* shell, const std::unordered_map<std::string, std::string>& env_vars);
 
     void expand_env_vars(std::string& arg);
-    void expand_env_vars_selective(std::string& arg);
-    void expand_word(std::string& arg, std::vector<bool>& expanded_bytes);
     void expand_exported_env_vars_only(std::string& arg);
 
     std::string get_variable_value(const std::string& var_name);
     std::string get_exported_variable_value(const std::string& var_name);
     std::string resolve_parameter_value(const std::string& var_name);
 
-    void expand_command_substitutions_in_string(std::string& text);
     void expand_command_paths_with_home(Command& cmd, const std::string& home);
     void expand_command_redirection_paths(Command& cmd);
 

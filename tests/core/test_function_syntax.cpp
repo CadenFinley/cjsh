@@ -28,7 +28,9 @@
 
 #include <cstdio>
 #include <memory>
+#include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "interpreter.h"
@@ -41,6 +43,15 @@
 std::unique_ptr<Shell> shell;
 
 namespace {
+
+std::vector<std::string> source_lines(const std::string& source) {
+    std::istringstream input(source);
+    std::vector<std::string> lines;
+    for (std::string line; std::getline(input, line);) {
+        lines.push_back(std::move(line));
+    }
+    return lines;
+}
 
 using test_support::expect;
 
@@ -112,7 +123,7 @@ bool test_inline_function_validation() {
         ok = expect(interpreter->validate_script_syntax({definition}).empty(),
                     ("inline function should validate: " + definition).c_str()) &&
              ok;
-        const auto lines = interpreter->parse_into_lines(definition);
+        const auto lines = source_lines(definition);
         ok = expect(interpreter->validate_comprehensive_syntax(lines, false, false).empty(),
                     ("status validation should accept: " + definition).c_str()) &&
              ok;

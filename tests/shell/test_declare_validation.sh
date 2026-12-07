@@ -124,8 +124,8 @@ run_expect_fail "declare rejects indexed target without assignment" "declare arr
 run_expect_fail "declare -p rejects invalid identifier" "declare -p bad-name" "invalid variable name"
 run_expect_fail "declare -p reports missing variable" "declare -p DOES_NOT_EXIST_123" "not found"
 
-run_expect_fail "declare rejects malformed array literal" "declare -a arr=( one two" "unclosed array assignment"
-run_expect_fail "declare rejects invalid array literal index" "declare -a arr= ( [@]=1 )" "invalid assignment target"
+run_expect_fail "declare rejects malformed array literal" "declare -a arr=( one two" "unterminated array assignment"
+run_expect_fail "declare rejects invalid array literal index" "declare -a arr= ( [@]=1 )" "unexpected token '('"
 
 run_expect_fail "declare -f reports missing function" "declare -f missing_function_123" "function not found"
 run_expect_fail "declare -F reports missing function" "declare -F missing_function_123" "function not found"

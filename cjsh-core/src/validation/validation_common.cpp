@@ -40,7 +40,6 @@
 #include <algorithm>
 #include <cctype>
 #include <cstddef>
-#include <cstdint>
 #include <initializer_list>
 #include <iterator>
 #include <locale>
@@ -60,28 +59,6 @@ namespace {
 
 bool is_comment_token(const std::string& token) {
     return !token.empty() && token[0] == '#';
-}
-
-size_t find_marker(const std::string& text, size_t start_pos,
-                   const std::string& marker_with_control, const std::string& marker_plain,
-                   size_t& matched_length) {
-    const size_t pos_with =
-        marker_with_control.empty() ? std::string::npos : text.find(marker_with_control, start_pos);
-    const size_t pos_plain =
-        marker_plain.empty() ? std::string::npos : text.find(marker_plain, start_pos);
-
-    if (pos_with == std::string::npos && pos_plain == std::string::npos) {
-        matched_length = 0;
-        return std::string::npos;
-    }
-
-    if (pos_plain != std::string::npos && (pos_with == std::string::npos || pos_plain < pos_with)) {
-        matched_length = marker_plain.size();
-        return pos_plain;
-    }
-
-    matched_length = marker_with_control.size();
-    return pos_with;
 }
 
 }  // namespace
@@ -156,107 +133,39 @@ std::optional<SubstitutionEnd> find_substitution_for_validation(const syntax::Qu
                            region->closed ? region->span.end - 1 : quotes.size() - 1};
 }
 
-// Replace the body of each substitution with a placeholder. The lexer finds the
-// substitutions, so a quote or a case pattern inside one does not confuse the checks.
+// Mask substitution bodies without changing source offsets or line breaks.
 std::string sanitize_command_substitutions_for_validation(const std::string& input) {
     if (input.empty()) {
         return input;
     }
 
-    const std::string& placeholder = substitution_placeholder();
-    std::string text;
-    text.reserve(input.size());
-    // First replace the literal markers of the old parser, also inside quotes.
-    const std::pair<const std::string*, const std::string*> markers[] = {
-        {&subst_literal_start(), &subst_literal_end()}, {&noenv_start(), &noenv_end()}};
-    for (size_t i = 0; i < input.size();) {
-        bool replaced = false;
-        for (const auto& [start, end] : markers) {
-            if (!start->empty() && input.compare(i, start->size(), *start) == 0) {
-                const size_t close = input.find(*end, i + start->size());
-                i = close == std::string::npos ? input.size() : close + end->size();
-                text += placeholder;
-                replaced = true;
-                break;
-            }
-        }
-        if (!replaced) {
-            text.push_back(input[i++]);
-        }
-    }
-
-    const syntax::QuoteMap quotes(text);
-    std::string output;
-    output.reserve(text.size());
-    size_t copied = 0;
+    const syntax::QuoteMap quotes(input);
+    std::string output = input;
+    size_t masked_until = 0;
     for (const syntax::Region& region : quotes.scan().regions) {
         const bool substitution =
             region.kind == syntax::RegionKind::CommandSubstitution ||
             region.kind == syntax::RegionKind::Backquote ||
-            (region.kind == syntax::RegionKind::Arithmetic && text[region.span.begin] == '$');
-        if (!substitution || !region.closed || region.span.begin < copied) {
+            (region.kind == syntax::RegionKind::Arithmetic && input[region.span.begin] == '$');
+        if (!substitution || !region.closed || region.span.begin < masked_until) {
             continue;
         }
-        const bool backquote = region.kind == syntax::RegionKind::Backquote;
-        output.append(text, copied, region.span.begin - copied);
-        output += backquote ? "`" : "$(";
-        output += placeholder;
-        output += backquote ? '`' : ')';
-        copied = region.span.end;
-    }
-    output.append(text, copied, std::string::npos);
-    return output;
-}
-
-std::vector<std::string> sanitize_lines_for_validation(const std::vector<std::string>& lines) {
-    std::vector<std::string> sanitized = lines;
-
-    enum class Literal : std::uint8_t {
-        None,
-        Substitution,
-        NoEnv
-    };
-    Literal literal = Literal::None;
-
-    for (std::string& line : sanitized) {
-        size_t pos = 0;
-
-        while (pos <= line.size()) {
-            if (literal == Literal::None) {
-                size_t subst_len = 0;
-                const size_t subst_pos = find_marker(line, pos, subst_literal_start(),
-                                                     subst_literal_start_plain(), subst_len);
-                size_t noenv_len = 0;
-                const size_t noenv_pos =
-                    find_marker(line, pos, noenv_start(), noenv_start_plain(), noenv_len);
-                if (subst_pos == std::string::npos && noenv_pos == std::string::npos) {
-                    break;
-                }
-
-                const bool is_substitution = subst_pos <= noenv_pos;
-                const size_t start = is_substitution ? subst_pos : noenv_pos;
-                const size_t length = is_substitution ? subst_len : noenv_len;
-                (void)line.replace(start, length, substitution_placeholder());
-                pos = start + substitution_placeholder().size();
-                literal = is_substitution ? Literal::Substitution : Literal::NoEnv;
+        const size_t opening = region.kind == syntax::RegionKind::Backquote    ? 1
+                               : region.kind == syntax::RegionKind::Arithmetic ? 3
+                                                                               : 2;
+        const size_t closing = region.kind == syntax::RegionKind::Backquote    ? 1
+                               : region.kind == syntax::RegionKind::Arithmetic ? 2
+                                                                               : 1;
+        const size_t begin = region.span.begin + opening;
+        const size_t end = region.span.end >= closing ? region.span.end - closing : begin;
+        for (size_t i = begin; i < end; ++i) {
+            if (output[i] != '\n') {
+                output[i] = ' ';
             }
-
-            const bool is_substitution = literal == Literal::Substitution;
-            size_t matched_len = 0;
-            const size_t end = find_marker(
-                line, pos, is_substitution ? subst_literal_end() : noenv_end(),
-                is_substitution ? subst_literal_end_plain() : noenv_end_plain(), matched_len);
-            if (end == std::string::npos) {
-                (void)line.erase(pos);
-                break;
-            }
-
-            (void)line.erase(pos, end + matched_len - pos);
-            literal = Literal::None;
         }
+        masked_until = region.span.end;
     }
-
-    return sanitized;
+    return output;
 }
 
 bool starts_with_keyword_token(const std::string& line, const std::string& keyword) {

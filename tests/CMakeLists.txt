@@ -201,8 +201,6 @@ target_link_libraries(pattern_endpoint_tests PRIVATE cjsh_core cjsh_isocline)
 
 add_executable(syntax_parser_tests "${CMAKE_CURRENT_SOURCE_DIR}/core/test_syntax_parser.cpp")
 target_link_libraries(syntax_parser_tests PRIVATE cjsh_core)
-add_executable(parser_dispatch_tests "${CMAKE_CURRENT_SOURCE_DIR}/core/test_parser_dispatch.cpp")
-target_link_libraries(parser_dispatch_tests PRIVATE cjsh_core cjsh_isocline)
 
 add_executable(syntax_validation_probe "${CMAKE_CURRENT_SOURCE_DIR}/core/syntax_validation_probe.cpp")
 target_link_libraries(syntax_validation_probe PRIVATE cjsh_core cjsh_isocline)
@@ -220,7 +218,6 @@ cjsh_add_test(NAME file_snapshot_tests COMMAND file_snapshot_tests)
 cjsh_add_test(NAME command_lookup_tests COMMAND command_lookup_tests)
 cjsh_add_test(NAME variable_lookup_tests COMMAND variable_lookup_tests)
 cjsh_add_test(NAME validation_token_tests COMMAND validation_token_tests)
-cjsh_add_test(NAME parser_dispatch_tests COMMAND parser_dispatch_tests)
 cjsh_add_test(NAME syntax_parser_tests COMMAND syntax_parser_tests)
 cjsh_add_test(NAME pattern_endpoint_tests COMMAND pattern_endpoint_tests)
 
@@ -242,7 +239,7 @@ if(Python3_Interpreter_FOUND)
     target_link_libraries(parser_shadow_probe PRIVATE cjsh_core)
     target_include_directories(parser_shadow_probe PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/core")
     cjsh_add_test(
-        NAME parser_shadow_tests
+        NAME syntax_tree_input_tests
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/rebuild/test_parser_shadow.py"
                 $<TARGET_FILE:parser_shadow_probe>
     )

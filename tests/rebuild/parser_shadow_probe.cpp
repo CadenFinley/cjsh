@@ -26,7 +26,6 @@
   SOFTWARE.
 */
 
-#include <algorithm>
 #include <cstddef>
 #include <fstream>
 #include <iomanip>
@@ -36,16 +35,12 @@
 #include <sstream>
 #include <string>
 #include <string_view>
-#include <utility>
 #include <vector>
 
 #include "grammar_rules.h"
-#include "interpreter.h"
-#include "parser.h"
 #include "shell.h"
 #include "shell_dialect.h"
 #include "syntax_parser.h"
-#include "test_support.h"
 
 std::unique_ptr<Shell> shell;
 
@@ -64,19 +59,6 @@ std::string trimmed(std::string_view text) {
     }
     const size_t end = text.find_last_not_of(" \t\r\n");
     return std::string(text.substr(begin, end - begin + 1));
-}
-
-// The legacy parser splits the input into lines. Its validator gives the verdict.
-ParseResult legacy_result(const std::string& source) {
-    ParseResult result;
-    const auto lines = shell->get_parser()->parse_into_lines(source);
-    result.accepted = !shell->get_interpreter()->has_syntax_errors(lines, false);
-    for (const auto& line : lines) {
-        if (std::string text = trimmed(line); !text.empty()) {
-            result.lines.push_back(std::move(text));
-        }
-    }
-    return result;
 }
 
 // The syntax tree parser gives one line for each complete command.
@@ -101,24 +83,11 @@ const char* verdict(bool accepted) {
 }
 
 void report(const std::string& source) {
-    const ParseResult legacy = legacy_result(source);
-    const ParseResult candidate = candidate_result(source);
-    const auto mismatch = std::mismatch(legacy.lines.begin(), legacy.lines.end(),
-                                        candidate.lines.begin(), candidate.lines.end());
-    const bool lines_differ =
-        mismatch.first != legacy.lines.end() || mismatch.second != candidate.lines.end();
-    const bool differs =
-        legacy.accepted != candidate.accepted || (candidate.accepted && lines_differ);
-    std::cout << "compared=1 differences=" << (differs ? 1 : 0) << " skipped=0"
-              << " legacy=" << verdict(legacy.accepted)
-              << " candidate=" << verdict(candidate.accepted)
-              << " legacy_lines=" << legacy.lines.size()
-              << " candidate_lines=" << candidate.lines.size();
-    if (candidate.accepted && lines_differ) {
-        std::cout << " first_difference=" << (mismatch.first - legacy.lines.begin() + 1);
-    }
-    if (!candidate.accepted) {
-        std::cout << " candidate_error=" << std::quoted(candidate.error);
+    const ParseResult result = candidate_result(source);
+    std::cout << "candidate=" << verdict(result.accepted)
+              << " candidate_lines=" << result.lines.size();
+    if (!result.accepted) {
+        std::cout << " candidate_error=" << std::quoted(result.error);
     }
     std::cout << '\n';
 }
@@ -151,9 +120,5 @@ int run(int argc, char** argv) {
 }  // namespace
 
 int main(int argc, char** argv) {
-    test_support::initialize_shell(shell);
-    const int status = run(argc, argv);
-    // Destroy the shell before the static objects that its destructor uses.
-    shell.reset();
-    return status;
+    return run(argc, argv);
 }

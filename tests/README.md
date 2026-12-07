@@ -201,26 +201,24 @@ The rebuild uses the shell suites, the Oils and yash pass lists, and
 78-script corpus.
 
 `cjsh-core/src/syntax/` holds the lexer, the syntax tree, and the parser.
-`cjsh -n` uses this parser. Execution still uses the legacy parser.
+`cjsh -n` and command dispatch use this parser.
 `syntax_parser_tests` checks the tree, the word parts, here-documents, error
 messages, the dialect rules, and the interrupt check.
 
-`parser_shadow_tests` reads each input with the legacy parser and the syntax
-tree parser. It never executes the input. For each input, the probe prints the
-verdict and the line count of each parser. The legacy lines come from
-`Parser::parse_into_lines`. The syntax tree parser gives one line for each
-complete command. A difference report gives the first line that differs.
+`syntax_tree_input_tests` checks syntax tree parsing on shell scripts and
+multiline command substitutions. The probe prints the verdict and the count of
+complete commands.
 
 ```sh
-ctest --preset release -R '^parser_shadow_tests$' -V
+ctest --preset release -R '^syntax_tree_input_tests$' -V
 build/release/tests/parser_shadow_probe --posix < script.sh
 build/release/tests/parser_shadow_probe tests/shell/test_alias.sh
 ```
 
-The shadow test reads five short inputs, each file in `tests/shell/`, and the
-seven multiline substitution inputs, in both dialects. The syntax tree parser
-must accept each shell suite. It must read each multiline substitution input as
-one complete command.
+The syntax tree input test reads five short inputs, each file in
+`tests/shell/`, and seven multiline substitution inputs in both dialects. The
+syntax tree parser must accept each shell suite. It must read each multiline
+substitution input as one complete command.
 
 `parser_multiline_acceptance_tests` runs the 28 execution checks from files and
 standard input. It requires the four checks that pass in v1.5.15 to keep passing.

@@ -27,7 +27,6 @@
 */
 
 #include "parser_utils.h"
-#include "function_evaluator.h"
 #include "interpreter_utils.h"
 #include "quote_state.h"
 #include "string_utils.h"
@@ -134,11 +133,6 @@ bool decode_dollar_single_quote(std::string_view text, size_t start, size_t& end
     return false;
 }
 
-const std::string& subst_literal_start() {
-    static const std::string kValue = "\x1E__SUBST_LITERAL_START__\x1E";
-    return kValue;
-}
-
 size_t posix_parameter_name_end(std::string_view expression) {
     if (expression.empty()) {
         return std::string_view::npos;
@@ -174,46 +168,6 @@ size_t posix_parameter_name_end(std::string_view expression) {
         return end;
     }
     return std::string_view::npos;
-}
-
-const std::string& subst_literal_end() {
-    static const std::string kValue = "\x1E__SUBST_LITERAL_END__\x1E";
-    return kValue;
-}
-
-const std::string& noenv_start() {
-    static const std::string kValue = "\x1E__NOENV_START__\x1E";
-    return kValue;
-}
-
-const std::string& noenv_end() {
-    static const std::string kValue = "\x1E__NOENV_END__\x1E";
-    return kValue;
-}
-
-const std::string& subst_literal_start_plain() {
-    static const std::string kValue = "__SUBST_LITERAL_START__";
-    return kValue;
-}
-
-const std::string& subst_literal_end_plain() {
-    static const std::string kValue = "__SUBST_LITERAL_END__";
-    return kValue;
-}
-
-const std::string& noenv_start_plain() {
-    static const std::string kValue = "__NOENV_START__";
-    return kValue;
-}
-
-const std::string& noenv_end_plain() {
-    static const std::string kValue = "__NOENV_END__";
-    return kValue;
-}
-
-const std::string& substitution_placeholder() {
-    static const std::string kValue = "__CJSH_SUBST__";
-    return kValue;
 }
 
 std::optional<ParserControlToken> parse_parser_control_token(std::string_view token) {
@@ -1127,70 +1081,6 @@ bool has_line_continuation_suffix(const std::string& text, bool trim_newlines) {
     return (slash_count % 2) == 1;
 }
 
-std::pair<std::string, bool> strip_noenv_sentinels(const std::string& s) {
-    if (s.find('\x1E') == std::string::npos) {
-        return {s, false};
-    }
-    const std::string& start = noenv_start();
-    const std::string& end = noenv_end();
-
-    bool changed = false;
-    std::string result;
-    result.reserve(s.size());
-
-    for (size_t i = 0; i < s.size();) {
-        if (s.compare(i, start.size(), start) == 0) {
-            i += start.size();
-            changed = true;
-            continue;
-        }
-        if (s.compare(i, end.size(), end) == 0) {
-            i += end.size();
-            changed = true;
-            continue;
-        }
-        result += s[i];
-        ++i;
-    }
-
-    if (!changed) {
-        return {s, false};
-    }
-
-    return {result, true};
-}
-
-bool strip_subst_literal_markers(std::string& value) {
-    if (value.find('\x1E') == std::string::npos) {
-        return false;
-    }
-    const std::string& start = subst_literal_start();
-    const std::string& end = subst_literal_end();
-
-    bool changed = false;
-    std::string result;
-    result.reserve(value.size());
-
-    for (size_t i = 0; i < value.size();) {
-        if (value.compare(i, start.size(), start) == 0) {
-            i += start.size();
-            changed = true;
-        } else if (value.compare(i, end.size(), end) == 0) {
-            i += end.size();
-            changed = true;
-        } else {
-            result += value[i];
-            ++i;
-        }
-    }
-
-    if (changed) {
-        value = std::move(result);
-    }
-
-    return changed;
-}
-
 namespace {
 
 size_t find_matching_delimiter(const std::string& text, size_t start_pos, char opening,
@@ -1282,91 +1172,4 @@ size_t find_matching_paren(const std::string& text, size_t start_pos) {
 
 size_t find_matching_brace(const std::string& text, size_t start_pos) {
     return find_matching_delimiter(text, start_pos, '{', '}');
-}
-
-std::vector<std::string> merge_command_group_lines(const std::vector<std::string>& lines) {
-    std::vector<std::string> result = lines;
-    for (size_t i = 0; i < result.size(); ++i) {
-        std::string source = shell_script_interpreter::detail::strip_inline_comment(result[i]);
-        size_t first = source.find_first_not_of(" \t\r\n");
-        if (first == std::string::npos) {
-            continue;
-        }
-        auto header = function_evaluator::parse_function_header(source, true);
-        size_t end_line = i;
-        if (header && header->opening == '\0') {
-            size_t next = i + 1;
-            for (; next < result.size(); ++next) {
-                const std::string next_line =
-                    shell_script_interpreter::detail::strip_inline_comment(result[next]);
-                const size_t lead = next_line.find_first_not_of(" \t\r\n");
-                if (lead == std::string::npos) {
-                    continue;
-                }
-                std::string combined_header = source;
-                combined_header += '\n';
-                combined_header += next_line;
-                if (!function_evaluator::parse_function_header(combined_header)) {
-                    next = result.size();
-                }
-                break;
-            }
-            if (next == result.size()) {
-                continue;
-            }
-            while (end_line < next) {
-                source += '\n';
-                source += result[++end_line];
-            }
-            source = shell_script_interpreter::detail::strip_inline_comment(source);
-            header = function_evaluator::parse_function_header(source);
-        }
-        size_t body_start = first;
-        char opening = source[first];
-        if (header && header->opening != '\0') {
-            body_start = header->body_start;
-            opening = header->opening;
-        } else if (opening != '(' &&
-                   (opening != '{' || !parser_is_command_group_brace(source, first))) {
-            continue;
-        }
-        // the offset after the end of the group, or npos.
-        auto find_end = [&]() -> size_t {
-            if (header && header->opening != '\0') {
-                return function_evaluator::find_function_body_end(source, *header);
-            }
-            const size_t close = opening == '{' ? find_matching_brace(source, body_start)
-                                                : find_matching_paren(source, body_start);
-            return close == std::string::npos ? close : close + 1;
-        };
-        if (find_end() == std::string::npos && end_line + 1 < result.size()) {
-            // join the rest once and scan it once. the scan reads forward, so it finds the
-            // same end as a scan after each added line, without the quadratic time.
-            std::vector<size_t> line_ends;
-            for (size_t next = end_line + 1; next < result.size(); ++next) {
-                source += '\n';
-                source += result[next];
-                line_ends.push_back(source.size());
-            }
-            const size_t end = find_end();
-            size_t added = line_ends.size();
-            if (end != std::string::npos) {
-                added =
-                    static_cast<size_t>(std::lower_bound(line_ends.begin(), line_ends.end(), end) -
-                                        line_ends.begin()) +
-                    1;
-            }
-            source.resize(line_ends[added - 1]);
-            end_line += added;
-        }
-        if (end_line > i) {
-            // Empty placeholders preserve the source line numbers of following commands.
-            result[i] = std::move(source);
-            for (size_t consumed = i + 1; consumed <= end_line; ++consumed) {
-                result[consumed].clear();
-            }
-            i = end_line;
-        }
-    }
-    return result;
 }

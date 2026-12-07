@@ -760,14 +760,9 @@ std::string build_cjsh_status_reporting_message(Shell* shell, const std::string&
         return {};
     }
 
-    std::vector<std::string> lines = interpreter->parse_into_lines(current_input);
-    if (lines.empty()) {
-        (void)lines.emplace_back(current_input);
-    }
-
     std::vector<ShellScriptInterpreter::SyntaxError> errors;
     try {
-        errors = interpreter->validate_comprehensive_syntax(lines);
+        errors = interpreter->validate_input(current_input, true);
     } catch (const std::exception& ex) {
         std::string failure_message = "Validation failed: ";
         (void)failure_message.append(sanitize_for_status(ex.what()));

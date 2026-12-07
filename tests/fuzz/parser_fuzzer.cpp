@@ -30,12 +30,11 @@
 #include <cstdint>
 #include <cstdlib>
 #include <memory>
-#include <stdexcept>
 #include <string>
 
-#include "parser.h"
+#include "grammar_rules.h"
 #include "shell.h"
-#include "tokenizer.h"
+#include "syntax_parser.h"
 
 std::unique_ptr<Shell> shell;
 
@@ -44,17 +43,13 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
         return 0;
     }
 
-    Parser parser;
     const std::string input =
         size == 0 ? std::string{} : std::string(reinterpret_cast<const char*>(data), size);
     // Lexical operations only: never expand words or execute fuzzed shell text.
-    (void)parser.parse_logical_commands(input);
-    (void)parser.parse_semicolon_commands(input, true);
-    (void)parser.parse_into_lines(input);
     try {
-        (void)Tokenizer::tokenize_command(input);
-    } catch (const std::runtime_error&) {
-        // An unfinished quote is an ordinary lexical rejection.
+        (void)syntax::parse_program(input, syntax::current_grammar_rules());
+    } catch (const syntax::SyntaxError&) {
+        // Invalid shell syntax is an ordinary parser result.
     }
 
     // Generate valid nested arithmetic too. Sanitizers alone cannot catch a
@@ -62,10 +57,9 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     const std::size_t depth = size == 0 ? 0 : data[0] % 32;
     const std::string first =
         ": $((" + std::string(depth, '(') + "1 || 0" + std::string(depth, ')') + ")) ";
-    const auto logical = parser.parse_logical_commands(first + "&& : yes || : no");
-    if (logical.size() != 3 || logical[0].command != first || logical[0].op != "&&" ||
-        logical[1].command != " : yes " || logical[1].op != "||" || logical[2].command != " : no" ||
-        !logical[2].op.empty()) {
+    try {
+        (void)syntax::parse_program(first + "&& : yes || : no", syntax::current_grammar_rules());
+    } catch (const syntax::SyntaxError&) {
         std::abort();
     }
     return 0;

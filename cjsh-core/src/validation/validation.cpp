@@ -26,14 +26,14 @@
   SOFTWARE.
 */
 
-#include <algorithm>
 #include "function_evaluator.h"
+#include "grammar_rules.h"
 #include "interpreter.h"
 #include "interpreter_utils.h"
 #include "parser_utils.h"
 #include "shell_dialect.h"
-#include "shell_env.h"
 
+#include "syntax_parser.h"
 #include "syntax_tree.h"
 #include "validation_common.h"
 #include "word_scanner.h"
@@ -42,7 +42,6 @@
 #include <cctype>
 #include <cstdint>
 #include <cstring>
-#include <functional>
 #include <initializer_list>
 #include <optional>
 #include <sstream>
@@ -67,11 +66,19 @@ using validation_internal::IterationAction;
 using validation_internal::quote_state_at;
 using validation_internal::QuoteState;
 using validation_internal::sanitize_command_substitutions_for_validation;
-using validation_internal::sanitize_lines_for_validation;
 using validation_internal::starts_with_keyword_token;
 using validation_internal::tokenize_whitespace;
 
 namespace {
+
+std::vector<std::string> source_lines(const std::string& source) {
+    std::istringstream input(source);
+    std::vector<std::string> lines;
+    for (std::string line; std::getline(input, line);) {
+        lines.push_back(std::move(line));
+    }
+    return lines;
+}
 
 enum class ControlToken : std::uint8_t {
     If,
@@ -201,68 +208,6 @@ bool starts_with_token_keyword(const std::string& text, ControlToken token) {
 
 using SyntaxError = ShellScriptInterpreter::SyntaxError;
 using ErrorCategory = ShellScriptInterpreter::ErrorCategory;
-
-ErrorType map_category_to_error_type(ErrorCategory category) {
-    switch (category) {
-        case ErrorCategory::SYNTAX:
-            return ErrorType::SYNTAX_ERROR;
-        case ErrorCategory::CONTROL_FLOW:
-        case ErrorCategory::COMMANDS:
-        case ErrorCategory::SEMANTICS:
-            return ErrorType::RUNTIME_ERROR;
-        case ErrorCategory::REDIRECTION:
-            return ErrorType::FILE_NOT_FOUND;
-        case ErrorCategory::VARIABLES:
-            return ErrorType::INVALID_ARGUMENT;
-        case ErrorCategory::STYLE:
-            return ErrorType::INVALID_ARGUMENT;
-        case ErrorCategory::PERFORMANCE:
-            return ErrorType::INVALID_ARGUMENT;
-        default:
-            return ErrorType::UNKNOWN_ERROR;
-    }
-}
-
-std::string build_error_message(const SyntaxError& error, const std::string& source) {
-    std::ostringstream builder;
-    if (!error.error_code.empty()) {
-        builder << "[" << error.error_code << "] ";
-    }
-    builder << error.message;
-    if (error.position.line_number > 0) {
-        builder << " (line " << error.position.line_number;
-        if (!source.empty()) {
-            builder << ", source " << source;
-        }
-        if (error.position.column_start > 0) {
-            builder << ", column " << error.position.column_start;
-        }
-        builder << ")";
-    }
-    return builder.str();
-}
-
-void emit_validation_errors(const std::vector<SyntaxError>& errors, const std::string& source) {
-    for (const auto& error : errors) {
-        std::vector<std::string> suggestions;
-        if (config::error_suggestions_enabled) {
-            if (!error.suggestion.empty()) {
-                suggestions.push_back(error.suggestion);
-            }
-            for (const auto& info : error.related_info) {
-                if (!info.empty()) {
-                    suggestions.push_back(info);
-                }
-            }
-            if (!error.documentation_url.empty()) {
-                suggestions.push_back("More info: " + error.documentation_url);
-            }
-        }
-
-        print_error({map_category_to_error_type(error.category), error.severity, "",
-                     build_error_message(error, source), suggestions});
-    }
-}
 
 bool message_contains_any(const std::string& haystack, std::initializer_list<const char*> needles) {
     return std::any_of(needles.begin(), needles.end(), [&](const char* needle) {
@@ -538,13 +483,28 @@ void push_function_context(
 
 }  // namespace
 
-std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validate_script_syntax(
-    const std::vector<std::string>& lines, bool in_function_body) {
-    std::vector<SyntaxError> errors;
-    std::vector<std::string> sanitized_lines =
-        sanitize_lines_for_validation(merge_command_group_lines(lines));
+std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validate_input(
+    const std::string& source, bool check_semantics) {
+    const auto lines = source_lines(source);
+    try {
+        if (source.find('\n') == std::string::npos) {
+            return validate_comprehensive_syntax(lines, check_semantics);
+        }
+        syntax::Parser parser(source, syntax::current_grammar_rules());
+        while (parser.next_complete_command()) {
+        }
+        return validate_variable_usage(lines);
+    } catch (const syntax::SyntaxError& error) {
+        syntax::Parser parser(source, syntax::current_grammar_rules());
+        const size_t line = parser.line_of(error.offset());
+        return {SyntaxError(line, error.what(), line <= lines.size() ? lines[line - 1] : "")};
+    }
+}
 
-    if (auto error = find_unexpected_then(sanitized_lines)) {
+std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validate_script_syntax(
+    const std::vector<std::string>& lines) {
+    std::vector<SyntaxError> errors;
+    if (auto error = find_unexpected_then(lines)) {
         errors.push_back(std::move(*error));
         return errors;
     }
@@ -664,7 +624,7 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
     };
 
     for (size_t line_num = 0; line_num < lines.size(); ++line_num) {
-        const std::string& line = sanitized_lines[line_num];
+        const std::string& line = lines[line_num];
         size_t display_line = line_num + 1;
 
         std::string trimmed;
@@ -712,7 +672,7 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
                 const size_t begin = header->body_start + (keyword_body ? 0 : 1);
                 const std::string body =
                     line_without_comments.substr(begin, end - begin - (keyword_body ? 0 : 1));
-                auto body_lines = parse_into_lines(body);
+                auto body_lines = source_lines(body);
                 if (body_lines.empty() && !body.empty()) {
                     body_lines.push_back(body);
                 }
@@ -721,7 +681,7 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
                                           line_without_comments.begin() + header->body_start + 1,
                                           '\n');
                 body_lines.insert(body_lines.begin(), line_offset, "");
-                auto body_errors = validate_script_syntax(body_lines, true);
+                auto body_errors = validate_script_syntax(body_lines);
                 errors.insert(errors.end(), body_errors.begin(), body_errors.end());
             }
         }
@@ -803,12 +763,10 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
 
         if (config::is_posix_mode()) {
             auto add_posix_error = [&](const std::string& code, size_t start, size_t end,
-                                       const std::string& message, const std::string& suggestion,
-                                       bool check_on_execution = false) {
+                                       const std::string& message, const std::string& suggestion) {
                 errors.push_back(SyntaxError({display_line, start, end}, ErrorSeverity::ERROR,
                                              ErrorCategory::SYNTAX, code, message, line,
                                              suggestion));
-                errors.back().check_on_execution = check_on_execution;
             };
 
             bool reported_double_bracket = false;
@@ -915,19 +873,18 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
             auto posix_tokens = tokenize_whitespace(trimmed_for_parsing);
             if (!posix_tokens.empty()) {
                 const std::string& first_tok = posix_tokens.front();
-                const bool nested = in_function_body || !control_stack.empty();
                 if (first_tok == "source") {
                     add_posix_error("POSIX009", first_non_space, first_non_space + first_tok.size(),
                                     "'source' is disabled in POSIX mode",
-                                    "Use '.' to read a file in the current shell", nested);
+                                    "Use '.' to read a file in the current shell");
                 } else if (first_tok == "local") {
                     add_posix_error("POSIX010", first_non_space, first_non_space + first_tok.size(),
                                     "'local' is disabled in POSIX mode",
-                                    "Use assignment without 'local' or redesign scope", nested);
+                                    "Use assignment without 'local' or redesign scope");
                 } else if (first_tok == "declare" || first_tok == "typeset") {
                     add_posix_error("POSIX011", first_non_space, first_non_space + first_tok.size(),
                                     "'" + first_tok + "' is disabled in POSIX mode",
-                                    "Use assignment, 'export', or 'readonly' as needed", nested);
+                                    "Use assignment, 'export', or 'readonly' as needed");
                 }
             }
         }
@@ -1117,134 +1074,6 @@ ShellScriptInterpreter::StructuralSyntax ShellScriptInterpreter::take_structural
     }
     return StructuralSyntax{
         {}, config::is_posix_mode(), validate_script_syntax(lines), std::nullopt, std::nullopt};
-}
-
-bool ShellScriptInterpreter::has_syntax_errors(const std::vector<std::string>& lines,
-                                               bool print_errors, bool parsed_compound) {
-    std::vector<SyntaxError> errors;
-
-    if (config::is_posix_mode()) {
-        errors = validate_comprehensive_syntax(lines, false, false);
-    } else {
-        auto syntax = take_structural_syntax(lines);
-        errors = syntax.script_errors;
-
-        auto append_errors = [&errors](const std::vector<SyntaxError>& source) {
-            (void)errors.insert(errors.end(), source.begin(), source.end());
-        };
-
-        // Execution only consumes blocking syntax errors; usage diagnostics remain
-        // available through comprehensive validation and direct validation calls.
-        append_errors(validate_variable_usage(lines, false));
-
-        const bool enforce_inline_completion = [&] {
-            size_t non_empty = 0;
-            for (const auto& line : lines) {
-                if (!trim(line).empty()) {
-                    ++non_empty;
-                    if (non_empty > 1) {
-                        return false;
-                    }
-                }
-            }
-            return non_empty == 1;
-        }();
-
-        auto append_control_flow_errors = [&errors](const std::vector<SyntaxError>& source) {
-            for (const auto& err : source) {
-                if (err.error_code == "SYN002" || err.error_code == "SYN003" ||
-                    err.error_code == "SYN004" || err.error_code == "SYN008") {
-                    errors.push_back(err);
-                }
-            }
-        };
-
-        if (!syntax.loop_errors) {
-            syntax.loop_errors = validate_loop_syntax(lines);
-        }
-        if (!syntax.conditional_errors) {
-            syntax.conditional_errors = validate_conditional_syntax(lines);
-        }
-        const auto& loop_errors = *syntax.loop_errors;
-        const auto& conditional_errors = *syntax.conditional_errors;
-
-        auto append_filtered_errors = [&errors](
-                                          const std::vector<SyntaxError>& source,
-                                          const std::function<bool(const SyntaxError&)>& filter) {
-            for (const auto& err : source) {
-                if (filter(err)) {
-                    errors.push_back(err);
-                }
-            }
-        };
-
-        if (enforce_inline_completion) {
-            append_control_flow_errors(loop_errors);
-            append_control_flow_errors(conditional_errors);
-        } else {
-            append_filtered_errors(loop_errors, [](const SyntaxError& err) {
-                return err.error_code == "SYN002" &&
-                       (err.severity == ErrorSeverity::CRITICAL ||
-                        err.message.find("'do' keyword") != std::string::npos);
-            });
-            append_filtered_errors(conditional_errors, [](const SyntaxError& err) {
-                if (err.error_code == "SYN004") {
-                    return err.message.find("'then' keyword") != std::string::npos;
-                }
-                if (err.error_code == "SYN008") {
-                    return err.message.find("'in' keyword") != std::string::npos;
-                }
-                return false;
-            });
-        }
-    }
-
-    auto is_blocking_error = [&](const SyntaxError& error) {
-        if (parsed_compound) {
-            // The parser already found the then keyword, including after a continued condition.
-            if (error.category == ErrorCategory::CONTROL_FLOW && error.error_code == "SYN004" &&
-                error.message == "'if' statement missing 'then' keyword") {
-                return false;
-            }
-            // Dispatch and expansion check these restrictions when the selected branch runs.
-            if (error.check_on_execution) {
-                return false;
-            }
-        }
-        if (config::is_posix_mode() && error.error_code.rfind("POSIX", 0) == 0) {
-            return true;
-        }
-        if (error.error_code == "SYN002" || error.error_code == "SYN003" ||
-            error.error_code == "SYN004" || error.error_code == "SYN008") {
-            return true;
-        }
-        return error.severity == ErrorSeverity::CRITICAL;
-    };
-
-    bool has_blocking_errors = false;
-    for (const auto& error : errors) {
-        if (is_blocking_error(error)) {
-            has_blocking_errors = true;
-            break;
-        }
-    }
-
-    if (has_blocking_errors && print_errors) {
-        std::vector<SyntaxError> blocking_errors;
-        for (const auto& error : errors) {
-            if (is_blocking_error(error)) {
-                blocking_errors.push_back(error);
-                if (blocking_errors.back().position.line_number > 0) {
-                    blocking_errors.back().position.line_number += block_line_base;
-                }
-            }
-        }
-        if (!blocking_errors.empty()) {
-            emit_validation_errors(blocking_errors, get_error_source());
-        }
-    }
-
-    return has_blocking_errors;
 }
 
 bool ShellScriptInterpreter::needs_additional_input(const std::vector<std::string>& lines) {

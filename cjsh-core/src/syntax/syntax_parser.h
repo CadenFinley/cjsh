@@ -51,15 +51,27 @@ namespace syntax {
 
 class SyntaxError : public std::runtime_error {
    public:
-    SyntaxError(const std::string& message, size_t offset)
-        : std::runtime_error(message), offset_(offset) {
+    SyntaxError(const std::string& message, size_t offset, const std::string& expected = {},
+                size_t opener_offset = static_cast<size_t>(-1))
+        : std::runtime_error(message),
+          offset_(offset),
+          expected_(expected),
+          opener_offset_(opener_offset) {
     }
     size_t offset() const {
         return offset_;
     }
+    const std::string& expected() const {
+        return expected_;
+    }
+    size_t opener_offset() const {
+        return opener_offset_;
+    }
 
    private:
     size_t offset_;
+    std::string expected_;
+    size_t opener_offset_;
 };
 
 // The grammar rejected the input. The text executor must not reinterpret it.
@@ -149,6 +161,9 @@ class Parser {
     // source. Throw SyntaxError or ParseInterrupted.
     std::optional<List> next_complete_command();
 
+    // Read one unquoted here-document body after joining its continued lines.
+    Word here_document_word();
+
     // The 1-based line number of a source offset.
     size_t line_of(size_t offset) const;
 
@@ -217,8 +232,9 @@ class Parser {
     std::optional<WordPart> scan_dollar(bool in_double_quotes);
     void scan_nested_construct(std::vector<WordPart>& parts, bool in_double_quotes);
     WordPart scan_braced_parameter(size_t begin, size_t body, bool in_double_quotes);
-    bool try_arithmetic(size_t begin, size_t body, bool command);
-    bool scan_arithmetic();
+    bool try_arithmetic(size_t begin, size_t body, bool command,
+                        std::vector<WordPart>* parts = nullptr);
+    bool scan_arithmetic(std::vector<WordPart>* parts = nullptr, bool substitution = false);
     WordPart scan_backquote(bool in_double_quotes);
     WordPart scan_nested_list(size_t begin, size_t body_begin, WordPartKind kind);
     WordPart scan_array_literal(size_t begin);
@@ -238,7 +254,10 @@ class Parser {
     AndOr parse_and_or();
     Pipeline parse_pipeline();
     Command parse_command();
-    Command parse_simple_command();
+    void parse_pipeline_tail(Pipeline& pipeline);
+    Command parse_coprocess();
+    bool at_compound_command();
+    Command parse_simple_command(std::optional<Word> first = std::nullopt);
     bool is_assignment(const Word& word) const;
     void reject_array_literal(const Word& word) const;
     Redirection parse_redirection();
@@ -268,10 +287,15 @@ class Parser {
 
     std::string_view source_;
     GrammarRules rules_;
+    bool in_double_bracket_ = false;
+    bool compact_function_brace_body_ = false;
+    bool function_body_group_ = false;
+    bool too_deep_ = false;            // the input passed the nesting limit
+    bool open_here_document_ = false;  // a here-document body ended at the end of the source
     InterruptCheck interrupted_;
     size_t pos_ = 0;
     size_t depth_ = 0;
-    bool in_double_bracket_ = false;
+    std::vector<size_t> opener_offsets_;
     size_t ticks_ = 0;
     size_t interrupt_checks_ = 0;
     std::optional<Token> peeked_;
@@ -280,7 +304,6 @@ class Parser {
     // A tolerant scan records regions here. A strict parse leaves it null.
     WordScan* scan_ = nullptr;
     std::unordered_set<size_t> not_list_;  // offsets of $( that the grammar did not accept
-    bool too_deep_ = false;                // the input passed the nesting limit
     // The regions of each backquote body, by the offset of the backquote. A retry of
     // an enclosing substitution reads the body again, so keep the first result.
     std::unordered_map<size_t, std::vector<Region>> backquote_regions_;
@@ -307,7 +330,6 @@ class Parser {
     // The first one ended at the end of the source, and the others have no body yet.
     std::vector<HereDocument> open_bodies_;
     std::optional<std::string> open_body_line_;
-    bool open_here_document_ = false;      // a here-document body ended at the end of the source
     size_t continuation_end_ = 0;          // the offset after the last line continuation
     std::optional<size_t> newline_error_;  // the offset of an unexpected newline
 };
@@ -334,6 +356,7 @@ class CompletenessCheck {
 
    private:
     ResumePoints resume_;
+    bool fresh_parse_ = false;  // true while an error reads the text without resume points
     std::optional<GrammarRules> rules_;
     // After a check that ended inside a here-document body: the size of the text, the
     // here-documents that wait, and the index of the one that reads the next line. A

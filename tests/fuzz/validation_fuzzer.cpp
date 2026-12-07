@@ -30,7 +30,9 @@
 #include <cstdint>
 #include <cstdlib>
 #include <memory>
+#include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "grammar_rules.h"
@@ -67,10 +69,13 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     auto* interpreter = shell->get_interpreter();
     for (const auto dialect : {config::ShellDialect::Cjsh, config::ShellDialect::Posix}) {
         config::set_shell_dialect(dialect);
-        const std::vector<std::string> lines = interpreter->parse_into_lines(input);
+        std::istringstream source(input);
+        std::vector<std::string> lines;
+        for (std::string line; std::getline(source, line);) {
+            lines.push_back(std::move(line));
+        }
         (void)interpreter->needs_additional_input(lines);
         (void)interpreter->validate_comprehensive_syntax(lines, false, false);
-        (void)interpreter->has_syntax_errors(lines, false);
         try {
             (void)syntax::parse_program(input, syntax::current_grammar_rules());
         } catch (const syntax::SyntaxError&) {
