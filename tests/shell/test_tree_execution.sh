@@ -290,7 +290,7 @@ fi
 
 actual=$("$CJSH_PATH" --no-config -c 'printf hi | x=1' 2>&1)
 status=$?
-if [ "$status" -eq 127 ] && printf '%s' "$actual" | grep -Fq 'cjsh: x=1: command not found'; then
+if [ "$status" -eq 127 ] && printf '%s' "$actual" | grep -Fq 'cjsh: line 1: x=1: command not found'; then
     PASSED=$((PASSED + 1))
 else
     printf 'FAIL: assignment-only pipeline stage returned %s: <%s>\n' "$status" "$actual"
@@ -299,7 +299,7 @@ fi
 
 actual=$("$CJSH_PATH" --no-config -c "printf hi | >'$work/empty-stage'" 2>&1)
 status=$?
-if [ "$status" -eq 1 ] && [ "$actual" = "cjsh: invalid argument: command 2 in pipeline is empty" ]; then
+if [ "$status" -eq 1 ] && [ "$actual" = "cjsh: line 1: invalid argument: command 2 in pipeline is empty" ]; then
     PASSED=$((PASSED + 1))
 else
     printf 'FAIL: redirection-only pipeline stage returned %s: <%s>\n' "$status" "$actual"
@@ -1407,13 +1407,13 @@ check_timed_tree "time followed by negation keeps C4 status" "literal !
 check_timed_tree "timed pipeline output and status" "hi
 0" 'time -p printf "hi\\n" | cat; echo $?' posix "native posix"
 check_timed_tree "timed pipeline final status" "1" 'time -p true | false; echo $?' posix "native posix"
-check_timed_tree "timed brace group reports unsupported" "cjsh: time: invalid argument: timed compound commands are not supported
+check_timed_tree "timed brace group reports unsupported" "cjsh: line 1: time: invalid argument: timed compound commands are not supported
 127" 'time -p { echo hi; }; echo $?' none "native posix"
-check_timed_tree "timed subshell reports unsupported" "cjsh: time: invalid argument: timed compound commands are not supported
+check_timed_tree "timed subshell reports unsupported" "cjsh: line 1: time: invalid argument: timed compound commands are not supported
 127" 'time -p ( echo hi ); echo $?' none "native posix"
 check_missing_let
 check_tree "POSIX coproc reaches restricted-name dispatch" \
-    "cjsh: coproc: invalid argument: 'coproc' is not available in POSIX mode" \
+    "cjsh: line 1: coproc: invalid argument: 'coproc' is not available in POSIX mode" \
     'coproc echo hi' posix
 check_tree "tilde words without HOME" "<$HOME><$HOME/x>" 'unset HOME; printf "<%s>" ~ ~/x; echo' native
 check_tree "tilde before a quoted suffix" "</tmp/home base/foo bar>" \
