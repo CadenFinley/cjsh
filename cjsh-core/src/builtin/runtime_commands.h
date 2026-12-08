@@ -37,9 +37,6 @@ class Shell;
 
 namespace runtime_commands {
 
-inline constexpr char conditional_alias[] = "__CJSH_CONDITIONAL_ALIAS__";
-
-bool is_conditional(std::string_view command_name);
 bool is_runtime_command_name(std::string_view command_name);
 int execute_runtime_command(const std::vector<std::string>& command_args, Shell* shell);
 

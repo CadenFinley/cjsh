@@ -33,6 +33,5 @@
 #include <vector>
 
 int double_bracket_predicate(const std::vector<std::string>& tokens);
-int double_bracket_command(const std::vector<std::string>& args);
 
 #endif  // CJSH_CORE_SRC_BUILTIN_DOUBLE_BRACKET_COMMAND_H

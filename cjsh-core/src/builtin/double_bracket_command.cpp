@@ -28,7 +28,6 @@
 
 #include "double_bracket_command.h"
 
-#include "builtin_help.h"
 #include "error_out.h"
 #include "pattern_matcher.h"
 #include "shell_env.h"
@@ -139,65 +138,4 @@ int double_bracket_predicate(const std::vector<std::string>& tokens) {
     }
 
     return evaluate_expression(tokens);
-}
-
-int double_bracket_command(const std::vector<std::string>& args) {
-    if (builtin_handle_help(
-            args,
-            {"Usage: [[ EXPRESSION ]]",
-             "Evaluate a conditional expression with pattern matching and logical operators."})) {
-        return 0;
-    }
-    if (args.empty()) {
-        return 1;
-    }
-
-    if (args.size() == 1 || args.back() != "]]") {
-        print_error({ErrorType::SYNTAX_ERROR, "[[", "missing closing ']]'", {}});
-        return 2;
-    }
-
-    std::vector<std::string> expression_args(args.begin() + 1, args.end() - 1);
-    if (expression_args.empty()) {
-        return 1;
-    }
-
-    std::vector<std::vector<std::string>> expressions;
-    std::vector<std::string> operators;
-    std::vector<std::string> current_expr;
-
-    for (const auto& token : expression_args) {
-        if (token == "&&" || token == "||") {
-            if (!current_expr.empty()) {
-                expressions.push_back(current_expr);
-                current_expr.clear();
-            }
-            operators.push_back(token);
-        } else {
-            current_expr.push_back(token);
-        }
-    }
-
-    if (!current_expr.empty()) {
-        expressions.push_back(current_expr);
-    }
-
-    if (expressions.empty()) {
-        return 1;
-    }
-
-    int result = double_bracket_predicate(expressions[0]);
-
-    for (size_t i = 0; i < operators.size() && i + 1 < expressions.size(); ++i) {
-        if (operators[i] == "&&") {
-            if (result == 0) {
-                result = double_bracket_predicate(expressions[i + 1]);
-            }
-
-        } else if ((operators[i] == "||") && (result != 0)) {
-            result = double_bracket_predicate(expressions[i + 1]);
-        }
-    }
-
-    return result;
 }

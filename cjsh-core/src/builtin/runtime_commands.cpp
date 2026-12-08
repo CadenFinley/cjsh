@@ -31,18 +31,13 @@
 #include <string_view>
 #include <vector>
 
-#include "double_bracket_command.h"
 #include "error_out.h"
 #include "shell_dialect.h"
 
 namespace runtime_commands {
 
-bool is_conditional(std::string_view command_name) {
-    return command_name == "[[" || command_name == conditional_alias;
-}
-
 bool is_runtime_command_name(std::string_view command_name) {
-    return command_name == conditional_alias || (command_name == "[[" && config::is_posix_mode());
+    return command_name == "[[" && config::is_posix_mode();
 }
 
 int execute_runtime_command(const std::vector<std::string>& command_args, Shell*) {
@@ -50,13 +45,9 @@ int execute_runtime_command(const std::vector<std::string>& command_args, Shell*
         return 1;
     }
 
-    const std::string& command_name = command_args[0];
-    if (is_conditional(command_name)) {
-        if (config::is_posix_mode()) {
-            print_error({ErrorType::INVALID_ARGUMENT, "[[", "'[[' is disabled in POSIX mode", {}});
-            return 2;
-        }
-        return double_bracket_command(command_args);
+    if (command_args[0] == "[[" && config::is_posix_mode()) {
+        print_error({ErrorType::INVALID_ARGUMENT, "[[", "'[[' is disabled in POSIX mode", {}});
+        return 2;
     }
 
     return 1;
