@@ -98,6 +98,24 @@ check "set -u reports a positional index too large to parse" "127|unset" \
     "( set -u; : \"\${999999999999999999999999}\" ) 2>/dev/null; s=\$?; [ \$s -ne 0 ] && [ \$s -lt 128 ] && echo 127\"|unset\"" \
     "file stdin command"
 
+# Descriptor wiring: a redirection may reuse a pipe's number, and a closed standard
+# stream may give a new descriptor its number.
+actual=$("$CJSH_PATH" --no-config -c 'for fd in 3 4 5 6 7 8; do f="$0.$fd"; eval "/bin/sh -c \"echo hi >&$fd\" $fd>\"\$f\" | cat | cat | cat"; printf "%s" "$(cat "$f")"; done' "$work/pipe-fd" 2>&1)
+if [ "$actual" = "hihihihihihi" ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: pipeline stage redirections produced <%s>\n' "$actual"
+    FAILED=$((FAILED + 1))
+fi
+actual=$("$CJSH_PATH" --no-config -c '{ cat <(echo hi) > "$0"; } >&-; cat "$0"; exec <&-; coproc C { read l; echo "got $l"; }; echo hi >&${C[1]}; read -r r <&${C[0]}; echo "$r"' "$work/closed-stdout" 2>&1)
+if [ "$actual" = "hi
+got hi" ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: closed standard streams produced <%s>\n' "$actual"
+    FAILED=$((FAILED + 1))
+fi
+
 # A nameref cycle longer than the resolver follows, and a subscript that names its
 # own nameref, must end with a warning instead of a stack overflow (native only).
 actual=$("$CJSH_PATH" --no-config -c 'i=0; while [ $i -lt 70 ]; do declare -n n$i=n$(( (i + 1) % 70 )); i=$((i + 1)); done; unset n0; n1=x; declare -A A; declare -n r='"'"'A[$r]'"'"'; printf "ok[%s]" "$r"' 2>/dev/null)

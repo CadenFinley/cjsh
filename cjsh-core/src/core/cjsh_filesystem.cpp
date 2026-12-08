@@ -956,6 +956,19 @@ Result<int> safe_open(const std::string& path, int flags, mode_t mode) {
     return Result<int>::ok(fd);
 }
 
+Result<void> move_fd(int fd, int target) {
+    if (fd == target) {
+        if (fcntl(fd, F_SETFD, 0) == -1) {
+            return Result<void>::error("Failed to clear close-on-exec on file descriptor " +
+                                       std::to_string(fd) + ": " + describe_errno(errno));
+        }
+        return Result<void>::ok();
+    }
+    auto result = safe_dup2(fd, target);
+    safe_close(fd);
+    return result;
+}
+
 Result<void> safe_dup2(int oldfd, int newfd) {
     if (::dup2(oldfd, newfd) == -1) {
         return Result<void>::error("Failed to duplicate file descriptor " + std::to_string(oldfd) +

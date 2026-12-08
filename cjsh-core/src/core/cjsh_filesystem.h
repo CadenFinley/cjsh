@@ -131,6 +131,9 @@ class Result<void> {
 
 Result<int> safe_open(const std::string& path, int flags, mode_t mode = 0644);
 Result<void> safe_dup2(int oldfd, int newfd);
+// Install fd as target and close fd. When fd already is target, as after a closed
+// standard stream, keep it open and make it inheritable.
+Result<void> move_fd(int fd, int target);
 void safe_close(int fd);
 Result<void> redirect_fd(const std::string& file, int target_fd, int flags,
                          bool force_overwrite = false);

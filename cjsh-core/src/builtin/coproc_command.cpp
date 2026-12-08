@@ -30,11 +30,11 @@
 #include "exec.h"
 
 #include <fcntl.h>
-#include <signal.h>
 #include <sys/types.h>
 #include <unistd.h>
 
 #include <cerrno>
+#include <cstdio>
 #include <cstring>
 #include <functional>
 #include <iostream>
@@ -42,11 +42,13 @@
 #include <vector>
 
 #include "builtin_help.h"
+#include "cjsh_filesystem.h"
 #include "error_out.h"
 #include "interpreter.h"
 #include "job_control.h"
 #include "shell.h"
 #include "shell_dialect.h"
+#include "signal_handler.h"
 
 namespace {
 
@@ -96,6 +98,10 @@ int launch_coprocess(const std::string& variable_name, const std::string& comman
         return 1;
     }
 
+    // buffered output must not reach the terminal twice, once from each process.
+    std::cout.flush();
+    std::cerr.flush();
+    (void)fflush(nullptr);
     pid_t child = fork();
     if (child < 0) {
         int saved_errno = errno;
@@ -110,16 +116,20 @@ int launch_coprocess(const std::string& variable_name, const std::string& comman
 
     if (child == 0) {
         (void)setpgid(0, 0);
-        (void)signal(SIGINT, SIG_DFL);
-        (void)signal(SIGQUIT, SIG_DFL);
-        (void)signal(SIGTSTP, SIG_DFL);
+        reset_child_signals();
         close_fd(input_pipe[1]);
         close_fd(output_pipe[0]);
-        if (dup2(input_pipe[0], STDIN_FILENO) < 0 || dup2(output_pipe[1], STDOUT_FILENO) < 0) {
-            _exit(1);
-        }
+        // a closed standard stream lets a pipe end take number 0 or 1. move both ends
+        // above 2 first, so installing one cannot close the other.
+        const int child_input = fcntl(input_pipe[0], F_DUPFD, 3);
+        const int child_output = fcntl(output_pipe[1], F_DUPFD, 3);
         close_fd(input_pipe[0]);
         close_fd(output_pipe[1]);
+        if (child_input < 0 || child_output < 0 ||
+            cjsh_filesystem::move_fd(child_input, STDIN_FILENO).is_error() ||
+            cjsh_filesystem::move_fd(child_output, STDOUT_FILENO).is_error()) {
+            _exit(1);
+        }
         int status = 0;
         try {
             status = run_child();

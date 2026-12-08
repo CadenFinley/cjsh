@@ -598,7 +598,8 @@ void Shell::setup_job_control() {
         if (isatty(fd) == 0) {
             continue;
         }
-        tty_fd = fcntl(fd, F_DUPFD, STDERR_FILENO + 1);
+        // keep the copy above 0-9, which scripts use for their own redirections.
+        tty_fd = fcntl(fd, F_DUPFD, 10);
         if (tty_fd >= 0) {
             if (fcntl(tty_fd, F_SETFD, FD_CLOEXEC) == 0) {
                 break;
@@ -609,6 +610,13 @@ void Shell::setup_job_control() {
     }
     if (tty_fd < 0) {
         tty_fd = open("/dev/tty", O_RDWR | O_NOCTTY | O_CLOEXEC);
+        if (tty_fd >= 0 && tty_fd < 10) {
+            const int high = fcntl(tty_fd, F_DUPFD_CLOEXEC, 10);
+            if (high >= 0) {
+                (void)close(tty_fd);
+                tty_fd = high;
+            }
+        }
     }
     if (tty_fd >= 0) {
         shell_terminal = tty_fd;

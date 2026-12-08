@@ -693,15 +693,12 @@ ProcessSubstitutionResources setup_process_substitutions(
                             "open: failed to open FIFO for writing: " + fifo_result.error());
                     }
 
-                    auto dup_result =
-                        cjsh_filesystem::safe_dup2(fifo_result.value(), STDOUT_FILENO);
+                    auto dup_result = cjsh_filesystem::move_fd(fifo_result.value(), STDOUT_FILENO);
                     if (dup_result.is_error()) {
                         exit_with_error(
                             ErrorType::RUNTIME_ERROR,
                             "dup2: failed to duplicate stdout descriptor: " + dup_result.error());
                     }
-
-                    cjsh_filesystem::safe_close(fifo_result.value());
                 } else {
                     auto fifo_result = cjsh_filesystem::safe_open(fifo_path, O_RDONLY);
                     if (fifo_result.is_error()) {
@@ -710,15 +707,12 @@ ProcessSubstitutionResources setup_process_substitutions(
                             "open: failed to open FIFO for reading: " + fifo_result.error());
                     }
 
-                    auto dup_result = cjsh_filesystem::safe_dup2(fifo_result.value(), STDIN_FILENO);
+                    auto dup_result = cjsh_filesystem::move_fd(fifo_result.value(), STDIN_FILENO);
                     if (dup_result.is_error()) {
-                        cjsh_filesystem::safe_close(fifo_result.value());
                         exit_with_error(
                             ErrorType::RUNTIME_ERROR,
                             "dup2: failed to duplicate stdin descriptor: " + dup_result.error());
                     }
-
-                    cjsh_filesystem::safe_close(fifo_result.value());
                 }
 
                 if (readiness_pipe[1] >= 0) {
@@ -1120,6 +1114,14 @@ Exec::Exec()
 #else
     int tty_fd = open("/dev/tty", O_RDWR);
 #endif
+    // keep the terminal above 0-9, which scripts use for their own redirections.
+    if (tty_fd >= 0 && tty_fd < 10) {
+        const int high = fcntl(tty_fd, F_DUPFD_CLOEXEC, 10);
+        if (high >= 0) {
+            (void)close(tty_fd);
+            tty_fd = high;
+        }
+    }
     if (tty_fd >= 0) {
         shell_terminal = tty_fd;
         owns_shell_terminal = true;
@@ -1868,15 +1870,16 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                         std::string("dup2 output relay stderr failed: ") + strerror(saved_errno));
                 }
 
-                // explicit redirections override pipeline wiring in source order.
-                // a stage can intentionally read from a file instead of its upstream pipe.
-                apply_child_redirections(cmd);
-
                 close_output_pty(output_pty);
 
                 // inherited unused writers would keep downstream readers from
-                // seeing EOF even after the actual producing stage exits.
+                // seeing EOF even after the actual producing stage exits. close them
+                // before the redirections, which may reuse the same descriptor numbers.
                 pipeline_descriptors.close_pipes();
+
+                // explicit redirections override pipeline wiring in source order.
+                // a stage can intentionally read from a file instead of its upstream pipe.
+                apply_child_redirections(cmd);
 
                 ShellScriptInterpreter* interpreter = shell ? shell->get_interpreter() : nullptr;
 
@@ -2258,26 +2261,23 @@ CommandOutput execute_with_stdout_capture_impl(const std::function<int()>& child
             (void)shell->set_job_control_enabled(false);
         }
 
-        auto dup_result = cjsh_filesystem::safe_dup2(pipefd[1], STDOUT_FILENO);
+        // a closed stdout or stderr in the parent can make a pipe end use that number.
+        auto dup_result = cjsh_filesystem::move_fd(pipefd[1], STDOUT_FILENO);
         if (dup_result.is_error()) {
             _exit(127);
         }
 
         if (separate_stderr) {
-            auto stderr_dup_result = cjsh_filesystem::safe_dup2(stderr_pipefd[1], STDERR_FILENO);
+            auto stderr_dup_result = cjsh_filesystem::move_fd(stderr_pipefd[1], STDERR_FILENO);
             if (stderr_dup_result.is_error()) {
                 _exit(127);
             }
         } else if (suppress_stderr) {
             auto devnull_result = cjsh_filesystem::safe_open("/dev/null", O_WRONLY);
             if (devnull_result.is_ok()) {
-                (void)cjsh_filesystem::safe_dup2(devnull_result.value(), STDERR_FILENO);
-                cjsh_filesystem::safe_close(devnull_result.value());
+                (void)cjsh_filesystem::move_fd(devnull_result.value(), STDERR_FILENO);
             }
         }
-
-        cjsh_filesystem::safe_close(pipefd[1]);
-        cjsh_filesystem::safe_close(stderr_pipefd[1]);
 
         int exit_code = 0;
         try {
