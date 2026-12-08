@@ -693,8 +693,7 @@ std::vector<std::string> ExpansionEngine::expand_wildcards(const std::string& pa
 
     glob_t glob_result{};
 
-    int return_value =
-        glob(matching_pattern.c_str(), GLOB_TILDE | GLOB_MARK, nullptr, &glob_result);
+    int return_value = glob(matching_pattern.c_str(), GLOB_MARK, nullptr, &glob_result);
     if (return_value == 0) {
         result.reserve(glob_result.gl_pathc);
         for (size_t i = 0; i < glob_result.gl_pathc; ++i) {

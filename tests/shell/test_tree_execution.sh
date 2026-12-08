@@ -70,6 +70,10 @@ chmod +x "$work/run=me"
 check "a command path that contains = runs" "ran" \
     "cd '$work' && ./run=me" "file stdin command"
 
+mkdir -p "$work/tilde-home" && : > "$work/tilde-home/file"
+check "a tilde from parameter data is not expanded" "~/* $work/tilde-home/file" \
+    "HOME='$work/tilde-home'; p='~/*'; echo \$p ~/*" "file stdin command"
+
 check "quoted command word tilde prefixes" "[~][~][~]" \
     "printf '[%s][%s][%s]' \\~ '~' \"~\"" "file stdin command"
 check "quoted username in command word tilde prefixes" \
