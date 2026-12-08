@@ -337,142 +337,6 @@ ic_public void ic_complete_qword_ex(ic_completion_env_t* cenv, const char* prefi
 //-------------------------------------------------------------
 #include <stdlib.h>
 
-typedef enum file_type_e {
-    // must follow BSD style LSCOLORS order
-    FT_DEFAULT = 0,
-    FT_DIR,
-    FT_SYM,
-    FT_SOCK,
-    FT_PIPE,
-    FT_BLOCK,
-    FT_CHAR,
-    FT_SETUID,
-    FT_SETGID,
-    FT_DIR_OW_STICKY,
-    FT_DIR_OW,
-    FT_DIR_STICKY,
-    FT_EXE,
-    FT_LAST
-} file_type_t;
-
-static int cli_color;  // 1 enabled, 0 not initialized, -1 disabled
-static const char* lscolors = "exfxcxdxbxegedabagacad";  // default BSD setting
-static const char* ls_colors;
-static const char* ls_colors_names[] = {"no=", "di=", "ln=", "so=", "pi=", "bd=", "cd=",
-                                        "su=", "sg=", "tw=", "ow=", "st=", "ex=", NULL};
-
-static bool ls_colors_init(void) {
-    if (cli_color != 0) {
-        return (cli_color >= 1);
-    }
-    // colors enabled?
-    const char* s = getenv("CLICOLOR");
-    if (s == NULL || (strcmp(s, "1") != 0 && strcmp(s, "") != 0)) {
-        cli_color = -1;
-        return false;
-    }
-    cli_color = 1;
-    s = getenv("LS_COLORS");
-    if (s != NULL) {
-        ls_colors = s;
-    }
-    s = getenv("LSCOLORS");
-    if (s != NULL) {
-        lscolors = s;
-    }
-    return true;
-}
-
-static bool ls_colors_from_key(stringbuf_t* sb, const char* key) {
-    // find key
-    ssize_t keylen = ic_strlen(key);
-    if (keylen <= 0) {
-        return false;
-    }
-    const char* p = strstr(ls_colors, key);
-    if (p == NULL) {
-        return false;
-    }
-    p += keylen;
-    if (key[keylen - 1] != '=') {
-        if (*p != '=') {
-            return false;
-        }
-        p++;
-    }
-    ssize_t len = 0;
-    while (p[len] != 0 && p[len] != ':') {
-        len++;
-    }
-    if (len <= 0) {
-        return false;
-    }
-    (void)sbuf_append(sb, "[ansi-sgr=\"");
-    (void)sbuf_append_n(sb, p, len);
-    (void)sbuf_append(sb, "\"]");
-    return true;
-}
-
-static int ls_colors_from_char(char c) {
-    if (c >= 'a' && c <= 'h') {
-        return (c - 'a');
-    } else if (c >= 'A' && c <= 'H') {
-        return (c - 'A') + 8;
-    } else if (c == 'x') {
-        return 256;
-    } else {
-        return 256;  // default
-    }
-}
-
-static bool ls_colors_append(stringbuf_t* sb, file_type_t ft, const char* ext) {
-    if (!ls_colors_init()) {
-        return false;
-    }
-    if (ls_colors != NULL) {
-        // GNU style
-        if (ft == FT_DEFAULT && ext != NULL) {
-            // first try extension match
-            if (ls_colors_from_key(sb, ext)) {
-                return true;
-            }
-        }
-        if (ft >= FT_DEFAULT && ft < FT_LAST) {
-            // then a filetype match
-            const char* key = ls_colors_names[ft];
-            if (ls_colors_from_key(sb, key)) {
-                return true;
-            }
-        }
-    } else if (lscolors != NULL) {
-        // BSD style
-        char fg = 'x';
-        char bg = 'x';
-        if (ic_strlen(lscolors) > (2 * (ssize_t)ft) + 1) {
-            fg = lscolors[2 * ft];
-            bg = lscolors[2 * ft + 1];
-        }
-        (void)sbuf_appendf(sb, "[ansi-color=%d ansi-bgcolor=%d]", ls_colors_from_char(fg),
-                           ls_colors_from_char(bg));
-        return true;
-    }
-    return false;
-}
-
-static void ls_colorize(stringbuf_t* sb, file_type_t ft, const char* name, const char* ext,
-                        char dirsep) {
-    bool close = ls_colors_append(sb, ft, ext);
-    (void)sbuf_append(sb, "[ic-source]");
-    (void)sbuf_append(sb, name);
-    if (dirsep != 0) {
-        (void)sbuf_append_char(sb, dirsep);
-    }
-    (void)sbuf_append(sb, "[/ic-source]");
-    if (close) {
-        (void)sbuf_append(sb, "[/]");
-    }
-}
-
 #if defined(_WIN32)
 #include <io.h>
 #include <sys/stat.h>
@@ -481,24 +345,6 @@ static bool os_is_dir(const char* cpath) {
     struct _stat64 st = {0};
     _stat64(cpath, &st);
     return ((st.st_mode & _S_IFDIR) != 0);
-}
-
-static file_type_t os_get_filetype(const char* cpath) {
-    struct _stat64 st = {0};
-    _stat64(cpath, &st);
-    if (((st.st_mode) & _S_IFDIR) != 0) {
-        return FT_DIR;
-    }
-    if (((st.st_mode) & _S_IFCHR) != 0) {
-        return FT_CHAR;
-    }
-    if (((st.st_mode) & _S_IFIFO) != 0) {
-        return FT_PIPE;
-    }
-    if (((st.st_mode) & _S_IEXEC) != 0) {
-        return FT_EXE;
-    }
-    return FT_DEFAULT;
 }
 
 #define dir_cursor intptr_t
@@ -551,52 +397,6 @@ static bool os_is_dir(const char* cpath) {
     memset(&st, 0, sizeof(st));
     (void)stat(cpath, &st);
     return (S_ISDIR(st.st_mode));
-}
-
-static file_type_t os_get_filetype(const char* cpath) {
-    struct stat st;
-    memset(&st, 0, sizeof(st));
-    if (lstat(cpath, &st) != 0) {
-        return FT_DEFAULT;  // Error with lstat, return default file type
-    }
-    switch (st.st_mode & S_IFMT) {
-        case S_IFSOCK:
-            return FT_SOCK;
-        case S_IFLNK: {
-            return FT_SYM;
-        }
-        case S_IFIFO:
-            return FT_PIPE;
-        case S_IFCHR:
-            return FT_CHAR;
-        case S_IFBLK:
-            return FT_BLOCK;
-        case S_IFDIR: {
-            if ((st.st_mode & S_ISUID) != 0) {
-                return FT_SETUID;
-            }
-            if ((st.st_mode & S_ISGID) != 0) {
-                return FT_SETGID;
-            }
-            if ((st.st_mode & S_IWGRP) != 0 && (st.st_mode & S_ISVTX) != 0) {
-                return FT_DIR_OW_STICKY;
-            }
-            if ((st.st_mode & S_IWGRP)) {
-                return FT_DIR_OW;
-            }
-            if ((st.st_mode & S_ISVTX)) {
-                return FT_DIR_STICKY;
-            }
-            return FT_DIR;
-        }
-        case S_IFREG:
-        default: {
-            if ((st.st_mode & S_IXUSR) != 0) {
-                return FT_EXE;
-            }
-            return FT_DEFAULT;
-        }
-    }
 }
 
 #define dir_cursor DIR*
@@ -696,7 +496,6 @@ static bool filename_complete_indir(ic_completion_env_t* cenv, stringbuf_t* dir,
             if (name != NULL && strcmp(name, ".") != 0 && strcmp(name, "..") != 0 &&
                 ic_istarts_with(name, base_prefix)) {
                 // possible match, first check if it is a directory
-                file_type_t ft;
                 bool isdir;
                 const ssize_t plen = sbuf_len(dir_prefix);
                 (void)sbuf_append(dir_prefix, name);
@@ -705,7 +504,6 @@ static bool filename_complete_indir(ic_completion_env_t* cenv, stringbuf_t* dir,
                     const ssize_t dlen = sbuf_len(dir);
                     (void)sbuf_append_char(dir, ic_dirsep());
                     (void)sbuf_append(dir, name);
-                    ft = os_get_filetype(sbuf_string(dir));
                     isdir = os_is_dir(sbuf_string(dir));
                     if (isdir && dir_sep != 0) {
                         (void)sbuf_append_char(dir_prefix, dir_sep);
@@ -715,8 +513,10 @@ static bool filename_complete_indir(ic_completion_env_t* cenv, stringbuf_t* dir,
                 if (isdir || match_extension(name, extensions)) {
                     // add completion
                     sbuf_clear(display);
-                    (void)sbuf_append_char(display, IC_COMPLETION_DISPLAY_TRUSTED_PREFIX);
-                    ls_colorize(display, ft, name, NULL, (isdir ? dir_sep : 0));
+                    (void)sbuf_append(display, name);
+                    if (isdir && dir_sep != 0) {
+                        (void)sbuf_append_char(display, dir_sep);
+                    }
                     cont = ic_add_completion_ex(cenv, sbuf_string(dir_prefix), sbuf_string(display),
                                                 NULL);
                 }

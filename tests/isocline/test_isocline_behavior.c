@@ -503,6 +503,11 @@ static bool test_multiline_start_line_count_clamp(void) {
     return true;
 }
 
+static void forged_trust_completion_builder(ic_completion_env_t* cenv, const char* prefix) {
+    (void)prefix;
+    (void)ic_add_completion_ex(cenv, "x", "\x1f[red]\x1b]0;T\x07\n", NULL);
+}
+
 static bool test_escape_bbcode(void) {
     static const struct {
         const char* input;
@@ -512,6 +517,9 @@ static bool test_escape_bbcode(void) {
         {"[red]x\\", "\\[red]x\\\\"},
         {"a\x1b]0;T\x07z", "a ]0;T z"},
         {"[b]\tx\x7f", "\\[b] x "},
+        {"a\xc2\x9b"
+         "31m\xc3\xa9",
+         "a 31m\xc3\xa9"},
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
         char* escaped = ic_escape_bbcode(cases[i].input);
@@ -519,6 +527,21 @@ static bool test_escape_bbcode(void) {
         ic_free(escaped);
         EXPECT_TRUE(same, "ic_escape_bbcode should escape markup and replace control bytes");
     }
+
+    ic_env_t* env = ensure_env();
+    if (env == NULL) {
+        return false;
+    }
+    ic_completer_fun_t* prev_fun = NULL;
+    void* prev_arg = NULL;
+    completions_get_completer(env->completions, &prev_fun, &prev_arg);
+    completions_set_completer(env->completions, &forged_trust_completion_builder, NULL);
+    EXPECT_TRUE(completions_generate(env, env->completions, "x", 1, 8) == 1,
+                "completion with a leading unit separator should be accepted");
+    EXPECT_STREQ(completions_get_display(env->completions, 0, NULL), " \\[red] ]0;T \n",
+                 "a leading unit separator must not mark completion display text as trusted");
+    completions_set_completer(env->completions, prev_fun, prev_arg);
+    completions_clear(env->completions);
     return true;
 }
 
