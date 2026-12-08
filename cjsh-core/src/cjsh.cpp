@@ -27,6 +27,9 @@
 */
 
 #include <unistd.h>
+#if defined(__linux__)
+#include <sys/auxv.h>
+#endif
 
 #include <chrono>
 #include <clocale>
@@ -300,10 +303,34 @@ int run_interactive_session(const std::string& script_file) {
     return read_exit_code_or(0);
 }
 
+// the real/effective comparison misses a process that dropped and re-gained
+// privileges, so also ask the kernel whether this exec was set-id tainted.
+bool running_with_elevated_ids() {
+    if (getuid() != geteuid() || getgid() != getegid()) {
+        return true;
+    }
+#if defined(__APPLE__) || defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__)
+    return issetugid() != 0;
+#elif defined(__linux__)
+    return getauxval(AT_SECURE) != 0;
+#else
+    return false;
+#endif
+}
+
 // run initialization and the selected input path, leaving final cleanup to main or
 // the registered exit callback. returning here lets invocation-local objects unwind
 // before normal shutdown begins.
 int run_cjsh(int argc, char* argv[]) {
+    // cjsh does not support retaining set-user-id or set-group-id privileges.
+    // refuse before flag parsing, because diagnostics can write to CJSH_ERROR_LOG.
+    if (running_with_elevated_ids()) {
+        static constexpr char kRefusal[] =
+            "cjsh: startup: refusing startup with mismatched real and effective IDs\n";
+        (void)!write(STDERR_FILENO, kRefusal, sizeof(kRefusal) - 1);
+        return 1;
+    }
+
     // include parsing and configuration in the startup duration shown by the prompt.
     // reset exit tracking and mark startup active before any shell code can run.
     startup_begin_time() = std::chrono::steady_clock::now();
@@ -323,16 +350,6 @@ int run_cjsh(int argc, char* argv[]) {
 
     if (config::show_help) {
         return print_usage();
-    }
-
-    // cjsh does not support retaining set-user-id or set-group-id privileges.
-    // refuse before constructing subsystems or consulting any startup paths.
-    if (getuid() != geteuid() || getgid() != getegid()) {
-        print_error({ErrorType::RUNTIME_ERROR,
-                     "startup",
-                     "refusing startup with mismatched real and effective IDs",
-                     {}});
-        return 1;
     }
 
     // adopt the environment's locale before constructing the shell so startup files

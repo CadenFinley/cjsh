@@ -1232,16 +1232,30 @@ printf '%s\\n' "$value"
     @unittest.skipIf(SKIP_PRELOAD_INJECTION, "credential injection requires a dynamic binary")
     def test_privileged_startup_refused_before_files(self):
         self.trace_files(self.home)
+        self.env["CJSH_ERROR_LOG"] = str(self.home / "logs" / "error.log")
         self.env["DYLD_INSERT_LIBRARIES" if sys.platform == "darwin" else "LD_PRELOAD"] = self.injector
         for kind in ("UID", "GID"):
             self.env[f"CJSH_TEST_{kind}_MISMATCH"] = "1"
-            for args in ([], ["--posix"], ["--no-config"]):
+            for args in ([], ["--posix"], ["--no-config"], ["--bogus-flag"]):
                 r = self.run_shell(*args, "-il", "-c", "echo executed")
                 self.assertEqual(r.returncode, 1, r.stderr)
                 self.assertEqual(r.stdout, "")
                 self.assertIn("mismatched real and effective IDs", r.stderr)
                 self.assertEqual(self.read_trace(), [])
+                self.assertFalse((self.home / "logs").exists())
             del self.env[f"CJSH_TEST_{kind}_MISMATCH"]
+
+    def test_error_log_does_not_follow_symlinks(self):
+        target = self.home / "target"
+        target.write_text("")
+        (self.home / "error.log").symlink_to(target)
+        self.env["CJSH_ERROR_LOG"] = str(self.home / "error.log")
+        self.run_shell("--no-config", "-c", "cd /nonexistent-cjsh-dir")
+        self.assertEqual(target.read_text(), "")
+        self.env["CJSH_ERROR_LOG"] = str(self.home / "real.log")
+        self.run_shell("--no-config", "-c", "cd /nonexistent-cjsh-dir")
+        self.assertIn("nonexistent-cjsh-dir", (self.home / "real.log").read_text())
+        self.assertEqual((self.home / "real.log").stat().st_mode & 0o777, 0o600)
 
 
 if __name__ == "__main__":

@@ -26,6 +26,7 @@
   SOFTWARE.
 */
 
+#include <fcntl.h>
 #include <unistd.h>
 #include <algorithm>
 #include <cerrno>
@@ -33,7 +34,6 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
-#include <fstream>
 #include <iostream>
 #include <sstream>
 #include <string>
@@ -212,6 +212,11 @@ std::string build_error_log_message(const ErrorInfo& error) {
 }
 
 void append_error_log(const ErrorInfo& error) {
+    // the log path comes from the environment, so never write it with elevated
+    // privileges or when secure mode asks the shell to ignore such paths.
+    if (config::secure_mode || getuid() != geteuid() || getgid() != getegid()) {
+        return;
+    }
     std::string log_env = cjsh_env::get_shell_variable_value(kErrorLogEnvVar);
     std::string log_path = expand_log_path(log_env.c_str());
     if (log_path.empty()) {
@@ -225,12 +230,24 @@ void append_error_log(const ErrorInfo& error) {
         (void)std::filesystem::create_directories(parent, ec);
     }
 
-    std::ofstream log_file(path, std::ios::app);
-    if (!log_file.is_open()) {
+    const int fd =
+        open(log_path.c_str(), O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (fd < 0) {
         return;
     }
-
-    log_file << build_error_log_message(error);
+    const std::string message = build_error_log_message(error);
+    size_t written = 0;
+    while (written < message.size()) {
+        const ssize_t n = write(fd, message.data() + written, message.size() - written);
+        if (n < 0 && errno == EINTR) {
+            continue;
+        }
+        if (n <= 0) {
+            break;
+        }
+        written += static_cast<size_t>(n);
+    }
+    (void)close(fd);
 }
 
 const char* severity_to_color(ErrorSeverity severity) {
