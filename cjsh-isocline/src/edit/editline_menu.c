@@ -1108,10 +1108,46 @@ static ssize_t edit_menu_visible_prefix(const char* s, ssize_t len, ssize_t max_
     return pos;
 }
 
+typedef struct edit_menu_preview_s {
+    ssize_t entry_len;
+    ssize_t visible_len;
+    bool append_ellipsis;
+} edit_menu_preview_t;
+
+static void edit_menu_finish_preview(stringbuf_t* preview, const char* suffix) {
+    if (suffix != NULL && suffix[0] != '\0') {
+        (void)sbuf_appendf(preview, "[%s]", edit_menu_tag_style(true));
+        edit_menu_append_escaped_n(preview, suffix, ic_strlen(suffix));
+        (void)sbuf_append(preview, "[/]");
+    }
+    (void)sbuf_append(preview, "[/ic-menu-selected]\n");
+}
+
+static void edit_menu_clip_preview(stringbuf_t* preview, stringbuf_t* plain, attrbuf_t* attrs,
+                                   ssize_t width, ssize_t marker_width, ssize_t max_rows) {
+    const ssize_t row_start = sbuf_get_pos_at_rc(plain, width, 0, 0, marker_width, max_rows - 1, 0);
+    const char* text = sbuf_string(plain);
+    const char* last_row = text + row_start;
+    const ssize_t last_row_len = edit_menu_first_line_end(last_row) - last_row;
+    const ssize_t last_row_width = width - marker_width;
+    const ssize_t ellipsis_width = (last_row_width < 3 ? last_row_width : 3);
+    const ssize_t visible_len =
+        row_start +
+        edit_menu_visible_prefix(last_row, last_row_len, last_row_width - ellipsis_width, NULL);
+    const ssize_t len = sbuf_len(plain);
+    sbuf_clear(preview);
+    edit_menu_append_attr_slice(preview, text, visible_len, attrbuf_attrs(attrs, len), 0, len, -1,
+                                0, false, false, NULL);
+    if (ellipsis_width > 0) {
+        (void)sbuf_appendf(preview, "[ic-menu-selected]%.*s[/]", (int)ellipsis_width, "...");
+    }
+}
+
 static ssize_t edit_menu_prepare_multiline_preview(ic_env_t* env, stringbuf_t* preview,
                                                    const char* display, bool syntax_highlight,
-                                                   const char* suffix, ssize_t max_rows,
-                                                   ssize_t item_count) {
+                                                   const edit_menu_preview_t* clipped_display,
+                                                   const char* suffix, size_t command_max_rows,
+                                                   ssize_t max_rows, ssize_t item_count) {
     if (preview == NULL) {
         return 0;
     }
@@ -1126,21 +1162,22 @@ static ssize_t edit_menu_prepare_multiline_preview(ic_env_t* env, stringbuf_t* p
 
     sbuf_clear(preview);
     const char* arrow = (tty_is_utf8(env->tty) ? "\xE2\x86\x92" : ">");
+    const ssize_t display_len =
+        (clipped_display == NULL ? ic_strlen(display) : clipped_display->visible_len);
     (void)sbuf_appendf(preview, "[ic-menu-selected][!pre]%s ", arrow);
     if (syntax_highlight) {
         (void)sbuf_append(preview, "[/pre]");
-        edit_menu_append_syntax_highlighted_text(env, preview, display, ic_strlen(display), false,
-                                                 -1, 0, true, false, "  ");
+        edit_menu_append_syntax_highlighted_text(env, preview, display, display_len, false, -1, 0,
+                                                 true, false, "  ");
     } else {
-        edit_menu_append_indented_newlines(preview, display, ic_strlen(display));
+        edit_menu_append_indented_newlines(preview, display, display_len);
         (void)sbuf_append(preview, "[/pre]");
     }
-    if (suffix != NULL && suffix[0] != '\0') {
-        (void)sbuf_appendf(preview, "[%s]", edit_menu_tag_style(true));
-        edit_menu_append_escaped_n(preview, suffix, ic_strlen(suffix));
-        (void)sbuf_append(preview, "[/]");
+    if (clipped_display != NULL && clipped_display->append_ellipsis) {
+        (void)sbuf_append(preview, "...");
     }
-    (void)sbuf_append(preview, "[/ic-menu-selected]\n");
+    const ssize_t command_end = sbuf_len(preview);
+    edit_menu_finish_preview(preview, suffix);
     bbcode_append(env->bbcode, sbuf_string(preview), plain, attrs);
 
     ssize_t width = term_get_width(env->term);
@@ -1155,24 +1192,27 @@ static ssize_t edit_menu_prepare_multiline_preview(ic_env_t* env, stringbuf_t* p
         rows = edit_menu_item_rows(plain, width, marker_width);
     }
 
-    if (rows > max_rows) {
-        const ssize_t row_start =
-            sbuf_get_pos_at_rc(plain, width, 0, 0, marker_width, max_rows - 1, 0);
-        const char* text = sbuf_string(plain);
-        const char* last_row = text + row_start;
-        const ssize_t last_row_len = edit_menu_first_line_end(last_row) - last_row;
-        const ssize_t last_row_width = width - marker_width;
-        const ssize_t ellipsis_width = (last_row_width < 3 ? last_row_width : 3);
-        const ssize_t visible_len =
-            row_start +
-            edit_menu_visible_prefix(last_row, last_row_len, last_row_width - ellipsis_width, NULL);
-        const ssize_t len = sbuf_len(plain);
-        sbuf_clear(preview);
-        edit_menu_append_attr_slice(preview, text, visible_len, attrbuf_attrs(attrs, len), 0, len,
-                                    -1, 0, false, false, NULL);
-        if (ellipsis_width > 0) {
-            (void)sbuf_appendf(preview, "[ic-menu-selected]%.*s[/]", (int)ellipsis_width, "...");
+    if (command_max_rows < (size_t)max_rows && rows > (ssize_t)command_max_rows) {
+        sbuf_delete_at(preview, command_end, sbuf_len(preview) - command_end);
+        sbuf_clear(plain);
+        attrbuf_clear(attrs);
+        bbcode_append(env->bbcode, sbuf_string(preview), plain, attrs);
+        const ssize_t command_rows =
+            sbuf_for_each_row(plain, width, 0, 0, marker_width, NULL, NULL, NULL);
+        if (command_rows > (ssize_t)command_max_rows) {
+            edit_menu_clip_preview(preview, plain, attrs, width, marker_width,
+                                   (ssize_t)command_max_rows);
+            (void)sbuf_append(preview, "[ic-menu-selected]");
         }
+        edit_menu_finish_preview(preview, suffix);
+        sbuf_clear(plain);
+        attrbuf_clear(attrs);
+        bbcode_append(env->bbcode, sbuf_string(preview), plain, attrs);
+        rows = edit_menu_item_rows(plain, width, marker_width);
+    }
+
+    if (rows > max_rows) {
+        edit_menu_clip_preview(preview, plain, attrs, width, marker_width, max_rows);
         (void)sbuf_append_char(preview, '\n');
         rows = max_rows;
     }
@@ -1181,12 +1221,6 @@ static ssize_t edit_menu_prepare_multiline_preview(ic_env_t* env, stringbuf_t* p
     attrbuf_free(attrs);
     return rows;
 }
-
-typedef struct edit_menu_preview_s {
-    ssize_t entry_len;
-    ssize_t visible_len;
-    bool append_ellipsis;
-} edit_menu_preview_t;
 
 static edit_menu_preview_t edit_menu_preview(const char* display, ssize_t max_columns) {
     const char* line_end = edit_menu_first_line_end(display);

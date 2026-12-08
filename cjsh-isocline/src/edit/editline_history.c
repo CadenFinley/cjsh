@@ -291,6 +291,26 @@ static void history_search_build_compact_metadata_suffix(stringbuf_t* suffix,
     (void)sbuf_appendf(suffix, " [%s]", shown_value);
 }
 
+typedef struct history_search_tag_view_s {
+    ssize_t visible_len;
+    ssize_t columns;
+    bool append_ellipsis;
+} history_search_tag_view_t;
+
+static history_search_tag_view_t history_search_compact_tag_view(const char* tag,
+                                                                 ssize_t content_width) {
+    const char* line_end = edit_menu_first_line_end(tag);
+    const ssize_t len = line_end - tag;
+    const ssize_t max_columns = (content_width > 6 ? content_width - 6 : 1);
+    ssize_t columns = 0;
+    ssize_t visible_len = edit_menu_visible_prefix(tag, len, max_columns, &columns);
+    const bool ellipsis = max_columns > 3 && (*line_end != '\0' || visible_len < len);
+    if (ellipsis && columns + 3 > max_columns) {
+        visible_len = edit_menu_visible_prefix(tag, len, max_columns - 3, &columns);
+    }
+    return (history_search_tag_view_t){visible_len, columns + (ellipsis ? 3 : 0), ellipsis};
+}
+
 static void history_search_append_metadata_label(stringbuf_t* sb, const char* key) {
     if (sb == NULL || key == NULL || key[0] == '\0') {
         return;
@@ -1259,7 +1279,7 @@ again:;
         const char* query = sbuf_string(eb->input);
         bool is_filtered = (query != NULL && query[0] != '\0');
         stringbuf_t* metadata_suffix_buffer = sbuf_new(env->mem);
-        stringbuf_t* selected_preview = sbuf_new(env->mem);
+        stringbuf_t* selected_preview = NULL;
 
         if (showing_all_due_to_no_matches) {
             (void)sbuf_appendf(eb->extra,
@@ -1308,19 +1328,43 @@ again:;
 
         ssize_t selected_preview_rows = 0;
         bool selected_has_expanded_metadata = false;
-        if (selected_idx >= 0) {
+        if ((env->history_preview_lines > 0 || env->history_tag_expansion) && selected_idx >= 0) {
             const history_entry_t* selected_entry =
                 history_snapshot_get(&snap, matches[selected_idx].hidx);
             if (selected_entry != NULL && selected_entry->command != NULL) {
-                history_search_build_expanded_metadata(metadata_suffix_buffer, selected_entry);
-                selected_has_expanded_metadata = sbuf_len(metadata_suffix_buffer) > 0;
-                const char* suffix =
-                    (selected_has_expanded_metadata ? sbuf_string(metadata_suffix_buffer) : NULL);
-                bool syntax_highlight = edit_menu_should_syntax_highlight_item_ex(
-                    env, true, menu_session.old_highlight);
-                selected_preview_rows = edit_menu_prepare_multiline_preview(
-                    env, selected_preview, selected_entry->command, syntax_highlight, suffix,
-                    available_lines, match_count);
+                ssize_t command_columns = content_width - 2;
+                if (env->history_tag_expansion) {
+                    history_search_build_expanded_metadata(metadata_suffix_buffer, selected_entry);
+                    selected_has_expanded_metadata = sbuf_len(metadata_suffix_buffer) > 0;
+                } else if (metadata_suffix_buffer != NULL) {
+                    history_search_build_compact_metadata_suffix(
+                        metadata_suffix_buffer, selected_entry, metadata_suffix_key,
+                        metadata_suffix_use_default_tag);
+                    const history_search_tag_view_t tag = history_search_compact_tag_view(
+                        sbuf_string(metadata_suffix_buffer), content_width);
+                    command_columns -= tag.columns;
+                    sbuf_delete_at(metadata_suffix_buffer, tag.visible_len,
+                                   sbuf_len(metadata_suffix_buffer) - tag.visible_len);
+                    if (tag.append_ellipsis) {
+                        (void)sbuf_append(metadata_suffix_buffer, "...");
+                    }
+                }
+                const edit_menu_preview_t command =
+                    edit_menu_preview(selected_entry->command, command_columns);
+                const bool expand_command =
+                    env->history_preview_lines > 0 && command.append_ellipsis;
+                if (expand_command || selected_has_expanded_metadata) {
+                    selected_preview = sbuf_new(env->mem);
+                    const bool syntax_highlight = edit_menu_should_syntax_highlight_item_ex(
+                        env, true, menu_session.old_highlight);
+                    selected_preview_rows = edit_menu_prepare_multiline_preview(
+                        env, selected_preview, selected_entry->command, syntax_highlight,
+                        (expand_command ? NULL : &command),
+                        (metadata_suffix_buffer == NULL ? NULL
+                                                        : sbuf_string(metadata_suffix_buffer)),
+                        (expand_command ? env->history_preview_lines : SIZE_MAX), available_lines,
+                        match_count);
+                }
             }
         }
         const ssize_t rows_for_items =
@@ -1358,39 +1402,12 @@ again:;
                                                          metadata_suffix_use_default_tag);
             const char* metadata_suffix =
                 (metadata_suffix_buffer == NULL ? "" : sbuf_string(metadata_suffix_buffer));
-            ssize_t metadata_reserved_columns = 0;
-            ssize_t metadata_visible_len = 0;
-            bool metadata_truncated = false;
-            if (metadata_suffix[0] != '\0') {
-                const char* metadata_line_end = edit_menu_first_line_end(metadata_suffix);
-                const ssize_t metadata_len =
-                    (metadata_line_end == NULL ? ic_strlen(metadata_suffix)
-                                               : metadata_line_end - metadata_suffix);
-                const bool metadata_multiline =
-                    (metadata_line_end != NULL &&
-                     (*metadata_line_end == '\n' || *metadata_line_end == '\r'));
-                ssize_t max_metadata_columns = content_width - 6;
-                if (max_metadata_columns < 1) {
-                    max_metadata_columns = 1;
-                }
-                ssize_t metadata_width = 0;
-                metadata_visible_len = edit_menu_visible_prefix(
-                    metadata_suffix, metadata_len, max_metadata_columns, &metadata_width);
-                metadata_truncated = (metadata_multiline || metadata_visible_len < metadata_len);
-                if (metadata_truncated && max_metadata_columns > 3 &&
-                    metadata_width + 3 > max_metadata_columns) {
-                    metadata_visible_len = edit_menu_visible_prefix(
-                        metadata_suffix, metadata_len, max_metadata_columns - 3, &metadata_width);
-                }
-                metadata_reserved_columns = metadata_width;
-                if (metadata_truncated && max_metadata_columns > 3) {
-                    metadata_reserved_columns += 3;
-                }
-            }
+            const history_search_tag_view_t tag =
+                history_search_compact_tag_view(metadata_suffix, content_width);
 
             const char* display = entry->command;
             const edit_menu_preview_t preview =
-                edit_menu_preview(display, content_width - 2 - metadata_reserved_columns);
+                edit_menu_preview(display, content_width - 2 - tag.columns);
 
             bool syntax_highlight_item = edit_menu_should_syntax_highlight_item_ex(
                 env, is_selected, menu_session.old_highlight);
@@ -1422,8 +1439,8 @@ again:;
 
             if (metadata_suffix[0] != '\0') {
                 edit_menu_append_tag_text_n(eb->extra, is_selected, metadata_suffix,
-                                            metadata_visible_len);
-                if (metadata_truncated) {
+                                            tag.visible_len);
+                if (tag.append_ellipsis) {
                     (void)sbuf_append(eb->extra, "...");
                 }
             }

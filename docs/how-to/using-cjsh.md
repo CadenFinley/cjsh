@@ -84,7 +84,7 @@ selected entry can be styled with the same syntax highlighter used for the comma
 Common completion options:
 
 ```bash
-cjshopt completion-preview on|off|status       # preview the selected command (default on)
+cjshopt completion-preview off|lines|status    # limit preview rows (default off)
 cjshopt completion-case on|off|status          # case-sensitive matching (default off)
 cjshopt completion-spell on|off|status         # spell correction (default on)
 cjshopt completion-spell-enter on|off|status   # correct a unique misspelling on Enter (default off)
@@ -92,6 +92,11 @@ cjshopt auto-tab on|off|status                 # complete unique matches automat
 cjshopt completion-auto-menu on|off|status     # show passive suggestions while typing (default off)
 cjshopt set-completion-max <number|default|status>
 ```
+
+Run `cjshopt completion-preview 3` to show up to three terminal rows of the selected completion.
+Use `off` to disable the preview. Use `status` to check the current setting.
+Wrapped lines count toward the limit. The terminal can limit either preview to fewer rows.
+The value `on` uses the available rows.
 
 Add any `cjshopt` line to `~/.cjshrc` to keep it between sessions.
 
@@ -120,6 +125,14 @@ each entry tagged with its exit status and duration.
 
 Press `Ctrl+R` or `Ctrl+S` to open fuzzy history search. Type to filter, use `Up`/`Down` to select,
 then press `Enter` to run the command or `Tab` to load it for editing. `Esc` cancels.
+
+History search truncates commands that exceed one row by default. Run `cjshopt history-preview 3`
+to show up to three terminal rows of the selected command. Use `off` to disable the preview.
+Use `status` to check the current setting.
+
+History search expands the selected result's metadata tag by default. Run
+`cjshopt history-tag-expansion off` to keep the tag compact. Add either command to `~/.cjshrc`
+to keep the setting between sessions.
 
 Inside the search menu:
 

@@ -730,8 +730,9 @@ static int run_case(const char* scenario) {
          strcmp(scenario, "history_search_long_multiline_viewport") == 0 ||
          strcmp(scenario, "region_marking_multiline") == 0 ||
          strcmp(scenario, "completion_many_menu_multiline_replacement") == 0);
+    const bool capped_completion_case = (strcmp(scenario, "completion_many_menu_tall_capped") == 0);
     const bool tall_completion_case =
-        (strcmp(scenario, "completion_many_menu_tall_replacement") == 0 ||
+        (capped_completion_case || strcmp(scenario, "completion_many_menu_tall_replacement") == 0 ||
          strcmp(scenario, "completion_many_menu_tall_flattened") == 0 ||
          strcmp(scenario, "completion_many_menu_tall_wrapped_input") == 0 ||
          strcmp(scenario, "completion_many_menu_tall_marker_off") == 0 ||
@@ -1160,7 +1161,7 @@ static int run_case(const char* scenario) {
             (void)ic_enable_completion_preview(true);
         } else if (tall_completion_case) {
             g_completion_mode = COMPLETION_MODE_MANY_TALL_REPLACEMENT;
-            (void)ic_enable_completion_preview(true);
+            (void)ic_set_completion_preview_lines(capped_completion_case ? 2 : SIZE_MAX);
             g_flatten_completion_display =
                 (strcmp(scenario, "completion_many_menu_tall_flattened") == 0);
             g_wrap_completion_input =
@@ -1210,6 +1211,7 @@ static int run_case(const char* scenario) {
                strcmp(scenario, "history_search_footer") == 0 ||
                strcmp(scenario, "history_search_footer_height") == 0) {
         if (strcmp(scenario, "history_search_footer_height") == 0) {
+            (void)ic_enable_history_preview(true);
             initial_input = "historyheight";
             (void)ic_set_history_menu_max_line_count(9);
         } else {
@@ -1251,14 +1253,25 @@ static int run_case(const char* scenario) {
         ic_history_add("history alpha");
         ic_history_add("history beta");
         ic_history_add("history");
-    } else if (strcmp(scenario, "history_search_multiline") == 0) {
+    } else if (strcmp(scenario, "history_search_multiline") == 0 ||
+               strcmp(scenario, "history_search_multiline_preview_on") == 0) {
         initial_input = "mlhist";
+        (void)ic_enable_inline_help(true);
+        if (strcmp(scenario, "history_search_multiline_preview_on") == 0) {
+            (void)ic_enable_history_preview(true);
+            (void)ic_enable_history_tag_expansion(false);
+        }
         ic_history_clear();
         ic_history_add("printf done");
-        ic_history_add("mlhist first line\nmlhist second line");
-    } else if (strcmp(scenario, "history_search_tall_multiline") == 0) {
+        const ic_history_metadata_t metadata[] = {{"timestamp", "example-time"}, {"code", "2"}};
+        ic_history_add_with_metadata("mlhist first line\nmlhist second line", metadata,
+                                     sizeof(metadata) / sizeof(metadata[0]));
+    } else if (strcmp(scenario, "history_search_tall_multiline") == 0 ||
+               strcmp(scenario, "history_search_tall_capped") == 0) {
         initial_input = "tallhist";
         (void)ic_enable_inline_help(true);
+        const bool capped = (strcmp(scenario, "history_search_tall_capped") == 0);
+        (void)ic_set_history_preview_lines(capped ? 2 : SIZE_MAX);
         ic_history_clear();
         ic_history_add(
             "tallhist line 01\ntallhist line 02\ntallhist line 03\ntallhist line 04\n"

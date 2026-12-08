@@ -122,6 +122,66 @@ bool handle_status_query(const std::string& option, PrintStatus print_status) {
     return true;
 }
 
+std::optional<size_t> parse_line_count(const std::string& option) {
+    if (option.empty() || !std::all_of(option.begin(), option.end(),
+                                       [](unsigned char c) { return std::isdigit(c) != 0; })) {
+        return std::nullopt;
+    }
+
+    try {
+        return static_cast<size_t>(std::stoul(option));
+    } catch (...) {
+        return std::nullopt;
+    }
+}
+
+int preview_lines_command(const std::vector<std::string>& args, const std::string& command,
+                          size_t (*get_lines)(), size_t (*set_lines)(size_t)) {
+    const std::vector<std::string> usage_lines = {
+        cjshopt_subcommand_usage(command),
+        "Use a positive integer to limit the preview to that many terminal rows.",
+        "Use on to preview as many rows as the terminal allows."};
+    if (auto result = handle_option_help_or_invalid_args(args, command, "Missing preview setting",
+                                                         usage_lines)) {
+        return *result;
+    }
+
+    const auto setting_text = [](size_t lines) {
+        if (lines == SIZE_MAX) {
+            return std::string("on");
+        }
+        return (lines == 0 ? std::string("off") : std::to_string(lines));
+    };
+    const std::string normalized = normalize_option(args[1]);
+    if (handle_status_query(normalized, [&] {
+            std::cout << command << " is set to " << setting_text(get_lines()) << ".\n";
+        })) {
+        return 0;
+    }
+
+    size_t lines = 0;
+    if (matches_token(normalized, {"on", "enable", "enabled", "true", "--enable"})) {
+        lines = SIZE_MAX;
+    } else if (!matches_token(normalized, {"off", "disable", "disabled", "false", "--disable"})) {
+        const auto count = parse_line_count(args[1]);
+        if (!count.has_value() || *count == SIZE_MAX) {
+            print_error({ErrorType::INVALID_ARGUMENT, command,
+                         "Specify off or a supported positive line count.", usage_lines});
+            return 1;
+        }
+        lines = *count;
+    }
+
+    (void)set_lines(lines);
+    if (!cjsh_env::startup_active()) {
+        const std::string setting = setting_text(get_lines());
+        std::cout << command << " is set to " << setting << ".\n";
+        std::cout << "Add `cjshopt " << command << " " << setting
+                  << "` to your ~/.cjshrc to keep this setting.\n";
+    }
+    return 0;
+}
+
 std::optional<ToggleRequest> parse_toggle_request(const ToggleCommandConfig& config,
                                                   const std::string& normalized) {
     if (is_status_query(normalized)) {
@@ -371,6 +431,25 @@ int history_search_case_command(const std::vector<std::string>& args) {
         {"case-sensitive", "--case-sensitive"},
         {"case-insensitive", "--case-insensitive"}};
 
+    return handle_toggle_command(config, args);
+}
+
+int history_preview_command(const std::vector<std::string>& args) {
+    return preview_lines_command(args, "history-preview", ic_get_history_preview_lines,
+                                 ic_set_history_preview_lines);
+}
+
+int history_tag_expansion_command(const std::vector<std::string>& args) {
+    static const ToggleCommandConfig config{
+        "history-tag-expansion",
+        {cjshopt_subcommand_usage("history-tag-expansion")},
+        ic_history_tag_expansion_is_enabled,
+        [](bool enable) { (void)ic_enable_history_tag_expansion(enable); },
+        "History tag expansion",
+        false,
+        "Add `cjshopt {command} {state}` to your ~/.cjshrc to persist this change.\n",
+        {},
+        {}};
     return handle_toggle_command(config, args);
 }
 
@@ -994,19 +1073,6 @@ int multiline_start_lines_command(const std::vector<std::string>& args) {
 }
 
 namespace {
-std::optional<size_t> parse_line_count(const std::string& option) {
-    if (option.empty() || !std::all_of(option.begin(), option.end(),
-                                       [](unsigned char c) { return std::isdigit(c) != 0; })) {
-        return std::nullopt;
-    }
-
-    try {
-        return static_cast<size_t>(std::stoul(option));
-    } catch (...) {
-        return std::nullopt;
-    }
-}
-
 int max_lines_command(const std::vector<std::string>& args, const std::string& command,
                       const std::string& label, size_t (*get_line_count)(),
                       size_t (*set_line_count)(size_t),
@@ -1187,24 +1253,8 @@ int multiline_bottom_lines_command(const std::vector<std::string>& args) {
 }
 
 int completion_preview_command(const std::vector<std::string>& args) {
-    static const std::vector<std::string> usage_lines = {
-        cjshopt_subcommand_usage("completion-preview"),
-        "Examples:", "  completion-preview on      Enable completion preview",
-        "  completion-preview off     Disable completion preview",
-        "  completion-preview status  Show the current setting"};
-
-    static const ToggleCommandConfig config{
-        "completion-preview",
-        usage_lines,
-        [] { return ic_completion_preview_is_enabled(); },
-        [](bool enable) { (void)ic_enable_completion_preview(enable); },
-        "Completion preview",
-        false,
-        "Add `cjshopt {command} {state}` to your ~/.cjshrc to persist this change.\n",
-        {},
-        {}};
-
-    return handle_toggle_command(config, args);
+    return preview_lines_command(args, "completion-preview", ic_get_completion_preview_lines,
+                                 ic_set_completion_preview_lines);
 }
 
 int completion_auto_menu_command(const std::vector<std::string>& args) {

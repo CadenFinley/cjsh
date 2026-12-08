@@ -2865,13 +2865,14 @@ static bool test_option_toggle_consistency(void) {
     EXPECT_FALSE(ic_enable_auto_tab(true), "auto-tab should report previously disabled state");
     EXPECT_TRUE(env->complete_autotab, "auto-tab flag should become enabled");
 
-    env->complete_nopreview = false;
-    EXPECT_TRUE(ic_enable_completion_preview(false),
-                "completion preview disable should report previously enabled state");
-    EXPECT_TRUE(env->complete_nopreview, "preview disable should invert internal flag");
+    EXPECT_FALSE(ic_completion_preview_is_enabled(), "completion preview defaults to off");
     EXPECT_FALSE(ic_enable_completion_preview(true),
                  "completion preview enable should report previously disabled state");
-    EXPECT_FALSE(env->complete_nopreview, "preview enable should clear inverted flag");
+    EXPECT_TRUE(env->completion_preview_lines == SIZE_MAX,
+                "preview enable should use available rows");
+    EXPECT_TRUE(ic_enable_completion_preview(false),
+                "completion preview disable should report previously enabled state");
+    EXPECT_TRUE(env->completion_preview_lines == 0, "preview disable should clear the limit");
 
     env->menu_highlight_mode = IC_MENU_HIGHLIGHT_NONE;
     EXPECT_TRUE(ic_get_menu_highlight_mode() == IC_MENU_HIGHLIGHT_NONE,

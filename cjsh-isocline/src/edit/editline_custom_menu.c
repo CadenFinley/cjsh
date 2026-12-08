@@ -261,8 +261,8 @@ again:;
             (void)sbuf_append(display_buffer, " - ");
             (void)sbuf_append(display_buffer, selected_item->description);
             selected_preview_limit = edit_menu_prepare_multiline_preview(
-                env, selected_preview, sbuf_string(display_buffer), false, NULL, available_lines,
-                match_count);
+                env, selected_preview, sbuf_string(display_buffer), false, NULL, NULL, SIZE_MAX,
+                available_lines, match_count);
         }
         const ssize_t rows_for_items =
             available_lines - (selected_preview_limit > 1 ? selected_preview_limit - 1 : 0);

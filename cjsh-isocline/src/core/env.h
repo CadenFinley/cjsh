@@ -118,8 +118,6 @@ struct ic_env_s {
     bool retain_multiline_continuation;    // keep multiline_eol when Enter inserts a newline?
     bool noedit;                           // is rich editing possible (tty != NULL)
     bool singleline_only;                  // allow only single line editing?
-    bool complete_nopreview;               // do not show completion preview for each
-                                           // selection in the completion menu?
     bool completion_auto_menu;             // show passive completions while editing (Tab activates)
     bool completion_click_accept_enabled;  // should completion clicks accept immediately?
     ic_menu_highlight_mode_t menu_highlight_mode;  // syntax highlight completion/history menus
@@ -151,6 +149,7 @@ struct ic_env_s {
     bool terminal_region_marking_enabled;              // emit OSC 133 semantic regions
     uint8_t terminal_region_state;                     // current OSC 133 lifecycle state
     bool multiline_expand_on_submit;
+    bool history_tag_expansion;
     size_t multiline_start_line_count;   // prefill multiline prompts with this many lines
     size_t multiline_max_line_count;     // maximum visible input rows in multiline mode
     size_t multiline_bottom_line_count;  // content-row margin around the cursor or menu selection
@@ -158,6 +157,8 @@ struct ic_env_s {
     size_t history_menu_max_line_count;
     size_t command_palette_max_line_count;
     size_t custom_menu_max_line_count;
+    size_t completion_preview_lines;
+    size_t history_preview_lines;
     long hint_delay;               // delay before displaying a hint in milliseconds
     long idle_timeout;             // inactivity timeout in milliseconds (0 disables)
     long prompt_refresh_interval;  // milliseconds between refreshes (0 disables)

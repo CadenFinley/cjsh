@@ -41,6 +41,7 @@
 #include "tty.h"
 
 #include <ctype.h>
+#include <stdint.h>
 #include <string.h>
 #include <sys/types.h>
 
@@ -263,6 +264,44 @@ ic_public bool ic_history_fuzzy_search_is_case_sensitive(void) {
     return history_is_fuzzy_case_sensitive(env->history);
 }
 
+ic_public size_t ic_set_history_preview_lines(size_t lines) {
+    ic_env_t* env = ic_get_env();
+    if (env == NULL) {
+        return 0;
+    }
+    const size_t previous = env->history_preview_lines;
+    env->history_preview_lines = lines;
+    return previous;
+}
+
+ic_public size_t ic_get_history_preview_lines(void) {
+    const ic_env_t* env = ic_get_env();
+    return (env == NULL ? 0 : env->history_preview_lines);
+}
+
+ic_public bool ic_enable_history_preview(bool enable) {
+    return ic_set_history_preview_lines(enable ? SIZE_MAX : 0) != 0;
+}
+
+ic_public bool ic_history_preview_is_enabled(void) {
+    return ic_get_history_preview_lines() != 0;
+}
+
+ic_public bool ic_enable_history_tag_expansion(bool enable) {
+    ic_env_t* env = ic_get_env();
+    if (env == NULL) {
+        return false;
+    }
+    bool previous = env->history_tag_expansion;
+    env->history_tag_expansion = enable;
+    return previous;
+}
+
+ic_public bool ic_history_tag_expansion_is_enabled(void) {
+    const ic_env_t* env = ic_get_env();
+    return env != NULL && env->history_tag_expansion;
+}
+
 ic_public bool ic_enable_history_directory(bool enable) {
     ic_env_t* env = ic_get_env();
     return env != NULL && history_enable_directory(env->history, enable);
@@ -416,19 +455,27 @@ ic_public bool ic_auto_tab_is_enabled(void) {
     return env != NULL && env->complete_autotab;
 }
 
-ic_public bool ic_enable_completion_preview(bool enable) {
+ic_public size_t ic_set_completion_preview_lines(size_t lines) {
     ic_env_t* env = ic_get_env();
     if (env == NULL) {
-        return false;
+        return 0;
     }
-    bool prev = env->complete_nopreview;
-    env->complete_nopreview = !enable;
-    return !prev;
+    const size_t previous = env->completion_preview_lines;
+    env->completion_preview_lines = lines;
+    return previous;
+}
+
+ic_public size_t ic_get_completion_preview_lines(void) {
+    const ic_env_t* env = ic_get_env();
+    return (env == NULL ? 0 : env->completion_preview_lines);
+}
+
+ic_public bool ic_enable_completion_preview(bool enable) {
+    return ic_set_completion_preview_lines(enable ? SIZE_MAX : 0) != 0;
 }
 
 ic_public bool ic_completion_preview_is_enabled(void) {
-    const ic_env_t* env = ic_get_env();
-    return env != NULL && !env->complete_nopreview;
+    return ic_get_completion_preview_lines() != 0;
 }
 
 ic_public bool ic_enable_completion_auto_menu(bool enable) {

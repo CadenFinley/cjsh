@@ -148,7 +148,7 @@ it, and `Esc` dismisses it until you press `Tab` again.
 ### Completion behaviour
 
 ```bash
-cjshopt completion-preview on|off|status        # preview the selected command (default on)
+cjshopt completion-preview off|lines|status    # limit preview rows (default off)
 cjshopt auto-tab on|off|status                  # insert unique matches automatically (default off)
 cjshopt completion-case on|off|status           # case-sensitive matching (default off)
 cjshopt completion-spell on|off|status          # spell correction (default on)

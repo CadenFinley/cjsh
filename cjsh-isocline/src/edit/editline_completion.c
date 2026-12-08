@@ -409,7 +409,7 @@ static ssize_t edit_completion_preview_input_rows(ic_env_t* env, editor_t* eb, s
                                                   ssize_t reserved_rows, ssize_t* preview_len) {
     *preview_len = -1;
     ssize_t current_rows = edit_menu_input_rows(env, eb);
-    if (env == NULL || eb == NULL || env->complete_nopreview || selected < 0 ||
+    if (env == NULL || eb == NULL || env->completion_preview_lines == 0 || selected < 0 ||
         env->completions == NULL || eb->input == NULL) {
         return current_rows;
     }
@@ -476,11 +476,17 @@ static ssize_t edit_completion_preview_input_rows(ic_env_t* env, editor_t* eb, s
         max_preview_rows = 1;
     }
     max_preview_rows = edit_visible_input_row_count(env, eb, max_preview_rows);
+    if (env->completion_preview_lines < (size_t)max_preview_rows) {
+        max_preview_rows = (ssize_t)env->completion_preview_lines;
+    }
     if (preview_rows > max_preview_rows) {
         // Keep the beginning (and prompt) visible instead of scrolling to the end of a tall
         // replacement. Only the temporary preview is shortened; acceptance applies the full text.
         // Leave room for the dots and cursor so the shortened preview stays on this row.
-        ssize_t last_columns = eb->termw - (max_preview_rows == 1 ? promptw : cpromptw) - 4;
+        const ssize_t marker_columns =
+            (env->line_wrap_marker_width > 1 ? env->line_wrap_marker_width : 1);
+        ssize_t last_columns =
+            eb->termw - (max_preview_rows == 1 ? promptw : cpromptw) - marker_columns - 3;
         if (last_columns < 0) {
             last_columns = 0;
         }
@@ -599,7 +605,7 @@ static bool edit_recompute_completion_list(ic_env_t* env, editor_t* eb, ssize_t*
     if (*selected >= new_count) {
         *selected = (new_count > 0 ? new_count - 1 : -1);
     }
-    if (env->complete_nopreview && *selected < 0 && new_count > 0) {
+    if (env->completion_preview_lines == 0 && *selected < 0 && new_count > 0) {
         *selected = 0;
     }
 
@@ -770,7 +776,7 @@ again:
     last_rows_visible = rows_visible;
     last_max_scroll_offset = max_scroll_offset;
 
-    if (!env->complete_nopreview && selected >= 0 && selected < count_displayed) {
+    if (env->completion_preview_lines > 0 && selected >= 0 && selected < count_displayed) {
         const char* saved_menu = sbuf_strdup(eb->extra);
 
         editor_start_modify(eb);
@@ -1044,7 +1050,7 @@ read_key:
             completions_sort(env->completions);
             more_available = (count >= IC_MAX_COMPLETIONS_TO_SHOW);
             if (selected >= count) {
-                selected = (env->complete_nopreview ? 0 : -1);
+                selected = (env->completion_preview_lines == 0 ? 0 : -1);
             }
             if (count < prev_count && scroll_offset > 0 && scroll_offset >= count) {
                 scroll_offset = (count > 0 ? count - 1 : 0);

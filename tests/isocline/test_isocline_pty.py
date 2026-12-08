@@ -3538,7 +3538,6 @@ def main() -> int:
             "selected history entries should expand every metadata field with labels, got "
             f"normalized_output={normalized_expanded_metadata_output!r}"
         )
-
     hist_sort_metadata = run_case(
         binary,
         "history_search_sort_default_metadata",
@@ -3594,65 +3593,94 @@ def main() -> int:
 
     hist_multiline_preview, hist_multiline_output = run_case(
         binary,
-        "history_search_multiline",
+        "history_search_multiline_preview_on",
         b"\x12\r",
         capture_output=True,
     )
     if hist_multiline_preview != "mlhist first line\nmlhist second line":
         raise AssertionError(
-            "history_search_multiline expected full multiline command, got "
+            "history_search_multiline_preview_on expected full multiline command, got "
             f"{hist_multiline_preview!r}"
         )
-    normalized_hist_multiline_output = normalize_terminal_output(hist_multiline_output)
-    if "mlhist second line" not in normalized_hist_multiline_output:
+    expanded_menu, footer, _ = normalize_terminal_output(hist_multiline_output).partition(
+        "esc:cancel)"
+    )
+    if not footer or "mlhist second line [example-time | 2]" not in expanded_menu:
         raise AssertionError(
-            "history search menu should show full selected multiline command text, got "
-            f"normalized_output={normalized_hist_multiline_output!r}"
+            "History search should expand the command and keep the tag compact, got "
+            f"normalized_output={expanded_menu!r}"
         )
-    if "mlhist first line..." in normalized_hist_multiline_output:
+    if "mlhist first line..." in expanded_menu:
         raise AssertionError(
             "history search menu should render selected multiline command inline instead of "
             "truncating it, got "
-            f"normalized_output={normalized_hist_multiline_output!r}"
+            f"normalized_output={expanded_menu!r}"
+        )
+
+    hist_multiline_preview_off, hist_multiline_preview_off_output = run_case(
+        binary,
+        "history_search_multiline",
+        b"\x12\r",
+        capture_output=True,
+    )
+    if hist_multiline_preview_off != "mlhist first line\nmlhist second line":
+        raise AssertionError(
+            "disabled history preview should accept the complete multiline command, got "
+            f"{hist_multiline_preview_off!r}"
+        )
+    history_menu, footer, _ = normalize_terminal_output(
+        hist_multiline_preview_off_output
+    ).partition("esc:cancel)")
+    if (
+        not footer
+        or "mlhist first line... [Time: example-time | Exit code: 2" not in history_menu
+        or "mlhist second line" in history_menu
+    ):
+        raise AssertionError(
+            f"Expected a truncated history command with an expanded tag, got {history_menu!r}"
         )
 
     tall_history_expected = "\n".join(
         f"tallhist line {line:02d}" for line in range(1, 13)
     )
-    tall_history_result, tall_history_output = run_case(
-        binary,
-        "history_search_tall_multiline",
-        b"\x12\r",
-        capture_output=True,
-        initial_rows=8,
-        initial_cols=80,
-    )
-    if tall_history_result != tall_history_expected:
-        raise AssertionError(
-            "truncated history preview should still execute the complete command, got "
-            f"{tall_history_result!r}"
+    for scenario, rows in (
+        ("history_search_tall_multiline", 8),
+        ("history_search_tall_capped", 24),
+    ):
+        tall_history_result, tall_history_output = run_case(
+            binary,
+            scenario,
+            b"\x12\r",
+            capture_output=True,
+            initial_rows=rows,
+            initial_cols=80,
         )
-    normalized_tall_history_output = re.sub(
-        r"[←↵]\n", "",
-        normalize_terminal_output(tall_history_output.split("[IC_RESULT_BEGIN]", 1)[0]),
-    )
-    tall_history_footer_end = normalized_tall_history_output.find("esc:cancel)")
-    if tall_history_footer_end < 0:
-        raise AssertionError(
-            "history search should preserve its footer below a capped multiline preview, got "
-            f"output={normalized_tall_history_output!r}"
+        if tall_history_result != tall_history_expected:
+            raise AssertionError(
+                "truncated history preview should still execute the complete command, got "
+                f"{tall_history_result!r}"
+            )
+        normalized_tall_history_output = re.sub(
+            r"[←↵]\n", "",
+            normalize_terminal_output(tall_history_output.split("[IC_RESULT_BEGIN]", 1)[0]),
         )
-    tall_history_menu_render = normalized_tall_history_output[:tall_history_footer_end]
-    if "tallhist line 03" in tall_history_menu_render:
-        raise AssertionError(
-            "history search attempted to render a multiline preview taller than its terminal "
-            f"row budget: output={tall_history_menu_render!r}"
-        )
-    if "tallhist line 02..." not in tall_history_menu_render:
-        raise AssertionError(
-            "history search should mark a terminal-capped multiline preview as truncated, got "
-            f"output={tall_history_menu_render!r}"
-        )
+        tall_history_footer_end = normalized_tall_history_output.find("esc:cancel)")
+        if tall_history_footer_end < 0:
+            raise AssertionError(
+                "history search should preserve its footer below a capped multiline preview, got "
+                f"output={normalized_tall_history_output!r}"
+            )
+        tall_history_menu_render = normalized_tall_history_output[:tall_history_footer_end]
+        if "tallhist line 03" in tall_history_menu_render:
+            raise AssertionError(
+                "history search attempted to render a multiline preview taller than its "
+                f"row limit: output={tall_history_menu_render!r}"
+            )
+        if "tallhist line 02..." not in tall_history_menu_render:
+            raise AssertionError(
+                "history search should mark a capped multiline preview as truncated, got "
+                f"output={tall_history_menu_render!r}"
+            )
 
     hist_multiline_edit = run_case(
         binary,
@@ -4105,6 +4133,23 @@ def main() -> int:
     expected_tall_replacement = "m02 first line\n" + "\n".join(
         f"preview line {line:02d}" for line in range(2, 21)
     )
+    capped_result, capped_output = run_case(
+        binary,
+        "completion_many_menu_tall_capped",
+        b"m\t" + DOWN + b"\r\r",
+        capture_output=True,
+        initial_rows=24,
+        initial_cols=80,
+    )
+    capped_render = normalize_terminal_output(capped_output)
+    _, ellipsis, after_ellipsis = capped_render.partition("preview line 02...")
+    if (
+        capped_result != expected_tall_replacement
+        or not ellipsis
+        or not after_ellipsis.startswith("\nCompletions")
+    ):
+        raise AssertionError(f"Expected a two-row completion preview, got {capped_render!r}")
+
     for keys, expected in (
         (b"m\t" + DOWN + b"\r\r", expected_tall_replacement),
         (b"m\t" + DOWN + DOWN + b"\r\r", "m03"),

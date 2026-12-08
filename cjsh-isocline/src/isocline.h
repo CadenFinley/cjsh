@@ -815,6 +815,23 @@ bool ic_enable_history_fuzzy_case_sensitive(bool enable);
 /// Report whether the fuzzy history search menu currently matches case-sensitively.
 bool ic_history_fuzzy_search_is_case_sensitive(void);
 
+/// Expand the selected history command if it exceeds one row (default: false).
+/// Return the previous setting.
+bool ic_enable_history_preview(bool enable);
+bool ic_history_preview_is_enabled(void);
+
+/// Set the preview limit in terminal rows. Use 0 to disable the preview.
+/// Use SIZE_MAX to let the available terminal space set the limit.
+/// Return the previous limit.
+size_t ic_set_history_preview_lines(size_t lines);
+/// Return the current preview limit.
+size_t ic_get_history_preview_lines(void);
+
+/// Expand the metadata tag for the selected history result (default: true).
+/// Return the previous setting.
+bool ic_enable_history_tag_expansion(bool enable);
+bool ic_history_tag_expansion_is_enabled(void);
+
 /// Scope interactive history recall to the directory supplied by the host (default: false).
 /// Entries without cwd metadata are excluded while scoped. Returns the previous setting.
 bool ic_enable_history_directory(bool enable);
@@ -871,11 +888,18 @@ bool ic_enable_auto_tab(bool enable);
 /// Return the current setting without changing it.
 bool ic_auto_tab_is_enabled(void);
 
-/// Disable or enable preview of a completion selection (enabled by default)
-/// Returns the previous setting.
+/// Show the selected completion in the input buffer when enabled (default: false).
+/// Return the previous setting.
 bool ic_enable_completion_preview(bool enable);
 /// Return the current setting without changing it.
 bool ic_completion_preview_is_enabled(void);
+
+/// Set the preview limit in terminal rows. Use 0 to disable the preview.
+/// Use SIZE_MAX to let the available terminal space set the limit.
+/// Return the previous limit.
+size_t ic_set_completion_preview_lines(size_t lines);
+/// Return the current preview limit.
+size_t ic_get_completion_preview_lines(void);
 
 /// Show an unselected completion menu while editing (disabled by default).
 /// Tab completes a single match immediately; with multiple matches it activates the menu

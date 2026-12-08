@@ -64,6 +64,7 @@ Run `cjshopt --help` for the full list. The options used most often:
 | --- | --- |
 | `multiline`, `multiline-indent`, `line-numbers` | Multiline editing and numbering |
 | `completion-preview`, `completion-auto-menu`, `auto-tab` | Completion display and behaviour |
+| `history-preview`, `history-tag-expansion` | Expand the selected history command or its metadata tag |
 | `completion-spell`, `completion-spell-enter`, `completion-case` | Spell correction and matching |
 | `hint`, `hint-delay`, `inline-help` | Inline hints and helper text |
 | `status-line`, `status-line-under-menu`, `status-reporting`, `status-hints` | Status visibility and placement |
@@ -298,7 +299,6 @@ export RPS1='[dim]\A[/dim]'
 export PROMPT_EOL_MARK='[b reverse]%[/]'
 
 # Editing
-cjshopt completion-preview on
 cjshopt hint on
 cjshopt multiline on
 cjshopt line-numbers absolute
