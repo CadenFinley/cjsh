@@ -413,7 +413,7 @@ class AgentUse(unittest.TestCase):
                 self.assertIn("line 7: runtime error: Division by zero", err)
 
     def test_redirection_diagnostic(self):
-        for command, status in (("cat < missing/file", 1), ("echo v > missing/file", 71),
+        for command, status in (("cat < missing/file", 1), ("echo v > missing/file", 1),
                                 ("{ echo v; } > missing/file", 1), ("echo v | cat < missing/file", 1)):
             with self.subTest(command=command):
                 self.assertEqual(self.run_case(["-c", command], LC_ALL="C"),

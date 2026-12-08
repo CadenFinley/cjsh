@@ -63,6 +63,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 ### Fixed
 
 - `exec --` runs the command that follows `--`.
+- A failed redirection on a builtin or function returns 1 instead of 71, as in bash.
 - A builtin that writes to a closed or failing stdout now reports a write error and returns 1, as bash does. Later builtin output, including output to stderr, is no longer lost.
 - Stop a recursion through functions, `eval`, or `.` with a "maximum nesting depth exceeded" error before it overflows the stack, as zsh does. Use POSIX extended regular expressions for `[[ =~ ]]`, which no longer hangs on patterns such as `(a|b)*c` and returns 2 for an invalid expression. Read the prompt's git files without blocking on a FIFO, and treat repeated `**/` as one.
 - Close pipe descriptors in a pipeline stage before its redirections, so `cmd 5>file | …` keeps the file open. Keep process substitutions and coprocesses working when the shell's stdin or stdout is closed. Keep the terminal descriptor at 10 or above.

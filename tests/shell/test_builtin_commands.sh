@@ -317,6 +317,16 @@ c" ]; then
     fi
 done
 
+# A failed redirection gives status 1, as in bash, for builtins and functions too.
+for dialect in "" --posix; do
+    OUT=$("$CJSH_PATH" $dialect -c 'command : < /nonexistent; a=$?; f() { :; }; f < /nonexistent; echo "$a $?"' 2>/dev/null)
+    if [ "$OUT" = "1 1" ]; then
+        pass_test "redirection failures return 1 $dialect"
+    else
+        fail_test "redirection failure status $dialect (got '$OUT')"
+    fi
+done
+
 # A hook that changes the hook list must not invalidate the running iteration.
 OUT=$("$CJSH_PATH" -c 'f() { hook clear chpwd; for i in 1 2 3 4 5 6 7 8; do hook add chpwd "h$i"; done; echo f; }; g() { echo g; }; hook add chpwd f; hook add chpwd g; cd /; echo done' 2>&1)
 if [ "$OUT" = "f

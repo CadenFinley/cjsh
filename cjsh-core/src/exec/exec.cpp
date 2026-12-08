@@ -2185,7 +2185,7 @@ int Exec::run_with_command_redirections(Command& cmd, const std::function<int()>
             })) {
             restore_descriptors(true);
             set_error(redirection_error);
-            return cmd.tree_action ? EXIT_FAILURE : EX_OSERR;
+            return EXIT_FAILURE;  // a failed redirection is status 1, as in bash
         }
 
         int exit_code = action();
