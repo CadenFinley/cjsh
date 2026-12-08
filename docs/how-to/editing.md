@@ -209,6 +209,7 @@ cjshopt mouse-clicking-status-line on|off|status
 
 `F2` toggles mouse clicking for the current prompt only. Completion, history, and palette menus
 capture the mouse in every mode except `all-off`.
+Menus ignore wheel events that would move the selection past either end of the list.
 
 ## Key bindings
 

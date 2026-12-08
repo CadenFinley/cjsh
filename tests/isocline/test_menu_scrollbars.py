@@ -97,6 +97,31 @@ def check_scrollbars(binary: str) -> None:
             respond_to_cursor_queries=True,
         )
 
+    def expect_quiet_wheel(button):
+        before = ""
+
+        def send(output):
+            nonlocal before
+            before = output
+            return f"\x1b[<{button};1;1M".encode() * 4
+
+        def check(output):
+            if output != before:
+                raise AssertionError(f"boundary wheel input emitted {output[len(before):][:120]!r}")
+
+        return [("send", send), ("idle", 0.15), ("check", check)]
+
+    for kind in OPENINGS:
+        observe(kind, "_mouse", [
+            ("check", expect(0, selected=0)),
+            *expect_quiet_wheel(64),
+            ("send", b"\x1b[<65;1;1M"), ("idle", 0.15),
+            ("check", expect(0, selected=1)),
+            ("send", pty_tests.DOWN * 118), ("idle", 0.15),
+            ("check", expect(112, selected=119)),
+            *expect_quiet_wheel(65),
+        ])
+
     for kind in OPENINGS:
         disabled = observe(kind, "_off", [
             ("send", pty_tests.DOWN * 119), ("idle", 0.15),

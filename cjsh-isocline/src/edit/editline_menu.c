@@ -1362,28 +1362,51 @@ typedef enum edit_menu_input_e {
     EDIT_MENU_INPUT_CASE
 } edit_menu_input_t;
 
+static bool edit_menu_wheel_at_boundary(code_t key, ssize_t count, ssize_t selected,
+                                        ssize_t first_selection) {
+    const code_t plain = KEY_NO_MODS(key);
+    if (plain == KEY_EVENT_MOUSE_WHEEL_UP) {
+        return count <= 0 || selected == first_selection;
+    }
+    if (plain == KEY_EVENT_MOUSE_WHEEL_DOWN) {
+        return count <= 0 || selected >= count - 1;
+    }
+    return false;
+}
+
 static bool edit_menu_read_event(ic_env_t* env, editor_t* eb, edit_menu_session_t* session,
-                                 code_t* key, ssize_t* scroll_offset, ssize_t* selected) {
-    *key = KEY_ESC;
-    (void)edit_menu_read_key(env, eb, key);
-    if (*key == KEY_EVENT_RESIZE || tty_term_resize_event(env->tty)) {
-        edit_scrollbar_release(env, eb, &session->scrollbar);
-        (void)edit_resize(env, eb);
+                                 code_t* key, ssize_t* scroll_offset, ssize_t* selected,
+                                 ssize_t count, ssize_t first_selection) {
+    for (;;) {
+        *key = KEY_ESC;
+        (void)edit_menu_read_key(env, eb, key);
+        const bool resize = (*key == KEY_EVENT_RESIZE || tty_term_resize_event(env->tty));
+        if (resize) {
+            edit_scrollbar_release(env, eb, &session->scrollbar);
+            (void)edit_resize(env, eb);
+        }
+        if (edit_scrollbar_event(env, eb, &session->scrollbar, *key, session->mouse_scroll_enabled,
+                                 scroll_offset, selected)) {
+            return false;
+        }
+        if (edit_menu_mouse_prepare_key(env, eb, *key, true, &session->mouse_scroll_enabled,
+                                        &session->mouse_suspended)) {
+            return false;
+        }
+        if (session->mouse_scroll_enabled &&
+            edit_menu_wheel_at_boundary(*key, count, *selected, first_selection)) {
+            if (resize) {
+                return false;
+            }
+            continue;
+        }
+        sbuf_clear(eb->extra);
+        if (*key == KEY_LINEFEED) {
+            session->maximized = !session->maximized;
+            return false;
+        }
+        return true;
     }
-    sbuf_clear(eb->extra);
-    if (edit_scrollbar_event(env, eb, &session->scrollbar, *key, session->mouse_scroll_enabled,
-                             scroll_offset, selected)) {
-        return false;
-    }
-    if (edit_menu_mouse_prepare_key(env, eb, *key, true, &session->mouse_scroll_enabled,
-                                    &session->mouse_suspended)) {
-        return false;
-    }
-    if (*key == KEY_LINEFEED) {
-        session->maximized = !session->maximized;
-        return false;  // redraw without changing the query or selection
-    }
-    return true;
 }
 
 static edit_menu_input_t edit_menu_handle_input(ic_env_t* env, editor_t* eb, code_t key,

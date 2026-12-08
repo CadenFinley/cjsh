@@ -1466,7 +1466,8 @@ again:;
     edit_menu_refresh(env, eb, &menu_session);
 
     code_t c;
-    if (!edit_menu_read_event(env, eb, &menu_session, &c, &scroll_offset, &selected_idx)) {
+    if (!edit_menu_read_event(env, eb, &menu_session, &c, &scroll_offset, &selected_idx,
+                              match_count, (has_live_input ? -1 : 0))) {
         goto again;
     }
     code_t key_no_mods = KEY_NO_MODS(c);

@@ -305,7 +305,8 @@ again:;
 
     accepted_with_mouse = false;
     code_t c;
-    if (!edit_menu_read_event(env, eb, &menu_session, &c, &scroll_offset, &selected_idx)) {
+    if (!edit_menu_read_event(env, eb, &menu_session, &c, &scroll_offset, &selected_idx,
+                              match_count, 0)) {
         goto again;
     }
     code_t key_no_mods = KEY_NO_MODS(c);

@@ -805,14 +805,13 @@ read_key:
         c = 0;
         goto cleanup;
     }
-    if (edit_resize(env, eb) || c == KEY_EVENT_RESIZE) {
+    const bool resized = edit_resize(env, eb);
+    if (resized || c == KEY_EVENT_RESIZE) {
         edit_scrollbar_release(env, eb, &scrollbar);
         if (c == KEY_EVENT_RESIZE || KEY_NO_MODS(c) == KEY_EVENT_MOUSE_OTHER) {
             goto again;
         }
     }
-    sbuf_clear(eb->extra);
-
     code_t key_no_mods = KEY_NO_MODS(c);
 
     if (edit_scrollbar_event(env, eb, &scrollbar, c,
@@ -826,6 +825,23 @@ read_key:
         c = 0;
         goto again;
     }
+
+    if (menu_mouse_scroll_enabled &&
+        (key_no_mods == KEY_EVENT_MOUSE_WHEEL_UP || key_no_mods == KEY_EVENT_MOUSE_WHEEL_DOWN)) {
+        if (edit_menu_wheel_at_boundary(c, count_displayed, selected, 0)) {
+            if (resized) {
+                goto again;
+            }
+            goto read_key;
+        }
+        if (selected < 0) {
+            selected = 0;
+        } else {
+            selected += (key_no_mods == KEY_EVENT_MOUSE_WHEEL_DOWN ? 1 : -1);
+        }
+        goto again;
+    }
+    sbuf_clear(eb->extra);
 
     if (c == WITH_ALT('r')) {
         eb->clear_to_end_on_refresh = true;
@@ -891,32 +907,6 @@ read_key:
             (void)edit_menu_page_up(env, count_displayed, page, &scroll_offset, &selected);
             goto again;
         }
-    }
-
-    if (menu_mouse_scroll_enabled &&
-        (key_no_mods == KEY_EVENT_MOUSE_WHEEL_UP || key_no_mods == KEY_EVENT_MOUSE_WHEEL_DOWN)) {
-        if (count_displayed > 0) {
-            if (key_no_mods == KEY_EVENT_MOUSE_WHEEL_DOWN) {
-                if (selected < 0) {
-                    selected = 0;
-                } else if (selected < count_displayed - 1) {
-                    selected++;
-                } else {
-                    term_beep(env->term);
-                }
-            } else {
-                if (selected < 0) {
-                    selected = 0;
-                } else if (selected > 0) {
-                    selected--;
-                } else {
-                    term_beep(env->term);
-                }
-            }
-        } else {
-            term_beep(env->term);
-        }
-        goto again;
     }
 
     if (c == KEY_TAB && count_displayed == 1) {
