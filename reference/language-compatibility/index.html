@@ -691,6 +691,7 @@ function bodies and control-flow blocks.</p>
 keywords only where a command can begin. Using those words as arguments, in
 quotes, or in comments does not complete an unfinished block.</p>
 <p>A scalar parameter such as <code>${name:-word}</code> expands its operand only when the operator selects it.
+Both dialects allow a line continuation in a scalar assignment name or before its equals sign.
 Quoted parts of a default word stay together during field splitting.
 In UTF-8 locales, both dialects split fields on whole <code>IFS</code> characters.
 Quoted <code>"$*"</code> joins positional parameters with the first <code>IFS</code> character.
