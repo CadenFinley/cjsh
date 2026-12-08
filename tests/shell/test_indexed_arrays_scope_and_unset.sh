@@ -179,8 +179,8 @@ expect_script_output "unset works on local indexed arrays without global leakage
 }
 f'
 
-expect_script_output "unsetting local array name reveals global binding" \
-"in:2
+expect_script_output "unsetting a local array name keeps the global binding hidden" \
+"in:0
 out:g0:g1:2" \
 'arr=(g0 g1)
 f() {
@@ -190,6 +190,21 @@ f() {
 }
 f
 echo "out:${arr[0]}:${arr[1]}:${#arr[@]}"'
+
+expect_script_output "unsetting a local scalar keeps the global binding hidden" \
+"unset
+rebound
+global" \
+'x=global
+f() {
+    local x=local
+    unset x
+    echo "${x-unset}"
+    x=rebound
+    echo "$x"
+}
+f
+echo "$x"'
 
 expect_script_output "unsetting local indexed element does not alter global array" \
 "in:l0 l2:0 2

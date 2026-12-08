@@ -295,8 +295,8 @@ bool VariableManager::assign_associative_literal_impl(const std::string& name,
         target_array = &array_it->second;
         auto& scalars = local_variable_stack[frame];
         auto scalar_it = scalars.find(name);
-        if (append && inserted && scalar_it != scalars.end()) {
-            (*target_array)["0"] = scalar_it->second;
+        if (append && inserted && scalar_it != scalars.end() && scalar_it->second) {
+            (*target_array)["0"] = *scalar_it->second;
         }
         if (!append) {
             target_array->clear();
@@ -533,7 +533,24 @@ bool VariableManager::unset_local_variable(const std::string& name) {
         return false;
     }
 
-    (void)local_variable_stack[frame].erase(name);
+    if (frame == local_variable_stack.size() - 1) {
+        local_variable_stack[frame][name] = std::nullopt;
+    } else {
+        (void)local_variable_stack[frame].erase(name);
+    }
+    auto& saved = saved_env_stack[frame];
+    const auto binding = std::find_if(saved.begin(), saved.end(),
+                                      [&](const auto& entry) { return entry.first == name; });
+    if (binding != saved.end()) {
+        if (binding->second) {
+            (void)setenv(name.c_str(), binding->second->c_str(), 1);
+        } else {
+            (void)unsetenv(name.c_str());
+        }
+        saved.erase(binding);
+        auto& exported = exported_locals_stack[frame];
+        exported.erase(std::remove(exported.begin(), exported.end(), name), exported.end());
+    }
     (void)local_array_stack[frame].erase(name);
     (void)local_associative_array_stack[frame].erase(name);
     (void)local_nameref_stack[frame].erase(name);
@@ -712,7 +729,8 @@ VariableManager::VariableLookup VariableManager::lookup_variable(const std::stri
         }
         const auto& scalars = local_variable_stack[frame];
         const auto binding = scalars.find(key);
-        auto result = value_result(binding == scalars.end() ? nullptr : &binding->second);
+        auto result = value_result(
+            binding == scalars.end() || !binding->second ? nullptr : &*binding->second);
         return indexed ? scalar_element(std::move(result)) : result;
     }
     if (indexed) {
@@ -800,8 +818,9 @@ VariableManager::ArrayLookup VariableManager::lookup_array_join(
     if (is_local_variable(name)) {
         const auto* indexed = get_local_array(name);
         const auto* associative = get_local_associative_array(name);
-        return {indexed, associative,
-                indexed == nullptr && associative == nullptr && !is_nameref(name)};
+        return {
+            indexed, associative,
+            indexed == nullptr && associative == nullptr && lookup_variable(name, false).is_set};
     }
     if (const IndexedArray* array = get_global_array(name); array != nullptr) {
         return {array, nullptr, false};
@@ -1105,10 +1124,13 @@ bool VariableManager::assign_scalar_value(const std::string& name, const std::st
         }
 
         auto& scalar = local_variable_stack[frame][name];
-        assign_string_value(scalar, value, append);
+        if (!scalar) {
+            scalar.emplace();
+        }
+        assign_string_value(*scalar, value, append);
         const auto& exported = exported_locals_stack[frame];
         if (std::find(exported.begin(), exported.end(), name) != exported.end()) {
-            (void)setenv(name.c_str(), scalar.c_str(), 1);
+            (void)setenv(name.c_str(), scalar->c_str(), 1);
         }
         return true;
     }
@@ -1153,8 +1175,8 @@ VariableManager::IndexedArray& VariableManager::prepare_indexed_array(const std:
         auto& scalars = local_variable_stack[frame];
         const auto scalar = scalars.find(name);
         if (scalar != scalars.end()) {
-            if (keep_existing_values) {
-                target.emplace(0, scalar->second);
+            if (keep_existing_values && scalar->second) {
+                target.emplace(0, *scalar->second);
             }
             scalars.erase(scalar);
         }

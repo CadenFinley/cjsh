@@ -187,6 +187,10 @@ Cases `sigterm5-p.tst:7001` and `sigterm7-p.tst:8001` require the interactive sh
 Both still count toward each dialect's conformance score. The POSIX pass list retains both cases.
 The native shutdown test checks that SIGTERM closes the native prompt.
 
+Four native Oils cases use the annotated dash output for unset local names.
+The shell keeps an unset name local until its declaring function returns.
+The pass list retains all four cases.
+
 The Oils and yash pass lists come from the audit of commit `535b97aa` and hold only cases that pass on
 every run. A run on another machine can pass a few more cases that depend on the file system or on the
 user ID (for example `test -g`, `cd -L` with symlinks, and `[ -O ]`). Do not add such a case to a list

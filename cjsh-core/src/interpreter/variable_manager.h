@@ -40,7 +40,7 @@
 
 class VariableManager {
    public:
-    using VariableMap = std::unordered_map<std::string, std::string>;
+    using VariableMap = std::unordered_map<std::string, std::optional<std::string>>;
     using VariableStack = std::vector<VariableMap>;
     using IndexedArray = std::map<long long, std::string>;
     using ArrayMap = std::unordered_map<std::string, IndexedArray>;

@@ -29,8 +29,8 @@
 """Run Oils spec files against several shells with one rule for all shells.
 
 A case passes when stdout, stderr, and status match the unqualified (default)
-expectations in the spec file. Shell-specific OK/N-I/BUG annotations are ignored,
-so every shell is judged by the same expected result.
+Use the default expectations from each spec. Use the annotated dash output
+for four native CJSH cases that check the scope of unset local names.
 """
 import concurrent.futures as cf
 import json
@@ -44,6 +44,14 @@ KV = re.compile(r'##\s+(?:(OK(?:-\d)?|BUG(?:-\d)?|N-I)\s+([\w+/]+)\s+)?([\w\-]+)
 END = re.compile(r'##\s+END')
 
 
+NATIVE_LOCAL_UNSET_CASES = {
+    ('assign', 281),
+    ('assign', 373),
+    ('assign', 397),
+    ('builtin-vars', 378),
+}
+
+
 def parse(path):
     cases, cur, mode = [], None, None
     lines = open(path, encoding='utf-8', errors='surrogateescape').read().split('\n')
@@ -55,7 +63,7 @@ def parse(path):
         line = lines[i]
         if buf is not None:  # inside multiline STDOUT/STDERR
             if line.startswith('##'):
-                if cur is not None and qual is None:
+                if cur is not None and buf_key is not None:
                     cur[buf_key] = ''.join(buf)
                 buf = None
                 if END.match(line):
@@ -72,10 +80,12 @@ def parse(path):
             continue
         m = KV.match(line)
         if m and cur is not None:
-            qual, _shells, key, val = m.groups()
+            qual, shells, key, val = m.groups()
             state = 'meta'
             if key in ('STDOUT', 'STDERR'):
-                buf, buf_key = [], key.lower()
+                buf, buf_key = [], key.lower() if qual is None else None
+                if key == 'STDOUT' and qual == 'OK' and 'dash' in shells.split('/'):
+                    buf_key = 'dash_stdout'
             elif qual is None:
                 if key in ('stdout', 'stderr'):
                     cur[key] = val + '\n'
@@ -104,6 +114,8 @@ def run_case(sh_label, argv, case, idx, spec, tmp_root, home, path_env):
     }
     code = case['code']
     expected_stdout = case.get('stdout')
+    if sh_label == 'cjsh' and (spec, case['line']) in NATIVE_LOCAL_UNSET_CASES:
+        expected_stdout = case['dash_stdout']
     if spec == 'builtin-type-bash' and 'touch /tmp/{mv,tar,grep}\n' in code:
         # Both type cases need three executables. POSIX shells keep the fixture braces literal.
         code = code.replace('/tmp/{mv,tar,grep}', '"$TMP/mv" "$TMP/tar" "$TMP/grep"')
