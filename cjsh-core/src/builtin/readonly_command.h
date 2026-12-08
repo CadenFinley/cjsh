@@ -36,6 +36,11 @@ void readonly_manager_set(const std::string& name);
 
 bool readonly_manager_is(const std::string& name);
 
+// only names marked by readonly, declare -r, or local -r; not shell-managed specials.
+bool readonly_manager_is_declared(const std::string& name);
+
+void readonly_manager_clear(const std::string& name);
+
 bool readonly_manager_can_assign(const std::string& name, const std::string& command_name);
 
 void readonly_function_manager_set(const std::string& name);

@@ -313,7 +313,11 @@ bool set_shell_variable_value(const std::string& name, const std::string& value)
     if (!interpreter) {
         return false;
     }
-    interpreter->get_variable_manager().set_environment_variable(name, value);
+    auto& variables = interpreter->get_variable_manager();
+    if (!variables.writable(name)) {
+        return false;
+    }
+    variables.set_environment_variable(name, value);
     return true;
 }
 

@@ -80,6 +80,11 @@ class VariableManager {
                                            const std::vector<std::string>& words,
                                            bool append = false);
     bool set_nameref(const std::string& name, const std::string& target, bool force_global = false);
+    // mark a local readonly until its function scope ends.
+    void mark_local_readonly(const std::string& name);
+    // the variable that a write to target changes, after nameref resolution.
+    std::string write_target_name(const std::string& target) const;
+    bool writable(const std::string& name, const char* command_name = "assignment") const;
     bool is_nameref(const std::string& name) const;
     std::string get_nameref_target(const std::string& name) const;
     bool unset_nameref(const std::string& name);
@@ -132,6 +137,7 @@ class VariableManager {
     AssociativeArrayStack local_associative_array_stack;
     AssociativeArrayMap global_associative_array_variables;
     NamerefStack local_nameref_stack;
+    std::vector<std::vector<std::string>> local_readonly_stack;
     NamerefMap global_nameref_variables;
     ExportedLocalsStack exported_locals_stack;
 

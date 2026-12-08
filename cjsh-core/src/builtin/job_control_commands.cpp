@@ -54,6 +54,7 @@
 #include "error_out.h"
 #include "exec.h"
 #include "job_control.h"
+#include "readonly_command.h"
 #include "shell.h"
 #include "shell_env.h"
 #include "signal_handler.h"
@@ -528,6 +529,9 @@ int wait_command(const std::vector<std::string>& args) {
                          "'" + result_variable + "' is not a valid variable name",
                          {}});
             return 2;
+        }
+        if (!readonly_manager_can_assign(result_variable, "wait")) {
+            return 1;
         }
         (void)cjsh_env::unset_shell_variable_value(result_variable);
     }

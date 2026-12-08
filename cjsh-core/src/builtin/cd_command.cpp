@@ -278,8 +278,9 @@ int change_directory(const std::string& dir, std::string& current_directory,
 
         current_directory = next_directory;
 
-        (void)cjsh_env::set_shell_variable_value("PWD", current_directory);
-        (void)cjsh_env::set_shell_variable_value("OLDPWD", old_directory);
+        // like bash, a readonly PWD or OLDPWD fails the command after the change.
+        const bool pwd_set = cjsh_env::set_shell_variable_value("PWD", current_directory);
+        const bool oldpwd_set = cjsh_env::set_shell_variable_value("OLDPWD", old_directory);
 
         previous_directory = old_directory;
 
@@ -287,7 +288,7 @@ int change_directory(const std::string& dir, std::string& current_directory,
             shell->execute_hooks(HookType::Chpwd);
         }
 
-        return 0;
+        return (pwd_set && oldpwd_set) ? 0 : 1;
     } catch (const std::filesystem::filesystem_error& e) {
         ErrorInfo error = {ErrorType::RUNTIME_ERROR, "cd", std::string(e.what()), {}};
         print_error(error);

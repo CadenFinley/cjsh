@@ -37,6 +37,7 @@
 #include "error_out.h"
 #include "interpreter.h"
 #include "parser_utils.h"
+#include "readonly_command.h"
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
@@ -86,6 +87,22 @@ int local_command(const std::vector<std::string>& args, Shell* shell) {
         if (operand.name.empty()) {
             print_error({ErrorType::INVALID_ARGUMENT, "local", "invalid variable name", {}});
             all_successful = false;
+            continue;
+        }
+
+        // a function cannot shadow a readonly variable.
+        bool unused_append = false;
+        const std::string readonly_name = assignment_target_base_name(
+            normalize_assignment_target(trim_whitespace(operand.name), unused_append));
+        if (readonly_manager_is_declared(readonly_name)) {
+            print_error(
+                {ErrorType::INVALID_ARGUMENT, "local", readonly_name + ": readonly variable", {}});
+            all_successful = false;
+            const size_t close_index = (operand.has_assignment && operand.value.empty() &&
+                                        i + 1 < args.size() && args[i + 1] == "(")
+                                           ? find_closing_parenthesis_token(args, i + 1)
+                                           : std::string::npos;
+            i = (close_index == std::string::npos) ? i + 1 : close_index + 1;
             continue;
         }
 

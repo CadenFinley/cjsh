@@ -40,10 +40,12 @@
 #include <vector>
 
 #include "arithmetic_evaluator.h"
+#include "error_out.h"
 #include "flags.h"
 #include "numeric_utils.h"
 #include "parameter_utils.h"
 #include "parser_utils.h"
+#include "readonly_command.h"
 #include "shell.h"
 #include "shell_env.h"
 
@@ -68,6 +70,7 @@ void VariableManager::push_scope() {
     (void)local_array_stack.emplace_back();
     (void)local_associative_array_stack.emplace_back();
     (void)local_nameref_stack.emplace_back();
+    (void)local_readonly_stack.emplace_back();
     (void)exported_locals_stack.emplace_back();
     (void)saved_env_stack.emplace_back();
 }
@@ -100,6 +103,35 @@ void VariableManager::pop_scope() {
     if (!local_nameref_stack.empty()) {
         local_nameref_stack.pop_back();
     }
+    if (!local_readonly_stack.empty()) {
+        for (const auto& name : local_readonly_stack.back()) {
+            readonly_manager_clear(name);
+        }
+        local_readonly_stack.pop_back();
+    }
+}
+
+void VariableManager::mark_local_readonly(const std::string& name) {
+    readonly_manager_set(name);
+    if (!local_readonly_stack.empty()) {
+        local_readonly_stack.back().push_back(name);
+    }
+}
+
+std::string VariableManager::write_target_name(const std::string& target) const {
+    ParsedArrayReference parsed;
+    const std::string resolved = resolve_nameref_reference(target);
+    return parse_array_reference(resolved, parsed) ? parsed.name : resolved;
+}
+
+// readonly covers every write path (namerefs, declare, loops, arithmetic, builtins),
+// so check it where values are stored.
+bool VariableManager::writable(const std::string& name, const char* command_name) const {
+    if (!readonly_manager_is_declared(name)) {
+        return true;
+    }
+    print_error({ErrorType::INVALID_ARGUMENT, command_name, name + ": readonly variable", {}});
+    return false;
 }
 
 void VariableManager::set_local_variable(const std::string& name, const std::string& value) {
@@ -213,6 +245,9 @@ bool VariableManager::assign_array_literal_impl(const std::string& name,
     if (resolved_name != name) {
         return assign_array_literal_impl(resolved_name, words, append, force_global);
     }
+    if (!writable(name)) {
+        return false;
+    }
     if (!is_valid_identifier(name)) {
         return false;
     }
@@ -242,6 +277,9 @@ bool VariableManager::assign_associative_literal_impl(const std::string& name,
     std::string resolved_name = resolve_nameref_reference(name);
     if (resolved_name != name) {
         return assign_associative_literal_impl(resolved_name, words, append, force_global);
+    }
+    if (!writable(name)) {
+        return false;
     }
     if (!is_valid_identifier(name)) {
         return false;
@@ -320,7 +358,7 @@ bool VariableManager::assign_associative_words(AssociativeArray& target_array,
 
 bool VariableManager::set_nameref(const std::string& name, const std::string& target,
                                   bool force_global) {
-    if (!is_valid_identifier(name) || name == target) {
+    if (!is_valid_identifier(name) || name == target || !writable(name)) {
         return false;
     }
     std::string normalized_target = trim_whitespace(target);
@@ -497,7 +535,7 @@ bool VariableManager::unset_variable(const std::string& target) {
         return unset_variable(resolved_target);
     }
     ParsedArrayReference parsed;
-    if (!parse_array_reference(target, parsed)) {
+    if (!parse_array_reference(target, parsed) || !writable(parsed.name, "unset")) {
         return false;
     }
 
@@ -1017,6 +1055,9 @@ const VariableManager::AssociativeArray* VariableManager::get_global_associative
 
 bool VariableManager::assign_scalar_value(const std::string& name, const std::string& value,
                                           bool append, bool local_scope) {
+    if (!writable(name)) {
+        return false;
+    }
     if (local_scope) {
         const size_t frame = find_local_frame(name);
         if (frame == local_variable_stack.size()) {
@@ -1102,6 +1143,9 @@ bool VariableManager::assign_array_element_value(const std::string& name,
                                                  const std::string& index_expr,
                                                  const std::string& value, bool append,
                                                  bool local_scope) {
+    if (!writable(name)) {
+        return false;
+    }
     if (is_array_join_index(index_expr) || (local_scope && local_array_stack.empty())) {
         return false;
     }

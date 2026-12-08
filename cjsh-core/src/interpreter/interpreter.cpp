@@ -164,14 +164,6 @@ bool parse_assignment_token(const std::string& token, ParsedAssignmentToken& par
     return true;
 }
 
-std::string assignment_base_name(const std::string& lhs) {
-    size_t left_bracket = lhs.find('[');
-    if (left_bracket == std::string::npos) {
-        return lhs;
-    }
-    return lhs.substr(0, left_bracket);
-}
-
 std::string strip_cjsh_prefix(std::string message) {
     const std::string prefix = "cjsh:";
     if (message.rfind(prefix, 0) == 0) {
@@ -424,7 +416,7 @@ int ShellScriptInterpreter::handle_env_assignment(const std::vector<std::string>
             return cjsh_env::posix_error_exit(2);
         }
 
-        std::string base_name = assignment_base_name(parsed.lhs);
+        std::string base_name = variable_manager.write_target_name(parsed.lhs);
         if (!readonly_manager_can_assign(base_name, "assignment")) {
             clear_assignment_status();
             return cjsh_env::posix_error_exit(1);
@@ -570,7 +562,7 @@ long long ShellScriptInterpreter::evaluate_arithmetic_expression(const std::stri
     };
 
     auto var_writer = [this](const std::string& name, long long value) {
-        if (config::is_posix_mode() && !readonly_manager_can_assign(name, "arithmetic")) {
+        if (readonly_manager_is(name)) {
             throw std::runtime_error("parameter expansion error: " + name + ": readonly variable");
         }
         std::string value_str = std::to_string(value);

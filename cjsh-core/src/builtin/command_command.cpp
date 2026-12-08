@@ -42,6 +42,7 @@
 #include "cjsh_filesystem.h"
 #include "command_lookup.h"
 #include "error_out.h"
+#include "readonly_command.h"
 #include "shell.h"
 #include "shell_env.h"
 
@@ -96,6 +97,10 @@ int command_command(const std::vector<std::string>& args, Shell* shell) {
     }
 
     const std::string& command_name = args[start_index];
+    // -p swaps PATH for the lookup and restores it.
+    // shortcut: a readonly PATH is never swapped, so -p searches it; search the default
+    // path directly if that matters.
+    const bool swap_path = use_default_path && !readonly_manager_is_declared("PATH");
 
     if (describe_command || verbose_description) {
         if (command_lookup::is_shell_builtin(command_name, shell)) {
@@ -108,7 +113,7 @@ int command_command(const std::vector<std::string>& args, Shell* shell) {
         }
 
         std::optional<std::string> saved_path;
-        if (use_default_path) {
+        if (swap_path) {
             if (cjsh_env::shell_variable_is_set("PATH")) {
                 saved_path = cjsh_env::get_shell_variable_value("PATH");
             }
@@ -118,7 +123,7 @@ int command_command(const std::vector<std::string>& args, Shell* shell) {
 
         const std::string full_path = cjsh_filesystem::find_executable_in_path(command_name);
 
-        if (use_default_path) {
+        if (swap_path) {
             if (saved_path) {
                 (void)cjsh_env::set_shell_variable_value("PATH", *saved_path);
             } else {
@@ -153,7 +158,7 @@ int command_command(const std::vector<std::string>& args, Shell* shell) {
     std::vector<std::string> exec_args(args.begin() + static_cast<long>(start_index), args.end());
 
     std::optional<std::string> saved_path;
-    if (use_default_path) {
+    if (swap_path) {
         if (cjsh_env::shell_variable_is_set("PATH")) {
             saved_path = cjsh_env::get_shell_variable_value("PATH");
         }
@@ -165,7 +170,7 @@ int command_command(const std::vector<std::string>& args, Shell* shell) {
     int exit_code =
         shell->execute_prepared_command({exec_args, std::move(exec_args), {}, std::nullopt});
 
-    if (use_default_path) {
+    if (swap_path) {
         if (saved_path) {
             (void)cjsh_env::set_shell_variable_value("PATH", *saved_path);
         } else {

@@ -415,10 +415,13 @@ size_t here_document_end(const syntax::Command& command, size_t end) {
 }
 
 // Set the variable of a for or select loop, as the legacy loop evaluator did.
-void assign_loop_variable(const std::string& name, const std::string& value) {
-    if (!cjsh_env::set_shell_or_local_variable_value(shell.get(), name, value)) {
-        (void)cjsh_env::set_shell_variable_value(name, value);
+// A readonly variable reports an error and ends the loop.
+bool assign_loop_variable(const std::string& name, const std::string& value) {
+    if (!readonly_manager_can_assign(name, "assignment")) {
+        return false;
     }
+    return cjsh_env::set_shell_or_local_variable_value(shell.get(), name, value) ||
+           cjsh_env::set_shell_variable_value(name, value);
 }
 
 // Split the text inside (( )) of an arithmetic for loop at each ; outside parentheses.
@@ -1541,7 +1544,9 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
                     return set_last_status(*signal);
                 }
                 if (is_for) {
-                    assign_loop_variable(command.name, items[i]);
+                    if (!assign_loop_variable(command.name, items[i])) {
+                        return set_last_status(1);
+                    }
                 } else {
                     if (show_menu) {
                         for (size_t n = 0; n < items.size(); ++n) {
@@ -1558,7 +1563,9 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
                         std::cerr << '\n';
                         return 1;
                     }
-                    assign_loop_variable("REPLY", reply);
+                    if (!assign_loop_variable("REPLY", reply)) {
+                        return set_last_status(1);
+                    }
                     if (reply.empty()) {
                         show_menu = true;
                         continue;
@@ -1568,7 +1575,9 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
                     if (auto selected_index = parse_select_choice(reply, items.size())) {
                         selected_value = items[*selected_index];
                     }
-                    assign_loop_variable(command.name, selected_value);
+                    if (!assign_loop_variable(command.name, selected_value)) {
+                        return set_last_status(1);
+                    }
                 }
                 status = run(command.lists.front());
                 if (loop_ends(status)) {
@@ -2654,8 +2663,9 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(const syntax::Co
                          {}});
             return set_last_status(cjsh_env::posix_error_exit(2));
         }
-        // A readonly target reports its error and ends the command.
-        if (readonly_manager_is(name)) {
+        // A readonly target, or a nameref to one, reports its error and ends the command.
+        if (readonly_manager_is(name) ||
+            readonly_manager_is(variable_manager.write_target_name(normalized_target))) {
             return set_last_status(handle_env_assignment({assignments[i]}));
         }
         if (!variable_manager.assign_variable(

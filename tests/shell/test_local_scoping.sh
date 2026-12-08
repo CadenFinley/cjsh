@@ -276,16 +276,17 @@ test_func() {
     local GLOBAL=local_val
     echo "$GLOBAL"
 }
-test_func 2>&1
+test_func 2>/dev/null
 echo "$GLOBAL"
 EOF
 chmod +x /tmp/test_local10.sh
 
-OUT=$("$CJSH_PATH" /tmp/test_local10.sh 2>&1)
-EXPECTED="local_val
+# bash and dash refuse to shadow a readonly variable with local.
+OUT=$("$CJSH_PATH" /tmp/test_local10.sh 2>/dev/null)
+EXPECTED="readonly_val
 readonly_val"
 if [ "$OUT" = "$EXPECTED" ]; then
-    pass_test "local can shadow readonly variable"
+    pass_test "local cannot shadow readonly variable"
 else
     fail_test "local readonly shadowing (got '$OUT', expected '$EXPECTED')"
 fi

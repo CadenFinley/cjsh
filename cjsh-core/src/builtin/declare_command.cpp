@@ -567,6 +567,22 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
             continue;
         }
 
+        // a readonly name keeps its value and type, and a function cannot shadow it.
+        if (readonly_manager_is_declared(base_name) &&
+            (operand.has_assignment || local_scope || opts.array_action == AttributeAction::Set ||
+             opts.associative_action == AttributeAction::Set ||
+             opts.nameref_action == AttributeAction::Set)) {
+            print_error(
+                {ErrorType::INVALID_ARGUMENT, command_name, base_name + ": readonly variable", {}});
+            all_successful = false;
+            const size_t close_index = (operand.has_assignment && operand.value.empty() &&
+                                        i + 1 < args.size() && args[i + 1] == "(")
+                                           ? find_closing_parenthesis_token(args, i + 1)
+                                           : std::string::npos;
+            i = (close_index == std::string::npos) ? i + 1 : close_index + 1;
+            continue;
+        }
+
         bool assignment_ok = true;
 
         if (opts.nameref_action == AttributeAction::Set) {
@@ -590,12 +606,6 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
                 continue;
             }
 
-            if (!local_scope && !readonly_manager_can_assign(base_name, command_name)) {
-                all_successful = false;
-                i = close_index + 1;
-                continue;
-            }
-
             std::vector<std::string> words(args.begin() + static_cast<std::ptrdiff_t>(i + 2),
                                            args.begin() + static_cast<std::ptrdiff_t>(close_index));
 
@@ -612,12 +622,6 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
             }
             i = close_index + 1;
         } else if (opts.associative_action == AttributeAction::Set) {
-            if (!local_scope && operand.has_assignment &&
-                !readonly_manager_can_assign(base_name, command_name)) {
-                all_successful = false;
-                ++i;
-                continue;
-            }
             if (operand.has_assignment && target_has_index(normalized_target)) {
                 if (local_scope && !variable_manager.is_current_local_variable(base_name)) {
                     interpreter->set_local_variable(base_name, "");
@@ -640,13 +644,6 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
             }
             ++i;
         } else if (opts.array_action == AttributeAction::Set) {
-            if (!local_scope && operand.has_assignment &&
-                !readonly_manager_can_assign(base_name, command_name)) {
-                all_successful = false;
-                ++i;
-                continue;
-            }
-
             if (operand.has_assignment) {
                 if (target_has_index(normalized_target)) {
                     if (local_scope && !variable_manager.is_current_local_variable(base_name)) {
@@ -669,12 +666,6 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
             ++i;
         } else {
             if (operand.has_assignment) {
-                if (!local_scope && !readonly_manager_can_assign(base_name, command_name)) {
-                    all_successful = false;
-                    ++i;
-                    continue;
-                }
-
                 if (local_scope && !variable_manager.is_current_local_variable(base_name)) {
                     interpreter->set_local_variable(base_name, "");
                 }
@@ -706,7 +697,11 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
         }
 
         if (opts.readonly_action == AttributeAction::Set) {
-            readonly_manager_set(base_name);
+            if (local_scope) {
+                variable_manager.mark_local_readonly(base_name);
+            } else {
+                readonly_manager_set(base_name);
+            }
         }
 
         apply_export_attribute(base_name, opts.export_action, local_scope, interpreter, shell);

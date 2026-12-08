@@ -78,6 +78,14 @@ void readonly_manager_set(const std::string& name) {
     (void)readonly_state().readonly_vars.insert(name);
 }
 
+bool readonly_manager_is_declared(const std::string& name) {
+    return readonly_state().readonly_vars.count(name) != 0;
+}
+
+void readonly_manager_clear(const std::string& name) {
+    (void)readonly_state().readonly_vars.erase(name);
+}
+
 bool readonly_manager_is(const std::string& name) {
     if (is_builtin_readonly_var(name)) {
         return true;
