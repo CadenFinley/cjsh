@@ -34,6 +34,7 @@
 #include "builtin_help.h"
 
 #include <cerrno>
+#include <cstddef>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -141,9 +142,11 @@ int exec_command(const std::vector<std::string>& args) {
         return 0;
     }
 
-    if (args.size() <= 1) {
+    // "--" ends exec's options, as in POSIX utility syntax.
+    const size_t first = (args.size() > 1 && args[1] == "--") ? 2 : 1;
+    if (args.size() <= first) {
         return 0;
     }
 
-    return exec_replacing_shell({args.begin() + 1, args.end()});
+    return exec_replacing_shell({args.begin() + static_cast<std::ptrdiff_t>(first), args.end()});
 }

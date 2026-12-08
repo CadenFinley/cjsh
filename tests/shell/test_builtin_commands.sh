@@ -304,6 +304,15 @@ else
     pass_test "exec builtin (no args)"
 fi
 
+for dialect in "" --posix; do
+    OUT=$("$CJSH_PATH" $dialect -c "exec -- printf '%s|' a '1>' b" 2>&1)
+    if [ "$OUT" = "a|1>|b|" ]; then
+        pass_test "exec strips -- and keeps literal arguments $dialect"
+    else
+        fail_test "exec strips -- and keeps literal arguments $dialect (got '$OUT')"
+    fi
+done
+
 "$CJSH_PATH" -c ":"
 if [ $? -ne 0 ]; then
     echo "FAIL: null command (:)"
