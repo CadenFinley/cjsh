@@ -59,9 +59,9 @@ def run_probe(binary: str, scenario: str, directory: str) -> None:
         original_group = os.tcgetpgrp(controlling)
         original_modes = termios.tcgetattr(controlling)
         assert original_group == os.getpgrp()
-        for _ in range(2):
+        for external in (False, True):
             if scenario == "startup":
-                assert run_startup_test(Path(binary)) >= 0
+                assert run_startup_test(Path(binary), external=external) >= 0
             else:
                 run_redirected_command(binary, scenario)
             assert os.tcgetpgrp(controlling) == original_group, "caller lost foreground ownership"

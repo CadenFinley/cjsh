@@ -131,11 +131,11 @@ all_commands: List[Dict[str, str]] = []
 
 
 EXPECTED_OUTPUTS = {
-    "hello": {"contains": "hello world", "exact": False},
+    "hello": {"contains": "hello world"},
     "loop": {"line_count": 5000, "tolerance": 0},
     "loop_even": {"line_count": 2500, "tolerance": 0},
-    "prime_sieve": {"line_count": 168, "tolerance": 0, "contains": "997", "exact": False},
-    "branching": {"contains": "133", "exact": True},
+    "prime_sieve": {"line_count": 168, "tolerance": 0, "contains": "997"},
+    "branching": {"stdout": "133\n"},
     "function_calls": {"stdout": ""},
     "exit": {"returncode": 0},
 }
@@ -177,19 +177,11 @@ def validate_command_output(
             f"Expected stdout {expected['stdout']!r}, got: {result.stdout[:100]!r}",
         )
 
-    if "contains" in expected:
-        if expected.get("exact", False):
-            if expected["contains"].strip() not in result.stdout.strip():
-                return (
-                    False,
-                    f"Expected output to contain exactly '{expected['contains']}', got: {result.stdout.strip()[:100]}",
-                )
-        else:
-            if expected["contains"] not in result.stdout:
-                return (
-                    False,
-                    f"Expected output to contain '{expected['contains']}', got: {result.stdout[:100]}",
-                )
+    if "contains" in expected and expected["contains"] not in result.stdout:
+        return (
+            False,
+            f"Expected output to contain '{expected['contains']}', got: {result.stdout[:100]}",
+        )
 
     if "line_count" in expected:
         actual_lines = len(

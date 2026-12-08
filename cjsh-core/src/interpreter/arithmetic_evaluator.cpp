@@ -119,8 +119,12 @@ void ArithmeticEvaluator::skip_spaces() {
 
 std::string_view ArithmeticEvaluator::peek_operator() {
     skip_spaces();
+    if (pos_ == text_.size()) {
+        return {};
+    }
+    const char first = text_[pos_];
     for (const auto op : kOperators) {
-        if (text_.substr(pos_, op.size()) == op) {
+        if (op.front() == first && text_.substr(pos_, op.size()) == op) {
             return op;
         }
     }

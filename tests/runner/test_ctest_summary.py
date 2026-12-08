@@ -186,6 +186,13 @@ class CTestSummaryTests(unittest.TestCase):
         self.assert_counts(output, 13, 5, 8, 0)
         self.assertIn("Suites without complete individual results: 2", output)
 
+    def test_platform_report_counts_failures_without_a_pass_list(self):
+        self.add_suite("conformance.oils.posix", "CJSH_TEST_COUNTS passed=4 failed=2 skipped=1")
+        output = self.run_ctest()
+        self.assertIn("Suite conformance.oils.posix (CTest passed): passed=4 failed=2 skipped=1", output)
+        self.assertIn("Conformance case failures (included above): 2", output)
+        self.assertNotIn("Conformance regressions:", output)
+
     def test_ratchet_counts_raw_outcomes_independently_of_the_pass_list(self):
         baseline = self.build / "baseline"
         ratchet = self.runner.parent / "conformance/ratchet.py"
@@ -206,6 +213,20 @@ class CTestSummaryTests(unittest.TestCase):
         result = report("oils", str(oils), "cjsh")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("passed=1 failed=3 skipped=0 regressions=0", result.stdout)
+
+        def platform_report():
+            return subprocess.run(
+                [sys.executable, str(ratchet), "oils", str(oils), "cjsh", "--report-only"],
+                capture_output=True, text=True,
+            )
+
+        result = platform_report()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("passed=1 failed=3 skipped=0", result.stdout)
+        oils.write_text(json.dumps({key: results[key] for key in ("0", "1")}))
+        result = platform_report()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("passed=1 failed=1 skipped=0", result.stdout)
 
         (self.build / "sample-p.trs").write_text(
             "%%% OK[PASSED]: a\n%%% OK[PASSED]: a\n"

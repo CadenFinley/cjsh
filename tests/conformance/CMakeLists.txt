@@ -89,6 +89,11 @@ cjsh_add_external_test(conformance.corpus CJSH_OILS_SPEC_DIR
 )
 set_tests_properties(conformance.corpus PROPERTIES LABELS "corpus" TIMEOUT 300)
 
+cjsh_add_external_test(conformance.real_corpus CJSH_YASH_SRC_DIR
+    "${_conf_dir}/real_corpus_check.py" $<TARGET_FILE:cjsh> "${CJSH_YASH_SRC_DIR}"
+)
+set_tests_properties(conformance.real_corpus PROPERTIES LABELS "corpus" TIMEOUT 60)
+
 cjsh_add_test(
     NAME conformance.crash_matrix
     COMMAND "${Python3_EXECUTABLE}" -I "${_conf_dir}/crash_matrix.py"

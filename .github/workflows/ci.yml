@@ -170,18 +170,24 @@ jobs:
           if-no-files-found: ignore
 
   conformance:
-    name: Conformance ratchet (${{ matrix.dialect }})
-    # The yash suites hold RESOURCE_LOCK cjsh_conformance and take about 5.5
-    # minutes each. One runner for each dialect runs them at the same time.
+    name: ${{ matrix.title }} (${{ matrix.dialect }})
     strategy:
       fail-fast: false
       matrix:
+        runner: [macos-15, ubuntu-24.04]
+        dialect: [native, posix]
         include:
+          - runner: macos-15
+            locale: en_US.UTF-8
+            title: Conformance ratchet
+          - runner: ubuntu-24.04
+            locale: C.UTF-8
+            title: Linux conformance report
           - dialect: native
-            ctest_args: "-R \\.native$"
+            ctest_args: '-R \.native$'
           - dialect: posix
-            ctest_args: "-E \\.native$"
-    runs-on: macos-15
+            ctest_args: '-E \.native$'
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
     steps:
       - name: Checkout repository
@@ -195,11 +201,17 @@ jobs:
         with:
           python-version: "3.13"
 
+      - name: Install Linux yash build dependency
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libncurses-dev
+
       - name: Prepare pinned conformance suites
         run: sh .github/scripts/setup-conformance.sh
 
       - name: Configure
-        run: cmake --preset release
+        env:
+          CONFORMANCE_LOCALE: ${{ matrix.locale }}
+        run: cmake --preset release -DCJSH_CONFORMANCE_LOCALE="$CONFORMANCE_LOCALE"
 
       - name: Build
         run: cmake --build --preset release --parallel
@@ -207,8 +219,28 @@ jobs:
       - name: Run the conformance, corpus, and crash-matrix tests
         env:
           CTEST_ARGS: ${{ matrix.ctest_args }}
+          CJSH_CONFORMANCE_REPORT_ONLY: ${{ runner.os == 'Linux' && '1' || '0' }}
         # CTEST_ARGS is unquoted so that it splits into an option and a regex.
         run: ctest --preset release -L 'conformance|corpus' $CTEST_ARGS --output-on-failure
+
+      - name: Publish conformance results
+        if: always()
+        env:
+          PLATFORM: ${{ matrix.runner }}
+          DIALECT: ${{ matrix.dialect }}
+          OILS_LOCALE: ${{ matrix.locale }}
+        run: |
+          {
+            printf '### %s, %s (Oils locale %s)\n\n' "$PLATFORM" "$DIALECT" "$OILS_LOCALE"
+            printf '```text\n'
+            log=build/release/Testing/Temporary/LastTest.log
+            if [ -f "$log" ]; then
+              awk -f tests/runner/summarize_ctest.awk "$log"
+            else
+              printf 'CTest produced no results.\n'
+            fi
+            printf '```\n'
+          } >> "$GITHUB_STEP_SUMMARY"
 
   build-macos:
     name: Test ${{ matrix.target }}

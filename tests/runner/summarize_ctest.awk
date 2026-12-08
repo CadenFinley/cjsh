@@ -38,17 +38,22 @@ function finish_suite() {
     }
     if (!known || count == 0 || failures + skipped > count) {
         unavailable++
+        if (name ~ /^conformance\./) printf "Suite %s: individual results unavailable\n", name
         return
     }
     total += count
     failed += failures
     skipped_total += skipped
     passed += count - failures - skipped
+    if (name ~ /^conformance\./) {
+        printf "Suite %s (CTest %s): passed=%d failed=%d skipped=%d\n", name, status, count - failures - skipped, failures, skipped
+        conformance_suites++
+        conformance_failed += failures
+    }
     # A crash or timeout after a passing summary is still a failed suite, and
     # its remaining individual results cannot be inferred from that summary.
     if (ratchet) {
-        conformance_suites++
-        conformance_failed += failures
+        ratchet_suites++
         conformance_regressions += regressions
         conformance_interrupted += interrupted
     }
@@ -93,6 +98,7 @@ BEGIN {
 
 {
     gsub(ansi, "")
+    if ($0 ~ /^CJSH_REPORT_INCOMPLETE /) missing_files = 1
     if (name ~ /^conformance\.yash\./ && $0 ~ /^cjsh(_posix)? ok=[0-9]+ error=[0-9]+ skipped=[0-9]+ missing_trs=[1-9][0-9]*$/) missing_files = 1
     if ($0 ~ /^CJSH_TEST_COUNTS passed=[0-9]+ failed=[0-9]+ skipped=[0-9]+( regressions=[0-9]+( interrupted=[0-9]+)?)?$/) {
         failures = field_value($3)
@@ -158,7 +164,7 @@ END {
     if (conformance_suites) {
         printf "Conformance case failures (included above): %d\n", conformance_failed
         if (conformance_interrupted) printf "  Interrupted before a verdict: %d\n", conformance_interrupted
-        printf "Conformance regressions: %d\n", conformance_regressions
+        if (ratchet_suites) printf "Conformance regressions: %d\n", conformance_regressions
     }
     if (unavailable) {
         printf "Suites without complete individual results: %d\n", unavailable

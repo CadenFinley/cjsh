@@ -34,6 +34,8 @@ New passes are listed so the baseline can be raised.
 Usage:
   ratchet.py oils RESULTS_JSON SHELL_LABEL BASELINE_TXT [--write-new NEW_BASELINE_TXT]
   ratchet.py yash RESULTS_DIR BASELINE_TXT [--write-new NEW_BASELINE_TXT]
+
+Use --report-only in place of BASELINE_TXT to report outcomes on another platform.
 """
 import glob
 import json
@@ -42,11 +44,10 @@ import re
 import sys
 
 
-def oils_results(results_json, label):
-    r = json.load(open(results_json))
+def oils_results(results, label):
     passes = ['%s#%d\t%s' % (v['spec'], v['line'], v['desc'])
-              for v in r.values() if v['shells'][label]['verdict'] == 'PASS']
-    return set(passes), len(passes), len(r) - len(passes), 0, 0
+              for v in results.values() if v['shells'][label]['verdict'] == 'PASS']
+    return set(passes), len(passes), len(results) - len(passes), 0, 0
 
 
 def yash_results(results_dir):
@@ -81,14 +82,28 @@ def main():
         i = args.index('--write-new')
         write_new = args[i + 1]
         del args[i:i + 2]
+    incomplete = 0
     if args[0] == 'oils':
         _, results, label, baseline = args
-        now, passed, failed, skipped, interrupted = oils_results(results, label)
+        with open(results) as stream:
+            cases = json.load(stream)
+        now, passed, failed, skipped, interrupted = oils_results(cases, label)
+        if baseline == '--report-only':
+            incomplete = sum(case['shells'][label]['verdict'] in ('CRASH', 'TIMEOUT')
+                             for case in cases.values())
     elif args[0] == 'yash':
         _, results, baseline = args
         now, passed, failed, skipped, interrupted = yash_results(results)
     else:
         sys.exit(__doc__)
+    if baseline == '--report-only':
+        if write_new:
+            sys.exit('--report-only cannot update a pass list')
+        print(f'CJSH_TEST_COUNTS passed={passed} failed={failed} skipped={skipped}')
+        if incomplete or interrupted or passed + failed + skipped == 0:
+            sys.exit(f'Incomplete run: {incomplete} crashes or timeouts, {interrupted} interrupted cases, '
+                     f'{passed + failed + skipped} total cases')
+        return
     base = {l for l in open(baseline).read().split('\n') if l}
     lost = sorted(base - now)
     gained = sorted(now - base)

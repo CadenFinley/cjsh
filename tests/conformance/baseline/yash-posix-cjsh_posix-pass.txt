@@ -219,6 +219,8 @@ case-p.tst:353: reserved word then as pattern
 case-p.tst:354: reserved word until as pattern
 case-p.tst:355: reserved word while as pattern
 case-p.tst:48: quotations arising from expansion in case word
+case-p.tst:5: case word is subject to tilde expansion
+case-p.tst:62: case pattern is subject to tilde expansion
 case-p.tst:71: case pattern is subject to parameter expansion
 case-p.tst:96: case pattern is subject to quote removal
 cd-p.tst:100: found in empty cd path (-P)
@@ -718,7 +720,9 @@ getopts-p.tst:123: operand variable is set to ":" on missing option argument (wi
 getopts-p.tst:130: OPTARG is set to the option on missing option argument (with :)
 getopts-p.tst:137: operand variable is set to "?" on missing option argument (without :)
 getopts-p.tst:151: error message is printed on missing option argument (without :)
+getopts-p.tst:155: operand variable is set to "?" after parsing all options
 getopts-p.tst:163: OPTARG is unset after parsing all options
+getopts-p.tst:171: options can be grouped after single hyphen
 getopts-p.tst:187: single hyphen is not an option but an operand
 getopts-p.tst:191: double hyphen separates options and operands
 getopts-p.tst:19: operand variable is updated to parsed option on each invocation
@@ -969,7 +973,11 @@ pipeline-p.tst:106: stdin for first command & stdout for last are not modified
 pipeline-p.tst:114: stderr is not modified
 pipeline-p.tst:11: 3-command pipeline
 pipeline-p.tst:138: redirection overrides pipeline
+pipeline-p.tst:26: without pipefail, exit status of pipeline is from last command
+pipeline-p.tst:45: exit status of negated pipelines (without pipefail)
 pipeline-p.tst:5: 2-command pipeline
+pipeline-p.tst:64: with pipefail, last failed command determines exit status
+pipeline-p.tst:83: exit status of negated pipelines (with pipefail)
 ppid-p.tst:11: PPID does not change in subshell
 quote-p.tst:103: line continuation in reserved words if then elif else fi
 quote-p.tst:143: line continuation in reserved words while do done

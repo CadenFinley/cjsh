@@ -34,8 +34,10 @@ Usage:
 
 The command exits with status 1 when a case on the pass list fails (a regression).
 With --update, it also adds the new passes to the pass list in baseline/.
+Set CJSH_CONFORMANCE_REPORT_ONLY=1 to report platform results without a pass list.
 """
 import argparse
+import glob
 import json
 import os
 import shutil
@@ -96,8 +98,9 @@ def find_harness(yash_dir, harness):
     return os.path.abspath(path)
 
 
-def run_ratchet(args, update, baseline):
-    cmd = [sys.executable, '-I', os.path.join(HERE, 'ratchet.py')] + args + [baseline]
+def run_ratchet(args, update, baseline, report_only=False):
+    cmd = [sys.executable, '-I', os.path.join(HERE, 'ratchet.py'), *args,
+           '--report-only' if report_only else baseline]
     if update:
         cmd += ['--write-new', baseline]
     # The selected interpreter runs the repository ratchet script.
@@ -174,7 +177,11 @@ def main():
     ap.add_argument('--locale', default='en_US.UTF-8')
     ap.add_argument('--harness', default='', help='yash binary that runs the yash tests (default: yash in the checkout or in PATH)')
     ap.add_argument('--update', action='store_true')
+    ap.add_argument('--report-only', action='store_true',
+                    default=os.environ.get('CJSH_CONFORMANCE_REPORT_ONLY') == '1')
     a = ap.parse_args()
+    if a.report_only and a.update:
+        ap.error('--report-only cannot be combined with --update')
 
     check_pin(a.suite, a.suite_dir)
     label = 'cjsh' if a.dialect == 'native' else 'cjsh_posix'
@@ -195,8 +202,9 @@ def main():
         rc = subprocess.run(run_spec + specs, env=env).returncode
         if rc != 0:
             sys.exit('run_spec.py failed with status %d' % rc)
-        rerun_oils_regressions(run_spec, env, specs, out_json, label, baseline)
-        sys.exit(run_ratchet(['oils', out_json, label], a.update, baseline))
+        if not a.report_only:
+            rerun_oils_regressions(run_spec, env, specs, out_json, label, baseline)
+        sys.exit(run_ratchet(['oils', out_json, label], a.update, baseline, a.report_only))
 
     baseline = os.path.join(HERE, 'baseline', 'yash-posix-%s-pass.txt' % label)
     wrapper = os.path.join(a.work, 'cjsh-' + a.dialect)
@@ -214,7 +222,13 @@ def main():
         print('killed %d processes that hung yash cases left behind' % leftover)
     if rc != 0:
         sys.exit('run_all.sh failed with status %d' % rc)
-    sys.exit(run_ratchet(['yash', os.path.join(a.work, label)], a.update, baseline))
+    if a.report_only:
+        results_dir = os.path.join(a.work, label)
+        tests = {os.path.basename(path)[:-4] for path in glob.glob(os.path.join(results_dir, '*-p.tst'))}
+        results = {os.path.basename(path)[:-4] for path in glob.glob(os.path.join(results_dir, '*-p.trs'))}
+        if not tests or tests != results:
+            sys.exit('run_all.sh did not produce every yash result file')
+    sys.exit(run_ratchet(['yash', os.path.join(a.work, label)], a.update, baseline, a.report_only))
 
 
 if __name__ == '__main__':

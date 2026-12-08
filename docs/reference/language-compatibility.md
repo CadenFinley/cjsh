@@ -153,6 +153,12 @@ interpreter, directly or through `env`.
 A negative history number counts back from the current entry. Use `fc -e -` to replay without an editor.
 `command -v` reports functions, aliases, builtins, keywords, and executable paths.
 `getopts` sets the result to `?` for an invalid option and allows the option loop to continue.
+At the end of options, `getopts` returns status 1, sets the result to `?`, and unsets `OPTARG`.
+
+In both dialects, a pipeline stage that runs `exit N` supplies status N to the pipeline.
+For example, `true | exit 7` returns 7 and the surrounding shell can continue.
+In POSIX mode, `case` expands a leading unquoted tilde in the subject and each tested pattern.
+Pattern characters from the home directory match literally.
 
 History expansion uses the shell grammar inside backquotes.
 In `` echo `ls # it's` !! ``, the apostrophe belongs to the comment, and cjsh expands the final `!!`.

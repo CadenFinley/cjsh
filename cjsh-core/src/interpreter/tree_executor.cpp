@@ -1638,7 +1638,9 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
             return status;
         }
         case syntax::CommandKind::Case: {
-            const std::string value = expand_match_word(command.words.front(), source, false);
+            const bool expand_tilde = config::is_posix_mode();
+            const std::string value =
+                expand_match_word(command.words.front(), source, false, expand_tilde);
             if (parameter_expansion_failed()) {
                 return 1;
             }
@@ -1648,7 +1650,7 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
                 if (!fall_through) {
                     const auto matches = [&](const syntax::Word& word) {
                         return pattern_matcher.matches_pattern(
-                            value, expand_match_word(word, source, true), false);
+                            value, expand_match_word(word, source, true, expand_tilde), false);
                     };
                     if (!std::any_of(item.patterns.begin(), item.patterns.end(), matches)) {
                         continue;
@@ -2580,7 +2582,8 @@ bool ShellScriptInterpreter::expand_value_part(const syntax::WordPart& part,
 }
 
 std::string ShellScriptInterpreter::expand_match_word(const syntax::Word& word,
-                                                      std::string_view source, bool pattern) {
+                                                      std::string_view source, bool pattern,
+                                                      bool expand_tilde) {
     std::string result;
     const auto append = [&](const std::string& value, bool quoted) {
         bool escaped = false;
@@ -2596,6 +2599,15 @@ std::string ShellScriptInterpreter::expand_match_word(const syntax::Word& word,
             escaped = !quoted && !escaped && ch == '\\';
         }
     };
+    if (expand_tilde) {
+        if (const auto prefix = tilde_prefix(word, source)) {
+            if (const auto home = tilde_home(prefix->text)) {
+                append(*home, true);
+                return result +
+                       expand_match_word(word_after_tilde_prefix(word, *prefix), source, pattern);
+            }
+        }
+    }
     std::function<void(const syntax::WordPart&)> append_part;
     append_part = [&](const syntax::WordPart& part) {
         if (part.kind == syntax::WordPartKind::ExtendedGlob) {

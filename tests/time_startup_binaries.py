@@ -81,11 +81,11 @@ def find_cjsh_binaries(build_dir: Path) -> List[Path]:
     return binaries
 
 
-def run_startup_test(binary: Path) -> float:
+def run_startup_test(binary: Path, external: bool = False) -> float:
     master_fd, slave_fd = os.openpty()
     env = os.environ.copy()
     env.setdefault("TERM", "xterm-256color")
-
+    started = time.monotonic()
     process = subprocess.Popen(
         [str(binary), *STARTUP_ARGS],
         stdin=slave_fd,
@@ -100,6 +100,7 @@ def run_startup_test(binary: Path) -> float:
     output = bytearray()
     pending = b""
     exit_sent = False
+    prompt_time = None
     deadline = time.monotonic() + 10
 
     try:
@@ -126,9 +127,10 @@ def run_startup_test(binary: Path) -> float:
 
             pending = combined[-3:]
 
-            # Wait for the prompt-end marker so Enter reaches the ready editor.
             if not exit_sent and b"\x1b]133;B" in output:
-                os.write(master_fd, b"exit\r")
+                if external:
+                    prompt_time = (time.monotonic() - started) * 1000
+                os.write(master_fd, b"exit 42\r" if external else b"exit\r")
                 exit_sent = True
         process.wait(timeout=5)
     finally:
@@ -137,9 +139,15 @@ def run_startup_test(binary: Path) -> float:
         process.wait()
         os.close(master_fd)
 
-    if process.returncode != 0:
+    expected_status = 42 if external else 0
+    if process.returncode != expected_status:
         text_out = output.decode("utf-8", errors="replace")
         raise subprocess.CalledProcessError(process.returncode, process.args, text_out)
+
+    if external:
+        if prompt_time is None:
+            raise ValueError(f"Could not find prompt input marker: {bytes(output)!r}")
+        return prompt_time
 
     text = output.decode("utf-8", errors="replace")
 
@@ -182,14 +190,14 @@ def strip_control_sequences(text: str) -> str:
     return without_csi.replace("\x1b", "").strip()
 
 
-def time_binary(binary: Path, runs: int, warmup: int) -> List[float]:
+def time_binary(binary: Path, runs: int, warmup: int, external: bool = False) -> List[float]:
     durations: List[float] = []
 
     for _ in range(max(0, warmup)):
-        run_startup_test(binary)
+        run_startup_test(binary, external)
 
     for _ in range(runs):
-        durations.append(run_startup_test(binary))
+        durations.append(run_startup_test(binary, external))
 
     return durations
 
@@ -202,9 +210,10 @@ def format_row(values: Iterable[str]) -> str:
 
 
 def main(argv: List[str]) -> int:
-    parser = argparse.ArgumentParser(description="Time cjsh binaries using their interactive startup banner.")
+    parser = argparse.ArgumentParser(description="Time cjsh startup using its banner or prompt.")
     parser.add_argument("--runs", type=int, default=DEFAULT_RUNS, help="Number of measured runs per binary (default: %(default)s)")
     parser.add_argument("--warmup", type=int, default=5, help="Number of warmup runs per binary (default: %(default)s)")
+    parser.add_argument("--external", action="store_true", help="Measure spawn to the first ready prompt and verify one command")
     args = parser.parse_args(argv)
 
     if args.runs <= 0:
@@ -223,20 +232,26 @@ def main(argv: List[str]) -> int:
         return 1
 
     header = format_row(["Binary", "Runs", "Average", "Std Dev", "Range"])
+    if args.external:
+        print("Elapsed time from launch to the first prompt input marker")
     print(header)
     print("-" * len(header))
 
+    failed = False
     for binary in binaries:
         try:
-            durations = time_binary(binary, args.runs, args.warmup)
+            durations = time_binary(binary, args.runs, args.warmup, args.external)
         except subprocess.CalledProcessError as exc:
             print(f"Failed to run {binary.name}: {exc}", file=sys.stderr)
+            failed = True
             continue
         except subprocess.TimeoutExpired as exc:
             print(f"Timed out running {binary.name}: {exc}", file=sys.stderr)
+            failed = True
             continue
         except ValueError as exc:
             print(f"Failed to parse output from {binary.name}: {exc}", file=sys.stderr)
+            failed = True
             continue
 
         average = statistics.mean(durations)
@@ -246,7 +261,7 @@ def main(argv: List[str]) -> int:
         print(
             format_row(
                 [
-                    binary.name,
+                    str(binary),
                     str(args.runs),
                     f"{average:0.3f} ms",
                     f"{stddev:0.3f} ms",
@@ -255,7 +270,7 @@ def main(argv: List[str]) -> int:
             )
         )
 
-    return 0
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":

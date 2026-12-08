@@ -32,6 +32,7 @@
 
 #include <cstdlib>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 #include "error_out.h"
@@ -138,23 +139,14 @@ int getopts_parse(const std::vector<std::string>& args, Shell* shell) {
         optind = 1;
     }
 
-    if (argv_list.empty() || optind > static_cast<int>(argv_list.size())) {
-        set_special_var(shell, "OPTIND", optind);
-        (void)cjsh_env::set_shell_variable_value("GETOPTS_POS", "1");
-        return 1;
-    }
-
-    std::string current_arg = argv_list[static_cast<size_t>(optind - 1)];
-
-    if (current_arg.size() < 2 || current_arg[0] != '-') {
-        set_special_var(shell, "OPTIND", optind);
-        (void)cjsh_env::set_shell_variable_value("GETOPTS_POS", "1");
-        return 1;
-    }
-
-    if (current_arg == "--") {
-        set_special_var(shell, "OPTIND", optind + 1);
-        (void)cjsh_env::set_shell_variable_value("GETOPTS_POS", "1");
+    const size_t index = static_cast<size_t>(optind - 1);
+    const std::string_view current_arg =
+        index < argv_list.size() ? std::string_view(argv_list[index]) : std::string_view{};
+    if (current_arg.size() < 2 || current_arg.front() != '-' || current_arg == "--") {
+        set_special_var(shell, "OPTIND", current_arg == "--" ? optind + 1 : optind);
+        set_getopts_pos(1);
+        unset_special_var(shell, "OPTARG");
+        set_special_var(shell, name, "?", true);
         return 1;
     }
 

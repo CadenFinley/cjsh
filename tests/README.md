@@ -52,6 +52,8 @@ repository root after configuring and building a preset. See
 The `time_startup_binaries.py` and `time_test_binaries.py` scripts are manual timing
 utilities, not additional CTest suites. Use their `--help` output for options;
 performance comparisons need controlled, otherwise-idle environments.
+Run `python3 tests/time_startup_binaries.py --external` to measure elapsed time from launch to the first prompt input marker.
+The timer sends `exit 42` at the marker and checks the exit status.
 
 ## Common commands
 
@@ -143,6 +145,7 @@ implement. Each test runs only the `cjsh` of the build under test.
 | `conformance.oils.native`, `conformance.oils.posix` | `conformance` | Cases from the Oils spec files in `conformance/oils-spec/specs.txt` |
 | `conformance.yash.native`, `conformance.yash.posix` | `conformance-slow` | The yash `*-p.tst` POSIX tests (about 10 minutes each) |
 | `conformance.corpus` | `corpus` | `cjsh -n` on real and generated scripts, 2 seconds for each script |
+| `conformance.real_corpus` | `corpus` | Executes the pinned yash `install-sh` and `configure` scripts with `cjsh --posix`. Checks exit status, output, and file effects. |
 | `conformance.crash_matrix` | `corpus`, `crash-matrix` | A redirection prefix, a compound command, and an ending, in `-c`, file, and standard-input modes |
 
 Two Oils `builtin-type-bash` cases create three executables for command lookup.
@@ -171,11 +174,11 @@ For an existing build directory, use the `-D` arguments above to update the cach
 The `release` preset requires both checkouts for a full test run. If a path is empty, each selected
 suite that needs it fails and names the missing setting. You can still build cjsh and run unrelated tests.
 For a custom build directory, configure with `-DCJSH_REQUIRE_CONFORMANCE=ON` to require the same suites.
-The release workflow runs the five external suites on macOS arm64. Debug and other packaging builds
+The release workflow runs the external suites on macOS arm64. Debug and other packaging builds
 with optional conformance tests disable each suite whose checkout path is empty.
 `CJSH_CONFORMANCE_LOCALE` sets `LC_ALL` for the Oils runs (default `en_US.UTF-8`; use `C.UTF-8`
-where `en_US.UTF-8` is not installed). The pass lists in `conformance/baseline/` come from macOS,
-so CI runs the ratchet on macOS.
+where `en_US.UTF-8` is not installed). CI checks the existing macOS pass lists on macOS.
+Linux CI runs the same pinned suites and reports its own results for each dialect.
 
 A pass list is a ratchet. A case on the list must keep passing, and the list only grows. A case that
 fails prints a `REGRESSION` line and the test fails. A case that passes and is not on the list prints

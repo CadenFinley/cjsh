@@ -229,7 +229,8 @@ class ShellScriptInterpreter {
     int execute_subshell_body(cjsh::FunctionRef<int()> body, bool job_child);
     // Expand word parts after begin without field splitting or pathname expansion.
     // Return false when the tree does not support a part.
-    std::string expand_match_word(const syntax::Word& word, std::string_view source, bool pattern);
+    std::string expand_match_word(const syntax::Word& word, std::string_view source, bool pattern,
+                                  bool expand_tilde = false);
     std::string expand_tree_parameter(
         const syntax::WordPart& part, std::string_view source, bool quoted,
         const std::function<void(const syntax::Word&, const std::optional<std::string>&)>&

@@ -310,8 +310,15 @@ CommandExecutionPlan resolve_command_exec_plan(const std::vector<std::string>& c
     return plan;
 }
 
-// a builtin in a child must leave through _exit after flushing its output, not
-// through the parent shell's inherited atexit cleanup and static destruction.
+[[noreturn]] void finish_shell_child(int status) {
+    if (cjsh_env::exit_requested()) {
+        status = read_exit_code_or(status);
+    }
+    (void)fflush(stdout);
+    (void)fflush(stderr);
+    _exit(status);
+}
+
 [[noreturn]] void exec_builtin_or_external_child(const std::vector<std::string>& cmd_args,
                                                  bool is_builtin,
                                                  const std::string& cached_exec_path) {
@@ -322,9 +329,7 @@ CommandExecutionPlan resolve_command_exec_plan(const std::vector<std::string>& c
         } catch (...) {
             exec_utils::exit_child_after_exception();
         }
-        (void)fflush(stdout);
-        (void)fflush(stderr);
-        _exit(exit_code);
+        finish_shell_child(exit_code);
     }
 
     const char* exec_override = cached_exec_path.empty() ? nullptr : cached_exec_path.c_str();
@@ -1922,45 +1927,18 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
 
                 ShellScriptInterpreter* interpreter = shell ? shell->get_interpreter() : nullptr;
 
-                if (cmd.tree_action) {
-                    int exit_code;
-                    try {
-                        exit_code = cmd.tree_action();
-                    } catch (...) {
-                        exec_utils::exit_child_after_exception();
+                try {
+                    if (cmd.tree_action) {
+                        finish_shell_child(cmd.tree_action());
                     }
-                    (void)fflush(stdout);
-                    (void)fflush(stderr);
-                    _exit(exit_code);
-                } else if (interpreter && interpreter->has_function(cmd.args[0])) {
-                    int exit_code = 0;
-                    try {
-                        exit_code = interpreter->invoke_function(cmd.args);
-                    } catch (...) {
-                        exec_utils::exit_child_after_exception();
+                    if (interpreter && interpreter->has_function(cmd.args[0])) {
+                        finish_shell_child(interpreter->invoke_function(cmd.args));
                     }
-
-                    (void)fflush(stdout);
-                    (void)fflush(stderr);
-
-                    _exit(exit_code);
-                } else if (is_builtin_or_special_command(cmd.args)) {
-                    int exit_code = 0;
-                    try {
-                        exit_code = execute_builtin_or_special_command(cmd.args);
-                    } catch (...) {
-                        exec_utils::exit_child_after_exception();
-                    }
-
-                    (void)fflush(stdout);
-                    (void)fflush(stderr);
-
-                    _exit(exit_code);
-                } else {
-                    const char* exec_override =
-                        cached_exec_path.empty() ? nullptr : cached_exec_path.c_str();
-                    exec_external_child(cmd.args, exec_override);
+                } catch (...) {
+                    exec_utils::exit_child_after_exception();
                 }
+                exec_builtin_or_external_child(cmd.args, is_builtin_or_special_command(cmd.args),
+                                               cached_exec_path);
             }
 
             if (i == 0) {
