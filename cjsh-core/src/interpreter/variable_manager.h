@@ -90,6 +90,7 @@ class VariableManager {
     bool unset_nameref(const std::string& name);
     bool is_indexed_array(const std::string& name) const;
     bool is_associative_array(const std::string& name) const;
+    std::string quote_associative_subscript(std::string reference) const;
     std::vector<std::pair<std::string, std::string>> get_array_entries(
         const std::string& name) const;
     bool is_local_variable(const std::string& name) const;

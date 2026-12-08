@@ -2264,7 +2264,14 @@ std::string ShellScriptInterpreter::expand_tree_parameter(
     };
     if (index) {
         std::string resolved(expr.substr(0, expression_offset(index->begin)));
-        resolved += expand_parameter_operand(part, source, false, *index, {});
+        const auto raw_key = source.substr(index->begin, index->end - index->begin);
+        const std::string key = expand_parameter_operand(part, source, false, *index, {});
+        const size_t name_begin =
+            !resolved.empty() && (resolved.front() == '#' || resolved.front() == '!');
+        const std::string name = resolved.substr(name_begin, resolved.size() - name_begin - 1);
+        resolved += raw_key != "@" && raw_key != "*" && variable_manager.is_associative_array(name)
+                        ? cjsh_env::quote_shell_value(key)
+                        : key;
         resolved += ']';
         const size_t name_end = resolved.size();
         resolved += slice ? slice_suffix() : std::string(expr.substr(op));
@@ -2681,6 +2688,19 @@ bool ShellScriptInterpreter::expand_word_value(const syntax::Word& word, std::st
     return true;
 }
 
+static bool word_part_has_expansion(const syntax::WordPart& part) {
+    switch (part.kind) {
+        case syntax::WordPartKind::Parameter:
+        case syntax::WordPartKind::Arithmetic:
+        case syntax::WordPartKind::CommandSubstitution:
+        case syntax::WordPartKind::Backquote:
+        case syntax::WordPartKind::ProcessSubstitution:
+            return true;
+        default:
+            return std::any_of(part.parts.begin(), part.parts.end(), word_part_has_expansion);
+    }
+}
+
 std::optional<int> ShellScriptInterpreter::try_tree_assignments(const syntax::Command& command,
                                                                 std::string_view source,
                                                                 bool redirections_applied) try {
@@ -2733,25 +2753,12 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(const syntax::Co
         if (equals == std::string_view::npos || !equals) {
             return std::nullopt;
         }
-        const auto has_dynamic_target_part = [&](const auto& self,
-                                                 const syntax::WordPart& part) -> bool {
-            switch (part.kind) {
-                case syntax::WordPartKind::Parameter:
-                case syntax::WordPartKind::Arithmetic:
-                case syntax::WordPartKind::CommandSubstitution:
-                case syntax::WordPartKind::Backquote:
-                case syntax::WordPartKind::ProcessSubstitution:
-                    return true;
-                default:
-                    return std::any_of(part.parts.begin(), part.parts.end(),
-                                       [&](const auto& nested) { return self(self, nested); });
-            }
-        };
         const size_t equals_offset = word.span.begin + equals;
         const bool dynamic_target =
             std::any_of(word.parts.begin(), word.parts.end(), [&](const auto& part) {
                 return part.span.begin < equals_offset &&
-                       has_dynamic_target_part(has_dynamic_target_part, part);
+                       (word_part_has_expansion(part) ||
+                        part.kind != syntax::WordPartKind::Literal);
             });
         std::string prefix = syntax::join_word_prefix(word, source, equals_offset + 1);
         std::string target(prefix.substr(0, prefix.size() - 1));
@@ -2865,7 +2872,8 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(const syntax::Co
                 return set_last_status(1);
             }
         }
-        const std::string normalized_target = normalize_assignment_target(expanded_target, append);
+        const std::string normalized_target = variable_manager.quote_associative_subscript(
+            normalize_assignment_target(expanded_target, append));
         const std::string name = assignment_target_base_name(normalized_target);
         if (!expand_word_value(word, source, value_offsets[i], assignments[i]) ||
             parameter_expansion_failed()) {
@@ -3720,7 +3728,19 @@ void ShellScriptInterpreter::expand_word_fields(const syntax::Word& word, std::s
 void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
                                               std::string_view source, Command& prepared) {
     const auto emit_assignment = [&](const syntax::Word& word, size_t prefix) {
-        std::string value = syntax::join_word_prefix(word, source, word.span.begin + prefix);
+        const size_t value_begin = word.span.begin + prefix;
+        std::string value = syntax::join_word_prefix(word, source, value_begin);
+        if (!config::is_posix_mode() && prefix > 1 && value.find('[') != std::string::npos) {
+            const bool append = source[value_begin - 2] == '+';
+            syntax::Word target;
+            target.span = {word.span.begin, value_begin - 1 - append};
+            append_word_range(target, word, target.span.begin, target.span.end);
+            std::string reference;
+            if (expand_word_value(target, source, target.span.begin, reference)) {
+                value = variable_manager.quote_associative_subscript(std::move(reference));
+                value += append ? "+=" : "=";
+            }
+        }
         (void)expand_word_value(word, source, word.span.begin + prefix, value);
         prepared.args.push_back(std::move(value));
     };
@@ -3756,8 +3776,18 @@ void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
                 continue;
             }
         }
-        const bool needs_name = prepared.args.size() == first;
+        const size_t operand_index = prepared.args.size();
+        const bool needs_name = operand_index == first;
         expand_word_fields(word, source, prepared.args, &prepared.process_substitutions);
+        const auto text = source.substr(word.span.begin, word.span.end - word.span.begin);
+        if (!needs_name && prepared.args[first] == "unset" &&
+            text.find('[') != std::string_view::npos &&
+            std::any_of(word.parts.begin(), word.parts.end(), word_part_has_expansion)) {
+            for (size_t i = operand_index; i < prepared.args.size(); ++i) {
+                prepared.args[i] =
+                    variable_manager.quote_associative_subscript(std::move(prepared.args[i]));
+            }
+        }
         if (needs_name && prepared.args.size() > first) {
             scalar_operands =
                 declaration_utility(prepared.args[first]) || command_wrapper(prepared.args[first]);

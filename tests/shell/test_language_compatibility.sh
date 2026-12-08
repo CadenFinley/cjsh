@@ -118,6 +118,10 @@ run_expect_output "declare -p emits reusable associative declarations" \
     'declare -A data=([key]="two words"); saved=$(declare -p data); unset data; eval "$saved"; printf "%s" "${data[key]}"' \
     'two words'
 
+run_expect_output "associative subscripts preserve literal key bytes" \
+    'key=\$opaque; opaque=other; declare -A data; data[$key]=literal; data[other]=different; declare -n ref="data[\$key]"; printf "%s|%s|" "${data[$key]}" "$ref"; unset "data[$key]"; printf "%s|%s" "${data[$key]-missing}" "${data[other]}"' \
+    'literal|literal|missing|different'
+
 run_expect_output "namerefs read, write, and expose their target" \
     'target=before; declare -n ref=target; ref=after; printf "%s|%s|%s" "$ref" "$target" "${!ref}"' \
     'after|after|target'

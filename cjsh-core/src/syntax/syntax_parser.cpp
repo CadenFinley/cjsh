@@ -860,9 +860,9 @@ WordPart Parser::scan_braced_parameter(size_t begin, size_t body, bool in_double
         } else if (pos_ == op) {
             pattern = ch == '#' || ch == '%';
         }
-        const bool quotes_literal =
-            in_double_quotes && !pattern && !rules_.quotes_in_double_quoted_parameter;
-        if (ch == '\'' && in_double_quotes && !pattern && !quotes_literal) {
+        const bool quoted_value = in_double_quotes && !pattern && subscript_depth == 0;
+        const bool quotes_literal = quoted_value && !rules_.quotes_in_double_quoted_parameter;
+        if (ch == '\'' && quoted_value && !quotes_literal) {
             const size_t opening = pos_++;
             while (pos_ < source_.size() && source_[pos_] != '\'') {
                 if (source_[pos_] == '$' || source_[pos_] == '`' || source_[pos_] == '\\') {
@@ -880,7 +880,7 @@ WordPart Parser::scan_braced_parameter(size_t begin, size_t body, bool in_double
         } else if (ch == '\'') {
             ++pos_;
         } else {
-            scan_nested_construct(part.parts, in_double_quotes && !pattern);
+            scan_nested_construct(part.parts, quoted_value);
         }
     }
     part.span = {begin, pos_};

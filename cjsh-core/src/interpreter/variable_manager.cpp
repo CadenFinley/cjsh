@@ -347,8 +347,6 @@ bool VariableManager::assign_associative_words(AssociativeArray& target_array,
         if (key.empty()) {
             key = std::to_string(cursor++);
             value = word;
-        } else {
-            key = normalize_associative_key(key);
         }
         if (key.empty()) {
             return false;
@@ -426,6 +424,15 @@ bool VariableManager::is_associative_array(const std::string& name) const {
     const auto& arrays = frame < local_variable_stack.size() ? local_associative_array_stack[frame]
                                                              : global_associative_array_variables;
     return arrays.count(resolved) != 0;
+}
+
+std::string VariableManager::quote_associative_subscript(std::string reference) const {
+    ParsedArrayReference parsed;
+    if (parse_array_reference(reference, parsed) && parsed.has_index &&
+        is_associative_array(parsed.name)) {
+        return parsed.name + '[' + cjsh_env::quote_shell_value(parsed.index) + ']';
+    }
+    return reference;
 }
 
 std::vector<std::pair<std::string, std::string>> VariableManager::get_array_entries(
@@ -1239,8 +1246,19 @@ void VariableManager::remove_global_scalar_binding(const std::string& name) {
 
 std::string VariableManager::normalize_associative_key(const std::string& key) const {
     std::string normalized = trim_whitespace(key);
-    if (normalized.size() >= 2 && ((normalized.front() == '\'' && normalized.back() == '\'') ||
-                                   (normalized.front() == '"' && normalized.back() == '"'))) {
+    if (normalized.size() >= 2 && normalized.front() == '\'' && normalized.back() == '\'') {
+        std::string literal;
+        for (size_t i = 1; i + 1 < normalized.size(); ++i) {
+            if (normalized.compare(i, 4, "'\\''") == 0) {
+                literal += '\'';
+                i += 3;
+            } else {
+                literal += normalized[i];
+            }
+        }
+        return literal;
+    }
+    if (normalized.size() >= 2 && normalized.front() == '"' && normalized.back() == '"') {
         normalized = normalized.substr(1, normalized.size() - 2);
     }
     if (normalized.size() >= 3 && normalized.front() == '$' && normalized[1] == '{' &&
@@ -1281,8 +1299,27 @@ std::string VariableManager::resolve_nameref_reference(const std::string& refere
         const size_t open = target.find('[');
         if (open != std::string::npos && target.find_first_of("$`", open) != std::string::npos &&
             shell && shell->get_interpreter() != nullptr) {
-            target = target.substr(0, open) +
-                     shell->get_interpreter()->expand_nameref_subscript(target.substr(open));
+            const std::string name = target.substr(0, open);
+            const auto& arrays = is_local_variable(name) ? get_local_associative_array(name)
+                                                         : get_global_associative_array(name);
+            auto* interpreter = shell->get_interpreter();
+            if (arrays != nullptr) {
+                std::string index = target.substr(open + 1, target.size() - open - 2);
+                if (index.size() >= 2 && index.front() == '"' && index.back() == '"') {
+                    index = index.substr(1, index.size() - 2);
+                }
+                if (index.size() < 2 || index.front() != '\'' || index.back() != '\'') {
+                    target =
+                        name + '[' +
+                        cjsh_env::quote_shell_value(interpreter->expand_nameref_subscript(index)) +
+                        ']';
+                }
+            } else {
+                const std::string suffix =
+                    interpreter->expand_nameref_subscript(target.substr(open));
+                target.resize(open);
+                target += suffix;
+            }
         }
         if (parsed.has_index && target.find('[') == std::string::npos) {
             target += '[' + parsed.index + ']';
