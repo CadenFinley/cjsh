@@ -304,6 +304,16 @@ else
     pass_test "exec builtin (no args)"
 fi
 
+# A hook that changes the hook list must not invalidate the running iteration.
+OUT=$("$CJSH_PATH" -c 'f() { hook clear chpwd; for i in 1 2 3 4 5 6 7 8; do hook add chpwd "h$i"; done; echo f; }; g() { echo g; }; hook add chpwd f; hook add chpwd g; cd /; echo done' 2>&1)
+if [ "$OUT" = "f
+g
+done" ]; then
+    pass_test "chpwd hook can change the hook list"
+else
+    fail_test "chpwd hook that changes the hook list (got '$OUT')"
+fi
+
 for dialect in "" --posix; do
     OUT=$("$CJSH_PATH" $dialect -c "exec -- printf '%s|' a '1>' b" 2>&1)
     if [ "$OUT" = "a|1>|b|" ]; then

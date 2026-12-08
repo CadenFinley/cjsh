@@ -103,7 +103,8 @@ void Shell::clear_hooks(HookType hook_type) {
 // hook return values must not replace the command status seen by the next hook
 // or prompt. other shell side effects, including exit requests, are not rolled back.
 void Shell::execute_hooks(HookType hook_type, const std::vector<std::string>& arguments) {
-    const auto& hook_list = hooks[to_index(hook_type)];
+    // a hook may add or remove hooks, so iterate over a copy.
+    const auto hook_list = hooks[to_index(hook_type)];
     if (hook_list.empty()) {
         return;
     }
