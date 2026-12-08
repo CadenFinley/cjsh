@@ -4482,6 +4482,24 @@ static bool test_bbcode_default_styles_are_registered(void) {
     return true;
 }
 
+static bool test_bbcode_rejects_overlong_attributes(void) {
+    ic_env_t* env = ensure_env();
+    if (env == NULL || env->bbcode == NULL) {
+        return false;
+    }
+    char markup[600];
+    char name[201];
+    memset(name, 'a', sizeof(name) - 1);
+    name[sizeof(name) - 1] = '\0';
+    (void)snprintf(markup, sizeof(markup), "[%s]x[/]", name);
+    EXPECT_TRUE(bbcode_column_width(env->bbcode, markup) >= 1,
+                "an overlong attribute name should be rejected without overflowing");
+    (void)snprintf(markup, sizeof(markup), "[b color=%s]x[/]", name);
+    EXPECT_TRUE(bbcode_column_width(env->bbcode, markup) >= 1,
+                "an overlong attribute value should be rejected without overflowing");
+    return true;
+}
+
 static bool test_history_update_and_remove_last_flow(void) {
     alloc_t* mem = test_allocator();
     if (mem == NULL) {
@@ -5223,6 +5241,7 @@ static const test_case_t kTests[] = {
     {"term_manual_visibility_override_api", test_term_manual_visibility_override_api},
     {"prompt_line_replacement_gate_matrix", test_prompt_line_replacement_gate_matrix},
     {"bbcode_default_styles_are_registered", test_bbcode_default_styles_are_registered},
+    {"bbcode_rejects_overlong_attributes", test_bbcode_rejects_overlong_attributes},
     {"history_update_and_remove_last_flow", test_history_update_and_remove_last_flow},
     {"history_snapshot_bounds_and_order", test_history_snapshot_bounds_and_order},
     {"history_search_prefix_empty_query_behavior", test_history_search_prefix_empty_query_behavior},

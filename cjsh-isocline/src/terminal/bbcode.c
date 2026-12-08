@@ -678,8 +678,12 @@ static const char* parse_tag_value(tag_t* tag, char* idbuf, const char* s, const
         s = parse_value(s, &val, &valend);
         s = parse_skip_white(s);
     }
-    // limit name and attr to 128 bytes
-    char valbuf[128];
+    // limit name and attr to 128 bytes; longer ones are invalid, not truncated.
+    char valbuf[128] = {0};
+    if (idend - id >= 128 || valend - val >= 128) {
+        bbcode_invalid("bbcode: attribute too long: %.10s...\n", id);
+        return s;
+    }
     (void)ic_strncpy(idbuf, 128, id, idend - id);
     (void)ic_strncpy(valbuf, 128, val, valend - val);
     ic_str_tolower(idbuf);
@@ -701,7 +705,7 @@ static const char* parse_tag_values(tag_t* tag, char* idbuf, const char* s, cons
     }
     ssize_t count = 0;
     while (*s != 0 && *s != ']') {
-        char idbuf_next[128];
+        char idbuf_next[128] = {0};
         s = parse_tag_value(tag, (count == 0 ? idbuf : idbuf_next), s, styles, scount, recognized);
         count++;
     }
