@@ -124,6 +124,9 @@ in `--posix` mode.
 `exit` asks for confirmation only in an interactive top-level shell. A script or a
 subshell exits immediately, also when background jobs run.
 
+When you invoke a `.cjsh` script as a command, CJSH passes the command arguments
+to a new shell. The script can exit without ending the caller.
+
 `fc` reads, edits, and replays history only in an interactive shell. Its explicit
 `-c` and `--command` forms remain available in non-interactive shells.
 

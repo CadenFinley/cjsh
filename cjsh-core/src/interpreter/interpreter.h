@@ -247,7 +247,6 @@ class ShellScriptInterpreter {
     ControlFlowState control_flow;
 
     bool should_interpret_as_cjsh_script(const std::string& path) const;
-    int execute_cjsh_script(const std::string& path);
 
     static void check_expansion_signals();
 

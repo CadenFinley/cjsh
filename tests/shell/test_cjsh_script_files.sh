@@ -85,15 +85,17 @@ fi
 
 COMMAND_SCRIPT_PATH="$TMP_DIR/command_dispatch.cjsh"
 cat <<'EOF' > "$COMMAND_SCRIPT_PATH"
-echo "command dispatch ok"
+printf '%s\n' "$0" "$#" "$1" "$2"
+exit 7
 EOF
 
-OUT=$("$CJSH_PATH" -c "\"$COMMAND_SCRIPT_PATH\"" 2>&1)
-if [ "$OUT" != "command dispatch ok" ]; then
-    echo "FAIL: executing .cjsh command inside cjsh (got '$OUT')"
+OUT=$("$CJSH_PATH" -c "\"$COMMAND_SCRIPT_PATH\" 'two words' ''; printf 'caller status: %s\\n' \$?" 2>&1)
+EXPECTED=$(printf '%s\n' "$COMMAND_SCRIPT_PATH" 2 "two words" "" "caller status: 7")
+if [ "$OUT" != "$EXPECTED" ]; then
+    echo "FAIL: executing .cjsh script with arguments (got '$OUT')"
     exit 1
 else
-    echo "PASS: executing .cjsh command inside cjsh"
+    echo "PASS: .cjsh scripts receive arguments and exit independently"
 fi
 
 SHEBANG_SCRIPT_PATH="$TMP_DIR/shebang_dispatch"

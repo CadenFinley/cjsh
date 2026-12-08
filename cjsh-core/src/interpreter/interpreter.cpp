@@ -57,6 +57,7 @@
 
 #include "arithmetic_evaluator.h"
 #include "builtin.h"
+#include "cjsh_filesystem.h"
 #include "coproc_command.h"
 #include "error_out.h"
 #include "exec.h"
@@ -724,24 +725,21 @@ int ShellScriptInterpreter::handle_env_assignment(const std::vector<std::string>
     return assignment_success_status();
 }
 
-int ShellScriptInterpreter::execute_cjsh_script(const std::string& path) {
-    std::ifstream file(path);
-    if (!file) {
-        print_error({ErrorType::RUNTIME_ERROR, "", "Failed to open script file: " + path, {}});
-        return 1;
-    }
-    std::stringstream buffer;
-    buffer << file.rdbuf();
-    return execute_source(buffer.str());
-}
-
 int ShellScriptInterpreter::dispatch_arguments(std::vector<std::string> quick_args) {
     if (quick_args.empty()) {
         return 0;
     }
     const std::string& program = quick_args.front();
     if (should_interpret_as_cjsh_script(program)) {
-        return execute_cjsh_script(program);
+        auto executable = cjsh_filesystem::resolve_cjsh_executable_path();
+        if (executable.empty()) {
+            executable = "cjsh";
+        }
+        quick_args.insert(quick_args.begin(), {std::move(executable), "--"});
+        if (config::is_posix_mode()) {
+            quick_args.insert(quick_args.begin() + 1, "--posix");
+        }
+        return set_last_status(shell->execute_command(std::move(quick_args)));
     }
 
     int env_result = handle_env_assignment(quick_args);
