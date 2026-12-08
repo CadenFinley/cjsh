@@ -33,6 +33,7 @@ class Exec;
 
 namespace pipeline_status_utils {
 
+int last_status();
 void set_last_status_env(int status_code);
 
 void apply_execution_status_env(int status_code, Exec* executor);

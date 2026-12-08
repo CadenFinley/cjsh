@@ -31,11 +31,12 @@
 #include <sys/types.h>
 #include <unistd.h>
 #include <cctype>
-#include <cstdlib>
+#include <cstddef>
 #include <string>
 
 #include "flags.h"
 #include "job_control.h"
+#include "pipeline_status_utils.h"
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
@@ -108,12 +109,6 @@ std::string join_positional_parameters() {
 }
 
 std::string get_last_background_pid_string() {
-    // Raw getenv here: special parameters are tracked in process env.
-    const char* last_bg_pid = getenv("!");
-    if (last_bg_pid != nullptr) {
-        return last_bg_pid;
-    }
-
     pid_t last_pid = JobManager::instance().get_last_background_pid();
     if (last_pid > 0) {
         return std::to_string(last_pid);
@@ -150,9 +145,7 @@ std::string get_special_parameter_value(const std::string& var_name, const Shell
         return flags;
     }
     if (var_name == "?") {
-        // Raw getenv here: special parameters are tracked in process env.
-        const char* status_env = getenv("?");
-        return (status_env != nullptr) ? status_env : "0";
+        return std::to_string(pipeline_status_utils::last_status());
     }
     if (var_name == "$") {
         const Shell* owner_shell = owner != nullptr ? owner : shell.get();

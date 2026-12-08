@@ -623,6 +623,17 @@ printf '%s\\n' "$value"
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(result.stdout, expected)
 
+    def test_special_parameters_and_default_ifs_stay_in_shell(self):
+        self.env.pop("IFS", None)
+        result = self.run_shell(
+            "--no-config", "-c",
+            'false; printf "%s|%s\\n" "$0" "$?"; sleep 0.01 & pid=$!; wait "$pid"; env',
+            "audit-script")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines()[0], "audit-script|1")
+        names = {line.partition("=")[0] for line in result.stdout.splitlines()[1:]}
+        self.assertTrue(names.isdisjoint({"0", "?", "!", "IFS"}), names)
+
     def test_noninteractive_sigpipe_keeps_default_action(self):
         result = self.run_shell("--posix", "--no-config", "-c", "kill -PIPE $$; echo survived")
         self.assertEqual(result.returncode, -signal.SIGPIPE, result.stderr)

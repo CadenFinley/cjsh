@@ -180,12 +180,16 @@ void setup_environment_variables(const char* argv0) {
         shell_value = existing_shell_value;
     }
 
+    (void)unsetenv("0");
+    (void)unsetenv("?");
+    (void)unsetenv("!");
+    env_vars().insert_or_assign("0", argv0 != nullptr ? argv0 : "cjsh");
+
     std::string candidate_shell;
 
     // $0 preserves the supplied invocation name. SHELL gets a separate candidate
     // with any login prefix removed and relative executable paths resolved now.
     if (argv0 != nullptr) {
-        (void)setenv("0", argv0, 1);
         std::string argv0_str(argv0);
         if (!argv0_str.empty() && argv0_str.front() == '-') {
             (void)argv0_str.erase(argv0_str.begin());
@@ -206,8 +210,6 @@ void setup_environment_variables(const char* argv0) {
                 }
             }
         }
-    } else {
-        (void)setenv("0", "cjsh", 1);
     }
 
     if (candidate_shell.empty() && !existing_shell_value.empty() &&
@@ -541,7 +543,11 @@ std::vector<std::pair<std::string, std::string>> setup_user_system_vars(
     }
 
     (void)setenv("PWD", current_path.c_str(), 1);
-    (void)env_vars.emplace_back("IFS", std::string(" \t\n"));
+    if (getenv("IFS") != nullptr) {
+        (void)env_vars.emplace_back("IFS", " \t\n");
+    } else {
+        cjsh_env::env_vars().insert_or_assign("IFS", " \t\n");
+    }
 
     int shlvl = 1;
     // raw getenv here: each new shell increments the inherited nesting level;
@@ -687,13 +693,11 @@ bool update_terminal_dimensions() {
     }
 
     if (ws.ws_col > 0) {
-        std::string columns = std::to_string(ws.ws_col);
-        (void)setenv("COLUMNS", columns.c_str(), 1);
+        (void)set_shell_variable_value("COLUMNS", std::to_string(ws.ws_col));
     }
 
     if (ws.ws_row > 0) {
-        std::string lines = std::to_string(ws.ws_row);
-        (void)setenv("LINES", lines.c_str(), 1);
+        (void)set_shell_variable_value("LINES", std::to_string(ws.ws_row));
     }
 
     return updated;
@@ -902,59 +906,6 @@ void reset_shell_state() {
 // from whole-file execution because commands may consume their own input bytes.
 int handle_non_interactive_mode(const std::string& script_file) {
     std::string script_content;
-
-    // temporarily publish the script identity in process, shell, and parser state.
-    // unwind it on input errors as well as normal execution returns.
-    struct ScriptZeroGuard {
-        ScriptZeroGuard(Shell* shell, const std::string& new_value) : shell_(shell) {
-            // use process $0 as the snapshot to restore across all three stores.
-            const char* current = std::getenv("0");
-            if (current != nullptr) {
-                previous_ = current;
-                had_previous_ = true;
-            }
-            (void)setenv("0", new_value.c_str(), 1);
-            sync_env(new_value.c_str());
-            active_ = true;
-        }
-
-        ~ScriptZeroGuard() {
-            if (!active_) {
-                return;
-            }
-            if (had_previous_) {
-                (void)setenv("0", previous_.c_str(), 1);
-                sync_env(previous_.c_str());
-            } else {
-                (void)unsetenv("0");
-                sync_env(nullptr);
-            }
-        }
-
-       private:
-        void sync_env(const char* value) {
-            if (shell_ == nullptr) {
-                return;
-            }
-            auto& env_map = cjsh_env::env_vars();
-            if (value != nullptr) {
-                env_map["0"] = value;
-            } else {
-                (void)env_map.erase("0");
-            }
-            cjsh_env::sync_parser_env_var(shell_, "0");
-        }
-
-        Shell* shell_;
-        std::string previous_;
-        bool had_previous_{false};
-        bool active_{false};
-    };
-
-    std::optional<ScriptZeroGuard> zero_guard;
-    if (!script_file.empty()) {
-        (void)zero_guard.emplace(shell.get(), script_file);
-    }
 
     if (!script_file.empty()) {
         auto read_result = cjsh_filesystem::read_file_content(script_file);

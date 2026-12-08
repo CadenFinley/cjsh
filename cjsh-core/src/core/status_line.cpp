@@ -30,7 +30,7 @@
 
 #include <algorithm>
 #include <cctype>
-#include <cstdlib>
+#include <cstddef>
 #include <exception>
 #include <optional>
 #include <string>
@@ -89,38 +89,6 @@ class ScopedShellVariableRestore {
             (void)cjsh_env::set_shell_variable_value(name_, previous_value_);
         } else {
             (void)cjsh_env::unset_shell_variable_value(name_);
-        }
-    }
-
-   private:
-    std::string name_;
-    bool had_value_ = false;
-    std::string previous_value_;
-};
-
-class ScopedProcessEnvRestore {
-   public:
-    explicit ScopedProcessEnvRestore(const char* name) : name_(name != nullptr ? name : "") {
-        if (name_.empty()) {
-            return;
-        }
-
-        const char* current = std::getenv(name_.c_str());
-        if (current != nullptr) {
-            had_value_ = true;
-            previous_value_ = current;
-        }
-    }
-
-    ~ScopedProcessEnvRestore() {
-        if (name_.empty()) {
-            return;
-        }
-
-        if (had_value_) {
-            (void)setenv(name_.c_str(), previous_value_.c_str(), 1);
-        } else {
-            (void)unsetenv(name_.c_str());
         }
     }
 
@@ -305,16 +273,12 @@ std::string build_user_status_callback_message(Shell* shell, const std::string& 
     ScopedShellVariableRestore input_restore(kStatusCallbackInputVar);
     ScopedShellVariableRestore output_restore(kStatusCallbackOutputVar);
     ScopedShellVariableRestore pipe_status_restore("PIPESTATUS");
-    ScopedProcessEnvRestore status_restore("?");
-
-    int previous_status_code = 0;
-    if (const char* status_env = std::getenv("?"); status_env != nullptr && status_env[0] != '\0') {
-        char* end = nullptr;
-        long parsed = std::strtol(status_env, &end, 10);
-        if (end != nullptr && *end == '\0') {
-            previous_status_code = static_cast<int>(parsed);
+    struct StatusRestore {
+        int code = pipeline_status_utils::last_status();
+        ~StatusRestore() {
+            pipeline_status_utils::set_last_status_env(code);
         }
-    }
+    } status_restore;
 
     (void)cjsh_env::set_shell_variable_value(kStatusCallbackInputVar, input);
     (void)cjsh_env::set_shell_variable_value(kStatusCallbackOutputVar, "");
@@ -328,11 +292,8 @@ std::string build_user_status_callback_message(Shell* shell, const std::string& 
         (void)callback_args.emplace_back(input);
         (void)interpreter->invoke_function(callback_args);
     } catch (...) {
-        pipeline_status_utils::set_last_status_env(previous_status_code);
         return {};
     }
-
-    pipeline_status_utils::set_last_status_env(previous_status_code);
 
     return sanitize_status_callback_output(
         cjsh_env::get_shell_variable_value(kStatusCallbackOutputVar));

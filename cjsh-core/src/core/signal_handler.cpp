@@ -1105,6 +1105,7 @@ SignalProcessingResult SignalHandler::process_pending_signals(Exec* executor, bo
 #ifdef SIGWINCH
     if (s_sigwinch_received != 0) {
         s_sigwinch_received = 0;
+        (void)cjsh_env::update_terminal_dimensions();
         if (is_signal_observed(SIGWINCH)) {
             process_trapped_signal(SIGWINCH);
             result.trapped_signals.push_back(SIGWINCH);

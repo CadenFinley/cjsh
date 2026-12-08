@@ -180,10 +180,8 @@ void initialize_shell(int argc, char* argv[], const flags::ParseResult& parse_re
             cjsh_filesystem::normalize_override_path(config::config_directory).string();
     }
 
-    // use the script path, or the explicit command name supplied after -c, as $0.
-    // update both variable stores so startup files and the body see the same identity.
+    // Startup files and the script use the same value for $0.
     if (!parse_result.script_file.empty()) {
-        (void)setenv("0", parse_result.script_file.c_str(), 1);
         (void)cjsh_env::set_shell_variable_value("0", parse_result.script_file);
     }
 

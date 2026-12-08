@@ -752,9 +752,8 @@ VariableManager::VariableLookup VariableManager::lookup_variable(const std::stri
         VariableLookup positional;
         // Parameter zero is the invocation name. Other numeric parameters have
         // one authoritative store, including after set/shift inside functions.
-        if (key == "0" && getenv("0") != nullptr) {
-            const char* value = getenv("0");
-            positional = {include_value ? value : "", true};
+        if (key == "0") {
+            positional = lookup_global_scalar(key, include_value);
         } else {
             int number = 0;
             if (numeric_utils::parse_int_strict(key, number) && number > 0 &&
