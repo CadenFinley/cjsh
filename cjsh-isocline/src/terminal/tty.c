@@ -59,11 +59,11 @@ WINBASEAPI ULONGLONG WINAPI GetTickCount64(VOID);
 #else
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
+#include <poll.h>
 #include <pthread.h>
 #include <signal.h>
 #include <sys/ioctl.h>
-#include <sys/select.h>  // IWYU pragma: keep
-#include <sys/time.h>    // IWYU pragma: keep
 #include <termios.h>
 #include <unistd.h>
 #endif
@@ -1034,21 +1034,14 @@ typedef enum {
 
 static tty_event_t tty_wait_for_tty_event(tty_t* tty) {
     while (true) {
-        fd_set readset;
-        FD_ZERO(&readset);
-        FD_SET(tty->fd_in, &readset);
-        int maxfd = tty->fd_in;
+        // poll, unlike select, has no FD_SETSIZE limit on descriptor numbers.
         // A queued wakeup must not split escape sequences or terminal replies.
         // Their timed reads also reach this blocking path when input is ready.
         const bool have_wakeup = tty->wake_pipe_initialized && tty->readline_wakeup_enabled != 0;
-        if (have_wakeup) {
-            FD_SET(tty->wake_pipe[0], &readset);
-            if (tty->wake_pipe[0] > maxfd) {
-                maxfd = tty->wake_pipe[0];
-            }
-        }
+        struct pollfd fds[2] = {{tty->fd_in, POLLIN, 0},
+                                {have_wakeup ? tty->wake_pipe[0] : -1, POLLIN, 0}};
 
-        int ready = select(maxfd + 1, &readset, NULL, NULL, NULL);
+        int ready = poll(fds, 2, -1);
         if (ready < 0) {
             if (errno == EINTR) {
                 continue;
@@ -1056,12 +1049,12 @@ static tty_event_t tty_wait_for_tty_event(tty_t* tty) {
             return TTY_EVENT_ERROR;
         }
 
-        if (have_wakeup && FD_ISSET(tty->wake_pipe[0], &readset)) {
+        if (have_wakeup && (fds[1].revents & (POLLIN | POLLHUP)) != 0) {
             tty_drain_wakeup_pipe(tty);
             return TTY_EVENT_WAKE;
         }
 
-        if (FD_ISSET(tty->fd_in, &readset)) {
+        if ((fds[0].revents & (POLLIN | POLLHUP | POLLERR)) != 0) {
             return TTY_EVENT_INPUT;
         }
     }
@@ -1116,24 +1109,15 @@ ic_private bool tty_readc_noblock(tty_t* tty, uint8_t* c, long timeout_ms) {
     }
 #endif
 
-#if defined(FD_SET)
+#if defined(POLLIN)
 
-    fd_set readset;
-    struct timeval time;
-    FD_ZERO(&readset);
-    FD_SET(tty->fd_in, &readset);
-    int maxfd = tty->fd_in;
     const bool allow_wakeup = (tty->wake_pipe_initialized && tty->readline_wakeup_enabled != 0);
-    if (allow_wakeup) {
-        FD_SET(tty->wake_pipe[0], &readset);
-        if (tty->wake_pipe[0] > maxfd) {
-            maxfd = tty->wake_pipe[0];
-        }
-    }
-    time.tv_sec = (timeout_ms > 0 ? timeout_ms / 1000 : 0);
-    time.tv_usec = (timeout_ms > 0 ? 1000 * (timeout_ms % 1000) : 0);
-    if (select(maxfd + 1, &readset, NULL, NULL, &time) > 0) {
-        if (allow_wakeup && FD_ISSET(tty->wake_pipe[0], &readset)) {
+    struct pollfd fds[2] = {{tty->fd_in, POLLIN, 0},
+                            {allow_wakeup ? tty->wake_pipe[0] : -1, POLLIN, 0}};
+    const int poll_timeout =
+        (timeout_ms > 0 ? (int)(timeout_ms > INT_MAX ? INT_MAX : timeout_ms) : 0);
+    if (poll(fds, 2, poll_timeout) > 0) {
+        if (allow_wakeup && (fds[1].revents & (POLLIN | POLLHUP)) != 0) {
             tty_drain_wakeup_pipe(tty);
             return false;
         }
