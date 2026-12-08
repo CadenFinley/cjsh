@@ -503,6 +503,7 @@ int Shell::execute_script_file(const std::filesystem::path& path, bool optional)
 
     std::stringstream buffer;
     buffer << file.rdbuf();
+    file.close();
     return execute_script_content(buffer.str(), display_path, true);
 }
 

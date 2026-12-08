@@ -553,6 +553,34 @@ check "a sourced file" "s=7
 ab
 after" ". '$work/sourced.sh'; echo after" "command file stdin"
 
+printf 'echo "source-args:$#:$1:$2"\n' > "$work/source-args.sh"
+check "source arguments are scoped positional parameters" \
+    "source-args:2:first:second
+caller:1:parent" \
+    "set -- parent; . '$work/source-args.sh' first second; echo \"caller:\$#:\$1\"" \
+    "command file stdin"
+
+mkdir -p "$work/source-path"
+printf 'echo from-path\n' > "$work/source-path/path-source"
+actual=$("$CJSH_PATH" --no-config -c \
+    "PATH='$work/source-path':\$PATH; . path-source" 2>&1)
+if [ "$actual" != "from-path" ]; then
+    printf 'FAIL: native source searches PATH (got <%s>)\n' "$actual"
+    FAILED=$((FAILED + 1))
+else
+    PASSED=$((PASSED + 1))
+fi
+
+printf 'echo from-cwd\n' > "$work/current-source"
+actual=$("$CJSH_PATH" --no-config -c \
+    "cd '$work' && PATH=/usr/bin:/bin; . current-source" 2>&1)
+if [ "$actual" != "from-cwd" ]; then
+    printf 'FAIL: native source falls back to the current directory (got <%s>)\n' "$actual"
+    FAILED=$((FAILED + 1))
+else
+    PASSED=$((PASSED + 1))
+fi
+
 # eval runs its text one complete command at a time, from the tree.
 check "eval" "s=7
 ab" 'eval '"'"'x=$(

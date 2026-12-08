@@ -41,9 +41,27 @@
 #include <unistd.h>
 #include "builtin.h"
 #include "error_out.h"
+#include "flags.h"
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
+
+namespace {
+class ScopedPositionalParameters {
+   public:
+    explicit ScopedPositionalParameters(const std::vector<std::string>& params)
+        : saved_(flags::get_positional_parameters()) {
+        flags::set_positional_parameters(params);
+    }
+
+    ~ScopedPositionalParameters() {
+        flags::set_positional_parameters(saved_);
+    }
+
+   private:
+    std::vector<std::string> saved_;
+};
+}  // namespace
 
 int source_command(const std::vector<std::string>& args) {
     const bool invoked_as_source = !args.empty() && args[0] == "source";
@@ -73,10 +91,10 @@ int source_command(const std::vector<std::string>& args) {
 
     std::error_code status_ec;
     std::filesystem::path target_path(args[1]);
-    if (config::is_posix_mode() && args[1].find('/') == std::string::npos) {
+    if (args[1].find('/') == std::string::npos) {
         const std::string path = cjsh_env::get_shell_variable_value("PATH");
         size_t start = 0;
-        target_path.clear();
+        std::filesystem::path path_target;
         while (start <= path.size()) {
             const auto end = path.find(':', start);
             auto candidate = std::filesystem::path(
@@ -84,13 +102,18 @@ int source_command(const std::vector<std::string>& args) {
                              args[1];
             if (access(candidate.c_str(), R_OK) == 0 &&
                 !std::filesystem::is_directory(candidate, status_ec)) {
-                target_path = std::move(candidate);
+                path_target = std::move(candidate);
                 break;
             }
             if (end == std::string::npos) {
                 break;
             }
             start = end + 1;
+        }
+        if (!path_target.empty()) {
+            target_path = std::move(path_target);
+        } else if (config::is_posix_mode()) {
+            target_path.clear();
         }
     }
     if (config::is_posix_mode() &&
@@ -104,5 +127,10 @@ int source_command(const std::vector<std::string>& args) {
         return posix_special_builtin_error(1);
     }
 
+    if (args.size() == 2) {
+        return shell->execute_script_file(target_path);
+    }
+    ScopedPositionalParameters positional_params(
+        std::vector<std::string>(args.begin() + 2, args.end()));
     return shell->execute_script_file(target_path);
 }
