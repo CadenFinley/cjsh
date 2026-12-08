@@ -334,7 +334,6 @@ void shift_spans(syntax::Word& word, size_t offset) {
 void shift_spans(syntax::Command& command, size_t offset) {
     shift_span(command.span, offset);
     if (command.kind == syntax::CommandKind::ArithmeticFor) {
-        shift_span(command.arithmetic, offset);
     }
     for (auto* words : {&command.assignments, &command.words}) {
         for (auto& word : *words) {
@@ -452,26 +451,6 @@ bool assign_loop_variable(const std::string& name, const std::string& value) {
     }
     return cjsh_env::set_shell_or_local_variable_value(shell.get(), name, value) ||
            cjsh_env::set_shell_variable_value(name, value);
-}
-
-// Split the text inside (( )) of an arithmetic for loop at each ; outside parentheses.
-bool split_arithmetic_for(std::string_view text, std::array<std::string, 3>& parts) {
-    size_t part = 0;
-    int depth = 0;
-    for (const char ch : text) {
-        if (ch == '(') {
-            ++depth;
-        } else if (ch == ')') {
-            --depth;
-        } else if (ch == ';' && depth == 0) {
-            if (++part == parts.size()) {
-                return false;
-            }
-            continue;
-        }
-        parts[part] += ch;
-    }
-    return part == 2;
 }
 
 size_t parameter_open_brace(std::string_view text);
@@ -1694,19 +1673,21 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
         case syntax::CommandKind::Test:
             return execute_conditional(command.words, source);
         case syntax::CommandKind::ArithmeticFor: {
-            const syntax::Span span = command.arithmetic;
-            std::array<std::string, 3> parts;
-            if (span.end - span.begin < 4 ||
-                !split_arithmetic_for(source.substr(span.begin + 2, span.end - span.begin - 4),
-                                      parts)) {
-                print_error({ErrorType::SYNTAX_ERROR,
-                             "for",
-                             "invalid C-style loop header; expected ((init; condition; update))",
-                             {}});
-                return 2;
-            }
-            // An empty expression is true. A failed evaluation ends the loop with status 1.
-            const auto evaluate = [&](const std::string& expression, long long& value) {
+            const auto& parts = command.words;
+            const auto evaluate = [&](const syntax::Word& word, long long& value) {
+                std::string expression;
+                size_t pos = word.span.begin;
+                for (const auto& part : word.parts) {
+                    const bool locale_quote = part.kind == syntax::WordPartKind::DoubleQuoted &&
+                                              part.span.begin > pos &&
+                                              source[part.span.begin - 1] == '$';
+                    expression += arithmetic_text(source, pos, part.span.begin - locale_quote);
+                    if (!expand_value_part(part, source, false, expression)) {
+                        return false;
+                    }
+                    pos = part.span.end;
+                }
+                expression += arithmetic_text(source, pos, word.span.end);
                 if (expression.find_first_not_of(" \t\n") == std::string::npos) {
                     value = 1;
                     return true;

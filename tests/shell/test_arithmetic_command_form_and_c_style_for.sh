@@ -218,6 +218,10 @@ expect_output "C-style for prints sequence" \
     'for ((i=0; i<3; i++)); do echo $i; done' \
     "$(printf "0\n1\n2")"
 
+expect_output "C-style for expands each clause before arithmetic" \
+    'set -- 1; a=(x y z); for (( i=$1; i < ${#a[@]}; i += $(printf "%s" 1; : ";") )); do printf "%s" "$i"; done' \
+    '12'
+
 expect_output "C-style for accumulation" \
     'sum=0; for ((i=1; i<=4; i++)); do sum=$((sum+i)); done; echo $sum' \
     "10"

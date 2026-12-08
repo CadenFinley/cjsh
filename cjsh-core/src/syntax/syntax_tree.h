@@ -126,7 +126,6 @@ struct Command {
     std::vector<List> lists;
     std::vector<CaseItem> items;
     std::vector<Command> children;
-    Span arithmetic;
 };
 
 enum class AutoBackground : std::uint8_t {

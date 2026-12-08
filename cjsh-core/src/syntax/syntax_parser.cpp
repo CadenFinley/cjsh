@@ -2048,37 +2048,35 @@ Command Parser::parse_for(CommandKind kind) {
             not_available("the for (( )) loop", peek().span.begin);
         }
         const Token open = next();
-        pos_ = paren_at(open.span.end) + 1;
-        if (!scan_arithmetic()) {
+        const size_t begin = paren_at(open.span.end) + 1;
+        pos_ = begin;
+        std::vector<WordPart> expansions;
+        if (!scan_arithmetic(&expansions)) {
             fail("unterminated arithmetic for loop: missing '))'", open.span.begin);
         }
         command.kind = CommandKind::ArithmeticFor;
-        command.arithmetic = {open.span.begin, pos_};
-        size_t separator_count = 0;
-        int nested_parens = 0;
-        char quote = '\0';
-        bool escaped = false;
-        for (size_t i = open.span.begin; i < pos_; ++i) {
+        const size_t end = source_.rfind(')', pos_ - 2);
+        command.words.push_back({{begin, end}, {}});
+        size_t expansion = 0;
+        size_t nested_parens = 0;
+        for (size_t i = begin; i < end;) {
+            if (expansion < expansions.size() && expansions[expansion].span.begin == i) {
+                i = expansions[expansion].span.end;
+                command.words.back().parts.push_back(std::move(expansions[expansion++]));
+                continue;
+            }
             const char ch = source_[i];
-            if (escaped) {
-                escaped = false;
-            } else if (ch == '\\') {
-                escaped = true;
-            } else if (quote != '\0') {
-                if (ch == quote) {
-                    quote = '\0';
-                }
-            } else if (ch == '\'' || ch == '"') {
-                quote = ch;
-            } else if (ch == '(') {
+            if (ch == '(') {
                 ++nested_parens;
             } else if (ch == ')') {
                 --nested_parens;
-            } else if (ch == ';' && nested_parens == 2) {
-                ++separator_count;
+            } else if (ch == ';' && nested_parens == 0) {
+                command.words.back().span.end = i;
+                command.words.push_back({{i + 1, end}, {}});
             }
+            ++i;
         }
-        if (separator_count != 2) {
+        if (command.words.size() != 3) {
             fail("invalid C-style loop header: expected two semicolons", open.span.begin);
         }
         if (peek_operator(";")) {
