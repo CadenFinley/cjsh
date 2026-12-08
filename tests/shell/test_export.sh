@@ -111,6 +111,28 @@ else
     fail_test "eval, unset, or readonly export failed"
 fi
 
+for mode in --dialect=cjsh --posix; do
+    OUTPUT=$("$CJSH_PATH" --no-config "$mode" -s <<'EOF'
+unset CJSH_DEFERRED CJSH_CANCELLED CJSH_AUTO
+export CJSH_DEFERRED CJSH_CANCELLED
+/bin/sh -c 'printf "%s:" "${CJSH_DEFERRED-unset}"'
+unset CJSH_CANCELLED
+CJSH_CANCELLED=hidden
+CJSH_DEFERRED=assigned
+set -a
+CJSH_AUTO=automatic
+set +a
+CJSH_AUTO=retained
+/bin/sh -c 'printf "%s:%s:%s" "$CJSH_DEFERRED" "$CJSH_AUTO" "${CJSH_CANCELLED-unset}"'
+EOF
+    )
+    if [ "$?" -eq 0 ] && [ "$OUTPUT" = "unset:assigned:retained:unset" ]; then
+        pass_test "export and allexport preserve assignment attributes ($mode)"
+    else
+        fail_test "export or allexport lost an assignment attribute ($mode, got '$OUTPUT')"
+    fi
+done
+
 echo ""
 echo "Export Tests Summary:"
 echo "Passed: $TESTS_PASSED"

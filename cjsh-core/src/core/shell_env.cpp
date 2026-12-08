@@ -164,12 +164,6 @@ void apply_env_vars_to_parser(Shell* shell) {
     }
 }
 
-// indicate whether a name participates in mirroring policy. in POSIX mode this
-// does not itself mean the variable is exported; the setter checks export state.
-bool should_mirror_to_process_env(const std::string& name) {
-    return config::is_posix_mode() || is_process_mirrored_shell_var(name);
-}
-
 }  // namespace
 
 // establish process variables before cjsh.cpp imports them into the shell and
@@ -338,11 +332,7 @@ bool unset_shell_variable_value(const std::string& name) {
     if (!interpreter) {
         return false;
     }
-    auto& env_map = env_vars();
-    size_t erased = env_map.erase(name);
-    if (erased == 0 && !should_mirror_to_process_env(name)) {
-        return true;
-    }
+    (void)env_vars().erase(name);
 
     if (auto* parser = shell->get_parser()) {
         parser->unset_env_var(name);
@@ -383,33 +373,20 @@ std::string quote_shell_value(const std::string& value) {
     return result + "'";
 }
 
-// POSIX assignments preserve inherited exports and explicit export declarations;
-// allexport publishes new assignments too. native assignments only mirror the
-// shared process settings listed above, not every shell variable.
+// Preserve inherited and explicit exports. Allexport also exports new assignments.
 void mirror_set_to_process_env(const std::string& name, const std::string& value) {
-    if (config::is_posix_mode()) {
-        if (getenv(name.c_str()) != nullptr || exported_names.count(name) != 0 ||
-            (shell && shell->get_shell_option(ShellOption::Allexport))) {
-            exported_names.insert(name);
-            (void)setenv(name.c_str(), value.c_str(), 1);
-        }
-        return;
+    if (is_valid_env_name(name) &&
+        (getenv(name.c_str()) != nullptr || exported_names.count(name) != 0 ||
+         (shell && shell->get_shell_option(ShellOption::Allexport)))) {
+        exported_names.insert(name);
+        (void)setenv(name.c_str(), value.c_str(), 1);
+    } else if (!config::is_posix_mode() && is_process_mirrored_shell_var(name)) {
+        (void)setenv(name.c_str(), value.c_str(), 1);
     }
-    if (!is_process_mirrored_shell_var(name)) {
-        return;
-    }
-    (void)setenv(name.c_str(), value.c_str(), 1);
 }
 
 void mirror_unset_from_process_env(const std::string& name) {
-    if (config::is_posix_mode()) {
-        exported_names.erase(name);
-        (void)unsetenv(name.c_str());
-        return;
-    }
-    if (!is_process_mirrored_shell_var(name)) {
-        return;
-    }
+    exported_names.erase(name);
     (void)unsetenv(name.c_str());
 }
 

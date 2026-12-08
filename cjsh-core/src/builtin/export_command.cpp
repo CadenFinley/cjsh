@@ -45,7 +45,6 @@
 #include "parser_utils.h"
 #include "readonly_command.h"
 #include "shell.h"
-#include "shell_dialect.h"
 #include "shell_env.h"
 
 namespace {
@@ -128,24 +127,16 @@ int export_command(const std::vector<std::string>& args, Shell* shell) {
     }
 
     if (start_index >= args.size()) {
-        if (config::is_posix_mode()) {
-            for (const auto& name : cjsh_env::exported_variable_names()) {
-                if (!cjsh_env::is_valid_env_name(name)) {
-                    continue;
-                }
-                std::cout << "export " << name;
-                if (cjsh_env::shell_variable_is_set(name)) {
-                    std::cout << '='
-                              << cjsh_env::quote_shell_value(
-                                     cjsh_env::get_shell_variable_value(name));
-                }
-                std::cout << '\n';
+        for (const auto& name : cjsh_env::exported_variable_names()) {
+            if (!cjsh_env::is_valid_env_name(name)) {
+                continue;
             }
-            return 0;
-        }
-        extern char** environ;
-        for (char** env = environ; *env != nullptr; ++env) {
-            std::cout << "export " << *env << '\n';
+            std::cout << "export " << name;
+            if (cjsh_env::shell_variable_is_set(name)) {
+                std::cout << '='
+                          << cjsh_env::quote_shell_value(cjsh_env::get_shell_variable_value(name));
+            }
+            std::cout << '\n';
         }
         return 0;
     }
@@ -170,11 +161,12 @@ int export_command(const std::vector<std::string>& args, Shell* shell) {
             continue;
         }
 
-        if (config::is_posix_mode()) {
+        auto* interpreter = shell->get_interpreter();
+        if (interpreter == nullptr || !interpreter->is_local_variable(name)) {
             cjsh_env::mark_exported(name);
-            if (!operand.has_assignment && !cjsh_env::shell_variable_is_set(name)) {
-                continue;
-            }
+        }
+        if (!operand.has_assignment && !cjsh_env::shell_variable_is_set(name)) {
+            continue;
         }
         if (operand.has_assignment) {
             const auto& value = operand.value;
@@ -185,23 +177,13 @@ int export_command(const std::vector<std::string>& args, Shell* shell) {
             std::string var_value;
             bool is_local = false;
 
-            auto* interpreter = shell->get_interpreter();
             if (interpreter != nullptr && interpreter->is_local_variable(name)) {
                 var_value = interpreter->get_variable_value(name);
                 is_local = true;
 
                 interpreter->mark_local_as_exported(name);
             } else {
-                if (cjsh_env::shell_variable_is_set(name)) {
-                    var_value = cjsh_env::get_shell_variable_value(name);
-                } else {
-                    auto it = env_vars.find(name);
-                    if (it != env_vars.end()) {
-                        var_value = it->second;
-                    } else {
-                        var_value.clear();
-                    }
-                }
+                var_value = cjsh_env::get_shell_variable_value(name);
             }
 
             if (!is_local) {

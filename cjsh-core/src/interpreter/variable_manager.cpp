@@ -617,10 +617,8 @@ bool VariableManager::unset_variable(const std::string& target) {
     if (global_nameref_variables.erase(parsed.name) > 0) {
         removed = true;
     }
-    if (has_global_scalar_binding(parsed.name)) {
-        remove_global_scalar_binding(parsed.name);
-        removed = true;
-    }
+    removed = has_global_scalar_binding(parsed.name) || removed;
+    remove_global_scalar_binding(parsed.name);
     return removed;
 }
 
@@ -1233,7 +1231,6 @@ void VariableManager::remove_global_scalar_binding(const std::string& name) {
         }
     }
 
-    (void)unsetenv(name.c_str());
     cjsh_env::mirror_unset_from_process_env(name);
 }
 

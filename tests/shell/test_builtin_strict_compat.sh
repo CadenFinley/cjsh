@@ -198,10 +198,10 @@ OUT=$(
         printf "%s:%s" "$export_status" "$grep_status"
     ' 2>/dev/null
 )
-if [ "$OUT" = "0:0" ]; then
-    pass_test "export NAME on unset variable"
+if [ "$OUT" = "0:1" ]; then
+    pass_test "export defers publishing an unset variable"
 else
-    fail_test "export NAME on unset variable (expected '0:0', got '$OUT')"
+    fail_test "export NAME on unset variable (expected '0:1', got '$OUT')"
 fi
 
 echo "Check: alias -p prints aliases"
