@@ -610,7 +610,30 @@ bool validate_array_index_expression(const std::string& index_text, std::string&
         issue = "Array index cannot contain whitespace";
         return false;
     }
-    for (char c : index_text) {
+    for (size_t i = 0; i < index_text.size(); ++i) {
+        const char c = index_text[i];
+        if (c == '$') {
+            if (i + 1 < index_text.size() && index_text[i + 1] == '{') {
+                const size_t close = find_matching_brace(index_text, i + 1);
+                if (close == std::string::npos) {
+                    issue = "Invalid characters in array index";
+                    return false;
+                }
+                i = close;
+                continue;
+            }
+            if (i + 1 < index_text.size() &&
+                (is_valid_identifier_start(index_text[i + 1]) ||
+                 std::isdigit(static_cast<unsigned char>(index_text[i + 1])) != 0)) {
+                ++i;
+                while (i + 1 < index_text.size() && is_valid_identifier_char(index_text[i + 1])) {
+                    ++i;
+                }
+                continue;
+            }
+            issue = "Invalid characters in array index";
+            return false;
+        }
         if (!is_allowed_array_index_char(c)) {
             issue = "Invalid characters in array index";
             return false;

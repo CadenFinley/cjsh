@@ -137,6 +137,57 @@ bool test_variable_diagnostics() {
     ok = expect(interpreter->validate_variable_usage(lines).empty(),
                 "a subsequent validation sees newly defined variables") &&
          ok;
+
+    const std::vector<std::string> parameter_expansions = {
+        "__audit_limit=125460",
+        "__audit_digit=1",
+        "__audit_product=125460",
+        "__audit_fangs=123456",
+        "__audit_limit=${__audit_limit#\"${__audit_limit%%[^0]*}\"}",
+        "__audit_limit=${__audit_limit:-0}",
+        "__audit_product_rest=${__audit_product//$__audit_digit/}",
+        "__audit_fangs_rest=${__audit_fangs//$__audit_digit/}",
+        "if [[ ${#__audit_product_rest} != \"${#__audit_fangs_rest}\" ]]; then :; fi",
+    };
+    ok = expect(interpreter->validate_variable_usage(parameter_expansions).empty(),
+                "parameter length, nested, and replacement expansions read base variables") &&
+         ok;
+
+    const auto multiline_parameter = interpreter->validate_variable_usage(
+        {"value=1", "fallback=2", "printf \"%s\\n\" \"${value:-${fallback}", "}\""});
+    ok = expect(multiline_parameter.empty(),
+                "a nested parameter expansion can close across input lines") &&
+         ok;
+
+    const auto arithmetic_loop = interpreter->validate_variable_usage(
+        {"__audit_limit=3; for ((__audit_i=0; __audit_i<__audit_limit; __audit_i++)); do "
+         ": $__audit_i; done"});
+    ok = expect(arithmetic_loop.empty(),
+                "C-style loop headers define and use their arithmetic variables") &&
+         ok;
+
+    const auto arithmetic_forms = interpreter->validate_variable_usage(
+        {"((__audit_arith++)); __audit_result=$((__audit_arith + 0xAB + 16#AB)); "
+         ": $__audit_result"});
+    ok = expect(arithmetic_forms.empty(),
+                "arithmetic commands and expansions track assignments and skip base digits") &&
+         ok;
+
+    const auto array_assignment = interpreter->validate_pipeline_syntax(
+        {"__audit_matches[$__audit_product]=${__audit_matches[$__audit_product]}"});
+    ok = expect(array_assignment.empty(), "array assignments accept variable index expressions") &&
+         ok;
+
+    const auto real_diagnostics =
+        interpreter->validate_variable_usage({"__audit_unused=1; : $__audit_still_missing"});
+    ok = expect(real_diagnostics.size() == 2 &&
+                    std::any_of(real_diagnostics.begin(), real_diagnostics.end(),
+                                [](const auto& error) { return error.error_code == "VAR002"; }) &&
+                    std::any_of(real_diagnostics.begin(), real_diagnostics.end(),
+                                [](const auto& error) { return error.error_code == "VAR003"; }),
+                "undefined reads and unused assignments retain diagnostics") &&
+         ok;
+
     const auto malformed = interpreter->validate_variable_usage({": \"${__audit_unclosed\""});
     bool found = false;
     for (const auto& error : malformed) {

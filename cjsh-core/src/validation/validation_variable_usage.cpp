@@ -34,6 +34,7 @@
 
 #include "interpreter_utils.h"
 #include "parser_utils.h"
+#include "syntax_tree.h"
 #include "validation_common.h"
 #include "word_scanner.h"
 
@@ -41,6 +42,7 @@
 #include <cstdint>
 #include <map>
 #include <string>
+#include <string_view>
 #include <unordered_set>
 #include <vector>
 
@@ -466,6 +468,89 @@ void collect_read_variable_definitions(const std::vector<TokenInfo>& tokens,
     }
 }
 
+void collect_arithmetic_variables(std::string_view text, size_t expr_start, size_t expr_end,
+                                  size_t display_line, const std::string& source,
+                                  const std::vector<size_t>& arithmetic_ends,
+                                  VariableLines& definitions, VariableLines& usages) {
+    size_t pos = expr_start;
+    while (pos < expr_end) {
+        if (arithmetic_ends[pos] > pos) {
+            pos = arithmetic_ends[pos];
+            continue;
+        }
+        if (std::isdigit(static_cast<unsigned char>(text[pos])) != 0) {
+            const size_t number_start = pos;
+            while (pos < expr_end && std::isdigit(static_cast<unsigned char>(text[pos])) != 0) {
+                ++pos;
+            }
+            if (pos < expr_end && text[pos] == '#') {
+                ++pos;
+                while (pos < expr_end &&
+                       (std::isalnum(static_cast<unsigned char>(text[pos])) != 0 ||
+                        text[pos] == '_')) {
+                    ++pos;
+                }
+            } else if (number_start + 1 < expr_end && text[number_start] == '0' &&
+                       (text[number_start + 1] == 'x' || text[number_start + 1] == 'X')) {
+                pos = number_start + 2;
+                while (pos < expr_end &&
+                       (std::isxdigit(static_cast<unsigned char>(text[pos])) != 0 ||
+                        text[pos] == '_')) {
+                    ++pos;
+                }
+            }
+            continue;
+        }
+        if (!is_valid_identifier_start(text[pos])) {
+            ++pos;
+            continue;
+        }
+
+        const size_t start = pos++;
+        while (pos < expr_end && is_valid_identifier_char(text[pos])) {
+            ++pos;
+        }
+        const std::string name(text.substr(start, pos - start));
+        if (!is_valid_identifier(name)) {
+            continue;
+        }
+
+        const size_t line = adjust_display_line(source, display_line, start);
+        size_t op = pos;
+        while (op < expr_end && std::isspace(static_cast<unsigned char>(text[op])) != 0) {
+            ++op;
+        }
+        const bool plain_assignment =
+            op < expr_end && text[op] == '=' && (op + 1 == expr_end || text[op + 1] != '=') &&
+            (op == expr_start ||
+             std::string_view("=!<>").find(text[op - 1]) == std::string_view::npos);
+        const bool compound_assignment =
+            op + 1 < expr_end && text[op + 1] == '=' &&
+            std::string_view("+-*/%").find(text[op]) != std::string_view::npos;
+        size_t prefix = start;
+        while (prefix > expr_start &&
+               std::isspace(static_cast<unsigned char>(text[prefix - 1])) != 0) {
+            --prefix;
+        }
+        const bool prefix_increment =
+            prefix >= expr_start + 2 &&
+            (text.substr(prefix - 2, 2) == "++" || text.substr(prefix - 2, 2) == "--");
+        size_t postfix = pos;
+        while (postfix < expr_end && std::isspace(static_cast<unsigned char>(text[postfix])) != 0) {
+            ++postfix;
+        }
+        const bool postfix_increment = postfix + 1 < expr_end && (text.substr(postfix, 2) == "++" ||
+                                                                  text.substr(postfix, 2) == "--");
+        const bool increment = prefix_increment || postfix_increment;
+        if (!plain_assignment || compound_assignment || increment) {
+            usages[name].push_back(line);
+        }
+        if (plain_assignment || compound_assignment || increment) {
+            definitions[name].push_back(line);
+        }
+    }
+}
+
 }  // namespace
 
 std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validate_variable_usage(
@@ -473,6 +558,25 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
     std::vector<SyntaxError> errors;
     VariableLines defined_vars;
     VariableLines used_vars;
+    std::string complete_source;
+    std::vector<size_t> line_offsets;
+    for (size_t i = 0; i < lines.size(); ++i) {
+        line_offsets.push_back(complete_source.size());
+        complete_source += lines[i];
+        if (i + 1 < lines.size()) {
+            complete_source.push_back('\n');
+        }
+    }
+    const syntax::QuoteMap complete_quotes(complete_source);
+    std::vector<size_t> parameter_ends(complete_source.size() + 1, 0);
+    std::vector<bool> parameter_closed(complete_source.size() + 1, false);
+    for (const syntax::Region& region : complete_quotes.scan().regions) {
+        if (region.kind == syntax::RegionKind::Parameter &&
+            region.span.begin < parameter_ends.size()) {
+            parameter_ends[region.span.begin] = region.span.end;
+            parameter_closed[region.span.begin] = region.closed;
+        }
+    }
 
     for (size_t line_num = 0; line_num < lines.size(); ++line_num) {
         const std::string& original_line = lines[line_num];
@@ -514,72 +618,78 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
         }
 
         const syntax::QuoteMap quotes(line_without_comments);
+        std::vector<size_t> arithmetic_ends(line_without_comments.size() + 1, 0);
+        if (include_usage) {
+            for (const syntax::Region& region : quotes.scan().regions) {
+                if (region.kind != syntax::RegionKind::Arithmetic || !region.closed ||
+                    region.span.begin >= arithmetic_ends.size()) {
+                    continue;
+                }
+                const size_t opening = line_without_comments[region.span.begin] == '$' ? 3 : 2;
+                if (region.span.end < region.span.begin + opening + 2) {
+                    continue;
+                }
+                arithmetic_ends[region.span.begin] = region.span.end;
+            }
+            for (const syntax::Region& region : quotes.scan().regions) {
+                if (region.kind != syntax::RegionKind::Arithmetic || !region.closed ||
+                    arithmetic_ends[region.span.begin] != region.span.end) {
+                    continue;
+                }
+                const size_t opening = line_without_comments[region.span.begin] == '$' ? 3 : 2;
+                collect_arithmetic_variables(line_without_comments, region.span.begin + opening,
+                                             region.span.end - 2, display_line, original_line,
+                                             arithmetic_ends, defined_vars, used_vars);
+            }
+        }
         for (size_t i = 0; i < line_without_comments.length(); ++i) {
             char c = line_without_comments[i];
+
+            if (arithmetic_ends[i] > i) {
+                i = arithmetic_ends[i] - 1;
+                continue;
+            }
 
             if (!is_effective_char(quotes, line_without_comments, i, true)) {
                 continue;
             }
 
             if (c == '$' && i + 1 < line_without_comments.length()) {
-                if (i + 2 < line_without_comments.length() && line_without_comments[i + 1] == '(' &&
-                    line_without_comments[i + 2] == '(') {
-                    const auto bounds =
-                        analyze_arithmetic_expansion_bounds(line_without_comments, i);
-
-                    if (bounds.closed) {
-                        if (include_usage) {
-                            std::string expr = line_without_comments.substr(
-                                bounds.expr_start, bounds.expr_end - bounds.expr_start);
-
-                            size_t pos = 0;
-                            while (pos < expr.length()) {
-                                char ec = expr[pos];
-                                if (is_valid_identifier_start(ec)) {
-                                    size_t start_pos = pos;
-                                    pos++;
-                                    while (pos < expr.length() &&
-                                           is_valid_identifier_char(expr[pos])) {
-                                        pos++;
-                                    }
-
-                                    std::string token = expr.substr(start_pos, pos - start_pos);
-                                    if (!token.empty() && is_valid_identifier(token)) {
-                                        used_vars[token].push_back(
-                                            adjust_display_line(original_line, display_line,
-                                                                bounds.expr_start + start_pos));
-                                    }
-                                } else {
-                                    pos++;
-                                }
-                            }
-                        }
-                        i = (bounds.closing_index == 0) ? i : bounds.closing_index - 1;
-                        continue;
-                    }
-                }
-
                 std::string var_name;
                 size_t var_start = i + 1;
                 size_t var_end = var_start;
 
                 if (line_without_comments[var_start] == '{') {
-                    var_start++;
-                    var_end = line_without_comments.find('}', var_start);
-                    if (var_end != std::string::npos) {
-                        if (include_usage) {
-                            var_name = line_without_comments.substr(var_start, var_end - var_start);
-
-                            size_t colon_pos = var_name.find(':');
-                            if (colon_pos != std::string::npos) {
-                                var_name = var_name.substr(0, colon_pos);
-                            }
-                        }
-                    } else {
+                    const size_t parameter_start = line_offsets[line_num] + i;
+                    const size_t region_end = parameter_ends[parameter_start];
+                    const size_t close =
+                        region_end == 0 ? find_matching_brace(complete_source, parameter_start + 1)
+                                        : region_end - 1;
+                    const bool closed = region_end == 0 ? close != std::string::npos
+                                                        : parameter_closed[parameter_start];
+                    if (!closed) {
                         errors.push_back(
                             SyntaxError({display_line, i, i + 2}, ErrorSeverity::CRITICAL, "SYN008",
                                         "Unclosed variable expansion ${", "Add closing brace '}'"));
                         continue;
+                    }
+                    size_t name_start = parameter_start + 2;
+                    if (name_start < close && complete_source[name_start] == '#') {
+                        ++name_start;
+                    }
+                    if (name_start < close && complete_source[name_start] == '!') {
+                        ++name_start;
+                    }
+                    var_end = name_start;
+                    if (var_end < close && is_valid_identifier_start(complete_source[var_end])) {
+                        ++var_end;
+                        while (var_end < close &&
+                               is_valid_identifier_char(complete_source[var_end])) {
+                            ++var_end;
+                        }
+                        if (include_usage) {
+                            var_name = complete_source.substr(name_start, var_end - name_start);
+                        }
                     }
                 } else if (include_usage &&
                            is_valid_identifier_start(line_without_comments[var_start])) {
