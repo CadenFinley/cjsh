@@ -325,6 +325,83 @@ else
     fail_test "read -t timeout validation (got '$OUT')"
 fi
 
+OUT=$(printf '%s\n' 'a\b' | "$CJSH_PATH" -c 'read value; printf "%s" "$value"')
+if [ "$OUT" = "ab" ]; then
+    pass_test "read removes the backslash before ordinary characters"
+else
+    fail_test "read backslash handling (got '$OUT')"
+fi
+
+OUT=$(printf '%s\n' 'one  two   three' | "$CJSH_PATH" -c 'read value; printf "<%s>" "$value"')
+if [ "$OUT" = "<one  two   three>" ]; then
+    pass_test "read preserves spaces in a single variable"
+else
+    fail_test "read single-variable spaces (got '$OUT')"
+fi
+
+OUT=$(printf '%s\n' 'one two  three   four' | "$CJSH_PATH" -c 'read first rest; printf "<%s><%s>" "$first" "$rest"')
+if [ "$OUT" = "<one><two  three   four>" ]; then
+    pass_test "read preserves spaces in the last variable"
+else
+    fail_test "read last-variable spaces (got '$OUT')"
+fi
+
+OUT=$(printf '%s' partial | "$CJSH_PATH" -c 'read value; status=$?; printf "%s:%s" "$status" "$value"')
+if [ "$OUT" = "1:partial" ]; then
+    pass_test "read returns failure after assigning data at EOF"
+else
+    fail_test "read partial EOF status (got '$OUT')"
+fi
+
+OUT=$(printf 'a\000b\n' | "$CJSH_PATH" -c 'read -d "" first; read second; printf "%s:%s" "$first" "$second"')
+if [ "$OUT" = "a:b" ]; then
+    pass_test "read -d empty stops at NUL"
+else
+    fail_test "read -d empty (got '$OUT')"
+fi
+
+OUT=$(printf 'ab\n' | "$CJSH_PATH" -c 'read -d ab first; read second; printf "%s:%s" "$first" "$second"')
+if [ "$OUT" = ":b" ]; then
+    pass_test "read -d uses the first delimiter character"
+else
+    fail_test "read -d multi-character delimiter (got '$OUT')"
+fi
+
+OUT=$(printf 'remaining\n' | "$CJSH_PATH" -c 'read -n 0 value; status=$?; read next; printf "%s:%s:%s" "$status" "$value" "$next"')
+if [ "$OUT" = "0::remaining" ]; then
+    pass_test "read -n zero consumes no input"
+else
+    fail_test "read -n zero (got '$OUT')"
+fi
+
+OUT=$("$CJSH_PATH" -c 'exec 3<&-; read -u 3 value; echo $?' 2>/dev/null)
+if [ "$OUT" = "1" ]; then
+    pass_test "read returns failure for a closed descriptor"
+else
+    fail_test "read closed descriptor status (got '$OUT')"
+fi
+
+OUT=$("$CJSH_PATH" -c 'read value < /; echo $?' 2>/dev/null)
+if [ "$OUT" = "1" ]; then
+    pass_test "read returns failure for a directory descriptor"
+else
+    fail_test "read directory status (got '$OUT')"
+fi
+
+OUT=$(printf data | "$CJSH_PATH" -c "read '9BAD'; echo \$?" 2>&1)
+if echo "$OUT" | grep -q "invalid identifier: 9BAD"; then
+    pass_test "read rejects invalid variable names"
+else
+    fail_test "read invalid variable name (got '$OUT')"
+fi
+
+OUT=$(printf data | "$CJSH_PATH" -c 'read value --help' 2>&1)
+if echo "$OUT" | grep -q "invalid identifier: --help" && ! echo "$OUT" | grep -q "Usage: read"; then
+    pass_test "read scans help only as the first argument"
+else
+    fail_test "read help scan (got '$OUT')"
+fi
+
 echo ""
 echo "Read Command Comprehensive Tests Summary:"
 echo "Passed: $TESTS_PASSED"

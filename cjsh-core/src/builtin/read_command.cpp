@@ -44,6 +44,7 @@
 #include <csignal>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <exception>
 #include <iostream>
 #include <limits>
@@ -54,6 +55,7 @@
 
 #include "error_out.h"
 #include "numeric_utils.h"
+#include "parser_utils.h"
 #include "readonly_command.h"
 #include "shell.h"
 #include "shell_dialect.h"
@@ -138,7 +140,8 @@ bool parse_read_options(const std::vector<std::string>& args, size_t& start_inde
                 options.raw_mode = true;
                 break;
             case 'n':
-                if (!numeric_utils::parse_int_strict(option_value, options.nchars)) {
+                if (!numeric_utils::parse_int_strict(option_value, options.nchars) ||
+                    options.nchars < 0) {
                     print_error({ErrorType::INVALID_ARGUMENT,
                                  kReadCommandName,
                                  "invalid number of characters: " + option_value,
@@ -150,7 +153,8 @@ bool parse_read_options(const std::vector<std::string>& args, size_t& start_inde
                 options.prompt = option_value;
                 break;
             case 'd':
-                options.delim = option.value.value_or(kDefaultDelimiter);
+                options.delim =
+                    option_value.empty() ? std::string(1, '\0') : option_value.substr(0, 1);
                 break;
             case 't': {
                 // like bash, accept digits with one optional fraction. stod would also
@@ -241,6 +245,7 @@ ReadInputStatus collect_input(const ReadOptions& options, std::string& input) {
 
     bool timed_out = false;
     bool reached_eof = false;
+    int read_error = 0;
     char buffer[4096];
     size_t buffered = 0;
     size_t consumed = 0;
@@ -268,6 +273,9 @@ ReadInputStatus collect_input(const ReadOptions& options, std::string& input) {
         } while (count < 0 && errno == EINTR && !read_interrupted());
         reached_eof = count == 0;
         if (count <= 0) {
+            if (count < 0) {
+                read_error = errno;
+            }
             return false;
         }
         buffered = static_cast<size_t>(count);
@@ -279,7 +287,9 @@ ReadInputStatus collect_input(const ReadOptions& options, std::string& input) {
     char c = 0;
     int chars_read = 0;
 
-    if (options.nchars > 0) {
+    if (options.nchars == 0) {
+        return ReadInputStatus::Success;
+    } else if (options.nchars > 0) {
         while (chars_read < options.nchars && read_char(c)) {
             input += c;
             chars_read++;
@@ -291,7 +301,7 @@ ReadInputStatus collect_input(const ReadOptions& options, std::string& input) {
                 break;
             }
             input += c;
-            escaped = config::is_posix_mode() && !options.raw_mode && c == '\\' && !escaped;
+            escaped = !options.raw_mode && c == '\\' && !escaped;
         }
     }
 
@@ -304,6 +314,12 @@ ReadInputStatus collect_input(const ReadOptions& options, std::string& input) {
         return ReadInputStatus::Error;
     }
 
+    if (read_error != 0) {
+        print_error({ErrorType::RUNTIME_ERROR, kReadCommandName,
+                     "read error: " + std::string(std::strerror(read_error)), {}});
+        return ReadInputStatus::Error;
+    }
+
     if (timed_out && input.empty()) {
         return ReadInputStatus::TimeoutNoData;
     }
@@ -311,137 +327,11 @@ ReadInputStatus collect_input(const ReadOptions& options, std::string& input) {
     if (reached_eof && input.empty()) {
         return ReadInputStatus::EndOfFileNoData;
     }
-    if (reached_eof && config::is_posix_mode()) {
+    if (reached_eof) {
         return ReadInputStatus::EndOfFile;
     }
 
     return ReadInputStatus::Success;
-}
-
-std::string process_backslash_escapes(const std::string& input) {
-    std::string processed;
-    processed.reserve(input.length());
-
-    for (size_t i = 0; i < input.length(); ++i) {
-        if (input[i] == '\\' && i + 1 < input.length()) {
-            const char next = input[i + 1];
-            switch (next) {
-                case 'n':
-                    processed += '\n';
-                    i++;
-                    break;
-                case 't':
-                    processed += '\t';
-                    i++;
-                    break;
-                case 'r':
-                    processed += '\r';
-                    i++;
-                    break;
-                case 'b':
-                    processed += '\b';
-                    i++;
-                    break;
-                case 'a':
-                    processed += '\a';
-                    i++;
-                    break;
-                case 'v':
-                    processed += '\v';
-                    i++;
-                    break;
-                case 'f':
-                    processed += '\f';
-                    i++;
-                    break;
-                case '\\':
-                    processed += '\\';
-                    i++;
-                    break;
-                default:
-                    processed += input[i];
-                    break;
-            }
-        } else {
-            processed += input[i];
-        }
-    }
-
-    return processed;
-}
-
-bool is_all_whitespace_ifs(const std::string& ifs) {
-    return std::all_of(ifs.begin(), ifs.end(),
-                       [](char c) { return c == ' ' || c == '\t' || c == '\n'; });
-}
-
-std::vector<std::string> split_with_whitespace_ifs(const std::string& input,
-                                                   const std::string& ifs) {
-    std::vector<std::string> fields;
-    size_t start = 0;
-
-    while (start < input.length() && ifs.find(input[start]) != std::string::npos) {
-        start++;
-    }
-
-    std::string current_field;
-    for (size_t i = start; i < input.length(); ++i) {
-        if (ifs.find(input[i]) != std::string::npos) {
-            if (!current_field.empty()) {
-                fields.push_back(current_field);
-                current_field.clear();
-            }
-        } else {
-            current_field += input[i];
-        }
-    }
-
-    if (!current_field.empty()) {
-        fields.push_back(current_field);
-    }
-
-    return fields;
-}
-
-std::vector<std::string> split_with_general_ifs(const std::string& input, const std::string& ifs) {
-    std::vector<std::string> fields;
-    std::string current_field;
-
-    for (char c : input) {
-        if (ifs.find(c) != std::string::npos) {
-            fields.push_back(current_field);
-            current_field.clear();
-        } else {
-            current_field += c;
-        }
-    }
-    fields.push_back(current_field);
-
-    size_t first_non_empty = 0;
-    while (first_non_empty < fields.size() && fields[first_non_empty].empty()) {
-        first_non_empty++;
-    }
-
-    size_t one_past_last_non_empty = fields.size();
-    while (one_past_last_non_empty > first_non_empty &&
-           fields[one_past_last_non_empty - 1].empty()) {
-        one_past_last_non_empty--;
-    }
-
-    return std::vector<std::string>(fields.begin() + static_cast<long>(first_non_empty),
-                                    fields.begin() + static_cast<long>(one_past_last_non_empty));
-}
-
-std::vector<std::string> split_fields(const std::string& input, const std::string& ifs) {
-    if (ifs.empty()) {
-        return {input};
-    }
-
-    if (is_all_whitespace_ifs(ifs)) {
-        return split_with_whitespace_ifs(input, ifs);
-    }
-
-    return split_with_general_ifs(input, ifs);
 }
 
 std::vector<std::string> collect_variable_names(const std::vector<std::string>& args,
@@ -566,7 +456,7 @@ bool assign_posix_fields(const std::vector<std::string>& var_names, const std::s
 }  // namespace
 
 int read_command(const std::vector<std::string>& args, Shell* shell) {
-    if (builtin_handle_help(args, read_help_lines(), BuiltinHelpScanMode::AnyArgument)) {
+    if (builtin_handle_help(args, read_help_lines(), BuiltinHelpScanMode::FirstArgument)) {
         return 0;
     }
 
@@ -585,6 +475,17 @@ int read_command(const std::vector<std::string>& args, Shell* shell) {
     }
 
     std::vector<std::string> var_names = collect_variable_names(args, start_index);
+    for (const auto& name : var_names) {
+        const size_t bracket = name.find('[');
+        const bool valid_indexed = bracket != std::string::npos && name.back() == ']' &&
+                                   bracket > 0 && bracket + 2 < name.size() &&
+                                   is_valid_identifier(name.substr(0, bracket));
+        if (!is_valid_identifier(name) && !valid_indexed) {
+            print_error({ErrorType::INVALID_ARGUMENT, kReadCommandName,
+                         "invalid identifier: " + name, {}});
+            return 1;
+        }
+    }
 
     if (!options.prompt.empty()) {
         std::cout << options.prompt << std::flush;
@@ -596,24 +497,12 @@ int read_command(const std::vector<std::string>& args, Shell* shell) {
         return 128 + SIGINT;
     }
     if (read_status != ReadInputStatus::Success) {
-        if (config::is_posix_mode() && (read_status == ReadInputStatus::EndOfFile ||
-                                        read_status == ReadInputStatus::EndOfFileNoData)) {
+        if (read_status == ReadInputStatus::EndOfFile ||
+            read_status == ReadInputStatus::EndOfFileNoData) {
             (void)assign_posix_fields(var_names, input, options.raw_mode, shell);
         }
         return 1;
     }
 
-    if (config::is_posix_mode()) {
-        return assign_posix_fields(var_names, input, options.raw_mode, shell) ? 0 : 1;
-    }
-    if (!options.raw_mode) {
-        input = process_backslash_escapes(input);
-    }
-
-    std::vector<std::string> fields = split_fields(input, cjsh_env::get_ifs_delimiters());
-    if (!assign_fields_to_variables(var_names, fields, shell)) {
-        return 1;
-    }
-
-    return 0;
+    return assign_posix_fields(var_names, input, options.raw_mode, shell) ? 0 : 1;
 }
