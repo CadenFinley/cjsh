@@ -36,6 +36,7 @@ import sys
 import tempfile
 import termios
 import unittest
+from unittest import mock
 
 from test_idle_hook_interactive import IdleHookSession, PROMPT_INPUT_START, normalize_terminal_output
 
@@ -337,6 +338,38 @@ class InteractiveTests(unittest.TestCase):
             session.run_command(f"echo retained-{number}".encode())
         commands = [line for line in path.read_text().splitlines() if not line.startswith("#")]
         self.assertEqual(commands, ["echo retained-2", "echo retained-3", "echo retained-4"])
+
+    def test_standard_history_variables_control_persistence(self):
+        history_file = self.home / "bash-history"
+        environment = {
+            "HISTFILE": str(history_file),
+            "HISTSIZE": "2",
+            "HISTCONTROL": "ignoreboth",
+            "HISTIGNORE": "echo ignored*",
+        }
+        with mock.patch.dict(os.environ, environment):
+            os.environ.pop("CJSH_HISTORY_FILE", None)
+            session = self.session(history=True)
+        self.addCleanup(session.close)
+        session.run_command(b"echo retained")
+        session.run_command(b" echo ignored-space")
+        session.run_command(b"echo duplicate")
+        session.run_command(b"echo duplicate")
+        session.run_command(b"echo ignored-pattern")
+        session.run_command(b"echo retained-two")
+        start = len(session.output)
+        session.write(b"\x1b[A\x1b[A\x1b[A\r")
+        session.wait_for_prompt(start, command_completed=True)
+        recalled = normalize_terminal_output(bytes(session.output[start:]))
+        self.assertIn(b"echo duplicate", recalled)
+        self.assertIn(b"duplicate\n", recalled)
+        commands = [line for line in history_file.read_text().splitlines()
+                    if line and not line.startswith("#")]
+        self.assertEqual(commands, ["echo retained-two", "echo duplicate"])
+        session.write(b"exit\r")
+        self.assertEqual(session.wait_for_exit(), 0)
+        self.assertTrue(history_file.is_file())
+        self.assertFalse((self.home / ".cache/cjsh/history.txt").exists())
 
 
 if __name__ == "__main__":

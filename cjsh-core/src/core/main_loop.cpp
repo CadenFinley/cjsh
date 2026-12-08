@@ -41,6 +41,7 @@
 #include <iostream>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -62,6 +63,7 @@
 #include "cjsh_filesystem.h"
 #include "cjsh_syntax_highlighter.h"
 #include "cjshopt_command.h"
+#include "completion_history.h"
 #include "error_out.h"
 #include "exit_command.h"
 #include "grammar_rules.h"
@@ -69,6 +71,7 @@
 #include "job_control.h"
 #include "keycodes.h"
 #include "parser.h"
+#include "pattern_matcher.h"
 #include "pipeline_status_utils.h"
 #include "prompt.h"
 #include "shell.h"
@@ -120,6 +123,75 @@ std::string history_working_directory() {
     std::error_code ec;
     const auto directory = std::filesystem::current_path(ec);
     return ec ? std::string() : directory.string();
+}
+
+bool history_control_has(std::string_view value, std::string_view option) {
+    while (!value.empty()) {
+        const size_t separator = value.find(':');
+        if (value.substr(0, separator) == option) {
+            return true;
+        }
+        if (separator == std::string_view::npos) {
+            break;
+        }
+        value.remove_prefix(separator + 1);
+    }
+    return false;
+}
+
+void apply_history_size() {
+    static bool environment_limit_active = false;
+    if (!cjsh_env::shell_variable_is_set("HISTSIZE")) {
+        return;
+    }
+    if (!environment_limit_active && completion_history::get_history_max_entries() !=
+                                         completion_history::get_history_default_history_limit()) {
+        return;
+    }
+    const std::string value = cjsh_env::get_shell_variable_value("HISTSIZE");
+    if (value.empty()) {
+        return;
+    }
+    char* end = nullptr;
+    errno = 0;
+    const long limit = std::strtol(value.c_str(), &end, 10);
+    if (errno != 0 || end == value.c_str() || *end != '\0' || limit < 0) {
+        return;
+    }
+    environment_limit_active = true;
+    if (limit != completion_history::get_history_max_entries()) {
+        (void)completion_history::set_history_max_entries(limit);
+    }
+}
+
+bool ignore_history_command(std::string_view submitted, const std::string& expanded) {
+    const std::string control = cjsh_env::get_shell_variable_value("HISTCONTROL");
+    const bool ignore_space =
+        history_control_has(control, "ignorespace") || history_control_has(control, "ignoreboth");
+    const bool ignore_duplicates = !cjsh_env::shell_variable_is_set("HISTCONTROL") ||
+                                   history_control_has(control, "ignoredups") ||
+                                   history_control_has(control, "ignoreboth");
+    (void)ic_enable_history_duplicates(!ignore_duplicates);
+    if (ignore_space && !submitted.empty() && submitted.front() == ' ') {
+        return true;
+    }
+
+    const std::string ignore = cjsh_env::get_shell_variable_value("HISTIGNORE");
+    PatternMatcher matcher;
+    size_t begin = 0;
+    while (begin < ignore.size()) {
+        const size_t separator = ignore.find(':', begin);
+        const std::string pattern = ignore.substr(
+            begin, separator == std::string::npos ? std::string::npos : separator - begin);
+        if (!pattern.empty() && matcher.matches_pattern(expanded, pattern, false)) {
+            return true;
+        }
+        if (separator == std::string::npos) {
+            break;
+        }
+        begin = separator + 1;
+    }
+    return false;
 }
 
 // evaluate one submitted buffer, including multiline input, and attach history
@@ -188,6 +260,9 @@ CommandProcessResult process_command_line(const std::string& command) {
     // history is added explicitly after execution so its metadata includes status,
     // elapsed time, and the directory from which this command was invoked.
     if (config::history_enabled) {
+        apply_history_size();
+    }
+    if (config::history_enabled && !ignore_history_command(command, expanded_command)) {
         const std::string exit_code_str = std::to_string(exit_code);
         const std::string elapsed_ms_str = std::to_string(static_cast<long long>(elapsed_ms));
         const ic_history_metadata_t metadata[] = {
@@ -677,7 +752,11 @@ void initialize_isocline() {
     }
     initialize_completion_system();
     SyntaxHighlighter::initialize_syntax_highlighting();
-    (void)ic_enable_history_duplicates(false);
+    const std::string history_control = cjsh_env::get_shell_variable_value("HISTCONTROL");
+    const bool ignore_duplicates = !cjsh_env::shell_variable_is_set("HISTCONTROL") ||
+                                   history_control_has(history_control, "ignoredups") ||
+                                   history_control_has(history_control, "ignoreboth");
+    (void)ic_enable_history_duplicates(!ignore_duplicates);
     (void)ic_enable_history_auto_add(false);
     (void)ic_enable_multiline_continuation_retention(true);
     ic_set_prompt_marker("", nullptr);
@@ -766,6 +845,8 @@ void start_interactive_process() {
         pipeline_status_utils::set_last_status_env(128 + SIGINT);
     }
     cjsh_env::set_startup_active(false);
+    apply_history_size();
+    completion_history::apply_pending_history_limit();
     const bool first_boot = cjsh_filesystem::is_first_boot();
     const char* term = std::getenv("TERM");
     const bool show_first_boot_banner =

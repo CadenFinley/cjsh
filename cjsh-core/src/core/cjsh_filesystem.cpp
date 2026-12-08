@@ -281,13 +281,14 @@ HistoryPathState& history_path_state() {
 }
 }  // namespace
 
-// unlike other cached paths, history follows changes to CJSH_HISTORY_FILE during
-// startup. after finalization, retain an already selected path; if history was
-// never consulted, its first later use still performs the initial lookup lazily.
+// history follows startup changes to its override. after finalization, retain an
+// already selected path; if history was never consulted, look it up on first use.
 const std::filesystem::path& g_cjsh_history_path() {
     auto& state = history_path_state();
     if (!state.override_value || !state.finalized) {
-        std::string custom_history = cjsh_env::get_shell_variable_value("CJSH_HISTORY_FILE");
+        const bool cjsh_path_set = cjsh_env::shell_variable_is_set("CJSH_HISTORY_FILE");
+        std::string custom_history =
+            cjsh_env::get_shell_variable_value(cjsh_path_set ? "CJSH_HISTORY_FILE" : "HISTFILE");
         if (!state.override_value || *state.override_value != custom_history) {
             state.path = custom_history.empty() ? join_nonempty(g_cjsh_cache_path(), "history.txt")
                                                 : normalize_override_path(custom_history);

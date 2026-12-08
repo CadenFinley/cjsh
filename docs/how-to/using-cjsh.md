@@ -112,8 +112,13 @@ cjshopt hint-delay <milliseconds|status>
 
 ## History
 
-History persists across sessions in `~/.cache/cjsh/history.txt`, with duplicates suppressed and
-each entry tagged with its exit status and duration.
+The default history file is `~/.cache/cjsh/history.txt`. Each entry records its exit status and duration.
+Set `HISTFILE` to select a file when `CJSH_HISTORY_FILE` is unset.
+Set `HISTSIZE` to limit the number of entries. A value of zero disables history storage.
+
+The editor suppresses duplicate entries by default. Set `HISTCONTROL` to change which entries it records.
+`ignorespace` skips commands with a leading space. `ignoredups` suppresses duplicate entries.
+`ignoreboth` applies both rules. `HISTIGNORE` accepts a colon-separated list of shell patterns.
 
 - `Up`/`Down` move through history when the cursor is at the end of the buffer.
 - `Shift+Up`/`Shift+Down` move through history from any cursor position.
