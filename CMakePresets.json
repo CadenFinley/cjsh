@@ -219,6 +219,22 @@
       }
     },
     {
+      "name": "release-unit",
+      "inherits": "release",
+      "description": "Run only unit tests and print function timings",
+      "filter": {
+        "include": {
+          "label": "^unit$"
+        }
+      },
+      "output": {
+        "verbosity": "verbose"
+      },
+      "execution": {
+        "jobs": 1
+      }
+    },
+    {
       "name": "release-artifact",
       "configurePreset": "release-artifact",
       "output": {

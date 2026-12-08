@@ -363,6 +363,21 @@ jobs:
         # Only one Linux and one macOS target run the slow build-system suite.
         run: ctest --preset release-artifact --parallel 4 $CTEST_ARGS
 
+      - name: Collect function timings
+        if: matrix.target == 'linux-gnu-x86_64'
+        shell: bash
+        run: |
+          echo 'function,workload,ns_per_call' > function-timings.csv
+          grep '^CJSH_METRIC,' build/release-artifact/Testing/Temporary/LastTest.log |
+            cut -d, -f2- | LC_ALL=C sort >> function-timings.csv
+
+      - name: Preserve function timings
+        if: matrix.target == 'linux-gnu-x86_64'
+        uses: actions/upload-artifact@v4
+        with:
+          name: function-timings-linux-gnu-x86_64
+          path: function-timings.csv
+
       - name: Verify glibc ELF binary
         env:
           EXPECTED_MACHINE: ${{ matrix.machine }}

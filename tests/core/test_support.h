@@ -46,7 +46,7 @@ namespace test_support {
 
 // A time check compares inputs on the same machine, so a slow test machine does not change it.
 // Each batch runs for at least 10 ms, and the shortest of three batches counts.
-template <typename Function>
+template <size_t calls_per_sample = 1, typename Function>
 double fastest_run(Function&& function) {
     double best = 0;
     for (int batch = 0; batch < 3; ++batch) {
@@ -54,8 +54,10 @@ double fastest_run(Function&& function) {
         size_t calls = 0;
         double seconds = 0;
         do {
-            function();
-            ++calls;
+            for (size_t i = 0; i < calls_per_sample; ++i) {
+                function();
+            }
+            calls += calls_per_sample;
             seconds =
                 std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
         } while (seconds < 0.01);
@@ -63,6 +65,12 @@ double fastest_run(Function&& function) {
         best = batch == 0 ? per_call : std::min(best, per_call);
     }
     return best;
+}
+
+template <typename Function>
+void report_function_time(const char* name, const char* workload, Function&& function) {
+    const double seconds = fastest_run<64>(function);
+    (void)std::printf("CJSH_METRIC,%s,%s,%.2f\n", name, workload, seconds * 1e9);
 }
 
 struct Counts {

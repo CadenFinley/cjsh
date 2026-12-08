@@ -141,6 +141,29 @@ bool check_multibyte_endpoints(PatternMatcher& matcher, test_support::Counts& co
 
 int run_test(test_support::Counts& counts) {
     PatternMatcher matcher;
+    config::extglob_enabled = false;
+    const std::string sample = "aababb";
+    const std::string glob = "a*b";
+    const size_t missing = std::string::npos;
+    const auto shortest = matcher.match_end_positions(sample, glob, false);
+    const auto longest = matcher.match_end_positions(sample, glob, true);
+    if (!counts.check(test_support::expect(
+            shortest == std::vector<size_t>{3, 3, missing, 5, missing, missing, missing},
+            "the shortest glob match ends at the first b after a"))) {
+        return 1;
+    }
+    if (!counts.check(test_support::expect(
+            longest == std::vector<size_t>{6, 6, missing, 6, missing, missing, missing},
+            "the longest glob match ends at the final b"))) {
+        return 1;
+    }
+    volatile size_t result_size = 0;
+    test_support::report_function_time("PatternMatcher::match_end_positions", "cached_glob", [&] {
+        const auto endpoints = matcher.match_end_positions(sample, glob, true);
+        result_size = endpoints ? endpoints->size() : 0;
+    });
+    (void)result_size;
+
     // Compare every starting position against exhaustive full-pattern matching.
     // The reference exercises the existing general matcher, not the endpoint DP.
     const std::vector<std::string> patterns = {"",

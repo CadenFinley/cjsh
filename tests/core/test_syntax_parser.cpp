@@ -50,13 +50,10 @@ namespace {
 // on the same machine, so that a slow test machine does not change the result.
 using test_support::fastest_run;
 
-size_t checks = 0;
-size_t failures = 0;
+test_support::Counts counts;
 
 void expect(bool condition, const std::string& message) {
-    ++checks;
-    if (!condition) {
-        ++failures;
+    if (!counts.check(condition)) {
         (void)std::fprintf(stderr, "[FAIL] %s\n", message.c_str());
     }
 }
@@ -81,6 +78,72 @@ std::string error_of(std::string_view source, const syntax::GrammarRules& rules)
 
 std::string text(std::string_view source, syntax::Span span) {
     return std::string(source.substr(span.begin, span.end - span.begin));
+}
+
+void test_quoted_pipeline() {
+    constexpr std::string_view source = "printf '%s' \"left|right\" | cat";
+    const auto rules = native();
+    const auto parse = [&] { return syntax::parse_program(source, rules); };
+    const auto scan = [&] { return syntax::scan_words(source, rules); };
+
+    const auto program = parse();
+    expect(program.items.size() == 1 && program.items[0].and_or.pipelines.size() == 1 &&
+               program.items[0].and_or.pipelines[0].commands.size() == 2,
+           "only the unquoted pipe starts another command");
+    const auto words = scan();
+    expect(words.complete && words.tokens.size() == 5 &&
+               text(source, words.tokens[2].span) == "\"left|right\"" &&
+               words.tokens[3].kind == syntax::ScanTokenKind::Operator,
+           "the scanner keeps the quoted pipe inside one word");
+
+    // Consume each result so an optimized build still performs the call.
+    volatile size_t result_size = 0;
+    test_support::report_function_time("syntax::parse_program", "quoted_pipeline",
+                                       [&] { result_size = parse().items.size(); });
+    test_support::report_function_time("syntax::scan_words", "quoted_pipeline",
+                                       [&] { result_size = scan().tokens.size(); });
+    (void)result_size;
+}
+
+void test_quote_map_positions() {
+    using syntax::Quote;
+    constexpr std::string_view source = R"(echo 'a b' c\ d "e f" # tail)";
+    const auto rules = native();
+    const syntax::QuoteMap map(source, rules);
+    struct Position {
+        size_t offset;
+        Quote quote;
+        bool mark;
+        bool escaped;
+    };
+    for (const auto& position : {
+             Position{0, Quote::None, false, false},
+             Position{5, Quote::None, true, false},
+             Position{7, Quote::Single, false, false},
+             Position{9, Quote::None, true, false},
+             Position{12, Quote::None, true, false},
+             Position{13, Quote::None, false, true},
+             Position{14, Quote::None, false, false},
+             Position{16, Quote::None, true, false},
+             Position{18, Quote::Double, false, false},
+             Position{20, Quote::None, true, false},
+             Position{22, Quote::Comment, false, false},
+             Position{27, Quote::Comment, false, false},
+         }) {
+        const size_t i = position.offset;
+        const std::string offset = std::to_string(i);
+        expect(map.quote(i) == position.quote, "quote at byte " + offset);
+        expect(map.mark(i) == position.mark, "quote mark at byte " + offset);
+        expect(map.escaped(i) == position.escaped, "escape at byte " + offset);
+    }
+    expect(map.plain(14) && !map.plain(22) && !map.quoted(22), "comment bytes are distinct");
+    expect(!map.plain(13) && map.quoted(13), "an escaped space is quoted");
+    expect(map.quote(source.size() + 1) == map.quote(source.size()), "quote at end of input");
+
+    volatile Quote result = Quote::None;
+    test_support::report_function_time("syntax::QuoteMap", "mixed_quotes_and_comment",
+                                       [&] { result = syntax::QuoteMap(source, rules).quote(18); });
+    (void)result;
 }
 
 void test_tree() {
@@ -536,7 +599,8 @@ double completeness_time(const std::string& first, const std::string& line, size
         source += line;
     }
     source += last;
-    return fastest_run([&source] {
+    bool complete_once = true;
+    const double seconds = fastest_run([&] {
         syntax::CompletenessCheck check;
         size_t complete = 0;
         for (size_t end = source.find('\n'); end != std::string::npos;
@@ -544,8 +608,10 @@ double completeness_time(const std::string& first, const std::string& line, size
             complete +=
                 check.complete(std::string_view(source).substr(0, end + 1), native()) ? 1 : 0;
         }
-        expect(complete == 1, "the text is complete only after its last line");
+        complete_once = complete_once && complete == 1;
     });
+    expect(complete_once, "the text is complete only after its last line");
+    return seconds;
 }
 
 // Measure the time to check each line while the here-documents wait for their bodies.
@@ -861,6 +927,8 @@ void test_word_scanner() {
 }  // namespace
 
 int main() {
+    test_quoted_pipeline();
+    test_quote_map_positions();
     test_tree();
     test_word_parts();
     test_here_documents();
@@ -873,10 +941,6 @@ int main() {
     test_interrupts();
     test_completeness();
     test_word_scanner();
-    if (failures != 0) {
-        (void)std::fprintf(stderr, "%zu of %zu syntax parser checks failed\n", failures, checks);
-        return 1;
-    }
-    std::printf("All %zu syntax parser checks passed\n", checks);
-    return 0;
+    counts.report();
+    return counts.failed == 0 ? 0 : 1;
 }

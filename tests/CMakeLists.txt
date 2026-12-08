@@ -202,28 +202,51 @@ target_link_libraries(pattern_endpoint_tests PRIVATE cjsh_core cjsh_isocline)
 add_executable(syntax_parser_tests "${CMAKE_CURRENT_SOURCE_DIR}/core/test_syntax_parser.cpp")
 target_link_libraries(syntax_parser_tests PRIVATE cjsh_core)
 
+add_executable(arithmetic_expansion_tests core/test_arithmetic_expansion.cpp)
+target_link_libraries(arithmetic_expansion_tests PRIVATE cjsh_core)
+
+add_executable(builtin_option_tests core/test_builtin_options.cpp)
+target_link_libraries(builtin_option_tests PRIVATE cjsh_core)
+
+add_executable(parameter_expansion_tests core/test_parameter_expansion.cpp)
+target_link_libraries(parameter_expansion_tests PRIVATE cjsh_core)
+
+add_executable(utility_function_tests core/test_utility_functions.cpp)
+target_link_libraries(utility_function_tests PRIVATE cjsh_core)
+
 add_executable(syntax_validation_probe "${CMAKE_CURRENT_SOURCE_DIR}/core/syntax_validation_probe.cpp")
 target_link_libraries(syntax_validation_probe PRIVATE cjsh_core cjsh_isocline)
 
-cjsh_add_test(NAME isocline_behavior_tests COMMAND isocline_behavior_tests)
-cjsh_add_test(NAME isocline_optimization_tests COMMAND isocline_optimization_tests)
-cjsh_add_test(NAME completion_tests COMMAND completion_tests)
-cjsh_add_test(NAME syntax_highlighting_tests COMMAND syntax_highlighting_tests)
-cjsh_add_test(NAME history_expansion_tests COMMAND history_expansion_tests)
-cjsh_add_test(NAME agent_mode_tests COMMAND agent_mode_tests)
-cjsh_add_test(NAME function_syntax_tests COMMAND function_syntax_tests)
-cjsh_add_test(NAME loop_syntax_tests COMMAND loop_syntax_tests)
-cjsh_add_test(NAME system_paths_tests COMMAND system_paths_tests)
-cjsh_add_test(NAME file_snapshot_tests COMMAND file_snapshot_tests)
-cjsh_add_test(NAME command_lookup_tests COMMAND command_lookup_tests)
-cjsh_add_test(NAME variable_lookup_tests COMMAND variable_lookup_tests)
-cjsh_add_test(NAME validation_token_tests COMMAND validation_token_tests)
-cjsh_add_test(NAME syntax_parser_tests COMMAND syntax_parser_tests)
-cjsh_add_test(NAME pattern_endpoint_tests COMMAND pattern_endpoint_tests)
+foreach(suite IN ITEMS
+        isocline_behavior_tests
+        isocline_optimization_tests
+        completion_tests
+        syntax_highlighting_tests
+        history_expansion_tests
+        agent_mode_tests
+        function_syntax_tests
+        loop_syntax_tests
+        system_paths_tests
+        file_snapshot_tests
+        command_lookup_tests
+        variable_lookup_tests
+        validation_token_tests
+        syntax_parser_tests
+        pattern_endpoint_tests
+        arithmetic_expansion_tests
+        builtin_option_tests
+        parameter_expansion_tests
+        utility_function_tests)
+    cjsh_add_test(NAME "${suite}" COMMAND "${suite}")
+    set_tests_properties("${suite}" PROPERTIES LABELS "unit")
+endforeach()
 
-# These suites compare runtimes across input sizes. Run each suite in isolation.
-set_tests_properties(shell.test_tree_execution syntax_parser_tests validation_token_tests
-                     PROPERTIES RUN_SERIAL TRUE)
+# Run timing suites in isolation.
+set_tests_properties(
+    shell.test_tree_execution syntax_parser_tests validation_token_tests pattern_endpoint_tests
+    arithmetic_expansion_tests builtin_option_tests parameter_expansion_tests utility_function_tests
+    PROPERTIES RUN_SERIAL TRUE
+)
 
 cjsh_add_test(
     NAME parser_multiline_acceptance_tests

@@ -1,0 +1,129 @@
+/*
+  test_parameter_expansion.cpp
+
+  This file is part of cjsh, CJ's Shell
+
+  MIT License
+
+  Copyright (c) 2026 Caden Finley
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.
+*/
+
+#include <cstddef>
+#include <cstdio>
+#include <memory>
+#include <stdexcept>
+#include <string>
+
+#include "parameter_expansion_evaluator.h"
+#include "shell.h"
+#include "test_support.h"
+
+std::unique_ptr<Shell> shell;
+
+namespace {
+
+struct Outcome {
+    const char* result;
+    size_t expansions = 0;
+    size_t writes = 0;
+};
+
+void test_operand_selection(test_support::Counts& counts) {
+    struct Operator {
+        const char* spelling;
+        Outcome unset;
+        Outcome empty;
+        Outcome nonempty;
+    };
+    const Operator operators[] = {
+        {"-", {"expanded-word", 1}, {""}, {"value"}},
+        {":-", {"expanded-word", 1}, {"expanded-word", 1}, {"value"}},
+        {"+", {""}, {"expanded-word", 1}, {"expanded-word", 1}},
+        {":+", {""}, {""}, {"expanded-word", 1}},
+        {"=", {"expanded-word", 1, 1}, {""}, {"value"}},
+        {":=", {"expanded-word", 1, 1}, {"expanded-word", 1, 1}, {"value"}},
+        {"?", {nullptr, 1}, {""}, {"value"}},
+        {":?", {nullptr, 1}, {nullptr, 1}, {"value"}},
+    };
+
+    for (const auto& op : operators) {
+        const std::string expression = std::string("v") + op.spelling + "word";
+        const char* values[] = {nullptr, "", "value"};
+        const Outcome outcomes[] = {op.unset, op.empty, op.nonempty};
+        for (size_t i = 0; i < 3; ++i) {
+            const char* initial = values[i];
+            const auto& expected = outcomes[i];
+            size_t expansions = 0;
+            size_t writes = 0;
+            std::string assignment;
+            ParameterExpansionEvaluator evaluator(
+                [&](const std::string&) { return initial != nullptr ? initial : ""; },
+                [&](const std::string& name, const std::string& value) {
+                    ++writes;
+                    assignment = name;
+                    assignment.append("=").append(value);
+                },
+                [&](const std::string&) { return initial != nullptr; }, nullptr, nullptr, nullptr,
+                [&](const std::string& word) {
+                    ++expansions;
+                    return "expanded-" + word;
+                });
+            bool result_matches = false;
+            try {
+                const std::string result = evaluator.expand(expression);
+                result_matches = expected.result != nullptr && result == expected.result;
+            } catch (const std::runtime_error& error) {
+                result_matches =
+                    expected.result == nullptr &&
+                    std::string(error.what()).find("v: expanded-word") != std::string::npos;
+            }
+            if (!counts.check(result_matches && expansions == expected.expansions &&
+                              writes == expected.writes &&
+                              assignment == (expected.writes != 0 ? "v=expanded-word" : ""))) {
+                (void)std::fprintf(stderr, "[FAIL] %s with v=%s: expansions=%zu writes=%zu\n",
+                                   expression.c_str(), initial != nullptr ? initial : "<unset>",
+                                   expansions, writes);
+            }
+        }
+    }
+}
+
+void test_default_workload(test_support::Counts& counts) {
+    ParameterExpansionEvaluator evaluator([](const std::string&) { return ""; }, nullptr,
+                                          [](const std::string&) { return false; }, nullptr);
+    const std::string expression = "v:-fallback";
+    counts.check(test_support::expect(evaluator.expand(expression) == "fallback",
+                                      "an unset parameter expands to its default"));
+    volatile size_t size = 0;
+    test_support::report_function_time("ParameterExpansionEvaluator::expand", "unset_default",
+                                       [&] { size = evaluator.expand(expression).size(); });
+    (void)size;
+}
+
+}  // namespace
+
+int main() {
+    test_support::Counts counts;
+    test_operand_selection(counts);
+    test_default_workload(counts);
+    counts.report();
+    return counts.failed == 0 ? 0 : 1;
+}

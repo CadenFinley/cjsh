@@ -55,6 +55,33 @@ performance comparisons need controlled, otherwise-idle environments.
 Run `python3 tests/time_startup_binaries.py --external` to measure elapsed time from launch to the first prompt input marker.
 The timer sends `exit 42` at the marker and checks the exit status.
 
+## Unit tests and function timings
+
+Run `ctest --preset release-unit` to run the unit suites serially and print their timings.
+The main CTest run also includes these suites. To select one suite, add `-R '^syntax_parser_tests$'`.
+Use `ctest --preset debug -L '^unit$'` to run the unit suites with AddressSanitizer.
+Each `CJSH_METRIC` line gives the function, workload, and nanoseconds per call.
+The timer reports the lowest average across three batches of at least 10 ms each.
+The timer samples the clock after every 64 calls to reduce clock overhead.
+The measurement includes result destruction and loop overhead. Correctness checks run outside the timer.
+
+After a successful release run, save the current measurements before running CTest again.
+
+```sh
+{
+    printf 'function,workload,ns_per_call\n'
+    sed -n 's/^CJSH_METRIC,//p' build/release/Testing/Temporary/LastTest.log | LC_ALL=C sort
+} > build/release/function-timings.csv
+```
+
+Download `function-timings-linux-gnu-x86_64` from a successful Linux x86-64 CI job to compare its CSV with another run.
+Compare the same workload, timer version, and build configuration on similar hardware.
+Runner load can affect the measurements.
+
+For another function, check its result before timing it. Pass a stable function name, workload name, and callable to `test_support::report_function_time`.
+Use names without commas. Prepare inputs outside the callable and consume the result inside it.
+Give new unit suites the `unit` label. Register timing suites with CTest's `RUN_SERIAL` property.
+
 ## Common commands
 
 ```bash
