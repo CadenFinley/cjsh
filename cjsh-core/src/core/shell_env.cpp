@@ -31,6 +31,7 @@
 
 #include <pwd.h>
 #include <sys/ioctl.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <csignal>
@@ -797,6 +798,35 @@ TemporaryEnvAssignmentScope::~TemporaryEnvAssignmentScope() {
         }
         sync_parser_env_var(shell_, it->name);
     }
+}
+
+namespace {
+const char* g_stack_base = nullptr;
+size_t g_stack_budget = 0;
+}  // namespace
+
+void record_stack_base(const void* base) {
+    g_stack_base = static_cast<const char*>(base);
+    struct rlimit limit{};
+    size_t size = 8U * 1024U * 1024U;
+    if (getrlimit(RLIMIT_STACK, &limit) == 0 && limit.rlim_cur != RLIM_INFINITY &&
+        limit.rlim_cur > 0) {
+        size = static_cast<size_t>(limit.rlim_cur);
+    }
+    // the main thread rarely gets more than this, even with a larger limit.
+    size = std::min<size_t>(size, 64U * 1024U * 1024U);
+    g_stack_budget = size / 4 * 3;
+}
+
+bool stack_nearly_exhausted() {
+    if (g_stack_base == nullptr) {
+        return false;
+    }
+    const char marker = 0;
+    const char* here = &marker;
+    // stacks grow down on the platforms cjsh supports.
+    const size_t used = here < g_stack_base ? static_cast<size_t>(g_stack_base - here) : 0;
+    return used > g_stack_budget;
 }
 
 bool exit_requested() {

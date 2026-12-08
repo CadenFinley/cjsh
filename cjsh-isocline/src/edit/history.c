@@ -1925,13 +1925,23 @@ static bool history_collect_disk_entries(history_t* h, history_list_t* list, boo
         return true;
     }
 
+    // open without blocking and check the opened file, so a FIFO put in place of
+    // the history file cannot hang the reader.
+    const int fd = open(h->fname, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) {
+        return errno == ENOENT;
+    }
     struct stat st;
-    if (stat(h->fname, &st) == 0 && !S_ISREG(st.st_mode)) {
+    const int fd_flags = fcntl(fd, F_GETFL);
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || fd_flags == -1 ||
+        fcntl(fd, F_SETFL, fd_flags & ~O_NONBLOCK) == -1) {
+        (void)close(fd);
         return false;
     }
-    FILE* f = fopen(h->fname, "r");
+    FILE* f = fdopen(fd, "r");
     if (f == NULL) {
-        return errno == ENOENT;
+        (void)close(fd);
+        return false;
     }
 
     stringbuf_t* sbuf = sbuf_new(h->mem);
@@ -1997,20 +2007,24 @@ static bool history_collect_disk_entries(history_t* h, history_list_t* list, boo
                 break;
             }
 
+            // every exit below must free the metadata that the header added.
             long pos_after_header = ftell(f);
             if (pos_after_header < 0) {
+                history_entry_clear(h, &entry);
                 success = false;
                 break;
             }
 
             int next_char = fgetc(f);
             if (next_char == EOF) {
+                history_entry_clear(h, &entry);
                 if (ferror(f)) {
                     success = false;
                 }
                 break;
             }
             if (next_char == '#') {
+                history_entry_clear(h, &entry);
                 if (fseek(f, pos_after_header, SEEK_SET) != 0) {
                     success = false;
                     break;
@@ -2019,6 +2033,7 @@ static bool history_collect_disk_entries(history_t* h, history_list_t* list, boo
                 continue;
             }
             if (ungetc(next_char, f) == EOF) {
+                history_entry_clear(h, &entry);
                 clearerr(f);
                 success = false;
                 break;

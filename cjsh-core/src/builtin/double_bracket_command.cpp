@@ -33,8 +33,8 @@
 #include "shell_env.h"
 #include "test_expression_utils.h"
 
+#include <regex.h>
 #include <cstring>
-#include <regex>
 #include <string>
 #include <vector>
 
@@ -99,12 +99,15 @@ int evaluate_expression(const std::vector<std::string>& tokens) {
         } else if (op == ">") {
             return std::strcoll(arg1.c_str(), arg2.c_str()) > 0 ? 0 : 1;
         } else if (op == "=~") {
-            try {
-                std::regex re(arg2);
-                return std::regex_search(arg1, re) ? 0 : 1;
-            } catch (const std::regex_error&) {
-                return 1;
+            // POSIX extended regular expressions, as bash uses. std::regex backtracks
+            // without bound on patterns such as (a|b)*c.
+            regex_t re;
+            if (regcomp(&re, arg2.c_str(), REG_EXTENDED | REG_NOSUB) != 0) {
+                return 2;
             }
+            const int matched = regexec(&re, arg1.c_str(), 0, nullptr, 0);
+            regfree(&re);
+            return matched == 0 ? 0 : 1;
         }
 
         auto numeric_result = test_expression_utils::evaluate_numeric_comparison(arg1, op, arg2);

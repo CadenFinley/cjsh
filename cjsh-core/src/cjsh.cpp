@@ -379,6 +379,8 @@ int run_cjsh(int argc, char* argv[]) {
 }  // namespace
 
 int main(int argc, char* argv[]) {
+    const char stack_base = 0;
+    cjsh_env::record_stack_base(&stack_base);
     // keep the invocation's local state inside the runner so it unwinds before
     // normal cleanup. explicit exit() calls reach the registered callback instead.
     const int exit_code = run_cjsh(argc, argv);

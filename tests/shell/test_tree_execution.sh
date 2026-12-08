@@ -116,6 +116,26 @@ else
     FAILED=$((FAILED + 1))
 fi
 
+# Recursion that would overflow the stack ends the command with an error instead,
+# like zsh's FUNCNEST. Adjacent ** components do not multiply the directory walk.
+for script in 'f() { f; echo in; }; f; echo after' 'e='"'"'eval "$e"'"'"'; eval "$e"; echo after' ". '$work/self-source.sh'; echo after"; do
+    printf '. "%s"\n' "$work/self-source.sh" > "$work/self-source.sh"
+    actual=$(perl -e 'alarm 120; exec @ARGV' "$CJSH_PATH" --no-config -c "$script" 2>&1)
+    status=$?
+    case $actual in
+        *"maximum nesting depth exceeded"*) [ "$status" -lt 128 ] && [ "$(printf '%s\n' "$actual" | wc -l | tr -d ' ')" = 1 ] && PASSED=$((PASSED + 1)) || { printf 'FAIL: nesting guard for %s: <%s> %s\n' "$script" "$actual" "$status"; FAILED=$((FAILED + 1)); } ;;
+        *) printf 'FAIL: nesting guard for %s: <%s> %s\n' "$script" "$actual" "$status"; FAILED=$((FAILED + 1)) ;;
+    esac
+done
+mkdir -p "$work/globstar/a/b/c/d/e" && : > "$work/globstar/a/b/c/d/e/zz"
+actual=$(cd "$work/globstar" && perl -e 'alarm 60; exec @ARGV' "$CJSH_PATH" --no-config -c 'shopt -s globstar; echo **/**/**/**/**/**/**/**/**/**/**/**/**/**/**/**/zz' 2>&1)
+if [ "$actual" = "a/b/c/d/e/zz" ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: repeated globstar produced <%s>\n' "$actual"
+    FAILED=$((FAILED + 1))
+fi
+
 # A nameref cycle longer than the resolver follows, and a subscript that names its
 # own nameref, must end with a warning instead of a stack overflow (native only).
 actual=$("$CJSH_PATH" --no-config -c 'i=0; while [ $i -lt 70 ]; do declare -n n$i=n$(( (i + 1) % 70 )); i=$((i + 1)); done; unset n0; n1=x; declare -A A; declare -n r='"'"'A[$r]'"'"'; printf "ok[%s]" "$r"' 2>/dev/null)

@@ -200,6 +200,12 @@ def check_prompt_values_are_literal(binary: str, root: Path) -> None:
     (head / ".git" / "HEAD").write_bytes(b"ref: refs/heads/x\x1b]0;T\x07[u]U\n")
     check_literal_prompt(binary, root, head, "\\g> ", b"x^[]0;T^G[u]U", raw=b"\x1b]0;T")
 
+    # A FIFO as HEAD must not block the prompt.
+    fifo_repo = root / "fifo-head"
+    (fifo_repo / ".git").mkdir(parents=True)
+    os.mkfifo(fifo_repo / ".git" / "HEAD")
+    check_literal_prompt(binary, root, fifo_repo, "\\g[\\W]> ", b"[fifo-head]> ")
+
     # A width larger than the terminal is limited to the terminal width.
     check_literal_prompt(binary, root, root, "[width=99999999999]w[/]> ", b"w")
 

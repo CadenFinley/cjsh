@@ -29,18 +29,20 @@
 #include "prompt.h"
 #include <sys/types.h>
 
+#include <fcntl.h>
 #include <pwd.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <algorithm>
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <cstdio>
 #include <ctime>
 #include <filesystem>
-#include <fstream>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -421,15 +423,37 @@ std::string get_terminal_name() {
     return name;
 }
 
-std::optional<std::filesystem::path> git_dir_from_worktree_file(
-    const std::filesystem::path& candidate, const std::filesystem::path& base) {
-    std::ifstream file(candidate);
-    if (!file.is_open()) {
+// read the first line of a small regular file. a repository's git files are untrusted,
+// so never block on a FIFO or device, and never read more than a few kilobytes.
+std::optional<std::string> read_git_file_line(const std::filesystem::path& path) {
+    const int fd = open(path.c_str(), O_RDONLY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC);
+    if (fd < 0) {
         return std::nullopt;
     }
-    std::string line;
-    (void)std::getline(file, line);
-    line = string_utils::trim_ascii_whitespace_copy(line);
+    struct stat status{};
+    std::optional<std::string> line;
+    if (fstat(fd, &status) == 0 && S_ISREG(status.st_mode)) {
+        char buffer[4096];
+        ssize_t count = 0;
+        do {
+            count = read(fd, buffer, sizeof(buffer));
+        } while (count < 0 && errno == EINTR);
+        if (count >= 0) {
+            line.emplace(buffer, static_cast<size_t>(count));
+            line->erase(std::min(line->find('\n'), line->size()));
+        }
+    }
+    (void)close(fd);
+    return line;
+}
+
+std::optional<std::filesystem::path> git_dir_from_worktree_file(
+    const std::filesystem::path& candidate, const std::filesystem::path& base) {
+    auto first_line = read_git_file_line(candidate);
+    if (!first_line) {
+        return std::nullopt;
+    }
+    std::string line = string_utils::trim_ascii_whitespace_copy(*first_line);
     constexpr std::string_view kPrefix = "gitdir:";
     if (line.rfind(kPrefix, 0) != 0) {
         return std::nullopt;
@@ -482,13 +506,11 @@ std::optional<GitDirInfo> find_git_directory(const std::filesystem::path& start)
 }
 
 std::string read_git_head(const std::filesystem::path& git_dir) {
-    std::ifstream head_file(git_dir / "HEAD");
-    if (!head_file.is_open()) {
+    auto first_line = read_git_file_line(git_dir / "HEAD");
+    if (!first_line) {
         return {};
     }
-    std::string line;
-    (void)std::getline(head_file, line);
-    line = string_utils::trim_ascii_whitespace_copy(line);
+    std::string line = string_utils::trim_ascii_whitespace_copy(*first_line);
     if (line.empty()) {
         return {};
     }

@@ -112,6 +112,12 @@ std::vector<std::string> exported_variable_names();
 std::string quote_shell_value(const std::string& value);
 
 bool exit_requested();
+
+// Record the main thread's stack position. Call it once, at the start of main.
+void record_stack_base(const void* base);
+// True when nested functions, eval, or source have used most of the main stack.
+// Other shells crash with a stack overflow here. cjsh stops the command instead.
+bool stack_nearly_exhausted();
 void request_exit();
 void clear_exit_request();
 // A fatal script error terminates a noninteractive shell in both dialects.

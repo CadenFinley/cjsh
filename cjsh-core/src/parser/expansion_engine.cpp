@@ -193,6 +193,11 @@ void append_component(ParsedGlobPattern& pattern, std::string component) {
     if (component.empty()) {
         return;
     }
+    // adjacent ** components match the same paths as one, and each one multiplies
+    // the directory walk, so keep only the first.
+    if (component == "**" && !pattern.components.empty() && pattern.components.back().is_globstar) {
+        return;
+    }
     GlobComponent parsed_component;
     parsed_component.text = std::move(component);
     parsed_component.is_globstar = parsed_component.text == "**";

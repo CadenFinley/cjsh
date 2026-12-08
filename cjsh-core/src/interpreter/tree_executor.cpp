@@ -1426,6 +1426,9 @@ int ShellScriptInterpreter::execute_conditional(const std::vector<syntax::Word>&
 }
 
 int ShellScriptInterpreter::execute_eval(const std::string& source) {
+    if (cjsh_env::stack_nearly_exhausted()) {
+        throw std::runtime_error("eval: maximum nesting depth exceeded");
+    }
     ++eval_execution_depth;
     struct EvalScope {
         size_t& depth;

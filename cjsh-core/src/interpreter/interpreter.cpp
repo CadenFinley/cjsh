@@ -200,7 +200,9 @@ int ShellScriptInterpreter::handle_runtime_exception(const std::runtime_error& e
 
     std::string message = strip_cjsh_prefix(raw_message);
     int status = 2;
+    // too deep a nesting aborts the whole command, as in bash and zsh.
     if (message.find("parameter expansion error:") != std::string::npos ||
+        message.find(": maximum nesting depth exceeded") != std::string::npos ||
         (shell && shell->get_shell_option(ShellOption::Nounset) &&
          message.find(": parameter not set") != std::string::npos)) {
         g_parameter_expansion_fatal_error = true;
@@ -323,6 +325,11 @@ int ShellScriptInterpreter::execute_function_call(const std::vector<std::string>
     auto function_it = functions.find(expanded_args[0]);
     if (function_it == functions.end()) {
         return set_last_status(127);
+    }
+
+    // stop runaway recursion before it overflows the stack, as zsh's FUNCNEST does.
+    if (cjsh_env::stack_nearly_exhausted()) {
+        throw std::runtime_error(expanded_args[0] + ": maximum nesting depth exceeded");
     }
 
     // keep the active definition alive if the body unsets or redefines itself.

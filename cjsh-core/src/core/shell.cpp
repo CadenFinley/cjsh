@@ -44,6 +44,7 @@
 #include <memory>
 #include <optional>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <system_error>
 #include <unordered_map>
@@ -463,6 +464,9 @@ int Shell::execute_prepared_command(cjsh_env::PreparedCommand command) {
 int Shell::execute_script_file(const std::filesystem::path& path, bool optional) {
     if (!interpreter) {
         print_error({ErrorType::FATAL_ERROR, "", "shell not initialized properly", {}});
+    }
+    if (cjsh_env::stack_nearly_exhausted()) {
+        throw std::runtime_error("source: maximum nesting depth exceeded");
     }
 
     // Keep symlink and parent components together so the OS resolves them in order.

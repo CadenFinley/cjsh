@@ -378,6 +378,15 @@ fi
 rm -f "$TEMP_FILE"
 rm -rf "$TEMP_DIR"
 
+# =~ uses POSIX extended regular expressions: no unbounded backtracking, and an
+# invalid expression returns 2, as in bash. Without the alarm a hang ends the suite.
+OUT=$(perl -e 'alarm 30; exec @ARGV' "$CJSH_PATH" -c 's=$(printf "a%.0s" $(seq 30000)); [[ $s =~ (a|b)*c ]]; r1=$?; re="(a"; [[ abc =~ $re ]]; r2=$?; [[ abc =~ ^a(b)c$ ]]; echo "$r1 $r2 $?"' 2>/dev/null)
+if [ "$OUT" = "1 2 0" ]; then
+    pass_test "=~ uses POSIX extended regular expressions"
+else
+    fail_test "=~ regular expressions (got '$OUT')"
+fi
+
 echo
 echo "Double Bracket Test Summary:"
 echo "Passed: $TESTS_PASSED"
