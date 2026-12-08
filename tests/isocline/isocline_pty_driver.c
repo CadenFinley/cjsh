@@ -713,6 +713,7 @@ static int run_case(const char* scenario) {
         (strncmp(scenario, "typeahead_", 10) == 0 ||
          strncmp(scenario, "input_scrollbar_", 16) == 0 ||
          strcmp(scenario, "multiline_ctrl_j_insert_newline") == 0 ||
+         strcmp(scenario, "paste_linefeed_binding") == 0 ||
          strcmp(scenario, "multiline_backslash_continuation") == 0 ||
          strcmp(scenario, "multiline_backslash_continuation_retained") == 0 ||
          strcmp(scenario, "multiline_auto_continuation_indent") == 0 ||
@@ -775,7 +776,15 @@ static int run_case(const char* scenario) {
     bool external_pre_prompt_output = false;
     bool typeahead_two_readlines = false;
     const bool capture_typeahead_from_pty = (strncmp(scenario, "typeahead_capture_", 18) == 0);
-    if (strncmp(scenario, "menu_dismiss_", 13) == 0) {
+    if (strcmp(scenario, "paste_tab_binding") == 0) {
+        if (!ic_bind_key(IC_KEY_TAB, IC_KEY_ACTION_NONE)) {
+            return 6;
+        }
+    } else if (strcmp(scenario, "paste_linefeed_binding") == 0) {
+        if (!ic_bind_key(IC_KEY_LINEFEED, IC_KEY_ACTION_NONE)) {
+            return 6;
+        }
+    } else if (strncmp(scenario, "menu_dismiss_", 13) == 0) {
         if (strstr(scenario, "_multiline_prompt") != NULL) {
             prompt_text = "MENU-BASE-TOP\nMENU-BASE-MIDDLE\npty";
             inline_right_text = "MENU-BASE-RIGHT";
@@ -1419,6 +1428,7 @@ static int run_case(const char* scenario) {
                strcmp(scenario, "completion_single_tab") == 0 ||
                strcmp(scenario, "completion_single_then_type") == 0 ||
                strcmp(scenario, "completion_no_match") == 0 ||
+               strcmp(scenario, "paste_tab_undo") == 0 ||
                strcmp(scenario, "completion_dual_common_prefix") == 0 ||
                strcmp(scenario, "completion_dual_footer") == 0) {
         if (strcmp(scenario, "completion_single_tab") == 0 ||

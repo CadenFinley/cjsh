@@ -1680,9 +1680,6 @@ static char* history_read_entry(history_t* h, FILE* f, stringbuf_t* sbuf) {
     if (sbuf_len(sbuf) == 0) {
         return mem_strdup(h->mem, "");
     }
-    if (sbuf_string(sbuf)[0] == '#') {
-        return NULL;
-    }
     return history_entry_dup_trimmed(h->mem, sbuf_string(sbuf));
 }
 

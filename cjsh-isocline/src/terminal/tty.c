@@ -125,6 +125,7 @@ struct tty_s {
     // Set on SIGCONT: redraw even at the same size. Keep new fields at the end: tests
     // mirror the first fields of this struct.
     volatile sig_atomic_t redraw_request;
+    bool paste_cr_pending;
 };
 
 #if !defined(_WIN32)
@@ -392,6 +393,18 @@ static bool tty_read_timeout_code(tty_t* tty, long timeout_ms, code_t* code) {
             return false;
         }
 
+        if (tty->paste_mode) {
+            if (tty->paste_cr_pending) {
+                tty->paste_cr_pending = false;
+                if (c == '\n') {
+                    continue;
+                }
+            }
+            if (c == '\r') {
+                tty->paste_cr_pending = true;
+            }
+        }
+
         if (c == KEY_ESC) {
             *code = tty_read_esc(tty, tty->esc_initial_timeout, tty->esc_timeout);
             // A discarded terminal response is not a NUL key. In particular,
@@ -411,9 +424,11 @@ static bool tty_read_timeout_code(tty_t* tty, long timeout_ms, code_t* code) {
 
         if (*code == IC_KEY_PASTE_START) {
             tty->paste_mode = true;
+            tty->paste_cr_pending = false;
             debug_msg("tty: entering paste mode\n");
         } else if (*code == IC_KEY_PASTE_END) {
             tty->paste_mode = false;
+            tty->paste_cr_pending = false;
             debug_msg("tty: exiting paste mode\n");
         }
 

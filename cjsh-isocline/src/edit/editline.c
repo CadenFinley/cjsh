@@ -4530,6 +4530,15 @@ edit_loop_entry:
                 continue;
             }
 
+            if (eb.refresh_suppressed && (c == KEY_TAB || c == KEY_LINEFEED)) {
+                if (c == KEY_TAB) {
+                    edit_insert_char(env, &eb, '\t');
+                } else if (!env->singleline_only) {
+                    edit_insert_char(env, &eb, '\n');
+                }
+                continue;
+            }
+
             ssize_t scrollbar_row = eb.cur_row;
             if (edit_scrollbar_event(env, &eb, &eb.input_scrollbar, c,
                                      eb.mouse_reporting_enabled && env->show_scrollbars,

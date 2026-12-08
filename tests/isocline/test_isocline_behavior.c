@@ -912,6 +912,58 @@ static bool test_history_dedup_snapshot(void) {
     return true;
 }
 
+static bool test_history_leading_hash_entry_persistence(void) {
+    alloc_t* mem = test_allocator();
+    EXPECT_TRUE(mem != NULL, "history test allocator should exist");
+
+    const char* history_path = "./isocline_history_leading_hash.log";
+    (void)remove(history_path);
+    history_t* writer = history_new(mem);
+    EXPECT_TRUE(writer != NULL, "history writer should exist");
+    history_load_from(writer, history_path, 16);
+
+    const ic_history_metadata_t metadata[] = {{"code", "0"}};
+    const char* command = "#!/usr/bin/env cjsh\nprintf shebang";
+    EXPECT_TRUE(history_push_with_metadata(writer, command, metadata, 1),
+                "shebang command should persist with metadata");
+    EXPECT_TRUE(history_push(writer, "printf later"),
+                "later command should preserve the shebang entry");
+    history_free(writer);
+
+    history_t* reader = history_new(mem);
+    EXPECT_TRUE(reader != NULL, "history reader should exist");
+    history_load_from(reader, history_path, 16);
+    history_snapshot_t snap = {0};
+    EXPECT_TRUE(history_snapshot_load(reader, &snap, false),
+                "history snapshot should reload both commands");
+    EXPECT_TRUE(history_snapshot_count(&snap) == 2,
+                "history should retain both entries after reread");
+
+    bool found_shebang = false;
+    bool found_later = false;
+    for (ssize_t i = 0; i < history_snapshot_count(&snap); ++i) {
+        const history_entry_t* entry = history_snapshot_get(&snap, i);
+        if (entry == NULL) {
+            continue;
+        }
+        if (strcmp(entry->command, command) == 0) {
+            found_shebang = true;
+            EXPECT_STREQ(history_entry_get_metadata(entry, "code"), "0",
+                         "metadata comment should remain attached to the shebang command");
+        }
+        if (strcmp(entry->command, "printf later") == 0) {
+            found_later = true;
+        }
+    }
+    EXPECT_TRUE(found_shebang, "history should retain a command that starts with a hash");
+    EXPECT_TRUE(found_later, "history should retain the command after the shebang entry");
+
+    history_snapshot_free(reader, &snap);
+    history_free(reader);
+    (void)remove(history_path);
+    return true;
+}
+
 static bool test_history_snapshot_search_consistency(void) {
     alloc_t* mem = test_allocator();
     EXPECT_TRUE(mem != NULL, "history test allocator should exist");
@@ -5018,6 +5070,7 @@ static const test_case_t kTests[] = {
     {"continuation_callback_registration", test_continuation_callback_registration},
     {"completion_generation_and_apply", test_completion_generation_and_apply},
     {"history_dedup_snapshot", test_history_dedup_snapshot},
+    {"history_leading_hash_entry_persistence", test_history_leading_hash_entry_persistence},
     {"history_snapshot_search_consistency", test_history_snapshot_search_consistency},
     {"history_directory_scope", test_history_directory_scope},
     {"history_fuzzy_case_toggle", test_history_fuzzy_case_toggle},

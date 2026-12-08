@@ -4317,6 +4317,55 @@ def main() -> int:
     )
     assert_case(
         binary,
+        "bracketed_paste_crlf",
+        "multiline_ctrl_j_insert_newline",
+        bp_start + b"one\r\ntwo" + bp_end + b"\r",
+        "one\ntwo",
+    )
+    assert_case(
+        binary,
+        "bracketed_paste_lf",
+        "multiline_ctrl_j_insert_newline",
+        bp_start + b"one\ntwo" + bp_end + b"\r",
+        "one\ntwo",
+    )
+    assert_case(
+        binary,
+        "bracketed_paste_separate_segments_keep_newlines",
+        "multiline_ctrl_j_insert_newline",
+        bp_start + b"one\r" + bp_end + bp_start + b"\ntwo" + bp_end + b"\r",
+        "one\n\ntwo",
+    )
+    assert_case(
+        binary,
+        "bracketed_paste_tabbed_heredoc",
+        "multiline_ctrl_j_insert_newline",
+        bp_start + b"cat <<-EOF\n\tVALUE\n\tEOF" + bp_end + b"\r",
+        "cat <<-EOF\n\tVALUE\n\tEOF",
+    )
+    assert_case(
+        binary,
+        "bracketed_paste_tab_supports_undo",
+        "paste_tab_undo",
+        bp_start + b"a\tb" + bp_end + b"\x1aX\r",
+        "a\tX",
+    )
+    assert_case(
+        binary,
+        "bracketed_paste_tab_ignores_binding",
+        "paste_tab_binding",
+        bp_start + b"a\tb" + bp_end + b"\r",
+        "a\tb",
+    )
+    assert_case(
+        binary,
+        "bracketed_paste_linefeed_ignores_binding",
+        "paste_linefeed_binding",
+        bp_start + b"one\ntwo" + bp_end + b"\r",
+        "one\ntwo",
+    )
+    assert_case(
+        binary,
         "bracketed_paste_multiline_multi_cr",
         "multiline_ctrl_j_insert_newline",
         bp_start + b"a\rb\rc" + bp_end + b"\r",

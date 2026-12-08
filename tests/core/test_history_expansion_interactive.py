@@ -213,6 +213,16 @@ class HistoryExpansionTests(unittest.TestCase):
         self.assertEqual(self.command(session, pasted), "NON_DIGIT\n")
         self.assertEqual(self.records(), [pasted.replace("\n", "\\n")])
 
+    def test_pasted_script_preserves_tabs_line_breaks_and_history(self):
+        session = self.session()
+        pasted = "#!/usr/bin/env cjsh\r\ncat <<-'END'\r\n\tPASTED\r\n\tEND"
+        self.assertEqual(self.command(session, pasted), "PASTED\n")
+        self.command(session, "echo NEXT")
+        self.assertEqual(
+            self.records(),
+            ["\\x23!/usr/bin/env cjsh\\ncat <<-'END'\\n\\tPASTED\\n\\tEND", "echo NEXT"],
+        )
+
     def test_heredoc_replays_as_one_history_event(self):
         session = self.session()
         command = "cat <<'HISTORY_END'\nfirst line\n\nlast line\nHISTORY_END"
