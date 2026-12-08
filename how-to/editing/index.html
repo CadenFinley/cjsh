@@ -970,7 +970,8 @@ as <code>$1</code> and in <code>CJSH_STATUS_INPUT</code>, and sets <code>CJSH_ST
   the terminal can select text.</li>
 </ul>
 <p><code>F2</code> toggles mouse clicking for the current prompt only. Completion, history, and palette menus
-capture the mouse in every mode except <code>all-off</code>.</p>
+capture the mouse in every mode except <code>all-off</code>.
+Menus ignore wheel events that would move the selection past either end of the list.</p>
 <h2 id="key-bindings">Key bindings</h2>
 <p>Two profiles ship:</p>
 <ul>
