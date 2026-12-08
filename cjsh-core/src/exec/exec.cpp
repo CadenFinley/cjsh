@@ -1496,7 +1496,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
         }
         if (cmd_start_idx >= original_arg_count) {
             apply_assignments_to_shell_env(env_assignments);
-            if (config::is_posix_mode()) {
+            if (!cmd.redirection_order.empty() || !cmd.process_substitutions.empty()) {
                 const int status =
                     run_with_command_redirections(cmd, [] { return 0; }, "assignment", false);
                 set_last_pipeline_statuses({status});

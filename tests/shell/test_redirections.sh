@@ -89,5 +89,14 @@ if [ "$STATUS" -ne 0 ] || [ "$HERE_OUTPUT" != "$HERE_EXPECTED" ]; then
 fi
 echo "PASS: here-string preserves literal value bytes"
 
+EMPTY_COMMAND_FILE="$TMPDIR/empty-command.txt"
+"$CJSH_PATH" --no-config -c "x=''; \$x > '$EMPTY_COMMAND_FILE'"
+STATUS=$?
+if [ "$STATUS" -ne 0 ] || [ ! -f "$EMPTY_COMMAND_FILE" ]; then
+    echo "FAIL: redirection on an empty expanded command (status=$STATUS)"
+    exit 1
+fi
+echo "PASS: redirection on an empty expanded command"
+
 echo "PASS"
 exit 0
