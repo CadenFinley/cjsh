@@ -911,8 +911,12 @@ Press <code>Right</code> (or <code>End</code>) to accept the hint. Hints appear 
 </span><span id="__span-3-2"><a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>cjshopt<span class="w"> </span>hint-delay<span class="w"> </span>&lt;milliseconds<span class="p">|</span>status&gt;
 </span></code></pre></div>
 <h2 id="history">History</h2>
-<p>History persists across sessions in <code>~/.cache/cjsh/history.txt</code>, with duplicates suppressed and
-each entry tagged with its exit status and duration.</p>
+<p>The default history file is <code>~/.cache/cjsh/history.txt</code>. Each entry records its exit status and duration.
+Set <code>HISTFILE</code> to select a file when <code>CJSH_HISTORY_FILE</code> is unset.
+Set <code>HISTSIZE</code> to limit the number of entries. A value of zero disables history storage.</p>
+<p>The editor suppresses duplicate entries by default. Set <code>HISTCONTROL</code> to change which entries it records.
+<code>ignorespace</code> skips commands with a leading space. <code>ignoredups</code> suppresses duplicate entries.
+<code>ignoreboth</code> applies both rules. <code>HISTIGNORE</code> accepts a colon-separated list of shell patterns.</p>
 <ul>
 <li><code>Up</code>/<code>Down</code> move through history when the cursor is at the end of the buffer.</li>
 <li><code>Shift+Up</code>/<code>Shift+Down</code> move through history from any cursor position.</li>
@@ -1129,7 +1133,7 @@ Emacs profile; it is not a modal Vi mode.</p>
 <h2 id="turning-features-down">Turning features down</h2>
 <p>If you want a plainer shell, start with fewer extras:</p>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-12-1"><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a>cjsh<span class="w"> </span>--minimal<span class="w">   </span><span class="c1"># no colors, completions, highlighting, smart cd, rc sourcing, hints, and more</span>
-</span><span id="__span-12-2"><a id="__codelineno-12-2" name="__codelineno-12-2" href="#__codelineno-12-2"></a>cjsh<span class="w"> </span>--secure<span class="w">    </span><span class="c1"># skip startup files, history persistence, and smart cd</span>
+</span><span id="__span-12-2"><a id="__codelineno-12-2" name="__codelineno-12-2" href="#__codelineno-12-2"></a>cjsh<span class="w"> </span>--secure<span class="w">    </span><span class="c1"># skip startup files, history, the cache, and smart cd</span>
 </span><span id="__span-12-3"><a id="__codelineno-12-3" name="__codelineno-12-3" href="#__codelineno-12-3"></a>cjsh<span class="w"> </span>--posix<span class="w">     </span><span class="c1"># strict POSIX.1-2024 language mode</span>
 </span></code></pre></div>
 <p>Individual features can also be turned off with <code>cjshopt</code> or the matching startup flag. The

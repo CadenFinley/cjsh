@@ -918,7 +918,9 @@ scripts, so edit them directly.</p>
 <li><code>--no-config</code> skips automatic startup and logout files entirely.</li>
 <li><code>--no-source</code> (<code>-N</code>) skips only the interactive rc file.</li>
 </ul>
-<p>Persistent state such as history and generated completions lives under <code>~/.cache/cjsh/</code>.</p>
+<p>An absolute <code>XDG_CONFIG_HOME</code> changes the alternate startup file directory to <code>$XDG_CONFIG_HOME/cjsh/</code>.
+An absolute <code>XDG_CACHE_HOME</code> changes the cache directory to <code>$XDG_CACHE_HOME/cjsh/</code>.
+The default cache directory is <code>~/.cache/cjsh/</code>. It contains history and generated completions.</p>
 <h2 id="next-step">Next step</h2>
 <p>Continue with <a href="../using-cjsh/">Using cjsh</a> to learn the prompt, completions, history, and the
 shortcuts that make the shell feel like cjsh rather than plain <code>sh</code>.</p>

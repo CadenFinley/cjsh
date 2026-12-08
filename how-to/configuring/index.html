@@ -1210,10 +1210,21 @@ Both are ignored under <code>--minimal</code>, <code>--secure</code>, and <code>
 </span></code></pre></div>
 <h2 id="turning-configuration-off">Turning configuration off</h2>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-14-1"><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a>cjsh<span class="w"> </span>--minimal<span class="w">   </span><span class="c1"># no colors, completions, highlighting, smart cd, rc sourcing, hints, and more</span>
-</span><span id="__span-14-2"><a id="__codelineno-14-2" name="__codelineno-14-2" href="#__codelineno-14-2"></a>cjsh<span class="w"> </span>--secure<span class="w">    </span><span class="c1"># skip startup files, history persistence, and smart cd</span>
+</span><span id="__span-14-2"><a id="__codelineno-14-2" name="__codelineno-14-2" href="#__codelineno-14-2"></a>cjsh<span class="w"> </span>--secure<span class="w">    </span><span class="c1"># skip startup files, history, the cache, and smart cd</span>
 </span><span id="__span-14-3"><a id="__codelineno-14-3" name="__codelineno-14-3" href="#__codelineno-14-3"></a>cjsh<span class="w"> </span>--no-config<span class="w"> </span><span class="c1"># skip automatic startup and logout files entirely</span>
 </span><span id="__span-14-4"><a id="__codelineno-14-4" name="__codelineno-14-4" href="#__codelineno-14-4"></a>cjsh<span class="w"> </span>--no-source<span class="w"> </span><span class="c1"># skip only ~/.cjshrc</span>
 </span></code></pre></div>
+<p><code>--secure</code> does these things:</p>
+<ul>
+<li>It skips <code>~/.cjshenv</code>, <code>~/.cjprofile</code>, <code>~/.cjshrc</code>, and <code>~/.cjlogout</code>.</li>
+<li>It turns off history, history expansion, completion learning, and smart cd. The shell does not read
+  or write the history file, and it does not create the cache directory.</li>
+<li>It ignores <code>command_not_found_handler</code>, <code>cjshexit</code>, <code>PROMPT_COMMAND</code>, <code>CJSH_MAN_PATH</code>, and
+  <code>CJSH_ERROR_LOG</code>. It does not choose an interpreter from a file extension.</li>
+<li>It takes priority over <code>-H</code> and <code>--script-extension-interpreter</code>, in any order.</li>
+</ul>
+<p><code>--secure</code> is not a sandbox. Commands that you run still have your permissions. See
+<a href="https://github.com/CadenFinley/CJsShell/blob/master/SECURITY.md">SECURITY.md</a>.</p>
 
 
 

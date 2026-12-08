@@ -660,7 +660,7 @@ is the source of truth for the extensions that are intentionally supported.</p>
 <tr>
 <td>ANSI-C quoting</td>
 <td>POSIX.1-2024</td>
-<td><code>$'…'</code> decodes escapes such as <code>\n</code>, <code>\t</code>, <code>\e</code>, <code>\x41</code>, <code>\101</code>, <code>\'</code>, and <code>\cA</code> in the native dialect and in POSIX mode. The <code>$</code> that ends <code>$$</code> does not start one, so <code>$$'x'</code> is the process ID followed by <code>x</code>.</td>
+<td><code>$'…'</code> decodes escapes such as <code>\n</code>, <code>\t</code>, <code>\e</code>, <code>\x41</code>, <code>\101</code>, <code>\u00e9</code>, <code>\U0001F600</code>, <code>\'</code>, and <code>\cA</code> in the native dialect and in POSIX mode. The <code>$</code> that ends <code>$$</code> does not start one, so <code>$$'x'</code> is the process ID followed by <code>x</code>.</td>
 </tr>
 <tr>
 <td>Brace range strides</td>
@@ -701,8 +701,24 @@ In a native string comparison, <code>[[ $name == "a*" ]]</code> compares against
 An unquoted <code>a*</code> matches a shell pattern.</p>
 <p>Both dialects expand substitutions inside arithmetic expressions before calculating the result.
 For example, <code>value=$(( $(printf 6; exit 7) + 1 ))</code> sets <code>value</code> to <code>7</code> and returns status 7.
-In a native array literal, <code>values=(")" "" "two words")</code> preserves all three elements.</p>
-<p>Both dialects set <code>PPID</code> to the parent process ID at shell startup. A subshell retains that value.</p>
+Arithmetic follows the operators, precedence, and integer forms of bash, in both dialects:</p>
+<ul>
+<li>Integers can be decimal, octal with a leading <code>0</code>, hexadecimal with <code>0x</code>, or <code>base#digits</code>
+  for bases 2 to 64.</li>
+<li>A variable's value is evaluated as an expression, so <code>x=1+2; echo $((x*2))</code> prints <code>6</code>.</li>
+<li><code>&amp;&amp;</code>, <code>||</code>, and <code>?:</code> do not evaluate, or assign in, the operand that they do not use.</li>
+<li>An invalid digit, operator, or operand is an error with status 2.
+In a native array literal, <code>values=(")" "" "two words")</code> preserves all three elements.</li>
+</ul>
+<p>Both dialects set <code>PPID</code> to the parent process ID at shell startup. A subshell retains that value.
+<code>$_</code> holds the last argument of the previous foreground simple command.
+In native mode, <code>~+</code> expands to <code>PWD</code> and <code>~-</code> expands to <code>OLDPWD</code> when those variables exist.
+<code>RANDOM</code> and <code>SECONDS</code> are ordinary variables. The shell does not generate values for them.</p>
+<p>In both dialects, <code>eval</code> and <code>unset</code> succeed with no operands. They accept <code>--</code> before their operands.
+Use <code>printf -- FORMAT</code> to end option parsing. The <code>%c</code> conversion prints the first character of its operand.
+<code>set -</code> disables tracing and verbose mode. Operands after <code>set -</code> replace the positional parameters.
+<code>kill -l 130</code> prints <code>INT</code>. Use <code>--</code> to end option parsing in <code>kill</code>.
+<code>jobs</code> prints nothing when no jobs exist. <code>export NAME</code> can export a readonly variable.</p>
 <h2 id="script-error-rules">Script error rules</h2>
 <p>A runtime diagnostic identifies the input and the command's line. Lines start at one.
 For sourced files, the location uses the source path. For <code>eval</code>, lines count from the start of its argument.</p>
@@ -770,9 +786,16 @@ in <code>--posix</code> mode.</p>
 <p><code>exit</code> asks for confirmation only in an interactive top-level shell. A script or a
 subshell exits immediately, also when background jobs run.</p>
 <p>When you invoke a <code>.cjsh</code> script as a command, CJSH passes the command arguments
-to a new shell. The script can exit without ending the caller.</p>
+to a new shell. The script can exit without ending the caller. The command name must
+contain a <code>/</code>, such as <code>./setup.cjsh</code>. Like other shells, CJSH does not run a file
+from the current directory for a bare name such as <code>setup.cjsh</code>. A script without
+the <code>.cjsh</code> extension runs in CJSH only when its <code>#!</code> line names <code>cjsh</code> as the
+interpreter, directly or through <code>env</code>.</p>
 <p><code>fc</code> reads, edits, and replays history only in an interactive shell. Its explicit
-<code>-c</code> and <code>--command</code> forms remain available in non-interactive shells.</p>
+<code>-c</code> and <code>--command</code> forms remain available in non-interactive shells.
+A negative history number counts back from the current entry. Use <code>fc -e -</code> to replay without an editor.
+<code>command -v</code> reports functions, aliases, builtins, keywords, and executable paths.
+<code>getopts</code> sets the result to <code>?</code> for an invalid option and allows the option loop to continue.</p>
 <p>History expansion uses the shell grammar inside backquotes.
 In <code>echo `ls # it's` !!</code>, the apostrophe belongs to the comment, and cjsh expands the final <code>!!</code>.
 An unmatched apostrophe inside backquotes also leaves later history events active.
@@ -815,6 +838,8 @@ the same name until the declaring function returns.</p>
   on Bash or Zsh producing the same enumeration order.</li>
 <li>cjsh supports its native dialect and strict POSIX mode. It does not provide a Bash
   compatibility mode. The <code>shopt</code> registry is deliberately limited; unknown options fail.</li>
+<li>Native <code>printf -v NAME</code> assigns formatted text to a variable. Native <code>read -a NAME</code> assigns fields to an array.</li>
+<li>CJSH does not support the Bash integer or case-conversion attributes <code>declare -i</code>, <code>declare -l</code>, and <code>declare -u</code>.</li>
 <li>Zsh-only parameter modifiers, glob qualifiers, option dialect, modules, and completion language
   are outside the supported extensions listed above.</li>
 </ul>
