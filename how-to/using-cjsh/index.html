@@ -891,7 +891,7 @@ fuzzy and case-insensitive by default, so <code>gti</code> can still find <code>
 <p>Completion menus show a preview of the selected command when previews are enabled, and the
 selected entry can be styled with the same syntax highlighter used for the command line.</p>
 <p>Common completion options:</p>
-<div class="language-bash highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>cjshopt<span class="w"> </span>completion-preview<span class="w"> </span>on<span class="p">|</span>off<span class="p">|</span>status<span class="w">       </span><span class="c1"># preview the selected command (default on)</span>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>cjshopt<span class="w"> </span>completion-preview<span class="w"> </span>off<span class="p">|</span>lines<span class="p">|</span>status<span class="w">    </span><span class="c1"># limit preview rows (default off)</span>
 </span><span id="__span-2-2"><a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>cjshopt<span class="w"> </span>completion-case<span class="w"> </span>on<span class="p">|</span>off<span class="p">|</span>status<span class="w">          </span><span class="c1"># case-sensitive matching (default off)</span>
 </span><span id="__span-2-3"><a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>cjshopt<span class="w"> </span>completion-spell<span class="w"> </span>on<span class="p">|</span>off<span class="p">|</span>status<span class="w">         </span><span class="c1"># spell correction (default on)</span>
 </span><span id="__span-2-4"><a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a>cjshopt<span class="w"> </span>completion-spell-enter<span class="w"> </span>on<span class="p">|</span>off<span class="p">|</span>status<span class="w">   </span><span class="c1"># correct a unique misspelling on Enter (default off)</span>
@@ -899,6 +899,10 @@ selected entry can be styled with the same syntax highlighter used for the comma
 </span><span id="__span-2-6"><a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a>cjshopt<span class="w"> </span>completion-auto-menu<span class="w"> </span>on<span class="p">|</span>off<span class="p">|</span>status<span class="w">     </span><span class="c1"># show passive suggestions while typing (default off)</span>
 </span><span id="__span-2-7"><a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a>cjshopt<span class="w"> </span>set-completion-max<span class="w"> </span>&lt;number<span class="p">|</span>default<span class="p">|</span>status&gt;
 </span></code></pre></div>
+<p>Run <code>cjshopt completion-preview 3</code> to show up to three terminal rows of the selected completion.
+Use <code>off</code> to disable the preview. Use <code>status</code> to check the current setting.
+Wrapped lines count toward the limit. The terminal can limit either preview to fewer rows.
+The value <code>on</code> uses the available rows.</p>
 <p>Add any <code>cjshopt</code> line to <code>~/.cjshrc</code> to keep it between sessions.</p>
 <h3 id="inline-hints">Inline hints</h3>
 <p>When exactly one completion is possible, cjsh shows the rest of the word as dimmed ghost text.
@@ -919,6 +923,12 @@ each entry tagged with its exit status and duration.</p>
 <h3 id="fuzzy-search">Fuzzy search</h3>
 <p>Press <code>Ctrl+R</code> or <code>Ctrl+S</code> to open fuzzy history search. Type to filter, use <code>Up</code>/<code>Down</code> to select,
 then press <code>Enter</code> to run the command or <code>Tab</code> to load it for editing. <code>Esc</code> cancels.</p>
+<p>History search truncates commands that exceed one row by default. Run <code>cjshopt history-preview 3</code>
+to show up to three terminal rows of the selected command. Use <code>off</code> to disable the preview.
+Use <code>status</code> to check the current setting.</p>
+<p>History search expands the selected result's metadata tag by default. Run
+<code>cjshopt history-tag-expansion off</code> to keep the tag compact. Add either command to <code>~/.cjshrc</code>
+to keep the setting between sessions.</p>
 <p>Inside the search menu:</p>
 <table>
 <thead>
