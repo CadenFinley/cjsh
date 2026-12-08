@@ -42,7 +42,6 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
-#include <ctime>
 #include <filesystem>
 #include <mutex>
 #include <optional>
@@ -901,6 +900,8 @@ std::string safe_current_directory() {
     return "/";
 }
 
+namespace {
+
 std::string abbreviate_home_path(const std::string& path) {
     if (path.empty()) {
         return path;
@@ -940,6 +941,8 @@ std::string format_path_for_display(const std::string& path, bool abbreviate_hom
     }
     return base;
 }
+
+}  // namespace
 
 std::string formatted_current_directory(bool abbreviate_home, bool basename_only) {
     return format_path_for_display(safe_current_directory(), abbreviate_home, basename_only);
@@ -1080,11 +1083,11 @@ Result<void> write_content_with_permissions(const std::string& path, std::string
 
     return Result<void>::ok();
 }
-}  // namespace
-
 Result<void> write_file_content(const std::string& path, const std::string& content) {
     return write_content_with_permissions(path, std::string_view{content}, true);
 }
+
+}  // namespace
 
 // advance through partial writes and retry transient failures until all bytes
 // are accepted. no-progress writes and permanent errors return to the caller;
@@ -1182,9 +1185,6 @@ Result<void> setup_here_document_stdin(std::string_view content, int target_fd) 
 
 Result<void> setup_here_string_stdin(const std::string& here_string, int target_fd) {
     std::string content = here_string;
-    if (shell && (shell->get_parser() != nullptr)) {
-        shell->get_parser()->expand_env_vars(content);
-    }
     content.push_back('\n');
     auto result = setup_here_document_stdin(content, target_fd);
     std::fill(content.begin(), content.end(), '\0');
@@ -1298,10 +1298,6 @@ std::string resolve_shell_token_path(const std::string& value, const std::string
     return resolved.lexically_normal().string();
 }
 
-bool is_directory_path(const std::filesystem::path& path) {
-    return path_is_directory(path);
-}
-
 std::string resolve_existing_shell_directory_token(const std::string& value, const std::string& cwd,
                                                    const std::string& previous_directory) {
     if (value.empty()) {
@@ -1313,7 +1309,7 @@ std::string resolve_existing_shell_directory_token(const std::string& value, con
         return {};
     }
 
-    if (!is_directory_path(candidate)) {
+    if (!path_is_directory(candidate)) {
         return {};
     }
 
@@ -1337,7 +1333,7 @@ bool is_auto_cd_directory_token(const std::string& value, const std::string& cwd
         return false;
     }
 
-    return is_directory_path(candidate);
+    return path_is_directory(candidate);
 }
 
 // read and, when requested, validate the same opened object. nonblocking open

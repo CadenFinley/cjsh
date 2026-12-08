@@ -77,6 +77,17 @@ for OPTIONS in "" "--posix"; do
     check "exec builtin $OPTIONS" "args=1 first=a" "$OUT"
 
     # shellcheck disable=SC2086
+    OUT=$("$CJSH_PATH" --no-config $OPTIONS -c \
+        "exec /bin/echo '1>' '$TMP_DIR/literal-exec-fd' '2>&-' '99999999999999999999a'" 2>&1)
+    check "exec status with literal arguments $OPTIONS" "0" "$?"
+    check "exec preserves literal arguments $OPTIONS" \
+        "1> $TMP_DIR/literal-exec-fd 2>&- 99999999999999999999a" "$OUT"
+    if [ -e "$TMP_DIR/literal-exec-fd" ]; then
+        echo "FAIL: exec treated a quoted argument as a redirection"
+        exit 1
+    fi
+
+    # shellcheck disable=SC2086
     OUT=$("$CJSH_PATH" --no-config $OPTIONS -c "\"$SCRIPT\" a | cat" 2>&1)
     check "pipeline $OPTIONS" "args=1 first=a" "$OUT"
 

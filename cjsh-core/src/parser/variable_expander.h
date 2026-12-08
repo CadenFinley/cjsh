@@ -61,6 +61,7 @@ class VariableExpander {
     void expand_env_vars(std::string& arg, const PromptLiterals* literals = nullptr,
                          bool pattern = false);
 
+   private:
     std::string get_variable_value(const std::string& var_name);
     std::string resolve_parameter_value(const std::string& var_name);
 
@@ -72,7 +73,6 @@ class VariableExpander {
     static std::string expand_parameter_with_default(const std::string& param_expr,
                                                      GetVarFunc get_var, ExpandFunc expand_func);
 
-   private:
     bool try_append_arithmetic_expansion(const std::string& arg, size_t& i, std::string& result,
                                          const std::function<void(std::string&)>& expand_func);
     Shell* shell;

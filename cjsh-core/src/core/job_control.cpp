@@ -40,14 +40,12 @@
 #include "suggestion_utils.h"
 #include "wait_status_utils.h"
 
-#include <signal.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
-#include <chrono>
 #include <csignal>
 #include <cstdint>
 #include <cstring>
@@ -140,6 +138,45 @@ JobMatchKind job_command_match_kind(const std::shared_ptr<JobControlJob>& job,
 
 // share jobspec policy across control builtins. absent operands use the current
 // job with a newest-job fallback; explicit operands must resolve unambiguously.
+std::shared_ptr<JobControlJob> find_job_by_command(const std::string& spec, JobManager& job_manager,
+                                                   bool& ambiguous) {
+    ambiguous = false;
+    std::shared_ptr<JobControlJob> exact_match;
+    std::vector<std::shared_ptr<JobControlJob>> prefix_matches;
+
+    const auto jobs = job_manager.get_all_jobs();
+    for (const auto& job : jobs) {
+        switch (job_command_match_kind(job, spec)) {
+            case JobMatchKind::Exact:
+                if (exact_match) {
+                    ambiguous = true;
+                    return nullptr;
+                }
+                exact_match = job;
+                break;
+            case JobMatchKind::Prefix:
+                prefix_matches.push_back(job);
+                break;
+            case JobMatchKind::None:
+                break;
+        }
+    }
+
+    if (exact_match) {
+        return exact_match;
+    }
+
+    if (prefix_matches.size() == 1) {
+        return prefix_matches.front();
+    }
+
+    if (!prefix_matches.empty()) {
+        ambiguous = true;
+    }
+
+    return nullptr;
+}
+
 std::shared_ptr<JobControlJob> resolve_job_argument(const std::vector<std::string>& args,
                                                     JobManager& job_manager, int& job_id_out) {
     job_id_out = job_manager.get_current_job();
@@ -255,7 +292,7 @@ std::shared_ptr<JobControlJob> resolve_job_argument(const std::vector<std::strin
     }
 
     bool ambiguous = false;
-    auto job = job_control_helpers::find_job_by_command(job_spec, job_manager, ambiguous);
+    auto job = find_job_by_command(job_spec, job_manager, ambiguous);
     if (job) {
         job_id_out = job->job_id;
         return job;
@@ -296,47 +333,6 @@ int parse_signal(const std::string& signal_str) {
     }
 
     return -1;
-}
-
-// prefer an exact command/custom-name match over prefixes. multiple exact matches
-// or multiple prefixes without an exact match require an explicit id from the user.
-std::shared_ptr<JobControlJob> find_job_by_command(const std::string& spec, JobManager& job_manager,
-                                                   bool& ambiguous) {
-    ambiguous = false;
-    std::shared_ptr<JobControlJob> exact_match;
-    std::vector<std::shared_ptr<JobControlJob>> prefix_matches;
-
-    const auto jobs = job_manager.get_all_jobs();
-    for (const auto& job : jobs) {
-        switch (job_command_match_kind(job, spec)) {
-            case JobMatchKind::Exact:
-                if (exact_match) {
-                    ambiguous = true;
-                    return nullptr;
-                }
-                exact_match = job;
-                break;
-            case JobMatchKind::Prefix:
-                prefix_matches.push_back(job);
-                break;
-            case JobMatchKind::None:
-                break;
-        }
-    }
-
-    if (exact_match) {
-        return exact_match;
-    }
-
-    if (prefix_matches.size() == 1) {
-        return prefix_matches.front();
-    }
-
-    if (!prefix_matches.empty()) {
-        ambiguous = true;
-    }
-
-    return nullptr;
 }
 
 std::optional<ResolvedJob> resolve_control_job_target(const std::vector<std::string>& args,
@@ -464,27 +460,12 @@ bool command_consumes_terminal_stdin(const Command& cmd) {
     return !cmd.redirects_fd(STDIN_FILENO);
 }
 
-// only a foreground pipeline's first stage inherits the shell's stdin; later
-// stages receive pipe input and cannot establish terminal-read eligibility here.
-bool pipeline_consumes_terminal_stdin(const std::vector<Command>& commands) {
-    if (commands.empty()) {
-        return false;
-    }
-
-    if (commands.back().background) {
-        return false;
-    }
-
-    return command_consumes_terminal_stdin(commands.front());
-}
-
 }  // namespace job_utils
 
 // retain launch order and the last pipeline pid even after children exit. the
 // remaining and stopped sets track aggregate lifecycle independently of that order.
 JobControlJob::JobControlJob(int id, pid_t group_id, const std::vector<pid_t>& process_ids,
-                             const std::string& cmd, bool is_background, bool consumes_stdin,
-                             bool has_process_group)
+                             const std::string& cmd, bool is_background, bool has_process_group)
     : job_id(id),
       pgid(group_id),
       pids(process_ids),
@@ -494,8 +475,7 @@ JobControlJob::JobControlJob(int id, pid_t group_id, const std::vector<pid_t>& p
       command_name(cmd),
       pipeline_statuses(process_ids.size(), -1),
       background(is_background),
-      process_group(has_process_group),
-      reads_stdin(consumes_stdin) {
+      process_group(has_process_group) {
 }
 
 void JobControlJob::mark_running() {
@@ -561,18 +541,16 @@ JobManager& JobManager::instance() {
 }
 
 int JobManager::add_job(pid_t pgid, const std::vector<pid_t>& pids, const std::string& command,
-                        bool background, bool reads_stdin, bool process_group) {
-    return add_job(std::make_shared<JobControlJob>(0, pgid, pids, command, background, reads_stdin,
-                                                   process_group),
-                   command, reads_stdin);
+                        bool background, bool, bool process_group) {
+    return add_job(
+        std::make_shared<JobControlJob>(0, pgid, pids, command, background, process_group),
+        command);
 }
 
-int JobManager::add_job(const std::shared_ptr<JobControlJob>& job, const std::string& command,
-                        bool reads_stdin) {
+int JobManager::add_job(const std::shared_ptr<JobControlJob>& job, const std::string& command) {
     const int job_id = next_job_id++;
     job->job_id = job_id;
     job->command = command;
-    job->reads_stdin = reads_stdin;
     jobs[job_id] = job;
     update_current_previous(job_id);
     return job_id;
@@ -787,10 +765,6 @@ void JobManager::notify_job_finished(const std::shared_ptr<JobControlJob>& job) 
         job->notified = true;
         return;
     }
-    if (state == JobState::TERMINATED && !is_background && !is_interactive) {
-        job->notified = true;
-        return;
-    }
     if (state != JobState::DONE && state != JobState::TERMINATED) {
         return;
     }
@@ -851,9 +825,6 @@ void JobManager::handle_child_status(pid_t pid, int status, Exec* executor) {
 
     job->record_wait_status(pid, status);
     if (managed) {
-        if (WIFCONTINUED(status) || WIFEXITED(status) || WIFSIGNALED(status)) {
-            clear_stdin_signal(job->pgid);
-        }
         if (job->completed()) {
             notify_job_finished(job);
         } else if (job->stopped() && !job->defer_stop_notification) {
@@ -900,54 +871,6 @@ void JobManager::cleanup_finished_jobs(bool at_prompt) {
 // gate editor typeahead using the current foreground job's stdin-signal state.
 // eligibility alone is insufficient; retain a short grace period after a signal
 // so the editor does not immediately consume input intended for that job.
-bool JobManager::foreground_job_reads_stdin() {
-    if (jobs.empty()) {
-        return false;
-    }
-
-    int foreground_id = current_job;
-    if (foreground_id == -1) {
-        return false;
-    }
-
-    auto it = jobs.find(foreground_id);
-    if (it == jobs.end()) {
-        return false;
-    }
-
-    const auto& job = it->second;
-    if (job->background.load(std::memory_order_relaxed) || !job->reads_stdin) {
-        return false;
-    }
-
-    if (job->awaiting_stdin_signal) {
-        return true;
-    }
-
-    if (job->stdin_signal_count > 0) {
-        const auto now = std::chrono::steady_clock::now();
-        const auto elapsed = now - job->last_stdin_signal_time;
-        if (elapsed <= std::chrono::milliseconds(250)) {
-            return true;
-        }
-    }
-    return false;
-}
-
-void JobManager::clear_stdin_signal(pid_t pid) {
-    auto job = get_job_by_pid_or_pgid(pid);
-    if (!job) {
-        return;
-    }
-
-    if (job->awaiting_stdin_signal || job->stdin_signal_count > 0) {
-        job->awaiting_stdin_signal = false;
-        job->last_stdin_signal = 0;
-        job->stdin_signal_count = 0;
-        job->last_stdin_signal_time = std::chrono::steady_clock::time_point::min();
-    }
-}
-
 void JobManager::clear_all_jobs() {
     jobs.clear();
     completed_pid_statuses.clear();

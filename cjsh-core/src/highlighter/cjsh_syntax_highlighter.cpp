@@ -45,7 +45,6 @@
 #include <vector>
 
 #include "agent_mode.h"
-#include "builtin.h"
 #include "cjsh_filesystem.h"
 #include "command_analysis.h"
 #include "command_lookup.h"

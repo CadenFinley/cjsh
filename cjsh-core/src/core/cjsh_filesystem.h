@@ -138,7 +138,6 @@ Result<void> set_close_on_exec(int fd);
 Result<void> create_pipe_cloexec(int pipe_fds[2]);
 void close_pipe(int pipe_fds[2]);
 
-Result<void> write_file_content(const std::string& path, const std::string& content);
 Result<std::string> read_file_content(const std::string& path, bool require_regular_file = false);
 Result<void> write_all(int fd, std::string_view data);
 Result<void> setup_here_document_stdin(std::string_view content, int target_fd);
@@ -218,9 +217,6 @@ std::vector<PathHashEntry> get_path_hash_entries();
 void reset_path_hash();
 
 std::string safe_current_directory();
-std::string abbreviate_home_path(const std::string& path);
-std::string format_path_for_display(const std::string& path, bool abbreviate_home,
-                                    bool basename_only);
 std::string formatted_current_directory(bool abbreviate_home, bool basename_only);
 
 bool create_profile_file(const std::filesystem::path& target_path = g_cjsh_profile_path());

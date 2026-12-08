@@ -119,6 +119,48 @@ else
     fail_test "builtin command dispatch through shadowing (status=$STATUS, out='$OUT')"
 fi
 
+cat > "$TMP_DIR/tool=arg" <<'EOF'
+#!/bin/sh
+echo executable
+EOF
+chmod +x "$TMP_DIR/tool=arg"
+
+for mode in --dialect=cjsh --posix; do
+    OUT=$(cd "$TMP_DIR" && "$CJSH_PATH" --no-config "$mode" -s 2>/dev/null <<'EOF'
+unset PREFIX EMPTY
+SECRET=value
+command PREFIX='$SECRET'
+printf '%s:%s\n' "$?" "${PREFIX-unset}"
+cmd='PREFIX=expanded'
+"$cmd"
+printf '%s:%s\n' "$?" "${PREFIX-unset}"
+"$cmd" 2>/dev/null
+printf '%s:%s\n' "$?" "${PREFIX-unset}"
+: | "$cmd"
+printf '%s:%s\n' "$?" "${PREFIX-unset}"
+PREFIX='$SECRET' /bin/sh -c 'printf "%s\n" "$PREFIX"'
+A=$(printf assigned; exit 9) $EMPTY
+printf '%s:%s\n' "$?" "$A"
+./tool=arg
+command ./tool=arg
+EOF
+    )
+    STATUS=$?
+    EXPECTED='127:unset
+127:unset
+127:unset
+127:unset
+$SECRET
+9:assigned
+executable
+executable'
+    if [ "$STATUS" -eq 0 ] && [ "$OUT" = "$EXPECTED" ]; then
+        pass_test "assignment syntax and command arguments stay distinct ($mode)"
+    else
+        fail_test "assignment syntax and command arguments ($mode, status=$STATUS, out='$OUT')"
+    fi
+done
+
 OUT=$("$CJSH_PATH" -c "builtin [ 7 -gt 3 ]; first=\$?; builtin [ 3 -gt 7 ]; second=\$?; printf '%s:%s' \"\$first\" \"\$second\"")
 STATUS=$?
 if [ $STATUS -eq 0 ] && [ "$OUT" = "0:1" ]; then

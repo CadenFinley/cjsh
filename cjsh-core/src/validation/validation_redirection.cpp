@@ -275,14 +275,12 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
 
     struct HeredocFrame {
         std::string delimiter;
-        bool strip_tabs;
         size_t line;
     };
 
     std::vector<HeredocFrame> heredoc_stack;
 
-    auto normalize_delimiter_line = [](const std::string& value, bool strip_tabs) {
-        (void)strip_tabs;
+    auto normalize_delimiter_line = [](const std::string& value) {
         return string_utils::trim_ascii_whitespace_copy(value);
     };
 
@@ -292,7 +290,7 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
 
         if (!heredoc_stack.empty()) {
             const auto& active = heredoc_stack.back();
-            std::string trimmed_line = normalize_delimiter_line(line, active.strip_tabs);
+            std::string trimmed_line = normalize_delimiter_line(line);
 
             if (trimmed_line == active.delimiter) {
                 heredoc_stack.pop_back();
@@ -334,7 +332,7 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
                                     heredoc_stack.back().delimiter + "' before starting new one"));
             }
 
-            heredoc_stack.push_back({delimiter, strip_tabs, display_line});
+            heredoc_stack.push_back({delimiter, display_line});
         }
     }
 

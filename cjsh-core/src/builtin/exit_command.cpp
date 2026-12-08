@@ -60,7 +60,7 @@ int get_last_command_status() {
         return 0;
     }
 
-    return numeric_utils::parse_exit_status_or(last_status, 0, false);
+    return numeric_utils::parse_exit_status_or(last_status, 0);
 }
 }  // namespace
 

@@ -63,14 +63,6 @@ std::vector<std::string> source_lines(const std::string& source) {
     return lines;
 }
 
-namespace {
-
-bool is_comment_token(const std::string& token) {
-    return !token.empty() && token[0] == '#';
-}
-
-}  // namespace
-
 QuoteState quote_state_at(const syntax::QuoteMap& quotes, size_t i) {
     switch (quotes.quote(i)) {
         case syntax::Quote::Single:
@@ -98,6 +90,8 @@ bool is_effective_char(const syntax::QuoteMap& quotes, std::string_view line, si
 }
 
 // The lexer region that starts at begin and has one of the kinds, or nullptr.
+namespace {
+
 const syntax::Region* region_at(const syntax::QuoteMap& quotes, size_t begin,
                                 std::initializer_list<syntax::RegionKind> kinds) {
     // The regions are ordered by begin.
@@ -112,6 +106,8 @@ const syntax::Region* region_at(const syntax::QuoteMap& quotes, size_t begin,
     }
     return nullptr;
 }
+
+}  // namespace
 
 std::vector<size_t> substitution_ends(const syntax::QuoteMap& quotes) {
     std::vector<size_t> ends(quotes.size() + 1, 0);
@@ -195,6 +191,8 @@ std::string extract_identifier_from_token(const std::string& token) {
     return token.substr(start, end - start);
 }
 
+namespace {
+
 bool is_keyword_token(const std::string& token, const std::string& keyword) {
     if (token.size() < keyword.size()) {
         return false;
@@ -221,20 +219,7 @@ bool is_done_token(const std::string& token) {
     return is_keyword_token(token, "done");
 }
 
-std::string get_last_non_comment_token(const std::vector<std::string>& tokens) {
-    std::string last;
-    for (const auto& token : tokens) {
-        if (is_comment_token(token)) {
-            break;
-        }
-
-        if (!token.empty()) {
-            last = token;
-        }
-    }
-
-    return last;
-}
+}  // namespace
 
 bool extract_trimmed_line(const std::string& line, std::string& trimmed_line,
                           size_t& first_non_space) {
@@ -280,9 +265,13 @@ size_t find_inline_do_position(const std::string& line) {
     return find_control_keyword(line, "do");
 }
 
+namespace {
+
 size_t find_inline_done_position(const std::string& line, size_t search_from) {
     return find_control_keyword(line, "done", search_from);
 }
+
+}  // namespace
 
 bool check_for_loop_keywords(const std::vector<std::string>& tokens,
                              const std::string& trimmed_line, bool allow_loose_do_detection) {
@@ -357,12 +346,11 @@ ForLoopCheckResult analyze_for_loop_syntax(const std::vector<std::string>& token
 
     auto apply_do_checks = [&] {
         bool has_do = check_for_loop_keywords(tokens, trimmed_line, false);
-        result.has_inline_do = has_do;
         if (!has_do) {
             result.missing_do_keyword = true;
         }
 
-        if (result.has_inline_do && inline_loop_body_missing_done(trimmed_line)) {
+        if (has_do && inline_loop_body_missing_done(trimmed_line)) {
             result.inline_body_without_done = true;
         }
     };
@@ -457,8 +445,6 @@ WhileUntilCheckResult analyze_while_until_syntax(const std::string& first_token,
     WhileUntilCheckResult result;
 
     bool has_do = check_for_loop_keywords(tokens, trimmed_line, true);
-    std::string last_token = get_last_non_comment_token(tokens);
-    result.has_inline_do = is_do_token(last_token);
     if (!has_do) {
         result.missing_do_keyword = true;
     }
@@ -583,6 +569,8 @@ CaseCheckResult analyze_case_syntax(const std::vector<std::string>& tokens) {
     return result;
 }
 
+namespace {
+
 bool is_allowed_array_index_char(char c) {
     if ((std::isalnum(static_cast<unsigned char>(c)) != 0) || c == '_') {
         return true;
@@ -600,6 +588,8 @@ bool is_allowed_array_index_char(char c) {
             return false;
     }
 }
+
+}  // namespace
 
 bool validate_array_index_expression(const std::string& index_text, std::string& issue) {
     if (index_text.empty()) {

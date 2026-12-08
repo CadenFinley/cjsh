@@ -46,7 +46,6 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
-#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -669,15 +668,11 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
                 return control_flow.status();
             }
             if (i > 0) {
-                const bool is_control_flow = control_flow.pending();
-                if (and_or.operators[i - 1] == "&&" && last_code != 0 && !is_control_flow) {
+                if (and_or.operators[i - 1] == "&&" && last_code != 0) {
                     continue;
                 }
                 if (and_or.operators[i - 1] == "||" && last_code == 0) {
                     continue;
-                }
-                if (is_control_flow) {
-                    break;
                 }
             }
             const auto& pipeline = and_or.pipelines[i];
@@ -760,12 +755,13 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
             }
             if (pipeline.timed && pipeline.commands.empty()) {
                 if (pipeline.time_command_negated) {
-                    std::vector<std::string> args{"time"};
+                    Command command;
+                    command.args.emplace_back("time");
                     if (pipeline.time_posix) {
-                        args.emplace_back("-p");
+                        command.args.emplace_back("-p");
                     }
-                    args.emplace_back("!");
-                    last_code = dispatch_arguments(std::move(args));
+                    command.args.emplace_back("!");
+                    last_code = dispatch_arguments(std::move(command));
                 } else {
                     last_code = set_last_status(0);
                 }
@@ -794,10 +790,7 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
                     tree_status_exempt = false;
                     status = execute_expanded_pipeline(pipeline, source, terminator, pipeline_line);
                 } catch (const std::runtime_error& error) {
-                    status = handle_runtime_exception(
-                        std::string(source.substr(pipeline.span.begin,
-                                                  pipeline.span.end - pipeline.span.begin)),
-                        error, pipeline_line + 1);
+                    status = handle_runtime_exception(error);
                 }
                 (void)set_last_status(status);
                 if (parameter_expansion_failed() || control_flow.pending() ||
@@ -940,6 +933,7 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
             }
         }
         prepared.args.insert(prepared.args.begin(), prefix.begin(), prefix.end());
+        prepared.assignment_word_count = 0;
     };
     std::vector<Command> stages(pipeline.commands.size());
     size_t stage_counted = pipeline.span.begin;
@@ -1054,16 +1048,14 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                                           STDOUT_FILENO);
             }
         } catch (const std::runtime_error& error) {
-            return handle_runtime_exception(
-                std::string(source.substr(stage.span.begin, stage.span.end - stage.span.begin)),
-                error, stage_line + 1);
+            return handle_runtime_exception(error);
         }
     }
     prepend_timer(stages.front());
     if (stages.size() == 1 && !pipeline.negated && terminator.empty() &&
         !stages.front().tree_action && stages.front().redirection_order.empty() &&
         stages.front().process_substitutions.empty()) {
-        return dispatch_arguments(std::move(stages.front().args));
+        return dispatch_arguments(std::move(stages.front()));
     }
     stages.front().negate_pipeline = pipeline.negated;
     stages.back().background = terminator == "&";
@@ -1706,8 +1698,7 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
             return 1;
     }
 } catch (const std::runtime_error& error) {
-    const auto text = source.substr(command.span.begin, command.span.end - command.span.begin);
-    return handle_runtime_exception(std::string(text), error, line + 1);
+    return handle_runtime_exception(error);
 }
 
 namespace {
@@ -2349,10 +2340,9 @@ bool ShellScriptInterpreter::expand_value_part(const syntax::WordPart& part,
                     (void)std::fflush(nullptr);
                     return read_exit_code_or(status);
                 },
-                false, false);
+                false);
             check_expansion_signals();
             const int status = captured.exit_code < 0 ? 1 : captured.exit_code;
-            last_substitution_exit_status = status;
             pending_assignment_exit_status = status;
             const auto nul = std::remove(captured.output.begin(), captured.output.end(), '\0');
             if (nul != captured.output.end()) {
@@ -2503,7 +2493,6 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(const syntax::Co
             })) {
             return std::nullopt;
         }
-        last_substitution_exit_status.reset();
         pending_assignment_exit_status.reset();
         std::vector<std::string> values;
         for (const auto& element : elements) {
@@ -2562,7 +2551,6 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(const syntax::Co
         dynamic_targets.push_back(dynamic_target);
     }
     // The status of the last command substitution becomes the status of the command.
-    last_substitution_exit_status.reset();
     pending_assignment_exit_status.reset();
     // name="$name..." appends the rest of the value. A long value then grows in place.
     if (assignments.size() == 1 && !extended_target) {
@@ -2612,9 +2600,7 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(const syntax::Co
             if (!variable_manager.append_to_variable(name, suffix)) {
                 return set_last_status(1);
             }
-            const int status =
-                pending_assignment_exit_status.value_or(last_substitution_exit_status.value_or(0));
-            last_substitution_exit_status.reset();
+            const int status = pending_assignment_exit_status.value_or(0);
             pending_assignment_exit_status.reset();
             return set_last_status(status);
         }
@@ -2678,9 +2664,7 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(const syntax::Co
     return set_last_status(substitution_status.value_or(0));
 } catch (const std::runtime_error& error) {
     // The expansion stops at a signal or an expansion error with an exception.
-    const auto text = source.substr(command.span.begin, command.span.end - command.span.begin);
-    return set_last_status(
-        handle_runtime_exception(std::string(text), error, ActiveLineScope::current_line()));
+    return set_last_status(handle_runtime_exception(error));
 }
 
 namespace {
@@ -3522,6 +3506,7 @@ void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
         emit_assignment(word, equals == std::string_view::npos ? 0 : equals + 1);
     }
     const size_t first = prepared.args.size();
+    prepared.assignment_word_count = first;
     bool scalar_operands = false;
     for (const auto& word : command.words) {
         if (scalar_operands) {
@@ -3571,7 +3556,7 @@ int ShellScriptInterpreter::run_tree_node(const TreeNode& node) {
             }
             Command prepared;
             expand_arguments(*node.command, node.source, prepared);
-            return set_last_status(dispatch_arguments(std::move(prepared.args)));
+            return set_last_status(dispatch_arguments(std::move(prepared)));
         }
         if (node.pipeline_size > 1) {
             const std::string message =

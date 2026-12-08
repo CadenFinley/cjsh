@@ -30,7 +30,7 @@
 
 #include <algorithm>
 #include <cctype>
-#include <cstring>
+#include <cstddef>
 #include <string>
 #include <vector>
 
@@ -40,6 +40,44 @@
 #include "word_scanner.h"
 
 namespace highlight_helpers {
+
+namespace {
+
+void highlight_assignment_value(ic_highlight_env_t* henv, const syntax::QuoteMap& quotes,
+                                size_t absolute_start, const std::string& value) {
+    if (value.empty()) {
+        return;
+    }
+
+    ic_highlight(henv, static_cast<long>(absolute_start), static_cast<long>(value.length()),
+                 "cjsh-assignment-value");
+
+    char quote_type = 0;
+    if (token_classifier::is_quoted_string(value, quote_type)) {
+        ic_highlight(henv, static_cast<long>(absolute_start), static_cast<long>(value.length()),
+                     "cjsh-string");
+        return;
+    }
+
+    if (token_classifier::is_numeric_literal(value)) {
+        ic_highlight(henv, static_cast<long>(absolute_start), static_cast<long>(value.length()),
+                     "cjsh-number");
+        return;
+    }
+
+    if (value[0] == '$') {
+        ic_highlight(henv, static_cast<long>(absolute_start), static_cast<long>(value.length()),
+                     "cjsh-variable");
+        highlight_quotes_and_variables(henv, quotes, absolute_start, value.length());
+        return;
+    }
+
+    if (value.find('$') != std::string::npos || value.find('`') != std::string::npos) {
+        highlight_quotes_and_variables(henv, quotes, absolute_start, value.length());
+    }
+}
+
+}  // namespace
 
 static size_t parse_history_modifier(const char* input, size_t pos, size_t len) {
     if (pos >= len) {
@@ -126,41 +164,6 @@ void highlight_variable_assignment(ic_highlight_env_t* henv, const syntax::Quote
 
     std::string value = token.substr(eq_pos + 1);
     highlight_assignment_value(henv, quotes, absolute_start + eq_pos + 1, value);
-}
-
-void highlight_assignment_value(ic_highlight_env_t* henv, const syntax::QuoteMap& quotes,
-                                size_t absolute_start, const std::string& value) {
-    if (value.empty()) {
-        return;
-    }
-
-    ic_highlight(henv, static_cast<long>(absolute_start), static_cast<long>(value.length()),
-                 "cjsh-assignment-value");
-
-    char quote_type = 0;
-    if (token_classifier::is_quoted_string(value, quote_type)) {
-        ic_highlight(henv, static_cast<long>(absolute_start), static_cast<long>(value.length()),
-                     "cjsh-string");
-        return;
-    }
-
-    if (token_classifier::is_numeric_literal(value)) {
-        ic_highlight(henv, static_cast<long>(absolute_start), static_cast<long>(value.length()),
-                     "cjsh-number");
-        return;
-    }
-
-    if (!value.empty() && value[0] == '$') {
-        ic_highlight(henv, static_cast<long>(absolute_start), static_cast<long>(value.length()),
-                     "cjsh-variable");
-        highlight_quotes_and_variables(henv, quotes, absolute_start, value.length());
-        return;
-    }
-
-    if (value.find('$') != std::string::npos || value.find('`') != std::string::npos ||
-        value.find("$(") != std::string::npos) {
-        highlight_quotes_and_variables(henv, quotes, absolute_start, value.length());
-    }
 }
 
 // Highlight the closed quotes, substitutions, and parameters that the lexer found in

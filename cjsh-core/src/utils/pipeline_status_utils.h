@@ -29,23 +29,13 @@
 #ifndef CJSH_CORE_SRC_UTILS_PIPELINE_STATUS_UTILS_H
 #define CJSH_CORE_SRC_UTILS_PIPELINE_STATUS_UTILS_H
 
-#include <functional>
-#include <string>
-
 class Exec;
 
 namespace pipeline_status_utils {
 
 void set_last_status_env(int status_code);
 
-void apply_execution_status_env(
-    int status_code, Exec* executor,
-    const std::function<void(const std::string&)>& on_pipe_set_callback = {},
-    const std::function<void()>& on_pipe_unset_callback = {});
-
-void apply_pipeline_status_env(Exec* executor,
-                               const std::function<void(const std::string&)>& on_set_callback = {},
-                               const std::function<void()>& on_unset_callback = {});
+void apply_execution_status_env(int status_code, Exec* executor);
 
 }  // namespace pipeline_status_utils
 

@@ -31,61 +31,21 @@
 #include <cstddef>
 #include <string>
 
-const char QUOTE_PREFIX = '\x1F';
-const char QUOTE_SINGLE = 'S';
-const char QUOTE_DOUBLE = 'D';
-
-std::string create_quote_tag(char quote_type, const std::string& content) {
-    std::string result;
-    result.reserve(content.size() + 2);
-    result += QUOTE_PREFIX;
-    result += quote_type;
-    result += content;
-    return result;
-}
+static constexpr char kEscapeMarker = '\x1F';
 
 std::string remove_escape_markers(const std::string& value) {
-    if (value.find(QUOTE_PREFIX) == std::string::npos) {
+    if (value.find(kEscapeMarker) == std::string::npos) {
         return value;
     }
 
     std::string result;
     result.reserve(value.size());
     for (size_t i = 0; i < value.size(); ++i) {
-        if ((value[i] == QUOTE_PREFIX) && (++i == value.size())) {
+        if ((value[i] == kEscapeMarker) && (++i == value.size())) {
             break;
         }
 
         result += value[i];
     }
     return result;
-}
-
-QuoteInfo::QuoteInfo(const std::string& token)
-    : is_single(is_single_quoted_token(token)),
-      is_double(is_double_quoted_token(token)),
-      value(strip_quote_tag(token)) {
-}
-
-bool QuoteInfo::is_unquoted() const {
-    return !is_single && !is_double;
-}
-
-std::string QuoteInfo::unescaped_value() const {
-    return is_unquoted() ? remove_escape_markers(value) : value;
-}
-
-bool QuoteInfo::is_single_quoted_token(const std::string& s) {
-    return s.size() >= 2 && s[0] == '\x1F' && s[1] == 'S';
-}
-
-bool QuoteInfo::is_double_quoted_token(const std::string& s) {
-    return s.size() >= 2 && s[0] == '\x1F' && s[1] == 'D';
-}
-
-std::string QuoteInfo::strip_quote_tag(const std::string& s) {
-    if (s.size() >= 2 && s[0] == '\x1F' && (s[1] == 'S' || s[1] == 'D')) {
-        return s.substr(2);
-    }
-    return s;
 }

@@ -32,8 +32,6 @@
 #include <string>
 #include <vector>
 
-class Shell;
-
-int exec_command(const std::vector<std::string>& args, Shell* shell);
+int exec_command(const std::vector<std::string>& args);
 
 #endif  // CJSH_CORE_SRC_BUILTIN_EXEC_COMMAND_H

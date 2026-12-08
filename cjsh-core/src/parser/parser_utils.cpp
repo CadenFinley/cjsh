@@ -186,6 +186,35 @@ int from_hex_digit(char c) {
     return -1;
 }
 
+namespace {
+
+size_t find_token_end_with_quotes(const std::string& text, size_t start, size_t end,
+                                  const std::string& delimiter_chars) {
+    if (start >= end || start >= text.size()) {
+        return start;
+    }
+
+    utils::QuoteState quote_state;
+    size_t i = start;
+    while (i < end) {
+        char ch = text[i];
+        if (ch == '\\' && !quote_state.in_single_quote && i + 1 < end) {
+            i += 2;
+            continue;
+        }
+        (void)quote_state.consume_forward(ch);
+        if ((!quote_state.inside_quotes()) &&
+            (std::isspace(static_cast<unsigned char>(ch)) != 0 ||
+             (!delimiter_chars.empty() && delimiter_chars.find(ch) != std::string::npos))) {
+            break;
+        }
+
+        ++i;
+    }
+
+    return i;
+}
+
 bool is_char_escaped(const char* str, size_t pos) {
     if (pos == 0) {
         return false;
@@ -205,6 +234,8 @@ bool is_char_escaped(const char* str, size_t pos) {
     }
     return (backslash_count % 2) == 1;
 }
+
+}  // namespace
 
 bool is_char_escaped(const std::string& str, size_t pos) {
     return is_char_escaped(str.c_str(), pos);
@@ -227,6 +258,8 @@ bool parser_starts_with_keyword_token(std::string_view text, std::string_view ke
            (allow_open_paren_boundary && next == '(');
 }
 
+namespace {
+
 bool parser_is_word_boundary(const std::string& text, size_t start, size_t length) {
     auto is_boundary_char = [](char c) {
         return (std::isspace(static_cast<unsigned char>(c)) != 0) || c == ';' || c == '&' ||
@@ -242,6 +275,8 @@ bool parser_is_word_boundary(const std::string& text, size_t start, size_t lengt
     bool end_ok = (end >= text.size()) || is_boundary_char(text[end]);
     return start_ok && end_ok;
 }
+
+}  // namespace
 
 bool parser_is_command_group_brace(const std::string& text, size_t position) {
     if (position >= text.size() || (text[position] != '{' && text[position] != '}')) {
@@ -726,33 +761,6 @@ size_t find_closing_parenthesis_token(const std::vector<std::string>& tokens, si
         }
     }
     return std::string::npos;
-}
-
-size_t find_token_end_with_quotes(const std::string& text, size_t start, size_t end,
-                                  const std::string& delimiter_chars, bool stop_on_whitespace) {
-    if (start >= end || start >= text.size()) {
-        return start;
-    }
-
-    utils::QuoteState quote_state;
-    size_t i = start;
-    while (i < end) {
-        char ch = text[i];
-        if (ch == '\\' && !quote_state.in_single_quote && i + 1 < end) {
-            i += 2;
-            continue;
-        }
-        (void)quote_state.consume_forward(ch);
-        if ((!quote_state.inside_quotes()) &&
-            ((stop_on_whitespace && (std::isspace(static_cast<unsigned char>(ch)) != 0)) ||
-             (!delimiter_chars.empty() && delimiter_chars.find(ch) != std::string::npos))) {
-            break;
-        }
-
-        ++i;
-    }
-
-    return i;
 }
 
 bool split_on_first_equals(const std::string& value, std::string& left, std::string& right,

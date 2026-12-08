@@ -746,6 +746,12 @@ static bool test_quoted_command_paths() {
 
     ic_env_t* env = ensure_env(test_name);
     bool ok = env != nullptr;
+    const auto unfinished =
+        command_analysis::classify_command_token(R"(./"Start VM.command)", 0, shell.get(), {});
+    if (unfinished.known) {
+        log_failure(test_name, "An open quote must preserve the original path text.");
+        ok = false;
+    }
     const std::vector<std::string> commands = {
         R"(./"Start VM.command")",
         R"(./'Start VM.command')",

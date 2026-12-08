@@ -29,7 +29,6 @@
 #include "pipeline_status_utils.h"
 
 #include <cstdlib>
-#include <functional>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -69,30 +68,16 @@ void set_last_status_env(int status_code) {
     (void)setenv("?", status_string.c_str(), 1);
 }
 
-void apply_execution_status_env(int status_code, Exec* executor,
-                                const std::function<void(const std::string&)>& on_pipe_set_callback,
-                                const std::function<void()>& on_pipe_unset_callback) {
+void apply_execution_status_env(int status_code, Exec* executor) {
     set_last_status_env(status_code);
-    apply_pipeline_status_env(executor, on_pipe_set_callback, on_pipe_unset_callback);
-}
-
-void apply_pipeline_status_env(Exec* executor,
-                               const std::function<void(const std::string&)>& on_set_callback,
-                               const std::function<void()>& on_unset_callback) {
     if (!executor) {
         (void)cjsh_env::unset_shell_variable_value("PIPESTATUS");
-        if (on_unset_callback) {
-            on_unset_callback();
-        }
         return;
     }
 
     const auto& pipeline_statuses = executor->get_last_pipeline_statuses();
     if (pipeline_statuses.empty()) {
         (void)cjsh_env::unset_shell_variable_value("PIPESTATUS");
-        if (on_unset_callback) {
-            on_unset_callback();
-        }
         return;
     }
 
@@ -108,9 +93,6 @@ void apply_pipeline_status_env(Exec* executor,
     const auto current = variables.find("PIPESTATUS");
     if (current == variables.end() || current->second != pipe_status_str) {
         (void)cjsh_env::set_shell_variable_value("PIPESTATUS", pipe_status_str);
-    }
-    if (on_set_callback) {
-        on_set_callback(pipe_status_str);
     }
 }
 

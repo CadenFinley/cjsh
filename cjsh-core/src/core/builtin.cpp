@@ -30,7 +30,6 @@
 
 #include "builtin_help.h"
 
-#include <fcntl.h>
 #include <sys/stat.h>
 #include <string>
 #include <utility>
@@ -238,7 +237,7 @@ Built_ins::Built_ins() : shell(nullptr) {
         {"test", [](const std::vector<std::string>& args) { return ::test_command(args); }},
         {"[", [](const std::vector<std::string>& args) { return ::test_command(args); }},
         {"exec",
-         [this](const std::vector<std::string>& args) { return ::exec_command(args, shell); }},
+         ::exec_command},
         {":",
          [](const std::vector<std::string>& args) {
              if (builtin_handle_help(args,

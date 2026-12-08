@@ -46,6 +46,11 @@ std::unique_ptr<Shell> shell;
 
 namespace {
 
+bool is_complete(const std::string& source) {
+    syntax::CompletenessCheck check;
+    return check.complete(source + "\n", syntax::current_grammar_rules());
+}
+
 size_t checks = 0;
 size_t failures = 0;
 
@@ -79,7 +84,7 @@ void test_validation_and_continuation() {
         expect(shell->execute(string_utils::join_strings(lines, "\n")) == 2,
                "execution validation blocks " + lines.front());
         cjsh_env::clear_exit_request();
-        expect(!interpreter->needs_additional_input(lines),
+        expect(is_complete(string_utils::join_strings(lines, "\n")),
                "completed invalid loop does not keep requesting input: " + lines.front());
     }
 
@@ -103,14 +108,13 @@ void test_validation_and_continuation() {
     for (const auto& lines : valid) {
         expect(interpreter->validate_loop_syntax(lines).empty(),
                "validator accepts " + lines.front());
-        expect(!interpreter->needs_additional_input(lines),
+        expect(is_complete(string_utils::join_strings(lines, "\n")),
                "complete valid loop does not request input: " + lines.front());
     }
 
     for (const std::string header :
          {"for i", "for i in one; do", "select i", "select i in one; do"}) {
-        expect(interpreter->needs_additional_input({header}),
-               "unfinished loop still requests input: " + header);
+        expect(!is_complete(header), "unfinished loop still requests input: " + header);
     }
 
     config::set_shell_dialect(config::ShellDialect::Posix);
@@ -123,11 +127,6 @@ void test_validation_and_continuation() {
 }
 
 void test_input_completeness_and_execution() {
-    auto* interpreter = shell->get_interpreter();
-    const auto is_complete = [](const std::string& source) {
-        syntax::CompletenessCheck check;
-        return check.complete(source, syntax::current_grammar_rules());
-    };
     const std::string loop = "for item in one two; do PREPARED_RESULT=$item; done";
     expect(is_complete(loop), "loop is complete");
     expect(
@@ -159,7 +158,7 @@ void test_input_completeness_and_execution() {
 
     const std::vector<std::string> extension = {"function prepared_fn() { :; }"};
     config::set_shell_dialect(config::ShellDialect::Cjsh);
-    (void)interpreter->needs_additional_input(extension);
+    expect(is_complete(extension.front()), "native function input is complete");
     config::set_shell_dialect(config::ShellDialect::Posix);
     expect(shell->execute(extension.front()) == 2,
            "POSIX execution rejects a native function definition");

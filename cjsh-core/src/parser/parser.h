@@ -33,10 +33,10 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
-#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 class Shell;
@@ -49,7 +49,6 @@ enum class CommandRedirectionType : std::uint8_t {
     Append,
     ForceOutput,
     StderrOutput,
-    StderrAppend,
     Duplicate,
     Close,
     BothOutput,
@@ -83,6 +82,8 @@ struct ProcessSubstitution {
 
 struct Command {
     std::vector<std::string> args;
+    // Count only assignment words from the syntax tree.
+    size_t assignment_word_count = 0;
     std::string original_text;
     std::function<int()> tree_action;
     bool subshell_job = false;
@@ -97,6 +98,9 @@ struct Command {
 
     Command();
 
+    size_t collect_env_assignments(
+        std::vector<std::pair<std::string, std::string>>& assignments) const;
+
     void add_redirection(CommandRedirectionType type, std::string value = "", int fd = -1,
                          int target_fd = -1);
 
@@ -105,13 +109,6 @@ struct Command {
 
 class Parser {
    public:
-    struct ReportedExpansionError : std::runtime_error {
-        ReportedExpansionError(const std::string& message, int code)
-            : std::runtime_error(message), status(code) {
-        }
-        int status;
-    };
-
     struct HistoryExpansionResult {
         bool has_error = false;
         bool was_expanded = false;
@@ -123,8 +120,6 @@ class Parser {
     HistoryExpansionResult perform_history_expansion(const std::string& command) const;
 
     std::string expand_aliases(const std::string& source) const;
-    bool is_env_assignment(const std::string& command, std::string& var_name,
-                           std::string& var_value);
     void expand_env_vars(std::string& arg, const PromptLiterals* literals = nullptr);
 
     void set_aliases(const std::unordered_map<std::string, std::string>& new_aliases);
@@ -144,7 +139,6 @@ class Parser {
     std::unordered_map<std::string, std::string> aliases;
     std::unordered_map<std::string, std::string> env_vars;
     Shell* shell = nullptr;
-    // Cache only lexical structure, before aliases, variables, IFS, or globbing.
     std::unique_ptr<VariableExpander> variableExpander;
 };
 

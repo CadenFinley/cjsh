@@ -36,7 +36,6 @@
 #include <cctype>
 #include <cerrno>
 #include <clocale>
-#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <exception>
@@ -261,12 +260,8 @@ ParsedGlobPattern parse_glob_pattern(const std::string& pattern) {
 
 std::string format_match_path(const std::filesystem::path& path, bool absolute) {
     std::string value = path.string();
-    if (!absolute) {
-        if (value == ".") {
-            // keep
-        } else if (value.rfind("./", 0) == 0) {
-            (void)value.erase(0, 2);
-        }
+    if (!absolute && value.rfind("./", 0) == 0) {
+        (void)value.erase(0, 2);
     }
 
     if (value.empty()) {
@@ -574,10 +569,6 @@ std::vector<std::string> ExpansionEngine::expand_braces(const std::string& patte
                 stride = std::abs(stride);
                 int char_diff = end_char - start_char;
                 size_t char_range_size = static_cast<size_t>(std::abs(char_diff) / stride) + 1U;
-                if (char_range_size > MAX_EXPANSION_SIZE) {
-                    result.push_back(pattern);
-                    return result;
-                }
                 result.reserve(char_range_size);
                 expand_range(start_char, end_char, prefix, suffix, result,
                              static_cast<char>(stride));
@@ -794,12 +785,3 @@ void ExpansionEngine::expand_range(T start, T end, const std::string& prefix,
         }
     }
 }
-
-template void ExpansionEngine::expand_range<int>(int start, int end, const std::string& prefix,
-                                                 const std::string& suffix,
-                                                 std::vector<std::string>& result, int stride,
-                                                 size_t numeric_width);
-template void ExpansionEngine::expand_range<char>(char start, char end, const std::string& prefix,
-                                                  const std::string& suffix,
-                                                  std::vector<std::string>& result, char stride,
-                                                  size_t numeric_width);

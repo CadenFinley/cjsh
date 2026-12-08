@@ -48,10 +48,9 @@ class JobManager {
     static JobManager& instance();
 
     int add_job(pid_t pgid, const std::vector<pid_t>& pids, const std::string& command,
-                bool background = false, bool reads_stdin = true, bool process_group = true);
+                bool background = false, bool = true, bool process_group = true);
 
-    int add_job(const std::shared_ptr<JobControlJob>& job, const std::string& command,
-                bool reads_stdin);
+    int add_job(const std::shared_ptr<JobControlJob>& job, const std::string& command);
 
     void remove_job(int job_id);
     void remove_finished_job(int job_id);
@@ -84,10 +83,6 @@ class JobManager {
     void notify_job_finished(const std::shared_ptr<JobControlJob>& job) const;
     void handle_child_status(pid_t pid, int status, Exec* executor = nullptr);
 
-    bool foreground_job_reads_stdin();
-
-    void clear_stdin_signal(pid_t pid);
-
     void clear_all_jobs();
     std::optional<int> consume_completed_pid_status(pid_t pid);
 
@@ -111,9 +106,6 @@ struct ResolvedJob {
     int job_id;
     std::shared_ptr<JobControlJob> job;
 };
-
-std::shared_ptr<JobControlJob> find_job_by_command(const std::string& spec, JobManager& job_manager,
-                                                   bool& ambiguous);
 
 std::optional<ResolvedJob> resolve_control_job_target(const std::vector<std::string>& args,
                                                       JobManager& job_manager);
@@ -142,7 +134,6 @@ ExitErrorResult make_exit_error_result(const std::string& command, int exit_code
                                        const std::string& failure_prefix);
 
 bool command_consumes_terminal_stdin(const Command& cmd);
-bool pipeline_consumes_terminal_stdin(const std::vector<Command>& commands);
 
 }  // namespace job_utils
 

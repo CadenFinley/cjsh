@@ -74,9 +74,6 @@ bool parse_assignment_operand(const std::string& arg, AssignmentOperand& operand
 std::string normalize_assignment_target(std::string target, bool& append);
 std::string assignment_target_base_name(const std::string& target);
 size_t find_closing_parenthesis_token(const std::vector<std::string>& tokens, size_t open_index);
-size_t find_token_end_with_quotes(const std::string& text, size_t start, size_t end,
-                                  const std::string& delimiter_chars,
-                                  bool stop_on_whitespace = true);
 
 bool split_on_first_equals(const std::string& value, std::string& left, std::string& right,
                            bool require_nonempty_left = true);
@@ -85,14 +82,11 @@ bool looks_like_assignment(const std::string& value);
 bool is_hex_digit(char c);
 int from_hex_digit(char c);
 
-bool is_char_escaped(const char* str, size_t pos);
-
 bool is_char_escaped(const std::string& str, size_t pos);
 
 bool parser_starts_with_keyword_token(std::string_view text, std::string_view keyword,
                                       bool allow_open_paren_boundary = false);
 
-bool parser_is_word_boundary(const std::string& text, size_t start, size_t length);
 bool parser_is_command_group_brace(const std::string& text, size_t position);
 size_t parser_find_keyword_token(const std::string& text, const std::string& keyword,
                                  size_t search_from = 0);

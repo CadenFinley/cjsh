@@ -36,7 +36,7 @@ namespace numeric_utils {
 bool parse_long_strict(std::string_view text, long& value_out);
 bool parse_int_strict(std::string_view text, int& value_out);
 bool parse_int_in_range(std::string_view text, int min_value, int max_value, int& value_out);
-int parse_exit_status_or(std::string_view text, int fallback, bool mask_to_byte);
+int parse_exit_status_or(std::string_view text, int fallback);
 
 }  // namespace numeric_utils
 

@@ -122,23 +122,14 @@ class Shell {
     // Run each complete command of the script in turn. The syntax tree decides
     // where each one ends.
     int execute_commands(const std::string& script);
-    int execute_command(std::vector<std::string> args, bool run_in_background = false,
-                        bool auto_background_on_stop = false,
-                        bool auto_background_on_stop_silent = false);
-    int execute_prepared_command(cjsh_env::PreparedCommand command, bool run_in_background = false,
-                                 bool auto_background_on_stop = false,
-                                 bool auto_background_on_stop_silent = false);
+    int execute_command(std::vector<std::string> args);
+    int execute_prepared_command(cjsh_env::PreparedCommand command);
     int execute_script_file(const std::filesystem::path& path, bool optional = false);
     int execute_script_content(const std::string& content, const std::string& source_path,
                                bool sourced_file = false);
 
     SignalProcessingResult process_pending_signals(bool reap_children = true);
-    void setup_signal_handlers();
     void setup_interactive_handlers();
-    void save_terminal_state();
-    void restore_terminal_state();
-    void setup_job_control();
-    bool reclaim_terminal() const;
     void mark_terminal_dirty() {
         prompt_terminal_dirty.store(true, std::memory_order_relaxed);
     }
@@ -176,7 +167,6 @@ class Shell {
     void apply_startup_options(const std::vector<std::pair<std::string, bool>>& options);
     void set_shell_option(ShellOption option, bool value);
     bool get_shell_option(ShellOption option) const;
-    bool is_errexit_enabled() const;
     void set_errexit_severity(const std::string& severity);
     std::string get_errexit_severity() const;
     bool should_abort_on_nonzero_exit(int exit_code) const;
@@ -213,10 +203,16 @@ class Shell {
         return shell_pid;
     }
 
-    std::string last_command;
     std::unique_ptr<Exec> executor;
 
    private:
+    void setup_signal_handlers();
+    void save_terminal_state();
+    void restore_terminal_state();
+    void setup_job_control();
+    bool reclaim_terminal() const;
+    bool is_errexit_enabled() const;
+
     int check_syntax(const std::string& script);
 
     bool interactive_mode = false;

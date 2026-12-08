@@ -36,7 +36,6 @@
 #include <mutex>
 #include <optional>
 #include <string>
-#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -52,6 +51,21 @@ struct PreparedCommand;
 
 class Exec {
    private:
+    // Process substitutions replace their text in the arguments of cmd, which the action reads.
+    int run_with_command_redirections(Command& cmd, const std::function<int()>& action,
+                                      const std::string& command_name, bool persist_fd_changes,
+                                      bool* action_invoked = nullptr,
+                                      bool preserve_action_fds = true);
+    int add_job(const std::shared_ptr<Job>& job);
+    void remove_job(int job_id);
+    void put_job_in_foreground(int job_id);
+    void put_job_in_background(int job_id);
+    void wait_for_job(int job_id);
+    void set_error(const ErrorInfo& error);
+    void set_error(ErrorType type, const std::string& command = "", const std::string& message = "",
+                   const std::vector<std::string>& suggestions = {});
+    void print_last_error();
+
     std::mutex error_mutex;
     std::mutex jobs_mutex;
     std::map<int, std::shared_ptr<Job>> jobs;
@@ -67,8 +81,7 @@ class Exec {
     bool last_error_reported = false;
 
     bool handle_empty_args(const std::vector<std::string>& args);
-    std::optional<int> handle_prepared_assignments(const cjsh_env::PreparedCommand& command,
-                                                   bool asynchronous);
+    std::optional<int> handle_prepared_assignments(const cjsh_env::PreparedCommand& command);
     std::optional<int> run_command_not_found_handler(
         const std::vector<std::string>& args,
         const std::vector<std::pair<std::string, std::string>>& assignments, bool is_builtin,
@@ -81,7 +94,7 @@ class Exec {
 
     Job* find_job_locked(int job_id);
     Job* find_job_and_set_output_forwarding_locked(int job_id, bool forward);
-    void resume_job(Job& job, bool cont, std::string_view context);
+    void resume_job(Job& job);
     void report_missing_job(int job_id);
 
     void set_last_pipeline_statuses(std::vector<int> statuses);
@@ -90,32 +103,14 @@ class Exec {
     Exec();
     ~Exec();
 
-    int execute_prepared_command_sync(cjsh_env::PreparedCommand command,
-                                      bool auto_background_on_stop = false,
-                                      bool auto_background_on_stop_silent = false);
-    int execute_prepared_command_async(cjsh_env::PreparedCommand command);
+    int execute_prepared_command_sync(cjsh_env::PreparedCommand command);
     int execute_pipeline(const std::vector<Command>& commands);
-    // Process substitutions replace their text in the arguments of cmd, which the action reads.
-    int run_with_command_redirections(Command& cmd, const std::function<int()>& action,
-                                      const std::string& command_name, bool persist_fd_changes,
-                                      bool* action_invoked = nullptr,
-                                      bool preserve_action_fds = true);
-
-    int add_job(const std::shared_ptr<Job>& job);
-    void remove_job(int job_id);
-    void put_job_in_foreground(int job_id, bool cont);
-    void put_job_in_background(int job_id, bool cont);
-    void wait_for_job(int job_id);
     std::shared_ptr<Job> find_job_by_pid(pid_t pid);
     std::map<int, std::shared_ptr<Job>> get_jobs();
     void terminate_all_child_process(int signal = SIGTERM);
     void abandon_all_child_processes();
     void remove_job_by_pgid(pid_t pgid);
 
-    void set_error(const ErrorInfo& error);
-    void set_error(ErrorType type, const std::string& command = "", const std::string& message = "",
-                   const std::vector<std::string>& suggestions = {});
-    void print_last_error();
     void print_error_if_needed(int exit_code);
     const std::vector<int>& get_last_pipeline_statuses() const;
     void clear_foreground_interrupt() {
@@ -138,7 +133,7 @@ struct CommandOutput {
 };
 
 CommandOutput execute_with_stdout_capture(const std::function<int()>& child_executor,
-                                          bool capture_stderr = false, bool suppress_stderr = true);
+                                          bool suppress_stderr = true);
 
 // End this process when it is a capture child whose parent shell is gone. A killed
 // parent cannot read the output, so the child must not run on. Call at safe points.

@@ -199,44 +199,6 @@ bool starts_with_token_keyword(const std::string& text, ControlToken token) {
 
 using SyntaxError = ShellScriptInterpreter::SyntaxError;
 
-bool message_contains_any(const std::string& haystack, std::initializer_list<const char*> needles) {
-    return std::any_of(needles.begin(), needles.end(), [&](const char* needle) {
-        return needle != nullptr && *needle != '\0' && haystack.find(needle) != std::string::npos;
-    });
-}
-
-bool syntax_error_indicates_incomplete(const SyntaxError& error) {
-    const std::string& code = error.error_code;
-    const std::string& message = error.message;
-
-    if (code == "SYN001" || code == "SYN007") {
-        return message_contains_any(message, {"Unclosed", "Unmatched opening", "missing '"});
-    }
-
-    if (code == "SYN002") {
-        return message_contains_any(message, {"incomplete", "missing", "without done"});
-    }
-
-    if (code == "SYN003" || code == "SYN004") {
-        return message_contains_any(message, {"missing", "Unclosed"});
-    }
-
-    if (code == "SYN008") {
-        return message_contains_any(message, {"missing", "incomplete"});
-    }
-
-    if (code == "SYN012") {
-        return message_contains_any(message, {"without condition"});
-    }
-
-    return false;
-}
-
-bool has_incomplete_construct_errors(const std::vector<SyntaxError>& errors) {
-    // Only continuation-worthy errors should keep readline in multiline mode.
-    return std::any_of(errors.begin(), errors.end(), syntax_error_indicates_incomplete);
-}
-
 // Preserve keyword order across lines. Case patterns and expressions contain literal words.
 class ControlKeywordScanner {
     struct CaseState {
@@ -542,37 +504,24 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
         std::string msg = "Unclosed '";
         msg += control_token_name(opening_statement);
         msg += "' from line ";
-        msg += std::to_string(opening_line + block_line_base);
+        msg += std::to_string(opening_line);
         msg += " - missing ";
-        if (expected_close == ControlToken::Done) {
-            msg += "closing '";
-            msg += control_token_name(expected_close);
-            msg += '\'';
-        } else {
-            msg += '\'';
-            msg += control_token_name(expected_close);
-            msg += '\'';
-        }
+        msg += '\'';
+        msg += control_token_name(expected_close);
+        msg += '\'';
         SyntaxError syn_err(opening_line, msg);
 
         if (opening_statement == ControlToken::BraceOpen ||
             opening_statement == ControlToken::Function) {
             syn_err.error_code = "SYN007";
-            syn_err.suggestion = "Add closing '}' to match the opening on line " +
-                                 std::to_string(opening_line + block_line_base);
+            syn_err.suggestion =
+                "Add closing '}' to match the opening on line " + std::to_string(opening_line);
         } else {
             syn_err.error_code = "SYN001";
             std::string close_name = control_token_name(expected_close);
             syn_err.suggestion = "Add '" + close_name + "' to close the '" +
                                  std::string(control_token_name(opening_statement)) +
-                                 "' that started on line " +
-                                 std::to_string(opening_line + block_line_base);
-            if (close_name == "done") {
-                syn_err.message = "Unclosed '" +
-                                  std::string(control_token_name(opening_statement)) +
-                                  "' from line " + std::to_string(opening_line + block_line_base) +
-                                  " - missing 'done'";
-            }
+                                 "' that started on line " + std::to_string(opening_line);
         }
 
         syn_err.severity = ErrorSeverity::CRITICAL;
@@ -678,22 +627,8 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
         bool line_has_case =
             trimmed.find("case ") != std::string::npos && trimmed.find(" in ") != std::string::npos;
 
-        bool looks_like_case_pattern =
+        const bool looks_like_case_pattern =
             (in_case_block || line_has_case) && (trimmed.find(')') != std::string::npos);
-
-        if (in_case_block && trimmed.find(')') != std::string::npos) {
-            size_t paren_pos = trimmed.find(')');
-            if (paren_pos != std::string::npos) {
-                std::string before_paren = trimmed.substr(0, paren_pos);
-
-                before_paren = trim(before_paren);
-                if (!before_paren.empty() &&
-                    (before_paren.front() == '"' || before_paren.front() == '\'' ||
-                     before_paren == "*" || (isalnum(before_paren.front()) != 0))) {
-                    looks_like_case_pattern = true;
-                }
-            }
-        }
 
         if (!looks_like_case_pattern) {
             for (size_t i = 0; i < sanitized_line_without_comments.length(); ++i) {
@@ -1040,50 +975,6 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
     return errors;
 }
 
-ShellScriptInterpreter::StructuralSyntax ShellScriptInterpreter::take_structural_syntax(
-    const std::vector<std::string>& lines) {
-    auto prepared = std::move(structural_syntax);
-    structural_syntax.reset();
-    if (prepared && prepared->posix_mode == config::is_posix_mode() && prepared->lines == lines) {
-        return std::move(*prepared);
-    }
-    return StructuralSyntax{
-        {}, config::is_posix_mode(), validate_script_syntax(lines), std::nullopt, std::nullopt};
-}
-
-bool ShellScriptInterpreter::needs_additional_input(const std::vector<std::string>& lines) {
-    // this runs before execution to decide if readline should keep the continuation prompt open
-    if (lines.empty()) {
-        return false;
-    }
-
-    structural_syntax = take_structural_syntax(lines);
-    structural_syntax->lines = lines;
-    auto& syntax = *structural_syntax;
-    // Preserve the continuation diagnostics for execution of this same input.
-    if (has_incomplete_construct_errors(syntax.script_errors)) {
-        return true;
-    }
-
-    // loop headers that have not reached do/done yet
-    if (!syntax.loop_errors) {
-        syntax.loop_errors = validate_loop_syntax(lines);
-    }
-    if (has_incomplete_construct_errors(*syntax.loop_errors)) {
-        return true;
-    }
-
-    // incomplete if/then/fi structures are caught here while the user is still typing
-    if (!syntax.conditional_errors) {
-        syntax.conditional_errors = validate_conditional_syntax(lines);
-    }
-    if (has_incomplete_construct_errors(*syntax.conditional_errors)) {
-        return true;
-    }
-
-    return false;
-}
-
 std::vector<ShellScriptInterpreter::SyntaxError>
 ShellScriptInterpreter::validate_comprehensive_syntax(const std::vector<std::string>& lines) {
     std::vector<SyntaxError> all_errors;
@@ -1092,22 +983,15 @@ ShellScriptInterpreter::validate_comprehensive_syntax(const std::vector<std::str
         (void)all_errors.insert(all_errors.end(), new_errors.begin(), new_errors.end());
     };
 
-    auto syntax = take_structural_syntax(lines);
-    add_errors(syntax.script_errors);
+    add_errors(validate_script_syntax(lines));
     add_errors(validate_variable_usage(lines));
     add_errors(validate_redirection_syntax(lines));
     add_errors(validate_arithmetic_expressions(lines));
     add_errors(validate_parameter_expansions(lines));
     add_errors(validate_pipeline_syntax(lines));
     add_errors(validate_function_syntax(lines));
-    if (!syntax.loop_errors) {
-        syntax.loop_errors = validate_loop_syntax(lines);
-    }
-    if (!syntax.conditional_errors) {
-        syntax.conditional_errors = validate_conditional_syntax(lines);
-    }
-    add_errors(*syntax.loop_errors);
-    add_errors(*syntax.conditional_errors);
+    add_errors(validate_loop_syntax(lines));
+    add_errors(validate_conditional_syntax(lines));
     add_errors(validate_array_syntax(lines));
     add_errors(validate_heredoc_syntax(lines));
 
