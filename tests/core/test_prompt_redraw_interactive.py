@@ -144,6 +144,24 @@ def check_menu_and_final_prompts(binary: str, root: Path) -> None:
         session.close()
 
 
+def check_default_terminal_title_tracks_directory(binary: str, root: Path) -> None:
+    root = root.resolve()
+    home = root / "title-home"
+    home.mkdir()
+    (home / ".cjshrc").write_text("unset TWINPROMPT\n")
+    subdirectory = root / "title-subdirectory"
+    subdirectory.mkdir()
+    session = Session(binary, str(home), cwd=str(root), prompt_vars=True)
+    try:
+        session.wait_for(PROMPT_INPUT_START)
+        session.wait_for(f"\x1b]0;cjsh - {root}\x07".encode())
+        start = len(session.output)
+        session.run_command(f"cd {shlex.quote(str(subdirectory))}".encode())
+        session.wait_for(f"\x1b]0;cjsh - {subdirectory}\x07".encode(), start=start)
+    finally:
+        session.close()
+
+
 class PromptRedrawTests(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory(prefix="cjsh-redraw-")
@@ -158,6 +176,9 @@ class PromptRedrawTests(unittest.TestCase):
 
     def test_menu_and_final_prompts(self):
         check_menu_and_final_prompts(self.binary, self.root)
+
+    def test_default_terminal_title_tracks_directory(self):
+        check_default_terminal_title_tracks_directory(self.binary, self.root)
 
 
 if __name__ == "__main__":

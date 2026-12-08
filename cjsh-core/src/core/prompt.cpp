@@ -603,20 +603,24 @@ std::optional<GitRepositoryContext> detect_git_context() {
     return context;
 }
 
-std::string build_git_segment(const GitRepositoryContext& ctx) {
-    std::string branch_text = git_prompt_cache().branch_segment(ctx);
+std::string build_git_segment(const GitRepositoryContext& ctx, bool plain_text = false) {
+    const std::string branch_name = plain_text ? read_git_head(ctx.git_dir) : std::string{};
+    std::string branch_text = plain_text ? branch_name : git_prompt_cache().branch_segment(ctx);
     if (branch_text.empty()) {
         return {};
     }
 
-    std::string segment = branch_text;
+    std::string segment =
+        plain_text ? "git:(" + caret_notation(branch_text, false) + ")" : branch_text;
     size_t status_insert_offset = segment.size();
     segment.push_back(' ');
 
     GitStatusSnapshot snapshot = capture_git_status_snapshot(ctx);
     auto now = std::chrono::steady_clock::now();
     std::string status_text;
-    if (auto cached = git_prompt_cache().status_segment_if_fresh(ctx, snapshot, now)) {
+    if (plain_text) {
+        status_text = git_has_changes(ctx.workdir, exec_utils::environment_snapshot()) ? " ✗" : "";
+    } else if (auto cached = git_prompt_cache().status_segment_if_fresh(ctx, snapshot, now)) {
         status_text = *cached;
     } else {
         bool dirty = git_has_changes(ctx.workdir, exec_utils::environment_snapshot());
@@ -633,12 +637,12 @@ std::string build_git_segment(const GitRepositoryContext& ctx) {
     return segment;
 }
 
-std::string render_git_segment_now() {
+std::string render_git_segment_now(bool plain_text = false) {
     auto context = detect_git_context();
     if (!context) {
         return {};
     }
-    return build_git_segment(*context);
+    return build_git_segment(*context, plain_text);
 }
 
 class AsyncGitPromptManager {
@@ -896,9 +900,11 @@ void append_git_segment(std::string& builder, PromptContext context) {
     if (config::minimal_mode || config::secure_mode) {
         return;
     }
-    if (g_live_render) {
+    if (context == PromptContext::Trace) {
+        builder += render_git_segment_now(true);
+    } else if (g_live_render) {
         git_prompt_async_manager().append_live_segment(builder);
-    } else if (context == PromptContext::Primary || context == PromptContext::Trace) {
+    } else if (context == PromptContext::Primary) {
         git_prompt_async_manager().append_segment(builder);
     } else {
         builder += render_git_segment_now();
@@ -1416,9 +1422,6 @@ void apply_terminal_window_title() {
         (void)title.assign(twinprompt);
     } else {
         title = build_default_terminal_title();
-        if (!title.empty()) {
-            (void)cjsh_env::set_shell_variable_value("TWINPROMPT", title);
-        }
     }
 
     if (title.empty()) {

@@ -219,6 +219,18 @@ def check_prompt_values_are_literal(binary: str, root: Path) -> None:
     if trace.stderr != b"[red]x+ :\n":
         raise AssertionError(f"PS4 changed the directory name: {trace.stderr!r}")
 
+    trace_repo = root / "trace-repo"
+    trace_repo.mkdir()
+    subprocess.run(["git", "init", "-q", str(trace_repo)], check=True)
+    trace = subprocess.run(
+        [binary, "-c", 'PS4="\\g> "; set -x; :'],
+        cwd=trace_repo,
+        env=dict(os.environ, HOME=str(root / "trace-home")),
+        capture_output=True,
+    )
+    if b"git:(" not in trace.stderr or b"[color=" in trace.stderr:
+        raise AssertionError(f"PS4 git escape emitted markup: {trace.stderr!r}")
+
     # User, host, shell, and terminal names are data: PS4 must not expand them.
     for escape, extra in (("\\u", []), ("\\s", ["$((A=7))"])):
         trace = subprocess.run(
