@@ -317,6 +317,14 @@ else
 fi
 rm -f /tmp/test_read_function_scope.sh
 
+# Only a decimal number with an optional fraction is a timeout, as in bash.
+OUT=$("$CJSH_PATH" -c 'for t in nan inf 1abc 1e3 -1; do read -t "$t" v </dev/null 2>/dev/null; printf "%s" "$?"; done; echo hi | { read -t 1.5 v; printf "|%s" "$v"; }' 2>&1)
+if [ "$OUT" = "11111|hi" ]; then
+    pass_test "read -t rejects nan, inf, and other non-decimal timeouts"
+else
+    fail_test "read -t timeout validation (got '$OUT')"
+fi
+
 echo ""
 echo "Read Command Comprehensive Tests Summary:"
 echo "Passed: $TESTS_PASSED"

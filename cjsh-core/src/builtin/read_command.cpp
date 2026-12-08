@@ -40,6 +40,7 @@
 
 #include <cerrno>
 #include <chrono>
+#include <cmath>
 #include <csignal>
 #include <cstdint>
 #include <cstdio>
@@ -151,25 +152,32 @@ bool parse_read_options(const std::vector<std::string>& args, size_t& start_inde
             case 'd':
                 options.delim = option.value.value_or(kDefaultDelimiter);
                 break;
-            case 't':
+            case 't': {
+                // like bash, accept digits with one optional fraction. stod would also
+                // accept nan, inf, exponents, and trailing text, and a nan or infinite
+                // deadline is undefined when converted to a clock duration.
+                const bool valid_syntax =
+                    !option_value.empty() && option_value != "." &&
+                    option_value.find_first_not_of("0123456789.") == std::string::npos &&
+                    std::count(option_value.begin(), option_value.end(), '.') <= 1;
+                double seconds = 0.0;
                 try {
-                    options.timeout_seconds = std::stod(option_value);
+                    seconds = valid_syntax ? std::stod(option_value) : -1.0;
                 } catch (const std::exception&) {
+                    seconds = -1.0;
+                }
+                if (seconds < 0.0 || !std::isfinite(seconds)) {
                     print_error({ErrorType::INVALID_ARGUMENT,
                                  kReadCommandName,
                                  "invalid timeout: " + option_value,
                                  {}});
                     return false;
                 }
-                if (options.timeout_seconds < 0.0) {
-                    print_error({ErrorType::INVALID_ARGUMENT,
-                                 kReadCommandName,
-                                 "invalid timeout: " + option_value,
-                                 {}});
-                    return false;
-                }
+                // a billion seconds is longer than any session and fits the clock.
+                options.timeout_seconds = std::min(seconds, 1e9);
                 options.has_timeout = true;
                 break;
+            }
             case 'u':
                 if (!numeric_utils::parse_int_strict(option_value, options.input_fd) ||
                     options.input_fd < 0 || fcntl(options.input_fd, F_GETFD) < 0) {

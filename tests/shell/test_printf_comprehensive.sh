@@ -282,6 +282,15 @@ else
     pass_test "printf exit status on success"
 fi
 
+# A negative * precision counts as omitted; n$ positions are not field widths; the
+# glibc-only I flag is not a flag; the minimum width must not overflow llabs.
+OUT=$("$CJSH_PATH" -c 'printf "[%.*s]" -1 abcdef; printf "[%2\$s %1\$s]" a b; printf "[%Id]" 5 2>/dev/null; printf "[%*s]" -9223372036854775808 x 2>/dev/null; echo' 2>&1)
+if [ "$OUT" = "[abcdef][b a][[" ]; then
+    pass_test "printf precision, positions, flags, and width limits"
+else
+    fail_test "printf precision, positions, flags, and width limits (got '$OUT')"
+fi
+
 echo ""
 echo "Printf Comprehensive Tests Summary:"
 echo "Passed: $TESTS_PASSED"
