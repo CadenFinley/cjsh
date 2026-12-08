@@ -2150,6 +2150,18 @@ std::string ShellScriptInterpreter::expand_tree_parameter(
         return part.span.begin + (joined ? joined->raw_offset(logical_offset) : logical_offset);
     };
     const auto expr = parameter_name(logical_text);
+    if (brace != std::string_view::npos) {
+        const size_t name_end = parameter_operator_offset(logical_text);
+        const auto name = name_end == std::string_view::npos ? expr : expr.substr(0, name_end);
+        if (name.empty() && expr.empty()) {
+            throw std::runtime_error("bad substitution");
+        }
+        if (!name.empty() && std::isdigit(static_cast<unsigned char>(name.front())) != 0 &&
+            !std::all_of(name.begin(), name.end(),
+                         [](unsigned char ch) { return std::isdigit(ch) != 0; })) {
+            throw std::runtime_error("bad substitution");
+        }
+    }
     const auto index = parameter_subscript(part, source);
     const auto expression_offset = [&](size_t offset) {
         const size_t local = offset - part.span.begin;

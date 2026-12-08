@@ -28,6 +28,7 @@
 
 #include "variable_expander.h"
 
+#include <algorithm>
 #include <cctype>
 #include <charconv>
 #include <cstddef>
@@ -230,8 +231,27 @@ void VariableExpander::expand_env_vars(std::string& arg, const PromptLiterals* l
                 std::string param_expr = arg.substr(start, end - start);
                 std::string value;
 
+                if (param_expr.empty()) {
+                    throw std::runtime_error("bad substitution");
+                }
+                size_t name_end = posix_parameter_name_end(param_expr);
+                if (name_end == std::string::npos) {
+                    name_end = param_expr.find_first_of(":/^%,");
+                    if (name_end == std::string::npos) {
+                        name_end = param_expr.size();
+                    }
+                }
+                const auto name = std::string_view(param_expr).substr(0, name_end);
+                if (name.empty() || (std::isdigit(static_cast<unsigned char>(name.front())) != 0 &&
+                                     !std::all_of(name.begin(), name.end(), [](unsigned char ch) {
+                                         return std::isdigit(ch) != 0;
+                                     }))) {
+                    throw std::runtime_error("bad substitution");
+                }
+
                 const bool has_literals = literals && literals->contains(param_expr);
                 if (!has_literals && !config::is_posix_mode() &&
+                    (shell == nullptr || shell->get_interpreter() == nullptr) &&
                     (param_expr.find(':') != std::string::npos ||
                      param_expr.find('-') != std::string::npos)) {
                     value = expand_parameter_with_default(
@@ -242,26 +262,14 @@ void VariableExpander::expand_env_vars(std::string& arg, const PromptLiterals* l
                         });
                 } else {
                     if ((shell != nullptr) && (shell->get_interpreter() != nullptr)) {
-                        try {
-                            auto* interpreter = shell->get_interpreter();
-                            if (has_literals) {
-                                auto expand = [&](std::string word, bool as_pattern) {
-                                    expand_env_vars(word, literals, as_pattern);
-                                    return word;
-                                };
-                                value = interpreter->expand_parameter_expression(
-                                    param_expr,
-                                    [&](const std::string& word) { return expand(word, pattern); },
-                                    1, [&](const std::string& word) { return expand(word, true); });
-                            } else {
-                                value = interpreter->expand_parameter_expression(param_expr);
-                            }
-                        } catch (...) {
-                            if (config::is_posix_mode()) {
-                                throw;
-                            }
-                            value = get_variable_value(param_expr);
-                        }
+                        auto expand = [&](std::string word, bool as_pattern) {
+                            expand_env_vars(word, literals, as_pattern);
+                            return word;
+                        };
+                        value = shell->get_interpreter()->expand_parameter_expression(
+                            param_expr,
+                            [&](const std::string& word) { return expand(word, pattern); }, 1,
+                            [&](const std::string& word) { return expand(word, true); });
                     } else {
                         value = get_variable_value(param_expr);
                     }

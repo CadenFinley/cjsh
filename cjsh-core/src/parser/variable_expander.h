@@ -106,6 +106,7 @@ std::pair<bool, std::string> VariableExpander::try_expand_arithmetic_expression(
     }
 
     if (paren_depth == 0 && end + 1 < arg.length()) {
+        const size_t expansion_start = i;
         std::string expr = arg.substr(start, end - start);
         expand_func(expr);
 
@@ -115,7 +116,7 @@ std::pair<bool, std::string> VariableExpander::try_expand_arithmetic_expression(
             return {true, std::to_string(result)};
         } catch (const std::exception&) {
             i = end + 1;
-            return {true, arg.substr(i - (end - start + 3), end - start + 3)};
+            return {true, arg.substr(expansion_start, i - expansion_start + 1)};
         }
     }
 

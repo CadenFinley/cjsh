@@ -91,6 +91,29 @@ bool test_environment_import() {
     return ok;
 }
 
+bool test_parser_parameter_operator_routing() {
+    auto& variables = shell->get_interpreter()->get_variable_manager();
+    bool ok = variables.assign_variable("__route_value", "abcdef", false);
+    ok = variables.assign_variable("__route_empty", "", false) && ok;
+    auto expand = [&](std::string text, const std::string& expected, const char* label) {
+        shell->get_parser()->expand_env_vars(text);
+        ok = expect(text == expected, label) && ok;
+    };
+    expand("${__route_value:+yes}", "yes", "parser expands the alternate operator");
+    expand("${__route_empty:=fallback}", "fallback", "parser expands and assigns with :=");
+    ok = expect(variables.get_variable_value("__route_empty") == "fallback",
+                "parser := updates the variable") &&
+         ok;
+    expand("${__route_value:?bad}", "abcdef", "parser expands the error operator");
+    expand("${__route_value:1:2}", "bc", "parser routes native substring expansion");
+    expand("${__route_value/bc/X}", "aXdef", "parser routes native replacement expansion");
+
+    std::string arithmetic = "$((1 / 0))";
+    shell->get_parser()->expand_env_vars(arithmetic);
+    ok = expect(arithmetic == "$((1 / 0))", "failed arithmetic preserves its full source") && ok;
+    return ok;
+}
+
 bool test_scalar_and_nameref_transitions() {
     VariableManager variables;
     bool ok = true;
@@ -605,14 +628,15 @@ int main() {
     const bool replacement_ok = test_parameter_replacement();
     const bool removal_ok = test_literal_pattern_removal();
     const bool import_ok = test_environment_import();
+    const bool routing_ok = test_parser_parameter_operator_routing();
     const bool pattern_ok = test_pattern_matching();
     const bool endpoints_ok = test_pattern_endpoints_and_expansion();
     const bool frontiers_ok = test_extended_pattern_frontiers();
     shell.reset();
     if (!lookup_ok || !expansion_ok || !replacement_ok || !removal_ok || !import_ok ||
-        !pattern_ok || !transitions_ok || !endpoints_ok || !frontiers_ok) {
+        !pattern_ok || !transitions_ok || !endpoints_ok || !frontiers_ok || !routing_ok) {
         return 1;
     }
-    std::puts("All 9 variable lookup and expansion tests passed");
+    std::puts("All 10 variable lookup and expansion tests passed");
     return 0;
 }
