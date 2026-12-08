@@ -66,8 +66,9 @@ See the [1.5.15 security notes](CHANGELOG.md#1515---2026-12-03).
 cjsh is a command interpreter, **not a sandbox**. Commands and scripts run with the user's
 permissions and can read or modify files, start processes, and access the network.
 
-- `--secure` skips automatic configuration and disables history and smart cd. It does not make
-  untrusted scripts, commands, completions, or agent executors safe to run.
+- `--secure` skips automatic configuration and disables history, completion learning, the cache
+  directory, and smart cd. It does not make untrusted scripts, commands, completions, or agent
+  executors safe to run.
 - `--no-config` skips automatic startup configuration; it does not disable explicit `source`,
   `eval`, command substitution, or command execution.
 - Startup files, hooks, dynamic completion providers, and agent executors that run commands

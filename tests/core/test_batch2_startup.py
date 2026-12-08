@@ -1183,6 +1183,21 @@ printf '%s\\n' "$value"
                 self.assertEqual(result.stdout, "usable\n")
                 self.assertEqual(history.read_text(), original)
 
+    def test_disabled_history_hides_saved_history(self):
+        history = self.home / ".cache/cjsh/history.txt"
+        history.parent.mkdir(parents=True)
+        history.write_text("echo saved-secret\n")
+        for flag in ("--no-history", "--secure"):
+            with self.subTest(flag=flag):
+                result = self.run_shell(flag, "-c", "history; fc -l 2>/dev/null; echo done")
+                self.assertNotIn("saved-secret", result.stdout)
+                self.assertIn("done", result.stdout)
+
+    def test_secure_mode_creates_no_cache(self):
+        result = self.run_shell("--secure", "-i", "-c", ":", input="")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((self.home / ".cache").exists())
+
     def test_unavailable_persistence(self):
         missing = self.home / "missing"
         readonly = self.home / "readonly"

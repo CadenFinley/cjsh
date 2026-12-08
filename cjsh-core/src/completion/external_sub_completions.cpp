@@ -1041,6 +1041,9 @@ bool write_cache_entries(const std::filesystem::path& path, const std::string& d
 }
 
 std::string fetch_man_page_text(const std::string& target) {
+    if (config::secure_mode) {
+        return {};
+    }
     std::string man = "man";
     if (cjsh_env::shell_variable_is_set("CJSH_MAN_PATH")) {
         std::string env_path = cjsh_env::get_shell_variable_value("CJSH_MAN_PATH");
@@ -1050,8 +1053,6 @@ std::string fetch_man_page_text(const std::string& target) {
             return {};
         }
         man = man_path.string();
-    } else if (config::secure_mode) {
-        return {};
     }
 
     // Run one reader for each lookup. A second run after a failure doubles the Tab delay.

@@ -239,6 +239,20 @@ def main() -> int:
                 f"missing cache was not generated: {status}, {output!r}"
             )
 
+        # --secure must not run the CJSH_MAN_PATH override.
+        marker = os.path.join(temp_dir, "man-ran")
+        marker_man = os.path.join(temp_dir, "marker-man")
+        with open(marker_man, "w", encoding="utf-8") as script:
+            script.write(f"#!/bin/sh\ntouch '{marker}'\n")
+        os.chmod(marker_man, stat.S_IRWXU)
+        secure_environment = dict(environment, CJSH_MAN_PATH=marker_man)
+        run_in_pty(
+            [sys.argv[1], "--secure", "-c", "generate-completions --force secure-target"],
+            secure_environment,
+        )
+        if os.path.exists(marker):
+            raise AssertionError("--secure ran the CJSH_MAN_PATH override")
+
     print("generate-completions behavior tests passed")
     return 0
 

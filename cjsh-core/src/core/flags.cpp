@@ -441,6 +441,7 @@ ParseResult parse_arguments(int argc, char* argv[]) {
             case kOptSecure:
                 config::secure_mode = true;
                 config::smart_cd_enabled = false;
+                config::completion_learning_enabled = false;
                 config::history_enabled = false;
                 config::history_expansion_enabled = false;
                 break;

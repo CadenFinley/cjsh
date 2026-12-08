@@ -37,6 +37,7 @@
 #include "cjsh_filesystem.h"
 #include "completion_history.h"
 #include "isocline.h"
+#include "shell_env.h"
 
 namespace history_file_utils {
 
@@ -67,7 +68,9 @@ std::vector<std::string> parse_history_entries(const std::string& history_conten
 }
 
 std::vector<std::string> read_history_entries(const std::string& history_path) {
-    if (history_path.empty() || completion_history::get_history_max_entries() == 0) {
+    // --secure and --no-history must not expose the saved history file.
+    if (!config::history_enabled || history_path.empty() ||
+        completion_history::get_history_max_entries() == 0) {
         return {};
     }
     auto read_result = cjsh_filesystem::read_file_content(history_path, true);

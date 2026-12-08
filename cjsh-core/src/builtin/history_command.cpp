@@ -54,7 +54,8 @@ int history_command(const std::vector<std::string>& args) {
             return 0;
         }
         std::string content;
-        if (completion_history::get_history_max_entries() > 0 &&
+        // --secure and --no-history must not expose the saved history file.
+        if (config::history_enabled && completion_history::get_history_max_entries() > 0 &&
             !cjsh_filesystem::g_user_home_path().empty()) {
             cjsh_filesystem::initialize_history_storage();
             const auto& path = cjsh_filesystem::g_cjsh_history_path();

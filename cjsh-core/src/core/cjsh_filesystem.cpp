@@ -1416,6 +1416,13 @@ bool initialize_cjsh_directories() {
     }
     initialized = true;
 
+    // secure mode writes nothing to the cache, so do not create it either.
+    if (config::secure_mode) {
+        config::cache_persistence_enabled = false;
+        config::completion_learning_enabled = false;
+        return true;
+    }
+
     // without a home, keep all storage disabled. only an interactive shell shows a warning.
     if (g_user_home_path().empty()) {
         config::cache_persistence_enabled = false;

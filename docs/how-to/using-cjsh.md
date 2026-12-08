@@ -300,7 +300,7 @@ If you want a plainer shell, start with fewer extras:
 
 ```bash
 cjsh --minimal   # no colors, completions, highlighting, smart cd, rc sourcing, hints, and more
-cjsh --secure    # skip startup files, history persistence, and smart cd
+cjsh --secure    # skip startup files, history, the cache, and smart cd
 cjsh --posix     # strict POSIX.1-2024 language mode
 ```
 

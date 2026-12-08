@@ -319,7 +319,7 @@ cjshopt keybind profile set vim
 
 ```bash
 cjsh --minimal   # no colors, completions, highlighting, smart cd, rc sourcing, hints, and more
-cjsh --secure    # skip startup files, history persistence, and smart cd
+cjsh --secure    # skip startup files, history, the cache, and smart cd
 cjsh --no-config # skip automatic startup and logout files entirely
 cjsh --no-source # skip only ~/.cjshrc
 ```
