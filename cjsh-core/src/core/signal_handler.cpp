@@ -705,6 +705,13 @@ void SignalHandler::prepare_nested_substitution_child() {
 // evaluation here. record work and wake readline where needed; child defaults and
 // immediate non-interactive interrupt/quit exits are handled directly below.
 void SignalHandler::signal_handler(int signum) {
+    // the interrupted code may read errno after this handler returns.
+    struct ErrnoGuard {
+        int saved = errno;
+        ~ErrnoGuard() {
+            errno = saved;
+        }
+    } errno_guard;
     if ((signum == SIGINT || signum == SIGQUIT || signum == SIGCONT || signum == SIGTSTP) &&
         owns_substitution_group()) {
         (void)kill(-substitution_owner, signum);

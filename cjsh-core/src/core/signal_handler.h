@@ -29,6 +29,7 @@
 #ifndef CJSH_CORE_SRC_CORE_SIGNAL_HANDLER_H
 #define CJSH_CORE_SRC_CORE_SIGNAL_HANDLER_H
 
+#include <pthread.h>
 #include <signal.h>
 
 #include <atomic>
@@ -207,5 +208,22 @@ class ExecSignalGuard {
     std::vector<std::pair<int, struct sigaction>> actions;
     sigset_t mask{};
 };
+
+// Call start with every signal blocked on this thread. A thread that start creates
+// inherits that mask, so the shell's signal handlers run only on the main thread.
+template <typename Start>
+decltype(auto) with_signals_blocked(Start&& start) {
+    sigset_t all_signals;
+    sigset_t previous;
+    (void)sigfillset(&all_signals);
+    (void)pthread_sigmask(SIG_BLOCK, &all_signals, &previous);
+    struct RestoreMask {
+        sigset_t mask;
+        ~RestoreMask() {
+            (void)pthread_sigmask(SIG_SETMASK, &mask, nullptr);
+        }
+    } restore{previous};
+    return std::forward<Start>(start)();
+}
 
 #endif  // CJSH_CORE_SRC_CORE_SIGNAL_HANDLER_H

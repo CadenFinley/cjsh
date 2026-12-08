@@ -701,9 +701,11 @@ int generate_completions_command(const std::vector<std::string>& args, Shell* sh
         } else {
             std::vector<std::thread> workers;
             workers.reserve(job_count);
-            for (std::size_t i = 0; i < job_count; ++i) {
-                workers.emplace_back(worker, false);
-            }
+            with_signals_blocked([&] {
+                for (std::size_t i = 0; i < job_count; ++i) {
+                    workers.emplace_back(worker, false);
+                }
+            });
             for (auto& thread : workers) {
                 thread.join();
             }

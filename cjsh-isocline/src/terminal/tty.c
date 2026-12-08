@@ -1175,7 +1175,7 @@ ic_private bool tty_async_stop(const tty_t* tty) {
 
 #if defined(SIGWINCH) && defined(SA_RESTART)
 
-static tty_t* sig_tty;
+static tty_t* volatile sig_tty;  // read by signal handlers
 
 typedef struct signal_handler_s {
     union {
@@ -1315,6 +1315,19 @@ ic_public void ic_notify_readline(void) {
 #endif
 }
 
+// the stop and resume handlers read raw_enabled and change the terminal modes, so
+// block them while the modes and the flag change together.
+static void tty_block_mode_signals(sigset_t* previous) {
+    sigset_t blocked;
+    sigemptyset(&blocked);
+#if defined(SIGWINCH) && defined(SA_RESTART)
+    for (signal_handler_t* sh = sighandlers; sh->signum != 0; sh++) {
+        sigaddset(&blocked, sh->signum);
+    }
+#endif
+    (void)pthread_sigmask(SIG_BLOCK, &blocked, previous);
+}
+
 ic_private bool tty_start_raw(tty_t* tty) {
     if (tty == NULL) {
         return false;
@@ -1322,12 +1335,15 @@ ic_private bool tty_start_raw(tty_t* tty) {
     if (tty->raw_enabled) {
         return true;
     }
-    if (tcsetattr(tty->fd_in, TCSANOW, &tty->raw_ios) < 0) {
-        return false;
+    sigset_t previous;
+    tty_block_mode_signals(&previous);
+    const bool changed = tcsetattr(tty->fd_in, TCSANOW, &tty->raw_ios) == 0;
+    if (changed) {
+        tty->raw_enabled = true;
+        tty->typeahead_crlf_swapped = false;
     }
-    tty->raw_enabled = true;
-    tty->typeahead_crlf_swapped = false;
-    return true;
+    (void)pthread_sigmask(SIG_SETMASK, &previous, NULL);
+    return changed;
 }
 
 ic_private void tty_end_raw(tty_t* tty) {
@@ -1356,13 +1372,15 @@ ic_private void tty_end_raw(tty_t* tty) {
 
     const struct termios* restore_ios =
         (tty->typeahead_capture_mode ? &tty->typeahead_ios : &tty->orig_ios);
-    if (tcsetattr(tty->fd_in, TCSANOW, restore_ios) < 0) {
-        return;
+    sigset_t previous;
+    tty_block_mode_signals(&previous);
+    if (tcsetattr(tty->fd_in, TCSANOW, restore_ios) == 0) {
+        tty->raw_enabled = false;
+        tty->typeahead_crlf_swapped =
+            (tty->typeahead_capture_mode && (tty->orig_ios.c_iflag & ICRNL) != 0 &&
+             (tty->orig_ios.c_iflag & IGNCR) == 0);
     }
-    tty->raw_enabled = false;
-    tty->typeahead_crlf_swapped =
-        (tty->typeahead_capture_mode && (tty->orig_ios.c_iflag & ICRNL) != 0 &&
-         (tty->orig_ios.c_iflag & IGNCR) == 0);
+    (void)pthread_sigmask(SIG_SETMASK, &previous, NULL);
 }
 
 ic_private void tty_enable_typeahead_capture_mode(tty_t* tty, bool enable) {

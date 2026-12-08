@@ -62,6 +62,7 @@
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
+#include "signal_handler.h"
 #include "string_utils.h"
 #include "token_constants.h"
 #include "unicode.h"
@@ -813,15 +814,17 @@ void AsyncGitPromptManager::start_worker_locked(size_t request_id,
                                                 const GitRepositoryContext& context) {
     worker_running_ = true;
     worker_request_id_ = request_id;
-    std::thread worker(
-        [this, request_id, context, environment = exec_utils::environment_snapshot()] {
-            bool dirty = git_has_changes(context.workdir, environment);
-            GitStatusSnapshot snapshot = capture_git_status_snapshot(context);
-            git_prompt_cache().store_status_result(context, dirty, snapshot,
-                                                   std::chrono::steady_clock::now());
-            std::string segment = format_git_status_segment(dirty);
-            handle_worker_result(request_id, std::move(segment));
-        });
+    std::thread worker = with_signals_blocked([&] {
+        return std::thread(
+            [this, request_id, context, environment = exec_utils::environment_snapshot()] {
+                bool dirty = git_has_changes(context.workdir, environment);
+                GitStatusSnapshot snapshot = capture_git_status_snapshot(context);
+                git_prompt_cache().store_status_result(context, dirty, snapshot,
+                                                       std::chrono::steady_clock::now());
+                std::string segment = format_git_status_segment(dirty);
+                handle_worker_result(request_id, std::move(segment));
+            });
+    });
     worker.detach();
 }
 

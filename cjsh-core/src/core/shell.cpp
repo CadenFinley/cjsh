@@ -822,7 +822,12 @@ bool Shell::suspend() const {
     sigemptyset(&mask);
     sigaddset(&mask, SIGTTIN);
     (void)sigprocmask(SIG_UNBLOCK, &mask, &old_mask);
-    while (tcgetpgrp(shell_terminal) >= 0 && tcgetpgrp(shell_terminal) != getpgrp()) {
+    // the kernel discards SIGTTIN in an orphaned process group, so the shell would
+    // never stop and this loop would spin. each real stop waits for the user, so a
+    // bounded count of attempts only ends that spin.
+    for (int attempt = 0;
+         attempt < 100 && tcgetpgrp(shell_terminal) >= 0 && tcgetpgrp(shell_terminal) != getpgrp();
+         ++attempt) {
         if (kill(getpid(), SIGTTIN) != 0) {
             break;
         }

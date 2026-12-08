@@ -206,25 +206,28 @@ std::shared_ptr<OutputRelayState> start_output_relay(int master_fd, bool forward
         auto relay = std::make_shared<OutputRelayState>();
         relay->master_fd = master_fd;
         relay->forward.store(forward);
-        std::thread t([relay] {
-            char buffer[4096];
-            while (true) {
-                ssize_t bytes_read = read(relay->master_fd, buffer, sizeof(buffer));
-                if (bytes_read == 0) {
-                    break;
-                }
-                if (bytes_read < 0) {
-                    if (errno == EINTR) {
-                        continue;
+        std::thread t = with_signals_blocked([&] {
+            return std::thread([relay] {
+                char buffer[4096];
+                while (true) {
+                    ssize_t bytes_read = read(relay->master_fd, buffer, sizeof(buffer));
+                    if (bytes_read == 0) {
+                        break;
                     }
-                    break;
+                    if (bytes_read < 0) {
+                        if (errno == EINTR) {
+                            continue;
+                        }
+                        break;
+                    }
+                    if (relay->forward.load()) {
+                        (void)cjsh_filesystem::write_all(
+                            STDOUT_FILENO,
+                            std::string_view(buffer, static_cast<size_t>(bytes_read)));
+                    }
                 }
-                if (relay->forward.load()) {
-                    (void)cjsh_filesystem::write_all(
-                        STDOUT_FILENO, std::string_view(buffer, static_cast<size_t>(bytes_read)));
-                }
-            }
-            cjsh_filesystem::safe_close(relay->master_fd);
+                cjsh_filesystem::safe_close(relay->master_fd);
+            });
         });
         t.detach();
         return relay;
