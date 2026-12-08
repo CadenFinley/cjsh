@@ -384,6 +384,24 @@ void shift_spans(syntax::List& list, size_t offset) {
 
 // The end of the last here-document body in the command, or end when it has none.
 size_t here_document_end(const syntax::Command& command, size_t end);
+size_t here_document_end(const syntax::List& list, size_t end);
+
+size_t here_document_end(const syntax::WordPart& part, size_t end) {
+    for (const auto& child : part.parts) {
+        end = here_document_end(child, end);
+    }
+    if (part.kind != syntax::WordPartKind::Backquote && part.body) {
+        end = here_document_end(*part.body, end);
+    }
+    return end;
+}
+
+size_t here_document_end(const syntax::Word& word, size_t end) {
+    for (const auto& part : word.parts) {
+        end = here_document_end(part, end);
+    }
+    return end;
+}
 
 size_t here_document_end(const syntax::List& list, size_t end) {
     for (const auto& item : list.items) {
@@ -397,7 +415,14 @@ size_t here_document_end(const syntax::List& list, size_t end) {
 }
 
 size_t here_document_end(const syntax::Command& command, size_t end) {
+    for (const auto& assignment : command.assignments) {
+        end = here_document_end(assignment, end);
+    }
+    for (const auto& word : command.words) {
+        end = here_document_end(word, end);
+    }
     for (const auto& redirection : command.redirections) {
+        end = here_document_end(redirection.target, end);
         if (redirection.here_document) {
             end = std::max(end, redirection.here_document->body.end);
         }
@@ -406,6 +431,9 @@ size_t here_document_end(const syntax::Command& command, size_t end) {
         end = here_document_end(list, end);
     }
     for (const auto& item : command.items) {
+        for (const auto& pattern : item.patterns) {
+            end = here_document_end(pattern, end);
+        }
         if (item.body) {
             end = here_document_end(*item.body, end);
         }

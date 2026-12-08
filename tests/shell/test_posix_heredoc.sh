@@ -190,6 +190,17 @@ else
     fail "Expected 'function output', got '$result'"
 fi
 
+log_test "Here-document in command substitution on function closing line"
+result=$("$SHELL_TO_TEST" -c 'f() { echo $(cat <<EOF); }
+hello
+EOF
+f' 2>/dev/null)
+if [ "$result" = "hello" ]; then
+    pass
+else
+    fail "Expected 'hello', got '$result'"
+fi
+
 log_test "Here-document with pipe"
 result=$("$SHELL_TO_TEST" -c 'cat << EOF | wc -w
 one two three
