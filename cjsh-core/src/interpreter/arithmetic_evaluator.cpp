@@ -793,12 +793,15 @@ void ArithmeticEvaluator::handle_assignment_operators(std::vector<Token>& tokens
                 if (assign_val == 0) {
                     throw std::runtime_error("Division by zero");
                 }
-                result = current_val / assign_val;
+                // LLONG_MIN / -1 overflows. wrap it as apply_binary_operator() does.
+                result = (assign_val == -1 && current_val == std::numeric_limits<long long>::min())
+                             ? current_val
+                             : current_val / assign_val;
             } else if (tokens[i].op == "%=") {
                 if (assign_val == 0) {
                     throw std::runtime_error("Division by zero");
                 }
-                result = current_val % assign_val;
+                result = (assign_val == -1) ? 0 : current_val % assign_val;
             }
 
             write_variable(var_name, result);

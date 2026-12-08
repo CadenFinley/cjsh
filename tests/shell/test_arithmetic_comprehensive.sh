@@ -208,6 +208,11 @@ expect_output "Chained decrements inside arithmetic pipeline" \
     'count=3; while [ $count -gt 0 ]; do echo $count; count=$((count-1)); done' \
     "$comparison_output"
 
+# LLONG_MIN / -1 overflows; bash wraps it. On x86_64 the bare division traps.
+expect_output "Compound division and remainder of the minimum by -1 wrap" \
+    'x=-9223372036854775808; ((x/=-1)); y=-9223372036854775808; ((y%=-1)); echo "$x $y"' \
+    "-9223372036854775808 0"
+
 printf "\nArithmetic comprehensive test summary: %d passed, %d failed, %d total\n" \
     "$PASSED" "$FAILED" "$TOTAL"
 
