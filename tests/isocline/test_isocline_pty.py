@@ -4341,6 +4341,20 @@ def main() -> int:
     )
     assert_case(
         binary,
+        "bracketed_paste_ignores_control_keys",
+        "insert_backspace",
+        bp_start + b"one\x0f\x04\x03two" + bp_end + b"\r",
+        "onetwo",
+    )
+    assert_case(
+        binary,
+        "bracketed_paste_rejects_forged_csi_u_event",
+        "insert_backspace",
+        bp_start + b"a\x1b[33554437u\x0fb" + bp_end + b"\r",
+        "ab",
+    )
+    assert_case(
+        binary,
         "bracketed_paste_end_without_start",
         "insert_backspace",
         bp_end + b"tail\r",

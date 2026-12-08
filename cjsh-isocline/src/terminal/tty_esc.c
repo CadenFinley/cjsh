@@ -570,8 +570,8 @@ static code_t tty_read_csi(tty_t* tty, uint8_t c1, uint8_t peek, code_t mods0, l
         // vt codes
         code = esc_decode_vt(num1);
     } else if (c1 == '[' && final == 'u') {
-        // unicode
-        code = key_unicode(num1);
+        // unicode; larger values would alias internal event codes such as paste end.
+        code = num1 <= KEY_UNICODE_MAX ? key_unicode(num1) : KEY_NONE;
     } else if (c1 == 'O' && ((final >= 'A' && final <= 'Z') || (final >= 'a' && final <= 'z'))) {
         // ss3
         code = esc_decode_ss3(final);

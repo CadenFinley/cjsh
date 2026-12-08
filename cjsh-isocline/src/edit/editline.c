@@ -4530,11 +4530,16 @@ edit_loop_entry:
                 continue;
             }
 
-            if (eb.refresh_suppressed && (c == KEY_TAB || c == KEY_LINEFEED)) {
-                if (c == KEY_TAB) {
-                    edit_insert_char(env, &eb, '\t');
-                } else if (!env->singleline_only) {
-                    edit_insert_char(env, &eb, '\n');
+            if (eb.refresh_suppressed && c != IC_KEY_PASTE_END && c != KEY_EVENT_STOP &&
+                c != KEY_EVENT_INTERRUPT) {
+                // pasted bytes are data: insert text literally and drop control keys,
+                // bindings, and abbreviations so a paste can never submit the line.
+                unicode_t uchr = 0;
+                if (c == KEY_TAB || (c == KEY_LINEFEED && !env->singleline_only)) {
+                    edit_insert_unicode(env, &eb, c == KEY_TAB ? '\t' : '\n');
+                } else if (code_is_unicode(c, &uchr) &&
+                           ((uchr >= ' ' && uchr < 0x7F) || uchr >= 0xA0)) {
+                    edit_insert_unicode(env, &eb, uchr);
                 }
                 continue;
             }
