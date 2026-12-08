@@ -91,8 +91,6 @@ jobs:
   build-macos:
     name: Build ${{ matrix.target }}
     needs: prepare
-    env:
-      CJSH_RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
     permissions:
       contents: read
       id-token: write
@@ -140,6 +138,7 @@ jobs:
 
       - name: Configure
         env:
+          CJSH_RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
           OSX_ARCHITECTURES: ${{ matrix.architectures }}
           OSX_DEPLOYMENT_TARGET: ${{ matrix.deployment_target }}
           REQUIRE_CONFORMANCE: ${{ matrix.target == 'macos-arm64' && 'ON' || 'OFF' }}
@@ -199,8 +198,6 @@ jobs:
   build-linux-gnu:
     name: Build ${{ matrix.target }}
     needs: prepare
-    env:
-      CJSH_RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
     permissions:
       contents: read
       id-token: write
@@ -231,6 +228,8 @@ jobs:
           python-version: "3.13"
 
       - name: Configure
+        env:
+          CJSH_RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
         run: cmake --preset release-artifact
 
       - name: Build
@@ -333,6 +332,7 @@ jobs:
               mknod /dev/cjsh-test-block b 7 0
               git config --global --add safe.directory /work
               cmake --preset release-static
+              unset CJSH_RELEASE_TAG
               cmake --build --preset release-static --parallel
               # CTest writes logs and test fixtures inside the root-built tree.
               chown -R cjsh-test:cjsh-test build/release-static
