@@ -43,6 +43,7 @@
 #include "arithmetic_evaluator.h"
 #include "error_out.h"
 #include "flags.h"
+#include "interpreter.h"
 #include "numeric_utils.h"
 #include "parameter_utils.h"
 #include "parser_utils.h"
@@ -1269,6 +1270,14 @@ std::string VariableManager::resolve_nameref_reference(const std::string& refere
         std::string target = get_nameref_target(parsed.name);
         if (target.empty()) {
             return current;
+        }
+        // only the nameref's own text is expanded here, never a subscript that an
+        // earlier expansion produced from data.
+        const size_t open = target.find('[');
+        if (open != std::string::npos && target.find_first_of("$`", open) != std::string::npos &&
+            shell && shell->get_interpreter() != nullptr) {
+            target = target.substr(0, open) +
+                     shell->get_interpreter()->expand_nameref_subscript(target.substr(open));
         }
         if (parsed.has_index && target.find('[') == std::string::npos) {
             target += '[' + parsed.index + ']';

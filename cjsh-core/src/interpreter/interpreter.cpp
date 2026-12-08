@@ -567,19 +567,23 @@ bool ShellScriptInterpreter::should_interpret_as_cjsh_script(const std::string& 
 // wire arithmetic reads and writes to live variable scope. assignments update an
 // existing local binding first; POSIX readonly failures become expansion errors.
 long long ShellScriptInterpreter::evaluate_arithmetic_expression(const std::string& expr) {
+    // a variable's value is itself an expression, as in bash: x=1+2; $((x*2)) is 6.
     auto var_reader = [this](const std::string& name) -> long long {
-        std::string var_value = variable_manager.get_variable_value(name);
-        if (var_value.empty()) {
+        const std::string var_value = variable_manager.get_variable_value(name);
+        if (var_value.find_first_not_of(" \t\n") == std::string::npos) {
             return 0;
         }
-
-        char* end = nullptr;
-        long long parsed_value = std::strtoll(var_value.c_str(), &end, 0);
-        if (end == var_value.c_str()) {
-            return 0;
+        thread_local int depth = 0;
+        if (depth >= 1024) {
+            throw std::runtime_error(name + ": expression recursion level exceeded");
         }
-
-        return parsed_value;
+        struct DepthScope {
+            int& value;
+            ~DepthScope() {
+                --value;
+            }
+        } scope{++depth};
+        return evaluate_arithmetic_expression(var_value);
     };
 
     auto var_writer = [this](const std::string& name, long long value) {
@@ -588,7 +592,7 @@ long long ShellScriptInterpreter::evaluate_arithmetic_expression(const std::stri
         }
         std::string value_str = std::to_string(value);
 
-        if (variable_manager.is_local_variable(name)) {
+        if (name.find('[') != std::string::npos || variable_manager.is_local_variable(name)) {
             (void)variable_manager.assign_variable(name, value_str);
             return;
         }

@@ -213,6 +213,46 @@ expect_output "Compound division and remainder of the minimum by -1 wrap" \
     'x=-9223372036854775808; ((x/=-1)); y=-9223372036854775808; ((y%=-1)); echo "$x $y"' \
     "-9223372036854775808 0"
 
+expect_output "Compound bitwise and shift assignments" \
+    'x=6; ((x<<=2)); a=$x; x=6; ((x>>=1)); b=$x; x=6; ((x|=1)); c=$x; x=6; ((x&=3)); d=$x; x=6; ((x^=3)); echo "$a $b $c $d $x"' \
+    "24 3 7 2 5"
+
+expect_output "Chained unary operators" \
+    'x=5; echo $((- -x)) $((!!5)) $((~5)) $((++5)) $((-2**2))' \
+    "5 1 -6 5 4"
+
+expect_output "Comma operator" \
+    'echo $((a=1, b=2, a+b)) $a $b' \
+    "3 1 2"
+
+expect_output "Base prefixes" \
+    'echo $((2#1010 + 16#ff + 36#z)) $((0x1F)) $((017)) $((64#_))' \
+    "300 31 15 63"
+
+expect_output "Binary minus before a negative operand" \
+    'x=5; echo $((a = x - -1)) $x' \
+    "6 5"
+
+expect_output "Short-circuit operators skip side effects" \
+    'x=0; y=0; echo $((0 && x++)) $((1 || (y=5))) $((1 ? 2 : (x=9))) $x $y' \
+    "0 1 2 0 0"
+
+expect_output "Right-grouping power and conditional" \
+    'echo $((2**3**2)) $((0?2:0?4:5))' \
+    "512 5"
+
+expect_output "Variable values are expressions" \
+    'x=1+2; y=z; z=4; echo $((x*2)) $((y+1))' \
+    "6 5"
+
+expect_output "Array elements in arithmetic" \
+    'a=(5 6); ((a[1]+=10)); echo $((a[0]*a[1])) ${a[1]}' \
+    "80 16"
+
+expect_exit "Invalid octal digit is an error" 'echo $((08))' 2
+expect_exit "Unknown operator is an error" 'echo $((1 @ 2))' 2
+expect_exit "Missing operand is an error" 'echo $((1 +))' 2
+
 printf "\nArithmetic comprehensive test summary: %d passed, %d failed, %d total\n" \
     "$PASSED" "$FAILED" "$TOTAL"
 

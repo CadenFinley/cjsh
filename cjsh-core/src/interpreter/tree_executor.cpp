@@ -1425,6 +1425,11 @@ int ShellScriptInterpreter::execute_conditional(const std::vector<syntax::Word>&
     return evaluate(evaluate, 0, words.size(), 0);
 }
 
+std::string ShellScriptInterpreter::expand_nameref_subscript(std::string text) {
+    expand_here_document(text);
+    return text;
+}
+
 int ShellScriptInterpreter::execute_eval(const std::string& source) {
     if (cjsh_env::stack_nearly_exhausted()) {
         throw std::runtime_error("eval: maximum nesting depth exceeded");

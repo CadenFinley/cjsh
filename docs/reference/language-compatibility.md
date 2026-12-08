@@ -79,6 +79,13 @@ An unquoted `a*` matches a shell pattern.
 
 Both dialects expand substitutions inside arithmetic expressions before calculating the result.
 For example, `value=$(( $(printf 6; exit 7) + 1 ))` sets `value` to `7` and returns status 7.
+Arithmetic follows the operators, precedence, and integer forms of bash, in both dialects:
+
+- Integers can be decimal, octal with a leading `0`, hexadecimal with `0x`, or `base#digits`
+  for bases 2 to 64.
+- A variable's value is evaluated as an expression, so `x=1+2; echo $((x*2))` prints `6`.
+- `&&`, `||`, and `?:` do not evaluate, or assign in, the operand that they do not use.
+- An invalid digit, operator, or operand is an error with status 2.
 In a native array literal, `values=(")" "" "two words")` preserves all three elements.
 
 Both dialects set `PPID` to the parent process ID at shell startup. A subshell retains that value.

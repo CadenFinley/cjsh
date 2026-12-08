@@ -29,13 +29,18 @@
 #ifndef CJSH_CORE_SRC_INTERPRETER_ARITHMETIC_EVALUATOR_H
 #define CJSH_CORE_SRC_INTERPRETER_ARITHMETIC_EVALUATOR_H
 
-#include <cstdint>
+#include <cstddef>
 #include <functional>
 #include <string>
-#include <vector>
+#include <string_view>
 
+// Evaluate shell arithmetic with the operators, precedence, and integer forms of bash.
+// It parses by recursive descent. &&, ||, and ?: skip the side effects of the operand
+// that they do not use. Errors throw std::runtime_error.
 class ArithmeticEvaluator {
    public:
+    // A variable name may carry a subscript, such as a[i+1]. The reader returns the
+    // value as a number, and the writer stores a number.
     using VariableReader = std::function<long long(const std::string&)>;
     using VariableWriter = std::function<void(const std::string&, long long)>;
 
@@ -43,78 +48,45 @@ class ArithmeticEvaluator {
     long long evaluate(const std::string& expr);
 
    private:
-    enum class TokenType : std::uint8_t {
-        NUMBER,
-        OPERATOR,
-        VARIABLE,
-        LPAREN,
-        RPAREN,
-        TERNARY_Q,
-        TERNARY_COLON
-    };
-
-    enum class OperatorType : std::uint8_t {
-        ADD,
-        SUB,
-        MUL,
-        DIV,
-        MOD,
-        EQ,
-        NE,
-        LT,
-        GT,
-        LE,
-        GE,
-        AND,
-        OR,
-        BITAND,
-        BITOR,
-        BITXOR,
-        LSHIFT,
-        RSHIFT,
-        POW,
-        NOT,
-        BITNOT,
-        UNARY_PLUS,
-        UNARY_MINUS,
-        ASSIGN,
-        ADD_ASSIGN,
-        SUB_ASSIGN,
-        MUL_ASSIGN,
-        DIV_ASSIGN,
-        MOD_ASSIGN,
-        TERNARY,
-        UNKNOWN
-    };
-
-    struct Token {
-        TokenType type{};
-        long long value{};
-        std::string str_value;
-        std::string op;
-        OperatorType op_type{OperatorType::UNKNOWN};
+    // A result and, for a plain variable reference, the name that can take an assignment.
+    struct Value {
+        long long number = 0;
+        std::string name;
     };
 
     VariableReader read_variable;
     VariableWriter write_variable;
+    std::string_view text_;
+    size_t pos_ = 0;
+    int skip_ = 0;  // above 0 inside an operand that &&, ||, or ?: does not use
 
-    std::vector<Token> tokenize(const std::string& expr);
+    std::string_view peek_operator();
+    bool accept(std::string_view op);
+    void skip_spaces();
+    [[noreturn]] void fail(const std::string& message) const;
 
-    static int get_precedence(OperatorType op_type);
-    static bool is_right_associative(OperatorType op_type);
-    static OperatorType string_to_operator_type(const std::string& op);
+    long long read(const std::string& name);
+    void write(const std::string& name, long long value);
+    long long apply(std::string_view op, long long a, long long b);
 
-    std::vector<Token> infix_to_postfix(const std::vector<Token>& tokens);
-    long long evaluate_postfix(const std::vector<Token>& postfix);
-
-    static long long apply_binary_operator(long long a, long long b, OperatorType op_type);
-    static long long apply_unary_operator(long long a, OperatorType op_type);
-    static long long fast_pow(long long base, long long exp);
-
-    void handle_assignment_operators(std::vector<Token>& tokens);
-    void handle_increment_operators(std::vector<Token>& tokens);
-
-    static bool is_space(char c);
+    Value comma();
+    Value assignment();
+    Value conditional();
+    Value logical_or();
+    Value logical_and();
+    Value bit_or();
+    Value bit_xor();
+    Value bit_and();
+    Value equality();
+    Value relational();
+    Value shift();
+    Value additive();
+    Value multiplicative();
+    Value power();
+    Value unary();
+    Value postfix();
+    Value primary();
+    long long number_literal();
 };
 
 #endif  // CJSH_CORE_SRC_INTERPRETER_ARITHMETIC_EVALUATOR_H
