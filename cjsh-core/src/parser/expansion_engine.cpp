@@ -711,10 +711,11 @@ std::vector<std::string> ExpansionEngine::expand_wildcards(const std::string& pa
         for (size_t i = 0; i < glob_result.gl_pathc; ++i) {
             (void)result.emplace_back(glob_result.gl_pathv[i]);
         }
-        globfree(&glob_result);
     } else if (return_value == GLOB_NOMATCH) {
         result.push_back(std::move(unescaped));
     }
+    // glob can allocate before it fails, so free the result on every return value.
+    globfree(&glob_result);
 
     return result;
 }

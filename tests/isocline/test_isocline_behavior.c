@@ -3112,6 +3112,20 @@ static bool test_scanners_stay_within_their_length(void) {
     return true;
 }
 
+static bool test_bbcode_boolean_attribute_values(void) {
+    ic_env_t* env = ensure_env();
+    if (env == NULL || env->bbcode == NULL) {
+        return false;
+    }
+    bbcode_style_def(env->bbcode, "test-bold-off", "bold=off");
+    bbcode_style_def(env->bbcode, "test-bold-on", "bold=on");
+    EXPECT_TRUE(bbcode_style(env->bbcode, "test-bold-off").x.bold == IC_OFF,
+                "bold=off should turn bold off");
+    EXPECT_TRUE(bbcode_style(env->bbcode, "test-bold-on").x.bold == IC_ON,
+                "bold=on should turn bold on");
+    return true;
+}
+
 static bool test_brace_pair_setters_validation(void) {
     ic_env_t* env = ensure_env();
     if (env == NULL) {
@@ -5376,6 +5390,7 @@ static const test_case_t kTests[] = {
     {"attrbuf_delete_moves_whole_elements", test_attrbuf_delete_moves_whole_elements},
     {"sbuf_appendf_fills_buffer_exactly", test_sbuf_appendf_fills_buffer_exactly},
     {"scanners_stay_within_their_length", test_scanners_stay_within_their_length},
+    {"bbcode_boolean_attribute_values", test_bbcode_boolean_attribute_values},
     {"nested_word_completers_keep_their_closures", test_nested_word_completers_keep_their_closures},
     {"history_rejects_invalid_metadata_keys", test_history_rejects_invalid_metadata_keys},
     {"history_update_and_remove_last_flow", test_history_update_and_remove_last_flow},

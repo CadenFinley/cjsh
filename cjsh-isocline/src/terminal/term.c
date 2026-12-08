@@ -1339,7 +1339,7 @@ static void term_update_ansi16(term_t* term) {
             uint32_t color =
                 ((uint32_t)(cmap[i]) << 16) | ((uint32_t)(cmap[i + 1]) << 8) | cmap[i + 2];
             debug_msg("term (ioctl) ansi color %d: 0x%06x\n", i, color);
-            ansi256[i] = color;
+            ansi256[i / 3] = color;  // three bytes for each of the 16 colors
         }
         return;
     } else {

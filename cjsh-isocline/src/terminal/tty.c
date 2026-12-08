@@ -1099,7 +1099,7 @@ ic_private bool tty_readc_noblock(tty_t* tty, uint8_t* c, long timeout_ms) {
 #if defined(FIONREAD)
     {
         int navail = 0;
-        if (ioctl(0, FIONREAD, &navail) == 0) {
+        if (ioctl(tty->fd_in, FIONREAD, &navail) == 0) {
             if (navail >= 1) {
                 return tty_readc_blocking(tty, c);
             } else if (timeout_ms == 0) {
@@ -1129,7 +1129,7 @@ ic_private bool tty_readc_noblock(tty_t* tty, uint8_t* c, long timeout_ms) {
 
 #if defined(FIONREAD)
         int navail = 0;
-        if (ioctl(0, FIONREAD, &navail) == 0 && navail >= 1) {
+        if (ioctl(tty->fd_in, FIONREAD, &navail) == 0 && navail >= 1) {
             return tty_readc_blocking(tty, c);
         }
 #elif defined(O_NONBLOCK)

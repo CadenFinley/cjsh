@@ -32,6 +32,7 @@
 #include <cctype>
 #include <cstdlib>
 #include <exception>
+#include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -453,9 +454,15 @@ std::vector<std::pair<std::string, std::string>> VariableManager::get_array_entr
 
 bool VariableManager::assign_array_words(IndexedArray& target_array,
                                          const std::vector<std::string>& words, bool append) {
+    // the next implicit index. after the maximum index there is none, as in bash.
     long long cursor = 0;
+    bool cursor_exhausted = false;
+    const auto advance_after = [&](long long index) {
+        cursor_exhausted = index == std::numeric_limits<long long>::max();
+        cursor = cursor_exhausted ? index : index + 1;
+    };
     if (append && !target_array.empty()) {
-        cursor = target_array.rbegin()->first + 1;
+        advance_after(target_array.rbegin()->first);
     }
 
     for (const std::string& word : words) {
@@ -496,12 +503,15 @@ bool VariableManager::assign_array_words(IndexedArray& target_array,
             } else {
                 target_array[*index] = element_value;
             }
-            cursor = *index + 1;
+            advance_after(*index);
             continue;
         }
 
+        if (cursor_exhausted) {
+            return false;
+        }
         target_array[cursor] = word;
-        cursor++;
+        advance_after(cursor);
     }
 
     return true;

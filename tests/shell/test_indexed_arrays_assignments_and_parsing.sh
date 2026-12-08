@@ -175,6 +175,10 @@ expect_output "Indexed literal wildcard tokens remain literal while plain words 
     'tmp=$(mktemp -d); cd "$tmp"; touch sample.c; arr=([2]=*.c *.c); echo "${arr[2]}|${arr[3]}|${#arr[@]}"; rm -rf "$tmp"' \
     "*.c|sample.c|2"
 
+expect_exit "appending after the maximum index fails instead of wrapping" \
+    'a[9223372036854775807]=x; a+=(y)' \
+    1
+
 printf "\nIndexed assignment/parsing summary: %d passed, %d failed, %d total\n" \
     "$PASSED" "$FAILED" "$TOTAL"
 
