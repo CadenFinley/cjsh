@@ -126,7 +126,6 @@ class Parser {
     bool is_env_assignment(const std::string& command, std::string& var_name,
                            std::string& var_value);
     void expand_env_vars(std::string& arg, const PromptLiterals* literals = nullptr);
-    long long evaluate_arithmetic(const std::string& expr);
 
     void set_aliases(const std::unordered_map<std::string, std::string>& new_aliases);
 
@@ -142,8 +141,6 @@ class Parser {
 
    private:
     void ensure_parsers_initialized();
-    std::vector<std::string> tokenize_alias(const std::string& value);
-
     std::unordered_map<std::string, std::string> aliases;
     std::unordered_map<std::string, std::string> env_vars;
     Shell* shell = nullptr;

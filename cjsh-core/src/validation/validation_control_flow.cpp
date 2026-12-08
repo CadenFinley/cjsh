@@ -33,9 +33,7 @@
 #include "parser_utils.h"
 #include "shell_dialect.h"
 #include "validation_common.h"
-#include "word_scanner.h"
 
-#include <algorithm>
 #include <cctype>
 #include <cstddef>
 #include <string>
@@ -54,18 +52,14 @@ using validation_internal::check_for_loop_keywords;
 using validation_internal::create_tokenized_validator;
 using validation_internal::find_inline_do_position;
 using validation_internal::inline_loop_body_missing_done;
-using validation_internal::is_effective_char;
 using validation_internal::next_effective_line_starts_with_keyword;
-using validation_internal::quote_state_at;
-using validation_internal::QuoteState;
 using validation_internal::TokenizedLineContext;
-using validation_internal::validate_lines_basic;
 using validation_internal::validate_tokenized_with_first_token_context;
 
 std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validate_function_syntax(
     const std::vector<std::string>& lines) {
     return create_tokenized_validator(
-        lines, [](std::vector<SyntaxError>& line_errors, const std::string& line,
+        lines, [](std::vector<SyntaxError>& line_errors, const std::string&,
                   const std::string& trimmed_line, size_t display_line,
                   const std::vector<std::string>&, const std::string&) {
             constexpr size_t function_keyword_length = 8;
@@ -92,7 +86,7 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
 
                 const std::string function_name =
                     trimmed_line.substr(name_start, name_end - name_start);
-                append_function_name_errors(line_errors, display_line, line, function_name,
+                append_function_name_errors(line_errors, display_line, function_name,
                                             function_name.empty()
                                                 ? "Add function name: function name() { ... }"
                                                 : "Add function name before parentheses");
@@ -102,7 +96,7 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
             if ((paren_pos != std::string::npos && paren_pos > 0 && !has_function_keyword) &&
                 (trimmed_line.find('{', paren_pos) != std::string::npos)) {
                 std::string potential_func = trim(trimmed_line.substr(0, paren_pos));
-                append_function_name_errors(line_errors, display_line, line, potential_func,
+                append_function_name_errors(line_errors, display_line, potential_func,
                                             "Add function name before parentheses");
             }
         });
@@ -122,23 +116,21 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
                 !next_effective_line_starts_with_keyword(all_lines, line_index, "in");
             if (!loop_check.header_error.empty()) {
                 line_errors.push_back(SyntaxError(
-                    {display_line, 0, 0}, ErrorSeverity::CRITICAL, ErrorCategory::CONTROL_FLOW,
-                    "SYN002", loop_check.header_error, line,
+                    {display_line, 0, 0}, ErrorSeverity::CRITICAL, "SYN002",
+                    loop_check.header_error,
                     "Use 'for name in words; do ...; done' or 'for name; do ...; done'"));
             } else if (loop_check.incomplete) {
                 line_errors.push_back(SyntaxError({display_line, 0, 0}, ErrorSeverity::ERROR,
-                                                  ErrorCategory::CONTROL_FLOW, "SYN002",
-                                                  "'for' statement incomplete", line,
+                                                  "SYN002", "'for' statement incomplete",
                                                   "Complete for statement: for var in list; do"));
             } else if (missing_do_effective) {
                 line_errors.push_back(SyntaxError({display_line, 0, 0}, ErrorSeverity::ERROR,
-                                                  ErrorCategory::CONTROL_FLOW, "SYN002",
-                                                  "'for' statement missing 'do' keyword", line,
+                                                  "SYN002", "'for' statement missing 'do' keyword",
                                                   "Add 'do' keyword: for var in list; do"));
             } else if (loop_check.inline_body_without_done && line_index + 1 == all_lines.size()) {
                 line_errors.push_back(SyntaxError(
-                    {display_line, 0, 0}, ErrorSeverity::ERROR, ErrorCategory::CONTROL_FLOW,
-                    "SYN002", "'for' loop missing closing 'done' after inline body", line,
+                    {display_line, 0, 0}, ErrorSeverity::ERROR, "SYN002",
+                    "'for' loop missing closing 'done' after inline body",
                     "End inline loop bodies with 'done' or move the body to a new line"));
             }
         } else if (first_token == "select" || first_token == "select;") {
@@ -148,8 +140,7 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
                                         "select", config::is_posix_mode());
             if (!header.error.empty()) {
                 line_errors.push_back(SyntaxError(
-                    {display_line, 0, 0}, ErrorSeverity::CRITICAL, ErrorCategory::CONTROL_FLOW,
-                    "SYN002", header.error, line,
+                    {display_line, 0, 0}, ErrorSeverity::CRITICAL, "SYN002", header.error,
                     "Use 'select name in words; do ...; done' or 'select name; do ...; done'"));
                 return;
             }
@@ -163,19 +154,19 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
 
             if (missing_iteration_list) {
                 line_errors.push_back(SyntaxError(
-                    {display_line, 0, 0}, ErrorSeverity::ERROR, ErrorCategory::CONTROL_FLOW,
-                    "SYN002", "'select' statement missing selection list after 'in'", line,
+                    {display_line, 0, 0}, ErrorSeverity::ERROR, "SYN002",
+                    "'select' statement missing selection list after 'in'",
                     "Add values after 'in' or omit 'in' to select from positional parameters"));
             } else if (missing_do_effective) {
                 line_errors.push_back(SyntaxError({display_line, 0, 0}, ErrorSeverity::ERROR,
-                                                  ErrorCategory::CONTROL_FLOW, "SYN002",
-                                                  "'select' statement missing 'do' keyword", line,
+                                                  "SYN002",
+                                                  "'select' statement missing 'do' keyword",
                                                   "Add 'do' keyword: select var in list; do"));
             } else if (has_do && inline_loop_body_missing_done(trimmed_line) &&
                        line_index + 1 == all_lines.size()) {
                 line_errors.push_back(SyntaxError(
-                    {display_line, 0, 0}, ErrorSeverity::ERROR, ErrorCategory::CONTROL_FLOW,
-                    "SYN002", "'select' loop missing closing 'done' after inline body", line,
+                    {display_line, 0, 0}, ErrorSeverity::ERROR, "SYN002",
+                    "'select' loop missing closing 'done' after inline body",
                     "End inline select bodies with 'done' or move the body to a new line"));
             }
 
@@ -188,21 +179,20 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
 
             if (missing_condition && missing_do) {
                 line_errors.push_back(SyntaxError(
-                    {display_line, 0, 0}, ErrorSeverity::ERROR, ErrorCategory::CONTROL_FLOW,
-                    "SYN003",
+                    {display_line, 0, 0}, ErrorSeverity::ERROR, "SYN003",
                     "'" + first_token + "' statement missing condition expression and 'do' keyword",
-                    line, "Use syntax: " + first_token + " condition; do"));
+                    "Use syntax: " + first_token + " condition; do"));
             } else {
                 if (missing_condition) {
-                    line_errors.push_back(SyntaxError(
-                        {display_line, 0, 0}, ErrorSeverity::ERROR, ErrorCategory::CONTROL_FLOW,
-                        "SYN003", "'" + first_token + "' loop missing condition expression", line,
-                        "Add a condition expression before 'do'"));
+                    line_errors.push_back(
+                        SyntaxError({display_line, 0, 0}, ErrorSeverity::ERROR, "SYN003",
+                                    "'" + first_token + "' loop missing condition expression",
+                                    "Add a condition expression before 'do'"));
                 } else if (loop_check.unclosed_test) {
-                    line_errors.push_back(SyntaxError(
-                        {display_line, 0, 0}, ErrorSeverity::ERROR, ErrorCategory::CONTROL_FLOW,
-                        "SYN003", "Unclosed test expression in '" + first_token + "' condition",
-                        line, "Close the '[' with ']' or use '[[ ... ]]'"));
+                    line_errors.push_back(
+                        SyntaxError({display_line, 0, 0}, ErrorSeverity::ERROR, "SYN003",
+                                    "Unclosed test expression in '" + first_token + "' condition",
+                                    "Close the '[' with ']' or use '[[ ... ]]'"));
                 }
 
                 if (missing_do ||
@@ -213,8 +203,7 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
                     }
 
                     line_errors.push_back(
-                        SyntaxError({display_line, 0, 0}, ErrorSeverity::ERROR,
-                                    ErrorCategory::CONTROL_FLOW, "SYN002", msg, line,
+                        SyntaxError({display_line, 0, 0}, ErrorSeverity::ERROR, "SYN002", msg,
                                     "Add 'do' keyword and close with 'done': " + first_token +
                                         " condition; do ... done"));
                 }
@@ -231,8 +220,7 @@ ShellScriptInterpreter::validate_conditional_syntax(const std::vector<std::strin
     auto validate_header = [](TokenizedLineContext& ctx) {
         const auto report = [&](const char* code, const char* message, const char* suggestion) {
             ctx.line_errors.emplace_back(ErrorPosition{ctx.display_line, 0, 0},
-                                         ErrorSeverity::ERROR, ErrorCategory::CONTROL_FLOW, code,
-                                         message, ctx.line, suggestion);
+                                         ErrorSeverity::ERROR, code, message, suggestion);
         };
 
         if (ctx.first_token == "if") {
@@ -273,103 +261,4 @@ ShellScriptInterpreter::validate_conditional_syntax(const std::vector<std::strin
         }
     };
     return validate_tokenized_with_first_token_context(lines, validate_header, {"if", "case"});
-}
-
-std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::check_style_guidelines(
-    const std::vector<std::string>& lines) {
-    return validate_lines_basic(
-        lines,
-        [](const std::string& line, const std::string& trimmed_line, size_t display_line,
-           size_t) -> std::vector<SyntaxError> {
-            std::vector<SyntaxError> line_errors;
-
-            if (trimmed_line.rfind("if ", 0) == 0 || trimmed_line.rfind("while ", 0) == 0 ||
-                trimmed_line.rfind("until ", 0) == 0) {
-                int logical_ops = 0;
-                int bracket_depth = 0;
-                int max_bracket_depth = 0;
-                const syntax::QuoteMap quotes(line);
-
-                for (size_t i = 0; i < line.length() - 1; ++i) {
-                    char c = line[i];
-
-                    if (!is_effective_char(quotes, line, i, false, false)) {
-                        continue;
-                    }
-
-                    if (!quote_state_at(quotes, i).in_quotes) {
-                        if ((c == '&' && line[i + 1] == '&') || (c == '|' && line[i + 1] == '|')) {
-                            logical_ops++;
-                            i++;
-                        } else if (c == '[') {
-                            bracket_depth++;
-                            max_bracket_depth = std::max(max_bracket_depth, bracket_depth);
-                        } else if (c == ']') {
-                            bracket_depth--;
-                        }
-                    }
-                }
-
-                if (logical_ops > 3) {
-                    line_errors.push_back(SyntaxError(
-                        {display_line, 0, 0}, ErrorSeverity::INFO, ErrorCategory::STYLE, "STYLE001",
-                        "Complex condition with " + std::to_string(logical_ops) +
-                            " logical operators",
-                        line, "Consider breaking into multiple if statements or using a function"));
-                }
-
-                if (max_bracket_depth > 2) {
-                    line_errors.push_back(SyntaxError(
-                        {display_line, 0, 0}, ErrorSeverity::INFO, ErrorCategory::STYLE, "STYLE002",
-                        "Deeply nested test conditions (depth: " +
-                            std::to_string(max_bracket_depth) + ")",
-                        line, "Consider simplifying the condition logic"));
-                }
-            }
-
-            if (line.length() > 100) {
-                line_errors.push_back(SyntaxError(
-                    {display_line, 100, line.length()}, ErrorSeverity::INFO, ErrorCategory::STYLE,
-                    "Line length (" + std::to_string(line.length()) +
-                        " chars) exceeds recommended 100 characters",
-                    line, "Consider breaking long lines for better readability"));
-            }
-
-            if (line.find('\t') != std::string::npos && line.find(' ') != std::string::npos) {
-                size_t first_tab = line.find('\t');
-                size_t first_space = line.find(' ');
-                if (first_tab < 20 && first_space < 20) {
-                    line_errors.push_back(SyntaxError(
-                        {display_line, 0, std::min(first_tab, first_space)}, ErrorSeverity::INFO,
-                        ErrorCategory::STYLE, "STYLE004", "Mixed tabs and spaces for indentation",
-                        line, "Use consistent indentation (either all tabs or all spaces)"));
-                }
-            }
-
-            if (trimmed_line.find("eval ") != std::string::npos ||
-                trimmed_line.find("$(") != std::string::npos) {
-                std::string warning_type = trimmed_line.find("eval ") != std::string::npos
-                                               ? "eval"
-                                               : "command substitution";
-                line_errors.push_back(
-                    SyntaxError({display_line, 0, 0}, ErrorSeverity::WARNING, ErrorCategory::STYLE,
-                                "STYLE005", "Use of " + warning_type + " - potential security risk",
-                                line, "Validate input carefully or consider safer alternatives"));
-            }
-
-            return line_errors;
-        });
-}
-
-std::vector<ShellScriptInterpreter::SyntaxError>
-ShellScriptInterpreter::validate_command_existence() {
-    std::vector<SyntaxError> errors;
-
-    return errors;
-}
-
-std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::analyze_control_flow() {
-    std::vector<SyntaxError> errors;
-
-    return errors;
 }

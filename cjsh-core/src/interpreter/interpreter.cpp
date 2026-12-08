@@ -37,7 +37,6 @@
 #include <cctype>
 #include <cerrno>
 #include <csignal>
-#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -58,7 +57,6 @@
 #include "arithmetic_evaluator.h"
 #include "builtin.h"
 #include "cjsh_filesystem.h"
-#include "coproc_command.h"
 #include "error_out.h"
 #include "exec.h"
 #include "flags.h"
@@ -72,7 +70,6 @@
 #include "parser_utils.h"
 #include "pipeline_status_utils.h"
 #include "readonly_command.h"
-#include "redirection_utils.h"
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
@@ -85,7 +82,6 @@
 using shell_script_interpreter::detail::collect_pending_signal_exit_code;
 using shell_script_interpreter::detail::is_readable_file;
 using shell_script_interpreter::detail::is_terminating_signal_exit_code;
-using shell_script_interpreter::detail::run_err_trap;
 using shell_script_interpreter::detail::trim;
 
 // coordinate evaluation rather than treating parsing as a single up-front pass.
@@ -122,21 +118,6 @@ std::optional<int> parse_signal_exit_exception(std::string_view message) {
     } catch (const std::exception&) {
         return std::nullopt;
     }
-}
-
-enum class LogicalOperator : std::uint8_t {
-    And,
-    Or
-};
-
-std::optional<LogicalOperator> parse_logical_operator(std::string_view op) {
-    if (op == "&&") {
-        return LogicalOperator::And;
-    }
-    if (op == "||") {
-        return LogicalOperator::Or;
-    }
-    return std::nullopt;
 }
 
 struct ParsedAssignmentToken {
@@ -243,81 +224,6 @@ bool parse_array_literal_assignment(const std::vector<std::string>& args, std::s
     append = parsed.append;
     words.assign(args.begin() + 2, args.end() - 1);
     return true;
-}
-
-enum class StatementKeyword : std::uint8_t {
-    If,
-    For,
-    Select,
-    While,
-    Until,
-    Case
-};
-
-std::optional<StatementKeyword> parse_statement_keyword_prefix(std::string_view text) {
-    if (parser_starts_with_keyword_token(text, "if")) {
-        return StatementKeyword::If;
-    }
-    if (parser_starts_with_keyword_token(text, "for")) {
-        return StatementKeyword::For;
-    }
-    if (parser_starts_with_keyword_token(text, "select")) {
-        return StatementKeyword::Select;
-    }
-    if (parser_starts_with_keyword_token(text, "while")) {
-        return StatementKeyword::While;
-    }
-    if (parser_starts_with_keyword_token(text, "until")) {
-        return StatementKeyword::Until;
-    }
-    if (parser_starts_with_keyword_token(text, "case")) {
-        return StatementKeyword::Case;
-    }
-    return std::nullopt;
-}
-
-bool is_statement_keyword_prefix(std::string_view text, StatementKeyword keyword) {
-    // Callers already know the keyword they need; do not classify the same
-    // command against every other statement keyword first.
-    switch (keyword) {
-        case StatementKeyword::If:
-            return parser_starts_with_keyword_token(text, "if");
-        case StatementKeyword::For:
-            return parser_starts_with_keyword_token(text, "for");
-        case StatementKeyword::Select:
-            return parser_starts_with_keyword_token(text, "select");
-        case StatementKeyword::While:
-            return parser_starts_with_keyword_token(text, "while");
-        case StatementKeyword::Until:
-            return parser_starts_with_keyword_token(text, "until");
-        case StatementKeyword::Case:
-            return parser_starts_with_keyword_token(text, "case");
-    }
-    return false;
-}
-
-bool is_loop_keyword(StatementKeyword keyword) {
-    switch (keyword) {
-        case StatementKeyword::For:
-        case StatementKeyword::Select:
-        case StatementKeyword::While:
-        case StatementKeyword::Until:
-            return true;
-        case StatementKeyword::If:
-        case StatementKeyword::Case:
-            return false;
-    }
-    return false;
-}
-
-using RedirectOperator = redirection_utils::RedirectionOperator;
-
-std::optional<RedirectOperator> parse_redirect_operator(std::string_view token) {
-    return redirection_utils::parse_operator_token(token);
-}
-
-bool redirect_requires_operand(RedirectOperator op) {
-    return redirection_utils::requires_operand(op);
 }
 
 int report_error_with_code(ErrorType type, ErrorSeverity severity, const std::string& command,
@@ -501,28 +407,17 @@ bool ShellScriptInterpreter::parameter_expansion_failed() {
     return g_parameter_expansion_fatal_error;
 }
 
-ShellScriptInterpreter::SyntaxError::SyntaxError(size_t line_num, const std::string& msg,
-                                                 const std::string& line_content)
+ShellScriptInterpreter::SyntaxError::SyntaxError(size_t line_num, const std::string& msg)
     : position({line_num, 0, 0}),
       severity(ErrorSeverity::ERROR),
-      category(ErrorCategory::SYNTAX),
       error_code("SYN001"),
-      message(msg),
-      line_content(line_content) {
+      message(msg) {
 }
 
 ShellScriptInterpreter::SyntaxError::SyntaxError(ErrorPosition pos, ErrorSeverity sev,
-                                                 ErrorCategory cat, const std::string& code,
-                                                 const std::string& msg,
-                                                 const std::string& line_content,
+                                                 const std::string& code, const std::string& msg,
                                                  const std::string& suggestion)
-    : position(pos),
-      severity(sev),
-      category(cat),
-      error_code(code),
-      message(msg),
-      line_content(line_content),
-      suggestion(suggestion) {
+    : position(pos), severity(sev), error_code(code), message(msg), suggestion(suggestion) {
 }
 
 VariableManager& ShellScriptInterpreter::get_variable_manager() {
@@ -900,7 +795,7 @@ int ShellScriptInterpreter::run_pipeline(const std::vector<Command>& cmds) {
 // and context-sensitive word expansion. default words and patterns do not share
 // ordinary argv splitting rules, especially inside a quoted POSIX expansion.
 std::string ShellScriptInterpreter::expand_parameter_expression(
-    const std::string& param_expr, bool quoted,
+    const std::string& param_expr,
     const std::function<std::string(const std::string&)>& operand_expander, size_t name_end,
     const std::function<std::string(const std::string&)>& pattern_expander) {
     auto var_reader = [this](const std::string& name) -> std::string {

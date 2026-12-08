@@ -42,11 +42,6 @@ const std::vector<std::string>& shell_control_structure_keywords() {
     return token_constants::shell_control_structure_keywords();
 }
 
-bool is_shell_control_structure_leader(const std::string& token) {
-    return token_constants::shell_control_structure_leaders().find(token) !=
-           token_constants::shell_control_structure_leaders().end();
-}
-
 bool is_shell_keyword(const std::string& token) {
     if (token_constants::shell_keywords().count(token) > 0) {
         return true;

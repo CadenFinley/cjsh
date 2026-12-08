@@ -35,15 +35,10 @@
 #include <cctype>
 #include <csignal>
 #include <cstddef>
-#include <functional>
 #include <optional>
-#include <sstream>
 #include <string>
-#include <utility>
-#include <vector>
 
 #include "exec.h"
-#include "interpreter.h"
 #include "numeric_utils.h"
 #include "parser_utils.h"
 #include "shell.h"
@@ -130,130 +125,9 @@ std::string process_line_for_validation(const std::string& line) {
     return trim(strip_inline_comment(line));
 }
 
-std::vector<std::string> split_ampersand(const std::string& s) {
-    if (s.find('&') == std::string::npos) {
-        std::string part = trim(s);
-        if (part.empty()) {
-            return {};
-        }
-        return {std::move(part)};
-    }
-    std::vector<std::string> parts;
-    bool in_quotes = false;
-    char q = '\0';
-    int arith_depth = 0;
-    int bracket_depth = 0;
-    std::string cur;
-    for (size_t i = 0; i < s.size(); ++i) {
-        char c = s[i];
-        if ((c == '"' || c == '\'') && (i == 0 || s[i - 1] != '\\')) {
-            if (!in_quotes) {
-                in_quotes = true;
-                q = c;
-            } else if (q == c) {
-                in_quotes = false;
-                q = '\0';
-            }
-            cur += c;
-        } else if (!in_quotes) {
-            if (is_char_escaped(s, i)) {
-                cur += c;
-                continue;
-            }
-            if (i >= 2 && s[i - 2] == '$' && s[i - 1] == '(' && s[i] == '(') {
-                arith_depth++;
-                cur += c;
-            }
-
-            else if (i + 1 < s.size() && s[i] == ')' && s[i + 1] == ')' && arith_depth > 0) {
-                arith_depth--;
-                cur += c;
-                cur += s[i + 1];
-                i++;
-            }
-
-            else if (i + 1 < s.size() && s[i] == '[' && s[i + 1] == '[') {
-                bracket_depth++;
-                cur += c;
-                cur += s[i + 1];
-                i++;
-            }
-
-            else if (i + 1 < s.size() && s[i] == ']' && s[i + 1] == ']' && bracket_depth > 0) {
-                bracket_depth--;
-                cur += c;
-                cur += s[i + 1];
-                i++;
-            }
-
-            else if (c == '&' && arith_depth == 0 && bracket_depth == 0) {
-                if (i + 1 < s.size() && s[i + 1] == '&') {
-                    cur += c;
-                    cur += s[i + 1];
-                    ++i;
-                } else if (i + 1 < s.size() && s[i + 1] == '^') {
-                    cur += c;
-                    cur += s[i + 1];
-                    if (i + 2 < s.size() && s[i + 2] == '!') {
-                        cur += s[i + 2];
-                        i += 2;
-                    } else {
-                        ++i;
-                    }
-                } else if (i > 0 && (s[i - 1] == '>' || s[i - 1] == '<')) {
-                    // Descriptor duplication targets may be expanded (for example,
-                    // >&${COPROC[1]}).  Keep the ampersand attached to the
-                    // redirection and let the parser validate the expanded target.
-                    cur += c;
-                } else if (i + 1 < s.size() && s[i + 1] == '>') {
-                    cur += c;
-                } else {
-                    std::string seg = trim(cur);
-                    if (!seg.empty() && seg.back() != '&') {
-                        seg += " &";
-                    }
-                    if (!seg.empty()) {
-                        parts.push_back(seg);
-                    }
-                    cur.clear();
-                }
-            } else {
-                cur += c;
-            }
-        } else {
-            cur += c;
-        }
-    }
-    std::string tail = trim(cur);
-    if (!tail.empty()) {
-        parts.push_back(tail);
-    }
-    return parts;
-}
-
 bool is_readable_file(const std::string& path) {
     struct stat st{};
     return ::stat(path.c_str(), &st) == 0 && S_ISREG(st.st_mode) && access(path.c_str(), R_OK) == 0;
-}
-
-bool control_flow_pending() {
-    return shell && shell->get_interpreter() &&
-           shell->get_interpreter()->control_flow_state().pending();
-}
-
-namespace {
-// true when errexit ignores the status of the last command list member, as after
-// `!` or a failed && list member.
-bool g_last_errexit_exempt = false;
-bool g_last_err_trap_handled = false;
-}  // namespace
-
-void set_last_errexit_exempt(bool exempt) {
-    g_last_errexit_exempt = exempt;
-}
-
-void set_last_err_trap_handled(bool handled) {
-    g_last_err_trap_handled = handled;
 }
 
 // run the ERR trap for a failed command in a context where errexit would apply.
@@ -261,26 +135,6 @@ void run_err_trap(int exit_code) {
     if (exit_code != 0 && shell && !shell->errexit_suppressed()) {
         trap_manager_execute_err_trap(exit_code);
     }
-}
-
-// true when errexit applies to a failed status. errexit then also ends a
-// non-interactive shell.
-bool errexit_stops(int exit_code) {
-    if (exit_code == 0 || g_last_errexit_exempt || !shell ||
-        !shell->should_abort_on_nonzero_exit(exit_code)) {
-        return false;
-    }
-    (void)cjsh_env::script_error_exit(exit_code);
-    return true;
-}
-
-// a failed command runs the ERR trap. it ends a command list early only when errexit
-// applies to it.
-bool errexit_applies(int exit_code) {
-    if (!g_last_errexit_exempt && !g_last_err_trap_handled) {
-        run_err_trap(exit_code);
-    }
-    return errexit_stops(exit_code);
 }
 
 namespace {
@@ -346,122 +200,9 @@ bool is_terminating_signal_exit_code(int exit_code) {
            shell->executor && shell->executor->foreground_job_interrupted();
 }
 
-namespace {
-
-// the keywords that open and close the compound command that TEXT starts with.
-bool compound_keywords(const std::string& text, std::vector<std::string>& openers,
-                       std::string& closer) {
-    openers = {"for", "select", "while", "until"};
-    closer = "done";
-    if (parser_starts_with_keyword_token(text, "if")) {
-        openers = {"if"};
-        closer = "fi";
-    } else if (parser_starts_with_keyword_token(text, "case")) {
-        openers = {"case"};
-        closer = "esac";
-    }
-    return std::any_of(openers.begin(), openers.end(), [&](const std::string& keyword) {
-        return parser_starts_with_keyword_token(text, keyword);
-    });
-}
-
-// true when a pipe, not || or |&, is the next token at POS.
-bool pipe_follows(const std::string& text, size_t pos) {
-    const size_t next = text.find_first_not_of(" \t", pos);
-    return next != std::string::npos && text[next] == '|' &&
-           (next + 1 == text.size() || (text[next + 1] != '|' && text[next + 1] != '&'));
-}
-
-}  // namespace
-
-// end of a leading compound command when a pipe follows its closing keyword, else npos.
-size_t compound_pipeline_stage_end(const std::string& text) {
-    const size_t start = text.find_first_not_of(" \t\r\n");
-    std::vector<std::string> openers;
-    std::string closer;
-    if (start == std::string::npos || !compound_keywords(text.substr(start), openers, closer)) {
-        return std::string::npos;
-    }
-    int depth = 0;
-    const size_t close = parser_find_block_end(text.substr(start), openers, closer, depth);
-    if (close == std::string::npos || !pipe_follows(text, start + close + closer.size())) {
-        return std::string::npos;
-    }
-    return start + close + closer.size();
-}
-
-namespace {
-
-// when the compound command that starts at LINES[START] is followed by a pipe, return its
-// lines through the closing keyword's line and set END to that line. else nullopt.
-std::optional<std::string> piped_compound_text(const std::vector<std::string>& lines, size_t start,
-                                               size_t& end) {
-    std::vector<std::string> openers;
-    std::string closer;
-    if (start >= lines.size() || !compound_keywords(trim(lines[start]), openers, closer)) {
-        return std::nullopt;
-    }
-    int depth = 0;
-    std::string text;
-    for (size_t i = start; i < lines.size(); ++i) {
-        const std::string line = strip_inline_comment(lines[i]);
-        text += i == start ? "" : "\n";
-        text += line;
-        const size_t close = parser_find_block_end(line, openers, closer, depth);
-        if (close == std::string::npos) {
-            continue;
-        }
-        if (!pipe_follows(line, close + closer.size())) {
-            return std::nullopt;
-        }
-        end = i;
-        return text;
-    }
-    return std::nullopt;
-}
-
-}  // namespace
-
-// run the compound command at LINES[IDX] as the first stage of a pipeline when a pipe
-// follows it, and move IDX to its last line. RUN gives the text to the pipeline path.
-// returns nullopt when no pipe follows, or when the text is already on that path.
-std::optional<int> run_piped_compound(const std::vector<std::string>& lines, size_t& idx,
-                                      const std::function<int(const std::string&)>& run) {
-    thread_local std::string routing;
-    size_t end = idx;
-    const auto text = piped_compound_text(lines, idx, end);
-    if (!text || !run || routing == *text) {
-        return std::nullopt;
-    }
-    std::string saved = std::exchange(routing, *text);
-    const int status = run(*text);
-    routing = std::move(saved);
-    idx = end;
-    return status;
-}
-
 bool should_skip_line(const std::string& line) {
     return line == "fi" || line == "then" || line == "else" || line == "done" || line == "esac" ||
            line == "}" || line == ";;";
-}
-
-bool contains_token(const std::string& text, const std::string& token) {
-    if (text.empty()) {
-        return false;
-    }
-    std::string normalized;
-    normalized.reserve(text.size());
-    for (char ch : text) {
-        normalized.push_back((ch == ';') ? ' ' : ch);
-    }
-    std::istringstream iss(normalized);
-    std::string word;
-    while (iss >> word) {
-        if (word == token) {
-            return true;
-        }
-    }
-    return false;
 }
 
 }  // namespace shell_script_interpreter::detail

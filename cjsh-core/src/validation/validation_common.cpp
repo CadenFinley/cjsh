@@ -31,7 +31,6 @@
 #include "word_scanner.h"
 
 #include "error_out.h"
-#include "interpreter.h"
 #include "interpreter_utils.h"
 #include "parser_utils.h"
 #include "shell_dialect.h"
@@ -52,7 +51,6 @@
 
 using shell_script_interpreter::detail::strip_inline_comment;
 using shell_script_interpreter::detail::trim;
-using ErrorCategory = ShellScriptInterpreter::ErrorCategory;
 
 namespace shell_validation::internal {
 
@@ -307,30 +305,29 @@ std::pair<std::vector<std::string>, std::string> tokenize_and_get_first(
 }
 
 void append_function_name_errors(std::vector<SyntaxError>& errors, size_t display_line,
-                                 const std::string& line, const std::string& func_name,
+                                 const std::string& func_name,
                                  const std::string& missing_name_suggestion) {
     if (func_name.empty() || func_name == "()") {
-        errors.push_back(SyntaxError(
-            {display_line, 0, 0}, ErrorSeverity::ERROR, ErrorCategory::SYNTAX, "FUNC001",
-            "Function declaration missing name", line, missing_name_suggestion));
+        errors.push_back(SyntaxError({display_line, 0, 0}, ErrorSeverity::ERROR, "FUNC001",
+                                     "Function declaration missing name", missing_name_suggestion));
         return;
     }
 
     if (!is_valid_identifier_start(func_name[0])) {
         errors.push_back(SyntaxError(
-            {display_line, 0, 0}, ErrorSeverity::ERROR, ErrorCategory::SYNTAX, "FUNC002",
+            {display_line, 0, 0}, ErrorSeverity::ERROR, "FUNC002",
             "Invalid function name '" + func_name + "' - must start with letter or underscore",
-            line, "Use valid function name starting with letter or underscore"));
+            "Use valid function name starting with letter or underscore"));
         return;
     }
 
     for (char c : func_name) {
         if (!is_valid_identifier_char(c)) {
-            errors.push_back(SyntaxError(
-                {display_line, 0, 0}, ErrorSeverity::ERROR, ErrorCategory::SYNTAX, "FUNC002",
-                "Invalid function name '" + func_name + "' - contains invalid character '" +
-                    std::string(1, c) + "'",
-                line, "Use only letters, numbers, and underscores in function names"));
+            errors.push_back(
+                SyntaxError({display_line, 0, 0}, ErrorSeverity::ERROR, "FUNC002",
+                            "Invalid function name '" + func_name +
+                                "' - contains invalid character '" + std::string(1, c) + "'",
+                            "Use only letters, numbers, and underscores in function names"));
             return;
         }
     }

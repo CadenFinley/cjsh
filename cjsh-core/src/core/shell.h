@@ -179,7 +179,6 @@ class Shell {
     bool is_errexit_enabled() const;
     void set_errexit_severity(const std::string& severity);
     std::string get_errexit_severity() const;
-    bool should_abort_on_nonzero_exit() const;
     bool should_abort_on_nonzero_exit(int exit_code) const;
     // true in a context where errexit does not apply, such as an if condition.
     bool errexit_suppressed() const {

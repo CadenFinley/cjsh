@@ -55,19 +55,18 @@ ShellScriptInterpreter::validate_arithmetic_expressions(const std::vector<std::s
             const size_t adjusted_line = adjust_display_line(line, ctx.display_line, start);
 
             if (!bounds.closed) {
-                line_errors.push_back(SyntaxError({adjusted_line, start, bounds.closing_index},
-                                                  ErrorSeverity::ERROR, ErrorCategory::SYNTAX,
-                                                  "ARITH001", "Unclosed arithmetic expansion $(()",
-                                                  line, "Add closing ))"));
+                line_errors.push_back(SyntaxError(
+                    {adjusted_line, start, bounds.closing_index}, ErrorSeverity::ERROR, "ARITH001",
+                    "Unclosed arithmetic expansion $(()", "Add closing ))"));
             } else {
                 std::string expr =
                     line.substr(bounds.expr_start, bounds.expr_end - bounds.expr_start);
 
                 if (expr.empty()) {
                     line_errors.push_back(SyntaxError({adjusted_line, start, bounds.closing_index},
-                                                      ErrorSeverity::ERROR, ErrorCategory::SYNTAX,
-                                                      "ARITH002", "Empty arithmetic expression",
-                                                      line, "Provide expression inside $(( ))"));
+                                                      ErrorSeverity::ERROR, "ARITH002",
+                                                      "Empty arithmetic expression",
+                                                      "Provide expression inside $(( ))"));
                 } else {
                     std::string trimmed_expr = trim_whitespace(expr);
 
@@ -78,8 +77,7 @@ ShellScriptInterpreter::validate_arithmetic_expressions(const std::vector<std::s
                             last_char == '|' || last_char == '^') {
                             line_errors.push_back(SyntaxError(
                                 {adjusted_line, start, bounds.closing_index}, ErrorSeverity::ERROR,
-                                ErrorCategory::SYNTAX, "ARITH003",
-                                "Incomplete arithmetic expression - missing operand", line,
+                                "ARITH003", "Incomplete arithmetic expression - missing operand",
                                 "Add operand after '" + std::string(1, last_char) + "'"));
                         }
                     }
@@ -88,8 +86,8 @@ ShellScriptInterpreter::validate_arithmetic_expressions(const std::vector<std::s
                         expr.find("% 0") != std::string::npos) {
                         line_errors.push_back(SyntaxError(
                             {adjusted_line, start, bounds.closing_index}, ErrorSeverity::WARNING,
-                            ErrorCategory::SEMANTICS, "ARITH004", "Potential division by zero",
-                            line, "Ensure divisor is not zero"));
+                            "ARITH004", "Potential division by zero",
+                            "Ensure divisor is not zero"));
                     }
 
                     int balance = 0;
@@ -104,11 +102,10 @@ ShellScriptInterpreter::validate_arithmetic_expressions(const std::vector<std::s
                         }
                     }
                     if (balance != 0) {
-                        line_errors.push_back(
-                            SyntaxError({ctx.display_line, start, bounds.closing_index},
-                                        ErrorSeverity::ERROR, ErrorCategory::SYNTAX, "ARITH005",
-                                        "Unbalanced parentheses in arithmetic expression", line,
-                                        "Check parentheses balance in expression"));
+                        line_errors.push_back(SyntaxError(
+                            {ctx.display_line, start, bounds.closing_index}, ErrorSeverity::ERROR,
+                            "ARITH005", "Unbalanced parentheses in arithmetic expression",
+                            "Check parentheses balance in expression"));
                     }
                 }
             }
@@ -118,10 +115,9 @@ ShellScriptInterpreter::validate_arithmetic_expressions(const std::vector<std::s
 
         if (ctx.character == '$' && ctx.index + 1 < line.length() && line[ctx.index + 1] == '[') {
             line_errors.push_back(SyntaxError({ctx.display_line, ctx.index, ctx.index + 2},
-                                              ErrorSeverity::WARNING, ErrorCategory::STYLE,
-                                              "ARITH006",
+                                              ErrorSeverity::WARNING, "ARITH006",
                                               "Deprecated arithmetic syntax $[...], use $((...))",
-                                              line, "Replace $[expr] with $((expr))"));
+                                              "Replace $[expr] with $((expr))"));
         }
     });
 }
@@ -140,9 +136,8 @@ ShellScriptInterpreter::validate_parameter_expansions(const std::vector<std::str
                 const auto expression = line.substr(i + 2, end - i - 2);
                 if (posix_parameter_name_end(expression) == std::string::npos) {
                     line_errors.emplace_back(ErrorPosition{display_line, i, end + 1},
-                                             ErrorSeverity::ERROR, ErrorCategory::SYNTAX,
-                                             "POSIX014",
-                                             "Parameter expansion is disabled in POSIX mode", line,
+                                             ErrorSeverity::ERROR, "POSIX014",
+                                             "Parameter expansion is disabled in POSIX mode",
                                              "Use POSIX parameter operators");
                 }
             }
@@ -159,13 +154,13 @@ ShellScriptInterpreter::validate_parameter_expansions(const std::vector<std::str
                 if (!substitution->closed) {
                     line_errors.push_back(
                         dollar ? SyntaxError({display_line, i, line.length()}, ErrorSeverity::ERROR,
-                                             ErrorCategory::SYNTAX, "SYN005",
+                                             "SYN005",
                                              "Unclosed command substitution $() - missing ')'",
-                                             line, "Add closing parenthesis")
+                                             "Add closing parenthesis")
                                : SyntaxError({display_line, i, line.length()}, ErrorSeverity::ERROR,
-                                             ErrorCategory::SYNTAX, "SYN006",
+                                             "SYN006",
                                              "Unclosed backtick command substitution - missing '`'",
-                                             line, "Add closing backtick"));
+                                             "Add closing backtick"));
                 }
                 next_index = substitution->last;
             }
@@ -210,9 +205,8 @@ ShellScriptInterpreter::validate_parameter_expansions(const std::vector<std::str
                         std::string index_issue;
                         if (!validate_array_index_expression(index_text, index_issue)) {
                             line_errors.push_back(SyntaxError(
-                                {display_line, name_start, i}, ErrorSeverity::ERROR,
-                                ErrorCategory::VARIABLES, "VAR005",
-                                index_issue + " for array '" + var_name_only + "'", line,
+                                {display_line, name_start, i}, ErrorSeverity::ERROR, "VAR005",
+                                index_issue + " for array '" + var_name_only + "'",
                                 "Use a valid numeric or arithmetic expression index"));
                         }
 
@@ -249,28 +243,25 @@ ShellScriptInterpreter::validate_parameter_expansions(const std::vector<std::str
 
                     if (!is_valid_identifier_start(var_name[0])) {
                         line_errors.push_back(SyntaxError(
-                            {display_line, var_start, i}, ErrorSeverity::ERROR,
-                            ErrorCategory::VARIABLES, "VAR004",
+                            {display_line, var_start, i}, ErrorSeverity::ERROR, "VAR004",
                             "Invalid variable name '" + var_name +
                                 "' - must start with letter or underscore",
-                            line, "Use variable name starting with letter or underscore"));
+                            "Use variable name starting with letter or underscore"));
                     }
 
                     if (var_start == 0 ||
                         line.substr(0, var_start).find_first_not_of(" \t") == std::string::npos) {
                         if (i > 0 && std::isspace(line[i - 1])) {
-                            line_errors.push_back(
-                                SyntaxError({display_line, i - 1, i + 1}, ErrorSeverity::ERROR,
-                                            ErrorCategory::VARIABLES, "VAR005",
-                                            "Variable assignment cannot have spaces around '='",
-                                            line, "Remove spaces: " + var_name + "=value"));
+                            line_errors.push_back(SyntaxError(
+                                {display_line, i - 1, i + 1}, ErrorSeverity::ERROR, "VAR005",
+                                "Variable assignment cannot have spaces around '='",
+                                "Remove spaces: " + var_name + "=value"));
                         }
                         if (i + 1 < line.length() && std::isspace(line[i + 1])) {
-                            line_errors.push_back(
-                                SyntaxError({display_line, var_start, i + 2}, ErrorSeverity::ERROR,
-                                            ErrorCategory::VARIABLES, "VAR005",
-                                            "Variable assignment cannot have spaces around '='",
-                                            line, "Remove spaces: " + var_name + "=value"));
+                            line_errors.push_back(SyntaxError(
+                                {display_line, var_start, i + 2}, ErrorSeverity::ERROR, "VAR005",
+                                "Variable assignment cannot have spaces around '='",
+                                "Remove spaces: " + var_name + "=value"));
                         }
                     }
                 }
@@ -295,10 +286,10 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
 
             if (var_end > 0 && line[var_end - 1] == '=') {
                 if (config::is_posix_mode()) {
-                    line_errors.push_back(SyntaxError(
-                        {display_line, var_end - 1, i + 1}, ErrorSeverity::ERROR,
-                        ErrorCategory::SYNTAX, "POSIX005", "Arrays are disabled in POSIX mode",
-                        line, "Use separate scalar variables or positional parameters"));
+                    line_errors.push_back(
+                        SyntaxError({display_line, var_end - 1, i + 1}, ErrorSeverity::ERROR,
+                                    "POSIX005", "Arrays are disabled in POSIX mode",
+                                    "Use separate scalar variables or positional parameters"));
                     next_index = line.length();
                     return;
                 }
@@ -329,10 +320,9 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
                 }
 
                 if (paren_count > 0) {
-                    line_errors.push_back(SyntaxError({display_line, i, j}, ErrorSeverity::ERROR,
-                                                      ErrorCategory::SYNTAX, "SYN009",
-                                                      "Unclosed array declaration - missing ')'",
-                                                      line, "Add closing parenthesis"));
+                    line_errors.push_back(SyntaxError(
+                        {display_line, i, j}, ErrorSeverity::ERROR, "SYN009",
+                        "Unclosed array declaration - missing ')'", "Add closing parenthesis"));
                 }
 
                 if (j > 0) {

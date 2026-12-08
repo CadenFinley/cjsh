@@ -30,10 +30,8 @@
 #define CJSH_CORE_SRC_INTERPRETER_INTERPRETER_UTILS_H
 
 #include <cstddef>
-#include <functional>
 #include <optional>
 #include <string>
-#include <vector>
 
 struct SignalProcessingResult;
 
@@ -44,14 +42,8 @@ size_t find_inline_comment_start(const std::string& s, size_t start = 0,
                                  size_t end = std::string::npos);
 std::string strip_inline_comment(const std::string& s);
 std::string process_line_for_validation(const std::string& line);
-std::vector<std::string> split_ampersand(const std::string& s);
 bool is_readable_file(const std::string& path);
 
-bool control_flow_pending();
-bool errexit_applies(int exit_code);
-bool errexit_stops(int exit_code);
-void set_last_errexit_exempt(bool exempt);
-void set_last_err_trap_handled(bool handled);
 void run_err_trap(int exit_code);
 int pending_signal_exit_code(const SignalProcessingResult& result);
 // Dispatch pending signals at an evaluation boundary. A value means that evaluation
@@ -60,11 +52,6 @@ std::optional<int> collect_pending_signal_exit_code();
 bool is_terminating_signal_exit_code(int exit_code);
 void clear_shell_interrupt();
 bool should_skip_line(const std::string& line);
-size_t compound_pipeline_stage_end(const std::string& text);
-std::optional<int> run_piped_compound(const std::vector<std::string>& lines, size_t& idx,
-                                      const std::function<int(const std::string&)>& run);
-bool contains_token(const std::string& text, const std::string& token);
-
 }  // namespace shell_script_interpreter::detail
 
 #endif  // CJSH_CORE_SRC_INTERPRETER_INTERPRETER_UTILS_H

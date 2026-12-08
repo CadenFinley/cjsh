@@ -2638,11 +2638,6 @@ CommandOutput execute_with_stdout_capture(const std::function<int()>& child_exec
         capture_stderr, suppress_stderr, {}, 0, {});
 }
 
-CommandOutput execute_command_for_output(const std::string& command) {
-    std::vector<std::string> args = cjsh_env::parse_shell_command(command);
-    return execute_args_for_output_impl(args, {}, 0);
-}
-
 CommandOutput execute_command_vector_for_output(const std::vector<std::string>& args) {
     return execute_args_for_output_impl(args, {}, 0);
 }

@@ -63,7 +63,7 @@ int main(int argc, char** argv) {
         const std::string source(argv[i]);
         std::cout << "MORE "
                   << !completeness.complete(source + "\n", syntax::current_grammar_rules()) << '\n';
-        for (const auto& error : interpreter->validate_input(source, false)) {
+        for (const auto& error : interpreter->validate_input(source)) {
             std::cout << "ERROR " << error.error_code << ' ' << error.position.line_number << ' '
                       << std::quoted(error.message) << '\n';
         }

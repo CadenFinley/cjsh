@@ -2120,8 +2120,7 @@ std::string ShellScriptInterpreter::expand_tree_parameter(
         resolved += ']';
         const size_t name_end = resolved.size();
         resolved += expr.substr(op);
-        return expand_parameter_expression(resolved, quoted, expand_operand, name_end,
-                                           expand_pattern);
+        return expand_parameter_expression(resolved, expand_operand, name_end, expand_pattern);
     }
     if (!config::is_posix_mode() && op < expr.size() && expr[op] == ':' && !part.parts.empty() &&
         symbol < expr.size() &&
@@ -2135,10 +2134,9 @@ std::string ShellScriptInterpreter::expand_tree_parameter(
             slice +=
                 ":" + std::to_string(evaluate_arithmetic_expression(numbers.substr(colon + 1)));
         }
-        return expand_parameter_expression(slice, quoted);
+        return expand_parameter_expression(slice);
     }
-    return expand_parameter_expression(std::string(expr), quoted, expand_operand, 1,
-                                       expand_pattern);
+    return expand_parameter_expression(std::string(expr), expand_operand, 1, expand_pattern);
 }
 
 std::string ShellScriptInterpreter::expand_parameter_operand(
@@ -2302,7 +2300,7 @@ bool ShellScriptInterpreter::expand_value_part(const syntax::WordPart& part,
             check_parameter_set(name);
             out += is_bash_dynamic_variable(name)
                        ? cjsh_env::get_shell_variable_value(std::string(name))
-                       : expand_parameter_expression(std::string(name), quoted);
+                       : expand_parameter_expression(std::string(name));
             return !parameter_expansion_failed();
         }
         case syntax::WordPartKind::Arithmetic: {
@@ -3402,8 +3400,7 @@ void ShellScriptInterpreter::expand_word_fields(const syntax::Word& word, std::s
                     break;
                 }
                 if (!is_field_parameter(name)) {
-                    const std::string value =
-                        expand_parameter_expression(std::string(name), quoted);
+                    const std::string value = expand_parameter_expression(std::string(name));
                     if (quoted) {
                         fields.quoted(value);
                     } else {
@@ -3419,7 +3416,7 @@ void ShellScriptInterpreter::expand_word_fields(const syntax::Word& word, std::s
                 } else if (is_bash_dynamic_variable(name)) {
                     value = cjsh_env::get_shell_variable_value(std::string(name));
                 } else {
-                    value = expand_parameter_expression(std::string(name), quoted);
+                    value = expand_parameter_expression(std::string(name));
                 }
                 if (quoted) {
                     fields.quoted(value);

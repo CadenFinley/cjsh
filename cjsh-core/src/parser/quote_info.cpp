@@ -28,14 +28,8 @@
 
 #include "quote_info.h"
 
-#include <cstdlib>
-#include <filesystem>
+#include <cstddef>
 #include <string>
-#include <vector>
-
-#include "cjsh_filesystem.h"
-#include "quote_state.h"
-#include "shell_dialect.h"
 
 const char QUOTE_PREFIX = '\x1F';
 const char QUOTE_SINGLE = 'S';
@@ -67,10 +61,6 @@ std::string remove_escape_markers(const std::string& value) {
     return result;
 }
 
-bool is_inside_quotes(const std::string& text, size_t pos) {
-    return utils::is_inside_quotes_at(text, pos);
-}
-
 QuoteInfo::QuoteInfo(const std::string& token)
     : is_single(is_single_quoted_token(token)),
       is_double(is_double_quoted_token(token)),
@@ -98,47 +88,4 @@ std::string QuoteInfo::strip_quote_tag(const std::string& s) {
         return s.substr(2);
     }
     return s;
-}
-
-std::vector<std::string> expand_tilde_tokens(const std::vector<std::string>& tokens) {
-    std::vector<std::string> result;
-    result.reserve(tokens.size());
-
-    if (config::is_posix_mode()) {
-        (void)result.insert(result.end(), tokens.begin(), tokens.end());
-        return result;
-    }
-
-    std::string cwd;
-    bool cwd_resolved = false;
-
-    auto ensure_cwd = [&]() -> const std::string& {
-        if (!cwd_resolved) {
-            cwd = cjsh_filesystem::safe_current_directory();
-            cwd_resolved = true;
-        }
-        return cwd;
-    };
-
-    for (const auto& raw : tokens) {
-        QuoteInfo qi(raw);
-
-        if (qi.is_unquoted() && !qi.value.empty() && qi.value.front() == '~') {
-            std::filesystem::path expanded =
-                cjsh_filesystem::expand_shell_path_token(qi.value, ensure_cwd(), std::string{});
-            if (!expanded.empty()) {
-                result.push_back(expanded.string());
-            } else {
-                result.push_back(qi.value);
-            }
-        } else if (qi.is_unquoted()) {
-            result.push_back(qi.value);
-        } else if (qi.is_single) {
-            result.push_back(create_quote_tag(QUOTE_SINGLE, qi.value));
-        } else {
-            result.push_back(create_quote_tag(QUOTE_DOUBLE, qi.value));
-        }
-    }
-
-    return result;
 }

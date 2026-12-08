@@ -28,17 +28,13 @@
 
 #include "parser.h"
 
-#include <fcntl.h>
 #include <unistd.h>
 
 #include <algorithm>
 #include <cctype>
-#include <cstdlib>
-#include <cstring>
+#include <cstddef>
 #include <functional>
 #include <memory>
-#include <optional>
-#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -46,16 +42,10 @@
 #include <utility>
 #include <vector>
 
-#include "builtin.h"
-#include "delimiter_state.h"
 #include "history_expansion.h"
-#include "job_control.h"
 #include "parser_utils.h"
 #include "readonly_command.h"
-#include "redirection_utils.h"
-#include "runtime_commands.h"
 #include "shell.h"
-#include "shell_dialect.h"
 #include "shell_env.h"
 #include "syntax_tree.h"
 #include "tokenizer.h"
@@ -100,286 +90,6 @@ bool Command::redirects_fd(int fd) const {
                    (redirection.type == CommandRedirectionType::BothOutput && fd == STDERR_FILENO);
         });
 }
-
-namespace {
-bool is_ampersand_inside_arithmetic_or_brackets(const std::string& text, size_t amp_index,
-                                                bool respect_quote_escapes) {
-    bool in_quotes = false;
-    char quote_char = '\0';
-    int arith_depth = 0;
-    int bracket_depth = 0;
-    bool inside = false;
-
-    for (size_t i = 0; i < text.length(); ++i) {
-        if ((text[i] == '"' || text[i] == '\'') &&
-            (!respect_quote_escapes || !is_char_escaped(text, i))) {
-            if (!in_quotes) {
-                in_quotes = true;
-                quote_char = text[i];
-            } else if (quote_char == text[i]) {
-                in_quotes = false;
-            }
-        } else if (!in_quotes) {
-            if (i >= 2 && text[i - 2] == '$' && text[i - 1] == '(' && text[i] == '(') {
-                arith_depth++;
-            } else if (i + 1 < text.length() && text[i] == ')' && text[i + 1] == ')' &&
-                       arith_depth > 0) {
-                arith_depth--;
-                i++;
-            } else if (i + 1 < text.length() && text[i] == '[' && text[i + 1] == '[') {
-                bracket_depth++;
-                i++;
-            } else if (i + 1 < text.length() && text[i] == ']' && text[i + 1] == ']' &&
-                       bracket_depth > 0) {
-                bracket_depth--;
-                i++;
-            } else if (i == amp_index && text[i] == '&' && (arith_depth > 0 || bracket_depth > 0)) {
-                inside = true;
-            }
-        }
-    }
-
-    return inside;
-}
-
-using RedirectionToken = redirection_utils::RedirectionOperator;
-
-std::optional<RedirectionToken> parse_redirection_token(std::string_view token) {
-    auto parsed = redirection_utils::parse_operator_token(token);
-    if (!parsed.has_value()) {
-        return std::nullopt;
-    }
-
-    if (*parsed == RedirectionToken::DupInput || *parsed == RedirectionToken::DupOutput) {
-        return std::nullopt;
-    }
-
-    return parsed;
-}
-
-bool redirection_requires_value(RedirectionToken token) {
-    return redirection_utils::requires_operand(token);
-}
-
-// whitespace splitting is valid only when no shell syntax needs tokenization.
-// POSIX tilde handling belongs to the full path because its value can change.
-bool is_simple_command_candidate(std::string_view cmdline) {
-    bool seen_non_space = false;
-    constexpr std::string_view kSpecialChars = "\\\"'|&;<>(){}[]$`#*?=!";
-
-    for (char c : cmdline) {
-        unsigned char uc = static_cast<unsigned char>(c);
-        if (std::isspace(uc) == 0) {
-            seen_non_space = true;
-        }
-        if (kSpecialChars.find(c) != std::string_view::npos ||
-            (config::is_posix_mode() && c == '~')) {
-            return false;
-        }
-    }
-
-    return seen_non_space;
-}
-
-bool requires_glob_expansion_or_unescape(std::string_view token) {
-    if (token.find_first_of("*?[") != std::string_view::npos ||
-        token.find('\x1F') != std::string_view::npos) {
-        return true;
-    }
-    if (!config::extglob_enabled) {
-        return false;
-    }
-    for (size_t i = 0; i + 1 < token.size(); ++i) {
-        if ((token[i] == '+' || token[i] == '@' || token[i] == '!') && token[i + 1] == '(') {
-            return true;
-        }
-    }
-    return false;
-}
-
-bool parse_simple_dollar_parameter(std::string_view token, std::string& parameter_name_out) {
-    parameter_name_out.clear();
-
-    if (token.size() < 2 || token.front() != '$') {
-        return false;
-    }
-
-    if (token[1] == '{' || token[1] == '(') {
-        return false;
-    }
-
-    unsigned char first = static_cast<unsigned char>(token[1]);
-    if (std::isdigit(first) != 0) {
-        if (token.size() == 2) {
-            (void)parameter_name_out.assign(1, token[1]);
-            return true;
-        }
-        return false;
-    }
-
-    if (!is_valid_identifier_start(token[1])) {
-        return false;
-    }
-
-    for (size_t i = 2; i < token.size(); ++i) {
-        if (!is_valid_identifier_char(token[i])) {
-            return false;
-        }
-    }
-
-    (void)parameter_name_out.assign(token.substr(1));
-    return true;
-}
-
-bool is_simple_arithmetic_assignment_candidate(std::string_view command_text) {
-    if (command_text.empty()) {
-        return false;
-    }
-
-    if (command_text.find_first_of(" \t\r\n\"'`|&;<>[]{}#!*?") != std::string_view::npos) {
-        return false;
-    }
-
-    size_t equals_pos = command_text.find('=');
-    if (equals_pos == std::string_view::npos || equals_pos == 0) {
-        return false;
-    }
-
-    if (!is_valid_identifier_start(command_text.front())) {
-        return false;
-    }
-
-    for (size_t i = 1; i < equals_pos; ++i) {
-        if (!is_valid_identifier_char(command_text[i])) {
-            return false;
-        }
-    }
-
-    std::string_view rhs = command_text.substr(equals_pos + 1);
-    if (rhs.size() < 5) {
-        return false;
-    }
-
-    if (rhs.rfind("$((", 0) != 0 || rhs.substr(rhs.size() - 2) != "))") {
-        return false;
-    }
-
-    return true;
-}
-
-std::vector<std::string> fast_split_on_whitespace(std::string_view cmdline) {
-    std::vector<std::string> result;
-    result.reserve(8);
-
-    size_t i = 0;
-    while (i < cmdline.size()) {
-        while (i < cmdline.size() && (std::isspace(static_cast<unsigned char>(cmdline[i])) != 0)) {
-            ++i;
-        }
-        if (i >= cmdline.size()) {
-            break;
-        }
-        size_t start = i;
-        while (i < cmdline.size() && (std::isspace(static_cast<unsigned char>(cmdline[i])) == 0)) {
-            ++i;
-        }
-        (void)result.emplace_back(cmdline.substr(start, i - start));
-    }
-
-    return result;
-}
-
-bool handle_arithmetic_expansion(std::string_view text, size_t idx, size_t pos, bool in_double,
-                                 int& arith_depth) {
-    if (idx + 2 >= pos || idx + 2 >= text.size()) {
-        return false;
-    }
-
-    char current = text[idx];
-
-    if (current == '$' && text[idx + 1] == '(' && text[idx + 2] == '(') {
-        arith_depth++;
-        return true;
-    }
-
-    if (!in_double && current == '(' && text[idx + 1] == '(' && idx + 1 < pos) {
-        arith_depth++;
-        return true;
-    }
-
-    if (arith_depth > 0 && current == ')' && text[idx + 1] == ')' && idx + 1 < pos) {
-        arith_depth--;
-        return true;
-    }
-
-    return false;
-}
-
-bool append_double_bracket(const std::string& command, size_t& i, std::string& current,
-                           DelimiterState& delimiters) {
-    const char bracket = command[i];
-    if (bracket != '[' && bracket != ']') {
-        return false;
-    }
-    if (delimiters.in_quotes || i + 1 >= command.size() || command[i + 1] != bracket ||
-        (bracket == ']' && delimiters.bracket_depth <= 0)) {
-        return false;
-    }
-    delimiters.bracket_depth += bracket == '[' ? 1 : -1;
-    (void)current.append(command, i, 2);
-    ++i;
-    return true;
-}
-
-bool line_has_continuation(const std::string& line, bool ended_in_comment) {
-    if (ended_in_comment) {
-        return false;
-    }
-
-    return has_line_continuation_suffix(line);
-}
-
-std::vector<std::string> merge_line_continuations(const std::vector<std::string>& lines,
-                                                  const std::vector<bool>& comment_flags) {
-    if (lines.empty()) {
-        return lines;
-    }
-
-    std::vector<std::string> merged;
-    merged.reserve(lines.size());
-    std::string accumulator;
-
-    for (size_t i = 0; i < lines.size(); ++i) {
-        const std::string& line = lines[i];
-        if (accumulator.empty()) {
-            accumulator = line;
-        } else {
-            accumulator += line;
-        }
-
-        if (line_has_continuation(line, comment_flags[i])) {
-            while (!accumulator.empty() &&
-                   (accumulator.back() == ' ' || accumulator.back() == '\t')) {
-                accumulator.pop_back();
-            }
-            if (!accumulator.empty()) {
-                accumulator.pop_back();
-            }
-            continue;
-        }
-
-        merged.push_back(accumulator);
-        accumulator.clear();
-    }
-
-    if (!accumulator.empty()) {
-        merged.push_back(accumulator);
-    }
-
-    return merged;
-}
-
-}  // namespace
 
 // history substitution is an input-stage operation, not ordinary variable
 // expansion. leave text unchanged when disabled or stdin is not a terminal.
@@ -641,14 +351,6 @@ std::string Parser::expand_aliases(const std::string& source) const {
     return expand(source);
 }
 
-std::vector<std::string> Parser::tokenize_alias(const std::string& value) {
-    auto words = Tokenizer::tokenize_command(value);
-    if (!words.empty() && words.front() == "[[") {
-        words.front() = runtime_commands::conditional_alias;
-    }
-    return words;
-}
-
 // produce execution words, not just lexical tokens. fast paths must preserve
 // alias, quote, IFS, tilde, and glob behavior; the general path retains provenance
 // until each expansion stage has decided whether a word may split or expand.
@@ -674,100 +376,4 @@ void Parser::expand_env_vars(std::string& arg, const PromptLiterals* literals) {
         variableExpander = std::make_unique<VariableExpander>(shell, env_vars);
     }
     variableExpander->expand_env_vars(arg, literals);
-}
-
-long long Parser::evaluate_arithmetic(const std::string& expr) {
-    std::string trimmed = trim_whitespace(expr);
-    if (trimmed.empty()) {
-        return 0;
-    }
-
-    auto find_operator = [](const std::string& s, const std::string& op) -> size_t {
-        int paren_depth = 0;
-        for (size_t i = 0; i <= s.length() - op.length(); ++i) {
-            if (s[i] == '(') {
-                paren_depth++;
-            } else if (s[i] == ')') {
-                paren_depth--;
-            } else if (paren_depth == 0 && s.substr(i, op.length()) == op) {
-                if (op.length() == 1) {
-                    if ((op == "+" || op == "-") && i > 0 && s[i - 1] == op[0]) {
-                        continue;
-                    }
-                    if ((op == "+" || op == "-") && i + 1 < s.length() && s[i + 1] == op[0]) {
-                        continue;
-                    }
-                }
-                return i;
-            }
-        }
-        return std::string::npos;
-    };
-
-    auto parse_number = [](const std::string& s) -> long long {
-        std::string clean = trim_whitespace(s);
-        if (clean.empty()) {
-            return 0;
-        }
-        try {
-            return std::stoll(clean);
-        } catch (...) {
-            return 0;
-        }
-    };
-
-    size_t paren_start = trimmed.find('(');
-    if (paren_start != std::string::npos) {
-        int depth = 1;
-        size_t paren_end = paren_start + 1;
-        while (paren_end < trimmed.length() && depth > 0) {
-            if (trimmed[paren_end] == '(') {
-                depth++;
-            } else if (trimmed[paren_end] == ')') {
-                depth--;
-            }
-            paren_end++;
-        }
-        if (depth == 0) {
-            std::string inner = trimmed.substr(paren_start + 1, paren_end - paren_start - 2);
-            long long inner_result = evaluate_arithmetic(inner);
-            std::string new_expr = trimmed.substr(0, paren_start) + std::to_string(inner_result) +
-                                   trimmed.substr(paren_end);
-            return evaluate_arithmetic(new_expr);
-        }
-    }
-
-    std::vector<std::string> operators = {"+", "-", "*", "/", "%"};
-
-    for (const auto& op : operators) {
-        size_t pos = find_operator(trimmed, op);
-        if (pos != std::string::npos) {
-            std::string left = trimmed.substr(0, pos);
-            std::string right = trimmed.substr(pos + op.length());
-
-            long long left_val = evaluate_arithmetic(left);
-            long long right_val = evaluate_arithmetic(right);
-
-            switch (op[0]) {
-                case '+':
-                    return left_val + right_val;
-                case '-':
-                    return left_val - right_val;
-                case '*':
-                    return left_val * right_val;
-                case '/':
-                    if (right_val == 0) {
-                        throw std::runtime_error("Division by zero");
-                    }
-                    return left_val / right_val;
-                case '%':
-                    if (right_val == 0) {
-                        throw std::runtime_error("Division by zero");
-                    }
-                    return left_val % right_val;
-            }
-        }
-    }
-
-    return parse_number(trimmed);
 }

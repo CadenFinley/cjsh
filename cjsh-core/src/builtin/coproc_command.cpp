@@ -27,8 +27,6 @@
 */
 
 #include "coproc_command.h"
-#include <algorithm>
-#include <iterator>
 #include "exec.h"
 
 #include <fcntl.h>
@@ -36,21 +34,17 @@
 #include <sys/types.h>
 #include <unistd.h>
 
-#include <cctype>
 #include <cerrno>
 #include <cstring>
 #include <functional>
 #include <iostream>
 #include <string>
-#include <string_view>
-#include <utility>
 #include <vector>
 
 #include "builtin_help.h"
 #include "error_out.h"
 #include "interpreter.h"
 #include "job_control.h"
-#include "parser_utils.h"
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
@@ -86,39 +80,6 @@ std::string display_command(const std::vector<std::string>& command) {
         result += argument;
     }
     return result;
-}
-
-std::string trim_copy(std::string value) {
-    size_t start = 0;
-    while (start < value.size() && std::isspace(static_cast<unsigned char>(value[start])) != 0) {
-        ++start;
-    }
-    size_t end = value.size();
-    while (end > start && std::isspace(static_cast<unsigned char>(value[end - 1])) != 0) {
-        --end;
-    }
-    return value.substr(start, end - start);
-}
-
-bool starts_with_word(std::string_view text, std::string_view word) {
-    return text == word || (text.size() > word.size() && text.substr(0, word.size()) == word &&
-                            (std::isspace(static_cast<unsigned char>(text[word.size()])) != 0 ||
-                             text[word.size()] == ';'));
-}
-
-bool starts_compound_command(const std::string& text) {
-    std::string trimmed = trim_copy(text);
-    if (trimmed.empty()) {
-        return false;
-    }
-    if (trimmed.front() == '{' || trimmed.front() == '(' || trimmed.rfind("[[", 0) == 0 ||
-        trimmed.rfind("((", 0) == 0) {
-        return true;
-    }
-    static constexpr std::string_view compound_words[] = {"if",    "for",  "select",  "while",
-                                                          "until", "case", "function"};
-    return std::any_of(std::begin(compound_words), std::end(compound_words),
-                       [&](std::string_view word) { return starts_with_word(trimmed, word); });
 }
 
 int launch_coprocess(const std::string& variable_name, const std::string& command_display,
@@ -237,37 +198,4 @@ int coproc_command(const std::vector<std::string>& args, Shell* shell) {
     std::vector<std::string> command(args.begin() + 1, args.end());
     return launch_coprocess("COPROC", display_command(command), shell,
                             [shell, command] { return shell->execute_command(command); });
-}
-
-int coproc_script_command(const std::string& command_text, Shell* shell) {
-    if (!check_coprocess_support(shell)) {
-        return 1;
-    }
-
-    std::string remainder = trim_copy(command_text.substr(std::string_view("coproc").size()));
-    if (remainder.empty()) {
-        print_error({ErrorType::INVALID_ARGUMENT, "coproc", "missing coprocess command", {}});
-        return 2;
-    }
-    if (remainder == "--help") {
-        return coproc_command({"coproc", remainder}, shell);
-    }
-
-    std::string variable_name = "COPROC";
-    std::string script = remainder;
-    if (!starts_compound_command(remainder)) {
-        size_t word_end = remainder.find_first_of(" \t\r\n");
-        if (word_end != std::string::npos) {
-            std::string candidate = remainder.substr(0, word_end);
-            std::string after_candidate = trim_copy(remainder.substr(word_end));
-            if (is_valid_identifier(candidate) && starts_compound_command(after_candidate)) {
-                variable_name = candidate;
-                script = std::move(after_candidate);
-            }
-        }
-    }
-
-    return launch_coprocess(variable_name, "coproc " + remainder, shell, [shell, script] {
-        return shell->get_interpreter()->execute_source(script);
-    });
 }

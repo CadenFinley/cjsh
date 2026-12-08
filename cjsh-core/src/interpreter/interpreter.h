@@ -30,7 +30,6 @@
 #define CJSH_CORE_SRC_INTERPRETER_INTERPRETER_H
 
 #include <cstddef>
-#include <cstdint>
 #include <functional>
 #include <optional>
 #include <stdexcept>
@@ -73,17 +72,6 @@ class ShellScriptInterpreter {
     int execute_eval(const std::string& source);
     bool needs_additional_input(const std::vector<std::string>& lines);
 
-    enum class ErrorCategory : std::uint8_t {
-        SYNTAX,
-        CONTROL_FLOW,
-        REDIRECTION,
-        VARIABLES,
-        COMMANDS,
-        SEMANTICS,
-        STYLE,
-        PERFORMANCE
-    };
-
     struct ErrorPosition {
         size_t line_number;
         size_t column_start;
@@ -93,41 +81,28 @@ class ShellScriptInterpreter {
     struct SyntaxError {
         ErrorPosition position;
         ErrorSeverity severity;
-        ErrorCategory category;
         std::string error_code;
         std::string message;
-        std::string line_content;
         std::string suggestion;
-        std::vector<std::string> related_info;
-        std::string documentation_url;
 
-        SyntaxError(size_t line_num, const std::string& msg, const std::string& line_content);
-        SyntaxError(ErrorPosition pos, ErrorSeverity sev, ErrorCategory cat,
-                    const std::string& code, const std::string& msg,
-                    const std::string& line_content = "", const std::string& suggestion = "");
+        SyntaxError(size_t line_num, const std::string& msg);
+        SyntaxError(ErrorPosition pos, ErrorSeverity sev, const std::string& code,
+                    const std::string& msg, const std::string& suggestion = "");
     };
 
-    std::vector<SyntaxError> validate_input(const std::string& source, bool check_semantics);
+    std::vector<SyntaxError> validate_input(const std::string& source);
     std::vector<SyntaxError> validate_script_syntax(const std::vector<std::string>& lines);
 
-    std::vector<SyntaxError> validate_comprehensive_syntax(const std::vector<std::string>& lines,
-                                                           bool check_semantics = true,
-                                                           bool check_style = false);
+    std::vector<SyntaxError> validate_comprehensive_syntax(const std::vector<std::string>& lines);
 
     std::vector<SyntaxError> validate_variable_usage(const std::vector<std::string>& lines,
                                                      bool include_usage = true);
-
-    std::vector<SyntaxError> validate_command_existence();
 
     std::vector<SyntaxError> validate_redirection_syntax(const std::vector<std::string>& lines);
 
     std::vector<SyntaxError> validate_arithmetic_expressions(const std::vector<std::string>& lines);
 
     std::vector<SyntaxError> validate_parameter_expansions(const std::vector<std::string>& lines);
-
-    std::vector<SyntaxError> analyze_control_flow();
-
-    std::vector<SyntaxError> check_style_guidelines(const std::vector<std::string>& lines);
 
     std::vector<SyntaxError> validate_pipeline_syntax(const std::vector<std::string>& lines);
 
@@ -148,7 +123,7 @@ class ShellScriptInterpreter {
 
     void expand_here_document(std::string& body);
     std::string expand_parameter_expression(
-        const std::string& param_expr, bool quoted = false,
+        const std::string& param_expr,
         const std::function<std::string(const std::string&)>& operand_expander = {},
         size_t name_end = 1,
         const std::function<std::string(const std::string&)>& pattern_expander = {});

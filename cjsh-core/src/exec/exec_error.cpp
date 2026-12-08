@@ -45,11 +45,6 @@ void Exec::set_error(ErrorType type, const std::string& command, const std::stri
     set_error(error);
 }
 
-ErrorInfo Exec::get_error() {
-    std::lock_guard<std::mutex> lock(error_mutex);
-    return last_error;
-}
-
 void Exec::print_last_error() {
     std::lock_guard<std::mutex> lock(error_mutex);
     print_error(last_error);

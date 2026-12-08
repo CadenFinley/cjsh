@@ -198,7 +198,6 @@ bool starts_with_token_keyword(const std::string& text, ControlToken token) {
 }
 
 using SyntaxError = ShellScriptInterpreter::SyntaxError;
-using ErrorCategory = ShellScriptInterpreter::ErrorCategory;
 
 bool message_contains_any(const std::string& haystack, std::initializer_list<const char*> needles) {
     return std::any_of(needles.begin(), needles.end(), [&](const char* needle) {
@@ -417,8 +416,7 @@ std::optional<SyntaxError> find_unexpected_then(const std::vector<std::string>& 
                 }
                 return SyntaxError(
                     {line_index + 1, exact_columns ? start : 0, exact_columns ? end : 0},
-                    ErrorSeverity::CRITICAL, ErrorCategory::SYNTAX, "SYN004", message, line,
-                    suggestion);
+                    ErrorSeverity::CRITICAL, "SYN004", message, suggestion);
             }
         }
     }
@@ -475,11 +473,11 @@ void push_function_context(
 }  // namespace
 
 std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validate_input(
-    const std::string& source, bool check_semantics) {
+    const std::string& source) {
     const auto lines = source_lines(source);
     try {
         if (source.find('\n') == std::string::npos) {
-            return validate_comprehensive_syntax(lines, check_semantics);
+            return validate_comprehensive_syntax(lines);
         }
         syntax::Parser parser(source, syntax::current_grammar_rules());
         while (parser.next_complete_command()) {
@@ -488,7 +486,7 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
     } catch (const syntax::SyntaxError& error) {
         syntax::Parser parser(source, syntax::current_grammar_rules());
         const size_t line = parser.line_of(error.offset());
-        return {SyntaxError(line, error.what(), line <= lines.size() ? lines[line - 1] : "")};
+        return {SyntaxError(line, error.what())};
     }
 }
 
@@ -520,10 +518,6 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
         }
         if (opening_statement == ControlToken::Case) {
             return ControlToken::Esac;
-        }
-        if (opening_statement == ControlToken::BraceOpen ||
-            opening_statement == ControlToken::Function) {
-            return ControlToken::BraceClose;
         }
         return ControlToken::BraceClose;
     };
@@ -559,7 +553,7 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
             msg += control_token_name(expected_close);
             msg += '\'';
         }
-        SyntaxError syn_err(opening_line, msg, "");
+        SyntaxError syn_err(opening_line, msg);
 
         if (opening_statement == ControlToken::BraceOpen ||
             opening_statement == ControlToken::Function) {
@@ -579,14 +573,8 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
                                   "' from line " + std::to_string(opening_line + block_line_base) +
                                   " - missing 'done'";
             }
-            if (encountered_unclosed_quote && syn_err.error_code != "SYN007") {
-                syn_err.related_info.push_back(
-                    "An earlier unclosed quote may prevent detecting the matching closure "
-                    "correctly.");
-            }
         }
 
-        syn_err.category = ErrorCategory::CONTROL_FLOW;
         syn_err.severity = ErrorSeverity::CRITICAL;
         errors.push_back(std::move(syn_err));
     };
@@ -646,8 +634,8 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
             suggestion.push_back(missing);
             suggestion += " or remove the stray quote";
 
-            SyntaxError quote_error({display_line, 0, 0}, ErrorSeverity::CRITICAL,
-                                    ErrorCategory::SYNTAX, "SYN001", message, line, suggestion);
+            SyntaxError quote_error({display_line, 0, 0}, ErrorSeverity::CRITICAL, "SYN001",
+                                    message, suggestion);
             errors.push_back(std::move(quote_error));
             encountered_unclosed_quote = true;
             control_stack.clear();
@@ -727,9 +715,9 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
 
             if (paren_balance != 0) {
                 if (paren_balance > 0) {
-                    errors.push_back({display_line, "Unmatched opening parenthesis", line});
+                    errors.push_back({display_line, "Unmatched opening parenthesis"});
                 } else {
-                    errors.push_back({display_line, "Unmatched closing parenthesis", line});
+                    errors.push_back({display_line, "Unmatched closing parenthesis"});
                 }
             }
         }
@@ -755,9 +743,8 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
         if (config::is_posix_mode()) {
             auto add_posix_error = [&](const std::string& code, size_t start, size_t end,
                                        const std::string& message, const std::string& suggestion) {
-                errors.push_back(SyntaxError({display_line, start, end}, ErrorSeverity::ERROR,
-                                             ErrorCategory::SYNTAX, code, message, line,
-                                             suggestion));
+                errors.push_back(SyntaxError({display_line, start, end}, ErrorSeverity::ERROR, code,
+                                             message, suggestion));
             };
 
             bool reported_double_bracket = false;
@@ -921,8 +908,7 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
 
                 auto add_unmatched_control_error = [&](const std::string& message) {
                     errors.push_back(SyntaxError({display_line, 0, 0}, ErrorSeverity::CRITICAL,
-                                                 ErrorCategory::CONTROL_FLOW, "SYN001", message,
-                                                 line));
+                                                 "SYN001", message));
                 };
 
                 auto require_top = [&](std::initializer_list<ControlToken> allowed,
@@ -956,10 +942,8 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
                         if (tokens.size() == 1) {
                             errors.push_back({{display_line, 0, 0},
                                               ErrorSeverity::CRITICAL,
-                                              ErrorCategory::SYNTAX,
                                               "SYN012",
                                               "'elif' without condition",
-                                              line,
                                               "Add a condition after 'elif'"});
                         }
                     }
@@ -1019,7 +1003,7 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
 
                 else if (first_control == ControlToken::Function) {
                     if (tokens.size() < 2) {
-                        errors.push_back({display_line, "'function' missing function name", line});
+                        errors.push_back({display_line, "'function' missing function name"});
                     }
                     push_function_context(trimmed_for_parsing, display_line, control_stack);
                 } else if (function_evaluator::parse_function_header(trimmed_for_parsing, true)) {
@@ -1101,8 +1085,7 @@ bool ShellScriptInterpreter::needs_additional_input(const std::vector<std::strin
 }
 
 std::vector<ShellScriptInterpreter::SyntaxError>
-ShellScriptInterpreter::validate_comprehensive_syntax(const std::vector<std::string>& lines,
-                                                      bool check_semantics, bool check_style) {
+ShellScriptInterpreter::validate_comprehensive_syntax(const std::vector<std::string>& lines) {
     std::vector<SyntaxError> all_errors;
 
     auto add_errors = [&all_errors](const std::vector<SyntaxError>& new_errors) {
@@ -1115,7 +1098,6 @@ ShellScriptInterpreter::validate_comprehensive_syntax(const std::vector<std::str
     add_errors(validate_redirection_syntax(lines));
     add_errors(validate_arithmetic_expressions(lines));
     add_errors(validate_parameter_expansions(lines));
-    add_errors(analyze_control_flow());
     add_errors(validate_pipeline_syntax(lines));
     add_errors(validate_function_syntax(lines));
     if (!syntax.loop_errors) {
@@ -1128,14 +1110,6 @@ ShellScriptInterpreter::validate_comprehensive_syntax(const std::vector<std::str
     add_errors(*syntax.conditional_errors);
     add_errors(validate_array_syntax(lines));
     add_errors(validate_heredoc_syntax(lines));
-
-    if (check_semantics) {
-        add_errors(validate_command_existence());
-    }
-
-    if (check_style) {
-        add_errors(check_style_guidelines(lines));
-    }
 
     return all_errors;
 }

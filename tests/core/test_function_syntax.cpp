@@ -115,7 +115,7 @@ bool test_inline_function_validation() {
                     ("inline function should validate: " + definition).c_str()) &&
              ok;
         const auto lines = source_lines(definition);
-        ok = expect(interpreter->validate_comprehensive_syntax(lines, false, false).empty(),
+        ok = expect(interpreter->validate_comprehensive_syntax(lines).empty(),
                     ("status validation should accept: " + definition).c_str()) &&
              ok;
         ok = expect(!interpreter->needs_additional_input(lines),

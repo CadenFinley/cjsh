@@ -45,7 +45,6 @@
 #include <vector>
 
 using namespace shell_validation::internal;
-using ErrorCategory = ShellScriptInterpreter::ErrorCategory;
 
 namespace {
 
@@ -58,12 +57,10 @@ bool check_pipe_missing_command(const std::string& line, size_t pipe_pos) {
 }
 
 ShellScriptInterpreter::SyntaxError create_pipe_error(size_t display_line, size_t start_pos,
-                                                      size_t end_pos, const std::string& line,
-                                                      const std::string& message,
+                                                      size_t end_pos, const std::string& message,
                                                       const std::string& suggestion) {
-    return ShellScriptInterpreter::SyntaxError({display_line, start_pos, end_pos},
-                                               ErrorSeverity::ERROR, ErrorCategory::REDIRECTION,
-                                               "PIPE001", message, line, suggestion);
+    return ShellScriptInterpreter::SyntaxError(
+        {display_line, start_pos, end_pos}, ErrorSeverity::ERROR, "PIPE001", message, suggestion);
 }
 
 }  // namespace
@@ -93,20 +90,18 @@ ShellScriptInterpreter::validate_redirection_syntax(const std::vector<std::strin
                     if ((redir_op_kind == redirection_utils::RedirectionOperator::Input ||
                          redir_op_kind == redirection_utils::RedirectionOperator::Output) &&
                         next_index + 1 < line.length() && line[next_index + 1] == '(') {
-                        line_errors.push_back(
-                            SyntaxError({display_line, redir_start, redir_start + 2},
-                                        ErrorSeverity::ERROR, ErrorCategory::SYNTAX, "POSIX003",
-                                        "Process substitution is disabled in POSIX mode", line,
-                                        "Use a pipeline or temporary file instead"));
+                        line_errors.push_back(SyntaxError(
+                            {display_line, redir_start, redir_start + 2}, ErrorSeverity::ERROR,
+                            "POSIX003", "Process substitution is disabled in POSIX mode",
+                            "Use a pipeline or temporary file instead"));
                         return;
                     }
 
                     if (redir_op_kind == redirection_utils::RedirectionOperator::HereString) {
-                        line_errors.push_back(
-                            SyntaxError({display_line, redir_start, redir_start + 3},
-                                        ErrorSeverity::ERROR, ErrorCategory::SYNTAX, "POSIX004",
-                                        "Here-strings are disabled in POSIX mode", line,
-                                        "Use a here-document (<<) instead"));
+                        line_errors.push_back(SyntaxError(
+                            {display_line, redir_start, redir_start + 3}, ErrorSeverity::ERROR,
+                            "POSIX004", "Here-strings are disabled in POSIX mode",
+                            "Use a here-document (<<) instead"));
                         return;
                     }
                 }
@@ -129,8 +124,8 @@ ShellScriptInterpreter::validate_redirection_syntax(const std::vector<std::strin
                          next_char == '<')) {
                         line_errors.push_back(SyntaxError(
                             {display_line, redir_start, check_pos + 1}, ErrorSeverity::ERROR,
-                            ErrorCategory::REDIRECTION, "RED005",
-                            "Invalid redirection syntax '" + redir_op + " " + next_char + "'", line,
+                            "RED005",
+                            "Invalid redirection syntax '" + redir_op + " " + next_char + "'",
                             "Use single redirection operator"));
                         return;
                     }
@@ -144,11 +139,10 @@ ShellScriptInterpreter::validate_redirection_syntax(const std::vector<std::strin
                     }
 
                     if (target_start >= line.length()) {
-                        line_errors.push_back(
-                            SyntaxError({display_line, redir_start, next_index + 1},
-                                        ErrorSeverity::ERROR, ErrorCategory::REDIRECTION, "RED001",
-                                        "Redirection '" + redir_op + "' missing target", line,
-                                        "Add filename or file descriptor after " + redir_op));
+                        line_errors.push_back(SyntaxError(
+                            {display_line, redir_start, next_index + 1}, ErrorSeverity::ERROR,
+                            "RED001", "Redirection '" + redir_op + "' missing target",
+                            "Add filename or file descriptor after " + redir_op));
                         return;
                     }
 
@@ -183,18 +177,18 @@ ShellScriptInterpreter::validate_redirection_syntax(const std::vector<std::strin
                              target != "-" && !expanded_descriptor)) {
                             line_errors.push_back(SyntaxError(
                                 {display_line, target_start, target_end}, ErrorSeverity::ERROR,
-                                ErrorCategory::REDIRECTION, "RED002",
+                                "RED002",
                                 "File descriptor redirection requires digit, variable, or '-'",
-                                line, "Use format like 2>&1, 2>&$fd, or 2>&-"));
+                                "Use format like 2>&1, 2>&$fd, or 2>&-"));
                         }
                     } else if ((redir_op_kind == redirection_utils::RedirectionOperator::HereDoc ||
                                 redir_op_kind ==
                                     redirection_utils::RedirectionOperator::HereDocStrip) &&
                                target.empty()) {
-                        line_errors.push_back(SyntaxError(
-                            {display_line, target_start, target_end}, ErrorSeverity::ERROR,
-                            ErrorCategory::REDIRECTION, "RED003", "Here document missing delimiter",
-                            line, "Provide delimiter like: << EOF"));
+                        line_errors.push_back(SyntaxError({display_line, target_start, target_end},
+                                                          ErrorSeverity::ERROR, "RED003",
+                                                          "Here document missing delimiter",
+                                                          "Provide delimiter like: << EOF"));
                     }
 
                     next_index = target_end - 1;
@@ -228,8 +222,7 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
                     if (name_ok && !validate_array_index_expression(index_text, issue)) {
                         line_errors.push_back(SyntaxError(
                             {display_line, first_non_space + lb, first_non_space + rb + 1},
-                            ErrorSeverity::ERROR, ErrorCategory::VARIABLES, "VAR005",
-                            issue + " for array '" + name + "'", line,
+                            ErrorSeverity::ERROR, "VAR005", issue + " for array '" + name + "'",
                             "Use a valid numeric or arithmetic expression index"));
                     }
                 }
@@ -237,11 +230,10 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
 
             if (!trimmed_line.empty() && trimmed_line[0] == '|' &&
                 (trimmed_line.size() <= 1 || trimmed_line[1] != '|')) {
-                line_errors.push_back(
-                    SyntaxError({display_line, first_non_space, first_non_space + 1},
-                                ErrorSeverity::ERROR, ErrorCategory::REDIRECTION, "PIPE002",
-                                "Pipeline cannot start with pipe operator", line,
-                                "Remove leading pipe or add command before pipe"));
+                line_errors.push_back(SyntaxError(
+                    {display_line, first_non_space, first_non_space + 1}, ErrorSeverity::ERROR,
+                    "PIPE002", "Pipeline cannot start with pipe operator",
+                    "Remove leading pipe or add command before pipe"));
             }
 
             for_each_effective_char(
@@ -259,13 +251,13 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
                             if (after_logical < line.length() && line[after_logical] == '|') {
                                 line_errors.push_back(SyntaxError(
                                     {display_line, i, after_logical + 1}, ErrorSeverity::ERROR,
-                                    ErrorCategory::REDIRECTION, "PIPE001",
-                                    "Invalid pipeline syntax", line, "Check pipe operator usage"));
+                                    "PIPE001", "Invalid pipeline syntax",
+                                    "Check pipe operator usage"));
                             }
                             next_index = i + 1;
                         } else if ((line[i + 1] != '|') && check_pipe_missing_command(line, i)) {
                             line_errors.push_back(create_pipe_error(
-                                display_line, i, i + 1, line, "Pipe missing command after '|'",
+                                display_line, i, i + 1, "Pipe missing command after '|'",
                                 "Add command after pipe"));
                         }
                     }
@@ -337,8 +329,7 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
             if (!heredoc_stack.empty()) {
                 errors.push_back(
                     SyntaxError({display_line, heredoc_pos, delim_end}, ErrorSeverity::WARNING,
-                                ErrorCategory::SYNTAX, "SYN011",
-                                "Nested heredoc detected - may cause parsing issues", line,
+                                "SYN011", "Nested heredoc detected - may cause parsing issues",
                                 "Consider closing previous heredoc '" +
                                     heredoc_stack.back().delimiter + "' before starting new one"));
             }
@@ -350,9 +341,9 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
     while (!heredoc_stack.empty()) {
         auto& unclosed = heredoc_stack.back();
         errors.push_back(
-            SyntaxError({unclosed.line, 0, 0}, ErrorSeverity::ERROR, ErrorCategory::SYNTAX,
-                        "SYN010", "Unclosed here document - missing '" + unclosed.delimiter + "'",
-                        "", "Add closing delimiter: " + unclosed.delimiter));
+            SyntaxError({unclosed.line, 0, 0}, ErrorSeverity::ERROR, "SYN010",
+                        "Unclosed here document - missing '" + unclosed.delimiter + "'",
+                        "Add closing delimiter: " + unclosed.delimiter));
         heredoc_stack.pop_back();
     }
 

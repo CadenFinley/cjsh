@@ -1035,14 +1035,6 @@ std::string Shell::get_errexit_severity() const {
 
 // conditional evaluation can temporarily suppress errexit without changing the
 // user's option. without a specific status, treat failure as ordinary error severity.
-bool Shell::should_abort_on_nonzero_exit() const {
-    if (!is_errexit_enabled() || errexit_suppression_depth != 0) {
-        return false;
-    }
-
-    return errexit_severity_level != ErrorSeverity::CRITICAL;
-}
-
 // callers supply a failing status. map conventional launch and syntax failures
 // to their diagnostic severity before applying the configured errexit threshold.
 bool Shell::should_abort_on_nonzero_exit(int exit_code) const {

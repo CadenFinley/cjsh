@@ -58,12 +58,6 @@ const std::vector<std::string>& shell_control_structure_keywords() {
     return kControlStructureKeywords;
 }
 
-const std::unordered_set<std::string>& shell_control_structure_leaders() {
-    static const std::unordered_set<std::string> kControlStructureLeaders = {
-        "if", "for", "while", "until", "case", "select", "function"};
-    return kControlStructureLeaders;
-}
-
 const std::unordered_set<std::string>& inline_command_keywords() {
     static const std::unordered_set<std::string> kInlineCommandKeywords = {
         "do", "then", "else", "elif", "if", "while", "until", "time", "coproc"};

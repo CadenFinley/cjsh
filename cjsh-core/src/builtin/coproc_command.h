@@ -38,6 +38,4 @@ class Shell;
 int coproc_command(const std::vector<std::string>& args, Shell* shell);
 int run_coprocess(const std::string& name, const std::string& display, Shell* shell,
                   const std::function<int()>& child);
-int coproc_script_command(const std::string& command_text, Shell* shell);
-
 #endif  // CJSH_CORE_SRC_BUILTIN_COPROC_COMMAND_H

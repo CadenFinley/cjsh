@@ -31,7 +31,6 @@
 #include <cctype>
 #include <charconv>
 #include <cstddef>
-#include <filesystem>
 #include <functional>
 #include <stdexcept>
 #include <string>
@@ -41,25 +40,13 @@
 #include <utility>
 #include <vector>
 
-#include "cjsh_filesystem.h"
-#include "exec.h"
 #include "flags.h"
 #include "interpreter.h"
 #include "parameter_utils.h"
-#include "parser.h"
 #include "parser_utils.h"
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
-#include "string_utils.h"
-
-namespace {
-
-std::string trim_command_output(std::string value) {
-    return string_utils::trim_trailing_line_endings_copy(std::move(value));
-}
-
-}  // namespace
 
 PromptLiterals::PromptLiterals(std::string_view source) {
     while (source.find(prefix_) != std::string_view::npos) {
@@ -121,20 +108,6 @@ std::string VariableExpander::get_variable_value(const std::string& var_name) {
     if ((shell != nullptr) && (shell->get_interpreter() != nullptr)) {
         std::string result = shell->get_interpreter()->get_variable_value(var_name);
         return result;
-    }
-
-    return cjsh_env::get_shell_variable_value(var_name);
-}
-
-std::string VariableExpander::get_exported_variable_value(const std::string& var_name) {
-    if (parameter_utils::is_named_special_parameter_name(var_name) &&
-        ((shell != nullptr) && (shell->get_interpreter() != nullptr))) {
-        return shell->get_interpreter()->get_variable_value(var_name);
-    }
-
-    if ((var_name.length() == 1 && (isdigit(var_name[0]) != 0)) &&
-        ((shell != nullptr) && (shell->get_interpreter() != nullptr))) {
-        return shell->get_interpreter()->get_variable_value(var_name);
     }
 
     return cjsh_env::get_shell_variable_value(var_name);
@@ -229,15 +202,12 @@ void VariableExpander::expand_env_vars(std::string& arg, const PromptLiterals* l
             }
         }
         const size_t before = result.size();
-        if (try_append_arithmetic_expansion(
-                arg, i, result,
-                [&](std::string& expr) {
-                    if (literals && literals->contains(expr)) {
-                        expr = literals->render(expr, true);
-                    }
-                    expand_env_vars(expr);
-                },
-                false)) {
+        if (try_append_arithmetic_expansion(arg, i, result, [&](std::string& expr) {
+                if (literals && literals->contains(expr)) {
+                    expr = literals->render(expr, true);
+                }
+                expand_env_vars(expr);
+            })) {
             // Invalid arithmetic returns template text. Restore its literal parts once.
             const auto appended = std::string_view(result).substr(before);
             if (literals && literals->contains(appended)) {
@@ -281,7 +251,7 @@ void VariableExpander::expand_env_vars(std::string& arg, const PromptLiterals* l
                                     return word;
                                 };
                                 value = interpreter->expand_parameter_expression(
-                                    param_expr, false,
+                                    param_expr,
                                     [&](const std::string& word) { return expand(word, pattern); },
                                     1, [&](const std::string& word) { return expand(word, true); });
                             } else {
@@ -348,114 +318,14 @@ void VariableExpander::expand_env_vars(std::string& arg, const PromptLiterals* l
     arg = result;
 }
 
-void VariableExpander::expand_exported_env_vars_only(std::string& arg) {
-    std::string result;
-    result.reserve(arg.length() + arg.length() / 2);
-    bool in_var = false;
-    std::string var_name;
-    var_name.reserve(64);
-
-    for (size_t i = 0; i < arg.length(); ++i) {
-        if (try_append_arithmetic_expansion(
-                arg, i, result, [this](std::string& s) { expand_exported_env_vars_only(s); },
-                true)) {
-            continue;
-        }
-
-        if (arg[i] == '$' && !in_var) {
-            in_var = true;
-            var_name.clear();
-        } else if (in_var) {
-            if (!var_name.empty() &&
-                ((std::isdigit(static_cast<unsigned char>(var_name.front())) != 0) ||
-                 parameter_utils::is_special_parameter_char(var_name.front()) || var_name == "-")) {
-                result += get_exported_variable_value(var_name);
-                in_var = false;
-                var_name.clear();
-                --i;
-                continue;
-            }
-
-            if (arg[i] == '{') {
-                size_t brace_start = i + 1;
-                size_t brace_end = brace_start;
-                int brace_depth = 1;
-
-                while (brace_end < arg.length() && brace_depth > 0) {
-                    if (arg[brace_end] == '{') {
-                        brace_depth++;
-                    } else if (arg[brace_end] == '}') {
-                        brace_depth--;
-                    }
-                    if (brace_depth > 0) {
-                        brace_end++;
-                    }
-                }
-
-                if (brace_depth == 0) {
-                    std::string param_expr = arg.substr(brace_start, brace_end - brace_start);
-                    std::string value;
-
-                    if (param_expr.find(":-") != std::string::npos ||
-                        param_expr.find(":=") != std::string::npos) {
-                        value = expand_parameter_with_default(
-                            param_expr,
-                            [this](const std::string& name) {
-                                return get_exported_variable_value(name);
-                            },
-                            [this](std::string& val) { expand_exported_env_vars_only(val); });
-                    } else {
-                        value = get_exported_variable_value(param_expr);
-                    }
-
-                    result += value;
-                    i = brace_end;
-                    in_var = false;
-                } else {
-                    result += arg[i];
-                }
-            } else if ((std::isalnum(arg[i]) != 0) || arg[i] == '_' || arg[i] == '?' ||
-                       arg[i] == '$' || arg[i] == '#' || arg[i] == '*' || arg[i] == '@' ||
-                       arg[i] == '!' || arg[i] == '-' || (std::isdigit(arg[i]) != 0)) {
-                var_name += arg[i];
-            } else {
-                std::string value = get_exported_variable_value(var_name);
-                result += value;
-
-                if (arg[i] != '$' &&
-                    (arg[i] != ':' || i + 1 >= arg.length() || arg[i + 1] != '-') &&
-                    arg[i] != '-') {
-                    result += arg[i];
-                } else if (arg[i] == '$') {
-                    i--;
-                }
-                in_var = false;
-                var_name.clear();
-            }
-        } else {
-            result += arg[i];
-        }
-    }
-
-    if (in_var) {
-        std::string value = get_exported_variable_value(var_name);
-        result += value;
-    }
-
-    arg = result;
-}
-
 bool VariableExpander::try_append_arithmetic_expansion(
     const std::string& arg, size_t& i, std::string& result,
-    const std::function<void(std::string&)>& expand_func, bool default_zero_on_empty) {
+    const std::function<void(std::string&)>& expand_func) {
     auto [handled, arith_result] =
         try_expand_arithmetic_expression(arg, i, expand_func, [this](const std::string& s) {
             if (shell != nullptr) {
                 if (auto* interpreter = shell->get_interpreter()) {
                     return interpreter->evaluate_arithmetic_expression(s);
-                }
-                if (auto* parser = shell->get_parser()) {
-                    return parser->evaluate_arithmetic(s);
                 }
             }
             return 0LL;
@@ -465,55 +335,6 @@ bool VariableExpander::try_append_arithmetic_expansion(
         return false;
     }
 
-    if (default_zero_on_empty && arith_result.empty()) {
-        result += '0';
-    } else {
-        result += arith_result;
-    }
+    result += arith_result;
     return true;
-}
-
-void VariableExpander::expand_command_paths_with_home(Command& cmd, const std::string& home) {
-    (void)home;
-    std::string cwd;
-    std::string previous_directory;
-    bool directories_resolved = false;
-
-    auto expand_path = [&](std::string& path) {
-        if (path.empty() || path.front() != '~') {
-            return;
-        }
-
-        if (!directories_resolved) {
-            cwd = cjsh_filesystem::safe_current_directory();
-            previous_directory =
-                (shell != nullptr) ? shell->get_previous_directory() : std::string{};
-            directories_resolved = true;
-        }
-        std::filesystem::path expanded =
-            cjsh_filesystem::expand_shell_path_token(path, cwd, previous_directory);
-        if (!expanded.empty()) {
-            path = expanded.string();
-        }
-    };
-
-    for (auto& redirection : cmd.redirection_order) {
-        expand_path(redirection.value);
-    }
-}
-
-void VariableExpander::expand_command_redirection_paths(Command& cmd) {
-    auto expand_vars_in_path = [this](std::string& path) {
-        if (!path.empty()) {
-            expand_env_vars(path);
-        }
-    };
-
-    for (auto& redirection : cmd.redirection_order) {
-        expand_vars_in_path(redirection.value);
-    }
-}
-
-bool VariableExpander::get_use_exported_vars_only() const {
-    return use_exported_vars_only;
 }

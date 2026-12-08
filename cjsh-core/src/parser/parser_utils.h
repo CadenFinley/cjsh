@@ -30,36 +30,10 @@
 #define CJSH_CORE_SRC_PARSER_PARSER_UTILS_H
 
 #include <cstddef>
-#include <cstdint>
-#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
-enum class ParserControlToken : std::uint8_t {
-    If,
-    Then,
-    Elif,
-    Else,
-    Fi,
-    While,
-    Until,
-    For,
-    Do,
-    Done,
-    Case,
-    In,
-    Esac,
-    Function,
-    BraceOpen,
-    BraceClose,
-};
-
-std::optional<ParserControlToken> parse_parser_control_token(std::string_view token);
-bool parser_control_token_is_opening(ParserControlToken token);
-bool parser_control_token_is_closing(ParserControlToken token);
-
-std::string trim_trailing_whitespace(const std::string& s);
 // Decode POSIX dollar-single-quotes and serialize the result as ordinary quoted text.
 bool decode_dollar_single_quote(std::string_view text, size_t start, size_t& end,
                                 std::string& quoted);
@@ -68,7 +42,6 @@ bool decode_dollar_single_quote(std::string_view text, size_t start, size_t& end
 size_t posix_parameter_name_end(std::string_view expression);
 bool parser_find_matching_parameter_expansion_end(std::string_view text, size_t opening,
                                                   size_t& end_out);
-std::string trim_leading_whitespace(const std::string& s);
 std::string trim_whitespace(const std::string& s);
 bool is_valid_identifier_start(char c);
 bool is_valid_identifier_char(char c);
@@ -109,19 +82,6 @@ bool split_on_first_equals(const std::string& value, std::string& left, std::str
                            bool require_nonempty_left = true);
 bool looks_like_assignment(const std::string& value);
 
-struct HereDocHeader {
-    size_t operator_length = 0;
-    size_t delimiter_start = 0;
-    size_t delimiter_end = 0;
-    bool strip_tabs = false;
-    bool expand = true;
-    std::string delimiter;
-};
-
-bool parse_here_doc_header(std::string_view text, size_t operator_pos, HereDocHeader& header_out);
-std::string trim_here_doc_compare_line(const std::string& line);
-bool has_line_continuation_suffix(const std::string& text, bool trim_newlines = false);
-
 bool is_hex_digit(char c);
 int from_hex_digit(char c);
 
@@ -142,10 +102,6 @@ bool parser_find_matching_command_substitution_end(const std::string& text, size
 bool parser_find_balanced_double_parens(std::string_view text, size_t open_pos,
                                         size_t& content_start_out, size_t& content_end_out,
                                         size_t& after_close_out);
-bool parser_parse_arithmetic_command_form(std::string_view text, bool& negate_status_out,
-                                          std::string& expression_out);
-bool parser_contains_arithmetic_command_form(std::string_view text);
-
 size_t find_matching_paren(const std::string& text, size_t start_pos);
 size_t find_matching_brace(const std::string& text, size_t start_pos);
 // Track nesting across source lines and return the closer that finishes the block.

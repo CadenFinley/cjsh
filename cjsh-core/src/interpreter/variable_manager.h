@@ -84,7 +84,6 @@ class VariableManager {
     std::string get_nameref_target(const std::string& name) const;
     bool unset_nameref(const std::string& name);
     bool is_indexed_array(const std::string& name) const;
-    bool is_array_element_reference(const std::string& target) const;
     bool is_associative_array(const std::string& name) const;
     std::vector<std::pair<std::string, std::string>> get_array_entries(
         const std::string& name) const;

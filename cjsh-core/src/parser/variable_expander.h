@@ -39,7 +39,6 @@
 #include <vector>
 
 class Shell;
-struct Command;
 
 // Resolve references only in the trace template. Expanded shell values are literal output.
 class PromptLiterals {
@@ -61,16 +60,9 @@ class VariableExpander {
 
     void expand_env_vars(std::string& arg, const PromptLiterals* literals = nullptr,
                          bool pattern = false);
-    void expand_exported_env_vars_only(std::string& arg);
 
     std::string get_variable_value(const std::string& var_name);
-    std::string get_exported_variable_value(const std::string& var_name);
     std::string resolve_parameter_value(const std::string& var_name);
-
-    void expand_command_paths_with_home(Command& cmd, const std::string& home);
-    void expand_command_redirection_paths(Command& cmd);
-
-    bool get_use_exported_vars_only() const;
 
     template <typename ExpandFunc, typename EvalFunc>
     static std::pair<bool, std::string> try_expand_arithmetic_expression(
@@ -82,11 +74,9 @@ class VariableExpander {
 
    private:
     bool try_append_arithmetic_expansion(const std::string& arg, size_t& i, std::string& result,
-                                         const std::function<void(std::string&)>& expand_func,
-                                         bool default_zero_on_empty);
+                                         const std::function<void(std::string&)>& expand_func);
     Shell* shell;
     const std::unordered_map<std::string, std::string>& env_vars;
-    bool use_exported_vars_only = false;
 };
 
 template <typename ExpandFunc, typename EvalFunc>

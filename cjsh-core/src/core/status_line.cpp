@@ -762,7 +762,7 @@ std::string build_cjsh_status_reporting_message(Shell* shell, const std::string&
 
     std::vector<ShellScriptInterpreter::SyntaxError> errors;
     try {
-        errors = interpreter->validate_input(current_input, true);
+        errors = interpreter->validate_input(current_input);
     } catch (const std::exception& ex) {
         std::string failure_message = "Validation failed: ";
         (void)failure_message.append(sanitize_for_status(ex.what()));

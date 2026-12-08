@@ -29,10 +29,7 @@
 #ifndef CJSH_CORE_SRC_UTILS_QUOTE_STATE_H
 #define CJSH_CORE_SRC_UTILS_QUOTE_STATE_H
 
-#include <algorithm>
-#include <cstddef>
 #include <cstdint>
-#include <string_view>
 
 namespace utils {
 
@@ -74,50 +71,6 @@ struct QuoteState {
         return in_single_quote || in_double_quote;
     }
 };
-
-struct ShellQuoteState {
-    bool in_single_quote = false;
-    bool in_double_quote = false;
-    bool in_backtick = false;
-    bool escaped = false;
-
-    QuoteAdvanceResult consume_forward(char c) {
-        if (escaped) {
-            escaped = false;
-            return QuoteAdvanceResult::Continue;
-        }
-        if (c == '\\' && !in_single_quote) {
-            escaped = true;
-            return QuoteAdvanceResult::Continue;
-        }
-        if (c == '\'' && !in_double_quote && !in_backtick) {
-            in_single_quote = !in_single_quote;
-            return QuoteAdvanceResult::Continue;
-        }
-        if (c == '"' && !in_single_quote && !in_backtick) {
-            in_double_quote = !in_double_quote;
-            return QuoteAdvanceResult::Continue;
-        }
-        if (c == '`' && !in_single_quote && !in_double_quote) {
-            in_backtick = !in_backtick;
-            return QuoteAdvanceResult::Continue;
-        }
-        return QuoteAdvanceResult::Process;
-    }
-
-    bool inside_quotes() const {
-        return in_single_quote || in_double_quote || in_backtick;
-    }
-};
-
-inline bool is_inside_quotes_at(std::string_view text, size_t pos) {
-    QuoteState state;
-    size_t limit = std::min(pos, text.size());
-    for (size_t i = 0; i < limit; ++i) {
-        (void)state.consume_forward(text[i]);
-    }
-    return state.inside_quotes();
-}
 
 }  // namespace utils
 

@@ -576,10 +576,9 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
                             }
                         }
                     } else {
-                        errors.push_back(SyntaxError({display_line, i, i + 2},
-                                                     ErrorSeverity::CRITICAL, ErrorCategory::SYNTAX,
-                                                     "SYN008", "Unclosed variable expansion ${",
-                                                     original_line, "Add closing brace '}'"));
+                        errors.push_back(
+                            SyntaxError({display_line, i, i + 2}, ErrorSeverity::CRITICAL, "SYN008",
+                                        "Unclosed variable expansion ${", "Add closing brace '}'"));
                         continue;
                     }
                 } else if (include_usage &&
@@ -606,10 +605,10 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
         if ((!defined_in_script && !known_to_environment) &&
             (std::isdigit(static_cast<unsigned char>(var_name[0])) == 0)) {
             for (size_t line : usage_lines) {
-                errors.push_back(SyntaxError(
-                    {line, 0, 0}, ErrorSeverity::WARNING, ErrorCategory::VARIABLES, "VAR002",
-                    "Variable '" + var_name + "' used but not defined in this script", "",
-                    "Define the variable before use: " + var_name + "=value"));
+                errors.push_back(
+                    SyntaxError({line, 0, 0}, ErrorSeverity::WARNING, "VAR002",
+                                "Variable '" + var_name + "' used but not defined in this script",
+                                "Define the variable before use: " + var_name + "=value"));
             }
         }
     }
@@ -620,10 +619,9 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
         }
         if (used_vars.find(var_name) == used_vars.end()) {
             for (size_t line : def_lines) {
-                errors.push_back(SyntaxError({line, 0, 0}, ErrorSeverity::INFO,
-                                             ErrorCategory::VARIABLES, "VAR003",
+                errors.push_back(SyntaxError({line, 0, 0}, ErrorSeverity::INFO, "VAR003",
                                              "Variable '" + var_name + "' defined but never used",
-                                             "", "Remove unused variable or add usage"));
+                                             "Remove unused variable or add usage"));
             }
         }
     }

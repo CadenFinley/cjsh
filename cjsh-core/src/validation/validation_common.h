@@ -174,7 +174,7 @@ std::vector<SyntaxError> validate_with_tokenized_line(const std::vector<std::str
 size_t adjust_display_line(const std::string& text, size_t base_line, size_t offset);
 
 void append_function_name_errors(std::vector<SyntaxError>& errors, size_t display_line,
-                                 const std::string& line, const std::string& func_name,
+                                 const std::string& func_name,
                                  const std::string& missing_name_suggestion);
 
 struct ForLoopCheckResult {

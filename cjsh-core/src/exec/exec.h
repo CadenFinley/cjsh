@@ -115,7 +115,6 @@ class Exec {
     void set_error(const ErrorInfo& error);
     void set_error(ErrorType type, const std::string& command = "", const std::string& message = "",
                    const std::vector<std::string>& suggestions = {});
-    ErrorInfo get_error();
     void print_last_error();
     void print_error_if_needed(int exit_code);
     const std::vector<int>& get_last_pipeline_statuses() const;
@@ -140,8 +139,6 @@ struct CommandOutput {
 
 CommandOutput execute_with_stdout_capture(const std::function<int()>& child_executor,
                                           bool capture_stderr = false, bool suppress_stderr = true);
-
-CommandOutput execute_command_for_output(const std::string& command);
 
 // End this process when it is a capture child whose parent shell is gone. A killed
 // parent cannot read the output, so the child must not run on. Call at safe points.
