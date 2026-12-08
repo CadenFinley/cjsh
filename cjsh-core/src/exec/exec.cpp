@@ -1439,11 +1439,11 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
         size_t cmd_start_idx = cmd.collect_env_assignments(env_assignments);
         const size_t original_arg_count = cmd.args.size();
 
-        if (config::is_posix_mode()) {
-            for (const auto& [name, value] : env_assignments) {
-                if (!readonly_manager_can_assign(name, "assignment")) {
-                    return finalize_exit(cjsh_env::posix_error_exit(1));
-                }
+        // as in bash and dash, a readonly prefix stops the command in both dialects.
+        for (const auto& [name, value] : env_assignments) {
+            (void)value;
+            if (!readonly_manager_can_assign(name, "assignment")) {
+                return finalize_exit(cjsh_env::posix_error_exit(1));
             }
         }
         if (cmd_start_idx >= original_arg_count) {
@@ -1814,6 +1814,12 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                 wait_for_launch_and_reset_signals(launch_barrier);
                 if (!monitor_mode && commands.back().background) {
                     ignore_interrupts_in_async_list();
+                }
+                for (const auto& [name, value] : env_assignments) {
+                    (void)value;
+                    if (!readonly_manager_can_assign(name, "assignment")) {
+                        _exit(1);
+                    }
                 }
                 if (has_temporary_env) {
                     cjsh_env::apply_env_assignments(env_assignments);

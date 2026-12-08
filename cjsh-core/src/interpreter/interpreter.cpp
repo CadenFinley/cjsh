@@ -448,6 +448,12 @@ int ShellScriptInterpreter::dispatch_arguments(Command command) {
 
     cjsh_env::PreparedCommand prepared;
     const size_t first = command.collect_env_assignments(prepared.assignments);
+    for (const auto& [name, value] : prepared.assignments) {
+        (void)value;
+        if (!readonly_manager_can_assign(name, "assignment")) {
+            return set_last_status(cjsh_env::posix_error_exit(1));
+        }
+    }
     if (first < args.size()) {
         const std::string& program = args[first];
         if (first == 0 && should_interpret_as_cjsh_script(program)) {

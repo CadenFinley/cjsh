@@ -61,6 +61,10 @@ check "arithmetic" "1" 'readonly RO=1; ( ((RO=99)) ); echo $RO'
 check "cd with readonly PWD" "1" 'readonly PWD; cd /; echo $?'
 check "wait -p" "1 a" 'readonly RO=a; sleep 0 & wait -p RO $!; echo $? $RO'
 check "coproc name" "a" 'readonly RO=a; coproc RO { true; }; echo $RO'
+check "prefix on an external command" "1" 'readonly RO=a; RO=bad /usr/bin/env >/dev/null; echo $?'
+check "prefix on a builtin" "1 a" 'readonly RO=a; RO=bad true; echo $? $RO'
+check "prefix on a function" "1" 'readonly RO=a; f() { echo "f=$RO"; }; RO=bad f; echo $?'
+check "prefix on a pipeline stage" "0" 'readonly RO=a; RO=bad /usr/bin/env | grep -c ^RO='
 
 echo ""
 echo "Readonly Enforcement Tests Summary:"

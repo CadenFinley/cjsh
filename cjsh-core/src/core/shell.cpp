@@ -390,13 +390,13 @@ int Shell::execute_command(std::vector<std::string> args) {
 
 int Shell::execute_prepared_command(cjsh_env::PreparedCommand command) {
     const auto& args = command.original_args;
-    // reject readonly assignment prefixes before executing any part of the command.
-    // the POSIX error helper also requests exit for non-interactive shells.
-    if (config::is_posix_mode()) {
-        for (const auto& [name, value] : command.assignments) {
-            if (!readonly_manager_can_assign(name, "assignment")) {
-                return cjsh_env::posix_error_exit(1);
-            }
+    // reject readonly assignment prefixes before executing any part of the command,
+    // as bash and dash do. the POSIX error helper also requests exit for
+    // non-interactive POSIX shells.
+    for (const auto& [name, value] : command.assignments) {
+        (void)value;
+        if (!readonly_manager_can_assign(name, "assignment")) {
+            return cjsh_env::posix_error_exit(1);
         }
     }
     // dispatch requires both the builtin and external execution paths to be wired.
