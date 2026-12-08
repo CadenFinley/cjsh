@@ -102,6 +102,38 @@ bool decode_dollar_single_quote(std::string_view text, size_t start, size_t& end
                                      : static_cast<char>(static_cast<unsigned char>(c) & 0x1f);
                     }
                     break;
+                case 'u':
+                case 'U': {
+                    // POSIX.1-2024: \u takes up to 4 and \U up to 8 hex digits, as UTF-8.
+                    unsigned long code_point = 0;
+                    int digits = 0;
+                    while (i + 1 < text.size() && digits < (c == 'u' ? 4 : 8) &&
+                           is_hex_digit(text[i + 1])) {
+                        code_point =
+                            code_point * 16 + static_cast<unsigned>(from_hex_digit(text[++i]));
+                        ++digits;
+                    }
+                    if (digits == 0) {
+                        value += '\\';
+                        break;
+                    }
+                    if (code_point < 0x80) {
+                        value += static_cast<char>(code_point);
+                    } else if (code_point < 0x800) {
+                        value += static_cast<char>(0xC0 | (code_point >> 6));
+                        value += static_cast<char>(0x80 | (code_point & 0x3F));
+                    } else if (code_point < 0x10000) {
+                        value += static_cast<char>(0xE0 | (code_point >> 12));
+                        value += static_cast<char>(0x80 | ((code_point >> 6) & 0x3F));
+                        value += static_cast<char>(0x80 | (code_point & 0x3F));
+                    } else if (code_point < 0x200000) {
+                        value += static_cast<char>(0xF0 | (code_point >> 18));
+                        value += static_cast<char>(0x80 | ((code_point >> 12) & 0x3F));
+                        value += static_cast<char>(0x80 | ((code_point >> 6) & 0x3F));
+                        value += static_cast<char>(0x80 | (code_point & 0x3F));
+                    }
+                    continue;
+                }
                 default:
                     if ((c >= '0' && c <= '7') || c == 'x') {
                         const bool hex = c == 'x';

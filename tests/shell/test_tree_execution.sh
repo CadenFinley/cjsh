@@ -182,6 +182,10 @@ else
     FAILED=$((FAILED + 1))
 fi
 
+check "dollar-single-quote decodes \\u and \\U escapes" "AB|é|\\uZ|Az" \
+    "printf '%s|%s|%s|%s' \$'\\u0041\\U00000042' \$'\\u00e9' \$'\\uZ' \$'\\u41z'" \
+    "file stdin command"
+
 check "quoted command word tilde prefixes" "[~][~][~]" \
     "printf '[%s][%s][%s]' \\~ '~' \"~\"" "file stdin command"
 check "quoted username in command word tilde prefixes" \

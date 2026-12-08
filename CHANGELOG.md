@@ -67,6 +67,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - `test` and `[` follow the POSIX rules for one to four arguments, so `[ -n ]`, `[ ! ]`, and `[ '(' = '(' ]` work. Both sides of `-a` and `-o` are always parsed, and an invalid or too large integer returns 2. `test --help` is a one-argument test and prints nothing.
 - Pathname expansion supports POSIX bracket classes such as `[[:digit:]]`, a leading `]` in `[]-]`, and `^` negation on macOS too.
 - `$LINENO` expands to the line of the running command, `OPTIND` starts at 1, and `times` prints the shell's times and its children's times on two lines, as POSIX requires.
+- `$'…'` decodes `\u` (up to 4 hex digits) and `\U` (up to 8 hex digits) to UTF-8, as POSIX.1-2024 requires.
 - A failed redirection on a builtin or function returns 1 instead of 71, as in bash.
 - A builtin that writes to a closed or failing stdout now reports a write error and returns 1, as bash does. Later builtin output, including output to stderr, is no longer lost.
 - Stop a recursion through functions, `eval`, or `.` with a "maximum nesting depth exceeded" error before it overflows the stack, as zsh does. Use POSIX extended regular expressions for `[[ =~ ]]`, which no longer hangs on patterns such as `(a|b)*c` and returns 2 for an invalid expression. Read the prompt's git files without blocking on a FIFO, and treat repeated `**/` as one.
