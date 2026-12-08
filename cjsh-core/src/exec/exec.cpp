@@ -32,6 +32,9 @@
 #include <poll.h>
 #include <signal.h>
 #include <spawn.h>
+#if defined(__GLIBC__)
+#include <stdio_ext.h>
+#endif
 #if defined(__APPLE__)
 #include <sys/spawn.h>  // POSIX_SPAWN_* flags on macOS
 #endif
@@ -94,6 +97,39 @@
 extern "C" char** environ;
 
 namespace {
+
+// Flush the C++ and C standard streams. When a write failed, as to a closed stdout,
+// drop the unwritten bytes and clear the error state, so later output still works.
+// Return the errno of the failure, or 0.
+int flush_command_streams() {
+    int error = 0;
+    (void)std::cout.flush();
+    (void)std::cerr.flush();
+    (void)std::clog.flush();
+    for (FILE* stream : {stdout, stderr}) {
+        errno = 0;
+        if (fflush(stream) != 0 || ferror(stream) != 0) {
+            if (error == 0) {
+                error = errno != 0 ? errno : EIO;
+            }
+#if defined(__APPLE__) || defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__)
+            (void)fpurge(stream);
+#elif defined(__GLIBC__)
+            __fpurge(stream);
+#endif
+            clearerr(stream);
+        }
+    }
+    for (std::ostream* stream : {&std::cout, &std::cerr, &std::clog}) {
+        if (stream->fail()) {
+            if (error == 0) {
+                error = EIO;
+            }
+            stream->clear();
+        }
+    }
+    return error;
+}
 
 int extract_exit_code(int status) {
     return wait_status_utils::to_exit_code(status, 1);
@@ -2139,6 +2175,8 @@ int Exec::run_with_command_redirections(Command& cmd, const std::function<int()>
     };
 
     try {
+        // earlier output belongs to the current descriptors, not to the redirections.
+        (void)flush_command_streams();
         proc_resources = setup_process_substitutions(cmd);
 
         ErrorInfo redirection_error;
@@ -2150,10 +2188,6 @@ int Exec::run_with_command_redirections(Command& cmd, const std::function<int()>
             return cmd.tree_action ? EXIT_FAILURE : EX_OSERR;
         }
 
-        (void)std::cout.flush();
-        (void)std::cerr.flush();
-        (void)std::clog.flush();
-
         int exit_code = action();
         if (action_invoked) {
             *action_invoked = true;
@@ -2161,9 +2195,15 @@ int Exec::run_with_command_redirections(Command& cmd, const std::function<int()>
 
         // flush the action's output before returning descriptors to their caller;
         // buffered bytes must not leak to the restored destination afterward.
-        (void)std::cout.flush();
-        (void)std::cerr.flush();
-        (void)std::clog.flush();
+        if (const int write_error = flush_command_streams()) {
+            print_error({ErrorType::RUNTIME_ERROR,
+                         command_name,
+                         std::string("write error: ") + std::strerror(write_error),
+                         {}});
+            if (exit_code == 0) {
+                exit_code = 1;
+            }
+        }
 
         restore_descriptors(false);
         return exit_code;
