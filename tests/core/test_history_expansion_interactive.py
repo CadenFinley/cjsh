@@ -202,6 +202,17 @@ class HistoryExpansionTests(unittest.TestCase):
             self.expansion(session, "!!", pasted, output)
             self.assertEqual(self.records(), [saved])
 
+    def test_paste_preserves_case_pattern_negation(self):
+        session = self.session()
+        pasted = (
+            "case x in\n"
+            "    ''|*[!0123456789]*) echo NON_DIGIT ;;\n"
+            "    *) echo DIGIT ;;\n"
+            "esac"
+        )
+        self.assertEqual(self.command(session, pasted), "NON_DIGIT\n")
+        self.assertEqual(self.records(), [pasted.replace("\n", "\\n")])
+
     def test_heredoc_replays_as_one_history_event(self):
         session = self.session()
         command = "cat <<'HISTORY_END'\nfirst line\n\nlast line\nHISTORY_END"

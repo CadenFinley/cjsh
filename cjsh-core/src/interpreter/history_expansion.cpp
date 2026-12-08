@@ -31,6 +31,7 @@
 #include <cctype>
 #include <cstddef>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "cjsh_filesystem.h"
@@ -43,6 +44,41 @@ namespace {
 // bash 5.3 keeps a ! after any backslash literal, also after an escaped backslash.
 bool after_backslash(const std::string& command, size_t i) {
     return i > 0 && command[i - 1] == '\\';
+}
+
+bool is_bracket_negation(std::string_view command, const syntax::QuoteMap& quotes, size_t bang) {
+    if (bang == 0 || command[bang - 1] != '[' || !quotes.plain(bang - 1)) {
+        return false;
+    }
+
+    char class_marker = '\0';
+    for (size_t i = bang + 1; i < command.size(); ++i) {
+        if (!quotes.plain(i)) {
+            continue;
+        }
+        const char ch = command[i];
+        if (std::string_view(" \t\r\n;&|<>()").find(ch) != std::string_view::npos) {
+            return false;
+        }
+        if (ch == '[' && class_marker == '\0' && i + 1 < command.size() && quotes.plain(i + 1) &&
+            std::string_view(":.=").find(command[i + 1]) != std::string_view::npos) {
+            class_marker = command[i + 1];
+        }
+        if (ch == ']' && i != bang + 1) {
+            if (class_marker == '\0') {
+                return true;
+            }
+            if (command[i - 1] == class_marker && quotes.plain(i - 1)) {
+                class_marker = '\0';
+            }
+        }
+    }
+    return false;
+}
+
+bool is_history_bang(const std::string& command, const syntax::QuoteMap& quotes, size_t i) {
+    return command[i] == '!' && quotes.plain(i) && !after_backslash(command, i) &&
+           !is_bracket_negation(command, quotes, i);
 }
 
 bool parse_number(const std::string& str, size_t& pos, int& number) {
@@ -425,8 +461,7 @@ bool HistoryExpansion::contains_history_expansion(const std::string& command) {
 
     const syntax::QuoteMap quotes(command);
     for (size_t i = 0; i < command.length(); ++i) {
-        if (command[i] == '!' && quotes.plain(i) && !after_backslash(command, i) &&
-            i + 1 < command.length()) {
+        if (i + 1 < command.length() && is_history_bang(command, quotes, i)) {
             char next = command[i + 1];
 
             if (next == '!' || next == '$' || next == '^' || next == '*' || next == ':' ||
@@ -478,10 +513,9 @@ HistoryExpansion::ExpansionResult HistoryExpansion::expand(
     std::string result;
     result.reserve(command.length() * 2);
 
-    // The lexer decides which ! is plain syntax: not quoted, escaped, or in a comment.
     const syntax::QuoteMap quotes(command);
     for (size_t i = 0; i < command.length(); ++i) {
-        if (command[i] == '!' && quotes.plain(i) && !after_backslash(command, i)) {
+        if (is_history_bang(command, quotes, i)) {
             std::string error;
             bool expanded = false;
 

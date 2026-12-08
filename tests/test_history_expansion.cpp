@@ -268,6 +268,30 @@ static bool test_literal_history_syntax_is_not_reexpanded() {
                         "literal bangs in the recalled command must survive");
 }
 
+static bool test_bracket_negation_is_not_history_expansion() {
+    const char* test_name = "bracket_negation_is_not_history_expansion";
+    const std::vector<std::string> history = {"echo previous"};
+    for (const std::string command :
+         {"echo [!0-9]", "echo [!name]", "echo [![:digit:]]", "echo [!]x]", "echo [!\\]]"}) {
+        const auto result = HistoryExpansion::expand(command, history);
+        EXPECT_FALSE(result.has_error || result.was_expanded || result.should_echo, test_name,
+                     command.c_str());
+        if (!expect_streq(result.expanded_command, command, test_name, command.c_str())) {
+            return false;
+        }
+    }
+    const auto mixed = HistoryExpansion::expand("echo [!0-9]; !!", history);
+    EXPECT_FALSE(mixed.has_error, test_name, "Expand the separate event without an error");
+    EXPECT_TRUE(mixed.was_expanded, test_name, "Expand the separate event");
+    if (!expect_streq(mixed.expanded_command, "echo [!0-9]; echo previous", test_name,
+                      "Preserve the pattern and expand the separate event")) {
+        return false;
+    }
+    const auto unclosed = HistoryExpansion::expand("echo [!missing", history);
+    EXPECT_TRUE(unclosed.has_error, test_name, "An unclosed bracket does not protect the bang");
+    return true;
+}
+
 static bool test_history_file_decodes_entries() {
     const char* test_name = "history_file_decodes_entries";
     const std::string content =
@@ -382,6 +406,7 @@ int main() {
         test_committed_history_event_selection,
         test_committed_history_errors_preserve_input,
         test_literal_history_syntax_is_not_reexpanded,
+        test_bracket_negation_is_not_history_expansion,
         test_history_file_decodes_entries,
         test_history_file_rejects_malformed_entries,
         test_lexer_decides_quotes_and_words,
