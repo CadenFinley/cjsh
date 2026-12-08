@@ -136,6 +136,26 @@ else
     FAILED=$((FAILED + 1))
 fi
 
+# Pathname expansion supports POSIX bracket classes, a leading ] member, and ^ or !
+# negation, in both dialects, as bash and dash do.
+mkdir -p "$work/brackets" && (cd "$work/brackets" && : > a && : > b && : > 1 && : > 2 && : > ']' && : > '-')
+for dialect in "" --posix; do
+    actual=$(cd "$work/brackets" && LC_ALL=C "$CJSH_PATH" --no-config $dialect -c 'echo [[:digit:]] "|" []-] "|" [!a] "|" [[:alpha:]]' 2>&1)
+    if [ "$actual" = "1 2 | - ] | - 1 2 ] b | a b" ]; then
+        PASSED=$((PASSED + 1))
+    else
+        printf 'FAIL: bracket expressions (%s) produced <%s>\n' "${dialect:-native}" "$actual"
+        FAILED=$((FAILED + 1))
+    fi
+done
+actual=$(cd "$work/brackets" && LC_ALL=C "$CJSH_PATH" --no-config -c 'echo [^a]' 2>&1)
+if [ "$actual" = "- 1 2 ] b" ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: caret negation produced <%s>\n' "$actual"
+    FAILED=$((FAILED + 1))
+fi
+
 # A nameref cycle longer than the resolver follows, and a subscript that names its
 # own nameref, must end with a warning instead of a stack overflow (native only).
 actual=$("$CJSH_PATH" --no-config -c 'i=0; while [ $i -lt 70 ]; do declare -n n$i=n$(( (i + 1) % 70 )); i=$((i + 1)); done; unset n0; n1=x; declare -A A; declare -n r='"'"'A[$r]'"'"'; printf "ok[%s]" "$r"' 2>/dev/null)

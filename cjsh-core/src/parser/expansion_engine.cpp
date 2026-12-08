@@ -413,7 +413,10 @@ std::vector<std::string> expand_globstar_pattern(const ParsedGlobPattern& patter
     }
 
     globstar_recurse(pattern, 0, base, matches);
-    std::sort(matches.begin(), matches.end());
+    // sort in the locale's collation order, as glob() and bash do.
+    std::sort(matches.begin(), matches.end(), [](const std::string& a, const std::string& b) {
+        return std::strcoll(a.c_str(), b.c_str()) < 0;
+    });
     (void)matches.erase(std::unique(matches.begin(), matches.end()), matches.end());
     return matches;
 }
@@ -630,9 +633,18 @@ std::vector<std::string> ExpansionEngine::expand_wildcards(const std::string& pa
     }
 
     bool has_wildcards = false;
+    bool has_bracket = false;
 
+    // a ] right after [, [!, or [^ is a member, as in []-], not the end of the set.
     auto has_bracket_wildcard = [&](size_t open_index) {
-        for (size_t i = open_index + 1; i < pattern.length(); ++i) {
+        size_t first = open_index + 1;
+        if (first < pattern.length() && (pattern[first] == '!' || pattern[first] == '^')) {
+            ++first;
+        }
+        if (first < pattern.length() && pattern[first] == ']') {
+            ++first;
+        }
+        for (size_t i = first; i < pattern.length(); ++i) {
             char c = pattern[i];
             if (c == '\x1F' && i + 1 < pattern.length()) {
                 ++i;
@@ -663,9 +675,11 @@ std::vector<std::string> ExpansionEngine::expand_wildcards(const std::string& pa
             continue;
         }
 
-        if (c == '*' || c == '?' || (c == '[' && has_bracket_wildcard(i))) {
+        if (c == '[' && has_bracket_wildcard(i)) {
             has_wildcards = true;
-            break;
+            has_bracket = true;
+        } else if (c == '*' || c == '?') {
+            has_wildcards = true;
         }
         if (config::extglob_enabled && i + 1 < pattern.length() && pattern[i + 1] == '(' &&
             (c == '+' || c == '@' || c == '!')) {
@@ -695,6 +709,18 @@ std::vector<std::string> ExpansionEngine::expand_wildcards(const std::string& pa
             result.push_back(unescaped);
             return result;
         }
+    }
+
+    // libc glob on macOS has no [:class:] and reads ^ as a literal. fnmatch has both, so
+    // the component walker matches patterns with a bracket expression.
+    if (has_bracket) {
+        std::vector<std::string> matches =
+            expand_globstar_pattern(parse_glob_pattern(matching_pattern));
+        if (matches.empty()) {
+            result.push_back(unescaped);
+            return result;
+        }
+        return matches;
     }
 
     if (pattern.find('\x1f') == std::string::npos) {
