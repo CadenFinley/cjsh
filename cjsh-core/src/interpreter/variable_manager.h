@@ -138,6 +138,7 @@ class VariableManager {
     AssociativeArrayMap global_associative_array_variables;
     NamerefStack local_nameref_stack;
     std::vector<std::vector<std::string>> local_readonly_stack;
+    mutable size_t lookup_depth_ = 0;
     NamerefMap global_nameref_variables;
     ExportedLocalsStack exported_locals_stack;
 

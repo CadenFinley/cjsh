@@ -635,6 +635,20 @@ bool VariableManager::in_function_scope() const {
 
 VariableManager::VariableLookup VariableManager::lookup_variable(const std::string& name,
                                                                  bool include_value) const {
+    // a subscript such as A[$r], where r names A[$r], looks itself up again.
+    struct DepthGuard {
+        size_t& depth;
+        explicit DepthGuard(size_t& value) : depth(++value) {
+        }
+        ~DepthGuard() {
+            --depth;
+        }
+        DepthGuard(const DepthGuard&) = delete;
+        DepthGuard& operator=(const DepthGuard&) = delete;
+    } guard(lookup_depth_);
+    if (lookup_depth_ > 64) {
+        return {};
+    }
     const std::string var_name = resolve_nameref_reference(name);
     ParsedArrayReference parsed;
     const bool indexed = var_name.find('[') != std::string::npos &&
@@ -1231,24 +1245,34 @@ std::string VariableManager::resolve_nameref_reference(const std::string& refere
         return current;
     }
     std::unordered_set<std::string> visited;
+    std::string original = current;
 
     for (size_t depth = 0; depth < 64; ++depth) {
         ParsedArrayReference parsed;
-        if (!parse_array_reference(current, parsed) || !is_nameref(parsed.name) ||
-            !visited.insert(parsed.name).second) {
+        if (!parse_array_reference(current, parsed) || !is_nameref(parsed.name)) {
+            return current;
+        }
+        if (!visited.insert(parsed.name).second) {
             break;
         }
 
         std::string target = get_nameref_target(parsed.name);
         if (target.empty()) {
-            break;
+            return current;
         }
         if (parsed.has_index && target.find('[') == std::string::npos) {
             target += '[' + parsed.index + ']';
         }
         current = std::move(target);
     }
-    return current;
+    // a cycle, or a chain too long to follow: use the name itself, as bash does after
+    // its warning. returning a name inside the chain would make callers resolve again.
+    print_error({ErrorType::RUNTIME_ERROR,
+                 ErrorSeverity::WARNING,
+                 "nameref",
+                 original + ": circular name reference",
+                 {}});
+    return original;
 }
 
 std::string VariableManager::get_special_variable(const std::string& var_name) const {

@@ -98,6 +98,16 @@ check "set -u reports a positional index too large to parse" "127|unset" \
     "( set -u; : \"\${999999999999999999999999}\" ) 2>/dev/null; s=\$?; [ \$s -ne 0 ] && [ \$s -lt 128 ] && echo 127\"|unset\"" \
     "file stdin command"
 
+# A nameref cycle longer than the resolver follows, and a subscript that names its
+# own nameref, must end with a warning instead of a stack overflow (native only).
+actual=$("$CJSH_PATH" --no-config -c 'i=0; while [ $i -lt 70 ]; do declare -n n$i=n$(( (i + 1) % 70 )); i=$((i + 1)); done; unset n0; n1=x; declare -A A; declare -n r='"'"'A[$r]'"'"'; printf "ok[%s]" "$r"' 2>/dev/null)
+if [ "$actual" = "ok[]" ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: nameref cycles produced <%s>\n' "$actual"
+    FAILED=$((FAILED + 1))
+fi
+
 check "quoted command word tilde prefixes" "[~][~][~]" \
     "printf '[%s][%s][%s]' \\~ '~' \"~\"" "file stdin command"
 check "quoted username in command word tilde prefixes" \
