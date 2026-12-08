@@ -89,6 +89,9 @@ Arithmetic follows the operators, precedence, and integer forms of bash, in both
 In a native array literal, `values=(")" "" "two words")` preserves all three elements.
 
 Both dialects set `PPID` to the parent process ID at shell startup. A subshell retains that value.
+`$_` holds the last argument of the previous foreground simple command.
+In native mode, `~+` expands to `PWD` and `~-` expands to `OLDPWD` when those variables exist.
+`RANDOM` and `SECONDS` are ordinary variables. The shell does not generate values for them.
 
 In both dialects, `eval` and `unset` succeed with no operands. They accept `--` before their operands.
 Use `printf -- FORMAT` to end option parsing. The `%c` conversion prints the first character of its operand.

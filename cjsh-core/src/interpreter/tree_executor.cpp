@@ -732,6 +732,8 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
                 pipeline.commands.front().redirections.empty() &&
                 !pipeline.commands.front().assignments.empty()) {
                 if (const auto status = try_tree_assignments(pipeline.commands.front(), source)) {
+                    cjsh_env::env_vars()["_"].clear();
+                    cjsh_env::sync_parser_env_var(shell.get(), "_");
                     last_code = *status;
                     if (last_code != 0 && !control_flow.pending()) {
                         shell_script_interpreter::detail::run_err_trap(last_code);
@@ -1071,17 +1073,30 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
             return handle_runtime_exception(error);
         }
     }
-    prepend_timer(stages.front());
-    if (stages.size() == 1 && !pipeline.negated && terminator.empty() &&
-        !stages.front().tree_action && stages.front().redirection_order.empty() &&
-        stages.front().process_substitutions.empty()) {
-        return dispatch_arguments(std::move(stages.front()));
+    std::optional<std::string> last_argument;
+    if (stages.size() == 1 && terminator.empty() &&
+        pipeline.commands.front().kind == syntax::CommandKind::Simple) {
+        const auto& stage = stages.front();
+        last_argument =
+            stage.args.size() > stage.assignment_word_count ? stage.args.back() : std::string();
     }
+
+    prepend_timer(stages.front());
+    const bool direct = stages.size() == 1 && !pipeline.negated && terminator.empty() &&
+                        !stages.front().tree_action && stages.front().redirection_order.empty() &&
+                        stages.front().process_substitutions.empty();
     stages.front().negate_pipeline = pipeline.negated;
     stages.back().background = terminator == "&";
     stages.back().auto_background_on_stop = terminator == "&^" || terminator == "&^!";
     stages.back().auto_background_on_stop_silent = terminator == "&^!";
-    return run_pipeline(stages);
+    const int status =
+        direct ? dispatch_arguments(std::move(stages.front())) : run_pipeline(stages);
+
+    if (last_argument) {
+        cjsh_env::env_vars().insert_or_assign("_", std::move(*last_argument));
+        cjsh_env::sync_parser_env_var(shell.get(), "_");
+    }
+    return status;
 }
 
 int ShellScriptInterpreter::execute_source(const std::string& source, size_t first_line,
@@ -1901,6 +1916,13 @@ std::optional<std::string> tilde_home(std::string_view prefix) {
         }
         const auto& home = cjsh_filesystem::g_user_home_path();
         return home.empty() ? std::nullopt : std::optional<std::string>(home.string());
+    }
+    if (!config::is_posix_mode() && (prefix == "~+" || prefix == "~-")) {
+        const char* name = prefix == "~+" ? "PWD" : "OLDPWD";
+        if (cjsh_env::shell_variable_is_set(name)) {
+            return cjsh_env::get_shell_variable_value(name);
+        }
+        return std::nullopt;
     }
     if (prefix.size() > 1) {
         if (const passwd* entry = getpwnam(std::string(prefix.substr(1)).c_str())) {

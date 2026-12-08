@@ -201,6 +201,24 @@ else
     fail_test "\$! (no background job) - should not error"
 fi
 
+output=$("$CJSH_PATH" --no-config -c '
+    : first "last argument"
+    : pipe | :
+    printf "<%s>\n" "$_"
+    value=assignment
+    printf "<%s>\n" "$_"
+    PWD="/current dir"; OLDPWD="/previous dir"
+    printf "<%s>\n" ~+ ~-
+')
+if [ "$?" -eq 0 ] && [ "$output" = "<last argument>
+<>
+</current dir>
+</previous dir>" ]; then
+    pass_test "last argument and directory parameters"
+else
+    fail_test "last argument or directory parameter (got '$output')"
+fi
+
 echo ""
 echo "================================"
 echo "Special Parameters Summary:"
