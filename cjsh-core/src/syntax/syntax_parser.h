@@ -49,6 +49,9 @@
 
 namespace syntax {
 
+// Copy the word parts before the source offset. Gaps between parts contain line continuations.
+std::string join_word_prefix(const Word& word, std::string_view source, size_t end);
+
 class SyntaxError : public std::runtime_error {
    public:
     SyntaxError(const std::string& message, size_t offset, const std::string& expected = {},

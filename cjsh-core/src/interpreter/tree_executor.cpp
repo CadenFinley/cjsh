@@ -2509,6 +2509,7 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(const syntax::Co
         }
     }
     std::vector<std::string> assignments;
+    std::vector<size_t> value_offsets;
     std::vector<bool> append_targets;
     std::vector<bool> dynamic_targets;
     bool extended_target = false;
@@ -2538,7 +2539,8 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(const syntax::Co
                 return part.span.begin < equals_offset &&
                        has_dynamic_target_part(has_dynamic_target_part, part);
             });
-        std::string target(literal.substr(0, equals));
+        std::string prefix = syntax::join_word_prefix(word, source, equals_offset + 1);
+        std::string target(prefix.substr(0, prefix.size() - 1));
         bool append = false;
         target = normalize_assignment_target(std::move(target), append);
         const std::string base_name = assignment_target_base_name(target);
@@ -2546,7 +2548,8 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(const syntax::Co
             return std::nullopt;
         }
         extended_target = extended_target || append || target.find('[') != std::string::npos;
-        assignments.emplace_back(literal.substr(0, equals + 1));
+        assignments.push_back(std::move(prefix));
+        value_offsets.push_back(equals_offset + 1);
         append_targets.push_back(append);
         dynamic_targets.push_back(dynamic_target);
     }
@@ -2556,7 +2559,7 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(const syntax::Co
     if (assignments.size() == 1 && !extended_target) {
         const syntax::Word& word = command.assignments.front();
         const std::string name = assignments.front().substr(0, assignments.front().size() - 1);
-        const size_t value_begin = word.span.begin + assignments.front().size();
+        const size_t value_begin = value_offsets.front();
         const syntax::WordPart* first = nullptr;
         for (const auto& part : word.parts) {
             if (part.span.end > value_begin) {
@@ -2615,7 +2618,7 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(const syntax::Co
         std::string expanded_target = target;
         if (dynamic_targets[i]) {
             syntax::Word target_word = word;
-            const size_t end = word.span.begin + assignments[i].size() - 1;
+            const size_t end = value_offsets[i] - 1;
             target_word.span.end = end;
             target_word.parts.erase(
                 std::remove_if(target_word.parts.begin(), target_word.parts.end(),
@@ -2632,8 +2635,7 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(const syntax::Co
         }
         const std::string normalized_target = normalize_assignment_target(expanded_target, append);
         const std::string name = assignment_target_base_name(normalized_target);
-        if (!expand_word_value(word, source, word.span.begin + assignments[i].size(),
-                               assignments[i]) ||
+        if (!expand_word_value(word, source, value_offsets[i], assignments[i]) ||
             parameter_expansion_failed()) {
             return set_last_status(1);
         }
@@ -3495,7 +3497,7 @@ void ShellScriptInterpreter::expand_word_fields(const syntax::Word& word, std::s
 void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
                                               std::string_view source, Command& prepared) {
     const auto emit_assignment = [&](const syntax::Word& word, size_t prefix) {
-        std::string value(source.substr(word.span.begin, prefix));
+        std::string value = syntax::join_word_prefix(word, source, word.span.begin + prefix);
         (void)expand_word_value(word, source, word.span.begin + prefix, value);
         prepared.args.push_back(std::move(value));
     };

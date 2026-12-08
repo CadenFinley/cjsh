@@ -68,6 +68,7 @@ keywords only where a command can begin. Using those words as arguments, in
 quotes, or in comments does not complete an unfinished block.
 
 A scalar parameter such as `${name:-word}` expands its operand only when the operator selects it.
+Both dialects allow a line continuation in a scalar assignment name or before its equals sign.
 Quoted parts of a default word stay together during field splitting.
 In UTF-8 locales, both dialects split fields on whole `IFS` characters.
 Quoted `"$*"` joins positional parameters with the first `IFS` character.

@@ -45,6 +45,19 @@
 #include "syntax_tree.h"
 
 namespace syntax {
+
+std::string join_word_prefix(const Word& word, std::string_view source, size_t end) {
+    std::string prefix;
+    for (const auto& part : word.parts) {
+        if (part.span.begin >= end) {
+            break;
+        }
+        prefix.append(
+            source.substr(part.span.begin, std::min(part.span.end, end) - part.span.begin));
+    }
+    return prefix;
+}
+
 namespace {
 
 // Check for an interrupt after this many tokens or here-document lines.
@@ -1816,9 +1829,18 @@ void Parser::reject_array_literal(const Word& word) const {
 }
 
 bool Parser::is_assignment(const Word& word) const {
-    return assignment_equals(source_.substr(word.span.begin, word.span.end - word.span.begin),
-                             rules_.array_assignment)
-        .has_value();
+    const auto text = source_.substr(word.span.begin, word.span.end - word.span.begin);
+    const size_t equals = text.find('=');
+    if (equals == std::string_view::npos) {
+        return false;
+    }
+    const auto prefix = text.substr(0, equals + 1);
+    if (prefix.find("\\\n") != std::string_view::npos) {
+        return assignment_equals(join_word_prefix(word, source_, word.span.begin + equals + 1),
+                                 rules_.array_assignment)
+            .has_value();
+    }
+    return assignment_equals(prefix, rules_.array_assignment).has_value();
 }
 
 Redirection Parser::parse_redirection() {

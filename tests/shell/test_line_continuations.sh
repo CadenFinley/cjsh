@@ -102,6 +102,24 @@ else
     fail_test "continuation in script file (got '$FILE_OUT')"
 fi
 
+SCRIPT='set -e
+fo\
+o\
+=\
+b\
+ar
+printf "%s\n" "$foo"
+fo\
+o="two words" printenv foo'
+for mode in --no-config '--no-config --posix'; do
+    if OUT=$("$CJSH_PATH" $mode -c "$SCRIPT" 2>&1) &&
+        [ "$OUT" = "$(printf 'bar\ntwo words')" ]; then
+        pass_test "assignment with line continuations ($mode)"
+    else
+        fail_test "assignment with line continuations ($mode) produced '$OUT'"
+    fi
+done
+
 echo ""
 echo "Line Continuation Tests Summary:"
 echo "Passed: $TESTS_PASSED"
