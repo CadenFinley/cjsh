@@ -795,7 +795,12 @@ interpreter, directly or through <code>env</code>.</p>
 <code>-c</code> and <code>--command</code> forms remain available in non-interactive shells.
 A negative history number counts back from the current entry. Use <code>fc -e -</code> to replay without an editor.
 <code>command -v</code> reports functions, aliases, builtins, keywords, and executable paths.
-<code>getopts</code> sets the result to <code>?</code> for an invalid option and allows the option loop to continue.</p>
+<code>getopts</code> sets the result to <code>?</code> for an invalid option and allows the option loop to continue.
+At the end of options, <code>getopts</code> returns status 1, sets the result to <code>?</code>, and unsets <code>OPTARG</code>.</p>
+<p>In both dialects, a pipeline stage that runs <code>exit N</code> supplies status N to the pipeline.
+For example, <code>true | exit 7</code> returns 7 and the surrounding shell can continue.
+In POSIX mode, <code>case</code> expands a leading unquoted tilde in the subject and each tested pattern.
+Pattern characters from the home directory match literally.</p>
 <p>History expansion uses the shell grammar inside backquotes.
 In <code>echo `ls # it's` !!</code>, the apostrophe belongs to the comment, and cjsh expands the final <code>!!</code>.
 An unmatched apostrophe inside backquotes also leaves later history events active.
