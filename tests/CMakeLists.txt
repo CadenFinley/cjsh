@@ -221,8 +221,9 @@ cjsh_add_test(NAME validation_token_tests COMMAND validation_token_tests)
 cjsh_add_test(NAME syntax_parser_tests COMMAND syntax_parser_tests)
 cjsh_add_test(NAME pattern_endpoint_tests COMMAND pattern_endpoint_tests)
 
-# Both suites compare runtimes across input sizes. Give each an idle runner.
-set_tests_properties(shell.test_tree_execution syntax_parser_tests PROPERTIES RUN_SERIAL TRUE)
+# These suites compare runtimes across input sizes. Run each suite in isolation.
+set_tests_properties(shell.test_tree_execution syntax_parser_tests validation_token_tests
+                     PROPERTIES RUN_SERIAL TRUE)
 
 cjsh_add_test(
     NAME parser_multiline_acceptance_tests
