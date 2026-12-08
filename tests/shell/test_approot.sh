@@ -330,6 +330,18 @@ else
     fail_test "approot --help output (status=$STATUS, out='$OUT')"
 fi
 
+XDG_TEST_ROOT=$(mktemp -d)
+OUT=$(CJSH_CONFIG_HOME="" XDG_CONFIG_HOME="$XDG_TEST_ROOT/config" \
+    XDG_CACHE_HOME="$XDG_TEST_ROOT/cache" "$CJSH_PATH" --no-config -c \
+    'approot --print config; approot --file history')
+if [ "$?" -eq 0 ] && [ "$OUT" = "$XDG_TEST_ROOT/config/cjsh
+$XDG_TEST_ROOT/cache/cjsh/history.txt" ]; then
+    pass_test "approot uses absolute XDG directories"
+else
+    fail_test "approot XDG directories (got '$OUT')"
+fi
+rm -rf "$XDG_TEST_ROOT"
+
 echo ""
 echo "Approot Tests Summary:"
 echo "Passed: $TESTS_PASSED"

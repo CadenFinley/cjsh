@@ -168,7 +168,9 @@ Useful overrides:
 - `--no-config` skips automatic startup and logout files entirely.
 - `--no-source` (`-N`) skips only the interactive rc file.
 
-Persistent state such as history and generated completions lives under `~/.cache/cjsh/`.
+An absolute `XDG_CONFIG_HOME` changes the alternate startup file directory to `$XDG_CONFIG_HOME/cjsh/`.
+An absolute `XDG_CACHE_HOME` changes the cache directory to `$XDG_CACHE_HOME/cjsh/`.
+The default cache directory is `~/.cache/cjsh/`. It contains history and generated completions.
 
 ## Next step
 

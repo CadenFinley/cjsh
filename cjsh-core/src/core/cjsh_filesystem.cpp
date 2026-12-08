@@ -201,20 +201,24 @@ namespace {
 std::filesystem::path join_nonempty(const std::filesystem::path& base, const char* tail) {
     return base.empty() ? std::filesystem::path() : base / tail;
 }
+std::filesystem::path xdg_root(const char* variable, const char* home_default) {
+    const std::filesystem::path base(cjsh_env::get_shell_variable_value(variable));
+    return base.is_absolute() ? base / "cjsh" : join_nonempty(g_user_home_path(), home_default);
+}
 }  // namespace
 
 // cjsh.cpp settles command-line and environment override precedence before these
 // first-use caches are consulted. the default config and cache roots are separate;
 // changing the configuration directory does not relocate cache storage.
 const std::filesystem::path& g_cjsh_config_path() {
-    static const std::filesystem::path path =
-        config::config_directory.empty() ? join_nonempty(g_user_home_path(), ".config/cjsh")
-                                         : std::filesystem::path(config::config_directory);
+    static const std::filesystem::path path = config::config_directory.empty()
+                                                  ? xdg_root("XDG_CONFIG_HOME", ".config/cjsh")
+                                                  : std::filesystem::path(config::config_directory);
     return path;
 }
 
 const std::filesystem::path& g_cjsh_cache_path() {
-    static const std::filesystem::path path = join_nonempty(g_user_home_path(), ".cache/cjsh");
+    static const std::filesystem::path path = xdg_root("XDG_CACHE_HOME", ".cache/cjsh");
     return path;
 }
 
@@ -281,15 +285,11 @@ HistoryPathState& history_path_state() {
 // startup. after finalization, retain an already selected path; if history was
 // never consulted, its first later use still performs the initial lookup lazily.
 const std::filesystem::path& g_cjsh_history_path() {
-    if (g_user_home_path().empty()) {
-        static const std::filesystem::path no_history;
-        return no_history;
-    }
     auto& state = history_path_state();
     if (!state.override_value || !state.finalized) {
         std::string custom_history = cjsh_env::get_shell_variable_value("CJSH_HISTORY_FILE");
         if (!state.override_value || *state.override_value != custom_history) {
-            state.path = custom_history.empty() ? g_cjsh_cache_path() / "history.txt"
+            state.path = custom_history.empty() ? join_nonempty(g_cjsh_cache_path(), "history.txt")
                                                 : normalize_override_path(custom_history);
             state.override_value = std::move(custom_history);
         }
