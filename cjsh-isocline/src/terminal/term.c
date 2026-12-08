@@ -353,8 +353,8 @@ ic_private void term_write_formatted(term_t* term, const char* s, const attr_t* 
 ic_private void term_write_formatted_n(term_t* term, const char* s, const attr_t* attrs,
                                        ssize_t len) {
     if (attrs == NULL) {
-        // write directly
-        term_write(term, s);
+        // write directly, but only the first len bytes
+        term_write_n(term, s, len);
     } else {
         // ensure raw mode from now on
         if (term->raw_enabled <= 0) {

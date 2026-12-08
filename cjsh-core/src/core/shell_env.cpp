@@ -536,8 +536,9 @@ std::vector<std::pair<std::string, std::string>> setup_user_system_vars(
     }
     (void)env_vars.emplace_back("HOME", home_value);
 
-    char hostname[256];
-    if (gethostname(hostname, sizeof(hostname)) == 0) {
+    // a truncated name need not end in a zero byte, so keep one in reserve.
+    char hostname[256] = {0};
+    if (gethostname(hostname, sizeof(hostname) - 1) == 0) {
         (void)env_vars.emplace_back("HOSTNAME", std::string(hostname));
     }
 

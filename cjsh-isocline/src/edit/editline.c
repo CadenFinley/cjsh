@@ -5121,8 +5121,8 @@ ic_public bool ic_set_cursor_pos(size_t pos) {
     editor_t* eb = env->current_editor;
     ssize_t len = sbuf_len(eb->input);
 
-    // Clamp position to valid range
-    if ((ssize_t)pos > len) {
+    // Clamp position to valid range. Compare unsigned: a huge pos is negative as ssize_t.
+    if (len < 0 || pos > (size_t)len) {
         pos = (size_t)len;
     }
 

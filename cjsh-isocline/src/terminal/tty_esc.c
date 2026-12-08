@@ -430,7 +430,8 @@ static code_t tty_read_csi(tty_t* tty, uint8_t c1, uint8_t peek, code_t mods0, l
 
     // check for extra starter '[' (Linux sends ESC [ [ 15 ~  for F5 for
     // example)
-    if (c1 == '[' && strchr("[Oo", (char)peek) != NULL) {
+    // strchr also finds the terminating zero, so a zero byte must not match.
+    if (c1 == '[' && peek != 0 && strchr("[Oo", (char)peek) != NULL) {
         uint8_t cx = peek;
         if (tty_readc_noblock(tty, &peek, esc_timeout)) {
             c1 = cx;
@@ -459,7 +460,7 @@ static code_t tty_read_csi(tty_t* tty, uint8_t c1, uint8_t peek, code_t mods0, l
 
     // "special" characters ('?' is used for private sequences)
     uint8_t special = 0;
-    if (strchr(":<=>?", (char)peek) != NULL) {
+    if (peek != 0 && strchr(":<=>?", (char)peek) != NULL) {
         special = peek;
         if (!tty_readc_noblock(tty, &peek, esc_timeout)) {
             tty_cpush_char(tty, special);            // recover

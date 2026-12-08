@@ -549,7 +549,8 @@ ic_public bool ic_stop_completing(const ic_completion_env_t* cenv) {
 }
 
 static ssize_t completion_apply(completion_t* cm, stringbuf_t* sbuf, ssize_t pos) {
-    if (cm == NULL) {
+    // a completer can pass a negative delete count through ic_add_completion_prim().
+    if (cm == NULL || cm->replacement == NULL || cm->delete_before < 0 || cm->delete_after < 0) {
         return IC_COMP_APPLY_FAIL;
     }
     debug_msg("completion: apply: %s at %zd\n", cm->replacement, pos);

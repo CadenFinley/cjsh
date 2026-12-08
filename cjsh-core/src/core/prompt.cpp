@@ -291,8 +291,9 @@ std::string get_username() {
 }
 
 std::string get_hostname(bool full) {
+    // a truncated name need not end in a zero byte, so keep one in reserve.
     char buffer[256] = {0};
-    if (gethostname(buffer, sizeof(buffer)) != 0) {
+    if (gethostname(buffer, sizeof(buffer) - 1) != 0) {
         return {};
     }
     std::string host(buffer);

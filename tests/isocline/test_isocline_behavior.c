@@ -3096,6 +3096,22 @@ static bool test_sbuf_appendf_fills_buffer_exactly(void) {
     return true;
 }
 
+static bool test_scanners_stay_within_their_length(void) {
+    EXPECT_TRUE(attr_from_sgr("15", 1).x.bold == IC_ON,
+                "an SGR parse must stop at its length, not read the digit after it");
+    const char esc_then_zero[] = {'\x1b', '\0', '['};
+    ssize_t esclen = -1;
+    EXPECT_TRUE(skip_esc(esc_then_zero, 3, &esclen) && esclen == 2,
+                "a zero byte after ESC must not start a control sequence");
+    EXPECT_TRUE(str_column_width_n("abcdef", 3) == 3, "a width count must stop at its length");
+    stringbuf_t* sb = sbuf_new(test_allocator());
+    (void)sbuf_append(sb, "abc");
+    sbuf_delete_at(sb, 1, -2);
+    EXPECT_STREQ(sbuf_string(sb), "abc", "a negative delete count must delete nothing");
+    sbuf_free(sb);
+    return true;
+}
+
 static bool test_brace_pair_setters_validation(void) {
     ic_env_t* env = ensure_env();
     if (env == NULL) {
@@ -5359,6 +5375,7 @@ static const test_case_t kTests[] = {
     {"bbcode_rejects_overlong_attributes", test_bbcode_rejects_overlong_attributes},
     {"attrbuf_delete_moves_whole_elements", test_attrbuf_delete_moves_whole_elements},
     {"sbuf_appendf_fills_buffer_exactly", test_sbuf_appendf_fills_buffer_exactly},
+    {"scanners_stay_within_their_length", test_scanners_stay_within_their_length},
     {"nested_word_completers_keep_their_closures", test_nested_word_completers_keep_their_closures},
     {"history_rejects_invalid_metadata_keys", test_history_rejects_invalid_metadata_keys},
     {"history_update_and_remove_last_flow", test_history_update_and_remove_last_flow},

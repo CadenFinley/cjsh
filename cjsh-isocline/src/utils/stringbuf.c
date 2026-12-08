@@ -211,7 +211,7 @@ ic_private ssize_t str_column_width_n(const char* s, ssize_t len) {
     ssize_t cwidth = 0;
     ssize_t cw;
     ssize_t ofs;
-    while (s[pos] != 0 && (ofs = str_next_ofs(s, len, pos, &cw)) > 0) {
+    while (pos < len && s[pos] != 0 && (ofs = str_next_ofs(s, len, pos, &cw)) > 0) {
         cwidth += cw;
         pos += ofs;
     }
@@ -304,7 +304,8 @@ ic_private bool skip_esc(const char* s, ssize_t len, ssize_t* esclen) {
     if (esclen != NULL) {
         *esclen = 0;
     }
-    if (strchr("[PX^_]", s[1]) != NULL) {
+    // strchr also finds the terminating zero, so s[1] == 0 must not match.
+    if (s[1] != 0 && strchr("[PX^_]", s[1]) != NULL) {
         // CSI (ESC [), DCS (ESC P), SOS (ESC X), PM (ESC ^), APC (ESC _), and
         // OSC (ESC ]): terminated with a special sequence
         bool finalCSI = (s[1] == '[');  // CSI terminates with 0x40-0x7F;
@@ -330,7 +331,7 @@ ic_private bool skip_esc(const char* s, ssize_t len, ssize_t* esclen) {
             }
         }
     }
-    if (strchr(" #%()*+", s[1]) != NULL) {
+    if (s[1] != 0 && strchr(" #%()*+", s[1]) != NULL) {
         // assume escape sequence of length 3 (like ESC % G)
         if (esclen != NULL) {
             *esclen = (len >= 3 ? 3 : 2);
@@ -951,7 +952,7 @@ ic_private ssize_t sbuf_insert_unicode_at(stringbuf_t* sbuf, unicode_t u, ssize_
 }
 
 ic_private void sbuf_delete_at(stringbuf_t* sbuf, ssize_t pos, ssize_t count) {
-    if (pos < 0 || pos >= sbuf->count) {
+    if (pos < 0 || pos >= sbuf->count || count <= 0) {
         return;
     }
     if (pos + count > sbuf->count) {

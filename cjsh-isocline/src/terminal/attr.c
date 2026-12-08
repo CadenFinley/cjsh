@@ -136,6 +136,20 @@ static bool sgr_next_par3(const char* s, ssize_t* pi, ssize_t* p1, ssize_t* p2, 
 
 ic_private attr_t attr_from_sgr(const char* s, ssize_t len) {
     attr_t attr = attr_none();
+    // the parameter parsers read until a non-digit, so give them a terminated copy
+    // of s[0..len) instead of the text after the sequence.
+    char copy[128];
+    if (s == NULL || len < 0) {
+        len = 0;
+    }
+    if (len >= (ssize_t)sizeof(copy)) {
+        len = (ssize_t)sizeof(copy) - 1;
+    }
+    if (len > 0) {
+        memcpy(copy, s, (size_t)len);
+    }
+    copy[len] = 0;
+    s = copy;
     for (ssize_t i = 0; i < len && s[i] != 0; i++) {
         ssize_t cmd = 0;
         if (!sgr_next_par(s, &i, &cmd)) {
