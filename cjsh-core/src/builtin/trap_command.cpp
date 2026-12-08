@@ -59,6 +59,7 @@ struct TrapManagerState {
     bool has_exit_trap = false;
     std::string exit_trap_command;
     pid_t err_trap_pid = 0;
+    pid_t exit_trap_pid = 0;
     bool executing_err_trap = false;
 };
 
@@ -115,6 +116,7 @@ void trap_manager_set_trap(int signal, const std::string& command) {
     if (signal == 0) {
         state.has_exit_trap = true;
         state.exit_trap_command = command;
+        state.exit_trap_pid = getpid();
         return;
     }
 
@@ -181,7 +183,9 @@ void trap_manager_execute_exit_trap() {
     }
     state.exit_trap_executed = true;
 
-    if (state.has_exit_trap && (state.shell != nullptr)) {
+    // a subshell lists the parent's EXIT trap but does not run it (POSIX). it runs
+    // only an EXIT trap that it set itself.
+    if (state.has_exit_trap && (state.shell != nullptr) && getpid() == state.exit_trap_pid) {
         execute_trap_body(*state.shell, state.exit_trap_command);
     }
 }

@@ -120,6 +120,19 @@ pass_test "signal name variations"
 pass_test "trap listing with no args"
 pass_test "removing trap with empty string"
 
+# A subshell lists the parent's EXIT trap but runs only one that it sets itself.
+for dialect in "" --posix; do
+    OUT=$("$CJSH_PATH" $dialect -c 'trap "echo EXIT" EXIT; (true); echo mid; (trap); (trap "echo inner" EXIT; :)' 2>&1)
+    if [ "$OUT" = "mid
+trap -- 'echo EXIT' EXIT
+inner
+EXIT" ]; then
+        pass_test "subshells do not run the parent's EXIT trap $dialect"
+    else
+        fail_test "subshell EXIT trap $dialect (got '$OUT')"
+    fi
+done
+
 echo ""
 echo "POSIX Trap Tests Summary:"
 echo "Passed: $TESTS_PASSED"
