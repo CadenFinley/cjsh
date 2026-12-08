@@ -1209,6 +1209,13 @@ printf '%s\\n' "$value"
                 self.assertIn("off", result.stdout)
                 self.assertIn("disabled", result.stdout)
 
+    def test_new_cache_directory_is_owner_only(self):
+        result = self.run_shell("-i", "-c", ":", input="")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        cache = self.home / ".cache/cjsh"
+        self.assertTrue(cache.is_dir())
+        self.assertEqual(cache.stat().st_mode & 0o777, 0o700)
+
     def test_unavailable_persistence(self):
         missing = self.home / "missing"
         readonly = self.home / "readonly"

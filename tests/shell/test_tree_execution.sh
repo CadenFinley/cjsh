@@ -89,6 +89,11 @@ check "a shebang that only mentions cjsh keeps its interpreter" "cjsh echo-sheba
 check "a script path that starts with + runs" "plus" \
     "cd '$work/dispatch' && +dir/script" "file stdin command"
 
+mkdir -p "$work/escape-glob" && : > "$work/escape-glob/a*b" && : > "$work/escape-glob/axb"
+check "a backslash from an expansion escapes a glob character" "a\\*b|axb" \
+    "cd '$work/escape-glob' && p='a\\*b'; q='a\\x*'; set -- \$p; r=\$1; set -- \$q; echo \"\$r|\$1\"" \
+    "file stdin command"
+
 check "quoted command word tilde prefixes" "[~][~][~]" \
     "printf '[%s][%s][%s]' \\~ '~' \"~\"" "file stdin command"
 check "quoted username in command word tilde prefixes" \

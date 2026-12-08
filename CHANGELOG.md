@@ -48,7 +48,8 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Under `--secure`, do not run `CJSH_MAN_PATH`, read the history file, or create the cache directory.
 - Do not run a `.cjsh` file from the current directory for a bare name without `/`. Match the `#!` interpreter name exactly. Keep script paths that start with `+` and man page targets that start with `-` from being read as options.
 - Show user, host, shell, and terminal names in `PS4` as literal text, so `set -x` cannot run code from `$USER` or `$0`. Escape command names and paths in the status line.
-- Do not expand a `~` that comes from a variable value.
+- Do not expand a `~` that comes from a variable value. Treat a word whose only glob characters come escaped from an expansion as a literal word, as bash and dash do.
+- Create the cache directory with owner-only permissions.
 - Keep the who of a `umask` clause for chained operators, so `umask u=r+w` no longer grants write to group and others. Reject signed `ulimit` values instead of wrapping `-1` to unlimited.
 - Enforce `readonly` for namerefs, `declare`, `local`, loops, arithmetic, `coproc`, `wait -p`, `cd`, and assignment prefixes in both dialects.
 

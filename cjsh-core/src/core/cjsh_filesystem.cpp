@@ -1401,7 +1401,12 @@ void warn_persistence_unavailable(const std::filesystem::path& path) {
 
 bool prepare_persistence_directory(const std::filesystem::path& path) {
     std::error_code ec;
-    (void)std::filesystem::create_directories(path, ec);
+    // the cache holds history, so a directory that cjsh creates is owner-only.
+    // an existing directory keeps the permissions that its owner chose.
+    if (std::filesystem::create_directories(path, ec) && !ec) {
+        std::filesystem::permissions(path, std::filesystem::perms::owner_all,
+                                     std::filesystem::perm_options::replace, ec);
+    }
     return !ec && access(path.c_str(), W_OK | X_OK) == 0;
 }
 }  // namespace

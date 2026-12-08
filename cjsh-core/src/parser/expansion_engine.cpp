@@ -650,6 +650,13 @@ std::vector<std::string> ExpansionEngine::expand_wildcards(const std::string& pa
             i++;
             continue;
         }
+        // a backslash from an expansion escapes the next character. a word with only
+        // escaped special characters is not a pattern and keeps its backslashes,
+        // as in bash and dash.
+        if (c == '\\' && i + 1 < pattern.length()) {
+            i++;
+            continue;
+        }
 
         if (c == '*' || c == '?' || (c == '[' && has_bracket_wildcard(i))) {
             has_wildcards = true;
