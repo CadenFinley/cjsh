@@ -156,6 +156,16 @@ else
     FAILED=$((FAILED + 1))
 fi
 
+check "line numbers in nested loop conditions and bodies" "3 4 7
+3 7" 'for outer in a b; do
+
+  while printf "%s " "$LINENO" && test "$outer" = a; do
+    printf "%s " "$LINENO"
+    break
+  done
+  echo "$LINENO"
+done' "file command stdin"
+
 # LINENO follows the running command, OPTIND starts at 1, and times prints the
 # shell's and its children's times on two lines (POSIX).
 printf 'echo "$LINENO"\n\necho "$LINENO ${OPTIND-unset}"\nf() {\n  echo "$LINENO"\n}\nf\ntimes | wc -l | tr -d " "\n' > "$work/lineno.sh"

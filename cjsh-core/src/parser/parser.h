@@ -120,6 +120,7 @@ class Parser {
     HistoryExpansionResult perform_history_expansion(const std::string& command) const;
 
     std::string expand_aliases(const std::string& source) const;
+    std::unordered_map<std::string, std::string>& get_aliases();
     void expand_env_vars(std::string& arg, const PromptLiterals* literals = nullptr);
 
     void set_aliases(const std::unordered_map<std::string, std::string>& new_aliases);

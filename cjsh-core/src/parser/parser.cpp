@@ -149,6 +149,10 @@ void Parser::set_aliases(const std::unordered_map<std::string, std::string>& new
     aliases = new_aliases;
 }
 
+std::unordered_map<std::string, std::string>& Parser::get_aliases() {
+    return aliases;
+}
+
 void Parser::set_env_vars(const std::unordered_map<std::string, std::string>& new_env_vars) {
     env_vars = new_env_vars;
 }

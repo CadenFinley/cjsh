@@ -236,7 +236,6 @@ class Shell {
     std::unique_ptr<ShellScriptInterpreter> interpreter;
 
     std::unordered_map<std::string, std::string> abbreviations;
-    std::unordered_map<std::string, std::string> aliases;
     std::array<bool, static_cast<size_t>(ShellOption::Count)> shell_options{};
     std::array<bool, static_cast<size_t>(ShellOption::Count)> explicit_shell_options{};
     std::vector<std::string> directory_stack;
