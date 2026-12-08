@@ -269,6 +269,14 @@ else
 fi
 rm -f /tmp/test_local9.sh
 
+# An empty name must not stop the loop over operands.
+OUT=$(perl -e 'alarm 5; exec @ARGV' "$CJSH_PATH" -c 'f() { local "" "=foo" ok=1; echo "rc=$? ok=$ok"; }; f' 2>/dev/null)
+if [ "$OUT" = "rc=1 ok=1" ]; then
+    pass_test "local rejects empty names and continues"
+else
+    fail_test "local with an empty name (got '$OUT')"
+fi
+
 cat > /tmp/test_local10.sh << 'EOF'
 #!/bin/sh
 readonly GLOBAL=readonly_val

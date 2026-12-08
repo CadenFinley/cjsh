@@ -87,6 +87,7 @@ int local_command(const std::vector<std::string>& args, Shell* shell) {
         if (operand.name.empty()) {
             print_error({ErrorType::INVALID_ARGUMENT, "local", "invalid variable name", {}});
             all_successful = false;
+            ++i;
             continue;
         }
 
