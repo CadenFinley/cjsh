@@ -53,6 +53,7 @@ typedef struct attr_s {
         signed int italic;
         ic_color_t underline_color;
     } x;
+    bool brace_skip;
 } attr_t;
 
 ic_private attr_t attr_none(void);
@@ -86,6 +87,8 @@ ic_private void attrbuf_update_at(attrbuf_t* ab, ssize_t pos, ssize_t count, att
 ic_private void attrbuf_insert_at(attrbuf_t* ab, ssize_t pos, ssize_t count, attr_t attr);
 
 ic_private attr_t attrbuf_attr_at(attrbuf_t* ab, ssize_t pos);
+ic_private bool attrbuf_brace_skip_at(attrbuf_t* ab, ssize_t pos);
+ic_private void attrbuf_brace_skip_at_set(attrbuf_t* ab, ssize_t pos);
 ic_private void attrbuf_delete_at(attrbuf_t* ab, ssize_t pos, ssize_t count);
 
 #endif  // IC_ATTR_H

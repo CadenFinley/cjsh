@@ -733,6 +733,9 @@ void ic_set_default_highlighter(ic_highlight_fun_t* highlighter, void* arg);
 /// Set the style of characters starting at position `pos`.
 void ic_highlight(ic_highlight_env_t* henv, long pos, long count, const char* style);
 
+/// Exclude one character from automatic brace matching.
+void ic_highlight_brace_skip(ic_highlight_env_t* henv, long pos);
+
 /// Experimental: Convenience callback for a function that highlights `s` using
 /// bbcode's. The returned string should be allocated and is free'd by the
 /// caller.

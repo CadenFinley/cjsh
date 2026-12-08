@@ -42,6 +42,7 @@ namespace function_evaluator {
 
 struct FunctionHeader {
     std::string name;
+    size_t name_start;
     size_t body_start;
     char opening;
     char closing;

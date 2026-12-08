@@ -31,6 +31,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <stdexcept>
@@ -319,6 +320,121 @@ size_t find_command_end(const std::string& analysis, size_t start) {
                             start);
 }
 
+namespace {
+
+struct CasePatternRange {
+    syntax::Span span;
+    std::vector<syntax::Span> operators;
+};
+
+std::vector<CasePatternRange> case_pattern_ranges(const std::string& analysis,
+                                                  const syntax::QuoteMap& quotes) {
+    enum class Phase : std::uint8_t {
+        Subject,
+        In,
+        Patterns,
+        Body
+    };
+    struct CaseState {
+        Phase phase = Phase::Subject;
+        CasePatternRange pattern;
+        bool pattern_has_content = false;
+    };
+
+    const auto word_is = [&](const syntax::ScanToken& token, std::string_view word) {
+        if (token.kind != syntax::ScanTokenKind::Word ||
+            token.span.end - token.span.begin != word.size() ||
+            analysis.compare(token.span.begin, word.size(), word) != 0) {
+            return false;
+        }
+        for (size_t i = token.span.begin; i < token.span.end; ++i) {
+            if (!quotes.plain(i)) {
+                return false;
+            }
+        }
+        return true;
+    };
+    std::vector<CaseState> cases;
+    std::vector<CasePatternRange> ranges;
+    bool command_start = true;
+    const auto finish_pattern = [&](CaseState& state, size_t end) {
+        state.pattern.span.end = end;
+        if (state.pattern.span.begin < end) {
+            ranges.push_back(std::move(state.pattern));
+        }
+        state.pattern = {};
+    };
+
+    for (const syntax::ScanToken& token : quotes.scan().tokens) {
+        const bool plain_word = token.kind != syntax::ScanTokenKind::Newline;
+        const bool reserved_case = plain_word && word_is(token, "case");
+        const bool reserved_esac = plain_word && word_is(token, "esac");
+        if (token.kind == syntax::ScanTokenKind::Operator) {
+            const std::string_view op(analysis.data() + token.span.begin,
+                                      token.span.end - token.span.begin);
+            if (!cases.empty()) {
+                CaseState& state = cases.back();
+                if (state.phase == Phase::Patterns && op == ")") {
+                    state.pattern.operators.push_back(token.span);
+                    finish_pattern(state, token.span.end);
+                    state.phase = Phase::Body;
+                } else if (state.phase == Phase::Body &&
+                           (op == ";;" || op == ";&" || op == ";;&")) {
+                    state.phase = Phase::Patterns;
+                    state.pattern.span.begin = token.span.end;
+                    state.pattern_has_content = false;
+                } else if (state.phase == Phase::Patterns) {
+                    state.pattern.operators.push_back(token.span);
+                    state.pattern_has_content = true;
+                }
+            }
+            command_start = !separator_is_redirection_operator(
+                analysis, token.span.begin, {token.span.end - token.span.begin, true});
+            continue;
+        }
+        if (token.kind == syntax::ScanTokenKind::Newline) {
+            command_start = true;
+            continue;
+        }
+
+        if (command_start && reserved_case &&
+            (cases.empty() || cases.back().phase != Phase::Patterns)) {
+            cases.push_back({});
+        } else if (!cases.empty()) {
+            CaseState& state = cases.back();
+            if (state.phase == Phase::Subject) {
+                state.phase = Phase::In;
+            } else if (state.phase == Phase::In && word_is(token, "in")) {
+                state.phase = Phase::Patterns;
+                state.pattern.span.begin = token.span.end;
+            } else if (state.phase == Phase::Patterns && reserved_esac &&
+                       !state.pattern_has_content) {
+                finish_pattern(state, token.span.begin);
+                cases.pop_back();
+            } else if (state.phase == Phase::Patterns) {
+                state.pattern_has_content = true;
+            } else if (reserved_esac && command_start) {
+                cases.pop_back();
+            }
+        }
+
+        command_start = command_start &&
+                        (word_is(token, "then") || word_is(token, "do") || word_is(token, "else") ||
+                         word_is(token, "elif") || word_is(token, "{") || word_is(token, "!") ||
+                         word_is(token, "if") || word_is(token, "while") ||
+                         word_is(token, "until") || word_is(token, "time"));
+    }
+
+    for (CaseState& state : cases) {
+        if (state.phase == Phase::Patterns) {
+            finish_pattern(state, analysis.size());
+        }
+    }
+    return ranges;
+}
+
+}  // namespace
+
 bool visit_command_ranges(
     const std::string& analysis,
     const std::function<bool(size_t command_start, size_t command_end)>& visit_command,
@@ -329,11 +445,34 @@ bool visit_command_ranges(
                                                                : std::string_view());
     const syntax::QuoteMap& quotes = source_quotes == nullptr ? own_quotes : *source_quotes;
     const std::vector<size_t> ends = shell_validation::internal::substitution_ends(quotes);
+    const std::vector<CasePatternRange> patterns = case_pattern_ranges(analysis, quotes);
+    size_t pattern_index = 0;
     size_t position = 0;
     bool next_range_is_redirection_operand = false;
 
     while (position < length) {
-        const size_t command_end = find_command_end(analysis, quotes, ends, position);
+        while (pattern_index < patterns.size() && patterns[pattern_index].span.end <= position) {
+            ++pattern_index;
+        }
+        if (pattern_index < patterns.size() && patterns[pattern_index].span.begin <= position) {
+            const CasePatternRange& pattern = patterns[pattern_index++];
+            if (visit_separator) {
+                for (const syntax::Span& op : pattern.operators) {
+                    const bool skip_brace_matching =
+                        op.end - op.begin == 1 &&
+                        (analysis[op.begin] == '(' || analysis[op.begin] == ')');
+                    visit_separator(op.begin, {op.end - op.begin, true, skip_brace_matching});
+                }
+            }
+            position = pattern.span.end;
+            next_range_is_redirection_operand = false;
+            continue;
+        }
+
+        size_t command_end = find_command_end(analysis, quotes, ends, position);
+        if (pattern_index < patterns.size() && patterns[pattern_index].span.begin < command_end) {
+            command_end = patterns[pattern_index].span.begin;
+        }
         size_t command_start = position;
         while (command_start < command_end &&
                std::isspace(static_cast<unsigned char>(analysis[command_start])) != 0) {

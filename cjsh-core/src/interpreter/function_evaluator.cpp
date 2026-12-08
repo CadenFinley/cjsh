@@ -87,7 +87,7 @@ std::optional<FunctionHeader> parse_function_header(const std::string& source,
     }
     if (pos >= source.size()) {
         return allow_missing_body
-                   ? std::optional<FunctionHeader>{{std::move(name), pos, '\0', '\0'}}
+                   ? std::optional<FunctionHeader>{{std::move(name), name_start, pos, '\0', '\0'}}
                    : std::nullopt;
     }
     if (source[pos] != '{' && source[pos] != '(') {
@@ -96,12 +96,13 @@ std::optional<FunctionHeader> parse_function_header(const std::string& source,
             if (source.compare(pos, word.size(), word) == 0 &&
                 (pos + word.size() == source.size() ||
                  std::isspace(static_cast<unsigned char>(source[pos + word.size()])))) {
-                return FunctionHeader{std::move(name), pos, 'k', '\0'};
+                return FunctionHeader{std::move(name), name_start, pos, 'k', '\0'};
             }
         }
         return std::nullopt;
     }
-    return FunctionHeader{std::move(name), pos, source[pos], source[pos] == '{' ? '}' : ')'};
+    return FunctionHeader{std::move(name), name_start, pos, source[pos],
+                          source[pos] == '{' ? '}' : ')'};
 }
 
 size_t find_function_body_end(const std::string& source, const FunctionHeader& header) {

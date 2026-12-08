@@ -38,6 +38,7 @@
 #include <optional>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "cjsh_filesystem.h"
@@ -256,6 +257,67 @@ bool test_status_lookup_scope(const fs::path& root) {
     status_line::clear_user_status_callback_function();
     return ok;
 }
+
+bool test_case_pattern_status() {
+    auto status_for = [](const std::string& input) {
+        status_line::clear_transient_status_message();
+        const char* message =
+            status_line::create_below_syntax_message_at_cursor(input.c_str(), input.size());
+        return message == nullptr ? std::string() : std::string(message);
+    };
+    const std::string pattern = "*[!0123456789]*";
+    bool ok = true;
+    for (const std::string& input : {
+             "case value in ''|" + pattern + ") : ;; esac",
+             "case value in\n    ''|" + pattern + ") : ;;\nesac",
+             "case value in ''|" + pattern + ")",
+             "case value in\n    ''|" + pattern + ")",
+         }) {
+        ok = expect(status_for(input).find("Unknown command") == std::string::npos,
+                    "case patterns do not appear as unknown commands in status") &&
+             ok;
+    }
+
+    const std::string unknown = "cjsh_case_body_missing_command";
+    ok = expect(status_for("case value in value) " + unknown + " ;; esac")
+                        .find("Unknown command: " + unknown) != std::string::npos,
+                "status still reports an unknown command in a case body") &&
+         ok;
+    const std::string nested_unknown = "cjsh_nested_case_body_missing_command";
+    ok = expect(status_for("case value in value) { :; " + nested_unknown + "; } ;; esac")
+                        .find("Unknown command: " + nested_unknown) != std::string::npos,
+                "status still reports an unknown command in a nested case body") &&
+         ok;
+    const std::string empty_case_unknown = "cjsh_empty_case_missing_command";
+    ok = expect(status_for("case x in esac; " + empty_case_unknown + ";")
+                        .find("Unknown command: " + empty_case_unknown) != std::string::npos,
+                "status reports a command after an empty same-line case") &&
+         ok;
+    const std::string esac_pattern_unknown = "cjsh_esac_pattern_missing_command";
+    ok = expect(status_for("case esac in (esac) " + esac_pattern_unknown + " ;; esac")
+                        .find("Unknown command: " + esac_pattern_unknown) != std::string::npos,
+                "status treats parenthesized esac as a pattern") &&
+         ok;
+    return ok;
+}
+
+bool test_buffer_function_status() {
+    const std::string script = ": first\ncjsh_buffer_function() { :; }\ncjsh_buffer_function\n";
+    const char* message =
+        status_line::create_below_syntax_message_at_cursor(script.c_str(), script.size());
+    const bool known =
+        expect(message == nullptr ||
+                   std::string_view(message).find("Unknown command") == std::string_view::npos,
+               "status recognizes a function declared in the same buffer");
+    const std::string missing = "cjsh_buffer_function() { cjsh_missing_in_function; }";
+    message = status_line::create_below_syntax_message_at_cursor(missing.c_str(), missing.size());
+    return expect(message != nullptr &&
+                      std::string_view(message).find("Unknown command: cjsh_missing_in_function") !=
+                          std::string_view::npos,
+                  "status reports an unknown command in the function body") &&
+           known;
+}
+
 bool test_cursor_command_path(const fs::path& root) {
     config::status_line_enabled = true;
     config::status_reporting_enabled = true;
@@ -481,13 +543,16 @@ int main() {
     const bool builtins = test_builtin_resolution(root);
     const bool default_path = test_default_path_queries(root);
     const bool status = test_status_lookup_scope(root);
+    const bool case_status = test_case_pattern_status();
+    const bool function_status = test_buffer_function_status();
     const bool cursor_path = test_cursor_command_path(root);
     const bool shell_hints = test_cursor_shell_command_hints();
     shell.reset();
     fs::remove_all(root);
-    if (!(suggestions && builtins && default_path && status && cursor_path && shell_hints)) {
+    if (!(suggestions && builtins && default_path && status && case_status && function_status &&
+          cursor_path && shell_hints)) {
         return 1;
     }
-    (void)std::printf("All 6 command lookup tests passed\n");
+    (void)std::printf("All 8 command lookup tests passed\n");
     return 0;
 }

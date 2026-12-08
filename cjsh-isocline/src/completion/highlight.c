@@ -151,6 +151,13 @@ ic_public void ic_highlight(ic_highlight_env_t* henv, long pos, long count, cons
     highlight_attr(henv, pos, count, bbcode_style(henv->bbcode, style));
 }
 
+ic_public void ic_highlight_brace_skip(ic_highlight_env_t* henv, long pos) {
+    if (henv == NULL || pos < 0 || pos >= henv->input_len) {
+        return;
+    }
+    attrbuf_brace_skip_at_set(henv->attrs, pos);
+}
+
 ic_public void ic_highlight_formatted(ic_highlight_env_t* henv, const char* s, const char* fmt) {
     if (s == NULL || s[0] == 0 || fmt == NULL) {
         return;
@@ -192,6 +199,9 @@ ic_private void highlight_match_braces(const char* s, attrbuf_t* attrs, ssize_t 
     const ssize_t brace_len = ic_strlen(braces);
     const ssize_t len = ic_strlen(s);
     for (ssize_t i = 0; i < len; i++) {
+        if (attrbuf_brace_skip_at(attrs, i)) {
+            continue;
+        }
         const char c = s[i];
         // push open brace
         bool found_open = false;

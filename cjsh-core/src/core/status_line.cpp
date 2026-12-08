@@ -44,6 +44,7 @@
 #include "command_lookup.h"
 #include "error_out.h"
 #include "external_sub_completions.h"
+#include "function_evaluator.h"
 #include "interpreter.h"
 #include "isocline.h"
 #include "pipeline_status_utils.h"
@@ -381,8 +382,18 @@ UnknownCommandInfo build_unknown_command_info(const std::string& token) {
 
 std::optional<UnknownCommandInfo> analyze_command_range(
     Shell* shell, const std::string& original_input, const std::string& analysis,
-    const std::unordered_set<std::string>& available_commands, size_t cmd_start, size_t cmd_end) {
+    std::unordered_set<std::string>& available_commands, size_t cmd_start, size_t cmd_end) {
     std::string cmd_str = analysis.substr(cmd_start, cmd_end - cmd_start);
+    if (const auto header = function_evaluator::parse_function_header(cmd_str, true)) {
+        available_commands.insert(header->name);
+        const size_t body_start = header->body_start + (header->opening == 'k' ? 0 : 1);
+        const size_t body = cmd_str.find_first_not_of(" \t\r\n", body_start);
+        if (body == std::string::npos) {
+            return std::nullopt;
+        }
+        cmd_start += body;
+        cmd_str.erase(0, body);
+    }
 
     size_t token_cursor = 0;
     size_t first_token_start = 0;

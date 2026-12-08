@@ -49,10 +49,13 @@
 #include "cjsh_filesystem.h"
 #include "command_analysis.h"
 #include "command_lookup.h"
+#include "function_evaluator.h"
 #include "highlight_helpers.h"
 #include "isocline.h"
+#include "parser_utils.h"
 #include "shell.h"
 #include "shell_env.h"
+#include "syntax_tree.h"
 #include "token_classifier.h"
 #include "token_constants.h"
 #include "word_scanner.h"
@@ -91,6 +94,7 @@ struct HighlightPathContext {
     // across callbacks. Repeated words in multiline input need only one lookup.
     // Cap each cache so large inputs with unique words do not allocate per token.
     std::unordered_map<std::string, command_analysis::CommandTokenClassification> classifications;
+    std::unordered_set<std::string> input_functions;
     std::unordered_map<std::string, ExistingPathType> argument_paths;
     std::unordered_map<std::string, bool> split_candidates;
     size_t basename_lookups = 0;
@@ -166,6 +170,9 @@ struct HighlightPathContext {
         // Quick history substitution is only recognized at the start of the input.
         if (!token.empty() && token.front() == '^') {
             return command_analysis::classify_command_token(token, absolute_start, shell.get());
+        }
+        if (input_functions.count(token) != 0) {
+            return {command_analysis::CommandTokenKind::AvailableCommand, true};
         }
         const auto found = classifications.find(token);
         if (found != classifications.end()) {
@@ -327,6 +334,20 @@ void highlight_command_range(ic_highlight_env_t* henv, const syntax::QuoteMap& q
     bool is_sudo_command = (token == "sudo");
     size_t absolute_token_start = cmd_start + first_token_start;
     size_t first_token_length = first_token_end - first_token_start;
+
+    if (token.rfind("((", 0) == 0) {
+        const auto& regions = quotes.scan().regions;
+        const auto region = std::lower_bound(
+            regions.begin(), regions.end(), absolute_token_start,
+            [](const syntax::Region& entry, size_t offset) { return entry.span.begin < offset; });
+        if (region != regions.end() && region->span.begin == absolute_token_start &&
+            region->kind == syntax::RegionKind::Arithmetic) {
+            ic_highlight(henv, static_cast<long>(absolute_token_start),
+                         static_cast<long>(region->span.end - absolute_token_start),
+                         "cjsh-arithmetic");
+            return;
+        }
+    }
 
     const auto classification = paths.classify(token, absolute_token_start);
     const bool first_token_unknown = !classification.known;
@@ -595,26 +616,6 @@ void SyntaxHighlighter::highlight(ic_highlight_env_t* henv, const char* input, v
         highlight_history_expansions(henv, input, quotes, len);
     }
 
-    size_t func_name_start = 0;
-    size_t func_name_end = 0;
-    if (is_function_definition(sanitized_input, func_name_start, func_name_end)) {
-        ic_highlight(henv, static_cast<long>(func_name_start),
-                     static_cast<long>(func_name_end - func_name_start),
-                     "cjsh-function-definition");
-
-        size_t paren_pos = sanitized_input.find("()", func_name_end);
-        if (paren_pos != std::string::npos && paren_pos < len) {
-            ic_highlight(henv, static_cast<long>(paren_pos), 2L, "cjsh-function-definition");
-        }
-
-        size_t brace_pos = sanitized_input.find('{');
-        if (brace_pos != std::string::npos && brace_pos < len) {
-            ic_highlight(henv, static_cast<long>(brace_pos), 1L, "cjsh-operator");
-        }
-        highlight_heredocs();
-        return;
-    }
-
     const auto& comparison_ops = token_constants::comparison_operators();
     HighlightPathContext paths;
     // Bound the cost of an unsuccessful scan by the amount of input, and build
@@ -631,11 +632,47 @@ void SyntaxHighlighter::highlight(ic_highlight_env_t* henv, const char* input, v
     (void)command_analysis::visit_command_ranges(
         sanitized_input,
         [&](size_t command_start, size_t command_end) {
+            const std::string command =
+                sanitized_input.substr(command_start, command_end - command_start);
+            if (const auto header = function_evaluator::parse_function_header(command, true)) {
+                const std::string& function_name = header->name;
+                if (is_valid_identifier(function_name)) {
+                    paths.input_functions.insert(function_name);
+                    ic_highlight(henv, static_cast<long>(command_start + header->name_start),
+                                 static_cast<long>(function_name.size()),
+                                 "cjsh-function-definition");
+                    const size_t paren =
+                        command.find("()", header->name_start + function_name.size());
+                    if (paren != std::string::npos) {
+                        ic_highlight(henv, static_cast<long>(command_start + paren), 2L,
+                                     "cjsh-function-definition");
+                    }
+                    if (header->opening != '\0' && header->opening != 'k') {
+                        ic_highlight(henv, static_cast<long>(command_start + header->body_start),
+                                     1L, "cjsh-operator");
+                    }
+                    if (header->opening != '\0') {
+                        const size_t body_start =
+                            header->body_start + (header->opening == 'k' ? 0 : 1);
+                        const size_t body = command.find_first_not_of(" \t\r\n", body_start);
+                        if (body != std::string::npos) {
+                            highlight_command_range(henv, quotes, sanitized_input,
+                                                    command_start + body, command_end,
+                                                    comparison_ops, paths);
+                        }
+                    }
+                    return true;
+                }
+            }
+
             highlight_command_range(henv, quotes, sanitized_input, command_start, command_end,
                                     comparison_ops, paths);
             return true;
         },
         [&](size_t separator_start, const command_analysis::CommandSeparator& separator) {
+            if (separator.skip_brace_matching) {
+                ic_highlight_brace_skip(henv, static_cast<long>(separator_start));
+            }
             if ((separator.length > 0) && separator.is_operator) {
                 ic_highlight(henv, static_cast<long>(separator_start),
                              static_cast<long>(separator.length), "cjsh-operator");

@@ -51,6 +51,7 @@ struct CommentRange {
 struct CommandSeparator {
     size_t length = 0;
     bool is_operator = false;
+    bool skip_brace_matching = false;
 };
 
 // The [begin, end) offsets of each token of cmd, from one scan. A token ends at an

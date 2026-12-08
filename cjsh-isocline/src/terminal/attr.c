@@ -62,11 +62,11 @@ ic_private attr_t attr_default(void) {
 
 ic_private bool attr_is_none(attr_t attr) {
     static const attr_t none = {0};
-    return (memcmp(&attr, &none, sizeof(attr_t)) == 0);
+    return (memcmp(&attr.x, &none.x, sizeof(attr.x)) == 0);
 }
 
 ic_private bool attr_is_eq(attr_t attr1, attr_t attr2) {
-    return (memcmp(&attr1, &attr2, sizeof(attr_t)) == 0);
+    return (memcmp(&attr1.x, &attr2.x, sizeof(attr1.x)) == 0);
 }
 
 ic_private attr_t attr_update_with(attr_t oldattr, attr_t newattr) {
@@ -376,6 +376,17 @@ ic_private attr_t attrbuf_attr_at(attrbuf_t* ab, ssize_t pos) {
         return attr_none();
     }
     return ab->attrs[pos];
+}
+
+ic_private bool attrbuf_brace_skip_at(attrbuf_t* ab, ssize_t pos) {
+    return (ab != NULL && pos >= 0 && pos < ab->count && ab->attrs[pos].brace_skip);
+}
+
+ic_private void attrbuf_brace_skip_at_set(attrbuf_t* ab, ssize_t pos) {
+    if (ab == NULL || pos < 0 || pos >= ab->count) {
+        return;
+    }
+    ab->attrs[pos].brace_skip = true;
 }
 
 ic_private void attrbuf_delete_at(attrbuf_t* ab, ssize_t pos, ssize_t count) {

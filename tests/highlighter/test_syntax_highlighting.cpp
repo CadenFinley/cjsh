@@ -1070,6 +1070,155 @@ static bool test_brace_glob_highlighting() {
                               "brace glob should be highlighted as glob pattern");
 }
 
+static bool test_case_pattern_highlighting() {
+    const char* test_name = "case_pattern_highlighting";
+    const std::string pattern = "*[!0123456789]*";
+    const std::vector<std::string> inputs = {
+        "case \"$limit\" in ''|" + pattern + ") : ;; esac",
+        "case \"$limit\" in\n    ''|" + pattern + ") : ;;\nesac",
+        "case \"$limit\" in\n    ''|" + pattern + ")",
+    };
+    bool ok = true;
+    for (const std::string& input : inputs) {
+        HighlightedInput highlighted(input, test_name);
+        if (!highlighted) {
+            return false;
+        }
+        const size_t pattern_start = input.find(pattern);
+        ok = expect_not_style_range(highlighted.attrs(), highlighted.bbcode(), pattern_start,
+                                    pattern.size(), "cjsh-unknown-command", test_name,
+                                    "case patterns must not use unknown-command styling") &&
+             ok;
+    }
+
+    const std::string unknown = "cjsh_nested_case_missing_command";
+    const std::string nested = "case x in x) case y in y) " + unknown + " ;; esac ;; esac";
+    HighlightedInput highlighted(nested, test_name);
+    if (!highlighted) {
+        return false;
+    }
+    const size_t unknown_start = nested.find(unknown);
+    ok = expect_style_range(highlighted.attrs(), highlighted.bbcode(), unknown_start,
+                            unknown.size(), "cjsh-unknown-command", test_name,
+                            "nested case bodies must retain unknown-command styling") &&
+         ok;
+
+    const std::string empty_case = "case x in esac; cjsh_empty_case_highlight_command";
+    HighlightedInput empty_case_highlighted(empty_case, test_name);
+    if (!empty_case_highlighted) {
+        return false;
+    }
+    const std::string empty_unknown = "cjsh_empty_case_highlight_command";
+    const size_t empty_unknown_start = empty_case.find(empty_unknown);
+    ok = expect_style_range(empty_case_highlighted.attrs(), empty_case_highlighted.bbcode(),
+                            empty_unknown_start, empty_unknown.size(), "cjsh-unknown-command",
+                            test_name, "commands after an empty case retain unknown styling") &&
+         ok;
+
+    const std::string esac_pattern = "case esac in (esac) cjsh_esac_pattern_command ;; esac";
+    HighlightedInput esac_pattern_highlighted(esac_pattern, test_name);
+    if (!esac_pattern_highlighted) {
+        return false;
+    }
+    const size_t pattern_esac_start = esac_pattern.find("(esac)") + 1;
+    ok = expect_not_style_range(esac_pattern_highlighted.attrs(), esac_pattern_highlighted.bbcode(),
+                                pattern_esac_start, 4, "cjsh-unknown-command", test_name,
+                                "parenthesized esac is a case pattern") &&
+         ok;
+    const std::string esac_unknown = "cjsh_esac_pattern_command";
+    const size_t esac_unknown_start = esac_pattern.find(esac_unknown);
+    return expect_style_range(esac_pattern_highlighted.attrs(), esac_pattern_highlighted.bbcode(),
+                              esac_unknown_start, esac_unknown.size(), "cjsh-unknown-command",
+                              test_name,
+                              "commands after parenthesized esac retain unknown styling") &&
+           ok;
+}
+
+static bool test_case_pattern_brace_highlighting() {
+    const char* test_name = "case_pattern_brace_highlighting";
+    const std::string input = "case x in\n    ''|*[!0-9]*) : ;;\n    (x) : ;;\nesac\n)";
+    HighlightedInput highlighted(input, test_name);
+    if (!highlighted) {
+        return false;
+    }
+    const attr_t error = bbcode_style(highlighted.bbcode(), "ic-error");
+    highlight_match_braces(input.c_str(), highlighted.attrs(), static_cast<ssize_t>(input.size()),
+                           "()[]{}", bbcode_style(highlighted.bbcode(), "ic-bracematch"), error);
+
+    for (const size_t offset :
+         {input.find(')'), input.find('('), input.find(") :", input.find('('))}) {
+        const attr_t style = attrbuf_attr_at(highlighted.attrs(), static_cast<ssize_t>(offset));
+        EXPECT_TRUE(style.x.color != error.x.color, test_name,
+                    "Keep brace errors off case pattern delimiters");
+    }
+    const attr_t unmatched =
+        attrbuf_attr_at(highlighted.attrs(), static_cast<ssize_t>(input.size() - 1));
+    EXPECT_TRUE(unmatched.x.color == error.x.color, test_name,
+                "Keep the error on an unmatched parenthesis");
+    return true;
+}
+
+static bool test_function_definition_in_script_highlighting() {
+    const char* test_name = "function_definition_in_script_highlighting";
+    const std::string function = "same_digits";
+    const std::string unknown = "cjsh_function_body_missing_command";
+    const std::string input =
+        "limit=1\n" + function + "() { :; " + unknown + "; }\n" + function + " --check ";
+    HighlightedInput highlighted(input, test_name);
+    if (!highlighted) {
+        return false;
+    }
+    const size_t definition = input.find(function);
+    const size_t call = input.find(function, definition + function.size());
+    const size_t option = input.find("--check", call + function.size());
+    const size_t unknown_start = input.find(unknown);
+    bool ok =
+        expect_style_range(highlighted.attrs(), highlighted.bbcode(), definition, function.size(),
+                           "cjsh-function-definition", test_name,
+                           "function definitions inside a script use function styling") &&
+        expect_style_range(highlighted.attrs(), highlighted.bbcode(), call, function.size(),
+                           "cjsh-builtin", test_name,
+                           "a function declared in the input is known at later calls") &&
+        expect_style_range(highlighted.attrs(), highlighted.bbcode(), option, 7, "cjsh-option",
+                           test_name, "function arguments retain option styling") &&
+        expect_style_range(highlighted.attrs(), highlighted.bbcode(), unknown_start, unknown.size(),
+                           "cjsh-unknown-command", test_name,
+                           "unknown commands inside a function body remain unknown");
+
+    const std::string first_input = function + "() { " + unknown + "; }\n" + function + " ";
+    HighlightedInput first_highlighted(first_input, test_name);
+    if (!first_highlighted) {
+        return false;
+    }
+    const size_t first_unknown = first_input.find(unknown);
+    const size_t first_call = first_input.find(function, function.size());
+    bool first_ok =
+        expect_style_range(first_highlighted.attrs(), first_highlighted.bbcode(), 0,
+                           function.size(), "cjsh-function-definition", test_name,
+                           "a function-first script retains definition styling") &&
+        expect_style_range(first_highlighted.attrs(), first_highlighted.bbcode(), first_call,
+                           function.size(), "cjsh-builtin", test_name,
+                           "a function-first script highlights later function calls") &&
+        expect_style_range(first_highlighted.attrs(), first_highlighted.bbcode(), first_unknown,
+                           unknown.size(), "cjsh-unknown-command", test_name,
+                           "a function-first script still highlights unknown body commands") &&
+        ok;
+    const std::string keyword_function = "function f { :; }\nf";
+    HighlightedInput keyword_highlighted(keyword_function, test_name);
+    if (!keyword_highlighted) {
+        return false;
+    }
+    const size_t keyword_name = keyword_function.find(' ') + 1;
+    const size_t keyword_call = keyword_function.size() - 1;
+    return expect_style_range(keyword_highlighted.attrs(), keyword_highlighted.bbcode(),
+                              keyword_name, 1, "cjsh-function-definition", test_name,
+                              "the function keyword does not shift the function name range") &&
+           expect_style_range(keyword_highlighted.attrs(), keyword_highlighted.bbcode(),
+                              keyword_call, 1, "cjsh-builtin", test_name,
+                              "keyword-form function calls are known") &&
+           first_ok;
+}
+
 static bool test_heredoc_operator_highlighting() {
     const char* test_name = "heredoc_operator_highlighting";
     const std::string input = "cat << EOF";
@@ -1252,10 +1401,17 @@ static bool test_compound_redirection_close_highlighting() {
 
 static bool test_arithmetic_parens_highlighting() {
     const char* test_name = "arithmetic_parens_highlighting";
-    const std::string input = "echo ((1+2))";
-    return expect_wrapped_input_style(test_name, input, "((", "))", "cjsh-arithmetic",
-                                      "failed to locate arithmetic parens range",
-                                      "((1+2)) should be highlighted as arithmetic");
+    const std::vector<std::string> inputs = {
+        "echo ((1+2))",
+        "((second_min < first))",
+        "if (( (product - first - second) % 9 || (first % 10 == 0 && second % 10 == 0) )); "
+        "then :; fi",
+    };
+    return std::all_of(inputs.begin(), inputs.end(), [&](const std::string& input) {
+        return expect_wrapped_input_style(test_name, input, "((", "))", "cjsh-arithmetic",
+                                          "Find the arithmetic region",
+                                          "Use only arithmetic styling for the region");
+    });
 }
 
 static bool test_subshell_group_highlighting() {
@@ -1685,6 +1841,9 @@ static const test_case_t kTests[] = {
     {"nested_quote_string_highlighting", test_nested_quote_string_highlighting},
     {"bracket_glob_highlighting", test_bracket_glob_highlighting},
     {"brace_glob_highlighting", test_brace_glob_highlighting},
+    {"case_pattern_highlighting", test_case_pattern_highlighting},
+    {"case_pattern_brace_highlighting", test_case_pattern_brace_highlighting},
+    {"function_definition_in_script_highlighting", test_function_definition_in_script_highlighting},
     {"heredoc_operator_highlighting", test_heredoc_operator_highlighting},
     {"heredoc_delimiter_highlighting", test_heredoc_delimiter_highlighting},
     {"heredoc_delimiter_false_positives", test_heredoc_delimiter_false_positives},

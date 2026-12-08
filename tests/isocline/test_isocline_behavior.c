@@ -41,6 +41,7 @@
 #include "completions.h"
 #include "editline_viewport.h"
 #include "env.h"
+#include "highlight.h"
 #include "history.h"
 #include "isocline.h"
 #include "isocline_typeahead.h"
@@ -2963,6 +2964,22 @@ static bool test_option_toggle_consistency(void) {
     return true;
 }
 
+static bool test_brace_matching_skip_marker(void) {
+    attrbuf_t* attrs = attrbuf_new(test_allocator());
+    EXPECT_TRUE(attrs != NULL, "brace marker test needs an attribute buffer");
+    attr_t error = attr_none();
+    error.x.bold = IC_ON;
+    attrbuf_set_at(attrs, 0, 2, attr_none());
+    attrbuf_brace_skip_at_set(attrs, 0);
+    highlight_match_braces("))", attrs, 0, "()", attr_none(), error);
+    EXPECT_FALSE(attrbuf_attr_at(attrs, 0).x.bold == IC_ON,
+                 "marked case closer must skip brace error styling");
+    EXPECT_TRUE(attrbuf_attr_at(attrs, 1).x.bold == IC_ON,
+                "unmarked unmatched closer must keep brace error styling");
+    attrbuf_free(attrs);
+    return true;
+}
+
 static bool test_brace_pair_setters_validation(void) {
     ic_env_t* env = ensure_env();
     if (env == NULL) {
@@ -5154,6 +5171,7 @@ static const test_case_t kTests[] = {
     {"mouse_reporting_option_toggles", test_mouse_reporting_option_toggles},
     {"option_toggle_consistency", test_option_toggle_consistency},
     {"brace_pair_setters_validation", test_brace_pair_setters_validation},
+    {"brace_matching_skip_marker", test_brace_matching_skip_marker},
     {"abbreviation_management", test_abbreviation_management},
     {"key_spec_parse_and_format_roundtrip", test_key_spec_parse_and_format_roundtrip},
     {"key_binding_crud_and_profiles", test_key_binding_crud_and_profiles},
