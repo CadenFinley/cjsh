@@ -154,8 +154,8 @@ test_disown_removes_job() {
     local remaining
     remaining=$(grep -v '^\[' "$log_file" | sed '/^[[:space:]]*$/d')
 
-    if [ "$remaining" != "No jobs" ]; then
-        echo "FAIL: expected 'No jobs' after disown, got: $remaining"
+    if [ -n "$remaining" ]; then
+        echo "FAIL: expected no jobs after disown, got: $remaining"
         result=1
     elif ! kill -0 "$pid" 2>/dev/null; then
         echo "FAIL: disowned PID $pid was not running"
@@ -352,16 +352,16 @@ test_wait_multi_job_and_jobspec_matrix() {
 }
 
 jobs_reports_when_empty() {
-    log "Test: jobs reports when no jobs exist"
+    log "Test: jobs prints nothing when no jobs exist (POSIX, bash, and dash)"
     local output
-    output=$("$CJSH_PATH" -c "jobs" 2>&1)
+    output=$("$CJSH_PATH" -c "jobs; echo rc=\$?" 2>&1)
 
-    if echo "$output" | grep -q "No jobs"; then
+    if [ "$output" = "rc=0" ]; then
         echo "PASS"
         return 0
     fi
 
-    echo "FAIL: expected 'No jobs' message, got: $output"
+    echo "FAIL: expected no output and status 0, got: $output"
     return 1
 }
 
@@ -1062,6 +1062,13 @@ if ! auto_background_pipeline; then
 fi
 
 if ! auto_background_with_redirection; then
+    status=1
+fi
+
+kill_output=$("$CJSH_PATH" -c 'kill -s 0 -- "$$" && kill -l 130 INT && ! kill -l "" 2>/dev/null')
+if [ "$?" -ne 0 ] || [ "$kill_output" != "INT
+2" ]; then
+    echo "FAIL: kill option terminator or signal translation"
     status=1
 fi
 

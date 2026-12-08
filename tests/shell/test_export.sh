@@ -101,6 +101,16 @@ EOF
     fi
 done
 
+OUTPUT=$("$CJSH_PATH" -s <<'EOF'
+eval && unset && eval -- "readonly RO=value" && export RO && /bin/sh -c 'printf "%s" "$RO"'
+EOF
+)
+if [ "$?" -eq 0 ] && [ "$OUTPUT" = value ]; then
+    pass_test "eval and unset accept no operands and export accepts a readonly name"
+else
+    fail_test "eval, unset, or readonly export failed"
+fi
+
 echo ""
 echo "Export Tests Summary:"
 echo "Passed: $TESTS_PASSED"

@@ -240,7 +240,7 @@ expect_option_error "typeset identifies invalid clustered plus option" "typeset 
 expect_option_error "set identifies invalid clustered short option" "set -uz" 1 "option '-z' not supported"
 
 # After --, option-looking tokens must reach operand handling.
-expect_option_success "jobs accepts the option separator" "jobs --" "No jobs"
+expect_option_success "jobs accepts the option separator" "jobs --" ""
 expect_option_error "jobs treats long option after separator as a job" "jobs -- --all" 1 "--all: no such job"
 expect_option_error "declare treats long option after separator as a variable" "declare -- --all" 1 "invalid variable name: --all"
 expect_option_error "typeset treats long option after separator as a variable" "typeset -- --all" 1 "invalid variable name: --all"

@@ -329,6 +329,13 @@ else
     fail_test "set ARGS should set positional params, got: '$output'"
 fi
 
+output=$("$CJSH_PATH" -c 'set -- old; set -xv; set -; printf "%s:" "$1"; set - new; printf "%s:%s" "$1" "$-"' 2>/dev/null)
+case "$output" in
+    old:new:*[xv]*) fail_test "set - kept tracing or verbose mode" ;;
+    old:new:*) pass_test "set - clears tracing and handles positional arguments" ;;
+    *) fail_test "set - positional arguments (got '$output')" ;;
+esac
+
 echo ""
 echo "================================"
 echo "Set Options Summary:"

@@ -757,7 +757,8 @@ def run_injected_foreground_race_case(
             '"${DYLD_INSERT_LIBRARIES-}${LD_PRELOAD-}"'
             f" ]; then touch {preload_leak_file}; fi; "
             f"echo $$ > {target_file}; kill -TSTP $$; sleep 30'; "
-            f"touch {arm_file}; fg; fg_status=$?; jobs; exit $fg_status",
+            f"touch {arm_file}; fg; fg_status=$?; "
+            "printf 'jobs-count=%s\\n' \"$(jobs | wc -l | tr -d ' ')\"; exit $fg_status",
             env,
         )
         injection_triggered = os.path.exists(result_file)
@@ -1261,7 +1262,7 @@ def main(argv: list[str]) -> int:
                     and injected_race_result.output.count("SIGTERM") == 1
                     and "tcsetpgrp" not in injected_race_result.output
                     and "killpg" not in injected_race_result.output
-                    and "No jobs" in injected_race_result.output,
+                    and "jobs-count=0" in injected_race_result.output,
                     "fg did not recover cleanly from termination during terminal handoff:\n"
                     f"injection_triggered={injection_triggered}\n"
                     f"child_preload_clean={child_preload_clean}\n"

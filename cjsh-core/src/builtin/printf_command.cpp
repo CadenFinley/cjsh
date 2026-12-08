@@ -416,26 +416,23 @@ static void print_direc(const char* start, char conversion, bool have_field_widt
             break;
         }
         case 'c': {
-            fmt << "c";
-            int val;
-            if (argument) {
-                if ((*argument == '"' || *argument == '\'') && *(argument + 1)) {
-                    val = static_cast<int>(vstrtoimax(argument));
-                } else {
-                    char* end;
-                    errno = 0;
-                    long num = strtol(argument, &end, 0);
-
-                    if (errno == 0 && *end == '\0') {
-                        val = static_cast<int>(num);
-                    } else {
-                        val = (unsigned char)argument[0];
-                    }
+            // POSIX: %c prints the first character of its operand, not a character code.
+            fmt << "s";
+            std::string first;
+            if (argument != nullptr && argument[0] != '\0') {
+                const auto lead = static_cast<unsigned char>(argument[0]);
+                const size_t length = lead >= 0xF0 && lead <= 0xF4   ? 4
+                                      : lead >= 0xE0 && lead <= 0xEF ? 3
+                                      : lead >= 0xC2 && lead <= 0xDF ? 2
+                                                                     : 1;
+                size_t available = 1;
+                while (available < length &&
+                       (static_cast<unsigned char>(argument[available]) & 0xC0) == 0x80) {
+                    ++available;
                 }
-            } else {
-                val = 0;
+                first.assign(argument, available == length ? length : 1);
             }
-            printf_value(fmt.str(), val);
+            printf_value(fmt.str(), first.c_str());
             break;
         }
         case 's': {
@@ -745,7 +742,9 @@ int printf_command(const std::vector<std::string>& args) {
         return 0;
     }
 
-    if (args.size() < 2) {
+    // "--" ends options, so the format follows it.
+    const size_t format_index = (args.size() > 1 && args[1] == "--") ? 2 : 1;
+    if (args.size() <= format_index) {
         print_error({ErrorType::INVALID_ARGUMENT, "printf", "missing operand", {}});
         return 1;
     }
@@ -753,11 +752,11 @@ int printf_command(const std::vector<std::string>& args) {
     exit_status = 0;
     output_stopped = false;
 
-    const std::string& format = args[1];
+    const std::string& format = args[format_index];
     std::vector<std::string> argv_storage;
     std::vector<char*> argv_ptrs;
 
-    for (size_t i = 2; i < args.size(); ++i) {
+    for (size_t i = format_index + 1; i < args.size(); ++i) {
         argv_storage.push_back(args[i]);
     }
 

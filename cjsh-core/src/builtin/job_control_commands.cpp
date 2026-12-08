@@ -54,6 +54,7 @@
 #include "error_out.h"
 #include "exec.h"
 #include "job_control.h"
+#include "numeric_utils.h"
 #include "readonly_command.h"
 #include "shell.h"
 #include "shell_env.h"
@@ -398,10 +399,8 @@ int jobs_command(const std::vector<std::string>& args) {
         }
     }
 
+    // POSIX jobs prints nothing when there are no jobs.
     if (jobs.empty()) {
-        if (!pid_only && !had_error) {
-            std::cout << "No jobs" << '\n';
-        }
         return had_error ? 1 : 0;
     }
 
@@ -979,12 +978,12 @@ int kill_command(const std::vector<std::string>& args) {
     auto run = [&]() -> int {
         static const std::vector<std::string> usage_lines = {
             "Usage: kill [-s SIGNAL|-n SIGNUM|-SIGNAL] ID ...",
-            "       kill -l",
+            "       kill -l [SIGNAL | EXIT_STATUS]",
             "Send a signal to processes or jobs.",
             "  -s SIGNAL  Specify a signal by name or number",
             "  -n SIGNUM  Specify a signal number",
             "  -SIGNAL    Specify a signal by name or number",
-            "  -l          List available signals"};
+            "  -l          List signals or translate a signal operand"};
         if (builtin_handle_help(args, usage_lines)) {
             return 0;
         }
@@ -1001,46 +1000,74 @@ int kill_command(const std::vector<std::string>& args) {
 
         if (!args[1].empty() && args[1][0] == '-') {
             if (args[1] == "-l") {
-                if (args.size() != 2) {
-                    print_error({ErrorType::INVALID_ARGUMENT, "kill", "-l accepts no operands",
-                                 usage_lines});
-                    return 2;
+                if (args.size() == 2) {
+                    std::cout << kill_signal_list_text() << '\n';
+                    return 0;
                 }
-                std::cout << kill_signal_list_text() << '\n';
-                return 0;
+                // POSIX: kill -l N names the signal for a number or an exit status
+                // above 128, and kill -l NAME prints its number.
+                int status = 0;
+                for (size_t i = 2; i < args.size(); ++i) {
+                    const std::string& operand = args[i];
+                    int number = 0;
+                    if (numeric_utils::parse_int_strict(operand, number)) {
+                        number = number > 128 ? number - 128 : number;
+                        if (SignalHandler::is_valid_signal(number)) {
+                            std::cout << SignalHandler::signal_to_name(number, true) << '\n';
+                            continue;
+                        }
+                    } else if (!operand.empty() &&
+                               (number = job_control_helpers::parse_signal(operand)) > 0) {
+                        std::cout << number << '\n';
+                        continue;
+                    }
+                    print_error({ErrorType::INVALID_ARGUMENT,
+                                 "kill",
+                                 "invalid signal specification: " + operand,
+                                 {}});
+                    status = 1;
+                }
+                return status;
             }
-
-            std::string signal_str;
-            if (args[1] == "-s" || args[1] == "-n") {
-                if (args.size() < 3) {
-                    print_error({ErrorType::INVALID_ARGUMENT, "kill",
-                                 args[1] + " requires a signal", usage_lines});
-                    return 2;
-                }
-                signal_str = args[2];
-                start_index = 3;
-            } else {
-                signal_str = args[1].substr(1);
+            if (args[1] == "--") {
                 start_index = 2;
-            }
+            } else {
+                std::string signal_str;
+                if (args[1] == "-s" || args[1] == "-n") {
+                    if (args.size() < 3) {
+                        print_error({ErrorType::INVALID_ARGUMENT, "kill",
+                                     args[1] + " requires a signal", usage_lines});
+                        return 2;
+                    }
+                    signal_str = args[2];
+                    start_index = 3;
+                } else {
+                    signal_str = args[1].substr(1);
+                    start_index = 2;
+                }
 
-            if (args[1] == "-n" &&
-                !std::all_of(signal_str.begin(), signal_str.end(),
-                             [](unsigned char ch) { return std::isdigit(ch) != 0; })) {
-                print_error({ErrorType::INVALID_ARGUMENT,
-                             "kill",
-                             "invalid signal number: " + signal_str,
-                             {"Use -l to list valid signals"}});
-                return 1;
-            }
+                if (args[1] == "-n" &&
+                    !std::all_of(signal_str.begin(), signal_str.end(),
+                                 [](unsigned char ch) { return std::isdigit(ch) != 0; })) {
+                    print_error({ErrorType::INVALID_ARGUMENT,
+                                 "kill",
+                                 "invalid signal number: " + signal_str,
+                                 {"Use -l to list valid signals"}});
+                    return 1;
+                }
 
-            signal = job_control_helpers::parse_signal(signal_str);
-            if (signal == -1) {
-                print_error({ErrorType::INVALID_ARGUMENT,
-                             "kill",
-                             "invalid signal: " + signal_str,
-                             {"Use -l to list valid signals"}});
-                return 1;
+                signal = job_control_helpers::parse_signal(signal_str);
+                if (signal == -1) {
+                    print_error({ErrorType::INVALID_ARGUMENT,
+                                 "kill",
+                                 "invalid signal: " + signal_str,
+                                 {"Use -l to list valid signals"}});
+                    return 1;
+                }
+                // "--" may also follow the signal, as in kill -s TERM -- PID.
+                if (start_index < args.size() && args[start_index] == "--") {
+                    ++start_index;
+                }
             }
         }
 

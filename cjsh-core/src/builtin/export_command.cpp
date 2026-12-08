@@ -159,7 +159,10 @@ int export_command(const std::vector<std::string>& args, Shell* shell) {
 
         const std::string& name = operand.name;
         bool is_readonly = false;
-        if (!validate_export_name(name, is_readonly)) {
+        // export RO without a value exports a readonly variable, as POSIX allows.
+        const bool export_readonly =
+            !operand.has_assignment && !name.empty() && name[0] != '$' && readonly_manager_is(name);
+        if (!validate_export_name(name, is_readonly) && !export_readonly) {
             const std::string message =
                 is_readonly ? name + ": readonly variable" : name + ": invalid identifier";
             print_error({ErrorType::INVALID_ARGUMENT, "export", message, {}});
@@ -219,8 +222,7 @@ int unset_command(const std::vector<std::string>& args, Shell* shell) {
         return 0;
     }
     if (args.size() < 2) {
-        print_error({ErrorType::INVALID_ARGUMENT, "unset", "not enough arguments", {}});
-        return 1;
+        return 0;  // POSIX: unset with no operands succeeds
     }
 
     bool success = true;

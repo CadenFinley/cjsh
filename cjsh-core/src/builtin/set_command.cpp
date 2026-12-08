@@ -311,6 +311,15 @@ int set_command(const std::vector<std::string>& args, Shell* shell) {
                 positional_specified = true;
                 continue;
             }
+            // set - turns off -x and -v, and any later operands set the positional
+            // parameters, as in bash and dash.
+            if (arg == "-") {
+                (void)add_short_flag('x', false, shell, changes);
+                (void)add_short_flag('v', false, shell, changes);
+                parsing_options = false;
+                positional_specified = i + 1 < args.size();
+                continue;
+            }
 
             if (config::is_posix_mode() && (arg.rfind("--errexit-severity", 0) == 0 ||
                                             arg.rfind("--errexit_severity", 0) == 0)) {

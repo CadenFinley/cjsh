@@ -90,6 +90,12 @@ In a native array literal, `values=(")" "" "two words")` preserves all three ele
 
 Both dialects set `PPID` to the parent process ID at shell startup. A subshell retains that value.
 
+In both dialects, `eval` and `unset` succeed with no operands. They accept `--` before their operands.
+Use `printf -- FORMAT` to end option parsing. The `%c` conversion prints the first character of its operand.
+`set -` disables tracing and verbose mode. Operands after `set -` replace the positional parameters.
+`kill -l 130` prints `INT`. Use `--` to end option parsing in `kill`.
+`jobs` prints nothing when no jobs exist. `export NAME` can export a readonly variable.
+
 ## Script error rules
 
 A runtime diagnostic identifies the input and the command's line. Lines start at one.

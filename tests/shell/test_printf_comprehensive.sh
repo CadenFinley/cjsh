@@ -291,6 +291,13 @@ else
     fail_test "printf precision, positions, flags, and width limits (got '$OUT')"
 fi
 
+OUT=$("$CJSH_PATH" -c 'printf -- "%c|%c|%c" 65 éclair ""; ! printf -- 2>/dev/null')
+if [ "$?" -eq 0 ] && [ "$OUT" = "6|é|" ]; then
+    pass_test "printf ends options and prints the first character"
+else
+    fail_test "printf option terminator or character conversion (got '$OUT')"
+fi
+
 echo ""
 echo "Printf Comprehensive Tests Summary:"
 echo "Passed: $TESTS_PASSED"

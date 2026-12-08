@@ -27,6 +27,7 @@
 */
 
 #include "eval_command.h"
+#include <cstddef>
 #include <string>
 #include <vector>
 
@@ -43,12 +44,13 @@ int eval_command(const std::vector<std::string>& args, Shell* shell) {
                    "Join STRING operands with spaces and evaluate them in the current shell."})) {
         return 0;
     }
-    if (args.size() < 2) {
-        print_error({ErrorType::INVALID_ARGUMENT, "eval", "missing arguments", {}});
-        return 1;
+    // POSIX: eval accepts "--", and eval with no operands succeeds.
+    const size_t first = (args.size() > 1 && args[1] == "--") ? 2 : 1;
+    if (args.size() <= first) {
+        return 0;
     }
 
-    std::string command_to_eval = string_utils::join_strings(args, " ", 1);
+    std::string command_to_eval = string_utils::join_strings(args, " ", first);
     if (shell) {
         return shell->get_interpreter()->execute_eval(command_to_eval);
     } else {
