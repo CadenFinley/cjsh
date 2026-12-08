@@ -94,6 +94,10 @@ check "a backslash from an expansion escapes a glob character" "a\\*b|axb" \
     "cd '$work/escape-glob' && p='a\\*b'; q='a\\x*'; set -- \$p; r=\$1; set -- \$q; echo \"\$r|\$1\"" \
     "file stdin command"
 
+check "set -u reports a positional index too large to parse" "127|unset" \
+    "( set -u; : \"\${999999999999999999999999}\" ) 2>/dev/null; s=\$?; [ \$s -ne 0 ] && [ \$s -lt 128 ] && echo 127\"|unset\"" \
+    "file stdin command"
+
 check "quoted command word tilde prefixes" "[~][~][~]" \
     "printf '[%s][%s][%s]' \\~ '~' \"~\"" "file stdin command"
 check "quoted username in command word tilde prefixes" \

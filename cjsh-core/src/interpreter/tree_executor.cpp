@@ -33,6 +33,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <charconv>
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>
@@ -46,6 +47,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -2037,11 +2039,17 @@ void check_parameter_set(std::string_view name) {
             std::string_view("?#$!-0").find(name.front()) != std::string_view::npos) {
         return;
     }
-    const bool set =
-        std::all_of(name.begin(), name.end(),
-                    [](char ch) { return std::isdigit(static_cast<unsigned char>(ch)) != 0; })
-            ? std::stoul(std::string(name)) <= flags::get_positional_parameter_count()
-            : cjsh_env::shell_variable_is_set(std::string(name));
+    bool set = false;
+    if (std::all_of(name.begin(), name.end(),
+                    [](char ch) { return std::isdigit(static_cast<unsigned char>(ch)) != 0; })) {
+        // an index too large to parse is unset, and so is ${00}, which expands to nothing.
+        size_t index = 0;
+        const auto parsed = std::from_chars(name.data(), name.data() + name.size(), index);
+        set = parsed.ec == std::errc() && index >= 1 &&
+              index <= flags::get_positional_parameter_count();
+    } else {
+        set = cjsh_env::shell_variable_is_set(std::string(name));
+    }
     if (set) {
         return;
     }
