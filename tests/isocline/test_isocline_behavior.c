@@ -1236,6 +1236,32 @@ static bool test_history_snapshot_dedup_keeps_latest_entry(void) {
     return true;
 }
 
+static bool test_history_rejects_invalid_metadata_keys(void) {
+    alloc_t* mem = test_allocator();
+    history_t* history = (mem == NULL ? NULL : history_new(mem));
+    if (history == NULL) {
+        return false;
+    }
+    const char* history_path = "./isocline_history_invalid_metadata.log";
+    FILE* f = fopen(history_path, "w");
+    if (f == NULL) {
+        history_free(history);
+        return false;
+    }
+    // a vertical tab or form feed makes the key invalid; the parser must free it once.
+    (void)fputs("# a\vb=1 c\fd=2 ok=3\necho kept\n", f);
+    (void)fclose(f);
+    history_load_from(history, history_path, 16);
+    EXPECT_TRUE(history_count(history) == 1, "the entry after invalid metadata keys should load");
+    EXPECT_STREQ(history_get(history, 0), "echo kept",
+                 "invalid metadata keys should not change the command");
+    history_clear(history);
+    history_free(history);
+    (void)remove(history_path);
+    (void)remove("./isocline_history_invalid_metadata.log.lock");
+    return true;
+}
+
 static bool test_history_dedup_order_and_metadata(void) {
     alloc_t* mem = test_allocator();
     EXPECT_TRUE(mem != NULL, "history test allocator should exist");
@@ -5265,6 +5291,7 @@ static const test_case_t kTests[] = {
     {"prompt_line_replacement_gate_matrix", test_prompt_line_replacement_gate_matrix},
     {"bbcode_default_styles_are_registered", test_bbcode_default_styles_are_registered},
     {"bbcode_rejects_overlong_attributes", test_bbcode_rejects_overlong_attributes},
+    {"history_rejects_invalid_metadata_keys", test_history_rejects_invalid_metadata_keys},
     {"history_update_and_remove_last_flow", test_history_update_and_remove_last_flow},
     {"history_snapshot_bounds_and_order", test_history_snapshot_bounds_and_order},
     {"history_search_prefix_empty_query_behavior", test_history_search_prefix_empty_query_behavior},

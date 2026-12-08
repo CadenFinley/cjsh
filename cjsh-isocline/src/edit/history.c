@@ -1854,10 +1854,8 @@ static bool history_parse_metadata_header_line(history_t* h, history_entry_t* en
                 history_metadata_decode_escaped(h, encoded_value == NULL ? "" : encoded_value);
             mem_free(h->mem, encoded_value);
             if (key != NULL && decoded != NULL) {
-                if (!history_entry_set_metadata_owned(h, entry, key, decoded)) {
-                    mem_free(h->mem, key);
-                    mem_free(h->mem, decoded);
-                }
+                // the setter owns key and decoded, also when it fails.
+                (void)history_entry_set_metadata_owned(h, entry, key, decoded);
             } else {
                 mem_free(h->mem, key);
                 mem_free(h->mem, decoded);
