@@ -327,6 +327,32 @@ for dialect in "" --posix; do
     fi
 done
 
+# test follows the POSIX rules for one to four arguments, always parses both sides
+# of -a and -o, and reads integers strictly (bash and dash agree).
+RULES_SCRIPT=$(mktemp "${TMPDIR:-/tmp}/cjsh-test-rules.XXXXXX")
+cat > "$RULES_SCRIPT" <<'EOF_RULES'
+for args in "''|-a|''|-o|x" "-n" "-f" "!" "(|=|(" "--help" "!|=|!" "5abc|-eq|5" "abc|-eq|0" "1|-eq|99999999999999999999" "(|x"; do
+    old_ifs=$IFS
+    IFS='|'
+    set -f
+    set -- $args
+    set +f
+    IFS=$old_ifs
+    [ "$1" = "''" ] && set -- "" "$2" "" "$4" "$5"
+    [ "$@" ] 2>/dev/null
+    printf '%s' "$?"
+done
+EOF_RULES
+for dialect in "" --posix; do
+    OUT=$("$CJSH_PATH" $dialect "$RULES_SCRIPT" 2>&1)
+    if [ "$OUT" = "00000002222" ]; then
+        pass_test "test argument rules and integers $dialect"
+    else
+        fail_test "test argument rules and integers $dialect (got '$OUT')"
+    fi
+done
+rm -f "$RULES_SCRIPT"
+
 # A hook that changes the hook list must not invalidate the running iteration.
 OUT=$("$CJSH_PATH" -c 'f() { hook clear chpwd; for i in 1 2 3 4 5 6 7 8; do hook add chpwd "h$i"; done; echo f; }; g() { echo g; }; hook add chpwd f; hook add chpwd g; cd /; echo done' 2>&1)
 if [ "$OUT" = "f

@@ -27,7 +27,6 @@
 */
 
 #include "test_command.h"
-#include "builtin_help.h"
 #include "error_out.h"
 #include "shell_dialect.h"
 #include "test_expression_utils.h"
@@ -35,8 +34,13 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <algorithm>
+#include <charconv>
+#include <cstddef>
 #include <cstring>
+#include <stdexcept>
 #include <string>
+#include <system_error>
 #include <vector>
 
 #ifdef __APPLE__
@@ -76,6 +80,30 @@ struct TestContext {
         return args.size() - pos;
     }
 };
+
+// a malformed expression or integer makes test return 2.
+struct TestSyntaxError : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+
+// POSIX integers: optional blanks around an optional sign and digits, without overflow.
+void require_integer(const std::string& text) {
+    size_t begin = text.find_first_not_of(" \t\n");
+    const size_t end = text.find_last_not_of(" \t\n");
+    if (begin != std::string::npos && (text[begin] == '-' || text[begin] == '+')) {
+        ++begin;
+    }
+    long long value = 0;
+    const bool valid =
+        begin != std::string::npos && begin <= end &&
+        std::all_of(text.begin() + static_cast<std::ptrdiff_t>(begin),
+                    text.begin() + static_cast<std::ptrdiff_t>(end) + 1,
+                    [](char c) { return c >= '0' && c <= '9'; }) &&
+        std::from_chars(text.data() + begin, text.data() + end + 1, value).ec == std::errc();
+    if (!valid) {
+        throw TestSyntaxError(text + ": integer expression expected");
+    }
+}
 
 bool evaluate_expression(TestContext& ctx);
 bool evaluate_or(TestContext& ctx);
@@ -168,6 +196,10 @@ bool evaluate_binary(TestContext& ctx) {
         return left > right;
     }
 
+    if (op == "-eq" || op == "-ne" || op == "-lt" || op == "-le" || op == "-gt" || op == "-ge") {
+        require_integer(left);
+        require_integer(right);
+    }
     auto numeric_result = test_expression_utils::evaluate_numeric_comparison(left, op, right);
     if (numeric_result.has_value()) {
         return *numeric_result;
@@ -237,9 +269,10 @@ bool evaluate_term(TestContext& ctx) {
     if (ctx.current() == "(") {
         ctx.advance();
         result = evaluate_expression(ctx);
-        if (ctx.has_more() && ctx.current() == ")") {
-            ctx.advance();
+        if (!ctx.has_more() || ctx.current() != ")") {
+            throw TestSyntaxError("missing ')'");
         }
+        ctx.advance();
     }
 
     else if (ctx.remaining() >= 3 && is_binary_op(ctx.args[ctx.pos + 1])) {
@@ -263,7 +296,9 @@ bool evaluate_and(TestContext& ctx) {
 
     while (ctx.has_more() && ctx.current() == "-a") {
         ctx.advance();
-        result = result && evaluate_term(ctx);
+        // parse the right side even when the left decides the result.
+        const bool right = evaluate_term(ctx);
+        result = result && right;
     }
 
     return result;
@@ -274,7 +309,8 @@ bool evaluate_or(TestContext& ctx) {
 
     while (ctx.has_more() && ctx.current() == "-o") {
         ctx.advance();
-        result = result || evaluate_and(ctx);
+        const bool right = evaluate_and(ctx);
+        result = result || right;
     }
 
     return result;
@@ -284,92 +320,86 @@ bool evaluate_expression(TestContext& ctx) {
     return evaluate_or(ctx);
 }
 
+// POSIX fixes the meaning of test with up to four arguments by their count.
+// Longer expressions use the general parser.
+bool evaluate_args(const std::vector<std::string>& a, size_t begin, size_t end);
+
+bool evaluate_args(const std::vector<std::string>& a, size_t begin, size_t end) {
+    const size_t count = end - begin;
+    const auto at = [&](size_t i) -> const std::string& { return a[begin + i]; };
+    switch (count) {
+        case 0:
+            return false;
+        case 1:
+            return !at(0).empty();
+        case 2:
+            if (at(0) == "!") {
+                return !evaluate_args(a, begin + 1, end);
+            }
+            if (is_unary_op(at(0))) {
+                TestContext ctx({at(0), at(1)});
+                return evaluate_unary(ctx);
+            }
+            throw TestSyntaxError(at(0) + ": unary operator expected");
+        case 3:
+            if (is_binary_op(at(1))) {
+                TestContext ctx({at(0), at(1), at(2)});
+                return evaluate_binary(ctx);
+            }
+            if (at(1) == "-a" || at(1) == "-o") {
+                return at(1) == "-a" ? (!at(0).empty() && !at(2).empty())
+                                     : (!at(0).empty() || !at(2).empty());
+            }
+            if (at(0) == "!") {
+                return !evaluate_args(a, begin + 1, end);
+            }
+            if (at(0) == "(" && at(2) == ")") {
+                return evaluate_args(a, begin + 1, begin + 2);
+            }
+            break;
+        case 4:
+            if (at(0) == "!") {
+                return !evaluate_args(a, begin + 1, end);
+            }
+            if (at(0) == "(" && at(3) == ")") {
+                return evaluate_args(a, begin + 1, begin + 3);
+            }
+            break;
+        default:
+            break;
+    }
+    TestContext ctx(std::vector<std::string>(a.begin() + static_cast<std::ptrdiff_t>(begin),
+                                             a.begin() + static_cast<std::ptrdiff_t>(end)));
+    const bool result = evaluate_expression(ctx);
+    if (ctx.has_more()) {
+        throw TestSyntaxError(ctx.current() + ": unexpected token");
+    }
+    return result;
+}
+
 }  // namespace
 
+// test and [ take no options, so test --help is a one-argument test, as POSIX says.
 int test_command(const std::vector<std::string>& args) {
-    if (builtin_handle_help(args, {"Usage: test EXPRESSION",
-                                   "   or: test",
-                                   "   or: [ EXPRESSION ]",
-                                   "   or: [ ]",
-                                   "",
-                                   "Evaluate conditional expressions.",
-                                   "",
-                                   "File tests:",
-                                   "  -e FILE        FILE exists",
-                                   "  -f FILE        FILE exists and is a regular file",
-                                   "  -d FILE        FILE exists and is a directory",
-                                   "  -h, -L FILE    FILE exists and is a symbolic link",
-                                   "  -r FILE        FILE exists and read permission is granted",
-                                   "  -w FILE        FILE exists and write permission is granted",
-                                   "  -x FILE        FILE exists and execute permission is granted",
-                                   "  -s FILE        FILE exists and has size greater than zero",
-                                   "",
-                                   "String tests:",
-                                   "  -z STRING      STRING length is zero",
-                                   "  -n STRING      STRING length is non-zero",
-                                   "  STRING         equivalent to -n STRING",
-                                   "  STR1 = STR2    strings are equal",
-                                   "  STR1 != STR2   strings are not equal",
-                                   "",
-                                   "Integer tests:",
-                                   "  INT1 -eq INT2  INT1 is equal to INT2",
-                                   "  INT1 -ne INT2  INT1 is not equal to INT2",
-                                   "  INT1 -lt INT2  INT1 is less than INT2",
-                                   "  INT1 -le INT2  INT1 is less than or equal to INT2",
-                                   "  INT1 -gt INT2  INT1 is greater than INT2",
-                                   "  INT1 -ge INT2  INT1 is greater than or equal to INT2",
-                                   "",
-                                   "Logical operators:",
-                                   "  ! EXPR         EXPR is false",
-                                   "  EXPR1 -a EXPR2 both EXPR1 and EXPR2 are true",
-                                   "  EXPR1 -o EXPR2 either EXPR1 or EXPR2 is true",
-                                   "  ( EXPR )       value of EXPR"})) {
-        return 0;
-    }
-
     const std::string& command_name = args.empty() ? "test" : args[0];
     if (!args.empty() && args[0] == "[" && (args.size() == 1 || args.back() != "]")) {
         print_error({ErrorType::SYNTAX_ERROR, command_name, "missing closing ']'", {}});
         return 2;
     }
 
-    std::vector<std::string> test_args;
+    const size_t begin = args.empty() ? 0 : 1;
+    const size_t end = (!args.empty() && args[0] == "[") ? args.size() - 1 : args.size();
 
-    if (args[0] == "[") {
-        if (args.size() > 1 && args.back() == "]") {
-            test_args = std::vector<std::string>(args.begin() + 1, args.end() - 1);
-        } else {
-            test_args = std::vector<std::string>(args.begin() + 1, args.end());
-        }
-    } else if (args[0] == "test") {
-        test_args = std::vector<std::string>(args.begin() + 1, args.end());
-    } else {
-        test_args = std::vector<std::string>(args.begin(), args.end());
-    }
-
-    if (test_args.empty()) {
-        return 1;
-    }
-
-    if (config::is_posix_mode() && test_args.size() == 3 && test_args[1] == "==") {
+    if (config::is_posix_mode() && end - begin == 3 && args[begin + 1] == "==") {
         print_error(
             {ErrorType::SYNTAX_ERROR, command_name, "'==' is disabled in POSIX mode; use '='", {}});
         return 2;
     }
 
-    if ((test_args.size() == 1 && (is_unary_op(test_args[0]) || is_binary_op(test_args[0]))) ||
-        (test_args.size() == 2 && is_binary_op(test_args[1]))) {
-        print_error({ErrorType::SYNTAX_ERROR, command_name, "missing operand", {}});
+    try {
+        return evaluate_args(args, begin, end) ? 0 : 1;
+    } catch (const TestSyntaxError& error) {
+        print_error({ErrorType::SYNTAX_ERROR, command_name, error.what(), {}});
         return 2;
     }
-
-    TestContext ctx(test_args);
-    bool result = evaluate_expression(ctx);
-
-    if (ctx.has_more()) {
-        print_error({ErrorType::SYNTAX_ERROR, command_name, "unexpected token", {}});
-        return 2;
-    }
-
-    return result ? 0 : 1;
 }
