@@ -38,7 +38,6 @@
 #include <system_error>
 #include <unordered_map>
 #include <utility>
-#include <vector>
 
 #include "flags.h"
 #include "interpreter.h"

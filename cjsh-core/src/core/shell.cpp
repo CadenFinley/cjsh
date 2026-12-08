@@ -28,20 +28,16 @@
 
 #include "shell.h"
 #include <fcntl.h>
+#include <signal.h>
 #include <sys/types.h>
 
-#include <signal.h>
 #include <termios.h>
 #include <unistd.h>
 #include <algorithm>
 #include <array>
 #include <atomic>
-#include <cctype>
 #include <cerrno>
-#include <csignal>
 #include <cstdio>
-#include <cstdlib>
-#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -352,9 +348,7 @@ int Shell::execute(const std::string& script, bool skip_validation) {
         print_error(ErrorInfo{ErrorType::FATAL_ERROR, "", "shell not initialized properly", {}});
         return 1;
     }
-    const int status = interpreter->execute_source(script, 0, false, skip_validation);
-    last_command = script;
-    return status;
+    return interpreter->execute_source(script, 0, false, skip_validation);
 }
 
 int Shell::execute_commands(const std::string& script) {
@@ -390,15 +384,11 @@ int Shell::check_syntax(const std::string& script) {
 
 // separate leading assignments once, then share dispatch with callers that
 // already prepared the command during interpretation.
-int Shell::execute_command(std::vector<std::string> args, bool run_in_background,
-                           bool auto_background_on_stop, bool auto_background_on_stop_silent) {
-    return execute_prepared_command(cjsh_env::prepare_command(std::move(args)), run_in_background,
-                                    auto_background_on_stop, auto_background_on_stop_silent);
+int Shell::execute_command(std::vector<std::string> args) {
+    return execute_prepared_command(cjsh_env::prepare_command(std::move(args)));
 }
 
-int Shell::execute_prepared_command(cjsh_env::PreparedCommand command, bool run_in_background,
-                                    bool auto_background_on_stop,
-                                    bool auto_background_on_stop_silent) {
+int Shell::execute_prepared_command(cjsh_env::PreparedCommand command) {
     const auto& args = command.original_args;
     // reject readonly assignment prefixes before executing any part of the command.
     // the POSIX error helper also requests exit for non-interactive shells.
@@ -429,33 +419,12 @@ int Shell::execute_prepared_command(cjsh_env::PreparedCommand command, bool run_
         return 0;
     }
 
-    // a lone assignment changes shell state instead of launching a process.
-    // expand its value through the parser and store it through variable management.
-    if (args.size() == 1 && parser) {
-        std::string var_name;
-        std::string var_value;
-        if (parser->is_env_assignment(args[0], var_name, var_value)) {
-            parser->expand_env_vars(var_value);
-
-            if (interpreter) {
-                interpreter->get_variable_manager().set_environment_variable(var_name, var_value);
-            }
-
-            return 0;
-        }
-
-        if (args[0].find('=') != std::string::npos) {
-            return 1;
-        }
-    }
-
     // prepared arguments exclude assignment prefixes. foreground POSIX special
     // builtins retain those assignments; other direct commands restore them on return.
     const auto& env_assignments = command.assignments;
     const auto& command_args = command.args;
     const bool has_temporary_env = !env_assignments.empty() && !command_args.empty();
-    const bool assignments_persist =
-        has_temporary_env && !run_in_background && is_posix_special_builtin(command_args[0]);
+    const bool assignments_persist = has_temporary_env && is_posix_special_builtin(command_args[0]);
 
     const bool is_direct_command =
         !command_args.empty() && (builtins->is_builtin_or_runtime_command(command_args[0]) != 0);
@@ -472,7 +441,7 @@ int Shell::execute_prepared_command(cjsh_env::PreparedCommand command, bool run_
 
     // implicit cd is only considered for a lone foreground interactive token
     // after builtin lookup; the lookup helper enforces autocd and dialect policy.
-    if (interactive_mode && !run_in_background && command_args.size() == 1 && builtins) {
+    if (interactive_mode && command_args.size() == 1 && builtins) {
         const std::string& candidate = command_args[0];
 
         if (command_lookup::should_auto_cd_token(candidate, this)) {
@@ -482,27 +451,9 @@ int Shell::execute_prepared_command(cjsh_env::PreparedCommand command, bool run_
         }
     }
 
-    // background launch returns without waiting. publish the job's last process
-    // as $! when launch produced a job record; its completion is handled later.
-    if (run_in_background) {
-        int job_id = executor->execute_prepared_command_async(std::move(command));
-        if (job_id > 0) {
-            auto jobs = executor->get_jobs();
-            auto it = jobs.find(job_id);
-            if (it != jobs.end() && !it->second->pids.empty()) {
-                pid_t last_pid = it->second->pids.back();
-                (void)setenv("!", std::to_string(last_pid).c_str(), 1);
-
-                JobManager::instance().set_last_background_pid(last_pid);
-            }
-        }
-        return 0;
-    }
-
     // let the execution layer own foreground waiting and stopped-job handling,
     // then report any launch error associated with its result.
-    int exit_code = executor->execute_prepared_command_sync(
-        std::move(command), auto_background_on_stop, auto_background_on_stop_silent);
+    int exit_code = executor->execute_prepared_command_sync(std::move(command));
     executor->print_error_if_needed(exit_code);
     return exit_code;
 }
@@ -581,7 +532,7 @@ int read_exit_code_or(int fallback) {
         return fallback;
     }
 
-    fallback = numeric_utils::parse_exit_status_or(exit_code_str, fallback, false);
+    fallback = numeric_utils::parse_exit_status_or(exit_code_str, fallback);
     (void)cjsh_env::unset_shell_variable_value("EXIT_CODE");
     return fallback;
 }

@@ -43,8 +43,6 @@ void highlight_quotes_and_variables(ic_highlight_env_t* henv, const syntax::Quot
                                     size_t start, size_t length);
 void highlight_variable_assignment(ic_highlight_env_t* henv, const syntax::QuoteMap& quotes,
                                    size_t absolute_start, const std::string& token);
-void highlight_assignment_value(ic_highlight_env_t* henv, const syntax::QuoteMap& quotes,
-                                size_t absolute_start, const std::string& value);
 void highlight_history_expansions(ic_highlight_env_t* henv, const char* input,
                                   const syntax::QuoteMap& quotes, size_t len);
 struct HeredocRange {

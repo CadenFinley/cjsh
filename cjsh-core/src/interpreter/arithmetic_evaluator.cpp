@@ -30,7 +30,6 @@
 
 #include <cctype>
 #include <cstdint>
-#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <optional>
@@ -492,11 +491,6 @@ ArithmeticEvaluator::OperatorType ArithmeticEvaluator::string_to_operator_type(
                 return OperatorType::UNARY_MINUS;
             }
             break;
-        case '?':
-            if (op == "?:") {
-                return OperatorType::TERNARY;
-            }
-            break;
     }
 
     return OperatorType::UNKNOWN;
@@ -544,7 +538,7 @@ std::vector<ArithmeticEvaluator::Token> ArithmeticEvaluator::tokenize(const std:
 
         if (std::isdigit(static_cast<unsigned char>(expr[i])) != 0 ||
             (expr[i] == '-' && expect_number && i + 1 < expr.size() &&
-             (std::isdigit(static_cast<unsigned char>(expr[i + 1])) != 0 || expr[i + 1] == '0'))) {
+             (std::isdigit(static_cast<unsigned char>(expr[i + 1])) != 0))) {
             size_t j = i;
             if (expr[j] == '-') {
                 ++j;
@@ -860,7 +854,6 @@ std::vector<ArithmeticEvaluator::Token> ArithmeticEvaluator::infix_to_postfix(
         } else if (token.type == TokenType::OPERATOR) {
             while (
                 !operator_stack.empty() && operator_stack.back().type == TokenType::OPERATOR &&
-                operator_stack.back().op != "(" &&
                 ((get_precedence(operator_stack.back().op_type) > get_precedence(token.op_type)) ||
                  (get_precedence(operator_stack.back().op_type) == get_precedence(token.op_type) &&
                   !is_right_associative(token.op_type)))) {
@@ -955,8 +948,6 @@ long long ArithmeticEvaluator::evaluate_postfix(const std::vector<Token>& postfi
                     eval_stack.push_back(apply_binary_operator(a, b, token.op_type));
                 }
             }
-        } else if (token.type == TokenType::TERNARY_Q && token.op == "?:") {
-            apply_ternary();
         }
     }
 

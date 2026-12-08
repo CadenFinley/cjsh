@@ -34,7 +34,6 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
-#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -42,15 +41,12 @@
 #include <utility>
 #include <vector>
 
-#include "builtin.h"
 #include "cjsh_filesystem.h"
 #include "command_lookup.h"
-#include "quote_info.h"
 #include "shell.h"
 #include "shell_env.h"
 #include "syntax_tree.h"
 #include "token_classifier.h"
-#include "tokenizer.h"
 #include "validation_common.h"
 #include "word_scanner.h"
 
@@ -103,21 +99,28 @@ bool token_has_explicit_path_hint(const std::string& token) {
     return cjsh_filesystem::token_has_explicit_path_hint(token);
 }
 
+namespace {
+
 std::string resolve_token_path(const std::string& token, const Shell* shell) {
     std::string path_token = token;
     if (token.find_first_of("\\\"'") != std::string::npos) {
-        // Decode only shell quoting here; highlighting must not execute expansions.
-        try {
-            const auto words = Tokenizer::tokenize_command(token);
-            if (words.size() == 1) {
-                path_token = QuoteInfo(words.front()).unescaped_value();
-                // A quoted or escaped leading tilde names a literal relative path.
-                if (!path_token.empty() && path_token.front() == '~' && token.front() != '~') {
-                    path_token.insert(0, "./");
+        const syntax::QuoteMap quotes(token);
+        const auto& scan = quotes.scan();
+        if (scan.complete && scan.tokens.size() == 1 &&
+            scan.tokens.front().kind == syntax::ScanTokenKind::Word &&
+            scan.tokens.front().span.begin == 0 && scan.tokens.front().span.end == token.size() &&
+            std::all_of(scan.regions.begin(), scan.regions.end(),
+                        [](const syntax::Region& region) { return region.closed; })) {
+            path_token.clear();
+            for (size_t i = 0; i < token.size(); ++i) {
+                if (!quotes.mark(i) && (token[i] != '\n' || !quotes.escaped(i))) {
+                    path_token += token[i];
                 }
             }
-        } catch (const std::runtime_error&) {
-            // Incomplete quotes are common while editing; retain the original token.
+            // A quoted or escaped tilde names a literal path.
+            if (!path_token.empty() && path_token.front() == '~' && token.front() != '~') {
+                path_token.insert(0, "./");
+            }
         }
     }
     const std::string previous_directory =
@@ -125,6 +128,8 @@ std::string resolve_token_path(const std::string& token, const Shell* shell) {
     return cjsh_filesystem::resolve_shell_token_path(
         path_token, cjsh_filesystem::safe_current_directory(), previous_directory);
 }
+
+}  // namespace
 
 bool token_is_history_expansion(const std::string& token, size_t absolute_cmd_start) {
     if (!config::history_expansion_enabled || token.empty()) {
@@ -278,6 +283,8 @@ CommandSeparator scan_command_separator(const std::string& analysis, size_t inde
     return match;
 }
 
+namespace {
+
 bool separator_is_redirection_operator(const std::string& analysis, size_t separator_start,
                                        const CommandSeparator& separator) {
     if (!separator.is_operator || separator.length == 0 || separator_start >= analysis.size()) {
@@ -292,8 +299,6 @@ bool separator_is_redirection_operator(const std::string& analysis, size_t separ
     return separator.length >= 2 && first == '&' && separator_start + 1 < analysis.size() &&
            analysis[separator_start + 1] == '>';
 }
-
-namespace {
 
 size_t find_command_end(const std::string& analysis, const syntax::QuoteMap& quotes,
                         const std::vector<size_t>& ends, size_t start) {

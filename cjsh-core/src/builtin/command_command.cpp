@@ -31,10 +31,11 @@
 #include "builtin_help.h"
 #include "builtin_option_parser.h"
 
-#include <cstdlib>
+#include <cstddef>
 #include <iostream>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "builtin.h"
@@ -161,7 +162,8 @@ int command_command(const std::vector<std::string>& args, Shell* shell) {
     }
 
     RegularBuiltinScope regular_scope(command_name);
-    int exit_code = shell->execute_command(exec_args, false);
+    int exit_code =
+        shell->execute_prepared_command({exec_args, std::move(exec_args), {}, std::nullopt});
 
     if (use_default_path) {
         if (saved_path) {

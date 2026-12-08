@@ -63,7 +63,6 @@ bool extract_next_token(const std::string& cmd, size_t& cursor, size_t& token_st
                         size_t& token_end);
 
 bool token_has_explicit_path_hint(const std::string& token);
-std::string resolve_token_path(const std::string& token, const Shell* shell);
 bool token_is_history_expansion(const std::string& token, size_t absolute_cmd_start);
 
 enum class CommandTokenKind : std::uint8_t {
@@ -100,8 +99,6 @@ std::string sanitize_input_for_analysis(const std::string& input, const syntax::
                                         std::vector<CommentRange>* comment_ranges = nullptr);
 
 CommandSeparator scan_command_separator(const std::string& analysis, size_t index);
-bool separator_is_redirection_operator(const std::string& analysis, size_t separator_start,
-                                       const CommandSeparator& separator);
 size_t find_command_end(const std::string& analysis, size_t start);
 bool visit_command_ranges(
     const std::string& analysis,

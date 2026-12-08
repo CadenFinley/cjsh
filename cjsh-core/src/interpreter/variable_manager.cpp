@@ -44,7 +44,6 @@
 #include "numeric_utils.h"
 #include "parameter_utils.h"
 #include "parser_utils.h"
-#include "readonly_command.h"
 #include "shell.h"
 #include "shell_env.h"
 

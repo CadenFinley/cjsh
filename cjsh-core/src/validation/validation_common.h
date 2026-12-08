@@ -39,7 +39,6 @@
 #include <optional>
 #include <string>
 #include <string_view>
-#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -73,7 +72,6 @@ std::vector<std::string> source_lines(const std::string& source);
 
 bool starts_with_keyword_token(const std::string& line, const std::string& keyword);
 std::string extract_identifier_from_token(const std::string& token);
-bool is_keyword_token(const std::string& token, const std::string& keyword);
 // The end of each substitution, backquote, parameter, and arithmetic region, at its
 // start offset, and 0 elsewhere. A command or a word does not end inside one, so a
 // ; or a blank in $( ... ) or `...` is not a separator.
@@ -89,9 +87,6 @@ struct SubstitutionEnd {
 };
 std::optional<SubstitutionEnd> find_substitution_for_validation(const syntax::QuoteMap& quotes,
                                                                 size_t begin);
-bool is_do_token(const std::string& token);
-bool is_done_token(const std::string& token);
-std::string get_last_non_comment_token(const std::vector<std::string>& tokens);
 
 template <typename Callback>
 void for_each_effective_char(const std::string& line, bool ignore_single_quotes,
@@ -122,7 +117,6 @@ std::vector<std::string> tokenize_whitespace(const std::string& input);
 size_t find_control_keyword(const std::string& line, const std::string& keyword,
                             size_t search_from = 0);
 size_t find_inline_do_position(const std::string& line);
-size_t find_inline_done_position(const std::string& line, size_t search_from);
 bool check_for_loop_keywords(const std::vector<std::string>& tokens,
                              const std::string& trimmed_line, bool allow_loose_do_detection);
 bool inline_loop_body_missing_done(const std::string& trimmed_line);
@@ -180,7 +174,6 @@ void append_function_name_errors(std::vector<SyntaxError>& errors, size_t displa
 struct ForLoopCheckResult {
     bool incomplete = false;
     bool missing_do_keyword = false;
-    bool has_inline_do = false;
     bool inline_body_without_done = false;
     std::string header_error;
 };
@@ -192,7 +185,6 @@ struct WhileUntilCheckResult {
     bool missing_do_keyword = false;
     bool missing_condition = false;
     bool unclosed_test = false;
-    bool has_inline_do = false;
     bool inline_body_without_done = false;
 };
 

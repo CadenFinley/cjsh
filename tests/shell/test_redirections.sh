@@ -73,5 +73,21 @@ else
   echo "PASS: 2>&1 into pipeline"
 fi
 
+HERE_OUTPUT=$("$CJSH_PATH" --no-config -s <<'EOF'
+SECRET=value
+literal='$SECRET'
+cat <<< '$SECRET'
+cat <<< "$literal"
+EOF
+)
+STATUS=$?
+HERE_EXPECTED='$SECRET
+$SECRET'
+if [ "$STATUS" -ne 0 ] || [ "$HERE_OUTPUT" != "$HERE_EXPECTED" ]; then
+    echo "FAIL: here-string changed literal value bytes (status=$STATUS, got='$HERE_OUTPUT')"
+    exit 1
+fi
+echo "PASS: here-string preserves literal value bytes"
+
 echo "PASS"
 exit 0

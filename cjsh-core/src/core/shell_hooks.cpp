@@ -111,7 +111,7 @@ void Shell::execute_hooks(HookType hook_type, const std::vector<std::string>& ar
     // preserve whether PIPESTATUS existed as well as its value; restoring an empty
     // binding would not be equivalent to leaving an originally unset variable unset.
     const std::string saved_status = cjsh_env::get_shell_variable_value("?");
-    const int saved_status_code = numeric_utils::parse_exit_status_or(saved_status, 0, false);
+    const int saved_status_code = numeric_utils::parse_exit_status_or(saved_status, 0);
     const bool had_pipe_status = cjsh_env::shell_variable_is_set("PIPESTATUS");
     const std::string saved_pipe_status = cjsh_env::get_shell_variable_value("PIPESTATUS");
 

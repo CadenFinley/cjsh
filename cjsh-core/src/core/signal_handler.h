@@ -77,12 +77,10 @@ struct SignalInfo {
     const char* name;
     const char* description;
     bool can_trap;
-    bool can_ignore;
 };
 
 struct SignalState {
     SignalDisposition disposition = SignalDisposition::DEFAULT;
-    struct sigaction original_action{};
 };
 
 class SignalHandler {
@@ -90,7 +88,6 @@ class SignalHandler {
     SignalHandler();
     ~SignalHandler();
 
-    void signal_unblock_all();
     void setup_signal_handlers();
     void setup_interactive_handlers();
 
@@ -108,8 +105,6 @@ class SignalHandler {
     static bool take_pending_sigint();
     static void note_startup_interrupt();
     static bool startup_interrupted();
-    static bool inherited_ignored(int signum);
-    static bool child_ignored(int signum);
     static int termination_signal();
     static void begin_shutdown();
     static bool shutting_down();
@@ -123,25 +118,26 @@ class SignalHandler {
     static std::string signal_to_name(int signum, bool strip_sig_prefix = false);
     static std::vector<std::pair<int, std::string>> trap_signal_names();
     static bool is_valid_signal(int signum);
-    static bool can_trap_signal(int signum);
-    static bool can_ignore_signal(int signum);
     static bool is_forked_child();
 
-    static void set_signal_disposition(int signum, SignalDisposition disp,
-                                       const std::string& trap_command = "");
+    static void set_signal_disposition(int signum, SignalDisposition disp);
     static void ignore_signal(int signum);
     static void restore_signal_disposition(int signum, const struct sigaction& action);
 
-    static void observe_signal(int signum);
-    static void unobserve_signal(int signum);
-    static bool is_signal_observed(int signum);
-
-    static void signal_handler(int signum);
     static bool interrupt_pending() {
         return s_sigint_received != 0;
     }
 
    private:
+    void signal_unblock_all();
+    static bool inherited_ignored(int signum);
+    friend void reset_child_signals();
+    static bool child_ignored(int signum);
+    static void observe_signal(int signum);
+    static void unobserve_signal(int signum);
+    static bool is_signal_observed(int signum);
+    static void signal_handler(int signum);
+
     static std::atomic<SignalHandler*> s_instance;
 
     static volatile sig_atomic_t s_sigint_received;

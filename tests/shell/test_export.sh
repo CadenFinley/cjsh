@@ -85,6 +85,22 @@ else
   fail_test "export rejects special parameter name"
 fi
 
+for mode in --dialect=cjsh --posix; do
+    OUTPUT=$("$CJSH_PATH" --no-config "$mode" -s <<'EOF'
+SECRET=value
+export LITERAL='$SECRET'
+export QUOTES='"literal"'
+/bin/sh -c 'printf "%s:%s" "$LITERAL" "$QUOTES"'
+EOF
+    )
+    STATUS=$?
+    if [ "$STATUS" -eq 0 ] && [ "$OUTPUT" = '$SECRET:"literal"' ]; then
+        pass_test "export preserves literal value bytes ($mode)"
+    else
+        fail_test "export changes literal value bytes ($mode, status=$STATUS, out='$OUTPUT')"
+    fi
+done
+
 echo ""
 echo "Export Tests Summary:"
 echo "Passed: $TESTS_PASSED"

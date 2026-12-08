@@ -26,7 +26,6 @@
   SOFTWARE.
 */
 
-#include <utility>
 #include "error_out.h"
 #include "exec.h"
 
@@ -40,14 +39,12 @@
 #include <atomic>
 #include <cerrno>
 #include <chrono>
-#include <csignal>
 #include <cstring>
 #include <iostream>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <string>
-#include <string_view>
 #include <thread>
 #include <unordered_set>
 #include <vector>
@@ -104,10 +101,10 @@ void Exec::report_missing_job(int job_id) {
     print_last_error();
 }
 
-// resume only a requested stopped job. use one group signal where available;
+// resume a stopped job. use one group signal where available;
 // ungrouped jobs require per-pid delivery and tolerate children that already exited.
-void Exec::resume_job(Job& job, bool cont, std::string_view context) {
-    if (!cont || !job.stopped()) {
+void Exec::resume_job(Job& job) {
+    if (!job.stopped()) {
         return;
     }
 
@@ -124,8 +121,7 @@ void Exec::resume_job(Job& job, bool cont, std::string_view context) {
     }
     if (!resumed) {
         set_error(ErrorType::RUNTIME_ERROR, "kill",
-                  "failed to send SIGCONT to " + std::string(context) + ": " +
-                      std::string(strerror(errno)));
+                  "failed to send SIGCONT to background job: " + std::string(strerror(errno)));
     }
 
     job.mark_running();
@@ -152,7 +148,7 @@ void Exec::remove_job(int job_id) {
 // arrange output and terminal ownership before allowing foreground work to run,
 // then wait without holding the job-table mutex. stopped jobs keep terminal modes
 // for a later fg; attempt to restore shell ownership before returning to the caller.
-void Exec::put_job_in_foreground(int job_id, bool cont) {
+void Exec::put_job_in_foreground(int job_id) {
     std::unique_lock<std::mutex> lock(jobs_mutex);
 
     Job* job = find_job_and_set_output_forwarding_locked(job_id, true);
@@ -184,13 +180,6 @@ void Exec::put_job_in_foreground(int job_id, bool cont) {
         }
     }
 
-    // restore a stopped program's terminal settings before sending SIGCONT, not
-    // afterward when it could already be reading or rewriting terminal state.
-    if (terminal_control_acquired && cont && job->tmodes_saved) {
-        const SignalMask block_ttou(SIGTTOU);
-        (void)tcsetattr(shell_terminal, TCSADRAIN, &job->tmodes);
-    }
-
     // children launched behind a barrier must not touch the tty before handoff.
     // release one byte per member, then close our writer so none wait indefinitely.
     if (job->launch_barrier_fd >= 0) {
@@ -210,8 +199,6 @@ void Exec::put_job_in_foreground(int job_id, bool cont) {
         (void)close(job->launch_barrier_fd);
         job->launch_barrier_fd = -1;
     }
-
-    resume_job(*job, cont, "job");
 
     lock.unlock();
 
@@ -246,17 +233,11 @@ void Exec::put_job_in_foreground(int job_id, bool cont) {
     }
 }
 
-// background continuation does not transfer the terminal. silence an available
-// relay before resuming so its output policy matches the selected background mode.
-void Exec::put_job_in_background(int job_id, bool cont) {
+// Disable output forwarding for a background job.
+void Exec::put_job_in_background(int job_id) {
     std::lock_guard<std::mutex> lock(jobs_mutex);
 
-    Job* job = find_job_and_set_output_forwarding_locked(job_id, false);
-    if (job == nullptr) {
-        return;
-    }
-
-    resume_job(*job, cont, "background job");
+    (void)find_job_and_set_output_forwarding_locked(job_id, false);
 }
 
 // Wait reports update the same record that jobs, fg, bg, and wait inspect.
@@ -331,7 +312,7 @@ void Exec::wait_for_job(int job_id) {
             if (job->auto_background_on_stop_silent && job->output_relay) {
                 job->output_relay->forward.store(false);
             }
-            resume_job(*job, true, "background job");
+            resume_job(*job);
             job->background.store(true, std::memory_order_relaxed);
             job->defer_stop_notification = false;
             last_exit_code = 0;

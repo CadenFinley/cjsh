@@ -44,16 +44,28 @@
 
 #include "history_expansion.h"
 #include "parser_utils.h"
-#include "readonly_command.h"
 #include "shell.h"
 #include "shell_env.h"
 #include "syntax_tree.h"
-#include "tokenizer.h"
 #include "variable_expander.h"
 #include "word_scanner.h"
 
 Command::Command() {
     args.reserve(8);
+}
+
+size_t Command::collect_env_assignments(
+    std::vector<std::pair<std::string, std::string>>& assignments) const {
+    size_t i = 0;
+    for (; i < assignment_word_count; ++i) {
+        std::string name;
+        std::string value;
+        if (!parse_env_assignment(args[i], name, value)) {
+            break;
+        }
+        assignments.emplace_back(std::move(name), std::move(value));
+    }
+    return i;
 }
 
 // Preserve every redirection in source order.
@@ -75,7 +87,6 @@ int CommandRedirection::destination_fd() const {
         case CommandRedirectionType::ForceOutput:
             return fd >= 0 ? fd : STDOUT_FILENO;
         case CommandRedirectionType::StderrOutput:
-        case CommandRedirectionType::StderrAppend:
             return STDERR_FILENO;
         default:
             return fd;
@@ -351,26 +362,6 @@ std::string Parser::expand_aliases(const std::string& source) const {
     return expand(source);
 }
 
-// produce execution words, not just lexical tokens. fast paths must preserve
-// alias, quote, IFS, tilde, and glob behavior; the general path retains provenance
-// until each expansion stage has decided whether a word may split or expand.
-
-bool Parser::is_env_assignment(const std::string& command, std::string& var_name,
-                               std::string& var_value) {
-    if (!parse_env_assignment(command, var_name, var_value, true)) {
-        return false;
-    }
-
-    if (!readonly_manager_can_assign(var_name, "parser")) {
-        return false;
-    }
-
-    return true;
-}
-
-// retain text for each logical-list member without expanding it. the operator
-// stored on a member determines whether its successor runs, allowing evaluation
-// to defer side effects until after short-circuit selection.
 void Parser::expand_env_vars(std::string& arg, const PromptLiterals* literals) {
     if (!variableExpander) {
         variableExpander = std::make_unique<VariableExpander>(shell, env_vars);

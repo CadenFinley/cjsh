@@ -155,7 +155,7 @@ int export_command(const std::vector<std::string>& args, Shell* shell) {
 
     for (size_t i = start_index; i < args.size(); ++i) {
         AssignmentOperand operand;
-        (void)parse_assignment_operand(args[i], operand, true);
+        (void)parse_assignment_operand(args[i], operand);
 
         const std::string& name = operand.name;
         bool is_readonly = false;
@@ -174,14 +174,7 @@ int export_command(const std::vector<std::string>& args, Shell* shell) {
             }
         }
         if (operand.has_assignment) {
-            std::string value = operand.value;
-
-            if (shell != nullptr) {
-                if (auto* parser = shell->get_parser()) {
-                    parser->expand_env_vars(value);
-                }
-            }
-
+            const auto& value = operand.value;
             env_vars[name] = value;
 
             (void)setenv(name.c_str(), value.c_str(), 1);

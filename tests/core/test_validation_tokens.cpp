@@ -400,7 +400,8 @@ bool test_literal_control_keywords() {
             std::string unfinished = header;
             unfinished += " echo ";
             unfinished += argument;
-            ok = expect(interpreter->needs_additional_input({unfinished}),
+            syntax::CompletenessCheck check;
+            ok = expect(!check.complete(unfinished + "\n", syntax::current_grammar_rules()),
                         ("literal keyword should not close a block: " + unfinished).c_str()) &&
                  ok;
         }
@@ -410,7 +411,8 @@ bool test_literal_control_keywords() {
         closed += '\'';
         closed += closer == "esac" ? ";; " : "; ";
         closed += closer;
-        ok = expect(!interpreter->needs_additional_input({closed}),
+        syntax::CompletenessCheck check;
+        ok = expect(check.complete(closed + "\n", syntax::current_grammar_rules()),
                     ("a real terminator should close the block: " + closed).c_str()) &&
              ok;
     }

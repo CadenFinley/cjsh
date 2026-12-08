@@ -81,17 +81,13 @@ bool parse_int_in_range(std::string_view text, int min_value, int max_value, int
     return true;
 }
 
-int parse_exit_status_or(std::string_view text, int fallback, bool mask_to_byte) {
+int parse_exit_status_or(std::string_view text, int fallback) {
     long parsed = 0;
     if (!parse_long_strict(text, parsed)) {
         return fallback;
     }
 
-    int value = static_cast<int>(parsed);
-    if (mask_to_byte) {
-        value &= 0xFF;
-    }
-    return value;
+    return static_cast<int>(parsed);
 }
 
 }  // namespace numeric_utils

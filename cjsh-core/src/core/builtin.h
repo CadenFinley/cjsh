@@ -29,8 +29,6 @@
 #ifndef CJSH_CORE_SRC_CORE_BUILTIN_H
 #define CJSH_CORE_SRC_CORE_BUILTIN_H
 
-#include <limits.h>
-
 #include <functional>
 #include <string>
 #include <unordered_map>

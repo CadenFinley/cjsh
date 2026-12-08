@@ -53,6 +53,8 @@ std::string trim(const std::string& s) {
     return string_utils::trim_ascii_whitespace_copy(s);
 }
 
+namespace {
+
 size_t find_inline_comment_start(const std::string& s, size_t start, size_t end) {
     if (start >= s.size()) {
         return std::string::npos;
@@ -101,6 +103,8 @@ size_t find_inline_comment_start(const std::string& s, size_t start, size_t end)
     }
     return std::string::npos;
 }
+
+}  // namespace
 
 std::string strip_inline_comment(const std::string& s) {
     if (s.find('#') == std::string::npos) {
@@ -181,7 +185,7 @@ std::optional<int> collect_pending_signal_exit_code() {
     int exit_code = pending_signal_exit_code(pending);
     if (cjsh_env::exit_requested()) {
         return numeric_utils::parse_exit_status_or(cjsh_env::get_shell_variable_value("EXIT_CODE"),
-                                                   exit_code < 0 ? 0 : exit_code, false);
+                                                   exit_code < 0 ? 0 : exit_code);
     }
     if (exit_code < 0) {
         return std::nullopt;

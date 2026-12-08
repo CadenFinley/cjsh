@@ -73,6 +73,27 @@ else
     fail_test "nounset checks the length of an unset variable"
 fi
 
+for mode in --dialect=cjsh --posix; do
+    if [ "$mode" = --posix ]; then
+        expected_status=2
+    else
+        expected_status=127
+    fi
+    for message in 'command not found: foo' 'Failed to open bar'; do
+        out=$("$CJSH_PATH" --no-config "$mode" -c \
+            'unset cjsh_missing; : "${cjsh_missing:?'"$message"'}"; echo continued' \
+            2>&1)
+        status=$?
+        if [ "$status" -eq "$expected_status" ] &&
+           printf '%s\n' "$out" | grep -Fq "$message" &&
+           ! printf '%s\n' "$out" | grep -q '^continued$'; then
+            pass_test "parameter error preserves its status and stops the script ($mode, $message)"
+        else
+            fail_test "parameter error returned $status ($mode, $out)"
+        fi
+    done
+done
+
 echo ""
 echo "Error Handling Tests Summary:"
 echo "Passed: $TESTS_PASSED"

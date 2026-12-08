@@ -70,7 +70,6 @@ class ShellScriptInterpreter {
                        bool aliases_expanded = false, bool skip_validation = false,
                        bool sourced_file = false);
     int execute_eval(const std::string& source);
-    bool needs_additional_input(const std::vector<std::string>& lines);
 
     struct ErrorPosition {
         size_t line_number;
@@ -121,7 +120,6 @@ class ShellScriptInterpreter {
     std::vector<std::string> get_function_names() const;
     int invoke_function(const std::vector<std::string>& args);
 
-    void expand_here_document(std::string& body);
     std::string expand_parameter_expression(
         const std::string& param_expr,
         const std::function<std::string(const std::string&)>& operand_expander = {},
@@ -132,8 +130,6 @@ class ShellScriptInterpreter {
 
     long long evaluate_arithmetic_expression(const std::string& expr);
 
-    void push_function_scope();
-    void pop_function_scope();
     void set_local_variable(const std::string& name, const std::string& value);
     bool is_local_variable(const std::string& name) const;
     bool unset_local_variable(const std::string& name);
@@ -150,6 +146,9 @@ class ShellScriptInterpreter {
         return loop_depth;
     }
 
+    VariableManager& get_variable_manager();
+
+   private:
     class LoopScope {
        public:
         explicit LoopScope(ShellScriptInterpreter& owner) : owner_(owner) {
@@ -165,18 +164,7 @@ class ShellScriptInterpreter {
         ShellScriptInterpreter& owner_;
     };
 
-    VariableManager& get_variable_manager();
-
-   private:
-    struct StructuralSyntax {
-        std::vector<std::string> lines;
-        bool posix_mode;
-        std::vector<SyntaxError> script_errors;
-        std::optional<std::vector<SyntaxError>> loop_errors;
-        std::optional<std::vector<SyntaxError>> conditional_errors;
-    };
-    std::optional<StructuralSyntax> structural_syntax;
-    StructuralSyntax take_structural_syntax(const std::vector<std::string>& lines);
+    void expand_here_document(std::string& body);
 
     Parser* parser = nullptr;
     function_evaluator::FunctionMap functions;
@@ -192,7 +180,7 @@ class ShellScriptInterpreter {
     int assign_array_values(const std::string& name, const std::vector<std::string>& elements,
                             bool append);
     int handle_env_assignment(const std::vector<std::string>& expanded_args);
-    int dispatch_arguments(std::vector<std::string> args);
+    int dispatch_arguments(Command command);
     int with_tree_command(size_t line, cjsh::FunctionRef<int()> action);
     std::optional<int> try_alias_pipeline(const syntax::Pipeline& pipeline, std::string_view source,
                                           std::string_view terminator, size_t line);
@@ -203,7 +191,6 @@ class ShellScriptInterpreter {
     ProcessSubstitution prepare_process_substitution(const syntax::WordPart& part,
                                                      std::string_view source);
 
-    std::optional<int> last_substitution_exit_status;
     std::optional<int> pending_assignment_exit_status;
 
     struct ValidationScope {
@@ -232,8 +219,7 @@ class ShellScriptInterpreter {
                           size_t line, bool source_command = false);
     // Run a compound command without its redirections. LINE counts the source
     // lines before the command.
-    static int handle_runtime_exception(const std::string& text, const std::runtime_error& error,
-                                        size_t line);
+    static int handle_runtime_exception(const std::runtime_error& error);
     int execute_conditional(const std::vector<syntax::Word>& words, std::string_view source);
     int execute_compound(const syntax::Command& command, std::string_view source, size_t line);
     int execute_subshell_body(cjsh::FunctionRef<int()> body, bool job_child);
@@ -277,7 +263,6 @@ class ShellScriptInterpreter {
     const char* expanded_alias_source = nullptr;
     // True while a pipeline that set -v printed runs on another path.
     bool verbose_printed = false;
-    size_t block_line_base = 0;
     // The depth of the last block that errexit or a syntax error ended. The tree
     // path stops the rest of its input only after a block that it called itself.
     int input_stop_depth = 0;

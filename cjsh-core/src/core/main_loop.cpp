@@ -31,7 +31,6 @@
 
 #include <signal.h>
 #include <unistd.h>
-#include <cctype>
 #include <cerrno>
 #include <chrono>
 #include <cstdint>
@@ -40,7 +39,6 @@
 #include <cstring>
 #include <filesystem>
 #include <iostream>
-#include <memory>
 #include <optional>
 #include <string>
 #include <system_error>
@@ -65,7 +63,6 @@
 #include "cjsh_syntax_highlighter.h"
 #include "cjshopt_command.h"
 #include "error_out.h"
-#include "exec.h"
 #include "exit_command.h"
 #include "grammar_rules.h"
 #include "interpreter_utils.h"
@@ -108,11 +105,6 @@ bool parent_process_alive() {
 
     const pid_t parent_pid = getppid();
     return parent_pid != 1 && (kill(parent_pid, 0) != -1 || errno != ESRCH);
-}
-
-// editor typeahead must not consume input intended for a foreground job.
-bool typeahead_capture_allowed(void*) {
-    return !JobManager::instance().foreground_job_reads_stdin();
 }
 
 void recover_prompt_terminal() {
@@ -676,8 +668,6 @@ bool continuation_or_return_callback(const char* input_buffer, void*) {
     return should_submit;
 }
 
-}  // namespace
-
 // install shell-facing editor callbacks after startup has established terminal
 // ownership and configuration. history insertion stays with command processing
 // so entries can include the eventual execution result.
@@ -699,7 +689,6 @@ void initialize_isocline() {
     agent_mode::apply_key_bindings();
     ic_set_status_message_callback(status_line::create_below_syntax_message, nullptr);
     ic_set_check_for_continuation_or_return_callback(continuation_or_return_callback, nullptr);
-    ic_set_typeahead_capture_allowed_callback(typeahead_capture_allowed, nullptr);
     (void)ic_enable_terminal_region_marking(true);
     if (!config::status_line_enabled) {
         (void)ic_set_status_hint_mode(IC_STATUS_HINT_OFF);
@@ -765,6 +754,8 @@ void main_process_loop() {
 
 // transition from startup into a real prompt session. interactive -c and script
 // invocations bypass this path even though they can load interactive startup files.
+}  // namespace
+
 void start_interactive_process() {
     shell->begin_interactive_input();
     initialize_isocline();

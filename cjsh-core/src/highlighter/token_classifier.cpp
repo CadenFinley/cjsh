@@ -191,9 +191,6 @@ bool is_numeric_literal(const std::string& token) {
 
     if (token.size() - start > 2 && token[start] == '0' &&
         (token[start + 1] == 'x' || token[start + 1] == 'X')) {
-        if (start + 2 >= token.size()) {
-            return false;
-        }
         for (size_t idx = start + 2; idx < token.size(); ++idx) {
             unsigned char uch = static_cast<unsigned char>(token[idx]);
             if ((std::isdigit(uch) == 0) && (uch < 'a' || uch > 'f') && (uch < 'A' || uch > 'F')) {
@@ -233,72 +230,6 @@ bool is_numeric_literal(const std::string& token) {
     }
 
     return saw_digit;
-}
-
-bool is_function_definition(const std::string& input, size_t& func_name_start,
-                            size_t& func_name_end) {
-    func_name_start = 0;
-    func_name_end = 0;
-
-    const std::string& trimmed = input;
-
-    size_t first_non_space = trimmed.find_first_not_of(" \t");
-    if (first_non_space == std::string::npos) {
-        return false;
-    }
-
-    constexpr size_t function_keyword_length = 8;
-    const size_t after_function_keyword = first_non_space + function_keyword_length;
-    if (trimmed.compare(first_non_space, function_keyword_length, "function") == 0 &&
-        after_function_keyword < trimmed.length() &&
-        std::isspace(static_cast<unsigned char>(trimmed[after_function_keyword])) != 0) {
-        size_t name_start = after_function_keyword;
-
-        while (name_start < trimmed.length() &&
-               (std::isspace(static_cast<unsigned char>(trimmed[name_start])) != 0)) {
-            name_start++;
-        }
-
-        if (name_start >= trimmed.length()) {
-            return false;
-        }
-
-        size_t name_end = name_start;
-        while (name_end < trimmed.length() &&
-               (std::isspace(static_cast<unsigned char>(trimmed[name_end])) == 0) &&
-               trimmed[name_end] != '(' && trimmed[name_end] != '{') {
-            name_end++;
-        }
-
-        if (name_end > name_start) {
-            func_name_start = name_start;
-            func_name_end = name_end;
-            return true;
-        }
-    }
-
-    size_t paren_pos = trimmed.find("()");
-    if (paren_pos != std::string::npos && paren_pos >= first_non_space) {
-        size_t name_start = first_non_space;
-        size_t name_end = paren_pos;
-
-        while (name_end > name_start &&
-               (std::isspace(static_cast<unsigned char>(trimmed[name_end - 1])) != 0)) {
-            name_end--;
-        }
-
-        if (name_end > name_start) {
-            std::string func_name = trimmed.substr(name_start, name_end - name_start);
-            if (!func_name.empty() && func_name.find(' ') == std::string::npos &&
-                func_name.find('\t') == std::string::npos) {
-                func_name_start = name_start;
-                func_name_end = name_end;
-                return true;
-            }
-        }
-    }
-
-    return false;
 }
 
 }  // namespace token_classifier

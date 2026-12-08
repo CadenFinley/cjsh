@@ -34,12 +34,10 @@
 
 #include <algorithm>
 #include <atomic>
-#include <cctype>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <cstdio>
-#include <cstdlib>
 #include <ctime>
 #include <filesystem>
 #include <fstream>
@@ -318,13 +316,8 @@ bool terminal_supports_color() {
     const std::string colorterm = cjsh_env::get_shell_variable_value("COLORTERM");
     if (!colorterm.empty()) {
         std::string colorterm_lower = string_utils::to_lower_copy(colorterm);
-        if (colorterm_lower.find("nocolor") != std::string::npos ||
-            colorterm_lower.find("monochrome") != std::string::npos) {
-            return false;
-        }
-        if (!colorterm_lower.empty()) {
-            return true;
-        }
+        return colorterm_lower.find("nocolor") == std::string::npos &&
+               colorterm_lower.find("monochrome") == std::string::npos;
     }
 
     const std::string term = cjsh_env::get_shell_variable_value("TERM");
@@ -353,14 +346,6 @@ std::string build_default_terminal_title() {
         if (!ec) {
             pwd_value = cwd.string();
         }
-    }
-
-    if (shell_value.empty() && pwd_value.empty()) {
-        return {};
-    }
-
-    if (shell_value.empty()) {
-        return pwd_value;
     }
 
     if (pwd_value.empty()) {
@@ -888,7 +873,7 @@ void append_git_segment(std::string& builder, PromptContext context) {
 
 int exit_status_value() {
     std::string status = get_exit_status();
-    return numeric_utils::parse_exit_status_or(status, 0, false);
+    return numeric_utils::parse_exit_status_or(status, 0);
 }
 
 std::string status_symbol() {
@@ -1161,6 +1146,8 @@ std::string default_secondary_prompt_template() {
     return "[ic-hint]> [/ic-hint]";
 }
 
+namespace {
+
 std::string default_history_search_prompt_template() {
     return "history search: ";
 }
@@ -1168,8 +1155,6 @@ std::string default_history_search_prompt_template() {
 std::string default_command_palette_prompt_template() {
     return "command palette: ";
 }
-
-namespace {
 
 std::string primary_prompt_template() {
     return config::prompt_vars_enabled ? get_ps("PS1", default_primary_prompt_template())

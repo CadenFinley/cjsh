@@ -28,18 +28,15 @@
 
 #include "interpreter.h"
 
-#include <sys/ioctl.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
-#include <algorithm>
-#include <cctype>
 #include <cerrno>
 #include <csignal>
+#include <cstddef>
 #include <cstdio>
 #include <cstdlib>
-#include <cstring>
 #include <exception>
 #include <filesystem>
 #include <fstream>
@@ -47,7 +44,6 @@
 #include <iostream>
 #include <memory>
 #include <optional>
-#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -55,7 +51,6 @@
 #include <vector>
 
 #include "arithmetic_evaluator.h"
-#include "builtin.h"
 #include "cjsh_filesystem.h"
 #include "error_out.h"
 #include "exec.h"
@@ -63,7 +58,6 @@
 #include "function_evaluator.h"
 #include "function_ref.h"
 #include "interpreter_utils.h"
-#include "job_control.h"
 #include "parameter_expansion_evaluator.h"
 #include "parameter_utils.h"
 #include "parser.h"
@@ -75,14 +69,12 @@
 #include "shell_env.h"
 #include "signal_handler.h"
 #include "string_utils.h"
-#include "suggestion_utils.h"
 #include "variable_manager.h"
 #include "wait_status_utils.h"
 
 using shell_script_interpreter::detail::collect_pending_signal_exit_code;
 using shell_script_interpreter::detail::is_readable_file;
 using shell_script_interpreter::detail::is_terminating_signal_exit_code;
-using shell_script_interpreter::detail::trim;
 
 // coordinate evaluation rather than treating parsing as a single up-front pass.
 // structured evaluators choose which bodies run; command expansion and dispatch
@@ -180,97 +172,6 @@ std::string assignment_base_name(const std::string& lhs) {
     return lhs.substr(0, left_bracket);
 }
 
-bool parse_array_literal_assignment(const std::vector<std::string>& args, std::string& name,
-                                    std::vector<std::string>& words, bool& append) {
-    if (args.size() < 3) {
-        return false;
-    }
-
-    ParsedAssignmentToken parsed;
-    if (!parse_assignment_token(args[0], parsed) || !parsed.rhs.empty()) {
-        return false;
-    }
-
-    if (parsed.lhs.find('[') != std::string::npos) {
-        return false;
-    }
-
-    if (args[1] != "(") {
-        return false;
-    }
-
-    int depth = 0;
-    size_t closing_index = std::string::npos;
-    for (size_t i = 1; i < args.size(); ++i) {
-        if (args[i] == "(") {
-            ++depth;
-        } else if (args[i] == ")") {
-            --depth;
-            if (depth == 0) {
-                closing_index = i;
-                break;
-            }
-            if (depth < 0) {
-                return false;
-            }
-        }
-    }
-
-    if (depth != 0 || closing_index == std::string::npos || closing_index != args.size() - 1) {
-        return false;
-    }
-
-    name = parsed.lhs;
-    append = parsed.append;
-    words.assign(args.begin() + 2, args.end() - 1);
-    return true;
-}
-
-int report_error_with_code(ErrorType type, ErrorSeverity severity, const std::string& command,
-                           const std::string& message, const std::vector<std::string>& suggestions,
-                           int code) {
-    print_error({type, severity, command, message, suggestions});
-    pipeline_status_utils::set_last_status_env(code);
-    return code;
-}
-
-std::string sanitize_context(const std::string& text) {
-    std::string sanitized = text;
-    (void)sanitized.erase(std::remove(sanitized.begin(), sanitized.end(), '\n'), sanitized.end());
-    (void)sanitized.erase(std::remove(sanitized.begin(), sanitized.end(), '\r'), sanitized.end());
-    sanitized = trim(sanitized);
-    if (sanitized.size() > 160) {
-        sanitized.resize(157);
-        (void)sanitized.append("...");
-    }
-    return sanitized;
-}
-
-void append_context_hint(std::vector<std::string>& suggestions, const std::string& text,
-                         size_t line_number) {
-    if (!config::error_suggestions_enabled) {
-        return;
-    }
-    if (text.empty() && line_number == 0) {
-        return;
-    }
-
-    std::ostringstream builder;
-    std::string sanitized = sanitize_context(text);
-    if (line_number > 0) {
-        builder << "line " << line_number;
-        if (!sanitized.empty()) {
-            builder << ": " << sanitized;
-        }
-    } else if (!sanitized.empty()) {
-        builder << sanitized;
-    }
-
-    if (builder.tellp() > 0) {
-        suggestions.push_back("Context: " + builder.str());
-    }
-}
-
 std::string strip_cjsh_prefix(std::string message) {
     const std::string prefix = "cjsh:";
     if (message.rfind(prefix, 0) == 0) {
@@ -282,10 +183,6 @@ std::string strip_cjsh_prefix(std::string message) {
         message = string_utils::trim_left_ascii_whitespace_copy(message);
     }
     return message;
-}
-
-std::vector<std::string> build_command_suggestions(const std::string& command_name) {
-    return suggestion_utils::generate_command_suggestions_if_enabled(command_name);
 }
 
 }  // namespace
@@ -301,13 +198,7 @@ void ShellScriptInterpreter::check_expansion_signals() {
 
 // Translate expansion and evaluation failures into shell diagnostics and statuses.
 // preserve signal-unwind results before classifying ordinary runtime messages.
-int ShellScriptInterpreter::handle_runtime_exception(const std::string& text,
-                                                     const std::runtime_error& e,
-                                                     size_t line_number) {
-    if (const auto* reported = dynamic_cast<const Parser::ReportedExpansionError*>(&e)) {
-        g_parameter_expansion_fatal_error = true;
-        return reported->status;
-    }
+int ShellScriptInterpreter::handle_runtime_exception(const std::runtime_error& e) {
     const std::string raw_message = e.what() ? std::string(e.what()) : "runtime error";
 
     if (auto signal_exit = parse_signal_exit_exception(raw_message)) {
@@ -315,54 +206,6 @@ int ShellScriptInterpreter::handle_runtime_exception(const std::string& text,
     }
 
     std::string message = strip_cjsh_prefix(raw_message);
-    std::vector<std::string> suggestions;
-    auto add_context = [&] { append_context_hint(suggestions, text, line_number); };
-
-    const std::string needle = "command not found: ";
-    size_t pos = raw_message.find(needle);
-    if (pos != std::string::npos) {
-        std::string command_name = trim(raw_message.substr(pos + needle.length()));
-        if (command_name.empty()) {
-            command_name = trim(text);
-        }
-        suggestions = build_command_suggestions(command_name);
-        add_context();
-        return report_error_with_code(ErrorType::COMMAND_NOT_FOUND, ErrorSeverity::ERROR,
-                                      command_name, "", suggestions,
-                                      ShellScriptInterpreter::exit_command_not_found);
-    }
-
-    if (message == "expected a command after '!'") {
-        if (config::error_suggestions_enabled) {
-            suggestions.push_back("'!' inverts a command's exit status. Try '! false'.");
-        }
-        add_context();
-        return report_error_with_code(ErrorType::SYNTAX_ERROR, ErrorSeverity::ERROR, "", message,
-                                      suggestions, 2);
-    }
-
-    if (message.find("Unclosed quote") != std::string::npos ||
-        message.find("missing closing") != std::string::npos ||
-        message.find("syntax error near unexpected token") != std::string::npos) {
-        if (config::error_suggestions_enabled) {
-            suggestions.push_back("Make sure all quotes and delimiters are balanced.");
-        }
-        add_context();
-        return report_error_with_code(ErrorType::SYNTAX_ERROR, ErrorSeverity::ERROR, "", message,
-                                      suggestions, 2);
-    }
-
-    if (message.find("Failed to open") != std::string::npos ||
-        message.find("Failed to redirect") != std::string::npos ||
-        message.find("Failed to write") != std::string::npos) {
-        if (config::error_suggestions_enabled) {
-            suggestions.push_back("Check file permissions and paths.");
-        }
-        add_context();
-        return report_error_with_code(ErrorType::FILE_NOT_FOUND, ErrorSeverity::ERROR, "", message,
-                                      suggestions, 2);
-    }
-
     int status = 2;
     if (message.find("parameter expansion error:") != std::string::npos ||
         (shell && shell->get_shell_option(ShellOption::Nounset) &&
@@ -373,8 +216,9 @@ int ShellScriptInterpreter::handle_runtime_exception(const std::string& text,
         (void)cjsh_env::posix_error_exit(2);
     }
 
-    return report_error_with_code(ErrorType::RUNTIME_ERROR, ErrorSeverity::ERROR, "", message, {},
-                                  status);
+    print_error({ErrorType::RUNTIME_ERROR, ErrorSeverity::ERROR, "", message, {}});
+    pipeline_status_utils::set_last_status_env(status);
+    return status;
 }
 
 ShellScriptInterpreter::ShellScriptInterpreter() : parser(nullptr) {
@@ -491,7 +335,7 @@ int ShellScriptInterpreter::execute_function_call(const std::vector<std::string>
     // keep the active definition alive if the body unsets or redefines itself.
     const auto function_definition = function_it->second;
 
-    push_function_scope();
+    variable_manager.push_scope();
 
     std::vector<std::string> saved_params = flags::get_positional_parameters();
 
@@ -501,14 +345,9 @@ int ShellScriptInterpreter::execute_function_call(const std::vector<std::string>
     }
     flags::set_positional_parameters(func_params);
 
-    int exit_code = 0;
-    if (function_definition->tree_list) {
-        exit_code =
-            execute_tree_list(*function_definition->tree_list, *function_definition->tree_source, 0,
-                              function_definition->tree_line);
-    } else {
-        exit_code = set_last_status(127);
-    }
+    int exit_code =
+        execute_tree_list(*function_definition->tree_list, *function_definition->tree_source, 0,
+                          function_definition->tree_line);
 
     if (auto returned = control_flow.consume_return()) {
         exit_code = *returned;
@@ -516,7 +355,7 @@ int ShellScriptInterpreter::execute_function_call(const std::vector<std::string>
 
     flags::set_positional_parameters(saved_params);
 
-    pop_function_scope();
+    variable_manager.pop_scope();
 
     return set_last_status(exit_code);
 }
@@ -537,10 +376,8 @@ int ShellScriptInterpreter::invoke_function(const std::vector<std::string>& args
 int ShellScriptInterpreter::assign_array_values(const std::string& name,
                                                 const std::vector<std::string>& elements,
                                                 bool append) {
-    const int status =
-        pending_assignment_exit_status.value_or(last_substitution_exit_status.value_or(0));
+    const int status = pending_assignment_exit_status.value_or(0);
     pending_assignment_exit_status.reset();
-    last_substitution_exit_status.reset();
     if (!readonly_manager_can_assign(name, "assignment")) {
         return 1;
     }
@@ -554,34 +391,19 @@ int ShellScriptInterpreter::assign_array_values(const std::string& name,
     return status;
 }
 
-// recognize assignment-only commands before ordinary command dispatch. -1 means
-// this is not an assignment-only form; nonnegative results are handled statuses.
-// a successful assignment inherits its command substitution's status when present.
+// Apply assignment words from the syntax tree. Return -1 for an invalid assignment word.
 int ShellScriptInterpreter::handle_env_assignment(const std::vector<std::string>& expanded_args) {
     if (expanded_args.empty()) {
         return -1;
     }
 
     auto assignment_success_status = [this] {
-        int status =
-            pending_assignment_exit_status.value_or(last_substitution_exit_status.value_or(0));
-        last_substitution_exit_status.reset();
+        int status = pending_assignment_exit_status.value_or(0);
         pending_assignment_exit_status.reset();
         return status;
     };
 
-    auto clear_assignment_status = [this] {
-        last_substitution_exit_status.reset();
-        pending_assignment_exit_status.reset();
-    };
-
-    std::string literal_name;
-    std::vector<std::string> literal_words;
-    bool literal_append = false;
-    if (parse_array_literal_assignment(expanded_args, literal_name, literal_words,
-                                       literal_append)) {
-        return assign_array_values(literal_name, literal_words, literal_append);
-    }
+    auto clear_assignment_status = [this] { pending_assignment_exit_status.reset(); };
 
     std::vector<ParsedAssignmentToken> assignments;
     for (const auto& arg : expanded_args) {
@@ -620,42 +442,45 @@ int ShellScriptInterpreter::handle_env_assignment(const std::vector<std::string>
     return assignment_success_status();
 }
 
-int ShellScriptInterpreter::dispatch_arguments(std::vector<std::string> quick_args) {
-    if (quick_args.empty()) {
+int ShellScriptInterpreter::dispatch_arguments(Command command) {
+    auto& args = command.args;
+    if (args.empty()) {
         return 0;
     }
-    const std::string& program = quick_args.front();
-    if (should_interpret_as_cjsh_script(program)) {
-        auto executable = cjsh_filesystem::resolve_cjsh_executable_path();
-        if (executable.empty()) {
-            executable = "cjsh";
+    if (command.assignment_word_count == args.size()) {
+        const int status = handle_env_assignment(args);
+        if (status >= 0) {
+            return status;
         }
-        quick_args.insert(quick_args.begin(), {std::move(executable), "--"});
-        if (config::is_posix_mode()) {
-            quick_args.insert(quick_args.begin() + 1, "--posix");
+    }
+
+    cjsh_env::PreparedCommand prepared;
+    const size_t first = command.collect_env_assignments(prepared.assignments);
+    if (first < args.size()) {
+        const std::string& program = args[first];
+        if (first == 0 && should_interpret_as_cjsh_script(program)) {
+            auto executable = cjsh_filesystem::resolve_cjsh_executable_path();
+            if (executable.empty()) {
+                executable = "cjsh";
+            }
+            args.insert(args.begin(), {std::move(executable), "--"});
+            if (config::is_posix_mode()) {
+                args.insert(args.begin() + 1, "--posix");
+            }
+            return set_last_status(shell->execute_command(std::move(args)));
         }
-        return set_last_status(shell->execute_command(std::move(quick_args)));
+        if (functions.count(program) != 0U) {
+            if (first != 0) {
+                return run_pipeline({std::move(command)});
+            }
+            return execute_function_call(args);
+        }
     }
 
-    int env_result = handle_env_assignment(quick_args);
-    if (env_result >= 0) {
-        return env_result;
-    }
-
-    if (functions.count(program) != 0U) {
-        return execute_function_call(quick_args);
-    }
-
-    auto prepared = cjsh_env::prepare_command(std::move(quick_args));
-    if (!prepared.assignments.empty() && !prepared.args.empty() &&
-        functions.count(prepared.args.front()) != 0U) {
-        Command function_command;
-        function_command.args = std::move(prepared.original_args);
-        return run_pipeline({function_command});
-    }
-
-    int exit_code = shell->execute_prepared_command(std::move(prepared));
-    return set_last_status(exit_code);
+    prepared.original_args = std::move(args);
+    prepared.args.assign(prepared.original_args.begin() + static_cast<std::ptrdiff_t>(first),
+                         prepared.original_args.end());
+    return set_last_status(shell->execute_prepared_command(std::move(prepared)));
 }
 
 int ShellScriptInterpreter::with_tree_command(size_t line, cjsh::FunctionRef<int()> action) {
@@ -672,14 +497,6 @@ int ShellScriptInterpreter::with_tree_command(size_t line, cjsh::FunctionRef<int
         DepthScope(const DepthScope&) = delete;
         DepthScope& operator=(const DepthScope&) = delete;
     } depth_scope;
-    struct LineBaseScope {
-        size_t& value;
-        size_t previous;
-        ~LineBaseScope() {
-            value = previous;
-        }
-    } line_base_scope{block_line_base, block_line_base};
-    block_line_base = line;
     if (shell) {
         shell->mark_terminal_dirty();
     }
@@ -880,14 +697,6 @@ bool ShellScriptInterpreter::unset_function(const std::string& name) {
 
 std::vector<std::string> ShellScriptInterpreter::get_function_names() const {
     return function_evaluator::get_function_names(functions);
-}
-
-void ShellScriptInterpreter::push_function_scope() {
-    variable_manager.push_scope();
-}
-
-void ShellScriptInterpreter::pop_function_scope() {
-    variable_manager.pop_scope();
 }
 
 void ShellScriptInterpreter::set_local_variable(const std::string& name, const std::string& value) {

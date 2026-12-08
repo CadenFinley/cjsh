@@ -115,7 +115,7 @@ bool open_buffer() {
                      {"Set BROWSER to a browser executable and optional arguments."}});
     } else {
         args.push_back(browser_url(input));
-        const int exit_code = shell->execute_command(args, false);
+        const int exit_code = shell->execute_command(args);
         opened = exit_code == 0;
         if (!opened) {
             print_error({ErrorType::RUNTIME_ERROR,

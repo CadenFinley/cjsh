@@ -32,7 +32,6 @@
 #include <sys/types.h>
 #include <termios.h>
 #include <atomic>
-#include <chrono>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -79,20 +78,13 @@ struct JobControlJob {
     bool process_group{true};
     bool hup_protected{false};
     bool defer_stop_notification{false};
-    bool reads_stdin{false};
-    bool awaiting_stdin_signal{false};
-    std::uint8_t last_stdin_signal{0};
-    std::uint16_t stdin_signal_count{0};
-    std::chrono::steady_clock::time_point last_stdin_signal_time{
-        std::chrono::steady_clock::time_point::min()};
     std::string custom_name;
     struct termios tmodes{};
     bool tmodes_saved{false};
 
     JobControlJob() = default;
     JobControlJob(int id, pid_t group_id, const std::vector<pid_t>& process_ids,
-                  const std::string& cmd, bool is_background, bool consumes_stdin,
-                  bool has_process_group);
+                  const std::string& cmd, bool is_background, bool has_process_group);
 
     bool completed() const {
         const auto current = state.load(std::memory_order_relaxed);

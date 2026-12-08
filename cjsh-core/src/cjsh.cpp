@@ -26,7 +26,6 @@
   SOFTWARE.
 */
 
-#include <signal.h>
 #include <unistd.h>
 
 #include <chrono>
@@ -97,10 +96,9 @@ void cleanup_resources() {
     // exit handlers receive the terminating signal's conventional status when
     // present; otherwise use the last command status, with zero as the fallback.
     const int termination_signal = SignalHandler::termination_signal();
-    const int status = termination_signal != 0
-                           ? 128 + termination_signal
-                           : numeric_utils::parse_exit_status_or(
-                                 cjsh_env::get_shell_variable_value("?"), 0, false);
+    const int status = termination_signal != 0 ? 128 + termination_signal
+                                               : numeric_utils::parse_exit_status_or(
+                                                     cjsh_env::get_shell_variable_value("?"), 0);
 
     // the shell coordinates its exit function, exit trap, and login logout file.
     // capture any explicit exit status they leave before destroying shell state.

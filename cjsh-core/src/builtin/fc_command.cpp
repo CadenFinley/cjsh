@@ -239,7 +239,7 @@ int edit_and_execute_content(const std::string& initial_content, const std::stri
     }
 
     std::vector<std::string> editor_args = {editor, temp_file.string()};
-    int editor_exit_code = shell->execute_command(editor_args, false);
+    int editor_exit_code = shell->execute_command(editor_args);
 
     if (editor_exit_code != 0) {
         (void)std::filesystem::remove(temp_file);

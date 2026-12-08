@@ -37,9 +37,7 @@
 #include <atomic>
 #include <cctype>
 #include <cerrno>
-#include <csignal>
 #include <cstdio>
-#include <cstring>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -138,97 +136,97 @@ std::unordered_map<int, SignalState> SignalHandler::s_signal_states;
 const std::vector<SignalInfo>& SignalHandler::signal_table() {
     static const std::vector<SignalInfo> kSignalTable = {
 #ifdef SIGHUP
-        {SIGHUP, "SIGHUP", "Terminal hung up", true, true},
+        {SIGHUP, "SIGHUP", "Terminal hung up", true},
 #endif
 #ifdef SIGINT
-        {SIGINT, "SIGINT", "Interrupt (Ctrl+C)", true, true},
+        {SIGINT, "SIGINT", "Interrupt (Ctrl+C)", true},
 #endif
 #ifdef SIGQUIT
-        {SIGQUIT, "SIGQUIT", "Quit with core dump (Ctrl+\\)", true, true},
+        {SIGQUIT, "SIGQUIT", "Quit with core dump (Ctrl+\\)", true},
 #endif
 #ifdef SIGILL
-        {SIGILL, "SIGILL", "Illegal instruction", true, true},
+        {SIGILL, "SIGILL", "Illegal instruction", true},
 #endif
 #ifdef SIGTRAP
-        {SIGTRAP, "SIGTRAP", "Trace/breakpoint trap", true, true},
+        {SIGTRAP, "SIGTRAP", "Trace/breakpoint trap", true},
 #endif
 #ifdef SIGABRT
-        {SIGABRT, "SIGABRT", "Abort", true, true},
+        {SIGABRT, "SIGABRT", "Abort", true},
 #endif
 #ifdef SIGBUS
-        {SIGBUS, "SIGBUS", "Bus error (misaligned address)", true, true},
+        {SIGBUS, "SIGBUS", "Bus error (misaligned address)", true},
 #endif
 #ifdef SIGFPE
-        {SIGFPE, "SIGFPE", "Floating point exception", true, true},
+        {SIGFPE, "SIGFPE", "Floating point exception", true},
 #endif
 #ifdef SIGKILL
-        {SIGKILL, "SIGKILL", "Kill (cannot be caught or ignored)", false, false},
+        {SIGKILL, "SIGKILL", "Kill (cannot be caught or ignored)", false},
 #endif
 #ifdef SIGUSR1
-        {SIGUSR1, "SIGUSR1", "User-defined signal 1", true, true},
+        {SIGUSR1, "SIGUSR1", "User-defined signal 1", true},
 #endif
 #ifdef SIGUSR2
-        {SIGUSR2, "SIGUSR2", "User-defined signal 2", true, true},
+        {SIGUSR2, "SIGUSR2", "User-defined signal 2", true},
 #endif
 #ifdef SIGSEGV
-        {SIGSEGV, "SIGSEGV", "Segmentation violation", true, true},
+        {SIGSEGV, "SIGSEGV", "Segmentation violation", true},
 #endif
 #ifdef SIGPIPE
-        {SIGPIPE, "SIGPIPE", "Broken pipe", true, true},
+        {SIGPIPE, "SIGPIPE", "Broken pipe", true},
 #endif
 #ifdef SIGALRM
-        {SIGALRM, "SIGALRM", "Alarm clock", true, true},
+        {SIGALRM, "SIGALRM", "Alarm clock", true},
 #endif
 #ifdef SIGTERM
-        {SIGTERM, "SIGTERM", "Termination", true, true},
+        {SIGTERM, "SIGTERM", "Termination", true},
 #endif
 #ifdef SIGCHLD
-        {SIGCHLD, "SIGCHLD", "Child status changed", true, true},
+        {SIGCHLD, "SIGCHLD", "Child status changed", true},
 #endif
 #ifdef SIGCONT
-        {SIGCONT, "SIGCONT", "Continue executing if stopped", true, true},
+        {SIGCONT, "SIGCONT", "Continue executing if stopped", true},
 #endif
 #ifdef SIGSTOP
-        {SIGSTOP, "SIGSTOP", "Stop executing (cannot be caught or ignored)", false, false},
+        {SIGSTOP, "SIGSTOP", "Stop executing (cannot be caught or ignored)", false},
 #endif
 #ifdef SIGTSTP
-        {SIGTSTP, "SIGTSTP", "Terminal stop (Ctrl+Z)", true, true},
+        {SIGTSTP, "SIGTSTP", "Terminal stop (Ctrl+Z)", true},
 #endif
 #ifdef SIGTTIN
-        {SIGTTIN, "SIGTTIN", "Background process trying to read from TTY", true, true},
+        {SIGTTIN, "SIGTTIN", "Background process trying to read from TTY", true},
 #endif
 #ifdef SIGTTOU
-        {SIGTTOU, "SIGTTOU", "Background process trying to write to TTY", true, true},
+        {SIGTTOU, "SIGTTOU", "Background process trying to write to TTY", true},
 #endif
 #ifdef SIGURG
-        {SIGURG, "SIGURG", "Urgent condition on socket", true, true},
+        {SIGURG, "SIGURG", "Urgent condition on socket", true},
 #endif
 #ifdef SIGXCPU
-        {SIGXCPU, "SIGXCPU", "CPU time limit exceeded", true, true},
+        {SIGXCPU, "SIGXCPU", "CPU time limit exceeded", true},
 #endif
 #ifdef SIGXFSZ
-        {SIGXFSZ, "SIGXFSZ", "File size limit exceeded", true, true},
+        {SIGXFSZ, "SIGXFSZ", "File size limit exceeded", true},
 #endif
 #ifdef SIGVTALRM
-        {SIGVTALRM, "SIGVTALRM", "Virtual timer expired", true, true},
+        {SIGVTALRM, "SIGVTALRM", "Virtual timer expired", true},
 #endif
 #ifdef SIGPROF
-        {SIGPROF, "SIGPROF", "Profiling timer expired", true, true},
+        {SIGPROF, "SIGPROF", "Profiling timer expired", true},
 #endif
 #ifdef SIGWINCH
-        {SIGWINCH, "SIGWINCH", "Window size change", true, true},
+        {SIGWINCH, "SIGWINCH", "Window size change", true},
 #endif
 #ifdef SIGIO
-        {SIGIO, "SIGIO", "I/O now possible", true, true},
+        {SIGIO, "SIGIO", "I/O now possible", true},
 #endif
 #ifdef SIGPWR
-        {SIGPWR, "SIGPWR", "Power failure restart", true, true},
+        {SIGPWR, "SIGPWR", "Power failure restart", true},
 #endif
 #ifdef SIGSYS
-        {SIGSYS, "SIGSYS", "Bad system call", true, true},
+        {SIGSYS, "SIGSYS", "Bad system call", true},
 #endif
 #ifdef SIGINFO
-        {SIGINFO, "SIGINFO", "Information request", true, true},
+        {SIGINFO, "SIGINFO", "Information request", true},
 #endif
     };
 
@@ -519,20 +517,6 @@ bool SignalHandler::is_valid_signal(int signum) {
                        [signum](const auto& signal_info) { return signal_info.signal == signum; });
 }
 
-bool SignalHandler::can_trap_signal(int signum) {
-    const auto& table = signal_table();
-    return std::any_of(table.begin(), table.end(), [signum](const auto& signal) {
-        return signal.signal == signum && signal.can_trap;
-    });
-}
-
-bool SignalHandler::can_ignore_signal(int signum) {
-    const auto& table = signal_table();
-    return std::any_of(table.begin(), table.end(), [signum](const auto& signal) {
-        return signal.signal == signum && signal.can_ignore;
-    });
-}
-
 bool SignalHandler::is_forked_child() {
     pid_t current_pid = getpid();
     if (s_main_pid == 0) {
@@ -550,7 +534,7 @@ void SignalHandler::signal_unblock_all() {
 
 // update kernel disposition and shell bookkeeping together. inherited ignores
 // cannot be overridden here, and uncatchable signals must never reach installation.
-void SignalHandler::set_signal_disposition(int signum, SignalDisposition disp, const std::string&) {
+void SignalHandler::set_signal_disposition(int signum, SignalDisposition disp) {
     if (!is_valid_signal(signum)) {
         return;
     }
@@ -564,20 +548,7 @@ void SignalHandler::set_signal_disposition(int signum, SignalDisposition disp, c
     sigemptyset(&sa.sa_mask);
 
     switch (disp) {
-        case SignalDisposition::DEFAULT: {
-            sa.sa_handler = SIG_DFL;
-            sa.sa_flags = 0;
-            if (sigaction(signum, &sa, nullptr) == 0) {
-                state.disposition = SignalDisposition::DEFAULT;
-                unobserve_signal(signum);
-            }
-            break;
-        }
-
         case SignalDisposition::IGNORE: {
-            if (!can_ignore_signal(signum)) {
-                return;
-            }
             sa.sa_handler = SIG_IGN;
             sa.sa_flags = 0;
             if (sigaction(signum, &sa, nullptr) == 0) {
@@ -588,26 +559,15 @@ void SignalHandler::set_signal_disposition(int signum, SignalDisposition disp, c
         }
 
         case SignalDisposition::TRAPPED: {
-            if (!can_trap_signal(signum)) {
-                return;
-            }
-
-            struct sigaction old_action{};
-            install_signal_handler(signum, &old_action, signum == SIGCHLD);
-            state.original_action = old_action;
+            install_signal_handler(signum, nullptr, signum == SIGCHLD);
             state.disposition = SignalDisposition::TRAPPED;
             observe_signal(signum);
 
             break;
         }
 
-        case SignalDisposition::SYSTEM: {
-            struct sigaction sys_old_action{};
-            install_signal_handler(signum, &sys_old_action);
-            state.original_action = sys_old_action;
-            state.disposition = SignalDisposition::SYSTEM;
+        default:
             break;
-        }
     }
 }
 
@@ -655,7 +615,7 @@ void SignalHandler::install_signal_handler(int signum, struct sigaction* old_act
 void SignalHandler::process_trapped_signal(int signum) {
     if (trap_manager_has_trap(signum) && !s_executing_trap) {
         const int saved_status =
-            numeric_utils::parse_exit_status_or(cjsh_env::get_shell_variable_value("?"), 0, false);
+            numeric_utils::parse_exit_status_or(cjsh_env::get_shell_variable_value("?"), 0);
         s_executing_trap = true;
         trap_manager_execute_trap(signum);
         s_executing_trap = false;

@@ -31,12 +31,15 @@
 #include <string>
 #include <vector>
 
+#include "function_evaluator.h"
+#include "grammar_rules.h"
 #include "interpreter.h"
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
+#include "string_utils.h"
+#include "syntax_parser.h"
 #include "test_support.h"
-#include "token_classifier.h"
 #include "validation_common.h"
 
 std::unique_ptr<Shell> shell;
@@ -45,6 +48,11 @@ namespace {
 
 using shell_validation::internal::source_lines;
 using test_support::expect;
+
+bool input_complete(const std::string& source) {
+    syntax::CompletenessCheck check;
+    return check.complete(source + "\n", syntax::current_grammar_rules());
+}
 
 bool test_function_keyword_with_parentheses() {
     const std::string definition = "function name() {}";
@@ -57,13 +65,9 @@ bool test_function_keyword_with_parentheses() {
     bool ok = expect(syntax_errors.empty(),
                      "function name() should not include parentheses in validation");
 
-    size_t name_start = 0;
-    size_t name_end = 0;
-    ok = expect(token_classifier::is_function_definition(definition, name_start, name_end),
-                "function name() should be classified as a function definition") &&
-         ok;
-    ok = expect(definition.substr(name_start, name_end - name_start) == "name",
-                "function classifier should return only the function name") &&
+    const auto header = function_evaluator::parse_function_header(definition);
+    ok = expect(header && header->name == "name",
+                "function header should contain only the function name") &&
          ok;
 
     ok = expect(shell->execute(definition) == 0, "function name() should register successfully") &&
@@ -118,7 +122,7 @@ bool test_inline_function_validation() {
         ok = expect(interpreter->validate_comprehensive_syntax(lines).empty(),
                     ("status validation should accept: " + definition).c_str()) &&
              ok;
-        ok = expect(!interpreter->needs_additional_input(lines),
+        ok = expect(input_complete(definition),
                     ("closed function should not request more input: " + definition).c_str()) &&
              ok;
     }
@@ -155,14 +159,14 @@ bool test_function_brace_matching() {
     bool ok = true;
     for (const auto& definition : complete) {
         ok = expect(interpreter->validate_script_syntax({definition}).empty() &&
-                        !interpreter->needs_additional_input({definition}),
+                        input_complete(definition),
                     ("matching function braces should close the body: " + definition).c_str()) &&
              ok;
     }
     for (const auto& definition : incomplete) {
         const auto errors = interpreter->validate_script_syntax({definition});
         ok = expect(errors.size() == 1 && errors.front().error_code == "SYN007" &&
-                        interpreter->needs_additional_input({definition}),
+                        !input_complete(definition),
                     ("unfinished function should request more input: " + definition).c_str()) &&
              ok;
     }
@@ -173,12 +177,12 @@ bool test_function_brace_matching() {
     std::vector<std::string> nested = {"function outer {", "function inner { echo hello; }"};
     const auto nested_errors = interpreter->validate_script_syntax(nested);
     ok = expect(nested_errors.size() == 1 && nested_errors.front().position.line_number == 1 &&
-                    interpreter->needs_additional_input(nested),
+                    !input_complete(string_utils::join_strings(nested, "\n")),
                 "closed inline function should not close its unfinished outer function") &&
          ok;
     nested.push_back("}");
     ok = expect(interpreter->validate_script_syntax(nested).empty() &&
-                    !interpreter->needs_additional_input(nested),
+                    input_complete(string_utils::join_strings(nested, "\n")),
                 "inline function inside a multiline function should validate") &&
          ok;
     return ok;
