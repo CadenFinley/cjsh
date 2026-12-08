@@ -214,6 +214,7 @@ export PROMPT_EOL_MARK=''                  # hide the text, keep the wrap
 
 `PS2` is used for continuation lines. `PS5` and `PS6` accept the same markup as `PS1`.
 `PS1_FINAL` and `RPS1_FINAL` let the submitted prompt line look different from the editing prompt.
+When you set only `PS1_FINAL`, the shell clears the right prompt on submission.
 
 ## Hooks
 

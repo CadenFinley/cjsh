@@ -1332,7 +1332,7 @@ bool apply_transient_final_prompt_if_configured() {
         final_prompt_ptr = final_prompt_text.c_str();
     }
 
-    const char* final_right_prompt_ptr = nullptr;
+    const char* final_right_prompt_ptr = "";
     if (has_rps1_final) {
         std::string rps1_final = cjsh_env::get_shell_variable_value("RPS1_FINAL");
         g_transient_final_right_prompt = expand_prompt_string(rps1_final, PromptContext::Right);
@@ -1353,6 +1353,7 @@ bool advance_with_transient_final_prompt(const std::string& new_buffer) {
             final_prompt_text = expand_prompt_string(
                 cjsh_env::get_shell_variable_value("PS1_FINAL"), PromptContext::Final);
             final_prompt_ptr = final_prompt_text.c_str();
+            final_right_prompt_ptr = "";
         }
         if (cjsh_env::shell_variable_is_set("RPS1_FINAL")) {
             final_right_prompt_text = expand_prompt_string(

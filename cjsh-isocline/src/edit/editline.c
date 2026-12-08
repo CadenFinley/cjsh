@@ -1751,17 +1751,12 @@ typedef struct refresh_info_s {
     bool has_following_row;
 } refresh_info_t;
 
-static void edit_render_inline_right_prompt(refresh_info_t* info, ssize_t row, ssize_t row_len) {
+static void edit_render_inline_right_prompt(refresh_info_t* info, ssize_t row,
+                                            ssize_t current_pos) {
     if (info == NULL || info->eb == NULL || info->eb->inline_right_text == NULL) {
         return;
     }
 
-    ssize_t promptw = 0;
-    ssize_t cpromptw = 0;
-    edit_get_prompt_width(info->env, info->eb, info->in_extra, &promptw, &cpromptw);
-
-    ssize_t active_promptw = (row == 0 ? promptw : cpromptw);
-    ssize_t current_pos = active_promptw + row_len;
     ssize_t right_text_width = info->eb->inline_right_width;
     if (right_text_width <= 0 && info->eb->inline_right_text[0] != '\0') {
         right_text_width = (ssize_t)strlen(info->eb->inline_right_text);
@@ -1850,16 +1845,16 @@ static bool edit_refresh_rows_iter(const char* s, ssize_t row, ssize_t row_start
              (tty_is_utf8(info->env->tty) || (uint8_t)info->env->line_wrap_marker[0] < 0x80));
         // A terminal with delayed wrapping keeps its cursor on the last cell of a full
         // row. Erasing from there would erase the last input character or wrap marker.
+        const ssize_t content_width = startw + str_column_width_n(s + row_start, row_len);
         const bool row_fills_terminal =
-            (startw + str_column_width_n(s + row_start, row_len) +
-                 (show_wrap_marker ? info->env->line_wrap_marker_width : 0) >=
+            (content_width + (show_wrap_marker ? info->env->line_wrap_marker_width : 0) >=
              info->eb->termw);
         const bool should_attempt_inline_right =
             (!info->in_extra && info->eb->inline_right_text != NULL && row == inline_right_row &&
              !row_fills_terminal);
 
         if (should_attempt_inline_right) {
-            edit_render_inline_right_prompt(info, row, row_len);
+            edit_render_inline_right_prompt(info, row, content_width);
         }
 
         if (show_wrap_marker) {

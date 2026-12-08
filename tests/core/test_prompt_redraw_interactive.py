@@ -32,7 +32,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from test_agent_mode_interactive import PROMPT_INPUT_START, Session
+from test_agent_mode_interactive import COMMAND_OUTPUT_END, PROMPT_INPUT_START, Session
 
 SYNC_UPDATE_BEGIN = b"\x1b[?2026h"
 SYNC_UPDATE_END = b"\x1b[?2026l"
@@ -83,8 +83,11 @@ def check_git_prompt(binary: str, root: Path, dirty: bool) -> None:
     (root / ".cjshrc").write_text(
         f"export PATH={shlex.quote(str(root))}:$PATH\n"
         "PS1='GIT-HEADER\\ngit \\g> '\n"
+        "unset RPROMPT RPS1_FINAL\n"
+        "RPS1='LIVE-RIGHT'\n"
+        "PS1_FINAL='final> '\n"
     )
-    session = Session(binary, str(root), cwd=str(repo), prompt_vars=True)
+    session = Session(binary, str(root), cwd=str(repo), prompt_vars=True, columns=80)
     try:
         session.wait_for(PROMPT_INPUT_START)
         session.wait_for_normalized(b"(redraw-test)")
@@ -94,6 +97,17 @@ def check_git_prompt(binary: str, root: Path, dirty: bool) -> None:
         session.wait_for_file(str(done))
         if dirty:
             assert_synchronized_redraw(session, "✗".encode(), start)
+            session.paste("echo café".encode())
+            row = "git git:(redraw-test) ✗ > echo café".ljust(80 - len("LIVE-RIGHT"))
+            session.wait_for_normalized((row + "LIVE-RIGHT").encode(), start=start)
+            start = len(session.output)
+            session.write(b"\r")
+            session.wait_for_next_prompt(start)
+            final = session.output.index(b"final>", start)
+            end = session.output.index(COMMAND_OUTPUT_END, final)
+            if b"LIVE-RIGHT" in session.output[final:end]:
+                raise AssertionError("The submitted line retained the active right prompt.")
+            session.wait_for(b"LIVE-RIGHT", start=end)
         else:
             session.pump(0.25)
             if b"GIT-HEADER" in session.output[start:] or b"\r\x1b[K" in session.output[start:]:
