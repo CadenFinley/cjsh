@@ -57,6 +57,19 @@ check() {
     done
 }
 
+# Assignments come only from words that the parser reads as assignments, never
+# from the text that an expansion produces.
+check "an expanded word is not an assignment" "127|unset" \
+    'cmd="PWNED=yes"; "$cmd" 2>/dev/null; echo "$?|${PWNED-unset}"' "file stdin command"
+check "an expanded array assignment is not an assignment" "127|unset" \
+    'cmd="a=(1 2)"; $cmd 2>/dev/null; echo "$?|${a-unset}"' "file stdin command"
+check "command does not expand an assignment operand again" "127|unset" \
+    "SECRET=s; command FOO='\$SECRET' 2>/dev/null; echo \"\$?|\${FOO-unset}\"" "file stdin command"
+printf '#!/bin/sh\necho ran\n' > "$work/run=me"
+chmod +x "$work/run=me"
+check "a command path that contains = runs" "ran" \
+    "cd '$work' && ./run=me" "file stdin command"
+
 check "quoted command word tilde prefixes" "[~][~][~]" \
     "printf '[%s][%s][%s]' \\~ '~' \"~\"" "file stdin command"
 check "quoted username in command word tilde prefixes" \
