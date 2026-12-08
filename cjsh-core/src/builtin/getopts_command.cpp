@@ -37,6 +37,7 @@
 #include "error_out.h"
 #include "flags.h"
 #include "interpreter.h"
+#include "parser_utils.h"
 #include "readonly_command.h"
 #include "shell.h"
 #include "shell_env.h"
@@ -103,6 +104,10 @@ int getopts_parse(const std::vector<std::string>& args, Shell* shell) {
 
     const std::string& optstring = args[1];
     const std::string& name = args[2];
+    if (!is_valid_identifier(name)) {
+        print_error({ErrorType::INVALID_ARGUMENT, "getopts", name + ": invalid identifier", {}});
+        return 2;
+    }
 
     std::vector<std::string> argv_list;
     if (args.size() > 3) {
@@ -170,19 +175,22 @@ int getopts_parse(const std::vector<std::string>& args, Shell* shell) {
         optind++;
         set_special_var(shell, "OPTIND", optind);
         (void)cjsh_env::set_shell_variable_value("GETOPTS_POS", "1");
-        return getopts_command(args, shell);
+        return getopts_parse(args, shell);
     }
 
     char opt = current_arg[static_cast<size_t>(char_index)];
     char_index++;
 
     const bool silent_errors = !optstring.empty() && optstring.front() == ':';
-    const size_t opt_pos = optstring.find(opt);
+    const size_t opt_pos = opt == ':' ? std::string::npos : optstring.find(opt);
     if (opt_pos == std::string::npos) {
         set_special_var(shell, name, "?", true);
 
-        std::string optarg_val(1, opt);
-        set_special_var(shell, "OPTARG", optarg_val);
+        if (silent_errors) {
+            set_special_var(shell, "OPTARG", std::string(1, opt));
+        } else {
+            unset_special_var(shell, "OPTARG");
+        }
 
         if (char_index >= static_cast<int>(current_arg.size())) {
             optind++;
@@ -198,7 +206,7 @@ int getopts_parse(const std::vector<std::string>& args, Shell* shell) {
 
         print_error(
             {ErrorType::INVALID_ARGUMENT, "getopts", std::string("illegal option -- ") + opt, {}});
-        return 1;
+        return 0;
     }
 
     std::string opt_val(1, opt);
@@ -226,7 +234,7 @@ int getopts_parse(const std::vector<std::string>& args, Shell* shell) {
                                  std::string("option requires an argument -- ") + opt,
                                  {}});
                     set_special_var(shell, name, "?", true);
-                    set_special_var(shell, "OPTARG", opt_val);
+                    unset_special_var(shell, "OPTARG");
                 }
                 set_special_var(shell, "OPTIND", optind);
                 (void)cjsh_env::set_shell_variable_value("GETOPTS_POS", "1");

@@ -223,8 +223,7 @@ int echo_command(const std::vector<std::string>& args) {
     bool posixly_correct = cjsh_env::shell_variable_is_set("POSIXLY_CORRECT");
     bool allow_options = !posixly_correct || (args.size() > 1 && args[1] == "-n");
 
-    bool redirect_to_stderr = !args.empty() && args.back() == ">&2";
-    size_t args_end = redirect_to_stderr ? args.size() - 1 : args.size();
+    const size_t args_end = args.size();
 
     size_t arg_idx = 1;
 
@@ -235,7 +234,7 @@ int echo_command(const std::vector<std::string>& args) {
         }
     }
 
-    std::ostream& out = redirect_to_stderr ? std::cerr : std::cout;
+    std::ostream& out = std::cout;
     bool first = true;
 
     while (arg_idx < args_end) {
@@ -260,8 +259,6 @@ int echo_command(const std::vector<std::string>& args) {
         out << '\n';
     }
 
-    if (!redirect_to_stderr) {
-        (void)out.flush();
-    }
+    (void)out.flush();
     return 0;
 }

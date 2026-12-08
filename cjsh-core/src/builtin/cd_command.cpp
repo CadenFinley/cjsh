@@ -187,6 +187,27 @@ std::string normalize_logical_directory(const std::filesystem::path& path) {
     return normalized;
 }
 
+bool logical_components_exist(const std::filesystem::path& path) {
+    std::filesystem::path prefix = path.root_path();
+    for (const auto& component : path.relative_path()) {
+        if (component == ".") {
+            continue;
+        }
+        if (component == "..") {
+            std::error_code error;
+            if (!std::filesystem::is_directory(prefix, error) || error) {
+                return false;
+            }
+            if (prefix.has_relative_path()) {
+                prefix = prefix.parent_path();
+            }
+            continue;
+        }
+        prefix /= component;
+    }
+    return true;
+}
+
 }  // namespace
 
 int change_directory(const std::string& dir, std::string& current_directory,
@@ -226,6 +247,19 @@ int change_directory(const std::string& dir, std::string& current_directory,
             ErrorInfo error = {
                 ErrorType::FILE_NOT_FOUND, "cd", requested_dir + ": no such file or directory", {}};
             print_error(error);
+            return 1;
+        }
+
+        if (logical_mode && !logical_components_exist(dir_path)) {
+            std::vector<std::string> suggestions;
+            if (shell && shell->get_interactive_mode() && config::smart_cd_enabled &&
+                config::error_suggestions_enabled && !config::minimal_mode &&
+                !config::secure_mode && !config::is_posix_mode()) {
+                suggestions =
+                    suggestion_utils::generate_cd_suggestions(requested_dir, current_directory);
+            }
+            print_error({ErrorType::FILE_NOT_FOUND, "cd",
+                         requested_dir + ": no such file or directory", suggestions});
             return 1;
         }
 

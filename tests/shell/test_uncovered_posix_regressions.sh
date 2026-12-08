@@ -36,6 +36,8 @@ echo "Test: uncovered POSIX regressions..."
 
 TESTS_PASSED=0
 TESTS_FAILED=0
+TEST_DIR=$(mktemp -d)
+trap 'rm -rf "$TEST_DIR"' EXIT HUP INT TERM
 
 pass_test() {
     printf 'PASS: %s\n' "$1"
@@ -113,6 +115,61 @@ expect_output "arithmetic logical operators short-circuit side effects" \
 expect_output "quoted case metacharacters remain literal" \
     'value=abc; case $value in "*") echo bad;; *) echo good;; esac' \
     'good'
+
+"$CJSH_PATH" --secure -c "echo '>&2'" >"$TEST_DIR/echo.out" 2>"$TEST_DIR/echo.err"
+if [ "$(cat "$TEST_DIR/echo.out")" = '>&2' ] && [ ! -s "$TEST_DIR/echo.err" ]; then
+    pass_test "echo treats >&2 as a literal stdout operand"
+else
+    fail_test "echo literal operand streams (out='$(cat "$TEST_DIR/echo.out")', err='$(cat "$TEST_DIR/echo.err")')"
+fi
+
+expect_output "command -v finds functions, aliases, and keywords" \
+    "f() { :; }; alias a='echo hi'; alias echo='echo hi'; command -v f a if echo" \
+    "f
+alias a='echo hi'
+if
+alias echo='echo hi'"
+
+expect_output "command without operands succeeds" 'command' ''
+expect_output "command -v without names succeeds" 'command -v' ''
+
+expect_output "getopts continues after an invalid option" \
+    'set -- -xb; while getopts b opt 2>/dev/null; do printf "%s:%s:%s\\n" "$opt" "$OPTIND" "${OPTARG-unset}"; done' \
+    '?:1:unset
+b:2:unset'
+
+getopts_status=$("$CJSH_PATH" --secure -c 'getopts a bad-name -a' >/dev/null 2>&1; echo $?)
+if [ "$getopts_status" = 2 ]; then
+    pass_test "getopts rejects an invalid result name"
+else
+    fail_test "getopts invalid result name status (got $getopts_status)"
+fi
+
+cd_status_output=$("$CJSH_PATH" --secure -c "cd '$TEST_DIR/missing/..'; printf 'status=%s' \$?" 2>/dev/null)
+if [ "$cd_status_output" = 'status=1' ]; then
+    pass_test "cd checks missing components before logical normalization"
+else
+    fail_test "cd missing-component status (got '$cd_status_output')"
+fi
+
+alias_output=$("$CJSH_PATH" --secure -c "alias a=\"x'y\"; alias -p a" 2>/dev/null)
+if [ "$alias_output" = "alias a='x'\\''y'" ]; then
+    pass_test "alias -p quotes apostrophes"
+else
+    fail_test "alias -p apostrophe quoting (got '$alias_output')"
+fi
+
+for fc_case in 'fc -l -1' 'fc -e - 1'; do
+    fc_output=$("$CJSH_PATH" --secure -c "$fc_case" 2>&1)
+    case "$fc_output" in
+        *"Saved history requires an interactive shell"*)
+            pass_test "$fc_case accepts its history offset and editor operand"
+            ;;
+        *)
+            fail_test "$fc_case argument parsing (got '$fc_output')"
+            ;;
+    esac
+done
 
 expect_output "brace group works on the right side of a pipeline" \
     'printf "yes\n" | { read value; echo "got:$value"; }' \

@@ -156,6 +156,7 @@ int pwd_command(const std::vector<std::string>& args) {
         return 0;
     }
 
+    const int cwd_errno = errno;
     std::string fallback = cjsh_filesystem::safe_current_directory();
     if (!fallback.empty()) {
         std::cout << fallback << '\n';
@@ -163,7 +164,7 @@ int pwd_command(const std::vector<std::string>& args) {
         return 0;
     }
 
-    const auto error_text = std::system_category().message(errno);
+    const auto error_text = std::system_category().message(cwd_errno);
     print_error(
         {ErrorType::RUNTIME_ERROR, "pwd", "cannot determine current directory: " + error_text, {}});
     return 1;

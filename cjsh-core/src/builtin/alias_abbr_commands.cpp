@@ -40,6 +40,7 @@
 #include "error_out.h"
 #include "parser_utils.h"
 #include "shell.h"
+#include "shell_env.h"
 
 namespace {
 
@@ -52,7 +53,8 @@ void print_named_mapping(const Mapping& mapping, const std::string& command_name
     }
 
     for (const auto& [name, value] : mapping) {
-        std::cout << command_name << " " << name << "='" << value << "'" << '\n';
+        std::cout << command_name << " " << name << "=" << cjsh_env::quote_shell_value(value)
+                  << '\n';
     }
 }
 
@@ -77,7 +79,8 @@ bool assign_or_print_named_entries(const std::vector<std::string>& args, size_t 
 
         auto it = mapping.find(args[i]);
         if (it != mapping.end()) {
-            std::cout << command_name << " " << it->first << "='" << it->second << "'" << '\n';
+            std::cout << command_name << " " << it->first << "="
+                      << cjsh_env::quote_shell_value(it->second) << '\n';
         } else {
             print_error(
                 {ErrorType::UNKNOWN_ERROR, command_name, args[i] + ": not found", not_found_hints});
@@ -147,7 +150,8 @@ int alias_command(const std::vector<std::string>& args, Shell* shell) {
         for (size_t i = start_index; i < args.size(); ++i) {
             auto it = aliases.find(args[i]);
             if (it != aliases.end()) {
-                std::cout << "alias " << it->first << "='" << it->second << "'" << '\n';
+                std::cout << "alias " << it->first << "=" << cjsh_env::quote_shell_value(it->second)
+                          << '\n';
             } else {
                 print_error({ErrorType::UNKNOWN_ERROR, "alias", args[i] + ": not found", {}});
                 all_successful = false;

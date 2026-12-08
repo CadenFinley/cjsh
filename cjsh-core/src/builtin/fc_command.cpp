@@ -33,6 +33,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstddef>
 #include <cstdlib>
 #include <filesystem>
 #include <iomanip>
@@ -209,6 +210,10 @@ std::string get_editor() {
 
 int edit_and_execute_content(const std::string& initial_content, const std::string& editor,
                              Shell* shell) {
+    if (editor == "-") {
+        return shell->execute(initial_content);
+    }
+
     (void)cjsh_filesystem::initialize_cjsh_directories();
     std::filesystem::path temp_dir = cjsh_filesystem::g_cjsh_cache_path();
     if (temp_dir.empty()) {
@@ -363,10 +368,26 @@ int fc_command(const std::vector<std::string>& args, Shell* shell) {
     std::optional<size_t> first_idx;
     std::optional<size_t> last_idx;
 
+    std::vector<std::string> parsed_args = args;
+    for (size_t i = 1; i < parsed_args.size(); ++i) {
+        if ((parsed_args[i] == "-e" || parsed_args[i] == "-c") && i + 1 < parsed_args.size()) {
+            ++i;
+            continue;
+        }
+        const std::string& arg = parsed_args[i];
+        if (arg.size() > 1 && arg[0] == '-' &&
+            std::isdigit(static_cast<unsigned char>(arg[1])) != 0 &&
+            std::all_of(arg.begin() + 1, arg.end(),
+                        [](unsigned char c) { return std::isdigit(c) != 0; })) {
+            parsed_args.insert(parsed_args.begin() + static_cast<std::ptrdiff_t>(i), "--");
+            break;
+        }
+    }
+
     size_t start_index = 1;
     std::vector<BuiltinParsedShortOption> parsed_options;
     const bool options_ok = builtin_parse_short_options_ex(
-        args, start_index, "fc",
+        parsed_args, start_index, "fc",
         [](char option) {
             return option == 'l' || option == 'n' || option == 'r' || option == 'e' ||
                    option == 's' || option == 'c';
@@ -403,11 +424,11 @@ int fc_command(const std::vector<std::string>& args, Shell* shell) {
     }
 
     size_t i = start_index;
-    while (i < args.size()) {
-        const std::string& arg = args[i];
+    while (i < parsed_args.size()) {
+        const std::string& arg = parsed_args[i];
 
         if (arg == "--command") {
-            if (i + 1 >= args.size()) {
+            if (i + 1 >= parsed_args.size()) {
                 print_error({ErrorType::INVALID_ARGUMENT,
                              "fc",
                              "--command requires a command string argument",
@@ -415,9 +436,11 @@ int fc_command(const std::vector<std::string>& args, Shell* shell) {
                 return 1;
             }
             command_mode = true;
-            initial_command = args[i + 1];
+            initial_command = parsed_args[i + 1];
             i += 2;
-        } else if (!arg.empty() && arg[0] == '-') {
+        } else if (!arg.empty() && arg[0] == '-' &&
+                   (substitute_mode || arg.size() < 2 ||
+                    std::isdigit(static_cast<unsigned char>(arg[1])) == 0)) {
             print_error({ErrorType::INVALID_ARGUMENT, "fc", "Unknown option: " + arg, {}});
             return 1;
         } else {
@@ -478,10 +501,10 @@ int fc_command(const std::vector<std::string>& args, Shell* shell) {
     int last = -1;
 
     if (first_idx.has_value()) {
-        if (!parse_history_index(args[*first_idx], entries.size(), first)) {
+        if (!parse_history_index(parsed_args[*first_idx], entries.size(), first)) {
             print_error({ErrorType::INVALID_ARGUMENT,
                          "fc",
-                         "Invalid history index: " + args[*first_idx],
+                         "Invalid history index: " + parsed_args[*first_idx],
                          {}});
             return 1;
         }
@@ -506,10 +529,10 @@ int fc_command(const std::vector<std::string>& args, Shell* shell) {
     }
 
     if (last_idx.has_value()) {
-        if (!parse_history_index(args[*last_idx], entries.size(), last)) {
+        if (!parse_history_index(parsed_args[*last_idx], entries.size(), last)) {
             print_error({ErrorType::INVALID_ARGUMENT,
                          "fc",
-                         "Invalid history index: " + args[*last_idx],
+                         "Invalid history index: " + parsed_args[*last_idx],
                          {}});
             return 1;
         }

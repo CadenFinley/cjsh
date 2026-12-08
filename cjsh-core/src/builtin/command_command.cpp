@@ -55,14 +55,6 @@ int command_command(const std::vector<std::string>& args, Shell* shell) {
         return 0;
     }
 
-    if (args.size() < 2) {
-        print_error({ErrorType::INVALID_ARGUMENT,
-                     "command",
-                     "missing command operand",
-                     {"Usage: command [-pVv] COMMAND [ARG ...]"}});
-        return 2;
-    }
-
     bool use_default_path = false;
     bool describe_command = false;
     bool verbose_description = false;
@@ -89,65 +81,72 @@ int command_command(const std::vector<std::string>& args, Shell* shell) {
     }
 
     if (start_index >= args.size()) {
-        print_error({ErrorType::INVALID_ARGUMENT,
-                     "command",
-                     "missing command operand",
-                     {"Usage: command [-pVv] COMMAND [ARG ...]"}});
-        return 2;
+        return 0;
     }
 
-    const std::string& command_name = args[start_index];
     // -p swaps PATH for the lookup and restores it.
     // shortcut: a readonly PATH is never swapped, so -p searches it; search the default
     // path directly if that matters.
     const bool swap_path = use_default_path && !readonly_manager_is_declared("PATH");
 
     if (describe_command || verbose_description) {
-        if (command_lookup::is_shell_builtin(command_name, shell)) {
-            if (verbose_description) {
-                std::cout << command_name << " is a shell builtin\n";
+        int status = 0;
+        for (size_t i = start_index; i < args.size(); ++i) {
+            const std::string& command_name = args[i];
+            const auto resolution = command_lookup::resolve_command(command_name, shell);
+            const char* kind = nullptr;
+            if (resolution.has_alias) {
+                kind = "alias";
+            } else if (resolution.has_function) {
+                kind = "function";
+            } else if (resolution.is_builtin) {
+                kind = "shell builtin";
+            } else if (resolution.is_keyword) {
+                kind = "shell keyword";
+            }
+            if (kind != nullptr) {
+                if (verbose_description) {
+                    std::cout << command_name << " is a " << kind << '\n';
+                } else if (resolution.has_alias) {
+                    std::cout << "alias " << command_name << "="
+                              << cjsh_env::quote_shell_value(resolution.alias_value) << '\n';
+                } else {
+                    std::cout << command_name << '\n';
+                }
+                continue;
+            }
+
+            std::optional<std::string> saved_path;
+            if (swap_path) {
+                if (cjsh_env::shell_variable_is_set("PATH")) {
+                    saved_path = cjsh_env::get_shell_variable_value("PATH");
+                }
+                (void)cjsh_env::set_shell_variable_value("PATH", "/usr/bin:/bin");
+            }
+            const std::string full_path = cjsh_filesystem::find_executable_in_path(command_name);
+            if (swap_path) {
+                if (saved_path) {
+                    (void)cjsh_env::set_shell_variable_value("PATH", *saved_path);
+                } else {
+                    (void)cjsh_env::unset_shell_variable_value("PATH");
+                }
+            }
+            if (full_path.empty()) {
+                status = 1;
+                if (verbose_description) {
+                    print_error({ErrorType::UNKNOWN_ERROR,
+                                 ErrorSeverity::ERROR,
+                                 "command",
+                                 command_name + ": not found",
+                                 {}});
+                }
+            } else if (verbose_description) {
+                std::cout << command_name << " is " << full_path << '\n';
             } else {
-                std::cout << command_name << "\n";
-            }
-            return 0;
-        }
-
-        std::optional<std::string> saved_path;
-        if (swap_path) {
-            if (cjsh_env::shell_variable_is_set("PATH")) {
-                saved_path = cjsh_env::get_shell_variable_value("PATH");
-            }
-
-            (void)cjsh_env::set_shell_variable_value("PATH", "/usr/bin:/bin");
-        }
-
-        const std::string full_path = cjsh_filesystem::find_executable_in_path(command_name);
-
-        if (swap_path) {
-            if (saved_path) {
-                (void)cjsh_env::set_shell_variable_value("PATH", *saved_path);
-            } else {
-                (void)cjsh_env::unset_shell_variable_value("PATH");
+                std::cout << full_path << '\n';
             }
         }
-
-        if (!full_path.empty()) {
-            if (verbose_description) {
-                std::cout << command_name << " is " << full_path << "\n";
-            } else {
-                std::cout << full_path << "\n";
-            }
-            return 0;
-        }
-
-        if (verbose_description) {
-            print_error({ErrorType::UNKNOWN_ERROR,
-                         ErrorSeverity::ERROR,
-                         "command",
-                         command_name + ": not found",
-                         {}});
-        }
-        return 1;
+        return status;
     }
 
     if (shell == nullptr) {
@@ -166,7 +165,7 @@ int command_command(const std::vector<std::string>& args, Shell* shell) {
         (void)cjsh_env::set_shell_variable_value("PATH", "/usr/bin:/bin");
     }
 
-    RegularBuiltinScope regular_scope(command_name);
+    RegularBuiltinScope regular_scope(args[start_index]);
     int exit_code =
         shell->execute_prepared_command({exec_args, std::move(exec_args), {}, std::nullopt});
 
