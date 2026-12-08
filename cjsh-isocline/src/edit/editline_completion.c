@@ -338,8 +338,9 @@ static void edit_refresh_completion_auto_menu(ic_env_t* env, editor_t* eb, bool 
     const char* more = (count >= IC_MAX_COMPLETIONS_TO_TRY ? " (more available)" : "");
     char header[192];
     (void)snprintf(header, sizeof(header), "[ic-info]Completions%s[/]\n", more);
-    const ssize_t reserved_rows = input_rows + edit_menu_rendered_rows(env, eb, header) +
-                                  edit_menu_rendered_rows(env, eb, footer) + 1;
+    const ssize_t header_rows = edit_menu_rendered_rows(env, eb, header);
+    const ssize_t reserved_rows =
+        input_rows + header_rows + edit_menu_rendered_rows(env, eb, footer) + 1;
     const ssize_t available =
         edit_menu_available_lines(env, eb, reserved_rows, 1, env->completion_menu_max_line_count,
                                   eb->completion_menu_maximized);
@@ -351,7 +352,7 @@ static void edit_refresh_completion_auto_menu(ic_env_t* env, editor_t* eb, bool 
         width = max_width;
     }
 
-    eb->completion_auto_menu_header_rows = edit_menu_rendered_rows(env, eb, header);
+    eb->completion_auto_menu_header_rows = header_rows;
     eb->completion_auto_menu_item_rows = visible;
     (void)sbuf_append(eb->extra, header);
     const ssize_t items_start = sbuf_len(eb->extra);
@@ -664,7 +665,10 @@ static void edit_completion_menu(ic_env_t* env, editor_t* eb, bool more_availabl
     ssize_t last_header_rows = 1;
     ssize_t count_displayed = count;
     code_t c = 0;
+    ssize_t max_display_width;
 
+measure_candidates:
+    max_display_width = edit_completions_max_width(env, count, IC_LARGE_MENU_SOURCE_LIMIT);
 again:
     sbuf_clear(eb->extra);
     scrollbar.rows = 0;
@@ -714,15 +718,12 @@ again:
         goto again;
     }
 
-    ssize_t twidth = edit_menu_content_width(env) + 1;
-    ssize_t colwidth = -1;
-    ssize_t visible_count = 0;
-    ssize_t max_display_width =
-        edit_completions_max_width(env, count_displayed, IC_LARGE_MENU_SOURCE_LIMIT);
-    colwidth = max_display_width + 6;  // extra space for prefix arrow and padding
-    if (colwidth > twidth - 2) {
-        colwidth = (twidth > 2 ? twidth - 2 : colwidth);
+    const ssize_t max_width = edit_menu_content_width(env) - 1;
+    ssize_t colwidth = max_display_width + 6;  // Allow space for the arrow and padding.
+    if (max_width > 0 && colwidth > max_width) {
+        colwidth = max_width;
     }
+    ssize_t visible_count = 0;
 
     ssize_t total_rows = count_displayed;
     if (total_rows <= 0) {
@@ -1009,7 +1010,7 @@ read_key:
             c = 0;
             goto cleanup;
         }
-        goto again;
+        goto measure_candidates;
     } else if (c == KEY_DEL) {
         edit_delete_char(env, eb);
         if (!edit_recompute_completion_list(env, eb, &count, &more_available, &selected,
@@ -1019,7 +1020,7 @@ read_key:
             c = 0;
             goto cleanup;
         }
-        goto again;
+        goto measure_candidates;
     } else if (!code_is_virt_key(c) || c == ' ') {
         bool inserted = false;
         char chr = 0;
@@ -1039,7 +1040,7 @@ read_key:
                 c = 0;
                 goto cleanup;
             }
-            goto again;
+            goto measure_candidates;
         }
     } else if (c == KEY_PAGEDOWN) {
         c = 0;
@@ -1055,6 +1056,7 @@ read_key:
             if (count < prev_count && scroll_offset > 0 && scroll_offset >= count) {
                 scroll_offset = (count > 0 ? count - 1 : 0);
             }
+            goto measure_candidates;
         } else if (last_rows_visible > 0) {
             (void)edit_menu_page_down(env, count_displayed, last_rows_visible,
                                       last_max_scroll_offset, &scroll_offset, &selected);

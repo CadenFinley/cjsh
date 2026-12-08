@@ -1681,7 +1681,9 @@ def assert_menu_viewports(binary: str) -> None:
             actions += [("send", reopen), ("wait", marker), ("idle", 0.1)]
 
         def viewport_ready(output):
-            render = normalize_terminal_output(output).rsplit(marker, 1)[-1]
+            # Parse the latest frame so the test can drain the PTY during rapid scrolling.
+            start = max(0, output.rfind(marker))
+            render = normalize_terminal_output(output[start:]).rsplit(marker, 1)[-1]
             entries = [int(value) for value in re.findall(r"^[ →>]+entry(\d{3})", render, re.M)]
             selection = re.search(r"^[→>] entry(\d{3})", render, re.M)
             return (

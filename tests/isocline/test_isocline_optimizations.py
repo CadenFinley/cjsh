@@ -72,6 +72,14 @@ def main(binary: str) -> None:
         "external update",
     )
 
+    pty_tests.run_resize_case(
+        binary, "completion_menu_width",
+        [("send", b"x\t"), ("wait", "xb"),
+         ("send", b"y"), ("wait", "xy-long-candidate"),
+         ("resize", 80), ("wait", "xy-long-candidate-with-a-visible-ending")],
+        initial_cols=32, return_after_actions=True,
+    )
+
     timed_history_cases = [
         (
             "history_cache_repeated_navigation",

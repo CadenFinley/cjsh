@@ -59,7 +59,7 @@ static ssize_t edit_menu_content_width(ic_env_t* env) {
     return (width > 0 ? width : 1);
 }
 
-static ssize_t edit_menu_item_rows(stringbuf_t* text, ssize_t width, ssize_t marker_width) {
+static ssize_t edit_menu_text_rows(stringbuf_t* text, ssize_t width, ssize_t marker_width) {
     return sbuf_for_each_row(text, width, 0, 0, marker_width, NULL, NULL, NULL) -
            (sbuf_ends_with_newline(text) ? 1 : 0);
 }
@@ -732,13 +732,8 @@ static ssize_t edit_menu_rendered_rows(ic_env_t* env, editor_t* eb, const char* 
     }
 
     bbcode_append(env->bbcode, text, rendered, NULL);
-    rowcol_t rc_dummy;
-    memset(&rc_dummy, 0, sizeof(rc_dummy));
-    ssize_t rows = sbuf_get_rc_at_pos(rendered, term_get_width(env->term), 0, 0,
-                                      env->line_wrap_marker_width, sbuf_len(rendered), &rc_dummy);
-    if (sbuf_ends_with_newline(rendered) && rows > 0) {
-        rows--;
-    }
+    const ssize_t rows =
+        edit_menu_text_rows(rendered, term_get_width(env->term), env->line_wrap_marker_width);
     sbuf_free(rendered);
     return (rows > 0 ? rows : 1);
 }
@@ -949,7 +944,7 @@ static void edit_menu_append_scrollbar(ic_env_t* env, editor_t* eb, edit_scrollb
     const bool trailing_newline = sbuf_ends_with_newline(plain);
     // Also respect the renderer's margin for a custom, wider wrap marker.
     bar->column = content_width;
-    bar->rows = edit_menu_item_rows(plain, content_width + 1, 1);
+    bar->rows = edit_menu_text_rows(plain, content_width + 1, 1);
     edit_scrollbar_layout(bar, bar->rows, window->display_count, window->max_scroll,
                           window->scroll_offset);
 
@@ -1180,14 +1175,14 @@ static ssize_t edit_menu_prepare_multiline_preview(ic_env_t* env, stringbuf_t* p
 
     ssize_t width = term_get_width(env->term);
     ssize_t marker_width = env->line_wrap_marker_width;
-    ssize_t rows = edit_menu_item_rows(plain, width, marker_width);
+    ssize_t rows = edit_menu_text_rows(plain, width, marker_width);
     const ssize_t content_width = edit_menu_content_width(env);
     if (env->show_scrollbars && content_width >= 4 && item_count > 1 &&
         rows > max_rows - (item_count - 1)) {
         // Use the same width as the scrollbar renderer when the items need to scroll.
         width = content_width + 1;
         marker_width = 1;
-        rows = edit_menu_item_rows(plain, width, marker_width);
+        rows = edit_menu_text_rows(plain, width, marker_width);
     }
 
     if (command_max_rows < (size_t)max_rows && rows > (ssize_t)command_max_rows) {
@@ -1206,7 +1201,7 @@ static ssize_t edit_menu_prepare_multiline_preview(ic_env_t* env, stringbuf_t* p
         sbuf_clear(plain);
         attrbuf_clear(attrs);
         bbcode_append(env->bbcode, sbuf_string(preview), plain, attrs);
-        rows = edit_menu_item_rows(plain, width, marker_width);
+        rows = edit_menu_text_rows(plain, width, marker_width);
     }
 
     if (rows > max_rows) {

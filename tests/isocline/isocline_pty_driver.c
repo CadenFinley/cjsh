@@ -57,6 +57,7 @@ typedef enum completion_mode_e {
     COMPLETION_MODE_NONE = 0,
     COMPLETION_MODE_SINGLE,
     COMPLETION_MODE_DUAL,
+    COMPLETION_MODE_WIDTH,
     COMPLETION_MODE_MANY,
     COMPLETION_MODE_MANY_MULTILINE,
     COMPLETION_MODE_MANY_MULTILINE_REPLACEMENT,
@@ -286,6 +287,12 @@ static void pty_completion_word_provider(ic_completion_env_t* cenv, const char* 
     if (g_completion_mode == COMPLETION_MODE_SINGLE) {
         static const char* single_words[] = {"hello", NULL};
         (void)ic_add_completions(cenv, prefix, single_words);
+        return;
+    }
+    if (g_completion_mode == COMPLETION_MODE_WIDTH) {
+        const char* short_items[] = {"xa", "xb", NULL};
+        const char* long_items[] = {"xy-long-candidate-with-a-visible-ending", "xyb", NULL};
+        (void)ic_add_completions(cenv, prefix, strcmp(prefix, "x") == 0 ? short_items : long_items);
         return;
     }
     if (g_completion_mode == COMPLETION_MODE_DUAL) {
@@ -983,6 +990,9 @@ static int run_case(const char* scenario) {
             "terminal-line-01\nterminal-line-02\nterminal-line-03\nterminal-line-04\n"
             "terminal-line-05";
         (void)ic_set_multiline_max_line_count(15);
+    } else if (strcmp(scenario, "completion_menu_width") == 0) {
+        g_completion_mode = COMPLETION_MODE_WIDTH;
+        ic_set_default_completer(pty_completion_dispatcher, NULL);
     } else if (strcmp(scenario, "completion_midline_single") == 0) {
         initial_input = "say he";
         g_completion_mode = COMPLETION_MODE_SINGLE;
