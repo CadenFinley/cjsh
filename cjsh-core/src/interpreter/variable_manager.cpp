@@ -660,6 +660,11 @@ VariableManager::VariableLookup VariableManager::lookup_variable(const std::stri
     if (lookup_depth_ > 64) {
         return {};
     }
+    // LINENO is the line of the command that runs now, as POSIX requires.
+    if (name == "LINENO") {
+        return {include_value ? std::to_string(ActiveLineScope::current_line()) : std::string{},
+                true};
+    }
     const std::string var_name = resolve_nameref_reference(name);
     ParsedArrayReference parsed;
     const bool indexed = var_name.find('[') != std::string::npos &&

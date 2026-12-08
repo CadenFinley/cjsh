@@ -247,6 +247,12 @@ void setup_environment_variables(const char* argv0) {
     } else {
         env_vars().insert_or_assign("PPID", parent_pid);
     }
+    // POSIX: OPTIND is 1 when the shell starts, whatever the environment held.
+    if (getenv("OPTIND") != nullptr) {
+        (void)setenv("OPTIND", "1", 1);
+    } else {
+        env_vars().insert_or_assign("OPTIND", "1");
+    }
 
     // account lookup only supplies missing identity fields. inherited empty user
     // labels are intentional, while an empty HOME still needs the account default.

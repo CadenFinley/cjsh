@@ -156,6 +156,22 @@ else
     FAILED=$((FAILED + 1))
 fi
 
+# LINENO follows the running command, OPTIND starts at 1, and times prints the
+# shell's and its children's times on two lines (POSIX).
+printf 'echo "$LINENO"\n\necho "$LINENO ${OPTIND-unset}"\nf() {\n  echo "$LINENO"\n}\nf\ntimes | wc -l | tr -d " "\n' > "$work/lineno.sh"
+for dialect in "" --posix; do
+    actual=$(OPTIND=9 "$CJSH_PATH" --no-config $dialect "$work/lineno.sh" 2>&1)
+    if [ "$actual" = "1
+3 1
+5
+2" ]; then
+        PASSED=$((PASSED + 1))
+    else
+        printf 'FAIL: LINENO, OPTIND, and times (%s) produced <%s>\n' "${dialect:-native}" "$actual"
+        FAILED=$((FAILED + 1))
+    fi
+done
+
 # A nameref cycle longer than the resolver follows, and a subscript that names its
 # own nameref, must end with a warning instead of a stack overflow (native only).
 actual=$("$CJSH_PATH" --no-config -c 'i=0; while [ $i -lt 70 ]; do declare -n n$i=n$(( (i + 1) % 70 )); i=$((i + 1)); done; unset n0; n1=x; declare -A A; declare -n r='"'"'A[$r]'"'"'; printf "ok[%s]" "$r"' 2>/dev/null)

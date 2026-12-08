@@ -78,7 +78,8 @@ int times_command(const std::vector<std::string>& args) {
         return oss.str();
     };
 
-    std::cout << format_time(user_time) << " " << format_time(system_time) << " "
+    // POSIX: the shell's times on the first line, its children's on the second.
+    std::cout << format_time(user_time) << " " << format_time(system_time) << '\n'
               << format_time(child_user_time) << " " << format_time(child_system_time) << '\n';
 
     return 0;
