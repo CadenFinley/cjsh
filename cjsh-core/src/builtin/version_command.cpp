@@ -41,7 +41,7 @@
 #endif
 
 #ifndef CJSH_VERSION_BASE
-#define CJSH_VERSION_BASE "0.0.0"
+#define CJSH_VERSION_BASE ""
 #endif
 
 #ifndef CJSH_BUILD_ARCH
@@ -54,10 +54,17 @@
 #define CJSH_GIT_HASH "unknown"
 #endif
 
-std::string get_version() {
-    static std::string cached_version =
+namespace {
+constexpr bool kHasVersion = CJSH_VERSION_BASE[0] != '\0';
+}  // namespace
+
+std::string get_version(bool include_prefix) {
+    if (!kHasVersion) {
+        return "dev (no version found)";
+    }
+    static const std::string cached_version =
         std::string(CJSH_VERSION_BASE) + (CJSH_PRE_RELEASE ? " (pre-release)" : "");
-    return cached_version;
+    return include_prefix ? "v" + cached_version : cached_version;
 }
 
 std::string get_version_message() {
@@ -65,7 +72,7 @@ std::string get_version_message() {
 #ifdef CJSH_ENABLE_DEBUG
     build_tags += " (debug)";
 #endif
-    return "cjsh v" + get_version() + build_tags + " (git " + CJSH_GIT_HASH + ") (" +
+    return "cjsh " + get_version(true) + build_tags + " (git " + CJSH_GIT_HASH + ") (" +
            CJSH_BUILD_ARCH + "-" + CJSH_BUILD_PLATFORM +
            ")\nCopyright (c) 2026 Caden Finley MIT License\n";
 }
@@ -76,7 +83,7 @@ int version_command(const std::vector<std::string>& args) {
         "Display cjsh version and build information.",
         "",
         "  -a, --all         Show extended build details",
-        "  --tag             Print version tag (vX.Y.Z)",
+        "  --tag             Print the version tag (vX.Y.Z or dev)",
         "  --build-time      Print build timestamp (UTC)",
         "  --compiler        Print compiler and version",
         "  --cpp-standard    Print C++ standard level",
@@ -87,9 +94,9 @@ int version_command(const std::vector<std::string>& args) {
         "  --arch            Print target architecture",
         "  --platform        Print target platform",
         "",
-        "Output format: cjsh v<VERSION> [<TAGS>] (git <HASH>) (<ARCH>-<PLATFORM>)",
+        "Output format: cjsh <VERSION> [<TAGS>] (git <HASH>) (<ARCH>-<PLATFORM>)",
         "",
-        "  VERSION  - The semantic version number (e.g., 1.0.0)",
+        "  VERSION  - vX.Y.Z or dev when no version is available",
         "  TAGS     - Build configuration flags (e.g., (debug) (pre-release))",
         "  HASH     - Git commit hash used for the build",
         "  ARCH     - Target architecture (e.g., x86_64, arm64)",
@@ -209,7 +216,7 @@ int version_command(const std::vector<std::string>& args) {
         field_count += show_arch ? 1 : 0;
         field_count += show_platform ? 1 : 0;
 
-        const std::string tag = std::string("v") + CJSH_VERSION_BASE;
+        const std::string tag = kHasVersion ? "v" CJSH_VERSION_BASE : "dev";
         if (show_tag && field_count == 1) {
             (void)std::fprintf(stdout, "%s\n", tag.c_str());
             return 0;

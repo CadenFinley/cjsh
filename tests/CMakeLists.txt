@@ -256,7 +256,12 @@ if(Python3_Interpreter_FOUND)
         NAME release_notice_tests
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tooling/test_release_notices.py"
     )
-    set_tests_properties(lint_tooling_tests release_notice_tests PROPERTIES LABELS "tooling")
+    cjsh_add_test(
+        NAME release_version_tests
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tooling/test_release_version.py"
+    )
+    set_tests_properties(lint_tooling_tests release_notice_tests release_version_tests
+                         PROPERTIES LABELS "tooling")
 
     cjsh_add_test(NAME shell_dialect_tests
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/core/test_shell_dialect.py"

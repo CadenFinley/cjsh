@@ -411,7 +411,7 @@ const std::unordered_map<std::string, CommandDoc>& builtin_command_docs() {
         add_doc("version", "Show cjsh version information",
                 {make_option("-a", "Show extended build details"),
                  make_option("--all", "Show extended build details"),
-                 make_option("--tag", "Print version tag (vX.Y.Z)"),
+                 make_option("--tag", "Print the version tag (vX.Y.Z or dev)"),
                  make_option("--build-time", "Print build timestamp"),
                  make_option("--compiler", "Print compiler and version"),
                  make_option("--cpp-standard", "Print C++ standard level"),

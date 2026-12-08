@@ -25,7 +25,7 @@
 # SOFTWARE.
 
 name: Release Binaries
-run-name: Release ${{ inputs.tag || github.ref_name }}${{ github.event_name == 'workflow_dispatch' && inputs.publish == false && ' (dry run)' || '' }}
+run-name: Release ${{ inputs.publish && inputs.tag || github.ref_name }}${{ github.event_name == 'workflow_dispatch' && inputs.publish == false && ' (dry run)' || '' }}
 
 on:
   push:
@@ -34,9 +34,8 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Stable version to build (vX.Y.Z)
-        required: true
-        default: v1.4.5
+        description: Stable tag to publish (vX.Y.Z)
+        required: false
         type: string
       publish:
         description: Publish the GitHub Release after successful builds
@@ -48,50 +47,52 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+  group: release-${{ inputs.publish && inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
   prepare:
-    name: Validate release tag
+    name: Resolve build version
     runs-on: ubuntu-22.04
     timeout-minutes: 10
     outputs:
       tag: ${{ steps.release.outputs.tag }}
       version: ${{ steps.release.outputs.version }}
+      archive_version: ${{ steps.release.outputs.archive_version }}
       source_ref: ${{ steps.release.outputs.source_ref }}
     steps:
-      - name: Checkout release tag
+      - name: Checkout release source
         uses: actions/checkout@v7
         with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.publish == false && github.sha || (github.event_name == 'workflow_dispatch' && inputs.tag || github.ref) }}
+          ref: ${{ inputs.publish && format('refs/tags/{0}', inputs.tag) || github.sha }}
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Validate tag and project version
+      - name: Resolve version and check release notes
         id: release
         env:
-          RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          CJSH_RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.publish && inputs.tag || '' }}
           DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.publish == false }}
         run: |
           set -euo pipefail
-          source_ref="$RELEASE_TAG"
-          validation_options=()
-          if [[ "$DRY_RUN" == "true" ]]; then
-            source_ref="$GITHUB_SHA"
-            validation_options+=(--allow-untagged)
+          version=$(cmake -P cmake/CJSHVersion.cmake)
+          archive_version="$version"
+          if [[ "$version" != "dev" ]]; then
+            archive_version="v$version"
           fi
-          version=$(./.github/scripts/validate-release-tag.sh "$RELEASE_TAG" "${validation_options[@]}")
           if [[ "$DRY_RUN" != "true" ]]; then
-            python3 .github/scripts/extract-release-notes.py "$RELEASE_TAG" > "$RUNNER_TEMP/release-notes.md"
+            python3 .github/scripts/extract-release-notes.py "$CJSH_RELEASE_TAG" > "$RUNNER_TEMP/release-notes.md"
           fi
-          echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+          echo "tag=$CJSH_RELEASE_TAG" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "source_ref=$source_ref" >> "$GITHUB_OUTPUT"
+          echo "archive_version=$archive_version" >> "$GITHUB_OUTPUT"
+          echo "source_ref=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
   build-macos:
     name: Build ${{ matrix.target }}
     needs: prepare
+    env:
+      CJSH_RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
     permissions:
       contents: read
       id-token: write
@@ -121,7 +122,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     steps:
-      - name: Checkout release tag
+      - name: Checkout release source
         uses: actions/checkout@v7
         with:
           ref: ${{ needs.prepare.outputs.source_ref }}
@@ -186,18 +187,20 @@ jobs:
       - name: Attest release archive
         uses: actions/attest@v4
         with:
-          subject-path: dist/cjsh-v${{ needs.prepare.outputs.version }}-${{ matrix.target }}.tar.gz
+          subject-path: dist/cjsh-${{ needs.prepare.outputs.archive_version }}-${{ matrix.target }}.tar.gz
 
       - name: Upload release archive
         uses: actions/upload-artifact@v7
         with:
           name: release-${{ matrix.target }}
-          path: dist/cjsh-v${{ needs.prepare.outputs.version }}-${{ matrix.target }}.tar.gz
+          path: dist/cjsh-${{ needs.prepare.outputs.archive_version }}-${{ matrix.target }}.tar.gz
           if-no-files-found: error
 
   build-linux-gnu:
     name: Build ${{ matrix.target }}
     needs: prepare
+    env:
+      CJSH_RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
     permissions:
       contents: read
       id-token: write
@@ -215,7 +218,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     steps:
-      - name: Checkout release tag
+      - name: Checkout release source
         uses: actions/checkout@v7
         with:
           ref: ${{ needs.prepare.outputs.source_ref }}
@@ -264,13 +267,13 @@ jobs:
       - name: Attest release archive
         uses: actions/attest@v4
         with:
-          subject-path: dist/cjsh-v${{ needs.prepare.outputs.version }}-${{ matrix.target }}.tar.gz
+          subject-path: dist/cjsh-${{ needs.prepare.outputs.archive_version }}-${{ matrix.target }}.tar.gz
 
       - name: Upload release archive
         uses: actions/upload-artifact@v7
         with:
           name: release-${{ matrix.target }}
-          path: dist/cjsh-v${{ needs.prepare.outputs.version }}-${{ matrix.target }}.tar.gz
+          path: dist/cjsh-${{ needs.prepare.outputs.archive_version }}-${{ matrix.target }}.tar.gz
           if-no-files-found: error
 
   build-linux-musl:
@@ -295,7 +298,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     steps:
-      - name: Checkout release tag
+      - name: Checkout release source
         uses: actions/checkout@v7
         with:
           ref: ${{ needs.prepare.outputs.source_ref }}
@@ -304,6 +307,7 @@ jobs:
 
       - name: Build and test static musl binary
         env:
+          CJSH_RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
           DOCKER_PLATFORM: ${{ matrix.docker_platform }}
           EXPECTED_MACHINE: ${{ matrix.machine }}
           RELEASE_TARGET: ${{ matrix.target }}
@@ -313,6 +317,7 @@ jobs:
           docker run --rm \
             --platform "$DOCKER_PLATFORM" \
             --cap-add MKNOD \
+            -e CJSH_RELEASE_TAG \
             -e CI=true \
             -e GITHUB_ACTIONS=true \
             -e EXPECTED_MACHINE \
@@ -345,13 +350,13 @@ jobs:
       - name: Attest release archive
         uses: actions/attest@v4
         with:
-          subject-path: dist/cjsh-v${{ needs.prepare.outputs.version }}-${{ matrix.target }}.tar.gz
+          subject-path: dist/cjsh-${{ needs.prepare.outputs.archive_version }}-${{ matrix.target }}.tar.gz
 
       - name: Upload release archive
         uses: actions/upload-artifact@v7
         with:
           name: release-${{ matrix.target }}
-          path: dist/cjsh-v${{ needs.prepare.outputs.version }}-${{ matrix.target }}.tar.gz
+          path: dist/cjsh-${{ needs.prepare.outputs.archive_version }}-${{ matrix.target }}.tar.gz
           if-no-files-found: error
 
   assemble:
@@ -377,17 +382,17 @@ jobs:
 
       - name: Verify release archive set
         env:
-          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+          ARCHIVE_VERSION: ${{ needs.prepare.outputs.archive_version }}
         run: |
           set -euo pipefail
           expected_assets=$(printf '%s\n' \
-            "cjsh-v${RELEASE_VERSION}-linux-gnu-arm64.tar.gz" \
-            "cjsh-v${RELEASE_VERSION}-linux-gnu-x86_64.tar.gz" \
-            "cjsh-v${RELEASE_VERSION}-linux-musl-arm64.tar.gz" \
-            "cjsh-v${RELEASE_VERSION}-linux-musl-x86_64.tar.gz" \
-            "cjsh-v${RELEASE_VERSION}-macos-arm64.tar.gz" \
-            "cjsh-v${RELEASE_VERSION}-macos-universal2.tar.gz" \
-            "cjsh-v${RELEASE_VERSION}-macos-x86_64.tar.gz")
+            "cjsh-${ARCHIVE_VERSION}-linux-gnu-arm64.tar.gz" \
+            "cjsh-${ARCHIVE_VERSION}-linux-gnu-x86_64.tar.gz" \
+            "cjsh-${ARCHIVE_VERSION}-linux-musl-arm64.tar.gz" \
+            "cjsh-${ARCHIVE_VERSION}-linux-musl-x86_64.tar.gz" \
+            "cjsh-${ARCHIVE_VERSION}-macos-arm64.tar.gz" \
+            "cjsh-${ARCHIVE_VERSION}-macos-universal2.tar.gz" \
+            "cjsh-${ARCHIVE_VERSION}-macos-x86_64.tar.gz")
           actual_assets=$(find dist -maxdepth 1 -type f -name '*.tar.gz' -exec basename {} \; | sort)
           if [[ "$actual_assets" != "$expected_assets" ]]; then
             echo "Release archive set did not match the expected seven targets" >&2
@@ -424,7 +429,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Checkout release tag
+      - name: Checkout release source
         uses: actions/checkout@v7
         with:
           ref: ${{ needs.prepare.outputs.source_ref }}
@@ -443,6 +448,7 @@ jobs:
           RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
         run: |
           set -euo pipefail
+          CJSH_RELEASE_TAG="$RELEASE_TAG" cmake -P cmake/CJSHVersion.cmake >/dev/null
           python3 .github/scripts/extract-release-notes.py "$RELEASE_TAG" > "$RUNNER_TEMP/release-notes.md"
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             is_draft=$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft)
@@ -464,4 +470,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
-        run: gh release edit "$RELEASE_TAG" --draft=false --latest
+        run: gh release edit "$RELEASE_TAG" --draft=false --prerelease=false --latest

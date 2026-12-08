@@ -33,7 +33,7 @@
 #include <vector>
 
 int version_command(const std::vector<std::string>& args);
-std::string get_version();
+std::string get_version(bool include_prefix = false);
 std::string get_version_message();
 
 #endif  // CJSH_CORE_SRC_BUILTIN_VERSION_COMMAND_H

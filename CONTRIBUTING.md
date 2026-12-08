@@ -217,10 +217,24 @@ WSL, clone the repository under your Linux home directory and use the same prese
 
 ## Releases
 
-Stable releases are built from tags whose names use the `vX.Y.Z` format. Before creating a tag,
-update the version in the root `CMakeLists.txt` and prepare its entry in `CHANGELOG.md`.
-Keep upcoming changes under `## [Unreleased]`, grouped into the applicable `Added`, `Changed`,
-`Deprecated`, `Removed`, `Fixed`, or `Security` sections from
+Stable releases use tags whose names match `vX.Y.Z`. CMake derives the project version from
+Git when it configures the build.
+
+- If a stable tag points to the current commit, the build uses its version and clears the
+  prerelease label. If multiple stable tags point to the commit, local builds use the highest
+  version and release CI uses the requested tag.
+- If no stable tag points to the commit, the build increments the patch of the highest
+  reachable stable tag and adds the prerelease label.
+- If CMake cannot find a reachable stable tag, `cjsh --version` displays
+  `dev (no version found)`. The `version --tag` command prints `dev`.
+
+The version output includes the Git commit hash. Fetch the full tag history to derive the
+version. For a shallow checkout, run `git fetch --unshallow --tags`. Configure again after
+you change commits or tags.
+
+Prepare the release entry in `CHANGELOG.md` before you create a stable tag. Keep upcoming changes
+under `## [Unreleased]`, grouped into the applicable `Added`, `Changed`, `Deprecated`, `Removed`,
+`Fixed`, or `Security` sections from
 [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Omit empty change categories.
 
 At release time, move those notes into a `## [X.Y.Z] - YYYY-MM-DD` section immediately below
@@ -232,21 +246,24 @@ notes with:
 python3 .github/scripts/extract-release-notes.py v1.5.3
 ```
 
-Commit the version and changelog together and ensure the normal CI run passes. Then create and
-push an annotated tag:
+Commit the changelog and ensure the normal CI run passes. Then create and push an annotated tag:
 
 ```bash
 git tag -a v1.4.5 -m "v1.4.5"
 git push origin v1.4.5
 ```
 
-The release workflow validates that the tag, CMake project version, checked-out commit, and built
-binary all agree. Publishing also requires a dated, nonempty changelog entry with a version link;
-that entry becomes the GitHub release description, including when resuming an existing draft.
-It then tests and packages Intel, Apple Silicon, and Universal2 macOS builds;
-glibc x86-64 and ARM64 Linux builds; and static musl x86-64 and ARM64 Linux builds. A draft GitHub
-release is published only after all seven archives, their checksums, and their provenance
-attestations have been created successfully.
+The release workflow checks that the tag points to the current commit and matches the binary
+version. Publishing requires a dated, nonempty changelog entry with a version link. The
+workflow uses that entry as the GitHub release description, including when it resumes a draft.
+The workflow tests and packages these builds.
+
+- Intel, Apple Silicon, and Universal2 macOS
+- glibc x86-64 and ARM64 Linux
+- Static musl x86-64 and ARM64 Linux
+
+The workflow publishes a draft after it creates all seven archives, their checksums, and
+their provenance attestations.
 
 Every archive includes `LICENSE` and `THIRD_PARTY_NOTICES`. CMake installs both to
 `${CMAKE_INSTALL_DATADIR}/licenses/cjsh` (normally `share/licenses/cjsh` under the install
@@ -254,11 +271,11 @@ prefix), including for staged `DESTDIR` packaging. Preserve these notices in dow
 packages. When adding or updating vendored code, review its notices and update
 `THIRD_PARTY_NOTICES`; see [the isocline fork notes](cjsh-isocline/README.md).
 
-The **Release Binaries** workflow can also be dispatched manually. Leaving **Publish** disabled
-runs a safe release dry run from the selected branch: all seven archives are built, tested,
-attested, and retained as workflow artifacts, but no GitHub Release is created. Enabling
-**Publish** checks out and strictly validates the requested tag before publishing it. A published
-release is never overwritten by the workflow.
+The **Release Binaries** workflow can also be dispatched manually. A dry run uses the version
+derived from the selected branch. It ignores tag input and retains all seven archives as workflow
+artifacts after it builds, tests, and attests them. It does not create a GitHub Release. Manual
+publishing requires a stable tag. The workflow validates the tag before it publishes the
+release. The workflow preserves existing published releases.
 
 ## Security
 

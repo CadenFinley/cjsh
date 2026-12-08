@@ -49,6 +49,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Set up Python
@@ -69,7 +70,7 @@ jobs:
           done
           echo "LLVM_PREFIX=$llvm_prefix" >> "$GITHUB_ENV"
 
-      - name: Test lint tooling and release notices
+      - name: Test lint and release tooling
         run: python3 -m unittest discover -s tests/tooling -p 'test_*.py' -v
 
       - name: Configure compilation database
@@ -92,6 +93,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Install sanitizer toolchain
@@ -129,6 +131,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Install fuzzing toolchain
@@ -184,6 +187,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Set up Python
@@ -474,6 +478,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Set up Python

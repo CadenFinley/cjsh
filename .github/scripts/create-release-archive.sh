@@ -29,7 +29,7 @@
 set -eu
 
 if [ "$#" -lt 3 ] || [ "$#" -gt 4 ]; then
-    echo "usage: $0 <cjsh-binary> <version> <target> [output-directory]" >&2
+    echo "usage: $0 <cjsh-binary> <version-or-dev> <target> [output-directory]" >&2
     exit 2
 fi
 
@@ -42,8 +42,12 @@ if [ ! -x "$binary" ]; then
     echo "cjsh binary is missing or is not executable: $binary" >&2
     exit 1
 fi
-if ! printf '%s\n' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
-    echo "version must use the stable semantic version format X.Y.Z: $version" >&2
+if [ "$version" = dev ]; then
+    expected_tag=dev
+elif printf '%s\n' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+    expected_tag="v$version"
+else
+    echo "Use X.Y.Z or dev for the archive version." >&2
     exit 1
 fi
 if ! printf '%s\n' "$target" | grep -Eq '^[a-z0-9][a-z0-9_-]*$'; then
@@ -52,14 +56,14 @@ if ! printf '%s\n' "$target" | grep -Eq '^[a-z0-9][a-z0-9_-]*$'; then
 fi
 
 binary_tag=$("$binary" -c 'version --tag')
-if [ "$binary_tag" != "v$version" ]; then
-    echo "binary version $binary_tag does not match requested archive version v$version" >&2
+if [ "$binary_tag" != "$expected_tag" ]; then
+    echo "The binary version $binary_tag differs from the requested version $expected_tag." >&2
     exit 1
 fi
 
 mkdir -p "$output_directory"
 output_directory=$(cd "$output_directory" && pwd)
-package_name="cjsh-v${version}-${target}"
+package_name="cjsh-${expected_tag}-${target}"
 archive_path="$output_directory/$package_name.tar.gz"
 stage_root=$(mktemp -d "${TMPDIR:-/tmp}/cjsh-release.XXXXXX")
 trap 'rm -rf "$stage_root"' EXIT HUP INT TERM

@@ -26,8 +26,12 @@
 
 cmake_minimum_required(VERSION 3.25)
 
-project(cjsh VERSION 2.0.1 LANGUAGES C CXX)
-option(CJSH_PRE_RELEASE "Mark builds as pre-release versions" ON)
+include(cmake/CJSHVersion.cmake)
+cjsh_resolve_version()
+if(NOT CJSH_VERSION STREQUAL "")
+    set(_cjsh_project_version VERSION "${CJSH_VERSION}")
+endif()
+project(cjsh ${_cjsh_project_version} LANGUAGES C CXX)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)

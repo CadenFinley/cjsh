@@ -782,7 +782,7 @@ void start_interactive_process() {
     // display title line and creator line if configured
     if (config::show_title_line) {
         const bool show_creator_line = should_show_creator_line();
-        std::cout << " CJ's Shell v" << get_version() << " - Caden J Finley (c) 2026" << '\n';
+        std::cout << " CJ's Shell " << get_version(true) << " - Caden J Finley (c) 2026" << '\n';
         if (show_creator_line) {
             // cjsh first started as part of an undergrad project at my alma mater, ACU ( abilene
             // christian univeristy ), to create some shell paradigms and shell/ gnu builtins, and

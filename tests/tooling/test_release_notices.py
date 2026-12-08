@@ -48,13 +48,14 @@ class ReleaseNoticeTests(unittest.TestCase):
         for name in ("LICENSE", "THIRD_PARTY_NOTICES", "README.md"):
             shutil.copyfile(ROOT / name, self.directory / name)
         self.binary = self.directory / "cjsh"
-        self.binary.write_text("#!/bin/sh\nprintf '%s\\n' v9.8.7\n", encoding="utf-8")
+        self.binary.write_text("#!/bin/sh\nprintf '%s\\n' \"$CJSH_TEST_TAG\"\n", encoding="utf-8")
         self.binary.chmod(0o755)
 
-    def run_archive(self):
+    def run_archive(self, version="9.8.7", binary_tag="v9.8.7"):
         return subprocess.run(
-            ["sh", str(ARCHIVE_SCRIPT), str(self.binary), "9.8.7", "test-target"],
-            cwd=self.directory, text=True, capture_output=True, timeout=30,
+            ["sh", str(ARCHIVE_SCRIPT), str(self.binary), version, "test-target"],
+            cwd=self.directory, env=dict(os.environ, CJSH_TEST_TAG=binary_tag),
+            text=True, capture_output=True, timeout=30,
         )
 
     def test_archive_contains_complete_notices_and_executable(self):
@@ -69,6 +70,13 @@ class ReleaseNoticeTests(unittest.TestCase):
         notices = (ROOT / "THIRD_PARTY_NOTICES").read_text(encoding="utf-8")
         self.assertIn("Copyright (c) 2021 Daan Leijen", notices)
         self.assertIn("Markus Kuhn -- 2007-05-26", notices)
+
+    def test_dev_archive_uses_dev_package_name(self):
+        result = self.run_archive("dev", "dev")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        archive = self.directory / "dist/cjsh-dev-test-target.tar.gz"
+        with tarfile.open(archive, "r:gz") as package:
+            self.assertIn("cjsh-dev-test-target/cjsh", package.getnames())
 
     def test_missing_notices_prevent_archive_creation(self):
         (self.directory / "THIRD_PARTY_NOTICES").unlink()

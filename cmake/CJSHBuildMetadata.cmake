@@ -215,9 +215,6 @@ function(cjsh_apply_metadata_definitions)
     cjsh_escape_define_value(_cxx_standard "${CJSH_META_CXX_STANDARD}")
     cjsh_escape_define_value(_build_type "${CJSH_META_BUILD_TYPE}")
 
-    if(CJSH_META_VERSION_BASE STREQUAL "")
-        set(CJSH_META_VERSION_BASE "0.0.0")
-    endif()
     cjsh_escape_define_value(_version_base "${CJSH_META_VERSION_BASE}")
 
     if(CJSH_META_PRE_RELEASE)
