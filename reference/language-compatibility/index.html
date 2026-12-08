@@ -768,6 +768,8 @@ For the two parameter errors above, the child exits with status 1 in native mode
 in <code>--posix</code> mode.</p>
 <p><code>exit</code> asks for confirmation only in an interactive top-level shell. A script or a
 subshell exits immediately, also when background jobs run.</p>
+<p>When you invoke a <code>.cjsh</code> script as a command, CJSH passes the command arguments
+to a new shell. The script can exit without ending the caller.</p>
 <p><code>fc</code> reads, edits, and replays history only in an interactive shell. Its explicit
 <code>-c</code> and <code>--command</code> forms remain available in non-interactive shells.</p>
 <p>History expansion uses the shell grammar inside backquotes.
