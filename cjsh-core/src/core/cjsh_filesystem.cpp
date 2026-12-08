@@ -1695,7 +1695,8 @@ bool create_default_startup_file(const std::filesystem::path& target_path,
 // configuration too, and an interrupted startup must not resume at a later file.
 bool startup_files_disabled() {
     return config::secure_mode || config::no_config || config::no_exec ||
-           g_user_home_path().empty() || SignalHandler::startup_interrupted();
+           (!config::is_posix_mode() && g_user_home_path().empty()) ||
+           SignalHandler::startup_interrupted();
 }
 }  // namespace
 
@@ -1735,7 +1736,7 @@ void process_profile_files() {
 
     if (config::is_posix_mode()) {
         (void)execute_startup_file_if_present("/etc/profile", true);
-        if (!cjsh_env::exit_requested()) {
+        if (!cjsh_env::exit_requested() && !g_user_home_path().empty()) {
             (void)execute_startup_file_if_present(g_user_home_path() / ".profile", true);
         }
         return;
@@ -1779,8 +1780,10 @@ void process_posix_env_file() {
     // expand parameters (and arithmetic), without splitting, globbing, tilde
     // expansion, PATH search, or evaluating ENV as a command string.
     shell->get_parser()->expand_env_vars(path);
-    if (!path.empty() && !cjsh_env::exit_requested()) {
-        (void)execute_startup_file_if_present(path, true);
+    const std::filesystem::path startup_path(path);
+    if (!startup_path.empty() && !cjsh_env::exit_requested() &&
+        (startup_path.is_absolute() || !g_user_home_path().empty())) {
+        (void)execute_startup_file_if_present(startup_path, true);
     }
 }
 

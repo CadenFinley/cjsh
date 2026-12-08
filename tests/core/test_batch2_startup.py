@@ -603,6 +603,31 @@ printf '%s\\n' "$value"
         self.assertEqual(r.stdout, "executed\n")
         self.assertEqual(self.read_trace(), ["posix-env"])
 
+    def test_posix_absolute_env_without_home(self):
+        env_file = self.home / "no-home-env"
+        env_file.write_text("echo from-env\n")
+        self.env["HOME"] = ""
+        self.env["ENV"] = str(env_file)
+        result = self.run_shell("--posix", "-i", "-c", "echo from-command")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "from-env\nfrom-command\n")
+
+    def test_interactive_trap_can_replace_inherited_ignore(self):
+        script = """trap 'echo trapped' USR1; kill -USR1 $$; echo done"""
+        for options, expected in (([], "done\n"), (["-i"], "trapped\ndone\n")):
+            with self.subTest(options=options):
+                result = subprocess.run(
+                    ["/bin/sh", "-c", 'trap "" USR1; exec "$@"', "sh", self.binary,
+                     "--posix", "--no-config", *options, "-c", script],
+                    env=self.env, text=True, capture_output=True, timeout=8)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, expected)
+
+    def test_noninteractive_sigpipe_keeps_default_action(self):
+        result = self.run_shell("--posix", "--no-config", "-c", "kill -PIPE $$; echo survived")
+        self.assertEqual(result.returncode, -signal.SIGPIPE, result.stderr)
+        self.assertEqual(result.stdout, "")
+
     def test_noexec_automatic_interactivity(self):
         for dialect in ([], ["--posix"]):
             with self.subTest(dialect=dialect):

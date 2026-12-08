@@ -532,14 +532,14 @@ void SignalHandler::signal_unblock_all() {
     (void)sigprocmask(SIG_SETMASK, &iset, nullptr);
 }
 
-// update kernel disposition and shell bookkeeping together. inherited ignores
-// cannot be overridden here, and uncatchable signals must never reach installation.
+// Only interactive shells can trap signals they inherited as ignored.
 void SignalHandler::set_signal_disposition(int signum, SignalDisposition disp) {
     if (!is_valid_signal(signum)) {
         return;
     }
 
-    if (signum == SIGKILL || signum == SIGSTOP || inherited_ignored(signum)) {
+    if (signum == SIGKILL || signum == SIGSTOP ||
+        (inherited_ignored(signum) && !config::interactive_mode)) {
         return;
     }
 
@@ -559,7 +559,7 @@ void SignalHandler::set_signal_disposition(int signum, SignalDisposition disp) {
         }
 
         case SignalDisposition::TRAPPED: {
-            install_signal_handler(signum, nullptr, signum == SIGCHLD);
+            install_signal_handler(signum, nullptr, signum == SIGCHLD, config::interactive_mode);
             state.disposition = SignalDisposition::TRAPPED;
             observe_signal(signum);
 
@@ -586,8 +586,9 @@ void SignalHandler::restore_signal_disposition(int signum, const struct sigactio
     unobserve_signal(signum);
 }
 
-void SignalHandler::install_signal_handler(int signum, struct sigaction* old_action, bool restart) {
-    if (inherited_ignored(signum)) {
+void SignalHandler::install_signal_handler(int signum, struct sigaction* old_action, bool restart,
+                                           bool override_ignored) {
+    if (!override_ignored && inherited_ignored(signum)) {
         if (old_action) {
             (void)sigaction(signum, nullptr, old_action);
         }
@@ -885,13 +886,13 @@ static struct sigaction ignore_signal_action() {
 // install shell process policy after its foreground startup handshake. ignored
 // tty signals allow terminal handoff; child setup later restores child policy.
 void SignalHandler::setup_signal_handlers() {
-    const struct sigaction sa = ignore_signal_action();
-    (void)sigaction(SIGPIPE, &sa, nullptr);
-
-    s_signal_states[SIGPIPE].disposition = SignalDisposition::SYSTEM;
-
-    (void)sigaction(SIGTTOU, &sa, nullptr);
-    (void)sigaction(SIGTTIN, &sa, nullptr);
+    if (config::interactive_mode) {
+        const struct sigaction sa = ignore_signal_action();
+        (void)sigaction(SIGPIPE, &sa, nullptr);
+        s_signal_states[SIGPIPE].disposition = SignalDisposition::SYSTEM;
+        (void)sigaction(SIGTTOU, &sa, nullptr);
+        (void)sigaction(SIGTTIN, &sa, nullptr);
+    }
 
     install_signal_handler(SIGCHLD, nullptr);
     install_signal_handler(SIGINT, nullptr);

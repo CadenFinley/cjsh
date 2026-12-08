@@ -174,7 +174,7 @@ class SignalHandler {
 
     void restore_original_handlers();
     static void install_signal_handler(int signum, struct sigaction* old_action,
-                                       bool restart = true);
+                                       bool restart = true, bool override_ignored = false);
     static void process_trapped_signal(int signum);
     static bool sigint_ends_shell();
 
