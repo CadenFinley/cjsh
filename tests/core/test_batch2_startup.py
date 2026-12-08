@@ -1198,6 +1198,17 @@ printf '%s\\n' "$value"
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse((self.home / ".cache").exists())
 
+    def test_secure_mode_wins_over_option_order(self):
+        for args in (["--secure", "-H"], ["-H", "--secure"],
+                     ["--secure", "--script-extension-interpreter"],
+                     ["--script-extension-interpreter", "--secure"]):
+            with self.subTest(args=args):
+                result = self.run_shell(
+                    *args, "-c", "set -o | grep histexpand; cjshopt script-extension-interpreter status")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("off", result.stdout)
+                self.assertIn("disabled", result.stdout)
+
     def test_unavailable_persistence(self):
         missing = self.home / "missing"
         readonly = self.home / "readonly"

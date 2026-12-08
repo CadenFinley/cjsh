@@ -30,6 +30,7 @@
 
 #include <getopt.h>
 #include <unistd.h>
+#include <algorithm>
 #include <cstddef>
 #include <string>
 #include <string_view>
@@ -490,6 +491,18 @@ ParseResult parse_arguments(int argc, char* argv[]) {
         for (int i = optind + 1; i < argc; i++) {
             result.script_args.push_back(argv[i]);
         }
+    }
+
+    // --secure wins over options in any order: no history expansion and no
+    // interpreter chosen from a file extension.
+    if (config::secure_mode) {
+        config::history_expansion_enabled = false;
+        config::script_extension_interpreter_enabled = false;
+        auto& options = result.shell_options;
+        options.erase(
+            std::remove_if(options.begin(), options.end(),
+                           [](const auto& option) { return option.first == "histexpand"; }),
+            options.end());
     }
 
     // input source and interactive behavior are separate decisions. redirected

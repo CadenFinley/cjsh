@@ -323,3 +323,15 @@ cjsh --secure    # skip startup files, history, the cache, and smart cd
 cjsh --no-config # skip automatic startup and logout files entirely
 cjsh --no-source # skip only ~/.cjshrc
 ```
+
+`--secure` does these things:
+
+- It skips `~/.cjshenv`, `~/.cjprofile`, `~/.cjshrc`, and `~/.cjlogout`.
+- It turns off history, history expansion, completion learning, and smart cd. The shell does not read
+  or write the history file, and it does not create the cache directory.
+- It ignores `command_not_found_handler`, `cjshexit`, `PROMPT_COMMAND`, `CJSH_MAN_PATH`, and
+  `CJSH_ERROR_LOG`. It does not choose an interpreter from a file extension.
+- It takes priority over `-H` and `--script-extension-interpreter`, in any order.
+
+`--secure` is not a sandbox. Commands that you run still have your permissions. See
+[SECURITY.md](https://github.com/CadenFinley/CJsShell/blob/master/SECURITY.md).

@@ -39,6 +39,26 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ## [Unreleased]
 
+### Security
+
+- Refuse set-user-ID and set-group-ID startup before cjsh reads flags or writes `CJSH_ERROR_LOG`. The error log does not follow symbolic links, and cjsh creates it with mode 0600.
+- Insert bracketed paste content as literal text. A paste cannot submit the line with Ctrl-O or end the paste with a forged key event.
+- Reject BBCode attributes of 128 bytes or more instead of writing past a stack buffer.
+- Replace control bytes and escape markup in file names, history entries, and menu text before the editor shows them.
+- Under `--secure`, do not run `CJSH_MAN_PATH`, read the history file, or create the cache directory.
+- Enforce `readonly` for namerefs, `declare`, `local`, loops, arithmetic, `coproc`, `wait -p`, `cd`, and assignment prefixes in both dialects.
+
+### Changed
+
+- `local` cannot shadow a readonly variable, as in bash and dash. `local -r` lasts only until the function returns.
+- `--secure` also turns off completion learning and the cache. It takes priority over `-H` and `--script-extension-interpreter` in any order.
+- `history`, `fc`, and history expansion ignore the saved history when history is off.
+- `cd` changes the directory but returns 1 when `PWD` or `OLDPWD` is readonly, as in bash.
+
+### Fixed
+
+- `exec --` runs the command that follows `--`.
+
 ## [2.0.1] - 2026-12-08
 
 ### Added
