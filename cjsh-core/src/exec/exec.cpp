@@ -31,6 +31,10 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
+#include <spawn.h>
+#if defined(__APPLE__)
+#include <sys/spawn.h>  // POSIX_SPAWN_* flags on macOS
+#endif
 #include <sys/ioctl.h>
 #include <sys/select.h>
 #include <sys/stat.h>
@@ -86,6 +90,9 @@
 // this layer owns launch-time descriptors, child setup, redirection scopes, and
 // output capture; exec_jobs.cpp owns foreground waiting and execution-side job
 // transitions after launch. parser expansion must not be repeated from display text.
+
+extern "C" char** environ;
+
 namespace {
 
 int extract_exit_code(int status) {
@@ -2511,15 +2518,119 @@ CommandOutput execute_with_stdout_capture(const std::function<int()>& child_exec
         suppress_stderr, {}, 0, {});
 }
 
-CommandOutput execute_command_vector_for_output(const std::vector<std::string>& args) {
-    return execute_args_for_output_impl(args, {}, 0);
-}
-
 CommandOutput execute_command_vector_for_output_with_progress(
     const std::vector<std::string>& args, const std::function<void()>& progress_callback,
     unsigned int progress_interval_ms, const std::function<bool()>& cancellation_callback) {
     return execute_args_for_output_impl(args, progress_callback, progress_interval_ms,
                                         cancellation_callback, true);
+}
+
+std::vector<std::string> environment_snapshot() {
+    std::vector<std::string> result;
+    for (char** entry = environ; entry != nullptr && *entry != nullptr; ++entry) {
+        result.emplace_back(*entry);
+    }
+    return result;
+}
+
+CommandOutput capture_spawned_output(const std::vector<std::string>& args,
+                                     const std::vector<std::string>& environment) {
+    CommandOutput result{{}, -1, false, {}};
+    if (args.empty() || args.front().empty()) {
+        return result;
+    }
+    std::string program = args.front();
+    if (program.find('/') == std::string::npos) {
+        std::string path_value = "/usr/bin:/bin";
+        for (const auto& entry : environment) {
+            if (entry.rfind("PATH=", 0) == 0) {
+                path_value = entry.substr(5);
+                break;
+            }
+        }
+        program.clear();
+        for (size_t start = 0; start <= path_value.size();) {
+            size_t end = path_value.find(':', start);
+            if (end == std::string::npos) {
+                end = path_value.size();
+            }
+            const std::string directory =
+                end == start ? std::string(".") : path_value.substr(start, end - start);
+            const std::string candidate = directory + "/" + args.front();
+            if (access(candidate.c_str(), X_OK) == 0) {
+                program = candidate;
+                break;
+            }
+            start = end + 1;
+        }
+        if (program.empty()) {
+            return result;
+        }
+    }
+
+    int pipefd[2];
+    if (cjsh_filesystem::create_pipe_cloexec(pipefd).is_error()) {
+        return result;
+    }
+    std::vector<char*> argv;
+    argv.reserve(args.size() + 1);
+    for (const auto& arg : args) {
+        argv.push_back(const_cast<char*>(arg.c_str()));
+    }
+    argv.push_back(nullptr);
+    std::vector<char*> envp;
+    envp.reserve(environment.size() + 1);
+    for (const auto& entry : environment) {
+        envp.push_back(const_cast<char*>(entry.c_str()));
+    }
+    envp.push_back(nullptr);
+
+    posix_spawn_file_actions_t actions;
+    posix_spawnattr_t attributes;
+    (void)posix_spawn_file_actions_init(&actions);
+    (void)posix_spawnattr_init(&attributes);
+    (void)posix_spawn_file_actions_adddup2(&actions, pipefd[1], STDOUT_FILENO);
+    (void)posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
+    (void)posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0);
+    // the calling thread may block signals and the shell may ignore some. reset both.
+    sigset_t no_signals;
+    sigset_t all_signals;
+    (void)sigemptyset(&no_signals);
+    (void)sigfillset(&all_signals);
+    (void)posix_spawnattr_setsigmask(&attributes, &no_signals);
+    (void)posix_spawnattr_setsigdefault(&attributes, &all_signals);
+    (void)posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF);
+    pid_t pid = -1;
+    const int spawn_error =
+        posix_spawn(&pid, program.c_str(), &actions, &attributes, argv.data(), envp.data());
+    (void)posix_spawn_file_actions_destroy(&actions);
+    (void)posix_spawnattr_destroy(&attributes);
+    cjsh_filesystem::safe_close(pipefd[1]);
+    if (spawn_error != 0) {
+        cjsh_filesystem::safe_close(pipefd[0]);
+        return result;
+    }
+
+    char buffer[4096];
+    for (;;) {
+        const ssize_t count = read(pipefd[0], buffer, sizeof(buffer));
+        if (count > 0) {
+            result.output.append(buffer, static_cast<size_t>(count));
+        } else if (count == 0 || errno != EINTR) {
+            break;
+        }
+    }
+    cjsh_filesystem::safe_close(pipefd[0]);
+    int status = 0;
+    pid_t waited = -1;
+    do {
+        waited = waitpid(pid, &status, 0);
+    } while (waited < 0 && errno == EINTR);
+    if (waited == pid) {
+        result.exit_code = extract_exit_code(status);
+        result.success = result.exit_code == 0;
+    }
+    return result;
 }
 
 }  // namespace exec_utils

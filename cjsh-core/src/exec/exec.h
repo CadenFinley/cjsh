@@ -152,7 +152,14 @@ int exception_exit_status() noexcept;
 // exception_exit_status().
 [[noreturn]] void exit_child_after_exception() noexcept;
 
-CommandOutput execute_command_vector_for_output(const std::vector<std::string>& args);
+// The process environment as NAME=value strings. Take it on the main thread.
+std::vector<std::string> environment_snapshot();
+
+// Run a program with posix_spawn and capture its stdout. It uses no shell state, so a
+// worker thread can call it. A name without '/' is searched in the PATH of environment.
+// stdin and stderr are /dev/null.
+CommandOutput capture_spawned_output(const std::vector<std::string>& args,
+                                     const std::vector<std::string>& environment);
 
 // Capture stderr separately so diagnostics do not become part of the stdout protocol.
 CommandOutput execute_command_vector_for_output_with_progress(

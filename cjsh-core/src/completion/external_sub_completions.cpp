@@ -1040,29 +1040,49 @@ bool write_cache_entries(const std::filesystem::path& path, const std::string& d
     return published;
 }
 
+struct ManLookupSettings {
+    std::string program;  // empty when an invalid CJSH_MAN_PATH turns lookups off
+    std::vector<std::string> environment;
+};
+
+// read shell variables and the process environment, so call it on the main thread.
+ManLookupSettings read_man_lookup_settings() {
+    ManLookupSettings settings{"man", exec_utils::environment_snapshot()};
+    if (cjsh_env::shell_variable_is_set("CJSH_MAN_PATH")) {
+        std::string env_path = cjsh_env::get_shell_variable_value("CJSH_MAN_PATH");
+        std::filesystem::path man_path = cjsh_filesystem::normalize_override_path(env_path);
+        std::error_code ec;
+        settings.program = (man_path.empty() || !std::filesystem::exists(man_path, ec))
+                               ? std::string{}
+                               : man_path.string();
+    }
+    return settings;
+}
+
+// set before generate-completions starts its workers and cleared after they join.
+const ManLookupSettings* g_worker_man_settings = nullptr;
+
 std::string fetch_man_page_text(const std::string& target) {
     // a target with a leading '-' would reach man as an option.
     if (config::secure_mode || target.empty() || target.front() == '-') {
         return {};
     }
-    std::string man = "man";
-    if (cjsh_env::shell_variable_is_set("CJSH_MAN_PATH")) {
-        std::string env_path = cjsh_env::get_shell_variable_value("CJSH_MAN_PATH");
-        std::filesystem::path man_path = cjsh_filesystem::normalize_override_path(env_path);
-        std::error_code ec;
-        if (man_path.empty() || !std::filesystem::exists(man_path, ec)) {
-            return {};
-        }
-        man = man_path.string();
+    const ManLookupSettings settings =
+        g_worker_man_settings != nullptr ? *g_worker_man_settings : read_man_lookup_settings();
+    const std::string& man = settings.program;
+    if (man.empty()) {
+        return {};
     }
 
     // Run one reader for each lookup. A second run after a failure doubles the Tab delay.
     // The pager variables replace "-P cat", which mandoc and BusyBox do not accept.
     // env would read a path that contains '=' as an assignment, so run that path directly.
-    auto output = exec_utils::execute_command_vector_for_output(
+    // posix_spawn never runs shell code in the child, so worker threads can use it.
+    auto output = exec_utils::capture_spawned_output(
         man.find('=') == std::string::npos
             ? std::vector<std::string>{"/usr/bin/env", "MANPAGER=cat", "PAGER=cat", man, target}
-            : std::vector<std::string>{man, "-P", "cat", target});
+            : std::vector<std::string>{man, "-P", "cat", target},
+        settings.environment);
     if (output.success && !output.output.empty()) {
         return sanitize_man_output(output.output);
     }
@@ -1389,6 +1409,15 @@ std::vector<completion_specs::DynamicCompletionCandidate> collect_value_candidat
 }
 
 }  // namespace
+
+ScopedManLookupSnapshot::ScopedManLookupSnapshot() {
+    g_worker_man_settings = new ManLookupSettings(read_man_lookup_settings());
+}
+
+ScopedManLookupSnapshot::~ScopedManLookupSnapshot() {
+    delete g_worker_man_settings;
+    g_worker_man_settings = nullptr;
+}
 
 ScopedCompletionDocumentationLookup::ScopedCompletionDocumentationLookup() {
     if (g_documentation_lookup_depth == 0 && !cjsh_filesystem::g_user_home_path().empty()) {

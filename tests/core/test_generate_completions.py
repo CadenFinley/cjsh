@@ -239,6 +239,14 @@ def main() -> int:
                 f"missing cache was not generated: {status}, {output!r}"
             )
 
+        # --subcommands has no target limit, so a huge --jobs value is capped.
+        status, output = run_in_pty(
+            [sys.argv[1], "-c", "generate-completions --subcommands --force --jobs 100000 parallel-root"],
+            environment,
+        )
+        if status != 0 or b"using 64 jobs" not in output:
+            raise AssertionError(f"--jobs was not capped: {status}, {output!r}")
+
         # --secure must not run the CJSH_MAN_PATH override.
         marker = os.path.join(temp_dir, "man-ran")
         marker_man = os.path.join(temp_dir, "marker-man")

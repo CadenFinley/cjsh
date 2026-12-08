@@ -49,6 +49,15 @@ class ScopedCompletionDocumentationLookup {
     ScopedCompletionDocumentationLookup& operator=(const ScopedCompletionDocumentationLookup&) =
         delete;
 };
+// Read the man page settings and the environment once, on the main thread. While this
+// object exists, man page lookups on worker threads use them instead of shell state.
+class ScopedManLookupSnapshot {
+   public:
+    ScopedManLookupSnapshot();
+    ~ScopedManLookupSnapshot();
+    ScopedManLookupSnapshot(const ScopedManLookupSnapshot&) = delete;
+    ScopedManLookupSnapshot& operator=(const ScopedManLookupSnapshot&) = delete;
+};
 // Limit how many manual-page readers may start while this object exists.
 // A lookup that would exceed the limit counts as not cached yet.
 class ScopedDocumentationFetchBudget {

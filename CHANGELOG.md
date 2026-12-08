@@ -63,6 +63,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 ### Fixed
 
 - `exec --` runs the command that follows `--`.
+- Start `git` for the prompt and `man` for `generate-completions` with `posix_spawn` instead of forking the shell on a worker thread. Workers no longer run traps, and `generate-completions --jobs` uses at most 64 threads.
 
 ## [2.0.1] - 2026-12-08
 

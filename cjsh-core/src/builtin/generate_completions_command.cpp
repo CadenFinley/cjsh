@@ -66,6 +66,7 @@ namespace {
 constexpr const char kCommandName[] = "generate-completions";
 constexpr const char kAnsiClearLine[] = "\x1b[2K";
 constexpr std::size_t kFallbackDefaultJobs = 4;
+constexpr std::size_t kMaxJobs = 64;
 constexpr int kMinimumProgressColumns = 20;
 
 struct GenerateCompletionsOptions {
@@ -451,7 +452,8 @@ std::size_t resolve_job_count(std::size_t requested_jobs, std::size_t target_cou
         job_count = 1;
     }
 
-    return job_count;
+    // --jobs with --subcommands has no target limit. keep a thread count the system allows.
+    return std::min(job_count, kMaxJobs);
 }
 
 void report_target_result(bool quiet, std::mutex* output_mutex, const std::string& target_name,
@@ -546,7 +548,6 @@ int generate_completions_command(const std::vector<std::string>& args, Shell* sh
 
         std::vector<std::string> failures;
         std::atomic<bool> cancel_requested{false};
-        std::mutex signal_poll_mutex;
 
         auto check_for_interrupt = [&](bool allow_shell_processing) -> bool {
             if (cancel_requested.load()) {
@@ -563,31 +564,29 @@ int generate_completions_command(const std::vector<std::string>& args, Shell* sh
                 return false;
             }
 
-            SignalProcessingResult pending{};
-            bool processed = false;
-
-            if (allow_shell_processing && shell != nullptr) {
-                pending = shell->process_pending_signals();
-                processed = true;
-            } else if (auto* signal_handler = SignalHandler::instance()) {
-                std::lock_guard<std::mutex> lock(signal_poll_mutex);
-                pending = signal_handler->process_pending_signals(nullptr);
-                processed = true;
-            }
-
-            if (processed) {
-                if (pending.sigint || pending.sigterm || pending.sighup) {
+            // a worker thread only reads the signal flags. traps and child reaping run on
+            // the main thread after the workers join.
+            if (!allow_shell_processing || shell == nullptr) {
+                if (SignalHandler::interrupt_pending() ||
+                    SignalHandler::has_pending_termination_signal()) {
                     cancel_requested.store(true);
                     return true;
                 }
+                return false;
+            }
+
+            SignalProcessingResult pending = shell->process_pending_signals();
+            if (pending.sigint || pending.sigterm || pending.sighup) {
+                cancel_requested.store(true);
+                return true;
+            }
 #ifdef SIGTSTP
-                if (std::find(pending.trapped_signals.begin(), pending.trapped_signals.end(),
-                              SIGTSTP) != pending.trapped_signals.end()) {
-                    cancel_requested.store(true);
-                    return true;
-                }
-#endif
+            if (std::find(pending.trapped_signals.begin(), pending.trapped_signals.end(),
+                          SIGTSTP) != pending.trapped_signals.end()) {
+                cancel_requested.store(true);
+                return true;
             }
+#endif
 #endif
 
             return cancel_requested.load();
@@ -694,6 +693,9 @@ int generate_completions_command(const std::vector<std::string>& args, Shell* sh
             }
         };
 
+        // workers must not read shell variables or environ while the main thread may
+        // change them, so take the man page settings now.
+        const ScopedManLookupSnapshot man_lookup_snapshot;
         if (job_count == 1) {
             worker(true);
         } else {

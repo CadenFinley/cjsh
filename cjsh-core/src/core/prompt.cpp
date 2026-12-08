@@ -243,9 +243,10 @@ class GitPromptCache {
     std::unordered_map<std::string, CacheEntry> entries_;
 };
 
+// a detached git worker can outlive main, so the cache is never destroyed.
 GitPromptCache& git_prompt_cache() {
-    static GitPromptCache cache;
-    return cache;
+    static auto* cache = new GitPromptCache();
+    return *cache;
 }
 
 std::string get_env(const char* name, const char* fallback = nullptr) {
@@ -510,10 +511,12 @@ std::string read_git_head(const std::filesystem::path& git_dir) {
 // cannot turn these off by name. Reading the configuration runs no code. Settings
 // from the user's global or system configuration are trusted. A setting from the
 // repository's own configuration, or a failed check, skips the status check.
-bool repository_config_runs_programs(const std::string& directory) {
-    const auto filters = exec_utils::execute_command_vector_for_output(
+bool repository_config_runs_programs(const std::string& directory,
+                                     const std::vector<std::string>& environment) {
+    const auto filters = exec_utils::capture_spawned_output(
         {"git", "-C", directory, "--no-optional-locks", "config", "--show-scope", "--get-regexp",
-         R"(^(filter\..*\.(clean|process)|lfs\.extension\..*|extensions\.partialclone|remote\..*\.promisor)$)"});
+         R"(^(filter\..*\.(clean|process)|lfs\.extension\..*|extensions\.partialclone|remote\..*\.promisor)$)"},
+        environment);
     if (filters.exit_code == 1) {
         return false;  // no such setting
     }
@@ -533,9 +536,12 @@ bool repository_config_runs_programs(const std::string& directory) {
     return false;
 }
 
-bool git_has_changes(const std::filesystem::path& workdir) {
+// the async prompt calls this on a worker thread. it spawns git without forking the
+// shell and reads the environment that the main thread captured.
+bool git_has_changes(const std::filesystem::path& workdir,
+                     const std::vector<std::string>& environment) {
     const std::string directory = workdir.empty() ? "." : workdir.string();
-    if (repository_config_runs_programs(directory)) {
+    if (repository_config_runs_programs(directory, environment)) {
         return false;
     }
     // Command-line -c values override the repository's configuration, which must not run code.
@@ -552,7 +558,7 @@ bool git_has_changes(const std::filesystem::path& workdir) {
                                      "--porcelain",
                                      "--untracked-files=normal",
                                      "--ignore-submodules=dirty"};
-    auto output = exec_utils::execute_command_vector_for_output(args);
+    auto output = exec_utils::capture_spawned_output(args, environment);
     return !output.output.empty();
 }
 
@@ -589,7 +595,7 @@ std::string build_git_segment(const GitRepositoryContext& ctx) {
     if (auto cached = git_prompt_cache().status_segment_if_fresh(ctx, snapshot, now)) {
         status_text = *cached;
     } else {
-        bool dirty = git_has_changes(ctx.workdir);
+        bool dirty = git_has_changes(ctx.workdir, exec_utils::environment_snapshot());
         GitStatusSnapshot fresh_snapshot = capture_git_status_snapshot(ctx);
         git_prompt_cache().store_status_result(ctx, dirty, fresh_snapshot,
                                                std::chrono::steady_clock::now());
@@ -806,14 +812,15 @@ void AsyncGitPromptManager::start_worker_locked(size_t request_id,
                                                 const GitRepositoryContext& context) {
     worker_running_ = true;
     worker_request_id_ = request_id;
-    std::thread worker([this, request_id, context] {
-        bool dirty = git_has_changes(context.workdir);
-        GitStatusSnapshot snapshot = capture_git_status_snapshot(context);
-        git_prompt_cache().store_status_result(context, dirty, snapshot,
-                                               std::chrono::steady_clock::now());
-        std::string segment = format_git_status_segment(dirty);
-        handle_worker_result(request_id, std::move(segment));
-    });
+    std::thread worker(
+        [this, request_id, context, environment = exec_utils::environment_snapshot()] {
+            bool dirty = git_has_changes(context.workdir, environment);
+            GitStatusSnapshot snapshot = capture_git_status_snapshot(context);
+            git_prompt_cache().store_status_result(context, dirty, snapshot,
+                                                   std::chrono::steady_clock::now());
+            std::string segment = format_git_status_segment(dirty);
+            handle_worker_result(request_id, std::move(segment));
+        });
     worker.detach();
 }
 
@@ -853,9 +860,10 @@ void AsyncGitPromptManager::reset_async_state_locked() {
     pending_segment_.clear();
 }
 
+// a detached git worker can outlive main, so the manager is never destroyed.
 AsyncGitPromptManager& git_prompt_async_manager() {
-    static AsyncGitPromptManager manager;
-    return manager;
+    static auto* manager = new AsyncGitPromptManager();
+    return *manager;
 }
 
 void append_git_segment(std::string& builder, PromptContext context) {
