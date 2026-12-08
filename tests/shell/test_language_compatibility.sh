@@ -130,6 +130,41 @@ run_expect_output "shopt extglob enables extended pattern operators" \
     'shopt -s extglob >/dev/null; [[ foo == @(foo|bar) ]] && [[ foobar == +(foo|bar) ]] && [[ baz == !(foo|bar) ]]; printf "%s" "$?"' \
     '0'
 
+run_expect_output "[[ -v recognizes set empty variables" \
+    'empty=; [[ -v empty ]] && echo set' \
+    'set'
+
+run_expect_output "[[ regex matching fills BASH_REMATCH" \
+    'regex="([a-z]+)([0-9]+)"; [[ abc123 =~ $regex ]]; printf "%s|%s|%s" "${BASH_REMATCH[0]}" "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"' \
+    'abc123|abc|123'
+
+run_expect_output "[[ a failed regex match clears BASH_REMATCH" \
+    'regex="a"; [[ abc =~ $regex ]]; regex="z"; [[ abc =~ $regex ]] || true; printf "%s" "${BASH_REMATCH[0]-unset}"' \
+    'unset'
+
+"$CJSH_PATH" -c 'regex="["; [[ abc =~ $regex ]]' >/dev/null 2>&1
+INVALID_REGEX_STATUS=$?
+if [ "$INVALID_REGEX_STATUS" -eq 2 ]; then
+    pass_test "[[ invalid regex returns status 2"
+else
+    fail_test "[[ invalid regex status (got '$INVALID_REGEX_STATUS')"
+fi
+
+run_expect_output "[[ numeric comparisons evaluate arithmetic operands" \
+    'a=1; b=2; [[ a+1 -eq b ]] && echo equal' \
+    'equal'
+
+FILE_TEST_DIR=$(mktemp -d "${TMPDIR:-/tmp}/cjsh-conditional-files.XXXXXX")
+touch -t 200001010000 "$FILE_TEST_DIR/old"
+touch -t 200001020000 "$FILE_TEST_DIR/new"
+ln "$FILE_TEST_DIR/old" "$FILE_TEST_DIR/hardlink"
+ln -s "$FILE_TEST_DIR/old" "$FILE_TEST_DIR/symlink"
+mkfifo "$FILE_TEST_DIR/fifo"
+run_expect_output "[[ file predicates share test file checks" \
+    "[[ '$FILE_TEST_DIR/new' -nt '$FILE_TEST_DIR/old' && '$FILE_TEST_DIR/old' -ot '$FILE_TEST_DIR/new' && '$FILE_TEST_DIR/old' -ef '$FILE_TEST_DIR/hardlink' && -L '$FILE_TEST_DIR/symlink' && -p '$FILE_TEST_DIR/fifo' && -c /dev/null && -O '$FILE_TEST_DIR/old' ]] && echo yes" \
+    'yes'
+rm -rf "$FILE_TEST_DIR"
+
 run_expect_output "extglob works in case patterns" \
     'shopt -s extglob >/dev/null; case foobar in +(foo|bar)) echo matched ;; *) echo missed ;; esac' \
     'matched'

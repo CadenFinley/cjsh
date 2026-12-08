@@ -31,32 +31,15 @@
 #include "shell_dialect.h"
 #include "test_expression_utils.h"
 
-#include <sys/stat.h>
-#include <unistd.h>
-
 #include <algorithm>
 #include <charconv>
 #include <cstddef>
-#include <cstring>
 #include <stdexcept>
 #include <string>
 #include <system_error>
 #include <vector>
 
-#ifdef __APPLE__
-#define ST_MTIM_NSEC st_mtimespec.tv_nsec
-#define ST_ATIM_NSEC st_atimespec.tv_nsec
-#else
-#define ST_MTIM_NSEC st_mtim.tv_nsec
-#define ST_ATIM_NSEC st_atim.tv_nsec
-#endif
-
 namespace {
-
-bool is_symlink(const char* path) {
-    struct stat st;
-    return lstat(path, &st) == 0 && S_ISLNK(st.st_mode);
-}
 
 struct TestContext {
     std::vector<std::string> args;
@@ -127,51 +110,7 @@ bool evaluate_unary(TestContext& ctx) {
     const std::string& arg = ctx.current();
     ctx.advance();
 
-    struct stat st;
-
-    if (test_expression_utils::is_basic_unary_operator(op)) {
-        return test_expression_utils::evaluate_basic_unary_operator(op, arg);
-    } else if (op == "-L" || op == "-h") {
-        return is_symlink(arg.c_str());
-    } else if (op == "-p") {
-        return stat(arg.c_str(), &st) == 0 && S_ISFIFO(st.st_mode);
-    } else if (op == "-b") {
-        return stat(arg.c_str(), &st) == 0 && S_ISBLK(st.st_mode);
-    } else if (op == "-c") {
-        return stat(arg.c_str(), &st) == 0 && S_ISCHR(st.st_mode);
-    } else if (op == "-S") {
-        return stat(arg.c_str(), &st) == 0 && S_ISSOCK(st.st_mode);
-    } else if (op == "-u") {
-        return stat(arg.c_str(), &st) == 0 && (st.st_mode & S_ISUID);
-    } else if (op == "-g") {
-        return stat(arg.c_str(), &st) == 0 && (st.st_mode & S_ISGID);
-    } else if (op == "-k") {
-        return stat(arg.c_str(), &st) == 0 && (st.st_mode & S_ISVTX);
-    } else if (op == "-O") {
-        return stat(arg.c_str(), &st) == 0 && st.st_uid == geteuid();
-    } else if (op == "-G") {
-        return stat(arg.c_str(), &st) == 0 && st.st_gid == getegid();
-    } else if (op == "-N") {
-        if (stat(arg.c_str(), &st) != 0) {
-            return false;
-        }
-#ifdef __APPLE__
-        return st.st_mtime > st.st_atime ||
-               (st.st_mtime == st.st_atime && st.st_mtimespec.tv_nsec > st.st_atimespec.tv_nsec);
-#else
-        return st.st_mtime > st.st_atime ||
-               (st.st_mtime == st.st_atime && st.st_mtim.tv_nsec > st.st_atim.tv_nsec);
-#endif
-    } else if (op == "-t") {
-        try {
-            int fd = std::stoi(arg);
-            return isatty(fd);
-        } catch (...) {
-            return false;
-        }
-    }
-
-    return false;
+    return test_expression_utils::evaluate_unary_operator(op, arg);
 }
 
 bool evaluate_binary(TestContext& ctx) {
@@ -205,32 +144,8 @@ bool evaluate_binary(TestContext& ctx) {
         return *numeric_result;
     }
 
-    struct stat st1, st2;
-    if (op == "-ef") {
-        return stat(left.c_str(), &st1) == 0 && stat(right.c_str(), &st2) == 0 &&
-               st1.st_dev == st2.st_dev && st1.st_ino == st2.st_ino;
-    } else if (op == "-nt") {
-        if (stat(left.c_str(), &st1) != 0 || stat(right.c_str(), &st2) != 0) {
-            return false;
-        }
-#ifdef __APPLE__
-        return st1.st_mtime > st2.st_mtime || (st1.st_mtime == st2.st_mtime &&
-                                               st1.st_mtimespec.tv_nsec > st2.st_mtimespec.tv_nsec);
-#else
-        return st1.st_mtime > st2.st_mtime ||
-               (st1.st_mtime == st2.st_mtime && st1.st_mtim.tv_nsec > st2.st_mtim.tv_nsec);
-#endif
-    } else if (op == "-ot") {
-        if (stat(left.c_str(), &st1) != 0 || stat(right.c_str(), &st2) != 0) {
-            return false;
-        }
-#ifdef __APPLE__
-        return st1.st_mtime < st2.st_mtime || (st1.st_mtime == st2.st_mtime &&
-                                               st1.st_mtimespec.tv_nsec < st2.st_mtimespec.tv_nsec);
-#else
-        return st1.st_mtime < st2.st_mtime ||
-               (st1.st_mtime == st2.st_mtime && st1.st_mtim.tv_nsec < st2.st_mtim.tv_nsec);
-#endif
+    if (auto file_result = test_expression_utils::evaluate_file_comparison(left, op, right)) {
+        return *file_result;
     }
 
     return false;
@@ -243,10 +158,7 @@ bool is_binary_op(const std::string& s) {
 }
 
 bool is_unary_op(const std::string& s) {
-    return (s.length() == 2 && s[0] == '-' &&
-            (test_expression_utils::is_basic_unary_operator(s) || s == "-L" || s == "-h" ||
-             s == "-p" || s == "-b" || s == "-c" || s == "-S" || s == "-u" || s == "-g" ||
-             s == "-k" || s == "-O" || s == "-G" || s == "-N" || s == "-t"));
+    return test_expression_utils::is_unary_operator(s);
 }
 
 bool evaluate_term(TestContext& ctx) {

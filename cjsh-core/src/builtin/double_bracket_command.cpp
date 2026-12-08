@@ -29,7 +29,9 @@
 #include "double_bracket_command.h"
 
 #include "error_out.h"
+#include "interpreter.h"
 #include "pattern_matcher.h"
+#include "shell.h"
 #include "shell_env.h"
 #include "test_expression_utils.h"
 
@@ -67,8 +69,11 @@ int evaluate_expression(const std::vector<std::string>& tokens) {
         const std::string& op = tokens[0];
         const std::string& arg = tokens[1];
 
-        if (test_expression_utils::is_basic_unary_operator(op)) {
-            return test_expression_utils::evaluate_basic_unary_operator(op, arg) ? 0 : 1;
+        if (op == "-v") {
+            return cjsh_env::shell_variable_is_set(arg) ? 0 : 1;
+        }
+        if (test_expression_utils::is_unary_operator(op)) {
+            return test_expression_utils::evaluate_unary_operator(op, arg) ? 0 : 1;
         } else if (op == "!") {
             return arg.empty() ? 0 : 1;
         }
@@ -99,17 +104,45 @@ int evaluate_expression(const std::vector<std::string>& tokens) {
         } else if (op == ">") {
             return std::strcoll(arg1.c_str(), arg2.c_str()) > 0 ? 0 : 1;
         } else if (op == "=~") {
-            // POSIX extended regular expressions, as bash uses. std::regex backtracks
-            // without bound on patterns such as (a|b)*c.
-            regex_t re;
-            if (regcomp(&re, arg2.c_str(), REG_EXTENDED | REG_NOSUB) != 0) {
+            auto* interpreter = shell ? shell->get_interpreter() : nullptr;
+            if (interpreter) {
+                (void)interpreter->get_variable_manager().unset_variable("BASH_REMATCH");
+            }
+            struct RegexGuard {
+                regex_t value{};
+                bool compiled = false;
+                ~RegexGuard() {
+                    if (compiled) {
+                        regfree(&value);
+                    }
+                }
+            } regex;
+            if (regcomp(&regex.value, arg2.c_str(), REG_EXTENDED) != 0) {
                 return 2;
             }
-            const int matched = regexec(&re, arg1.c_str(), 0, nullptr, 0);
-            regfree(&re);
+            regex.compiled = true;
+            std::vector<regmatch_t> matches(regex.value.re_nsub + 1);
+            const int matched =
+                regexec(&regex.value, arg1.c_str(), matches.size(), matches.data(), 0);
+            if (matched == 0 && interpreter) {
+                std::vector<std::string> captures;
+                captures.reserve(matches.size());
+                for (const auto& match : matches) {
+                    captures.push_back(
+                        match.rm_so < 0
+                            ? std::string()
+                            : arg1.substr(static_cast<size_t>(match.rm_so),
+                                          static_cast<size_t>(match.rm_eo - match.rm_so)));
+                }
+                (void)interpreter->get_variable_manager().assign_global_array_literal(
+                    "BASH_REMATCH", captures);
+            }
             return matched == 0 ? 0 : 1;
         }
 
+        if (auto file_result = test_expression_utils::evaluate_file_comparison(arg1, op, arg2)) {
+            return *file_result ? 0 : 1;
+        }
         auto numeric_result = test_expression_utils::evaluate_numeric_comparison(arg1, op, arg2);
         if (numeric_result.has_value()) {
             return *numeric_result ? 0 : 1;

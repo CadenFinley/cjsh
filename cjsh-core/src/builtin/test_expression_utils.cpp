@@ -32,15 +32,18 @@
 #include <unistd.h>
 #include <optional>
 #include <string>
+#include <utility>
 
 namespace test_expression_utils {
 
-bool is_basic_unary_operator(const std::string& op) {
+bool is_unary_operator(const std::string& op) {
     return op == "-z" || op == "-n" || op == "-e" || op == "-a" || op == "-f" || op == "-d" ||
-           op == "-r" || op == "-w" || op == "-x" || op == "-s";
+           op == "-r" || op == "-w" || op == "-x" || op == "-s" || op == "-L" || op == "-h" ||
+           op == "-p" || op == "-b" || op == "-c" || op == "-S" || op == "-u" || op == "-g" ||
+           op == "-k" || op == "-O" || op == "-G" || op == "-N" || op == "-t";
 }
 
-bool evaluate_basic_unary_operator(const std::string& op, const std::string& arg) {
+bool evaluate_unary_operator(const std::string& op, const std::string& arg) {
     struct stat st;
     if (op == "-z") {
         return arg.empty();
@@ -69,7 +72,78 @@ bool evaluate_basic_unary_operator(const std::string& op, const std::string& arg
     if (op == "-s") {
         return stat(arg.c_str(), &st) == 0 && st.st_size > 0;
     }
+    if (op == "-L" || op == "-h") {
+        return lstat(arg.c_str(), &st) == 0 && S_ISLNK(st.st_mode);
+    }
+    if (op == "-p") {
+        return stat(arg.c_str(), &st) == 0 && S_ISFIFO(st.st_mode);
+    }
+    if (op == "-b") {
+        return stat(arg.c_str(), &st) == 0 && S_ISBLK(st.st_mode);
+    }
+    if (op == "-c") {
+        return stat(arg.c_str(), &st) == 0 && S_ISCHR(st.st_mode);
+    }
+    if (op == "-S") {
+        return stat(arg.c_str(), &st) == 0 && S_ISSOCK(st.st_mode);
+    }
+    if (op == "-u") {
+        return stat(arg.c_str(), &st) == 0 && (st.st_mode & S_ISUID) != 0;
+    }
+    if (op == "-g") {
+        return stat(arg.c_str(), &st) == 0 && (st.st_mode & S_ISGID) != 0;
+    }
+    if (op == "-k") {
+        return stat(arg.c_str(), &st) == 0 && (st.st_mode & S_ISVTX) != 0;
+    }
+    if (op == "-O") {
+        return stat(arg.c_str(), &st) == 0 && st.st_uid == geteuid();
+    }
+    if (op == "-G") {
+        return stat(arg.c_str(), &st) == 0 && st.st_gid == getegid();
+    }
+    if (op == "-N") {
+        if (stat(arg.c_str(), &st) != 0) {
+            return false;
+        }
+#ifdef __APPLE__
+        return st.st_mtime > st.st_atime ||
+               (st.st_mtime == st.st_atime && st.st_mtimespec.tv_nsec > st.st_atimespec.tv_nsec);
+#else
+        return st.st_mtime > st.st_atime ||
+               (st.st_mtime == st.st_atime && st.st_mtim.tv_nsec > st.st_atim.tv_nsec);
+#endif
+    }
+    if (op == "-t") {
+        try {
+            return isatty(std::stoi(arg));
+        } catch (...) {
+            return false;
+        }
+    }
     return false;
+}
+
+std::optional<bool> evaluate_file_comparison(const std::string& left, const std::string& op,
+                                             const std::string& right) {
+    if (op != "-ef" && op != "-nt" && op != "-ot") {
+        return std::nullopt;
+    }
+    struct stat left_stat{}, right_stat{};
+    if (stat(left.c_str(), &left_stat) != 0 || stat(right.c_str(), &right_stat) != 0) {
+        return false;
+    }
+    if (op == "-ef") {
+        return left_stat.st_dev == right_stat.st_dev && left_stat.st_ino == right_stat.st_ino;
+    }
+#ifdef __APPLE__
+    const auto left_time = std::make_pair(left_stat.st_mtime, left_stat.st_mtimespec.tv_nsec);
+    const auto right_time = std::make_pair(right_stat.st_mtime, right_stat.st_mtimespec.tv_nsec);
+#else
+    const auto left_time = std::make_pair(left_stat.st_mtime, left_stat.st_mtim.tv_nsec);
+    const auto right_time = std::make_pair(right_stat.st_mtime, right_stat.st_mtim.tv_nsec);
+#endif
+    return op == "-nt" ? left_time > right_time : left_time < right_time;
 }
 
 namespace {

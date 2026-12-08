@@ -77,6 +77,7 @@
 #include "suggestion_utils.h"
 #include "syntax_parser.h"
 #include "syntax_tree.h"
+#include "test_expression_utils.h"
 
 namespace {
 
@@ -1410,6 +1411,15 @@ int ShellScriptInterpreter::execute_conditional(const std::vector<syntax::Word>&
                 const auto pattern = expand_match_word(words[begin + 2], source, true);
                 const bool match = pattern_matcher.matches_pattern(left, pattern, false);
                 return match == (op != "!=") ? 0 : 1;
+            }
+            if (end - begin == 3 && (op == "-eq" || op == "-ne" || op == "-lt" || op == "-le" ||
+                                     op == "-gt" || op == "-ge")) {
+                const std::string left = value(begin);
+                const std::string right = value(begin + 2);
+                const auto numeric = test_expression_utils::evaluate_numeric_comparison(
+                    std::to_string(evaluate_arithmetic_expression(left)), std::string(op),
+                    std::to_string(evaluate_arithmetic_expression(right)));
+                return numeric.value_or(false) ? 0 : 1;
             }
         }
         std::vector<std::string> args;

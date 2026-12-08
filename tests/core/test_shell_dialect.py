@@ -93,7 +93,7 @@ def main():
     native("quoted native array elements remain separate", 'a=(a b); printf "<%s>\\n" "${a[@]}"', "<a>\n<b>\n")
     native("native errexit preserved", 'set -e; x=$(false; echo bad); echo bad', "", 1)
     native("native aliases preserved", 'alias cjsh_probe_echo=echo\ncjsh_probe_echo yes', "yes\n")
-    native("native regex preserved", '[[ abc =~ b ]]; printf "%s\\n" "${BASH_REMATCH-unset}"', "unset\n")
+    native("native regex stores the whole match", '[[ abc =~ b ]]; printf "%s\\n" "${BASH_REMATCH[0]-unset}"', "b\n")
     native("subshell dialect isolated", '(cjshopt dialect posix; cjshopt dialect status); cjshopt dialect status', "posix\ncjsh\n")
     native("substitution dialect isolated", 'x=$(cjshopt dialect posix; cjshopt dialect status); echo "$x"; cjshopt dialect status', "posix\ncjsh\n")
     native("posix restores extglob", 'shopt -s extglob; cjshopt dialect posix; cjshopt dialect cjsh; shopt -q extglob', "")
