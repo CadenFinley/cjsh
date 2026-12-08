@@ -46,6 +46,9 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Reject BBCode attributes of 128 bytes or more instead of writing past a stack buffer.
 - Replace control bytes and escape markup in file names, history entries, and menu text before the editor shows them.
 - Under `--secure`, do not run `CJSH_MAN_PATH`, read the history file, or create the cache directory.
+- Do not run a `.cjsh` file from the current directory for a bare name without `/`. Match the `#!` interpreter name exactly. Keep script paths that start with `+` and man page targets that start with `-` from being read as options.
+- Show user, host, shell, and terminal names in `PS4` as literal text, so `set -x` cannot run code from `$USER` or `$0`. Escape command names and paths in the status line.
+- Do not expand a `~` that comes from a variable value.
 - Enforce `readonly` for namerefs, `declare`, `local`, loops, arithmetic, `coproc`, `wait -p`, `cd`, and assignment prefixes in both dialects.
 
 ### Changed

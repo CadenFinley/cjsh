@@ -100,7 +100,8 @@ void exec_command_file(const std::vector<std::string>& args, const char* cached_
         errno = ENOEXEC;
         return;
     }
-    if (script_path.front() == '-') {
+    // sh, bash, zsh, and ksh read a leading '-' or '+' as an option.
+    if (script_path.front() == '-' || script_path.front() == '+') {
         script_path.insert(0, "./");
     }
     std::vector<std::string> shell_args{"sh", std::move(script_path)};
@@ -129,7 +130,8 @@ std::optional<std::vector<std::string>> build_extension_interpreter_args(
         return std::nullopt;
     }
 
-    if (script_path.front() == '-') {
+    // sh, bash, zsh, and ksh read a leading '-' or '+' as an option.
+    if (script_path.front() == '-' || script_path.front() == '+') {
         script_path.insert(0, "./");
     }
     std::vector<std::string> interpreter_args;

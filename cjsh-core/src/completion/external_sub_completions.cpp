@@ -1041,7 +1041,8 @@ bool write_cache_entries(const std::filesystem::path& path, const std::string& d
 }
 
 std::string fetch_man_page_text(const std::string& target) {
-    if (config::secure_mode) {
+    // a target with a leading '-' would reach man as an option.
+    if (config::secure_mode || target.empty() || target.front() == '-') {
         return {};
     }
     std::string man = "man";

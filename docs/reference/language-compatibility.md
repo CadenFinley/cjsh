@@ -126,7 +126,11 @@ in `--posix` mode.
 subshell exits immediately, also when background jobs run.
 
 When you invoke a `.cjsh` script as a command, CJSH passes the command arguments
-to a new shell. The script can exit without ending the caller.
+to a new shell. The script can exit without ending the caller. The command name must
+contain a `/`, such as `./setup.cjsh`. Like other shells, CJSH does not run a file
+from the current directory for a bare name such as `setup.cjsh`. A script without
+the `.cjsh` extension runs in CJSH only when its `#!` line names `cjsh` as the
+interpreter, directly or through `env`.
 
 `fc` reads, edits, and replays history only in an interactive shell. Its explicit
 `-c` and `--command` forms remain available in non-interactive shells.

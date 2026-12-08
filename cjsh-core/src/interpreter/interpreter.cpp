@@ -44,6 +44,7 @@
 #include <iostream>
 #include <memory>
 #include <optional>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -522,13 +523,12 @@ bool ShellScriptInterpreter::should_interpret_as_cjsh_script(const std::string& 
         return false;
     }
 
-    const bool has_explicit_path = path.find('/') != std::string::npos;
-    std::filesystem::path candidate(path);
-    const std::string extension = string_utils::to_lower_copy(candidate.extension().string());
-
-    if (!has_explicit_path && extension != ".cjsh") {
+    // like other shells, never run a file from the current directory without a '/'.
+    if (path.find('/') == std::string::npos) {
         return false;
     }
+    std::filesystem::path candidate(path);
+    const std::string extension = string_utils::to_lower_copy(candidate.extension().string());
 
     if (!is_readable_file(path)) {
         return false;
@@ -546,7 +546,15 @@ bool ShellScriptInterpreter::should_interpret_as_cjsh_script(const std::string& 
     }
     std::string first_line;
     (void)std::getline(f, first_line);
-    return first_line.find("cjsh") != std::string::npos;
+    // match the interpreter name, also after env, not any line that contains "cjsh".
+    std::istringstream words(first_line);
+    std::string interpreter;
+    (void)(words >> interpreter);
+    if (std::filesystem::path(interpreter).filename() == "env") {
+        while (words >> interpreter && !interpreter.empty() && interpreter.front() == '-') {
+        }
+    }
+    return std::filesystem::path(interpreter).filename() == "cjsh";
 }
 
 // wire arithmetic reads and writes to live variable scope. assignments update an

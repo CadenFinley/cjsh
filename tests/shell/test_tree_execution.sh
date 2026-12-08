@@ -74,6 +74,21 @@ mkdir -p "$work/tilde-home" && : > "$work/tilde-home/file"
 check "a tilde from parameter data is not expanded" "~/* $work/tilde-home/file" \
     "HOME='$work/tilde-home'; p='~/*'; echo \$p ~/*" "file stdin command"
 
+# Script dispatch: no current-directory lookup without '/', the shebang names the
+# interpreter, and a leading '+' never reaches /bin/sh as an option.
+mkdir -p "$work/dispatch/+dir"
+printf 'echo planted\n' > "$work/dispatch/planted.cjsh"
+printf '#!/bin/echo cjsh\necho wrong\n' > "$work/dispatch/echo-shebang"
+printf 'echo plus\n' > "$work/dispatch/+dir/script"
+chmod +x "$work/dispatch/echo-shebang" "$work/dispatch/+dir/script"
+check "a bare .cjsh name does not run a file from the current directory" "127" \
+    "cd '$work/dispatch' && planted.cjsh 2>/dev/null; echo \$?" "file stdin command"
+check "a shebang that only mentions cjsh keeps its interpreter" "cjsh echo-shebang" \
+    "cd '$work/dispatch' && set -- \$(./echo-shebang) && echo \"\$1 \${2##*/}\"" \
+    "file stdin command"
+check "a script path that starts with + runs" "plus" \
+    "cd '$work/dispatch' && +dir/script" "file stdin command"
+
 check "quoted command word tilde prefixes" "[~][~][~]" \
     "printf '[%s][%s][%s]' \\~ '~' \"~\"" "file stdin command"
 check "quoted username in command word tilde prefixes" \
