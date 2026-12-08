@@ -869,9 +869,13 @@ std::optional<int> ShellScriptInterpreter::try_alias_pipeline(const syntax::Pipe
     }
     std::string expanded;
     size_t start = pipeline.span.begin;
+    bool trailing_alias_space = false;
     for (const auto& stage : pipeline.commands) {
         // A compound body expands its aliases when its own commands run.
         if (const auto* alias = command_alias(stage, source)) {
+            trailing_alias_space = trailing_alias_space ||
+                                   (!alias->empty() &&
+                                    (alias->back() == ' ' || alias->back() == '\t'));
             const auto name = stage.words.front().span;
             expanded.append(source.substr(start, name.begin - start));
             expanded.append(*alias);
@@ -882,6 +886,10 @@ std::optional<int> ShellScriptInterpreter::try_alias_pipeline(const syntax::Pipe
         return std::nullopt;
     }
     expanded.append(source.substr(start, pipeline.span.end - start));
+    if (trailing_alias_space) {
+        expanded = parser->expand_aliases(
+            std::string(source.substr(pipeline.span.begin, pipeline.span.end - pipeline.span.begin)));
+    }
     if (!terminator.empty()) {
         expanded += ' ';
         expanded += terminator;

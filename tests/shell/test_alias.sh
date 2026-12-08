@@ -58,6 +58,16 @@ else
   pass_test "alias with args"
 fi
 
+OUT_TRAILING=$("$CJSH_PATH" --no-config -c 'alias a="echo "
+alias b="world"
+a b')
+if [ "$OUT_TRAILING" != "world" ]; then
+  fail_test "alias trailing space did not expand the next word (got '$OUT_TRAILING')"
+  exit 1
+else
+  pass_test "alias trailing space expands the next word"
+fi
+
 OUT3=$("$CJSH_PATH" -c "alias hi='echo hello'; unalias hi; command -v hi >/dev/null 2>&1; echo \$?" 2>/dev/null)
 if [ "$OUT3" = "0" ]; then
   fail_test "unalias did not remove alias"
