@@ -54,5 +54,6 @@ check 'empty optional match advances' 'XbXbX' 'v=bb; printf "%s" "${v//?(a)/X}"'
 check 'anchored replacement' 'Xc|cX' 'v=abc; w=cab; printf "%s|%s" "${v/#@(a|ab)/X}" "${w/%@(b|ab)/X}"'
 check 'repetition fallback' 'Xc' 'v=abbac; printf "%s" "${v/+(a|b)/X}"'
 check 'disabled extended globs stay literal' 'a|X' 'shopt -u extglob > /dev/null; v=a; w="@(a|b)"; printf "%s|%s" "${v//@(a|b)/X}" "${w//@(a|b)/X}"'
+check 'escaped apostrophe in expanded pattern' 'matched' 'pattern="\\'\''*"; case "'\''text" in $pattern) printf matched;; esac'
 printf 'CJSH_TEST_COUNTS passed=%s failed=%s skipped=0\n' "$passed" "$failed"
 [ "$failed" -eq 0 ]

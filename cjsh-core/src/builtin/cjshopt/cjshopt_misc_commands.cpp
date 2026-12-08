@@ -233,7 +233,7 @@ int style_def_command(const std::vector<std::string>& args) {
 
     if (args.size() == 2 && args[1] == "--reset") {
         for (const auto& pair : token_constants::default_styles()) {
-            ic_style_def(pair.first.c_str(), pair.second.c_str());
+            apply_custom_style(pair.first, pair.second);
         }
         if (!cjsh_env::startup_active()) {
             std::cout << "All syntax highlighting styles reset to defaults.\n";

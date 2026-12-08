@@ -212,6 +212,11 @@ int run_test(test_support::Counts& counts) {
     }
 
     config::extglob_enabled = true;
+    if (!counts.check(matcher.matches_pattern("@(foo", "@(foo")) ||
+        !counts.check(!matcher.matches_pattern("foo", "@(foo"))) {
+        (void)std::fprintf(stderr, "unclosed extglob was not treated as literal text\n");
+        return 1;
+    }
     for (const auto& pattern : {"+(a|b)", "*(a)", "!(a)", "@(a|+(b))", "?(!(a))"}) {
         for (bool longest : {false, true}) {
             if (!counts.check(!matcher.match_end_positions("aab", pattern, longest))) {

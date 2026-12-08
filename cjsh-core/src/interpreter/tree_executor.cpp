@@ -2426,8 +2426,9 @@ std::string ShellScriptInterpreter::expand_match_word(const syntax::Word& word,
                                                       std::string_view source, bool pattern) {
     std::string result;
     const auto append = [&](const std::string& value, bool quoted) {
+        bool escaped = false;
         for (const char ch : value) {
-            if (pattern &&
+            if (pattern && !escaped &&
                 (ch == '\'' || ch == '"' ||
                  (quoted && (std::string_view("*?[]\\").find(ch) != std::string_view::npos ||
                              (config::extglob_enabled &&
@@ -2435,6 +2436,7 @@ std::string ShellScriptInterpreter::expand_match_word(const syntax::Word& word,
                 result += '\\';
             }
             result += ch;
+            escaped = !quoted && !escaped && ch == '\\';
         }
     };
     std::function<void(const syntax::WordPart&)> append_part;

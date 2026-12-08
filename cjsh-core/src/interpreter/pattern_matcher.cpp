@@ -109,6 +109,7 @@ class GlobPatternParser {
                 position_ += 2;
             } else if (config::extglob_enabled && is_extglob_operator(ch) &&
                        position_ + 1 < pattern_.size() && pattern_[position_ + 1] == '(') {
+                const size_t group_start = position_;
                 node.kind = PatternNodeKind::ExtendedGroup;
                 node.value = ch;
                 position_ += 2;
@@ -119,6 +120,7 @@ class GlobPatternParser {
                     node.kind = PatternNodeKind::Literal;
                     node.value = ch;
                     node.alternatives.clear();
+                    position_ = group_start + 1;
                 }
             } else if (ch == '*') {
                 node.kind = PatternNodeKind::AnyString;

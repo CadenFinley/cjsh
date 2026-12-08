@@ -28,6 +28,7 @@
 
 #include "widget_command.h"
 
+#include <cerrno>
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
@@ -155,9 +156,18 @@ int widget_builtin(const std::vector<std::string>& args) {
             return 1;
         }
 
+        if (args[2].empty()) {
+            print_error({ErrorType::INVALID_ARGUMENT,
+                         "cjsh-widget",
+                         "invalid position: " + args[2],
+                         {"Position must be a non-negative integer"}});
+            return 1;
+        }
+
+        errno = 0;
         char* endptr;
         long pos = strtol(args[2].c_str(), &endptr, 10);
-        if (*endptr != '\0' || pos < 0) {
+        if (errno == ERANGE || *endptr != '\0' || pos < 0) {
             print_error({ErrorType::INVALID_ARGUMENT,
                          "cjsh-widget",
                          "invalid position: " + args[2],

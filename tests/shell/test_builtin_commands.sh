@@ -571,6 +571,30 @@ else
     exit 1
 fi
 
+OUT=$("$CJSH_PATH" --no-config -c "cjshopt style_def --reset" 2>&1)
+if [ "$OUT" = "All syntax highlighting styles reset to defaults." ]; then
+    pass_test "cjshopt style_def --reset"
+else
+    fail_test "cjshopt style_def --reset (got '$OUT')"
+    exit 1
+fi
+
+OUT=$("$CJSH_PATH" --no-config -c "cjsh-widget set-cursor ''" 2>&1)
+if [ $? -ne 0 ] && echo "$OUT" | grep -q "invalid position:"; then
+    pass_test "cjsh-widget rejects an empty cursor position"
+else
+    fail_test "cjsh-widget accepts an empty cursor position (got '$OUT')"
+    exit 1
+fi
+
+OUT=$("$CJSH_PATH" --no-config -c "cjsh-widget set-cursor 999999999999999999999999999" 2>&1)
+if [ $? -ne 0 ] && echo "$OUT" | grep -q "invalid position:"; then
+    pass_test "cjsh-widget rejects cursor position overflow"
+else
+    fail_test "cjsh-widget accepts cursor position overflow (got '$OUT')"
+    exit 1
+fi
+
 "$CJSH_PATH" -c "break 2>/dev/null || true" >/dev/null 2>&1
 "$CJSH_PATH" -c "continue 2>/dev/null || true" >/dev/null 2>&1
 "$CJSH_PATH" -c "return 2>/dev/null || true" >/dev/null 2>&1
