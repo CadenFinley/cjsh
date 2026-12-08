@@ -31,10 +31,15 @@
 #include "pattern_matcher.h"
 #include "shell.h"
 #include "shell_dialect.h"
+#include "shell_env.h"
 #include "string_utils.h"
 
+#include <algorithm>
 #include <cctype>
+#include <climits>
 #include <cstdlib>
+#include <cwchar>
+#include <cwctype>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -71,6 +76,24 @@ std::string ParameterExpansionEvaluator::expand(const std::string& param_expr, s
     }
 
     const bool posix = config::is_posix_mode();
+    if (!posix && param_expr.front() == '!' && param_expr.back() == '*' &&
+        param_expr.find('[') == std::string::npos) {
+        throw std::runtime_error("parameter expansion error: unsupported ${" + param_expr + "}");
+    }
+    if (!posix && param_expr.size() > 2 &&
+        param_expr.compare(param_expr.size() - 2, 2, "@Q") == 0) {
+        const std::string name = param_expr.substr(0, param_expr.size() - 2);
+        if (posix_parameter_name_end(name) == name.size() || name_end == name.size()) {
+            if (is_variable_set(name)) {
+                return cjsh_env::quote_shell_value(read_variable(name));
+            }
+            if (shell && shell->get_shell_option(ShellOption::Nounset)) {
+                throw std::runtime_error(name + ": parameter not set");
+            }
+            return {};
+        }
+    }
+
     const size_t end =
         posix || param_expr[0] == '#' ? posix_parameter_name_end(param_expr) : std::string::npos;
     const bool length = param_expr[0] == '#' && param_expr.size() > 1 && end != 1;
@@ -324,16 +347,16 @@ std::string ParameterExpansionEvaluator::expand(const std::string& param_expr, s
     }
 
     if (op == "^") {
-        return case_convert(var_value, operand, true, false);
+        return case_convert(var_value, expand_operand(true), true, false);
     }
     if (op == "^^") {
-        return case_convert(var_value, operand, true, true);
+        return case_convert(var_value, expand_operand(true), true, true);
     }
     if (op == ",") {
-        return case_convert(var_value, operand, false, false);
+        return case_convert(var_value, expand_operand(true), false, false);
     }
     if (op == ",,") {
-        return case_convert(var_value, operand, false, true);
+        return case_convert(var_value, expand_operand(true), false, true);
     }
 
     return var_value;
@@ -432,26 +455,62 @@ std::string ParameterExpansionEvaluator::pattern_substitute(const std::string& v
 
     size_t slash_pos = std::string::npos;
     bool escaped = false;
+    char quote = '\0';
+    size_t parentheses = 0;
+    size_t braces = 0;
+    size_t brackets = 0;
     for (size_t i = 0; i < replacement_expr.size(); ++i) {
+        const char ch = replacement_expr[i];
         if (escaped) {
             escaped = false;
             continue;
         }
-        if (replacement_expr[i] == '\\') {
+        if (ch == '\\' && quote != '\'') {
             escaped = true;
             continue;
         }
-        if (replacement_expr[i] == '/') {
+        if (quote != '\0') {
+            if (ch == quote) {
+                quote = '\0';
+            }
+            continue;
+        }
+        if (ch == '\'' || ch == '"') {
+            quote = ch;
+            continue;
+        }
+        if (ch == '$' && i + 1 < replacement_expr.size() && replacement_expr[i + 1] == '(') {
+            ++parentheses;
+            ++i;
+            continue;
+        }
+        if (ch == '$' && i + 1 < replacement_expr.size() && replacement_expr[i + 1] == '{') {
+            ++braces;
+            ++i;
+            continue;
+        }
+        if (ch == '(') {
+            ++parentheses;
+        } else if (ch == ')' && parentheses > 0) {
+            --parentheses;
+        } else if (ch == '{') {
+            ++braces;
+        } else if (ch == '}' && braces > 0) {
+            --braces;
+        } else if (ch == '[') {
+            ++brackets;
+        } else if (ch == ']' && brackets > 0) {
+            --brackets;
+        }
+        if (ch == '/' && parentheses == 0 && braces == 0 && brackets == 0) {
             slash_pos = i;
             break;
         }
     }
-    if (slash_pos == std::string::npos) {
-        return value;
-    }
 
     std::string pattern = replacement_expr.substr(0, slash_pos);
-    std::string replacement = replacement_expr.substr(slash_pos + 1);
+    std::string replacement =
+        slash_pos == std::string::npos ? std::string{} : replacement_expr.substr(slash_pos + 1);
 
     auto unescape_slashes = [](std::string text) {
         size_t position = 0;
@@ -697,20 +756,40 @@ std::string ParameterExpansionEvaluator::case_convert(const std::string& value,
         return value;
     }
 
-    std::string result = value;
-    static_cast<void>(pattern);
-    const auto convert = [uppercase](char c) {
-        unsigned char value = static_cast<unsigned char>(c);
-        return static_cast<char>(uppercase ? std::toupper(value) : std::tolower(value));
-    };
-
-    if (all_chars) {
-        for (char& c : result) {
-            c = convert(c);
+    const std::string effective_pattern = pattern.empty() ? "?" : pattern;
+    const auto offsets = string_utils::character_offsets(value);
+    std::string result;
+    result.reserve(value.size());
+    for (size_t i = 0; i + 1 < offsets.size(); ++i) {
+        const auto character = value.substr(offsets[i], offsets[i + 1] - offsets[i]);
+        const bool selected =
+            (all_chars || i == 0) && matches_pattern(character, effective_pattern);
+        if (!selected) {
+            result += character;
+            continue;
         }
-    } else {
-        result[0] = convert(result[0]);
-    }
 
+        std::mbstate_t input_state{};
+        wchar_t wide = 0;
+        const size_t consumed =
+            std::mbrtowc(&wide, character.data(), character.size(), &input_state);
+        if (consumed == static_cast<size_t>(-1) || consumed == static_cast<size_t>(-2) ||
+            consumed == 0) {
+            for (const unsigned char ch : character) {
+                result += static_cast<char>(uppercase ? std::toupper(ch) : std::tolower(ch));
+            }
+            continue;
+        }
+
+        const wchar_t converted = uppercase ? std::towupper(wide) : std::towlower(wide);
+        char buffer[MB_LEN_MAX];
+        std::mbstate_t output_state{};
+        const size_t written = std::wcrtomb(buffer, converted, &output_state);
+        if (written == static_cast<size_t>(-1)) {
+            result += character;
+        } else {
+            result.append(buffer, written);
+        }
+    }
     return result;
 }

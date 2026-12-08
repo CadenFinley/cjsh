@@ -47,6 +47,49 @@ fail_test() {
     TESTS_FAILED=$((TESTS_FAILED + 1))
 }
 
+expect_output() {
+    name=$1
+    actual=$("$CJSH_PATH" --no-config -c "$2")
+    if [ "$?" -eq 0 ] && [ "$actual" = "$3" ]; then
+        pass_test "$name"
+    else
+        fail_test "$name (expected '$3', got '$actual')"
+    fi
+}
+
+for invalid in '${}' '${1a}'; do
+    OUT=$("$CJSH_PATH" --secure -c "echo \"$invalid\"" 2>&1)
+    STATUS=$?
+    if [ "$STATUS" -eq 2 ] && printf '%s\n' "$OUT" | grep -q 'bad substitution'; then
+        pass_test "invalid parameter name $invalid reports bad substitution"
+    else
+        fail_test "invalid parameter name $invalid (status=$STATUS, output='$OUT')"
+    fi
+done
+
+expect_output "pattern replacement without a replacement deletes the match" \
+    'x=abcabc; printf "%s" "${x/abc}"' \
+    'abc'
+
+expect_output "quoted slash stays inside the pattern" \
+    'x=a/bc/a/b; printf "%s" "${x/a'"'"'/'"'"'b/X}"' \
+    'Xc/a/b'
+
+expect_output "case conversion honors character classes" \
+    'x=abc; printf "%s" "${x^^[ac]}"' \
+    'AbC'
+
+expect_output "quote transform quotes a scalar" \
+    'x="one two"; printf "%s" "${x@Q}"' \
+    "'one two'"
+
+OUT=$("$CJSH_PATH" --no-config -c 'echo "${!prefix*}"' 2>&1)
+if [ "$?" -ne 0 ] && printf '%s\n' "$OUT" | grep -q 'unsupported'; then
+    pass_test "unsupported prefix enumeration reports an error"
+else
+    fail_test "unsupported prefix enumeration (got '$OUT')"
+fi
+
 OUT=$("$CJSH_PATH" -c 'unset x; echo ${x:-$(echo hi)}' 2>&1)
 if [ "$OUT" = "hi" ]; then
     pass_test "command substitution in default word"

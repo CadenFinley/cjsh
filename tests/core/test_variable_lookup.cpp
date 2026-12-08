@@ -27,9 +27,11 @@
 */
 
 #include <fnmatch.h>
+#include <clocale>
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -341,6 +343,63 @@ bool test_parameter_replacement() {
                 "extended patterns retain global replacement semantics") &&
          ok;
     config::extglob_enabled = previous_extglob;
+
+    value = "abcabc";
+    ok = expect(evaluator.expand("v/abc") == "abc",
+                "replacement without a second slash deletes the match") &&
+         ok;
+    value = "a/bc/a/b";
+    auto unquote_pattern = [](const std::string& text) {
+        std::string result;
+        for (const char ch : text) {
+            if (ch != '\'') {
+                result += ch;
+            }
+        }
+        return result;
+    };
+    ParameterExpansionEvaluator quoted_evaluator(
+        [&](const std::string&) { return value; },
+        [&](const std::string&, const std::string& replacement) { value = replacement; },
+        [](const std::string&) { return true; },
+        [&](const std::string& text, const std::string& pattern) {
+            return matcher.matches_pattern(text, pattern);
+        },
+        nullptr, nullptr, nullptr, nullptr, nullptr, unquote_pattern);
+    ok = expect(quoted_evaluator.expand("v/a'/'b/X") == "Xc/a/b",
+                "quoted slash stays inside the substitution pattern") &&
+         ok;
+
+    value = "abc";
+    ok = expect(evaluator.expand("v^b") == "abc", "case pattern must match the first character") &&
+         ok;
+    ok = expect(evaluator.expand("v^^[ac]") == "AbC",
+                "case conversion applies its character class to each character") &&
+         ok;
+
+    const char* current_locale = std::setlocale(LC_CTYPE, nullptr);
+    const std::string saved_locale = current_locale == nullptr ? "C" : current_locale;
+    bool utf8_locale = std::setlocale(LC_CTYPE, "C.UTF-8") != nullptr;
+    if (!utf8_locale) {
+        utf8_locale = std::setlocale(LC_CTYPE, "en_US.UTF-8") != nullptr;
+    }
+    if (utf8_locale) {
+        value = "éclair";
+        ok = expect(evaluator.expand("v^") == "Éclair",
+                    "case conversion preserves UTF-8 characters") &&
+             ok;
+    }
+    (void)std::setlocale(LC_CTYPE, saved_locale.c_str());
+
+    value = "a b";
+    ok = expect(evaluator.expand("v@Q") == "'a b'", "quote transform quotes a scalar") && ok;
+    bool rejected = false;
+    try {
+        (void)evaluator.expand("!prefix*");
+    } catch (const std::runtime_error&) {
+        rejected = true;
+    }
+    ok = expect(rejected, "unsupported parameter transform reports an error") && ok;
     return ok;
 }
 

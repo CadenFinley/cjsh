@@ -858,7 +858,9 @@ WordPart Parser::scan_braced_parameter(size_t begin, size_t body, bool in_double
         } else if (ch == ']' && subscript_depth != 0 && --subscript_depth == 0) {
             op = skip_continuations(pos_ + 1);
         } else if (pos_ == op) {
-            pattern = ch == '#' || ch == '%';
+            pattern = ch == '#' || ch == '%' || (ch == '/' && rules_.bash_parameter_operators);
+        } else if (pattern && source_[op] == '/' && ch == '/' && pos_ > op + 1) {
+            pattern = false;
         }
         const bool quoted_value = in_double_quotes && !pattern && subscript_depth == 0;
         const bool quotes_literal = quoted_value && !rules_.quotes_in_double_quoted_parameter;
