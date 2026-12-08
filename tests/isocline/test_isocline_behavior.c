@@ -3051,6 +3051,21 @@ static bool test_attrbuf_delete_moves_whole_elements(void) {
     return true;
 }
 
+static bool test_sbuf_appendf_fills_buffer_exactly(void) {
+    stringbuf_t* sb = sbuf_new(test_allocator());
+    EXPECT_TRUE(sb != NULL, "appendf test needs a string buffer");
+    char text[257];
+    memset(text, 'a', 256);
+    text[256] = '\0';
+    // a new buffer holds 256 bytes, so this output fills it exactly.
+    (void)sbuf_appendf(sb, "%s", text);
+    EXPECT_TRUE(sbuf_len(sb) == 256, "appendf should count every formatted byte");
+    EXPECT_TRUE((ssize_t)strlen(sbuf_string(sb)) == sbuf_len(sb),
+                "appendf output that fills the buffer must not end in an embedded zero");
+    sbuf_free(sb);
+    return true;
+}
+
 static bool test_brace_pair_setters_validation(void) {
     ic_env_t* env = ensure_env();
     if (env == NULL) {
@@ -5313,6 +5328,7 @@ static const test_case_t kTests[] = {
     {"bbcode_default_styles_are_registered", test_bbcode_default_styles_are_registered},
     {"bbcode_rejects_overlong_attributes", test_bbcode_rejects_overlong_attributes},
     {"attrbuf_delete_moves_whole_elements", test_attrbuf_delete_moves_whole_elements},
+    {"sbuf_appendf_fills_buffer_exactly", test_sbuf_appendf_fills_buffer_exactly},
     {"history_rejects_invalid_metadata_keys", test_history_rejects_invalid_metadata_keys},
     {"history_update_and_remove_last_flow", test_history_update_and_remove_last_flow},
     {"history_snapshot_bounds_and_order", test_history_snapshot_bounds_and_order},
