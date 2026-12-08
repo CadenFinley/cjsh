@@ -440,45 +440,48 @@ std::vector<std::string> ExpansionEngine::expand_braces(const std::string& patte
     const auto brace_at = [&pattern](size_t i, char brace) {
         return pattern[i] == brace && (i == 0 || pattern[i - 1] != '\x1F');
     };
-    size_t open_pos = 0;
-    while (open_pos < pattern.size() && !brace_at(open_pos, '{')) {
-        ++open_pos;
+    struct BraceGroup {
+        size_t open;
+        size_t dots = std::string::npos;
+        bool comma = false;
+    };
+    std::vector<BraceGroup> groups;
+    std::optional<BraceGroup> selected;
+    size_t close_pos = 0;
+    for (size_t pos = 0; pos < pattern.size(); ++pos) {
+        if (brace_at(pos, '{')) {
+            groups.push_back({pos});
+        } else if (!groups.empty()) {
+            auto& group = groups.back();
+            if (brace_at(pos, '}')) {
+                if ((group.comma || group.dots != std::string::npos) &&
+                    (!selected || group.open < selected->open)) {
+                    selected = group;
+                    close_pos = pos;
+                }
+                groups.pop_back();
+                if (groups.empty() && selected) {
+                    break;
+                }
+            } else if (pattern[pos] == ',') {
+                group.comma = true;
+            } else if (pattern[pos] == '.' && group.dots == std::string::npos &&
+                       pos + 1 < pattern.size() && pattern[pos + 1] == '.') {
+                group.dots = pos;
+            }
+        }
     }
-    if (open_pos == pattern.size()) {
+    if (!selected || !groups.empty()) {
         result.push_back(pattern);
         return result;
     }
 
-    int depth = 1;
-    size_t close_pos = open_pos + 1;
-
-    while (close_pos < pattern.size() && depth > 0) {
-        if (brace_at(close_pos, '{')) {
-            depth++;
-        } else if (brace_at(close_pos, '}')) {
-            depth--;
-        }
-
-        if (depth > 0) {
-            close_pos++;
-        }
-    }
-
-    if (depth != 0) {
-        result.push_back(pattern);
-        return result;
-    }
-
+    const size_t open_pos = selected->open;
     std::string prefix = pattern.substr(0, open_pos);
     std::string content = pattern.substr(open_pos + 1, close_pos - open_pos - 1);
     std::string suffix = pattern.substr(close_pos + 1);
 
-    if (content.empty() && prefix.empty() && suffix.empty()) {
-        result.push_back(pattern);
-        return result;
-    }
-
-    size_t range_pos = content.find("..");
+    const size_t range_pos = selected->comma ? std::string::npos : selected->dots - open_pos - 1;
     if (range_pos != std::string::npos) {
         std::string start_str = content.substr(0, range_pos);
         std::string range_tail = content.substr(range_pos + 2);
@@ -590,7 +593,7 @@ std::vector<std::string> ExpansionEngine::expand_braces(const std::string& patte
 
     std::vector<std::string> options;
     size_t start = 0;
-    depth = 0;
+    int depth = 0;
 
     for (size_t i = 0; i <= content.size(); ++i) {
         if (i == content.size() || (content[i] == ',' && depth == 0)) {

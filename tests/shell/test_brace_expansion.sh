@@ -173,6 +173,13 @@ else
     fail_test "empty braces {} should return literal (got: '$OUT')"
 fi
 
+OUT=$("$CJSH_PATH" --no-config -c 'printf "<%s>" {a} HEAD@{0} {x{a,b}} {a}{b,c}')
+if [ "$OUT" = "<{a}><HEAD@{0}><{xa}><{xb}><{a}b><{a}c>" ]; then
+    pass_test "literal braces preserve nested and following expansions"
+else
+    fail_test "literal braces changed nested or following expansions (got: '$OUT')"
+fi
+
 OUT=$("$CJSH_PATH" -c "echo {,,,}" 2>&1)
 if [ "$OUT" = "" ]; then
     pass_test "comma-only braces {,,,} (bash-like - filtered)"
