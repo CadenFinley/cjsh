@@ -131,12 +131,11 @@ std::string VariableExpander::resolve_parameter_value(const std::string& var_nam
             return value;
         }
 
-        auto params = flags::get_positional_parameters();
         int param_num = var_name[0] - '0';
         if (param_num > 0) {
             size_t param_index = static_cast<size_t>(param_num - 1);
-            if (param_index < params.size()) {
-                return params[param_index];
+            if (param_index < flags::get_positional_parameter_count()) {
+                return flags::get_positional_parameter(param_index);
             }
         }
 

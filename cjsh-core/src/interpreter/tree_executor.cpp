@@ -1491,6 +1491,13 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
     const auto run = [&](const syntax::List& list) {
         return execute_tree_list(list, source, command.span.begin, line);
     };
+    // Each iteration starts at the same source line.
+    const auto prepare_loop_list = [&](const syntax::List& list) {
+        const size_t first_line = line + count_lines(source, command.span.begin, list.span.begin);
+        return [&, first_line] {
+            return execute_tree_list(list, source, list.span.begin, first_line);
+        };
+    };
     // True when the command must not go on after a list returned status.
     const auto stopped = [&](int status) {
         return control_flow.pending() || cjsh_env::exit_requested() ||
@@ -1547,13 +1554,19 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
         case syntax::CommandKind::While:
         case syntax::CommandKind::Until: {
             LoopScope loop_scope(*this);
+            const auto run_condition = prepare_loop_list(command.lists[0]);
+            const auto run_body = prepare_loop_list(command.lists[1]);
             int status = 0;
             for (;;) {
                 if (auto signal =
                         shell_script_interpreter::detail::collect_pending_signal_exit_code()) {
                     return set_last_status(*signal);
                 }
-                int condition = test(command.lists[0]);
+                int condition;
+                {
+                    Shell::ErrexitScope scope(shell.get());
+                    condition = run_condition();
+                }
                 if (control_flow.pending()) {
                     if (loop_ends(condition)) {
                         return condition;
@@ -1566,7 +1579,7 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
                 if ((condition == 0) != (command.kind == syntax::CommandKind::While)) {
                     return status;
                 }
-                status = run(command.lists[1]);
+                status = run_body();
                 if (loop_ends(status)) {
                     return status;
                 }
@@ -1587,6 +1600,7 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
                 return 1;
             }
             LoopScope loop_scope(*this);
+            const auto run_body = prepare_loop_list(command.lists.front());
             int status = 0;
             bool show_menu = true;
             for (size_t i = 0; is_for ? i < items.size() : !items.empty(); ++i) {
@@ -1630,7 +1644,7 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
                         return set_last_status(1);
                     }
                 }
-                status = run(command.lists.front());
+                status = run_body();
                 if (loop_ends(status)) {
                     return status;
                 }
@@ -1735,6 +1749,7 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
             if (!evaluate(parts[0], value)) {
                 return 1;
             }
+            const auto run_body = prepare_loop_list(command.lists.front());
             int status = 0;
             for (;;) {
                 if (auto signal =
@@ -1747,7 +1762,7 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
                 if (value == 0) {
                     return status;
                 }
-                status = run(command.lists.front());
+                status = run_body();
                 if (loop_ends(status)) {
                     return status;
                 }

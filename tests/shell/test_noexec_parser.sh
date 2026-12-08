@@ -106,5 +106,11 @@ check 'native: in as a loop variable is a likely typo' 2 \
     "line 1: unexpected 'in' where a loop variable was expected" 'for in in a; do :; done'
 check 'POSIX: in can be a loop variable' 0 '' 'for in in a; do :; done' --posix
 
+padding=$(awk 'BEGIN { for (i = 0; i < 5000; ++i) printf "x" }')
+check 'syntax error after a long comment' 2 'line 3: unterminated single quote' \
+    "echo unexpected
+#$padding
+echo '"
+
 printf '\nNoexec parser: %s passed, %s failed\n' "$PASSED" "$FAILED"
 [ "$FAILED" -eq 0 ]

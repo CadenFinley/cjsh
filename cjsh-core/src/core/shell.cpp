@@ -888,14 +888,11 @@ std::unordered_map<std::string, std::string>& Shell::get_abbreviations() {
 }
 
 void Shell::set_aliases(const std::unordered_map<std::string, std::string>& new_aliases) {
-    aliases = new_aliases;
-    if (parser) {
-        parser->set_aliases(aliases);
-    }
+    parser->set_aliases(new_aliases);
 }
 
 std::unordered_map<std::string, std::string>& Shell::get_aliases() {
-    return aliases;
+    return parser->get_aliases();
 }
 
 std::vector<std::string>& Shell::get_directory_stack() {
@@ -1032,7 +1029,7 @@ std::unordered_set<std::string> Shell::get_available_commands() const {
         auto b = builtins->get_builtin_commands();
         cmds.insert(b.begin(), b.end());
     }
-    for (const auto& alias : aliases) {
+    for (const auto& alias : parser->get_aliases()) {
         (void)cmds.insert(alias.first);
     }
 

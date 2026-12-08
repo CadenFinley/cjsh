@@ -749,7 +749,7 @@ VariableManager::VariableLookup VariableManager::lookup_variable(const std::stri
                 positional.is_set = true;
                 if (include_value) {
                     positional.value =
-                        flags::get_positional_parameters()[static_cast<size_t>(number - 1)];
+                        flags::get_positional_parameter(static_cast<size_t>(number - 1));
                 }
             }
         }

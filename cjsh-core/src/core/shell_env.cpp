@@ -939,17 +939,17 @@ int handle_non_interactive_mode(const std::string& script_file) {
 
         script_content = read_result.value();
     } else if (shell) {
-        // do not buffer past a complete command: read and external commands
-        // must be able to consume subsequent bytes from this same descriptor.
         int status = 0;
-        char byte;
+        char buffer[4096];
         syntax::CompletenessCheck completeness;
         for (;;) {
             (void)shell->process_pending_signals();
             if (cjsh_env::exit_requested()) {
                 return read_exit_code_or(status);
             }
-            const ssize_t count = read(STDIN_FILENO, &byte, 1);
+            // Executed commands can read the next byte from standard input.
+            const bool syntax_only = shell->get_shell_option(ShellOption::Noexec);
+            const ssize_t count = read(STDIN_FILENO, buffer, syntax_only ? sizeof(buffer) : 1);
             if (count < 0) {
                 if (errno == EINTR) {
                     continue;
@@ -960,9 +960,12 @@ int handle_non_interactive_mode(const std::string& script_file) {
             if (count == 0) {
                 break;
             }
-            script_content += byte;
-            // noexec runs nothing, so it reads all input and parses it once at the end.
-            if (byte != '\n' || shell->get_shell_option(ShellOption::Noexec)) {
+            if (syntax_only) {
+                script_content.append(buffer, static_cast<size_t>(count));
+                continue;
+            }
+            script_content += buffer[0];
+            if (buffer[0] != '\n') {
                 continue;
             }
             // comment-only and blank input should not replace the last command's

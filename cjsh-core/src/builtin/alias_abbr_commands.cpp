@@ -163,10 +163,6 @@ int alias_command(const std::vector<std::string>& args, Shell* shell) {
     bool all_successful = assign_or_print_named_entries(args, start_index, aliases, "alias", {},
                                                         [](const std::string&) { return true; });
 
-    if (shell != nullptr) {
-        shell->set_aliases(aliases);
-    }
-
     return all_successful ? 0 : 1;
 }
 
@@ -206,7 +202,6 @@ int unalias_command(const std::vector<std::string>& args, Shell* shell) {
 
         auto& aliases = shell->get_aliases();
         aliases.clear();
-        shell->set_aliases(aliases);
         return 0;
     }
 
@@ -217,10 +212,6 @@ int unalias_command(const std::vector<std::string>& args, Shell* shell) {
 
     auto& aliases = shell->get_aliases();
     bool success = remove_named_entries(args, start_index, aliases, "unalias");
-
-    if (shell != nullptr) {
-        shell->set_aliases(aliases);
-    }
 
     return success ? 0 : 1;
 }

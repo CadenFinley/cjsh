@@ -576,6 +576,10 @@ std::vector<std::string> get_positional_parameters() {
     return positional_parameters;
 }
 
+std::string get_positional_parameter(std::size_t index) {
+    return index < positional_parameters.size() ? positional_parameters[index] : std::string{};
+}
+
 std::size_t get_positional_parameter_count() {
     return positional_parameters.size();
 }
