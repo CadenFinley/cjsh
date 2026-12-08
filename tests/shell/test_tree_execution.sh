@@ -1656,6 +1656,10 @@ check_tree "a backquote in double quotes" "q
 [a b]
 q" 'echo "`echo \"q\"`"; for i in "`echo \"a b\"`"; do echo "[$i]"; done; x="`echo \"q\"`" sh -c '"'"'echo "$x"'"'"''
 
+check_tree "self-append preserves expansion order and literal tilde" "foo~:old99:oldset" \
+    'x=foo; x=$x~; printf "%s:" "$x"; x=old; x=$x$((x=99)); printf "%s:" "$x"; x=old; x=$x${y:=set}; printf "%s" "$x"' \
+    native
+
 # C4 review: set -u does not report a variable that bash always sets, such as PPID.
 check_tree "set -u with variables that bash always sets" "ok" 'set -u; echo $PPID "x$RANDOM" $LINENO $SECONDS $OPTIND $UID >/dev/null; echo ok'
 

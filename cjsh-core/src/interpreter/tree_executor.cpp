@@ -873,9 +873,9 @@ std::optional<int> ShellScriptInterpreter::try_alias_pipeline(const syntax::Pipe
     for (const auto& stage : pipeline.commands) {
         // A compound body expands its aliases when its own commands run.
         if (const auto* alias = command_alias(stage, source)) {
-            trailing_alias_space = trailing_alias_space ||
-                                   (!alias->empty() &&
-                                    (alias->back() == ' ' || alias->back() == '\t'));
+            trailing_alias_space =
+                trailing_alias_space ||
+                (!alias->empty() && (alias->back() == ' ' || alias->back() == '\t'));
             const auto name = stage.words.front().span;
             expanded.append(source.substr(start, name.begin - start));
             expanded.append(*alias);
@@ -887,8 +887,8 @@ std::optional<int> ShellScriptInterpreter::try_alias_pipeline(const syntax::Pipe
     }
     expanded.append(source.substr(start, pipeline.span.end - start));
     if (trailing_alias_space) {
-        expanded = parser->expand_aliases(
-            std::string(source.substr(pipeline.span.begin, pipeline.span.end - pipeline.span.begin)));
+        expanded = parser->expand_aliases(std::string(
+            source.substr(pipeline.span.begin, pipeline.span.end - pipeline.span.begin)));
     }
     if (!terminator.empty()) {
         expanded += ' ';
@@ -2487,7 +2487,8 @@ bool ShellScriptInterpreter::expand_word_value(const syntax::Word& word, std::st
         for (size_t i = 0; i < text.size();) {
             const bool after_colon =
                 i > 0 ? text[i - 1] == ':' : out.size() > value_start && out.back() == ':';
-            if (text[i] == '~' && (out.size() == value_start || after_colon)) {
+            const bool leading = out.size() == value_start && skipped_part_ == nullptr;
+            if (text[i] == '~' && (leading || after_colon)) {
                 const size_t stop = text.find_first_of("/:", i);
                 const size_t end = stop == std::string_view::npos ? text.size() : stop;
                 const auto home = stop != std::string_view::npos || last_part
@@ -2637,10 +2638,28 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(const syntax::Co
             first == nullptr
                 ? std::string_view()
                 : source.substr(first->span.begin, first->span.end - first->span.begin);
+        const auto can_change_value = [&](const auto& self, const syntax::WordPart& part) -> bool {
+            switch (part.kind) {
+                case syntax::WordPartKind::Parameter:
+                    return &part != first &&
+                           !is_plain_parameter(parameter_name(
+                               source.substr(part.span.begin, part.span.end - part.span.begin)));
+                case syntax::WordPartKind::Arithmetic:
+                case syntax::WordPartKind::CommandSubstitution:
+                case syntax::WordPartKind::Backquote:
+                    return true;
+                default:
+                    return std::any_of(part.parts.begin(), part.parts.end(),
+                                       [&](const auto& child) { return self(self, child); });
+            }
+        };
         if (first != nullptr && first->kind == syntax::WordPartKind::Parameter &&
             first->span.begin <= value_begin + 1 &&
             (first_text == "$" + name || first_text == "${" + name + "}") &&
-            !readonly_manager_is(name)) {
+            !readonly_manager_is(name) &&
+            std::none_of(word.parts.begin(), word.parts.end(), [&](const auto& part) {
+                return can_change_value(can_change_value, part);
+            })) {
             // The parameter that the append keeps is still checked for set -u.
             check_parameter_set(name);
             std::string suffix;
