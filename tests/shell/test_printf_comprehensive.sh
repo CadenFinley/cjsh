@@ -298,6 +298,50 @@ else
     fail_test "printf option terminator or character conversion (got '$OUT')"
 fi
 
+OUT=$("$CJSH_PATH" --no-config -c 'printf -v value "hello %s" world; printf "<%s>" "$value"')
+if [ "$OUT" = "<hello world>" ]; then
+    pass_test "printf -v stores formatted output"
+else
+    fail_test "printf -v output or stdout changed (got '$OUT')"
+fi
+
+OUT=$("$CJSH_PATH" --no-config -c 'printf -v value "%05d|%b|%q" 12 "a\\nb" "a b"; printf "%s" "$value"')
+EXPECTED=$(printf "00012|a\nb|'a b'")
+if [ "$OUT" = "$EXPECTED" ]; then
+    pass_test "printf -v preserves width, %b, and %q formatting"
+else
+    fail_test "printf -v formatting changed (got '$OUT')"
+fi
+
+OUT=$("$CJSH_PATH" --no-config -c 'exec 1>&-; printf -v value "hello %s" world; printf "%s" "$value" >&2' 2>&1)
+if [ "$OUT" = "hello world" ]; then
+    pass_test "printf -v works with standard output closed"
+else
+    fail_test "printf -v failed with standard output closed (got '$OUT')"
+fi
+
+OUT=$("$CJSH_PATH" --no-config -c 'value=global; f() { local value=local; printf -v value changed; printf "%s:" "$value"; }; f; printf "%s" "$value"')
+if [ "$OUT" = "changed:global" ]; then
+    pass_test "printf -v assigns in the active scope"
+else
+    fail_test "printf -v changed the wrong scope (got '$OUT')"
+fi
+
+OUT=$("$CJSH_PATH" --no-config -c 'readonly value; printf -v value changed 2>/dev/null; echo "$?"')
+if [ "$OUT" = "1" ]; then
+    pass_test "printf -v rejects readonly variables"
+else
+    fail_test "printf -v accepted a readonly variable (got '$OUT')"
+fi
+
+OUT=$("$CJSH_PATH" --no-config --posix -c 'printf -v value changed' 2>&1)
+status=$?
+if [ "$status" -eq 2 ]; then
+    pass_test "printf -v is rejected in POSIX mode"
+else
+    fail_test "printf -v POSIX rejection status was $status (output '$OUT')"
+fi
+
 echo ""
 echo "Printf Comprehensive Tests Summary:"
 echo "Passed: $TESTS_PASSED"

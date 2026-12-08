@@ -207,6 +207,8 @@ the same name until the declaring function returns.
   on Bash or Zsh producing the same enumeration order.
 - cjsh supports its native dialect and strict POSIX mode. It does not provide a Bash
   compatibility mode. The `shopt` registry is deliberately limited; unknown options fail.
+- Native `printf -v NAME` assigns formatted text to a variable. Native `read -a NAME` assigns fields to an array.
+- CJSH does not support the Bash integer or case-conversion attributes `declare -i`, `declare -l`, and `declare -u`.
 - Zsh-only parameter modifiers, glob qualifiers, option dialect, modules, and completion language
   are outside the supported extensions listed above.
 

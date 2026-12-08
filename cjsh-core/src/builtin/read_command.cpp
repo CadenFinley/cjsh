@@ -54,6 +54,7 @@
 #include <vector>
 
 #include "error_out.h"
+#include "interpreter.h"
 #include "numeric_utils.h"
 #include "parser_utils.h"
 #include "readonly_command.h"
@@ -80,6 +81,7 @@ struct ReadOptions {
     bool raw_mode = false;
     int nchars = -1;
     std::string prompt;
+    std::optional<std::string> array_name;
     std::string delim = kDefaultDelimiter;
     bool has_timeout = false;
     double timeout_seconds = 0.0;
@@ -88,11 +90,13 @@ struct ReadOptions {
 
 const std::vector<std::string>& read_help_lines() {
     static const std::vector<std::string> kHelpLines = {
-        "Usage: read [-r] [-p prompt] [-n nchars] [-d delim] [-t timeout] [-u fd] [name ...]",
+        "Usage: read [-r] [-a array] [-p prompt] [-n nchars] [-d delim] [-t timeout] [-u fd] [name "
+        "...]",
         "Read a line from standard input and split it into fields.",
         "",
         "Options:",
         "  -r            do not allow backslashes to escape any characters",
+        "  -a array      assign each field to an array element",
         "  -p prompt     output PROMPT without a trailing newline before reading",
         "  -n nchars     return after reading NCHARS characters rather than waiting for a "
         "newline",
@@ -114,12 +118,12 @@ bool parse_read_options(const std::vector<std::string>& args, size_t& start_inde
     const bool options_ok = builtin_parse_short_options_ex(
         args, start_index, kReadCommandName,
         [](char option) {
-            return option == 'r' || option == 'n' || option == 'p' || option == 'd' ||
-                   option == 't' || option == 'u';
+            return option == 'r' || option == 'a' || option == 'n' || option == 'p' ||
+                   option == 'd' || option == 't' || option == 'u';
         },
         [](char option) {
-            return option == 'n' || option == 'p' || option == 'd' || option == 't' ||
-                   option == 'u';
+            return option == 'a' || option == 'n' || option == 'p' || option == 'd' ||
+                   option == 't' || option == 'u';
         },
         parsed_options);
     if (!options_ok) {
@@ -136,6 +140,16 @@ bool parse_read_options(const std::vector<std::string>& args, size_t& start_inde
         }
         const std::string option_value = option.value.value_or("");
         switch (option.option) {
+            case 'a':
+                if (!is_valid_identifier(option_value)) {
+                    print_error({ErrorType::INVALID_ARGUMENT,
+                                 kReadCommandName,
+                                 "invalid identifier: " + option_value,
+                                 {}});
+                    return false;
+                }
+                options.array_name = option_value;
+                break;
             case 'r':
                 options.raw_mode = true;
                 break;
@@ -315,8 +329,10 @@ ReadInputStatus collect_input(const ReadOptions& options, std::string& input) {
     }
 
     if (read_error != 0) {
-        print_error({ErrorType::RUNTIME_ERROR, kReadCommandName,
-                     "read error: " + std::string(std::strerror(read_error)), {}});
+        print_error({ErrorType::RUNTIME_ERROR,
+                     kReadCommandName,
+                     "read error: " + std::string(std::strerror(read_error)),
+                     {}});
         return ReadInputStatus::Error;
     }
 
@@ -388,12 +404,12 @@ bool assign_fields_to_variables(const std::vector<std::string>& var_names,
     return true;
 }
 
-bool assign_posix_fields(const std::vector<std::string>& var_names, const std::string& raw,
-                         bool raw_mode, Shell* shell) {
+bool assign_read_fields(const std::vector<std::string>& var_names, const std::string& raw,
+                        const ReadOptions& options, Shell* shell) {
     std::string input;
     std::vector<bool> quoted;
     for (size_t i = 0; i < raw.size(); ++i) {
-        if (!raw_mode && raw[i] == '\\' && i + 1 < raw.size()) {
+        if (!options.raw_mode && raw[i] == '\\' && i + 1 < raw.size()) {
             if (raw[++i] != '\n') {
                 input += raw[i];
                 quoted.push_back(true);
@@ -440,6 +456,19 @@ bool assign_posix_fields(const std::vector<std::string>& var_names, const std::s
     if (start < input.size()) {
         fields.emplace_back(start, input.size());
     }
+    if (options.array_name) {
+        const std::string& name = *options.array_name;
+        if (!readonly_manager_can_assign(name, kReadCommandName)) {
+            return false;
+        }
+        std::vector<std::string> values;
+        values.reserve(fields.size());
+        for (const auto& [begin, end] : fields) {
+            values.push_back("[" + std::to_string(values.size()) +
+                             "]=" + input.substr(begin, end - begin));
+        }
+        return shell->get_interpreter()->get_variable_manager().assign_array_literal(name, values);
+    }
     size_t end = input.size();
     while (end > 0 && whitespace(end - 1)) {
         --end;
@@ -474,15 +503,16 @@ int read_command(const std::vector<std::string>& args, Shell* shell) {
         return 1;
     }
 
-    std::vector<std::string> var_names = collect_variable_names(args, start_index);
+    const auto var_names =
+        options.array_name ? std::vector<std::string>() : collect_variable_names(args, start_index);
     for (const auto& name : var_names) {
         const size_t bracket = name.find('[');
         const bool valid_indexed = bracket != std::string::npos && name.back() == ']' &&
                                    bracket > 0 && bracket + 2 < name.size() &&
                                    is_valid_identifier(name.substr(0, bracket));
         if (!is_valid_identifier(name) && !valid_indexed) {
-            print_error({ErrorType::INVALID_ARGUMENT, kReadCommandName,
-                         "invalid identifier: " + name, {}});
+            print_error(
+                {ErrorType::INVALID_ARGUMENT, kReadCommandName, "invalid identifier: " + name, {}});
             return 1;
         }
     }
@@ -499,10 +529,10 @@ int read_command(const std::vector<std::string>& args, Shell* shell) {
     if (read_status != ReadInputStatus::Success) {
         if (read_status == ReadInputStatus::EndOfFile ||
             read_status == ReadInputStatus::EndOfFileNoData) {
-            (void)assign_posix_fields(var_names, input, options.raw_mode, shell);
+            (void)assign_read_fields(var_names, input, options, shell);
         }
         return 1;
     }
 
-    return assign_posix_fields(var_names, input, options.raw_mode, shell) ? 0 : 1;
+    return assign_read_fields(var_names, input, options, shell) ? 0 : 1;
 }

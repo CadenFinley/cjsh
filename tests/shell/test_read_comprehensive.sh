@@ -402,6 +402,19 @@ else
     fail_test "read help scan (got '$OUT')"
 fi
 
+OUT=$("$CJSH_PATH" -c '
+    fields=(old unused retained)
+    read -ra fields <<EOF
+[5]=literal word
+EOF
+    printf "<%s>" "${fields[@]}"
+')
+if [ "$?" -eq 0 ] && [ "$OUT" = "<[5]=literal><word>" ]; then
+    pass_test "read -a replaces the array with literal fields"
+else
+    fail_test "read -a changes field bytes (got '$OUT')"
+fi
+
 echo ""
 echo "Read Command Comprehensive Tests Summary:"
 echo "Passed: $TESTS_PASSED"
