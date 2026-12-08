@@ -39,6 +39,31 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ## [Unreleased]
 
+## [2.0.1] - 2026-12-08
+
+### Added
+
+- Add `cjshopt status-line-under-menu` to show the status line below menus.
+- Add `cjshopt history-preview` to limit the selected history entry to a configurable number of rows.
+- Add `cjshopt history-tag-expansion` to control whether history search expands the selected entry's metadata tag.
+
+### Changed
+
+- Disable completion previews by default. Set `cjshopt completion-preview` to a row count or use `on` to use the available rows.
+- Ignore mouse wheel events that would move the menu selection past either end of the list.
+- Derive the build version from Git tags. Untagged builds use the next patch version with a prerelease label.
+- Remove unused code and legacy paths in the parser, executor, and editor.
+
+### Fixed
+
+- Pass command arguments to executable `.cjsh` scripts. Run the script in a separate shell so its exit leaves the caller running.
+- Preserve pasted script text and history entries. Keep bracket negation literal during history expansion.
+- Correct editor highlighting and diagnostics for case patterns, functions, arithmetic, and variable references.
+- Preserve literal bytes in here-strings and exported values. Keep quoted `exec` arguments separate from redirections.
+- Keep assignment syntax separate from ordinary command arguments in both dialects.
+- Accept line continuations in scalar assignment names and before the equals sign in both dialects.
+- Preserve the dialect-specific exit status for parameter expansion errors, regardless of the error message.
+
 ## [2.0.0] - 2026-12-07
 
 ### Added
@@ -1281,7 +1306,8 @@ The v1.5.11 release did not complete. This release includes all changes since v1
 - Included JSON prompt themes, a shared-library plugin engine, and an optional built-in AI assistant.
 - Included CMake builds, installation helpers, and shell compatibility tests.
 
-[Unreleased]: https://github.com/CadenFinley/cjsh/compare/v2.0.0...HEAD
+[Unreleased]: https://github.com/CadenFinley/cjsh/compare/v2.0.1...HEAD
+[2.0.1]: https://github.com/CadenFinley/cjsh/compare/v2.0.0...v2.0.1
 [2.0.0]: https://github.com/CadenFinley/cjsh/compare/v1.5.15...v2.0.0
 [1.5.15]: https://github.com/CadenFinley/cjsh/compare/v1.5.14...v1.5.15
 [1.5.14]: https://github.com/CadenFinley/cjsh/compare/v1.5.13...v1.5.14
