@@ -32,7 +32,6 @@
     Environment lifecycle management extracted from the original isocline.c.
 -----------------------------------------------------------------------------*/
 
-#include <assert.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -363,20 +362,6 @@ ic_private ic_env_t* ic_get_env(void) {
         (void)ic_add_abbreviation("unabbr", "unabbreviate");
     }
     return rpenv;
-}
-
-ic_public void ic_init_custom_malloc(ic_malloc_fun_t* _malloc, ic_realloc_fun_t* _realloc,
-                                     ic_free_fun_t* _free) {
-    assert(rpenv == NULL);
-    if (rpenv != NULL) {
-        ic_env_free(rpenv);
-        rpenv = ic_env_create(_malloc, _realloc, _free);
-    } else {
-        rpenv = ic_env_create(_malloc, _realloc, _free);
-        if (rpenv != NULL) {
-            (void)atexit(&ic_atexit);
-        }
-    }
 }
 
 ic_private const char* ic_env_get_match_braces(ic_env_t* env) {

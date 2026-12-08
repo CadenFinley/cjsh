@@ -32,15 +32,12 @@
 #include <climits>
 #include <cstddef>
 #include <cstring>
-#include <deque>
 #include <initializer_list>
 #include <iterator>
 #include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
-#include <unordered_map>
-#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -1289,7 +1286,6 @@ bool Parser::scan_tokens(std::vector<ScanToken>* tokens, bool substitution) {
             } else if (command_start && token.literal && token.text == "esac" && cases > 0) {
                 --cases;
             }
-            scanned.word = std::move(token.word);
         } else {
             scanned.kind = ScanTokenKind::Operator;
             if (token.text == "<<" || token.text == "<<-") {
@@ -1321,7 +1317,7 @@ bool Parser::scan_tokens(std::vector<ScanToken>* tokens, bool substitution) {
              is_one_of(token.text,
                        {"then", "do", "else", "elif", "{", "!", "if", "while", "until", "time"}));
         if (tokens != nullptr) {
-            tokens->push_back(std::move(scanned));
+            tokens->push_back(scanned);
         }
     }
 }
@@ -1531,7 +1527,7 @@ List Parser::parse_compound_list(std::string_view closer) {
     const bool empty_body_allowed =
         (function_body_group_ ||
          (rules_.empty_compound_list && (closer == "fi" || closer == "done"))) &&
-        peek().kind == TokenKind::Word && peek_keyword(closer);
+        peek_keyword(closer);
     if (list.items.empty() && !empty_body_allowed) {
         const Token& token = peek();
         unexpected(token,
@@ -1597,7 +1593,7 @@ Pipeline Parser::parse_pipeline() {
         ++bangs;
         next();
     }
-    pipeline.negated = pipeline.negated || bangs % 2 == 1;
+    pipeline.negated = bangs % 2 == 1;
     pipeline.commands.push_back(parse_command());
     parse_pipeline_tail(pipeline);
     if (rules_.background_separator && (peek_operator("&^") || peek_operator("&^!"))) {

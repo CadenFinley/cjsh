@@ -917,7 +917,7 @@ ic_private ssize_t sbuf_appendf(stringbuf_t* sb, const char* fmt, ...) {
     return res;
 }
 
-ic_private ssize_t sbuf_insert_at_n(stringbuf_t* sbuf, const char* s, ssize_t n, ssize_t pos) {
+static ssize_t sbuf_insert_at_n(stringbuf_t* sbuf, const char* s, ssize_t n, ssize_t pos) {
     if (pos < 0 || pos > sbuf->count || s == NULL) {
         return pos;
     }
@@ -1013,7 +1013,7 @@ ic_private ssize_t sbuf_next_ofs(stringbuf_t* sbuf, ssize_t pos, ssize_t* cwidth
     return str_next_ofs(sbuf->buf, sbuf->count, pos, cwidth);
 }
 
-ic_private ssize_t sbuf_prev_ofs(stringbuf_t* sbuf, ssize_t pos, ssize_t* cwidth) {
+static ssize_t sbuf_prev_ofs(stringbuf_t* sbuf, ssize_t pos, ssize_t* cwidth) {
     return str_prev_ofs(sbuf->buf, pos, cwidth);
 }
 

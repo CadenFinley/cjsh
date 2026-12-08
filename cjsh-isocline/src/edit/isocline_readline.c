@@ -47,25 +47,10 @@
 #include "tty.h"
 
 //-------------------------------------------------------------
-// Global variables
-//-------------------------------------------------------------
-
-static bool getline_interrupt = false;
-
-static void restore_heredoc_env(ic_env_t* env, bool singleline_only, char multiline_eol) {
-    if (env == NULL) {
-        return;
-    }
-    env->singleline_only = singleline_only;
-    env->multiline_eol = multiline_eol;
-}
-
-//-------------------------------------------------------------
 // Fallback getline implementation
 //-------------------------------------------------------------
 
 static char* ic_getline(alloc_t* mem) {
-    getline_interrupt = false;
     stringbuf_t* sb = sbuf_new(mem);
     int c;
     int last_char = 0;
@@ -77,14 +62,6 @@ static char* ic_getline(alloc_t* mem) {
         } else {
             (void)sbuf_append_char(sb, (char)c);
         }
-        if (getline_interrupt) {
-            last_char = 0;
-            break;
-        }
-    }
-    if (getline_interrupt && sbuf_len(sb) == 0) {
-        sbuf_free(sb);
-        return mem_strdup(mem, IC_READLINE_TOKEN_CTRL_C);
     }
     if (last_char == EOF && sbuf_len(sb) == 0) {
         sbuf_free(sb);
@@ -236,11 +213,6 @@ ic_public bool ic_async_stop(void) {
     return tty_async_stop(env->tty);
 }
 
-ic_public bool ic_async_interrupt_getline(void) {
-    getline_interrupt = true;
-    return true;
-}
-
 ic_public void ic_print_prompt(const char* prompt_text, bool continuation_line) {
     ic_env_t* env = ic_get_env();
     if (env == NULL || env->term == NULL || env->bbcode == NULL) {
@@ -289,89 +261,4 @@ ic_public char* ic_readline_ex(const char* prompt_text, ic_completer_fun_t* comp
     ic_set_default_completer(prev_completer, prev_completer_arg);
     ic_set_default_highlighter(prev_highlighter, prev_highlighter_arg);
     return res;
-}
-
-ic_public char* ic_read_heredoc(const char* delimiter, bool strip_tabs) {
-    ic_env_t* env = ic_get_env();
-    if (env == NULL || delimiter == NULL) {
-        return NULL;
-    }
-
-    const bool prev_singleline_only = env->singleline_only;
-    const char prev_multiline_eol = env->multiline_eol;
-
-    env->singleline_only = true;
-    env->multiline_eol = 0;
-
-    stringbuf_t* content = sbuf_new(env->mem);
-    if (content == NULL) {
-        restore_heredoc_env(env, prev_singleline_only, prev_multiline_eol);
-        return NULL;
-    }
-
-    size_t line_number = 1;
-    const size_t delimiter_len = strlen(delimiter);
-    char* result = NULL;
-
-    // Read lines until we encounter the delimiter
-    while (true) {
-        // Build prompt with line number for heredoc lines
-        char prompt[32];
-        (void)snprintf(prompt, sizeof(prompt), "%3zu > ", line_number);
-
-        char* line = ic_readline(prompt, NULL, NULL);
-
-        // Check for cancellation (Ctrl-C or Ctrl-D)
-        if (line == NULL || strcmp(line, IC_READLINE_TOKEN_CTRL_C) == 0 ||
-            strcmp(line, IC_READLINE_TOKEN_CTRL_D) == 0) {
-            if (line != NULL) {
-                ic_free(line);
-            }
-            sbuf_free(content);
-            restore_heredoc_env(env, prev_singleline_only, prev_multiline_eol);
-            return NULL;
-        }
-
-        // Check if this line is the delimiter
-        const char* check_line = line;
-
-        // If strip_tabs is enabled (<<- syntax), skip leading tabs
-        if (strip_tabs) {
-            while (*check_line == '\t') {
-                check_line++;
-            }
-        }
-
-        // Trim trailing whitespace from delimiter check
-        size_t len = strlen(check_line);
-        while (len > 0 && (check_line[len - 1] == ' ' || check_line[len - 1] == '\t' ||
-                           check_line[len - 1] == '\r' || check_line[len - 1] == '\n')) {
-            len--;
-        }
-
-        // Check if trimmed line matches delimiter
-        if (len == delimiter_len && strncmp(check_line, delimiter, len) == 0) {
-            // Found delimiter, we're done
-            ic_free(line);
-            break;
-        }
-
-        // Not the delimiter, add line to content
-        // If strip_tabs, use the tab-stripped version
-        if (strip_tabs) {
-            (void)sbuf_append(content, check_line);
-        } else {
-            (void)sbuf_append(content, line);
-        }
-        (void)sbuf_append_char(content, '\n');
-
-        ic_free(line);
-        line_number++;
-    }
-
-    result = sbuf_free_dup(content);
-
-    restore_heredoc_env(env, prev_singleline_only, prev_multiline_eol);
-
-    return result;
 }

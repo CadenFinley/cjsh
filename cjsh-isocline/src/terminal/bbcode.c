@@ -129,7 +129,7 @@ ic_private void bbcode_free(bbcode_t* bb) {
     mem_free(bb->mem, bb);
 }
 
-ic_private void bbcode_style_add(bbcode_t* bb, const char* style_name, attr_t attr) {
+static void bbcode_style_add(bbcode_t* bb, const char* style_name, attr_t attr) {
     if (bb->styles_count >= bb->styles_capacity) {
         ssize_t newlen = bb->styles_capacity + 32;
         style_t* p = mem_realloc_tp(bb->mem, style_t, bb->styles, newlen);
@@ -566,7 +566,7 @@ ic_private attr_t bbcode_style(bbcode_t* bb, const char* style_name) {
 // Parse tags
 //-------------------------------------------------------------
 
-ic_private const char* parse_skip_white(const char* s) {
+static const char* parse_skip_white(const char* s) {
     while (*s != 0 && *s != ']') {
         if (!(*s == ' ' || *s == '\t' || *s == '\n' || *s == '\r')) {
             break;
@@ -576,7 +576,7 @@ ic_private const char* parse_skip_white(const char* s) {
     return s;
 }
 
-ic_private const char* parse_skip_to_white(const char* s) {
+static const char* parse_skip_to_white(const char* s) {
     while (*s != 0 && *s != ']') {
         if (*s == ' ' || *s == '\t' || *s == '\n' || *s == '\r') {
             break;
@@ -586,7 +586,7 @@ ic_private const char* parse_skip_to_white(const char* s) {
     return parse_skip_white(s);
 }
 
-ic_private const char* parse_attr_name(const char* s) {
+static const char* parse_attr_name(const char* s) {
     if (*s == '#') {
         s++;  // hex rgb color as id
         while (*s != 0 && *s != ']') {
@@ -608,7 +608,7 @@ ic_private const char* parse_attr_name(const char* s) {
     return s;
 }
 
-ic_private const char* parse_value(const char* s, const char** start, const char** end) {
+static const char* parse_value(const char* s, const char** start, const char** end) {
     if (*s == '"') {
         s++;
         *start = s;
@@ -647,8 +647,8 @@ ic_private const char* parse_value(const char* s, const char** start, const char
     return s;
 }
 
-ic_private const char* parse_tag_value(tag_t* tag, char* idbuf, const char* s,
-                                       const style_t* styles, ssize_t scount, bool* recognized) {
+static const char* parse_tag_value(tag_t* tag, char* idbuf, const char* s, const style_t* styles,
+                                   ssize_t scount, bool* recognized) {
     // parse: \s*[\w-]+\s*(=\s*<value>)
     bool usebgcolor = false;
     const char* id = s;
@@ -837,8 +837,8 @@ static void bbcode_restrict_width(ssize_t start, width_t width, stringbuf_t* out
 // Print
 //---------------------------------------------------------
 
-ic_private ssize_t bbcode_process_tag(bbcode_t* bb, const char* s, const ssize_t nesting_base,
-                                      stringbuf_t* out, attrbuf_t* attr_out, attr_t* cur_attr) {
+static ssize_t bbcode_process_tag(bbcode_t* bb, const char* s, const ssize_t nesting_base,
+                                  stringbuf_t* out, attrbuf_t* attr_out, attr_t* cur_attr) {
     assert(*s == '[');
     tag_t tag;
     tag_init(&tag);

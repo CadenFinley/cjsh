@@ -66,7 +66,6 @@ typedef struct ic_command_palette_entry_internal_s {
 
 struct ic_env_s {
     alloc_t* mem;                     // potential custom allocator
-    ic_env_t* next;                   // next environment (used for proper deallocation)
     term_t* term;                     // terminal
     tty_t* tty;                       // keyboard (NULL if stdin is a pipe, file, etc)
     struct editor_s* current_editor;  // pointer to active editor (NULL when not reading)
@@ -117,7 +116,6 @@ struct ic_env_s {
     char multiline_eol;                    // character used for multiline input ("\") (set to 0
                                            // to disable)
     bool retain_multiline_continuation;    // keep multiline_eol when Enter inserts a newline?
-    bool initialized;                      // are we initialized?
     bool noedit;                           // is rich editing possible (tty != NULL)
     bool singleline_only;                  // allow only single line editing?
     bool complete_nopreview;               // do not show completion preview for each
@@ -133,7 +131,6 @@ struct ic_env_s {
     bool no_highlight;                             // enable highlighting?
     bool no_bracematch;                            // enable brace matching?
     bool no_autobrace;                             // enable automatic brace insertion?
-    bool no_lscolors;                              // use LSCOLORS/LS_COLORS to colorize file name
                                                    // completions?
     bool spell_correct;                            // enable spell correction on completions?
     bool spell_correct_on_enter;                   // apply single spell correction when submitting?

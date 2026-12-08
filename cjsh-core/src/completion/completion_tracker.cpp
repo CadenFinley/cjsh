@@ -29,7 +29,6 @@
 #include "completion_tracker.h"
 
 #include <atomic>
-#include <cctype>
 #include <cstddef>
 #include <limits>
 #include <memory>

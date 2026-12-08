@@ -396,17 +396,6 @@ void ic_typeahead_clear(void);
 /// Discard queued typeahead. Return true if this function discards typeahead.
 bool ic_typeahead_discard(void);
 
-/// Read heredoc content with full editing capabilities.
-/// Reads lines from the user until the specified delimiter is encountered on a line by itself.
-/// Each line is read with full isocline editing capabilities (history, completion, etc.).
-/// The delimiter line is NOT included in the returned content.
-/// @param delimiter The heredoc delimiter string (e.g., "EOF").
-/// @param strip_tabs If true, leading tabs are stripped from each line (for <<- syntax).
-/// @returns A heap-allocated string containing all heredoc lines joined with newlines,
-///          or NULL on error/cancellation. The caller must free() the result.
-///          If ctrl-C or ctrl-D is pressed, returns NULL.
-char* ic_read_heredoc(const char* delimiter, bool strip_tabs);
-
 /// Set the current input buffer to the specified string.
 /// This function can only be called while a readline operation is active.
 /// @param buffer The string to set as the current input buffer. If NULL, clears the buffer.
@@ -554,8 +543,6 @@ void ic_history_add_with_metadata(const char* entry, const ic_history_metadata_t
 
 /// Add an entry to the history
 void ic_history_add(const char* entry);
-/// Force save in-memory history to the history file.
-void ic_history_save(void);
 
 /// Decode one persisted history entry without trimming it. The output buffer must have
 /// room for encoded_length + 1 bytes and may be the same buffer as encoded.
@@ -615,19 +602,6 @@ bool ic_add_completion(ic_completion_env_t* cenv, const char* completion);
 /// not add more completions (for improved latency).
 bool ic_add_completion_ex(ic_completion_env_t* cenv, const char* completion, const char* display,
                           const char* help);
-
-/// In a completion callback (usually from ic_complete_word()), use this
-/// function to add a completion with source information. The `display` is used
-/// to display the completion in the completion menu, `help` is displayed for
-/// hints, and `source` indicates where the completion came from (e.g.,
-/// "history", "file", "command"). All parameters can be `NULL` for the default.
-/// (all are copied by isocline and do not need to be preserved or allocated).
-///
-/// Returns `true` if the callback should continue trying to find more possible
-/// completions. If `false` is returned, the callback should try to return and
-/// not add more completions (for improved latency).
-bool ic_add_completion_ex_with_source(ic_completion_env_t* cenv, const char* completion,
-                                      const char* display, const char* help, const char* source);
 
 /// In a completion callback (usually from ic_complete_word()), use this
 /// function to add completions. The `completions` array should be terminated
@@ -789,10 +763,6 @@ const char* ic_get_continuation_prompt_marker(void);
 /// Set or clear the marker used when preserving partial pre-prompt output.
 /// Pass NULL to restore the built-in default marker.
 void ic_set_prompt_eol_mark(const char* eol_mark);
-
-/// Get the current partial-line marker override.
-/// Returns NULL when the built-in default marker is active.
-const char* ic_get_prompt_eol_mark(void);
 
 /// Set the prompt shown while fuzzy-searching history.
 /// Pass NULL to restore the default ("history search: ").
@@ -1499,9 +1469,6 @@ void ic_term_flush(void);
 /// Returns the previous setting.
 bool ic_enable_terminal_region_marking(bool enable);
 
-/// Returns whether OSC 133 semantic terminal-region marking is enabled.
-bool ic_terminal_region_marking_is_enabled(void);
-
 /// Mark the end of editable command input and the beginning of command output.
 /// This is a no-op when terminal-region marking is disabled or output is non-interactive.
 void ic_mark_command_start(void);
@@ -1598,11 +1565,6 @@ void ic_term_mark_line_visible(bool visible);
 /// functional on Linux, macOS and Windows).
 bool ic_async_stop(void);
 
-/// Thread-safe way to asynchronously unblock a getline operation.
-/// Can be used to interrupt getline from another thread when reading from
-/// stdin. Returns `true` if the event was successfully delivered.
-bool ic_async_interrupt_getline(void);
-
 /// \}
 
 //--------------------------------------------------------------
@@ -1613,11 +1575,6 @@ bool ic_async_interrupt_getline(void);
 typedef void*(ic_malloc_fun_t)(size_t size);
 typedef void*(ic_realloc_fun_t)(void* p, size_t newsize);
 typedef void(ic_free_fun_t)(void* p);
-
-/// Initialize with custom allocation functions.
-/// This must be called as the first function in a program!
-void ic_init_custom_alloc(ic_malloc_fun_t* custom_malloc, ic_realloc_fun_t* custom_realloc,
-                          ic_free_fun_t* custom_free);
 
 /// Free a potentially custom alloc'd pointer (in particular, the result
 /// returned from `ic_readline`)

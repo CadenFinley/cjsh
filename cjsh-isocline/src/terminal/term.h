@@ -101,7 +101,6 @@ ic_private void term_reset_line_state(term_t* term);
 ic_private void term_mark_line_visible(term_t* term, bool visible);
 
 // Helpers
-ic_private void term_writef(term_t* term, const char* fmt, ...);
 ic_private void term_vwritef(term_t* term, const char* fmt, va_list args);
 
 ic_private void term_right(term_t* term, ssize_t n);

@@ -38,8 +38,6 @@ namespace completion_context {
 struct Word {
     std::string text;
     std::string raw;
-    std::size_t begin{0};
-    std::size_t end{0};
     bool quoted{false};
     bool assignment{false};
 };

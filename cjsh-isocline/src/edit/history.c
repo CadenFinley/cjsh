@@ -1500,6 +1500,7 @@ ic_private bool history_fuzzy_search(const history_t* h, const char* query,
                                           metadata_filter_applied, case_sensitive);
 }
 
+static void history_load(history_t* h);
 ic_private void history_load_from(history_t* h, const char* fname, long max_entries) {
     if (h == NULL) {
         return;
@@ -2355,7 +2356,7 @@ ic_private void history_clear(history_t* h) {
     history_unlock(fd);
 }
 
-ic_private void history_load(history_t* h) {
+static void history_load(history_t* h) {
     int fd = history_lock(h);
     if (fd < 0) {
         return;

@@ -42,8 +42,6 @@ struct CommandResolution {
     bool has_alias = false;
     std::string alias_value;
     bool has_function = false;
-    bool has_path = false;
-    std::string path;
 };
 
 enum class CommandResolutionKind : std::uint8_t {
@@ -63,12 +61,10 @@ bool is_shell_keyword(const std::string& token);
 const std::vector<std::string>& shell_control_structure_keywords();
 bool is_shell_builtin(const std::string& token, Shell* shell);
 bool token_allows_split_command_merge(const std::string& token);
-bool lookup_shell_alias(const std::string& token, Shell* shell, std::string& alias_value);
 bool has_shell_function(const std::string& token, Shell* shell);
 bool should_auto_cd_token(const std::string& token, Shell* shell, bool* directory_result = nullptr);
-CommandResolution resolve_command(const std::string& token, Shell* shell, bool include_path = true);
-std::vector<CommandResolutionEntry> list_resolution_entries(const std::string& token, Shell* shell,
-                                                            bool include_path = true);
+CommandResolution resolve_command(const std::string& token, Shell* shell);
+std::vector<CommandResolutionEntry> list_resolution_entries(const std::string& token, Shell* shell);
 
 }  // namespace command_lookup
 

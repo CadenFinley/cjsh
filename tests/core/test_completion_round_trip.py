@@ -122,7 +122,7 @@ def run_rows(binary: str, root: Path, dialect: list[str]) -> list[str]:
             session.run_command(f"cd {shlex.quote(str(case_dir))}".encode())
             record.unlink(missing_ok=True)
             start = len(session.output)
-            session.write(f"{recorder} {typed}".encode())
+            session.write(b"\x1b[200~" + f"{recorder} {typed}".encode() + b"\x1b[201~")
             session.pump(0.3)
             session.write(b"\t")
             session.pump(0.4)

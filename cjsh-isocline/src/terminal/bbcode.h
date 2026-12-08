@@ -44,7 +44,6 @@ typedef struct bbcode_s bbcode_t;
 ic_private bbcode_t* bbcode_new(alloc_t* mem, term_t* term);
 ic_private void bbcode_free(bbcode_t* bb);
 
-ic_private void bbcode_style_add(bbcode_t* bb, const char* style_name, attr_t attr);
 ic_private void bbcode_style_def(bbcode_t* bb, const char* style_name, const char* s);
 ic_private void bbcode_style_open(bbcode_t* bb, const char* fmt);
 ic_private void bbcode_style_close(bbcode_t* bb, const char* fmt);

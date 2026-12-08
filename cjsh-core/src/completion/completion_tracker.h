@@ -46,12 +46,21 @@ struct CompletionTracker {
 
     CompletionTracker(ic_completion_env_t* env, const char* prefix);
 
-    bool has_reached_completion_limit() const;
     std::string calculate_final_result(const char* completion_text, long delete_before = 0) const;
     bool would_create_duplicate(const char* completion_text, long delete_before = 0);
+
+   private:
+    bool has_reached_completion_limit() const;
     bool add_completion_prim_with_source_if_unique(const char* completion_text, const char* display,
                                                    const char* help, const char* source,
                                                    long delete_before, long delete_after);
+
+    friend bool safe_add_completion_prim_with_source(ic_completion_env_t* cenv,
+                                                     const char* completion_text,
+                                                     const char* display, const char* help,
+                                                     const char* source, long delete_before,
+                                                     long delete_after);
+    friend bool completion_limit_hit();
 };
 
 void completion_session_begin(ic_completion_env_t* cenv, const char* prefix);

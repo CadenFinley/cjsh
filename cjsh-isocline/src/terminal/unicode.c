@@ -33,7 +33,6 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
-#include <string.h>
 #include <sys/types.h>
 
 // Combining characters table adapted from Markus Kuhn's mk_wcwidth implementation
@@ -292,7 +291,7 @@ bool unicode_is_control_codepoint(unicode_codepoint_t codepoint) {
     return (codepoint < 0x20) || (codepoint >= 0x7F && codepoint < 0xA0);
 }
 
-bool unicode_is_combining_codepoint(unicode_codepoint_t codepoint) {
+static bool unicode_is_combining_codepoint(unicode_codepoint_t codepoint) {
     return is_in_intervals(codepoint, kCombiningTable,
                            sizeof(kCombiningTable) / sizeof(unicode_interval_t));
 }

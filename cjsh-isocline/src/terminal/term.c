@@ -80,7 +80,6 @@ struct term_s {
     ssize_t raw_enabled;        // is raw mode active? counted by start/end pairs
     bool nocolor;               // show colors?
     bool silent;                // enable beep?
-    bool is_utf8;               // utf-8 output? determined by the tty
     attr_t attr;                // current text attributes
     palette_t palette;          // color support
     buffer_mode_t bufmode;      // buffer mode
@@ -105,6 +104,7 @@ struct term_s {
 #endif
 };
 
+static void term_writef(term_t* term, const char* fmt, ...);
 static bool term_write_direct(term_t* term, const char* s, ssize_t n);
 static void term_append_buf(term_t* term, const char* s, ssize_t n);
 static bool term_get_cursor_pos(term_t* term, ssize_t* row, ssize_t* col);
@@ -335,7 +335,7 @@ ic_private void term_show_cursor(term_t* term, bool on) {
 // Formatted output
 //-------------------------------------------------------------
 
-ic_private void term_writef(term_t* term, const char* fmt, ...) {
+static void term_writef(term_t* term, const char* fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
     term_vwritef(term, fmt, ap);
@@ -513,7 +513,6 @@ ic_private term_t* term_new(alloc_t* mem, tty_t* tty, bool nocolor, bool silent,
     term->tty = tty;  // can be NULL
     term->width = 80;
     term->height = 25;
-    term->is_utf8 = tty_is_utf8(tty);
     term->palette = ANSI16;  // almost universally supported
     term->buf = sbuf_new(mem);
     term->bufmode = LINEBUFFERED;
@@ -558,8 +557,7 @@ ic_private term_t* term_new(alloc_t* mem, tty_t* tty, bool nocolor, bool silent,
         }  // vscode terminal
         else {
             // and otherwise fall back to checking TERM
-            if (ic_contains(eterm, "truecolor") || ic_contains(eterm, "direct") ||
-                ic_contains(colorterm, "24bit")) {
+            if (ic_contains(eterm, "truecolor") || ic_contains(eterm, "direct")) {
                 term->palette = ANSIRGB;
             } else if (ic_contains(eterm, "alacritty") || ic_contains(eterm, "kitty")) {
                 term->palette = ANSIRGB;

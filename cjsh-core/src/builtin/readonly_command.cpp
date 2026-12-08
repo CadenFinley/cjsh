@@ -32,9 +32,7 @@
 #include "builtin_option_parser.h"
 
 #include <algorithm>
-#include <cctype>
-#include <cstdlib>
-#include <cstring>
+#include <cstddef>
 #include <iostream>
 #include <string>
 #include <unordered_set>
@@ -97,13 +95,6 @@ bool readonly_manager_can_assign(const std::string& name, const std::string& com
     return false;
 }
 
-std::vector<std::string> readonly_manager_list() {
-    const auto& vars = readonly_state().readonly_vars;
-    std::vector<std::string> result(vars.begin(), vars.end());
-    std::sort(result.begin(), result.end());
-    return result;
-}
-
 void readonly_function_manager_set(const std::string& name) {
     (void)readonly_function_state().readonly_functions.insert(name);
 }
@@ -111,6 +102,14 @@ void readonly_function_manager_set(const std::string& name) {
 bool readonly_function_manager_is(const std::string& name) {
     const auto& funcs = readonly_function_state().readonly_functions;
     return funcs.find(name) != funcs.end();
+}
+
+namespace {
+std::vector<std::string> readonly_manager_list() {
+    const auto& vars = readonly_state().readonly_vars;
+    std::vector<std::string> result(vars.begin(), vars.end());
+    std::sort(result.begin(), result.end());
+    return result;
 }
 
 std::vector<std::string> readonly_function_manager_list() {
@@ -139,6 +138,7 @@ void print_readonly_variables(bool quote_values) {
         }
     }
 }
+}  // namespace
 
 int readonly_command(const std::vector<std::string>& args) {
     if (builtin_handle_help(args, {"Usage: readonly [-pf] NAME[=VALUE] ...",
@@ -154,7 +154,7 @@ int readonly_command(const std::vector<std::string>& args) {
 
     bool print_mode = false;
     bool function_mode = false;
-    size_t start_index = 1;
+    std::size_t start_index = 1;
 
     const bool options_ok =
         builtin_parse_short_options(args, start_index, "readonly", [&](char option) {
@@ -189,7 +189,7 @@ int readonly_command(const std::vector<std::string>& args) {
         }
 
         auto* interpreter = shell->get_interpreter();
-        for (size_t i = start_index; i < args.size(); ++i) {
+        for (std::size_t i = start_index; i < args.size(); ++i) {
             const std::string& func_name = args[i];
             if (!interpreter->has_function(func_name)) {
                 print_error({ErrorType::INVALID_ARGUMENT,
@@ -208,7 +208,7 @@ int readonly_command(const std::vector<std::string>& args) {
         return 0;
     }
 
-    for (size_t i = start_index; i < args.size(); ++i) {
+    for (std::size_t i = start_index; i < args.size(); ++i) {
         AssignmentOperand operand;
         (void)parse_assignment_operand(args[i], operand, false);
 

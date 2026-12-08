@@ -153,11 +153,6 @@ bool parse_declare_options(const std::vector<std::string>& args, const std::stri
             break;
         }
 
-        if (token == "-" || token == "+") {
-            operand_start = i;
-            break;
-        }
-
         const char prefix = token[0];
         for (size_t j = 1; j < token.size(); ++j) {
             if (!apply_option_char(prefix, token[j], command_name, opts)) {
@@ -242,22 +237,15 @@ bool target_has_index(const std::string& target) {
     return left_bracket != std::string::npos && !target.empty() && target.back() == ']';
 }
 
-bool print_function_declarations(const std::vector<std::string>& names, const std::string& prefix) {
+void print_function_declarations(const std::vector<std::string>& names, const std::string& prefix) {
     for (const std::string& name : names) {
         std::cout << prefix << name << '\n';
     }
-    return true;
 }
 
 int handle_function_mode(const std::vector<std::string>& args, size_t operand_start,
                          const DeclareOptions& opts, const std::string& command_name,
                          Shell* shell) {
-    if (shell == nullptr || shell->get_interpreter() == nullptr) {
-        print_error(
-            {ErrorType::RUNTIME_ERROR, command_name, "shell interpreter not available", {}});
-        return 1;
-    }
-
     auto* interpreter = shell->get_interpreter();
 
     bool success = true;
@@ -289,7 +277,7 @@ int handle_function_mode(const std::vector<std::string>& args, size_t operand_st
     if ((operand_start >= args.size() || opts.print_mode || opts.function_name_only ||
          opts.readonly_action == AttributeAction::NoChange) &&
         !function_names.empty()) {
-        (void)print_function_declarations(function_names, "declare -f ");
+        print_function_declarations(function_names, "declare -f ");
     }
 
     return success ? 0 : 1;
@@ -473,13 +461,7 @@ enum class ArrayLiteralKind : std::uint8_t {
 bool assign_array_literal_for_scope(ArrayLiteralKind kind, ShellScriptInterpreter* interpreter,
                                     bool local_scope, bool force_global,
                                     const std::string& base_name,
-                                    const std::vector<std::string>& words, bool append,
-                                    const std::string& command_name) {
-    if (interpreter == nullptr) {
-        print_error(
-            {ErrorType::RUNTIME_ERROR, command_name, "shell interpreter not available", {}});
-        return false;
-    }
+                                    const std::vector<std::string>& words, bool append) {
     auto& variables = interpreter->get_variable_manager();
     if (local_scope && !variables.is_current_local_variable(base_name)) {
         interpreter->set_local_variable(base_name, "");
@@ -622,11 +604,11 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
                  variable_manager.is_associative_array(base_name))) {
                 assignment_ok = assign_array_literal_for_scope(
                     ArrayLiteralKind::Associative, interpreter, local_scope, force_global_scope,
-                    base_name, words, append, command_name);
+                    base_name, words, append);
             } else {
                 assignment_ok = assign_array_literal_for_scope(
                     ArrayLiteralKind::Indexed, interpreter, local_scope, force_global_scope,
-                    base_name, words, append, command_name);
+                    base_name, words, append);
             }
             i = close_index + 1;
         } else if (opts.associative_action == AttributeAction::Set) {
@@ -643,7 +625,7 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
                 } else if (!variable_manager.is_associative_array(base_name)) {
                     (void)assign_array_literal_for_scope(ArrayLiteralKind::Associative, interpreter,
                                                          local_scope, force_global_scope, base_name,
-                                                         {}, false, command_name);
+                                                         {}, false);
                 }
                 assignment_ok = assign_value_for_scope(variable_manager, force_global_scope,
                                                        normalized_target, operand.value, append);
@@ -654,7 +636,7 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
                 }
                 assignment_ok = assign_array_literal_for_scope(
                     ArrayLiteralKind::Associative, interpreter, local_scope, force_global_scope,
-                    base_name, words, append, command_name);
+                    base_name, words, append);
             }
             ++i;
         } else if (opts.array_action == AttributeAction::Set) {
@@ -677,12 +659,12 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
                 } else {
                     assignment_ok = assign_array_literal_for_scope(
                         ArrayLiteralKind::Indexed, interpreter, local_scope, force_global_scope,
-                        base_name, {operand.value}, append, command_name);
+                        base_name, {operand.value}, append);
                 }
             } else {
                 assignment_ok = assign_array_literal_for_scope(
                     ArrayLiteralKind::Indexed, interpreter, local_scope, force_global_scope,
-                    base_name, {}, false, command_name);
+                    base_name, {}, false);
             }
             ++i;
         } else {

@@ -151,7 +151,7 @@ int type_command(const std::vector<std::string>& args, Shell* shell) {
         const std::string& name = args[i];
         bool found = false;
 
-        auto entries = command_lookup::list_resolution_entries(name, shell, false);
+        auto entries = command_lookup::list_resolution_entries(name, shell);
 
         if ((!force_path && !inhibit_functions) &&
             emit_type_match(
@@ -257,7 +257,7 @@ int which_command(const std::vector<std::string>& args, Shell* shell) {
         bool found = false;
         bool found_executable = false;
 
-        auto entries = command_lookup::list_resolution_entries(name, shell, false);
+        auto entries = command_lookup::list_resolution_entries(name, shell);
         const bool is_cjsh_custom = is_cjsh_custom_command(name);
 
         if (is_cjsh_custom &&

@@ -47,9 +47,13 @@ bool is_special_parameter_char(char c) {
     return c == '?' || c == '$' || c == '#' || c == '*' || c == '@' || c == '!';
 }
 
+namespace {
+
 bool is_named_special_parameter_char(char c) {
     return is_special_parameter_char(c);
 }
+
+}  // namespace
 
 bool is_special_parameter_name(const std::string& name) {
     if (name.size() != 1) {
@@ -71,6 +75,8 @@ bool is_special_parameter_reference(const std::string& name) {
 
     return is_special_parameter_name(name.substr(1, 1));
 }
+
+namespace {
 
 std::string join_positional_parameters() {
     const auto params = flags::get_positional_parameters();
@@ -114,6 +120,8 @@ std::string get_last_background_pid_string() {
     }
     return "";
 }
+
+}  // namespace
 
 std::string get_special_parameter_value(const std::string& var_name, const Shell* owner) {
     if (var_name == "-") {

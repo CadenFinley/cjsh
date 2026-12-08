@@ -32,7 +32,6 @@
 
 #include <assert.h>
 #include <stdint.h>
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/types.h>
@@ -777,12 +776,6 @@ ic_public bool ic_add_completion(ic_completion_env_t* cenv, const char* replacem
 ic_public bool ic_add_completion_ex(ic_completion_env_t* cenv, const char* replacement,
                                     const char* display, const char* help) {
     return ic_add_completion_prim(cenv, replacement, display, help, 0, 0);
-}
-
-ic_public bool ic_add_completion_ex_with_source(ic_completion_env_t* cenv, const char* replacement,
-                                                const char* display, const char* help,
-                                                const char* source) {
-    return ic_add_completion_prim_with_source(cenv, replacement, display, help, source, 0, 0);
 }
 
 ic_public bool ic_add_completion_prim(ic_completion_env_t* cenv, const char* replacement,

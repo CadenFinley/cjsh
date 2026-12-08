@@ -28,8 +28,6 @@
 
 #include "cjsh_completions.h"
 #include <sys/stat.h>
-#include <iterator>
-#include "isocline.h"
 
 #include <algorithm>
 #include <cctype>
@@ -61,7 +59,6 @@
 #include "completion_spell.h"
 #include "completion_tracker.h"
 #include "completion_utils.h"
-#include "error_out.h"
 #include "external_sub_completions.h"
 #include "file_snapshot.h"
 #include "interpreter.h"
@@ -249,7 +246,6 @@ bool emit_file_completion(ic_completion_env_t* cenv, const CompletionEntry& entr
 
 enum class CompletionInspection : std::uint8_t {
     TypeOnly,
-    Runnable,
     Source,
     RunnableAndSource
 };
@@ -271,9 +267,7 @@ CompletionEntry inspect_completion_entry(const std::filesystem::directory_entry&
             fs::perms::owner_exec | fs::perms::group_exec | fs::perms::others_exec;
         const bool executable = (status.permissions() & exec_mask) != fs::perms::none;
         const bool check_runnable = inspection != CompletionInspection::Source;
-        const bool classify_source = inspection != CompletionInspection::Runnable;
-        const bool script = ((executable && classify_source) || (!executable && check_runnable)) &&
-                            has_shebang_line(entry.path());
+        const bool script = (executable || check_runnable) && has_shebang_line(entry.path());
         result.runnable = executable || script;
         if (executable) {
             result.source = script ? "executable script" : "executable binary";
@@ -537,7 +531,7 @@ bool command_resolution_is_unknown(const std::string& token) {
     // This is an existence query, not a request for every resolution (as in
     // `type -a`). A known shell command needs no filesystem work, particularly
     // no interactive PATH index rebuild on each argument-completion request.
-    const auto resolution = command_lookup::resolve_command(token, shell.get(), false);
+    const auto resolution = command_lookup::resolve_command(token, shell.get());
     if (resolution.is_keyword || resolution.is_builtin || resolution.has_alias ||
         resolution.has_function) {
         return false;
@@ -1278,6 +1272,8 @@ void cjsh_command_completer(ic_completion_env_t* cenv, const char* prefix) {
     add_command_token_completions(cenv, prefix_str, prefix_len);
 }
 
+namespace {
+
 bool looks_like_file_path(const std::string& str) {
     if (str.empty()) {
         return false;
@@ -1307,8 +1303,6 @@ bool looks_like_file_path(const std::string& str) {
 
     return false;
 }
-
-namespace {
 
 enum class HistoryCompletionGroup : std::uint8_t {
     ALL,
@@ -1663,6 +1657,8 @@ void cjsh_history_completer(ic_completion_env_t* cenv, const char* prefix) {
     }
 }
 
+namespace {
+
 bool should_complete_directories_only(const std::string& prefix) {
     std::string command;
     size_t first_space = prefix.find(' ');
@@ -1682,8 +1678,6 @@ bool should_complete_directories_only(const std::string& prefix) {
     std::string lowered_command = string_utils::to_lower_copy(command);
     return directory_only_commands.find(lowered_command) != directory_only_commands.end();
 }
-
-namespace {
 
 bool history_match_file_completion(const HistoryMatch& match, const std::string& completion_prefix,
                                    HistoryCompletionBatch::FileMatch& file_match) {
@@ -1800,7 +1794,7 @@ void prepare_history_completions(HistoryCompletionBatch& batch,
                 completion_tracker::prioritize_completion(command_name.c_str(), batch.prefix_len);
                 if (string_utils::trim_right_ascii_whitespace_copy(match.command) == command_name) {
                     const auto resolution =
-                        command_lookup::resolve_command(command_name, shell.get(), false);
+                        command_lookup::resolve_command(command_name, shell.get());
                     // Let the regular command supply its description and trailing space.
                     // Keep history as a fallback if that completion cannot be emitted.
                     match.defer_to_command_completion =
@@ -1834,8 +1828,6 @@ void add_history_file_completions(ic_completion_env_t* cenv, const HistoryComple
         }
     }
 }
-
-}  // namespace
 
 void cjsh_filename_completer(ic_completion_env_t* cenv, const char* prefix) {
     if (ic_stop_completing(cenv)) {
@@ -1998,8 +1990,6 @@ void cjsh_filename_completer(ic_completion_env_t* cenv, const char* prefix) {
         // Best-effort completion: ignore filesystem errors.
     }
 }
-
-namespace {
 
 // One Tab can run the completer more than once, for example again after it
 // inserts a common prefix. Runs for the same key share one manual-page reader.
@@ -2241,14 +2231,7 @@ void initialize_completion_system() {
     }
     (void)ic_enable_spell_correct(g_completion_spell_correction_enabled);
     (void)ic_enable_spell_correct_on_enter(g_completion_spell_correction_on_enter_enabled);
-    if (!completion_history::enforce_history_limit(nullptr)) {
-        print_error(
-            {ErrorType::RUNTIME_ERROR,
-             ErrorSeverity::WARNING,
-             "completions",
-             "failed to enforce history limit; history file may exceed the configured size.",
-             {"Check disk permissions or trim the history file manually."}});
-    }
+    completion_history::enforce_history_limit();
 }
 
 void set_completion_case_sensitive(bool case_sensitive) {

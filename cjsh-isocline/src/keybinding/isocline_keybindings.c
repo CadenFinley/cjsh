@@ -410,7 +410,7 @@ static bool keybinding_profile_apply_recursive(ic_env_t* env, const keybinding_p
     return true;
 }
 
-ic_private bool ic_keybinding_apply_profile(ic_env_t* env, const keybinding_profile_t* profile) {
+static bool ic_keybinding_apply_profile(ic_env_t* env, const keybinding_profile_t* profile) {
     return keybinding_profile_apply_recursive(env, profile);
 }
 

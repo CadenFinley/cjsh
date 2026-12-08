@@ -33,7 +33,6 @@
 #include "shell_env.h"
 #include "test_expression_utils.h"
 
-#include <cstdlib>
 #include <cstring>
 #include <regex>
 #include <string>

@@ -42,8 +42,8 @@ bool builtin_parse_short_options_ex(const std::vector<std::string>& args, size_t
                                     const std::string& command_name,
                                     const std::function<bool(char)>& is_valid_option,
                                     const std::function<bool(char)>& option_requires_value,
-                                    std::vector<BuiltinParsedShortOption>& parsed_options,
-                                    bool require_option_character, bool passthrough_long_options) {
+                                    std::vector<BuiltinParsedShortOption>& parsed_options, bool,
+                                    bool passthrough_long_options) {
     start_index = 1;
     parsed_options.clear();
 
@@ -67,11 +67,7 @@ bool builtin_parse_short_options_ex(const std::vector<std::string>& args, size_t
             break;
         }
 
-        if (require_option_character && option.size() <= 1) {
-            break;
-        }
-
-        if (!require_option_character && option.size() == 1) {
+        if (option.size() == 1) {
             break;
         }
 
@@ -117,12 +113,10 @@ bool builtin_parse_short_options_ex(const std::vector<std::string>& args, size_t
 
 bool builtin_parse_short_options(const std::vector<std::string>& args, size_t& start_index,
                                  const std::string& command_name,
-                                 const std::function<bool(char)>& handle_option,
-                                 bool require_option_character) {
+                                 const std::function<bool(char)>& handle_option, bool) {
     std::vector<BuiltinParsedShortOption> parsed_options;
     const bool ok = builtin_parse_short_options_ex(
-        args, start_index, command_name, handle_option, [](char) { return false; }, parsed_options,
-        require_option_character);
+        args, start_index, command_name, handle_option, [](char) { return false; }, parsed_options);
     if (!ok) {
         return false;
     }

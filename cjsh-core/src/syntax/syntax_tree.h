@@ -201,7 +201,6 @@ enum class ScanTokenKind : std::uint8_t {
 struct ScanToken {
     ScanTokenKind kind = ScanTokenKind::Word;
     Span span;
-    Word word;  // the parts of a Word token
 };
 
 struct WordScan {

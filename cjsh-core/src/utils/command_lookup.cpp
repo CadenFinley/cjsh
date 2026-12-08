@@ -65,6 +65,8 @@ bool token_allows_split_command_merge(const std::string& token) {
     return token.find_first_of(kDisallowedChars) == std::string::npos;
 }
 
+namespace {
+
 bool lookup_shell_alias(const std::string& token, Shell* shell, std::string& alias_value) {
     if (shell == nullptr) {
         return false;
@@ -79,6 +81,8 @@ bool lookup_shell_alias(const std::string& token, Shell* shell, std::string& ali
     alias_value = alias_it->second;
     return true;
 }
+
+}  // namespace
 
 bool has_shell_function(const std::string& token, Shell* shell) {
     if (shell == nullptr) {
@@ -118,7 +122,7 @@ bool should_auto_cd_token(const std::string& token, Shell* shell, bool* director
         return false;
     }
 
-    CommandResolution resolution = resolve_command(token, shell, false);
+    CommandResolution resolution = resolve_command(token, shell);
     if (resolution.has_alias || resolution.is_builtin || resolution.has_function) {
         return false;
     }
@@ -126,25 +130,20 @@ bool should_auto_cd_token(const std::string& token, Shell* shell, bool* director
     return !cjsh_filesystem::resolves_to_executable(token, cwd);
 }
 
-CommandResolution resolve_command(const std::string& token, Shell* shell, bool include_path) {
+CommandResolution resolve_command(const std::string& token, Shell* shell) {
     CommandResolution resolution;
     resolution.is_keyword = is_shell_keyword(token);
     resolution.is_builtin = is_shell_builtin(token, shell);
     resolution.has_alias = lookup_shell_alias(token, shell, resolution.alias_value);
     resolution.has_function = has_shell_function(token, shell);
 
-    if (include_path) {
-        resolution.path = cjsh_filesystem::find_executable_in_path(token);
-        resolution.has_path = !resolution.path.empty();
-    }
-
     return resolution;
 }
 
-std::vector<CommandResolutionEntry> list_resolution_entries(const std::string& token, Shell* shell,
-                                                            bool include_path) {
+std::vector<CommandResolutionEntry> list_resolution_entries(const std::string& token,
+                                                            Shell* shell) {
     std::vector<CommandResolutionEntry> entries;
-    const auto resolution = resolve_command(token, shell, include_path);
+    const auto resolution = resolve_command(token, shell);
 
     if (resolution.is_keyword) {
         entries.push_back({CommandResolutionKind::Keyword, {}});
@@ -157,9 +156,6 @@ std::vector<CommandResolutionEntry> list_resolution_entries(const std::string& t
     }
     if (resolution.has_function) {
         entries.push_back({CommandResolutionKind::Function, {}});
-    }
-    if (resolution.has_path) {
-        entries.push_back({CommandResolutionKind::Path, resolution.path});
     }
 
     return entries;

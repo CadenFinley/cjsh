@@ -38,6 +38,7 @@
 #include "usage.h"
 #include "version_command.h"
 
+namespace {
 std::string get_help() {
     const std::string separator(80, '-');
     std::ostringstream output;
@@ -210,6 +211,7 @@ std::string get_help() {
     output << "\n" << separator << "\n";
     return output.str();
 }
+}  // namespace
 
 int help_command() {
     std::cout << get_help();

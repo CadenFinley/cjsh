@@ -61,7 +61,6 @@ struct GrammarRules {
     bool repeated_bang = false;            // ! ! pipeline
     bool any_function_name = false;        // name-with-dashes() ... (POSIX requires a name)
     bool reject_in_loop_variable = false;  // for in in words: a likely typo
-    bool runtime_extended_glob = false;    // the dialect can enable extglob between commands
     bool extended_glob = false;            // @( ... ) and the other extglob groups
     bool time_keyword = false;             // time [-p] pipeline
     bool named_descriptor = false;         // {name}>file

@@ -29,11 +29,9 @@
 #include "suggestion_utils.h"
 
 #include <algorithm>
-#include <cctype>
 #include <cstddef>
 #include <filesystem>
 #include <functional>
-#include <memory>
 #include <string>
 #include <system_error>
 #include <unordered_map>
@@ -51,6 +49,20 @@
 #include "string_utils.h"
 
 namespace suggestion_utils {
+
+namespace {
+
+struct CdLookupContext {
+    std::filesystem::path current_path;
+    std::filesystem::path target_path;
+    std::filesystem::path base_path;
+    std::filesystem::path search_base;
+    std::string lookup_fragment;
+    std::string base_dir;
+};
+
+std::vector<std::string> find_similar_entries(const std::string& target_name,
+                                              const std::string& directory, int max_suggestions);
 
 CdLookupContext build_cd_lookup_context(const std::string& target_dir,
                                         const std::string& current_dir) {
@@ -100,6 +112,8 @@ CdLookupContext build_cd_lookup_context(const std::string& target_dir,
         context.base_path.empty() ? std::filesystem::path(context.base_dir) : context.base_path;
     return context;
 }
+
+}  // namespace
 
 std::vector<std::string> generate_command_suggestions(const std::string& command) {
     std::vector<std::string> suggestions;
@@ -255,6 +269,8 @@ std::vector<std::string> generate_cd_suggestions(const std::string& target_dir,
     return suggestions;
 }
 
+namespace {
+
 int edit_distance(const std::string& str1, const std::string& str2) {
     return edit_distance_utils::levenshtein_distance(str1, str2);
 }
@@ -363,5 +379,7 @@ std::vector<std::string> find_similar_entries(const std::string& target_name,
 
     return suggestions;
 }
+
+}  // namespace
 
 }  // namespace suggestion_utils

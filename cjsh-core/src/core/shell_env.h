@@ -90,8 +90,6 @@ namespace cjsh_env {
 void setup_environment_variables(const char* argv0 = nullptr);
 void setup_path_variables(const std::string& paths_file = "/etc/paths",
                           const std::string& paths_directory = "/etc/paths.d");
-std::vector<std::pair<std::string, std::string>> setup_user_system_vars(
-    const struct passwd* pw, const std::string& directory = "");
 
 std::string get_shell_variable_value(const std::string& name);
 std::string get_shell_variable_value(const char* name);
@@ -107,7 +105,6 @@ bool update_terminal_dimensions();
 void sync_env_vars_from_system(Shell& shell);
 std::unordered_map<std::string, std::string>& env_vars();
 void sync_parser_env_var(Shell* shell, const std::string& name);
-bool should_mirror_to_process_env(const std::string& name);
 void mirror_set_to_process_env(const std::string& name, const std::string& value);
 void mirror_unset_from_process_env(const std::string& name);
 void mark_exported(const std::string& name);

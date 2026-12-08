@@ -29,7 +29,6 @@
 #include "cjshopt_registry.h"
 
 #include "cjshopt_command.h"
-#include "isocline.h"
 
 #include <algorithm>
 #include <functional>
@@ -46,6 +45,8 @@
 #include "token_constants.h"
 
 namespace {
+
+void apply_custom_style(const std::string& token_type, const std::string& style);
 
 bool is_help_flag(const std::string& option) {
     return option == "--help" || option == "-h";
@@ -265,10 +266,12 @@ int style_def_command(const std::vector<std::string>& args) {
     return 0;
 }
 
+namespace {
 void apply_custom_style(const std::string& token_type, const std::string& style) {
     std::string full_style_name = resolve_style_registry_name(token_type);
     ic_style_def(full_style_name.c_str(), style.c_str());
 }
+}  // namespace
 
 namespace {
 

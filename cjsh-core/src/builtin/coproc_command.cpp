@@ -47,7 +47,6 @@
 #include "job_control.h"
 #include "shell.h"
 #include "shell_dialect.h"
-#include "shell_env.h"
 
 namespace {
 

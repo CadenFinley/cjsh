@@ -28,7 +28,6 @@
   SOFTWARE.
 */
 
-#include <string.h>
 #include <sys/types.h>
 
 #include "attr.h"

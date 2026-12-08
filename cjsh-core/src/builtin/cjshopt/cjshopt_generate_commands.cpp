@@ -34,7 +34,6 @@
 #include <filesystem>
 #include <functional>
 #include <iostream>
-#include <optional>
 #include <string>
 #include <vector>
 
@@ -46,24 +45,19 @@ namespace {
 int handle_generate_command_common(
     const std::vector<std::string>& args, const std::string& command_name,
     const std::filesystem::path& default_target_path,
-    const std::optional<std::filesystem::path>& alternate_target_path,
-    const std::string& description,
+    const std::filesystem::path& alternate_target_path, const std::string& description,
     const std::function<bool(const std::filesystem::path&)>& generator) {
     bool force = false;
     bool use_alternate = false;
 
     std::string usage = "Usage: " + command_name + " [-f|--force]";
-    if (alternate_target_path) {
-        (void)usage.append(" [--alt]");
-    }
+    (void)usage.append(" [--alt]");
 
     std::vector<std::string> help_lines = {
         usage, description, "Default location: " + default_target_path.string(),
         "Options:", "  -f, --force   Overwrite the existing file if it exists"};
-    if (alternate_target_path) {
-        help_lines.push_back("Alternate location (--alt): " + alternate_target_path->string());
-        help_lines.push_back("  --alt        Write to the alternate configuration path");
-    }
+    help_lines.push_back("Alternate location (--alt): " + alternate_target_path.string());
+    help_lines.push_back("  --alt        Write to the alternate configuration path");
 
     if (builtin_handle_help_with_startup_guard(args, help_lines,
                                                BuiltinHelpScanMode::AnyArgument)) {
@@ -79,13 +73,6 @@ int handle_generate_command_common(
         }
 
         if (option == "--alt") {
-            if (!alternate_target_path) {
-                print_error({ErrorType::INVALID_ARGUMENT,
-                             command_name,
-                             "Option '--alt' is not supported for this command",
-                             {"Use --help to view available options"}});
-                return 1;
-            }
             use_alternate = true;
             continue;
         }
@@ -98,7 +85,7 @@ int handle_generate_command_common(
     }
 
     const std::filesystem::path& target_path =
-        use_alternate ? alternate_target_path.value() : default_target_path;
+        use_alternate ? alternate_target_path : default_target_path;
 
     bool file_exists = std::filesystem::exists(target_path);
     if (file_exists && !force) {
@@ -122,29 +109,29 @@ int handle_generate_command_common(
 }  // namespace
 
 int generate_profile_command(const std::vector<std::string>& args) {
-    return handle_generate_command_common(
-        args, "generate-profile", cjsh_filesystem::g_cjsh_profile_path(),
-        std::optional<std::filesystem::path>{cjsh_filesystem::g_cjsh_profile_alt_path()},
-        "Create a default ~/.cjprofile configuration file.",
-        [](const std::filesystem::path& target) {
-            return cjsh_filesystem::create_profile_file(target);
-        });
+    return handle_generate_command_common(args, "generate-profile",
+                                          cjsh_filesystem::g_cjsh_profile_path(),
+                                          cjsh_filesystem::g_cjsh_profile_alt_path(),
+                                          "Create a default ~/.cjprofile configuration file.",
+                                          [](const std::filesystem::path& target) {
+                                              return cjsh_filesystem::create_profile_file(target);
+                                          });
 }
 
 int generate_env_command(const std::vector<std::string>& args) {
-    return handle_generate_command_common(
-        args, "generate-env", cjsh_filesystem::g_cjsh_env_path(),
-        std::optional<std::filesystem::path>{cjsh_filesystem::g_cjsh_env_alt_path()},
-        "Create a default ~/.cjshenv configuration file.", [](const std::filesystem::path& target) {
-            return cjsh_filesystem::create_env_file(target);
-        });
+    return handle_generate_command_common(args, "generate-env", cjsh_filesystem::g_cjsh_env_path(),
+                                          cjsh_filesystem::g_cjsh_env_alt_path(),
+                                          "Create a default ~/.cjshenv configuration file.",
+                                          [](const std::filesystem::path& target) {
+                                              return cjsh_filesystem::create_env_file(target);
+                                          });
 }
 
 int generate_rc_command(const std::vector<std::string>& args) {
     return handle_generate_command_common(
         args, "generate-rc", cjsh_filesystem::g_cjsh_source_path(),
-        std::optional<std::filesystem::path>{cjsh_filesystem::g_cjsh_source_alt_path()},
-        "Create a default ~/.cjshrc configuration file.", [](const std::filesystem::path& target) {
+        cjsh_filesystem::g_cjsh_source_alt_path(), "Create a default ~/.cjshrc configuration file.",
+        [](const std::filesystem::path& target) {
             return cjsh_filesystem::create_source_file(target);
         });
 }
@@ -152,8 +139,8 @@ int generate_rc_command(const std::vector<std::string>& args) {
 int generate_logout_command(const std::vector<std::string>& args) {
     return handle_generate_command_common(
         args, "generate-logout", cjsh_filesystem::g_cjsh_logout_path(),
-        std::optional<std::filesystem::path>{cjsh_filesystem::g_cjsh_logout_alt_path()},
-        "Create a default ~/.cjlogout file.", [](const std::filesystem::path& target) {
+        cjsh_filesystem::g_cjsh_logout_alt_path(), "Create a default ~/.cjlogout file.",
+        [](const std::filesystem::path& target) {
             return cjsh_filesystem::create_logout_file(target);
         });
 }

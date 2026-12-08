@@ -30,7 +30,6 @@
 
 #define _GNU_SOURCE  // Required for lstat on some Linux systems
 #include <fcntl.h>
-#include <stdio.h>
 #include <string.h>
 #include <sys/types.h>
 #include "env.h"
@@ -460,9 +459,9 @@ static bool ls_colors_append(stringbuf_t* sb, file_type_t ft, const char* ext) {
     return false;
 }
 
-static void ls_colorize(bool no_lscolor, stringbuf_t* sb, file_type_t ft, const char* name,
-                        const char* ext, char dirsep) {
-    bool close = (no_lscolor ? false : ls_colors_append(sb, ft, ext));
+static void ls_colorize(stringbuf_t* sb, file_type_t ft, const char* name, const char* ext,
+                        char dirsep) {
+    bool close = ls_colors_append(sb, ft, ext);
     (void)sbuf_append(sb, "[ic-source]");
     (void)sbuf_append(sb, name);
     if (dirsep != 0) {
@@ -539,13 +538,12 @@ static bool os_path_is_absolute(const char* path) {
     }
 }
 
-ic_private char ic_dirsep(void) {
+static char ic_dirsep(void) {
     return '\\';
 }
 #else
 
 #include <dirent.h>
-#include <errno.h>
 #include <sys/stat.h>
 
 static bool os_is_dir(const char* cpath) {
@@ -631,7 +629,7 @@ static bool os_path_is_absolute(const char* path) {
     return (path != NULL && path[0] == '/');
 }
 
-ic_private char ic_dirsep(void) {
+static char ic_dirsep(void) {
     return '/';
 }
 #endif
@@ -718,8 +716,7 @@ static bool filename_complete_indir(ic_completion_env_t* cenv, stringbuf_t* dir,
                     // add completion
                     sbuf_clear(display);
                     (void)sbuf_append_char(display, IC_COMPLETION_DISPLAY_TRUSTED_PREFIX);
-                    ls_colorize(cenv->env->no_lscolors, display, ft, name, NULL,
-                                (isdir ? dir_sep : 0));
+                    ls_colorize(display, ft, name, NULL, (isdir ? dir_sep : 0));
                     cont = ic_add_completion_ex(cenv, sbuf_string(dir_prefix), sbuf_string(display),
                                                 NULL);
                 }

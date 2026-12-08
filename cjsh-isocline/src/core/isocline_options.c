@@ -144,14 +144,6 @@ ic_public void ic_set_prompt_eol_mark(const char* eol_mark) {
     }
 }
 
-ic_public const char* ic_get_prompt_eol_mark(void) {
-    ic_env_t* env = ic_get_env();
-    if (env == NULL) {
-        return NULL;
-    }
-    return env->prompt_eol_mark;
-}
-
 ic_public void ic_set_prompt_marker(const char* prompt_marker, const char* cprompt_marker) {
     ic_env_t* env = ic_get_env();
     if (env == NULL) {

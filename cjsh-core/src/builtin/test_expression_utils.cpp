@@ -72,9 +72,11 @@ bool evaluate_basic_unary_operator(const std::string& op, const std::string& arg
     return false;
 }
 
+namespace {
 bool is_numeric_comparison_operator(const std::string& op) {
     return op == "-eq" || op == "-ne" || op == "-lt" || op == "-le" || op == "-gt" || op == "-ge";
 }
+}  // namespace
 
 std::optional<bool> evaluate_numeric_comparison(const std::string& left, const std::string& op,
                                                 const std::string& right) {

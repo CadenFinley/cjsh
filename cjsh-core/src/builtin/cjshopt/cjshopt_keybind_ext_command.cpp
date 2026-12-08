@@ -111,6 +111,7 @@ bool has_custom_palette_command(const std::string& id) {
     return g_custom_palette_commands.find(id) != g_custom_palette_commands.end();
 }
 
+namespace {
 void set_custom_palette_command(const std::string& id, const std::string& command,
                                 const std::string& title) {
     g_custom_palette_commands[id] = custom_command_binding_t{title, command};
@@ -126,6 +127,7 @@ void clear_all_custom_palette_commands() {
     g_custom_palette_commands.clear();
     ++g_bindings_revision;
 }
+}  // namespace
 
 std::vector<std::pair<std::string, custom_command_binding_t>> list_custom_palette_commands() {
     return sorted_binding_entries(g_custom_palette_commands);

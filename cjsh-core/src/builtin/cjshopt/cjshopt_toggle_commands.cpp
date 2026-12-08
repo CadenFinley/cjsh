@@ -29,7 +29,6 @@
 #include "cjshopt_registry.h"
 
 #include "cjshopt_command.h"
-#include "isocline.h"
 
 #include "builtin_help.h"
 

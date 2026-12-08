@@ -35,7 +35,6 @@
 #include <optional>
 #include <string>
 #include <unordered_set>
-#include <utility>
 #include <vector>
 
 #include "builtin.h"
@@ -608,33 +607,10 @@ std::string build_validation_status_message(
         return {};
     }
 
-    struct SeverityBuckets {
-        size_t info = 0;
-        size_t warning = 0;
-        size_t error = 0;
-        size_t critical = 0;
-    } buckets;
-
     std::vector<const ShellScriptInterpreter::SyntaxError*> sorted_errors;
     sorted_errors.reserve(errors.size());
 
     for (const auto& err : errors) {
-        switch (err.severity) {
-            case ErrorSeverity::CRITICAL:
-                ++buckets.critical;
-                break;
-            case ErrorSeverity::ERROR:
-                ++buckets.error;
-                break;
-            case ErrorSeverity::WARNING:
-                ++buckets.warning;
-                break;
-            case ErrorSeverity::INFO:
-            default:
-                ++buckets.info;
-                break;
-        }
-
         sorted_errors.push_back(&err);
     }
 
@@ -666,31 +642,6 @@ std::string build_validation_status_message(
         }
         return lhs->message < rhs->message;
     });
-
-    if (sorted_errors.empty()) {
-        return {};
-    }
-
-    std::vector<std::string> counter_parts;
-    counter_parts.reserve(4);
-
-    auto append_part = [&counter_parts](size_t count, const char* label) {
-        if (count == 0) {
-            return;
-        }
-        std::string part = std::to_string(count);
-        part.push_back(' ');
-        (void)part.append(label);
-        if (count > 1) {
-            part.push_back('s');
-        }
-        counter_parts.push_back(std::move(part));
-    };
-
-    append_part(buckets.critical, "critical");
-    append_part(buckets.error, "error");
-    append_part(buckets.warning, "warning");
-    append_part(buckets.info, "info");
 
     std::string message;
     message.reserve(256);
@@ -734,14 +685,9 @@ std::string build_validation_status_message(
             (void)line.append(detail_text);
         }
 
-        const char* style_prefix = severity_to_underline_style(error->severity);
-        if (style_prefix != nullptr && style_prefix[0] != '\0') {
-            (void)message.append(style_prefix);
-            (void)message.append(line);
-            (void)message.append(kAnsiReset);
-        } else {
-            (void)message.append(line);
-        }
+        (void)message.append(severity_to_underline_style(error->severity));
+        (void)message.append(line);
+        (void)message.append(kAnsiReset);
     }
 
     return message;
@@ -848,7 +794,7 @@ std::string build_command_hint_message(Shell* shell, const std::string& input, s
             }
         }
 
-        const auto resolution = command_lookup::resolve_command(token, shell, false);
+        const auto resolution = command_lookup::resolve_command(token, shell);
         if (resolution.is_keyword) {
             source = "keyword";
             description = builtin_completions::get_builtin_summary(token);

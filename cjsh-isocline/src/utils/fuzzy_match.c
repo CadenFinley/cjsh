@@ -35,7 +35,7 @@
 #include <sys/types.h>
 #include "common.h"
 
-ic_private bool ic_fuzzy_char_equals(char left, char right, bool case_sensitive) {
+static bool ic_fuzzy_char_equals(char left, char right, bool case_sensitive) {
     if (case_sensitive) {
         return (left == right);
     }

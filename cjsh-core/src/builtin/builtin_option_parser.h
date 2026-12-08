@@ -45,12 +45,10 @@ bool builtin_parse_short_options_ex(const std::vector<std::string>& args, size_t
                                     const std::function<bool(char)>& is_valid_option,
                                     const std::function<bool(char)>& option_requires_value,
                                     std::vector<BuiltinParsedShortOption>& parsed_options,
-                                    bool require_option_character = true,
-                                    bool passthrough_long_options = false);
+                                    bool = true, bool passthrough_long_options = false);
 
 bool builtin_parse_short_options(const std::vector<std::string>& args, size_t& start_index,
                                  const std::string& command_name,
-                                 const std::function<bool(char)>& handle_option,
-                                 bool require_option_character = true);
+                                 const std::function<bool(char)>& handle_option, bool = true);
 
 #endif  // CJSH_CORE_SRC_BUILTIN_BUILTIN_OPTION_PARSER_H

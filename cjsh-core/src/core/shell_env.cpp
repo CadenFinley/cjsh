@@ -50,7 +50,6 @@ extern "C" char** environ;
 #endif
 
 #include <algorithm>
-#include <cctype>
 #include <cerrno>
 #include <cstdlib>
 #include <cstring>
@@ -127,6 +126,9 @@ namespace cjsh_env {
 
 namespace {
 
+std::vector<std::pair<std::string, std::string>> setup_user_system_vars(
+    const struct passwd* pw, const std::string& directory);
+
 // retain export declarations even when a name has no process-environment value yet.
 std::unordered_set<std::string> exported_names;
 
@@ -159,6 +161,12 @@ void apply_env_vars_to_parser(Shell* shell) {
     if (auto* parser = shell->get_parser()) {
         parser->set_env_vars(g_env_vars);
     }
+}
+
+// indicate whether a name participates in mirroring policy. in POSIX mode this
+// does not itself mean the variable is exported; the setter checks export state.
+bool should_mirror_to_process_env(const std::string& name) {
+    return config::is_posix_mode() || is_process_mirrored_shell_var(name);
 }
 
 }  // namespace
@@ -333,12 +341,6 @@ bool unset_shell_variable_value(const std::string& name) {
     return true;
 }
 
-// indicate whether a name participates in mirroring policy. in POSIX mode this
-// does not itself mean the variable is exported; the setter checks export state.
-bool should_mirror_to_process_env(const std::string& name) {
-    return config::is_posix_mode() || is_process_mirrored_shell_var(name);
-}
-
 void mark_exported(const std::string& name) {
     exported_names.insert(name);
 }
@@ -502,6 +504,8 @@ void setup_path_variables(const std::string& paths_file, const std::string& path
     (void)setenv("PATH", string_utils::join_strings(paths, ":").c_str(), 1);
 }
 
+namespace {
+
 // return identity and shell defaults for the caller to publish, while installing
 // some bootstrap values such as PWD, SHLVL, and prompts directly in process state.
 std::vector<std::pair<std::string, std::string>> setup_user_system_vars(
@@ -591,6 +595,8 @@ std::vector<std::pair<std::string, std::string>> setup_user_system_vars(
 
     return env_vars;
 }
+
+}  // namespace
 
 bool is_valid_env_name(const std::string& name) {
     return is_valid_identifier(name);

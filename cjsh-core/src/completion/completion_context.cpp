@@ -65,11 +65,10 @@ bool is_control_operator(char ch) {
     return ch == '|' || ch == '&' || ch == ';' || ch == '\n' || ch == '\r';
 }
 
-void finish_word(CommandLineContext& context, Word& word, bool& word_active, std::size_t end) {
+void finish_word(CommandLineContext& context, Word& word, bool& word_active) {
     if (!word_active) {
         return;
     }
-    word.end = end;
     word.assignment = is_assignment(word.text);
     context.words.push_back(std::move(word));
     word = Word{};
@@ -83,13 +82,12 @@ void tokenize_active_segment(const std::string& input, std::size_t cursor,
     // The lexer decides the quotes. Comment text splits into words, as typed text.
     const syntax::QuoteMap quotes(std::string_view(input).substr(0, cursor));
 
-    auto begin_word = [&](std::size_t index) {
+    auto begin_word = [&] {
         if (word_active) {
             return;
         }
         word_active = true;
         word = Word{};
-        word.begin = index;
     };
 
     for (std::size_t index = 0; index < cursor; ++index) {
@@ -97,7 +95,7 @@ void tokenize_active_segment(const std::string& input, std::size_t cursor,
         const bool unquoted = !quotes.quoted(index);
 
         if (unquoted && is_control_operator(ch)) {
-            finish_word(context, word, word_active, index);
+            finish_word(context, word, word_active);
 
             std::size_t operator_length = 1;
             if (index + 1 < cursor &&
@@ -112,11 +110,11 @@ void tokenize_active_segment(const std::string& input, std::size_t cursor,
         }
 
         if (unquoted && std::isspace(static_cast<unsigned char>(ch)) != 0) {
-            finish_word(context, word, word_active, index);
+            finish_word(context, word, word_active);
             continue;
         }
 
-        begin_word(index);
+        begin_word();
         word.raw.push_back(ch);
 
         // A backslash at the cursor escapes nothing yet, so it stays in the text.
@@ -129,7 +127,7 @@ void tokenize_active_segment(const std::string& input, std::size_t cursor,
     }
 
     context.at_word_boundary = !word_active;
-    finish_word(context, word, word_active, cursor);
+    finish_word(context, word, word_active);
     context.segment_prefix = input.substr(context.segment_start, cursor - context.segment_start);
 
     if (!context.at_word_boundary && !context.words.empty()) {

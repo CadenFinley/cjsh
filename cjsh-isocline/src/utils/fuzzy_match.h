@@ -36,7 +36,6 @@
 
 #include "common.h"
 
-ic_private bool ic_fuzzy_char_equals(char left, char right, bool case_sensitive);
 ic_private bool ic_fuzzy_find_substring(const char* haystack, const char* needle,
                                         bool case_sensitive, ssize_t* pos_out, ssize_t* len_out);
 ic_private int ic_fuzzy_match_score(const char* entry, const char* query, ssize_t* match_pos,

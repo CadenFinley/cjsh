@@ -143,10 +143,6 @@ std::string serialize_command_doc(const std::string& command, const CommandDoc& 
 std::optional<CommandDoc> parse_command_doc(const std::string& command,
                                             const std::string& contents);
 
-const char* value_requirement_name(ValueRequirement requirement);
-const char* value_type_name(ValueType type);
-const char* value_separator_name(ValueSeparator separator);
-
 }  // namespace completion_specs
 
 #endif  // CJSH_CORE_SRC_COMPLETION_COMPLETION_SPEC_H

@@ -108,11 +108,6 @@ ic_public bool ic_enable_terminal_region_marking(bool enable) {
     return previous;
 }
 
-ic_public bool ic_terminal_region_marking_is_enabled(void) {
-    ic_env_t* env = ic_get_env();
-    return (env != NULL && env->terminal_region_marking_enabled);
-}
-
 ic_public void ic_mark_command_start(void) {
     ic_env_t* env = ic_get_env();
     if (!terminal_region_marking_available(env) ||

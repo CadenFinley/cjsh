@@ -76,7 +76,7 @@ static void edit_complete_longest_prefix(ic_env_t* env, editor_t* eb) {
     edit_refresh(env, eb);
 }
 
-ic_private void sbuf_append_tagged(stringbuf_t* sb, const char* tag, const char* content) {
+static void sbuf_append_tagged(stringbuf_t* sb, const char* tag, const char* content) {
     (void)sbuf_appendf(sb, "[%s]", tag);
     (void)sbuf_append(sb, content);
     (void)sbuf_append(sb, "[/]");

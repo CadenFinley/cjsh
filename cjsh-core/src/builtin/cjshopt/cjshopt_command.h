@@ -92,7 +92,6 @@ int auto_tab_command(const std::vector<std::string>& args);
 int prompt_newline_command(const std::vector<std::string>& args);
 int right_prompt_follow_cursor_command(const std::vector<std::string>& args);
 int style_def_command(const std::vector<std::string>& args);
-void apply_custom_style(const std::string& token_type, const std::string& style);
 int generate_profile_command(const std::vector<std::string>& args);
 int generate_env_command(const std::vector<std::string>& args);
 int generate_rc_command(const std::vector<std::string>& args);
@@ -109,10 +108,6 @@ void clear_all_custom_keybindings();
 std::vector<std::pair<ic_keycode_t, custom_command_binding_t>> list_custom_keybindings();
 std::string get_custom_palette_command(const std::string& id);
 bool has_custom_palette_command(const std::string& id);
-void set_custom_palette_command(const std::string& id, const std::string& command,
-                                const std::string& title = "");
-void clear_custom_palette_command(const std::string& id);
-void clear_all_custom_palette_commands();
 std::vector<std::pair<std::string, custom_command_binding_t>> list_custom_palette_commands();
 std::uint64_t custom_command_bindings_revision();
 

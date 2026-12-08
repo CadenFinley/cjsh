@@ -50,7 +50,6 @@ bool unicode_is_valid_codepoint(unicode_codepoint_t codepoint);
 
 // Character width and properties
 int unicode_codepoint_width(unicode_codepoint_t codepoint);
-bool unicode_is_combining_codepoint(unicode_codepoint_t codepoint);
 bool unicode_is_control_codepoint(unicode_codepoint_t codepoint);
 
 // Display width calculation

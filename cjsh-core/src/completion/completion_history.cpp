@@ -46,21 +46,19 @@ bool g_history_limit_pending = false;
 
 }  // namespace
 
-bool enforce_history_limit(std::string* error_message) {
-    (void)error_message;
+void enforce_history_limit() {
     g_history_limit_pending = false;
     if (g_history_max_entries_value == 0) {
         ic_set_history(nullptr, 0);
-        return true;
+        return;
     }
     cjsh_filesystem::initialize_history_storage();
     if (!config::history_enabled || !config::history_persistence_enabled) {
         ic_set_history(nullptr, 0);
-        return true;
+        return;
     }
 
     ic_set_history(cjsh_filesystem::g_cjsh_history_path().c_str(), g_history_max_entries_value);
-    return true;
 }
 
 bool set_history_max_entries(long max_entries, std::string* error_message) {
@@ -76,7 +74,6 @@ bool set_history_max_entries(long max_entries, std::string* error_message) {
         }
     }
 
-    long previous_limit = g_history_max_entries_value;
     g_history_max_entries_value = std::min(resolved, static_cast<long>(IC_HISTORY_MAX_ENTRIES));
 
     // Startup files may still change the limit, history path, or persistence flags.
@@ -86,18 +83,14 @@ bool set_history_max_entries(long max_entries, std::string* error_message) {
         return true;
     }
 
-    if (!enforce_history_limit(error_message)) {
-        g_history_max_entries_value = previous_limit;
-        (void)enforce_history_limit(nullptr);
-        return false;
-    }
+    enforce_history_limit();
 
     return true;
 }
 
 void apply_pending_history_limit() {
     if (g_history_limit_pending) {
-        (void)enforce_history_limit(nullptr);
+        enforce_history_limit();
     }
 }
 

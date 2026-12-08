@@ -34,7 +34,6 @@
 
 #include <algorithm>
 #include <cctype>
-#include <csignal>
 #include <cstddef>
 #include <iostream>
 #include <string>
@@ -94,6 +93,7 @@ void trap_manager_initialize() {
     (void)trap_manager_state();
 }
 
+namespace {
 void trap_manager_set_trap(int signal, const std::string& command) {
     if (signal == SIGKILL || signal == SIGSTOP) {
         return;
@@ -143,6 +143,7 @@ void trap_manager_remove_trap(int signal) {
         state.exit_trap_command.clear();
     }
 }
+}  // namespace
 
 void trap_manager_execute_trap(int signal) {
     auto& state = trap_manager_state();
@@ -152,6 +153,7 @@ void trap_manager_execute_trap(int signal) {
     }
 }
 
+namespace {
 std::vector<std::pair<int, std::string>> trap_manager_list_traps() {
     auto& state = trap_manager_state();
     std::vector<std::pair<int, std::string>> result;
@@ -161,6 +163,7 @@ std::vector<std::pair<int, std::string>> trap_manager_list_traps() {
     }
     return result;
 }
+}  // namespace
 
 bool trap_manager_has_trap(int signal) {
     auto& state = trap_manager_state();
@@ -213,6 +216,7 @@ void trap_manager_execute_err_trap(int status) {
     state.executing_err_trap = false;
 }
 
+namespace {
 int signal_name_to_number(const std::string& signal_name) {
     return SignalHandler::parse_trap_signal_token(signal_name);
 }
@@ -240,6 +244,7 @@ void print_trap_list(const std::vector<std::pair<int, std::string>>& traps) {
                   << signal_number_to_name(pair.first) << '\n';
     }
 }
+}  // namespace
 
 int trap_command(const std::vector<std::string>& args) {
     static const std::vector<std::string> help_lines = {

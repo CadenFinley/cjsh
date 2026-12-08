@@ -30,7 +30,7 @@
 
 #include <getopt.h>
 #include <unistd.h>
-#include <cstdlib>
+#include <cstddef>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -205,7 +205,7 @@ ParseResult parse_arguments(int argc, char* argv[]) {
 
     // stop getopt at the first operand rather than permuting script arguments.
     // suppress its diagnostics so missing operands and unknown flags use shell errors.
-    const char* short_options = "+:lic:nvhCLUNOSmsHW";
+    const char* short_options = "+:";
 
     int option_index = 0;
     optind = 1;
@@ -220,7 +220,7 @@ ParseResult parse_arguments(int argc, char* argv[]) {
                 ++optind;
                 const bool enable = arg[0] == '-';
                 bool command_operand = false;
-                for (size_t j = 1; j < arg.size(); ++j) {
+                for (std::size_t j = 1; j < arg.size(); ++j) {
                     const char flag = arg[j];
                     if (flag == 'c') {
                         // finish this bundle before consuming the next argv entry
@@ -343,7 +343,6 @@ ParseResult parse_arguments(int argc, char* argv[]) {
                 config::interactive_mode = false;
                 config::history_expansion_enabled = false;
                 break;
-            case 'n':
             case kOptNoExec:
                 result.shell_options.emplace_back("noexec", true);
                 config::no_exec = true;
@@ -455,9 +454,6 @@ ParseResult parse_arguments(int argc, char* argv[]) {
             case '?': {
                 std::string option =
                     (argument_index > 0 && argument_index < argc) ? argv[argument_index] : "";
-                if (option.rfind("--", 0) != 0 && optopt > 0 && optopt < 256) {
-                    option = "-" + std::string(1, static_cast<char>(optopt));
-                }
                 const std::string message = c == ':' ? "option requires an argument: " + option
                                                      : "invalid option: " + option;
                 print_error({ErrorType::INVALID_ARGUMENT, "startup", message, {get_usage()}});
@@ -552,7 +548,7 @@ int shift_positional_parameters(int count) {
         return 1;
     }
 
-    if (static_cast<size_t>(count) >= positional_parameters.size()) {
+    if (static_cast<std::size_t>(count) >= positional_parameters.size()) {
         positional_parameters.clear();
     } else {
         (void)positional_parameters.erase(positional_parameters.begin(),
@@ -566,7 +562,7 @@ std::vector<std::string> get_positional_parameters() {
     return positional_parameters;
 }
 
-size_t get_positional_parameter_count() {
+std::size_t get_positional_parameter_count() {
     return positional_parameters.size();
 }
 

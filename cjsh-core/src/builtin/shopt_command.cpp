@@ -38,7 +38,6 @@
 #include <vector>
 
 #include "shell.h"
-#include "shell_env.h"
 
 int shopt_command(const std::vector<std::string>& args, Shell* shell) {
     if (!shell) {
