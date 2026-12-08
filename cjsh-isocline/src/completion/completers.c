@@ -109,7 +109,7 @@ ic_public void ic_complete_word(ic_completion_env_t* cenv, const char* prefix,
     word_closure_t wenv;
     wenv.delete_before_adjust = (long)(len - pos);
     wenv.prev_complete = cenv->complete;
-    wenv.prev_env = cenv->env;
+    wenv.prev_env = cenv->closure;
     wenv.postfix = cenv->input + cenv->cursor;
     cenv->complete = &token_add_completion_ex;
     cenv->closure = &wenv;
@@ -310,7 +310,7 @@ ic_public void ic_complete_qword_ex(ic_completion_env_t* cenv, const char* prefi
     wenv.escape_char = escape_char;
     wenv.delete_before_adjust = (long)(len - pos);
     wenv.prev_complete = cenv->complete;
-    wenv.prev_env = cenv->env;
+    wenv.prev_env = cenv->closure;
     wenv.postfix = cenv->input + cenv->cursor;
     wenv.sbuf = sbuf_new(cenv->env->mem);
     if (wenv.sbuf == NULL) {

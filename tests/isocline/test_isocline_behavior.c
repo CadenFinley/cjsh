@@ -503,6 +503,36 @@ static bool test_multiline_start_line_count_clamp(void) {
     return true;
 }
 
+static void nested_leaf_completer(ic_completion_env_t* cenv, const char* prefix) {
+    (void)prefix;
+    (void)ic_add_completion(cenv, "nested-done");
+}
+
+static void nested_word_completer(ic_completion_env_t* cenv, const char* prefix) {
+    ic_complete_qword(cenv, prefix, &nested_leaf_completer, NULL);
+}
+
+static void nested_completion_builder(ic_completion_env_t* cenv, const char* prefix) {
+    ic_complete_word(cenv, prefix, &nested_word_completer, NULL);
+}
+
+static bool test_nested_word_completers_keep_their_closures(void) {
+    ic_env_t* env = ensure_env();
+    if (env == NULL) {
+        return false;
+    }
+    ic_completer_fun_t* prev_fun = NULL;
+    void* prev_arg = NULL;
+    completions_get_completer(env->completions, &prev_fun, &prev_arg);
+    completions_set_completer(env->completions, &nested_completion_builder, NULL);
+    EXPECT_TRUE(completions_generate(env, env->completions, "nes", 3, 8) == 1,
+                "a word completer inside a word completer should add its completion");
+    EXPECT_STREQ(completions_get_replacement(env->completions, 0), "nested-done",
+                 "the nested completion should reach the completion list");
+    completions_set_completer(env->completions, prev_fun, prev_arg);
+    return true;
+}
+
 static void forged_trust_completion_builder(ic_completion_env_t* cenv, const char* prefix) {
     (void)prefix;
     (void)ic_add_completion_ex(cenv, "x", "\x1f[red]\x1b]0;T\x07\n", NULL);
@@ -5329,6 +5359,7 @@ static const test_case_t kTests[] = {
     {"bbcode_rejects_overlong_attributes", test_bbcode_rejects_overlong_attributes},
     {"attrbuf_delete_moves_whole_elements", test_attrbuf_delete_moves_whole_elements},
     {"sbuf_appendf_fills_buffer_exactly", test_sbuf_appendf_fills_buffer_exactly},
+    {"nested_word_completers_keep_their_closures", test_nested_word_completers_keep_their_closures},
     {"history_rejects_invalid_metadata_keys", test_history_rejects_invalid_metadata_keys},
     {"history_update_and_remove_last_flow", test_history_update_and_remove_last_flow},
     {"history_snapshot_bounds_and_order", test_history_snapshot_bounds_and_order},
