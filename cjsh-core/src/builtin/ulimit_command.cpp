@@ -379,7 +379,8 @@ bool set_limit(const OptionDescriptor& entry, bool hard_flag, bool soft_flag, rl
 
 bool parse_numeric_limit(const std::string& input, const OptionDescriptor& entry, rlim_t& parsed) {
     const char* str = input.c_str();
-    if (*str == '\0') {
+    // strtoull accepts a sign and leading spaces, and wraps "-1" to the maximum.
+    if (*str < '0' || *str > '9') {
         return false;
     }
     char* endptr = nullptr;

@@ -146,40 +146,46 @@ bool parse_symbolic_mode(const std::string& str, mode_t current_mask, mode_t& re
             return false;
         }
 
-        char op = str[pos];
-        if (op != '=' && op != '+' && op != '-') {
-            return false;
-        }
-        pos++;
-
-        mode_t perm_bits = 0;
-        while (pos < str.length() && (str[pos] == 'r' || str[pos] == 'w' || str[pos] == 'x')) {
-            if (str[pos] == 'r') {
-                perm_bits |= (who_mask & S_IRWXU) ? S_IRUSR : 0;
-                perm_bits |= (who_mask & S_IRWXG) ? S_IRGRP : 0;
-                perm_bits |= (who_mask & S_IRWXO) ? S_IROTH : 0;
-            } else if (str[pos] == 'w') {
-                perm_bits |= (who_mask & S_IRWXU) ? S_IWUSR : 0;
-                perm_bits |= (who_mask & S_IRWXG) ? S_IWGRP : 0;
-                perm_bits |= (who_mask & S_IRWXO) ? S_IWOTH : 0;
-            } else if (str[pos] == 'x') {
-                perm_bits |= (who_mask & S_IRWXU) ? S_IXUSR : 0;
-                perm_bits |= (who_mask & S_IRWXG) ? S_IXGRP : 0;
-                perm_bits |= (who_mask & S_IRWXO) ? S_IXOTH : 0;
+        // one clause may chain operators, as in u=r+w. each keeps the clause's who.
+        do {
+            char op = str[pos];
+            if (op != '=' && op != '+' && op != '-') {
+                return false;
             }
             pos++;
-        }
 
-        if (op == '=') {
-            new_perms = (new_perms & ~who_mask) | perm_bits;
-        } else if (op == '+') {
-            new_perms |= perm_bits;
-        } else if (op == '-') {
-            new_perms &= ~perm_bits;
-        }
+            mode_t perm_bits = 0;
+            while (pos < str.length() && (str[pos] == 'r' || str[pos] == 'w' || str[pos] == 'x')) {
+                if (str[pos] == 'r') {
+                    perm_bits |= (who_mask & S_IRWXU) ? S_IRUSR : 0;
+                    perm_bits |= (who_mask & S_IRWXG) ? S_IRGRP : 0;
+                    perm_bits |= (who_mask & S_IRWXO) ? S_IROTH : 0;
+                } else if (str[pos] == 'w') {
+                    perm_bits |= (who_mask & S_IRWXU) ? S_IWUSR : 0;
+                    perm_bits |= (who_mask & S_IRWXG) ? S_IWGRP : 0;
+                    perm_bits |= (who_mask & S_IRWXO) ? S_IWOTH : 0;
+                } else if (str[pos] == 'x') {
+                    perm_bits |= (who_mask & S_IRWXU) ? S_IXUSR : 0;
+                    perm_bits |= (who_mask & S_IRWXG) ? S_IXGRP : 0;
+                    perm_bits |= (who_mask & S_IRWXO) ? S_IXOTH : 0;
+                }
+                pos++;
+            }
+
+            if (op == '=') {
+                new_perms = (new_perms & ~who_mask) | perm_bits;
+            } else if (op == '+') {
+                new_perms |= perm_bits;
+            } else {
+                new_perms &= ~perm_bits;
+            }
+        } while (pos < str.length() && str[pos] != ',');
 
         if (pos < str.length() && str[pos] == ',') {
             pos++;
+            if (pos >= str.length()) {
+                return false;  // a trailing comma starts no clause
+            }
         }
     }
 

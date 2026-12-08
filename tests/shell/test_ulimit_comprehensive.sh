@@ -263,6 +263,16 @@ else
     fi
 fi
 
+# A signed or space-led value must not wrap to an unlimited value.
+for value in " -1" "-1" "+5"; do
+    OUT=$("$CJSH_PATH" -c "before=\$(ulimit -S -n); ulimit -S -n -- '$value' 2>/dev/null; status=\$?; [ \"\$(ulimit -S -n)\" = \"\$before\" ] && echo \$status" 2>&1)
+    if [ "$OUT" = "1" ]; then
+        pass_test "ulimit rejects '$value'"
+    else
+        fail_test "ulimit accepted '$value' (got '$OUT')"
+    fi
+done
+
 # Final summary
 echo ""
 echo "Ulimit Comprehensive Tests Summary:"

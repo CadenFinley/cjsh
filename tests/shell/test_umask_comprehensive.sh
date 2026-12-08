@@ -194,6 +194,22 @@ else
     fail_test "umask should reject empty argument"
 fi
 
+# A clause may chain operators, and each keeps the clause's who (bash and dash agree).
+OUT=$("$CJSH_PATH" -c "umask 077; umask u=r+w; umask; umask 000; umask a=rx,u+w; umask" 2>&1)
+if [ "$OUT" = "0177
+0022" ]; then
+    pass_test "umask chained operators keep the who of the clause"
+else
+    fail_test "umask chained operators (got '$OUT')"
+fi
+
+"$CJSH_PATH" -c "umask u=r," >/dev/null 2>&1
+if [ $? -ne 0 ]; then
+    pass_test "umask rejects a trailing comma"
+else
+    fail_test "umask should reject a trailing comma"
+fi
+
 umask "$ORIGINAL_UMASK"
 
 echo ""
