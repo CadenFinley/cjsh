@@ -631,8 +631,13 @@ int ShellScriptInterpreter::run_pipeline(const std::vector<Command>& cmds) {
 std::string ShellScriptInterpreter::expand_parameter_expression(
     const std::string& param_expr,
     const std::function<std::string(const std::string&)>& operand_expander, size_t name_end,
-    const std::function<std::string(const std::string&)>& pattern_expander) {
-    auto var_reader = [this](const std::string& name) -> std::string {
+    const std::function<std::string(const std::string&)>& pattern_expander,
+    std::vector<std::string>* elements) {
+    const std::string* element = nullptr;
+    auto var_reader = [this, &element](const std::string& name) -> std::string {
+        if (element != nullptr) {
+            return *element;
+        }
         if (config::is_posix_mode() && name == "-") {
             return parameter_utils::get_special_parameter_value("-", shell.get());
         }
@@ -673,8 +678,26 @@ std::string ShellScriptInterpreter::expand_parameter_expression(
         return variable_manager.get_array_keys(name);
     };
 
-    auto value_word_expander = [&operand_expander](const std::string& word) {
-        return operand_expander ? operand_expander(word) : word;
+    const auto expand_once = [elements](const auto& expand, std::optional<std::string>& cache,
+                                        const std::string& word) {
+        if (!expand) {
+            return word;
+        }
+        if (elements == nullptr) {
+            return expand(word);
+        }
+        if (!cache) {
+            cache = expand(word);
+        }
+        return *cache;
+    };
+    std::optional<std::string> operand_cache;
+    std::optional<std::string> pattern_cache;
+    auto value_word_expander = [&](const std::string& word) {
+        return expand_once(operand_expander, operand_cache, word);
+    };
+    auto pattern_word_expander = [&](const std::string& word) {
+        return expand_once(pattern_expander, pattern_cache, word);
     };
 
     auto indirect_reader = [this](const std::string& name) -> std::string {
@@ -687,7 +710,14 @@ std::string ShellScriptInterpreter::expand_parameter_expression(
         [this](const std::string& text, const std::string& pattern, bool longest) {
             return pattern_matcher.match_end_positions(text, pattern, longest);
         },
-        pattern_expander ? pattern_expander : [](const std::string& pattern) { return pattern; });
+        pattern_word_expander);
+    if (elements != nullptr) {
+        for (auto& value : *elements) {
+            element = &value;
+            value = evaluator.expand(param_expr, name_end);
+        }
+        return {};
+    }
     return evaluator.expand(param_expr, name_end);
 }
 

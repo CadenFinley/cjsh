@@ -145,7 +145,8 @@ class VariableManager {
     std::vector<std::vector<std::pair<std::string, std::optional<std::string>>>> saved_env_stack;
 
     bool parse_array_reference(const std::string& target, ParsedArrayReference& parsed) const;
-    std::optional<long long> evaluate_array_index_expression(const std::string& expr) const;
+    std::optional<long long> evaluate_array_index_expression(
+        const std::string& expr, const IndexedArray* array = nullptr) const;
 
     std::string join_array_values(const IndexedArray& array) const;
     std::string join_array_keys(const IndexedArray& array) const;

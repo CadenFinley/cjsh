@@ -669,36 +669,24 @@ bool ParameterExpansionEvaluator::try_evaluate_substring(const std::string& para
         length_value *= length_sign;
     }
 
-    long value_len = static_cast<long>(var_value.length());
-    long start_index = offset_value;
-    if (start_index < 0) {
-        start_index = value_len + start_index;
-    }
-
-    if (start_index < 0) {
-        start_index = 0;
-    }
-    if (start_index > value_len) {
-        result = "";
+    const auto offsets = string_utils::character_offsets(var_value);
+    const auto value_len = static_cast<long>(offsets.size() - 1);
+    const long start = offset_value < 0 ? value_len + offset_value : offset_value;
+    if (start < 0 || start > value_len) {
+        result.clear();
         return true;
     }
 
-    long slice_length;
+    long end = value_len;
     if (length_specified) {
-        if (length_value <= 0) {
-            result = "";
-            return true;
+        end = length_value < 0 ? value_len + length_value
+                               : start + std::min(length_value, value_len - start);
+        if (end < start) {
+            throw std::runtime_error("negative substring length");
         }
-        slice_length = length_value;
-    } else {
-        slice_length = value_len - start_index;
     }
-
-    if (start_index + slice_length > value_len) {
-        slice_length = value_len - start_index;
-    }
-
-    result = var_value.substr(static_cast<size_t>(start_index), static_cast<size_t>(slice_length));
+    const size_t first_byte = offsets[static_cast<size_t>(start)];
+    result = var_value.substr(first_byte, offsets[static_cast<size_t>(end)] - first_byte);
     return true;
 }
 

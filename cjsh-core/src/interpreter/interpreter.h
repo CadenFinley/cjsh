@@ -127,7 +127,8 @@ class ShellScriptInterpreter {
         const std::string& param_expr,
         const std::function<std::string(const std::string&)>& operand_expander = {},
         size_t name_end = 1,
-        const std::function<std::string(const std::string&)>& pattern_expander = {});
+        const std::function<std::string(const std::string&)>& pattern_expander = {},
+        std::vector<std::string>* elements = nullptr);
 
     std::string get_variable_value(const std::string& var_name);
 
@@ -232,7 +233,11 @@ class ShellScriptInterpreter {
     std::string expand_tree_parameter(
         const syntax::WordPart& part, std::string_view source, bool quoted,
         const std::function<void(const syntax::Word&, const std::optional<std::string>&)>&
-            emit_default = {});
+            emit_default = {},
+        std::vector<std::string>* elements = nullptr);
+    void transform_array_fields(const syntax::WordPart& part, std::string_view source, bool quoted,
+                                const std::string& name, std::string_view operation,
+                                std::vector<std::string>& values);
     std::string expand_parameter_operand(
         const syntax::WordPart& part, std::string_view source, bool quoted, syntax::Span span,
         const std::function<void(const syntax::Word&, const std::optional<std::string>&)>&

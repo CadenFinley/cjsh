@@ -78,6 +78,7 @@
 #include "syntax_parser.h"
 #include "syntax_tree.h"
 #include "test_expression_utils.h"
+#include "variable_manager.h"
 
 namespace {
 
@@ -1956,6 +1957,11 @@ std::optional<ArrayFields> array_fields(std::string_view text) {
         return std::nullopt;
     }
     std::string_view expr = parameter_name(text);
+    if (expr.size() > 1 && (expr.front() == '@' || expr.front() == '*') &&
+        std::string_view(":/#%").find(expr[1]) != std::string_view::npos) {
+        return ArrayFields{std::string(expr.substr(0, 1)), false, expr.front() == '*',
+                           expr.substr(1)};
+    }
     const bool keys = !expr.empty() && expr.front() == '!';
     if (keys) {
         expr.remove_prefix(1);
@@ -1967,7 +1973,9 @@ std::optional<ArrayFields> array_fields(std::string_view text) {
     }
     const auto operation = expr.substr(bracket + 3);
     const auto symbol = operation.substr(operation.substr(0, 1) == ":" ? 1 : 0, 1);
-    if (!operation.empty() && (keys || (symbol != "+" && symbol != "-"))) {
+    if (!operation.empty() &&
+        (keys || std::string_view(":+-/#%").find(operation.front()) == std::string_view::npos ||
+         (operation.front() == ':' && symbol == "?"))) {
         return std::nullopt;
     }
     const std::string name(expr.substr(0, bracket));
@@ -1975,6 +1983,28 @@ std::optional<ArrayFields> array_fields(std::string_view text) {
         return std::nullopt;
     }
     return ArrayFields{name, keys, expr[bracket + 1] == '*', operation};
+}
+
+bool is_array_transform(std::string_view operation) {
+    return !operation.empty() && operation.substr(0, 1) != "+" && operation.substr(0, 1) != "-" &&
+           operation.substr(0, 2) != ":+" && operation.substr(0, 2) != ":-";
+}
+
+std::vector<std::string> array_values(const VariableManager& variables, const ArrayFields& array) {
+    if (array.name == "@" || array.name == "*") {
+        return flags::get_positional_parameters();
+    }
+    std::vector<std::string> values;
+    auto entries = variables.get_array_entries(array.name);
+    if (entries.empty() && !variables.is_indexed_array(array.name) &&
+        !variables.is_associative_array(array.name) && variables.variable_is_set(array.name)) {
+        entries.emplace_back("0", variables.get_variable_value(array.name));
+    }
+    values.reserve(entries.size());
+    for (auto& [key, value] : entries) {
+        values.push_back(std::move(array.keys ? key : value));
+    }
+    return values;
 }
 
 size_t parameter_operator_offset(std::string_view text) {
@@ -1990,6 +2020,32 @@ size_t parameter_operator_offset(std::string_view text) {
     if (end != std::string_view::npos &&
         (is_plain_parameter(expr.substr(0, end)) || expr.substr(0, end) == "@")) {
         return end;
+    }
+    return std::string_view::npos;
+}
+
+size_t arithmetic_slice_separator(std::string_view source) {
+    int depth = 0;
+    int conditions = 0;
+    for (size_t i = 0; i < source.size(); ++i) {
+        switch (source[i]) {
+            case '(':
+                ++depth;
+                break;
+            case ')':
+                --depth;
+                break;
+            case '?':
+                if (depth == 0) {
+                    ++conditions;
+                }
+                break;
+            case ':':
+                if (depth == 0 && conditions-- == 0) {
+                    return i;
+                }
+                break;
+        }
     }
     return std::string_view::npos;
 }
@@ -2139,8 +2195,8 @@ void ShellScriptInterpreter::expand_here_document(std::string& body) {
 
 std::string ShellScriptInterpreter::expand_tree_parameter(
     const syntax::WordPart& part, std::string_view source, bool quoted,
-    const std::function<void(const syntax::Word&, const std::optional<std::string>&)>&
-        emit_default) {
+    const std::function<void(const syntax::Word&, const std::optional<std::string>&)>& emit_default,
+    std::vector<std::string>* elements) {
     const auto text = source.substr(part.span.begin, part.span.end - part.span.begin);
     const auto joined = joined_parameter_source(text);
     const std::string_view logical_text = joined ? std::string_view(joined->text) : text;
@@ -2191,29 +2247,90 @@ std::string ShellScriptInterpreter::expand_tree_parameter(
         return expand_parameter_operand(
             part, source, false, {raw_offset(begin), raw_offset(begin + pattern.size())}, {}, true);
     };
+    const bool slice = !config::is_posix_mode() && op < expr.size() && expr[op] == ':' &&
+                       (symbol == expr.size() ||
+                        std::string_view("-+=?").find(expr[symbol]) == std::string_view::npos);
+    const auto slice_suffix = [&] {
+        const auto numbers = expand_parameter_operand(
+            part, source, false, {raw_offset(expression_begin + op + 1), part.span.end - 1}, {});
+        const size_t colon = arithmetic_slice_separator(numbers);
+        std::string suffix =
+            ": " + std::to_string(evaluate_arithmetic_expression(numbers.substr(0, colon)));
+        if (colon != std::string::npos) {
+            suffix +=
+                ":" + std::to_string(evaluate_arithmetic_expression(numbers.substr(colon + 1)));
+        }
+        return suffix;
+    };
     if (index) {
         std::string resolved(expr.substr(0, expression_offset(index->begin)));
         resolved += expand_parameter_operand(part, source, false, *index, {});
         resolved += ']';
         const size_t name_end = resolved.size();
-        resolved += expr.substr(op);
-        return expand_parameter_expression(resolved, expand_operand, name_end, expand_pattern);
+        resolved += slice ? slice_suffix() : std::string(expr.substr(op));
+        return expand_parameter_expression(resolved, expand_operand, name_end, expand_pattern,
+                                           elements);
     }
-    if (!config::is_posix_mode() && op < expr.size() && expr[op] == ':' && !part.parts.empty() &&
-        symbol < expr.size() &&
-        std::string_view("-+=?").find(expr[symbol]) == std::string_view::npos) {
-        const auto numbers = expand_parameter_operand(
-            part, source, false, {raw_offset(expression_begin + op + 1), part.span.end - 1}, {});
-        const size_t colon = numbers.find(':');
-        std::string slice(expr.substr(0, op));
-        slice += ": " + std::to_string(evaluate_arithmetic_expression(numbers.substr(0, colon)));
-        if (colon != std::string::npos) {
-            slice +=
-                ":" + std::to_string(evaluate_arithmetic_expression(numbers.substr(colon + 1)));
+    if (slice) {
+        return expand_parameter_expression(std::string(expr.substr(0, op)) + slice_suffix());
+    }
+    return expand_parameter_expression(std::string(expr), expand_operand, 1, expand_pattern,
+                                       elements);
+}
+
+void ShellScriptInterpreter::transform_array_fields(const syntax::WordPart& part,
+                                                    std::string_view source, bool quoted,
+                                                    const std::string& name,
+                                                    std::string_view operation,
+                                                    std::vector<std::string>& values) {
+    if (operation.front() != ':') {
+        (void)expand_tree_parameter(part, source, quoted, {}, &values);
+        return;
+    }
+    const bool positional_values = name == "@" || name == "*";
+    const size_t end = part.span.end - 1;
+    const auto text = source.substr(part.span.begin, part.span.end - part.span.begin);
+    const auto joined = joined_parameter_source(text);
+    const size_t offset = (joined ? joined->text.size() : text.size()) - operation.size();
+    const size_t begin = part.span.begin + (joined ? joined->raw_offset(offset) : offset);
+    const std::string range = expand_parameter_operand(part, source, false, {begin, end}, {});
+    const size_t separator = arithmetic_slice_separator(range);
+    long long start = evaluate_arithmetic_expression(range.substr(0, separator));
+    if (positional_values && start == 0) {
+        values.insert(values.begin(), variable_manager.get_variable_value("0"));
+    } else if (positional_values && start > 0) {
+        --start;
+    }
+    const auto size = static_cast<long long>(values.size());
+    if (!positional_values && variable_manager.is_indexed_array(name)) {
+        const auto entries = variable_manager.get_array_entries(name);
+        if (start < 0 && !entries.empty()) {
+            start = std::stoll(entries.back().first) + (start + 1);
         }
-        return expand_parameter_expression(slice);
+        if (start >= 0) {
+            const auto entry = std::lower_bound(
+                entries.begin(), entries.end(), start,
+                [](const auto& item, long long index) { return std::stoll(item.first) < index; });
+            start = static_cast<long long>(entry - entries.begin());
+        }
+    } else if (start < 0) {
+        start += size;
     }
-    return expand_parameter_expression(std::string(expr), expand_operand, 1, expand_pattern);
+    long long length = size;
+    if (separator != std::string::npos) {
+        length = evaluate_arithmetic_expression(range.substr(separator + 1));
+        if (length < 0) {
+            throw std::runtime_error("negative array slice length");
+        }
+    }
+    if (start < 0 || start >= size) {
+        values.clear();
+    } else {
+        values.erase(values.begin(), values.begin() + start);
+        if (length < static_cast<long long>(values.size())) {
+            values.resize(static_cast<size_t>(length));
+        }
+    }
 }
 
 std::string ShellScriptInterpreter::expand_parameter_operand(
@@ -2366,6 +2483,14 @@ bool ShellScriptInterpreter::expand_value_part(const syntax::WordPart& part,
             const std::string_view logical_text = joined ? std::string_view(joined->text) : text;
             const bool braced = parameter_open_brace(logical_text) != std::string_view::npos;
             const std::string_view name = parameter_name(logical_text);
+            if (const auto array = array_fields(logical_text);
+                array && is_array_transform(array->operation)) {
+                auto values = array_values(variable_manager, *array);
+                transform_array_fields(part, source, quoted, array->name, array->operation, values);
+                const std::string ifs = cjsh_env::get_ifs_delimiters();
+                out += string_utils::join_strings(values, string_utils::first_character(ifs));
+                return true;
+            }
             if (braced && (!is_plain_parameter(name) || !part.parts.empty())) {
                 out += expand_tree_parameter(part, source, quoted);
                 return !parameter_expansion_failed();
@@ -3270,22 +3395,6 @@ void ShellScriptInterpreter::expand_word_fields(const syntax::Word& word, std::s
     }
     const std::string ifs = cjsh_env::get_ifs_delimiters();
     FieldBuilder fields(ifs);
-    const auto positional = [] { return flags::get_positional_parameters(); };
-    // The elements or keys of an array. A set scalar is element 0.
-    const auto array_values = [this](const ArrayFields& array) {
-        std::vector<std::string> values;
-        auto entries = variable_manager.get_array_entries(array.name);
-        if (entries.empty() && !variable_manager.is_indexed_array(array.name) &&
-            !variable_manager.is_associative_array(array.name) &&
-            variable_manager.variable_is_set(array.name)) {
-            entries.emplace_back("0", variable_manager.get_variable_value(array.name));
-        }
-        values.reserve(entries.size());
-        for (auto& [key, value] : entries) {
-            values.push_back(std::move(array.keys ? key : value));
-        }
-        return values;
-    };
     const auto joined = [&](const std::vector<std::string>& values) {
         const auto separator = string_utils::first_character(ifs);
         std::string out;
@@ -3431,9 +3540,11 @@ void ShellScriptInterpreter::expand_word_fields(const syntax::Word& word, std::s
                 };
                 const auto array = array_fields(logical_text);
                 if (name == "@" || name == "*" || array) {
-                    const auto values = array ? array_values(*array) : positional();
-                    if (array && !array->operation.empty()) {
-                        auto operand = array->operation;
+                    auto values = array ? array_values(variable_manager, *array)
+                                        : flags::get_positional_parameters();
+                    const auto operation = array ? array->operation : std::string_view();
+                    if (!operation.empty() && !is_array_transform(operation)) {
+                        auto operand = operation;
                         const bool check_null = operand.front() == ':';
                         operand.remove_prefix(check_null ? 1 : 0);
                         const bool plus = operand.front() == '+';
@@ -3457,6 +3568,10 @@ void ShellScriptInterpreter::expand_word_fields(const syntax::Word& word, std::s
                             }
                             break;
                         }
+                    }
+                    if (is_array_transform(operation)) {
+                        transform_array_fields(part, source, quoted, array->name, operation,
+                                               values);
                     }
                     if (quoted && (array ? array->star : name == "*")) {
                         fields.quoted(joined(values));

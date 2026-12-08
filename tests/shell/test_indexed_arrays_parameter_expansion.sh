@@ -158,6 +158,30 @@ expect_output "Scalar star variants mirror scalar array compatibility" \
     'name=hello; echo "${#name[*]}|${!name[*]}"' \
     "1|0"
 
+expect_output "array substring operations retain separate elements" \
+    'arr=("ab.txt" "two words.txt"); printf "<%s>" "${arr[@]%.txt}" "${arr[@]/txt/log}" "${arr[@]:1:1}"' \
+    '<ab><two words><ab.log><two words.log><two words.txt>'
+
+expect_output "array operations transform elements before joining in assignments" \
+    'arr=("ab.txt" "two words.txt"); IFS=:; x="${arr[@]%.txt}"; printf "%s" "$x"' \
+    'ab:two words'
+
+expect_output "indexed slices start at the requested index" \
+    'arr=([1]=one [5]=five [9]=nine); printf "<%s>" "${arr[@]:3:2}" "${arr[@]: -1}"' \
+    '<five><nine><nine>'
+
+expect_output "positional slices keep each parameter" \
+    'set -- first "two words" third; printf "<%s>" "${@:2:2}"' \
+    '<two words><third>'
+
+expect_output "negative index counts from the last occupied index" \
+    'arr=([1]=one [5]=five); printf "%s:" "${arr[-1]}"; arr[-1]=last; printf "%s" "${arr[5]}"' \
+    'five:last'
+
+expect_output "substring counts characters and supports a negative length" \
+    'x=αβγδε; n=1; printf "%s|%s" "${x:n:2}" "${x:1:-1}"' \
+    'βγ|βγδ'
+
 printf "\nIndexed parameter expansion summary: %d passed, %d failed, %d total\n" \
     "$PASSED" "$FAILED" "$TOTAL"
 

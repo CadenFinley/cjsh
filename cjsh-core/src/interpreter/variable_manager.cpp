@@ -494,7 +494,7 @@ bool VariableManager::assign_array_words(IndexedArray& target_array,
                 return false;
             }
 
-            auto index = evaluate_array_index_expression(index_expr);
+            auto index = evaluate_array_index_expression(index_expr, &target_array);
             if (!index.has_value()) {
                 return false;
             }
@@ -590,34 +590,15 @@ bool VariableManager::unset_variable(const std::string& target) {
             return removed;
         }
 
-        auto index = evaluate_array_index_expression(parsed.index);
-        if (local_scope) {
-            AssociativeArray* associative = get_local_associative_array(parsed.name);
-            if (associative != nullptr) {
-                return associative->erase(normalize_associative_key(parsed.index)) > 0;
-            }
-            if (!index.has_value()) {
-                return false;
-            }
-            IndexedArray* array = get_local_array(parsed.name);
-            if (array == nullptr) {
-                return false;
-            }
-            return array->erase(*index) > 0;
-        }
-
-        AssociativeArray* associative = get_global_associative_array(parsed.name);
+        AssociativeArray* associative = local_scope ? get_local_associative_array(parsed.name)
+                                                    : get_global_associative_array(parsed.name);
         if (associative != nullptr) {
             return associative->erase(normalize_associative_key(parsed.index)) > 0;
         }
-        if (!index.has_value()) {
-            return false;
-        }
-        IndexedArray* array = get_global_array(parsed.name);
-        if (array == nullptr) {
-            return false;
-        }
-        return array->erase(*index) > 0;
+        IndexedArray* array =
+            local_scope ? get_local_array(parsed.name) : get_global_array(parsed.name);
+        const auto index = evaluate_array_index_expression(parsed.index, array);
+        return array != nullptr && index && array->erase(*index) > 0;
     }
 
     if (local_scope) {
@@ -694,8 +675,8 @@ VariableManager::VariableLookup VariableManager::lookup_variable(const std::stri
         if (join) {
             return {include_value ? join_array_values(array) : std::string{}, !array.empty()};
         }
-        const auto index =
-            indexed ? evaluate_array_index_expression(parsed.index) : std::optional<long long>{0};
+        const auto index = indexed ? evaluate_array_index_expression(parsed.index, &array)
+                                   : std::optional<long long>{0};
         if (!index) {
             return {};
         }
@@ -943,7 +924,7 @@ bool VariableManager::parse_array_reference(const std::string& target,
 }
 
 std::optional<long long> VariableManager::evaluate_array_index_expression(
-    const std::string& expr) const {
+    const std::string& expr, const IndexedArray* array) const {
     std::string trimmed = trim_whitespace(expr);
     if (trimmed.empty() || is_array_join_index(trimmed)) {
         return std::nullopt;
@@ -965,10 +946,10 @@ std::optional<long long> VariableManager::evaluate_array_index_expression(
     ArithmeticEvaluator evaluator(var_reader, var_writer);
     try {
         long long result = evaluator.evaluate(trimmed);
-        if (result < 0) {
-            return std::nullopt;
+        if (result < 0 && array != nullptr && !array->empty()) {
+            result = array->rbegin()->first + (result + 1);
         }
-        return result;
+        return result < 0 ? std::nullopt : std::optional<long long>(result);
     } catch (const std::exception&) {
         return std::nullopt;
     }
@@ -1210,7 +1191,8 @@ bool VariableManager::assign_array_element_value(const std::string& name,
         return true;
     }
 
-    auto index = evaluate_array_index_expression(index_expr);
+    const auto* array = local_scope ? get_local_array(name) : get_global_array(name);
+    auto index = evaluate_array_index_expression(index_expr, array);
     if (!index.has_value()) {
         return false;
     }
