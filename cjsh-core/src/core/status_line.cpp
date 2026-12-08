@@ -47,6 +47,7 @@
 #include "interpreter.h"
 #include "isocline.h"
 #include "pipeline_status_utils.h"
+#include "prompt.h"
 #include "shell.h"
 #include "shell_env.h"
 #include "suggestion_utils.h"
@@ -201,6 +202,24 @@ std::string sanitize_for_status(const std::string& text) {
     }
 
     return sanitized;
+}
+
+// Status content is parsed as BBCode. Show commands, paths, and messages as literal
+// text. A value with only control bytes shows them in caret notation.
+std::string literal_status_text(const std::string& text) {
+    std::string sanitized = sanitize_for_status(text);
+    if (sanitized.empty()) {
+        sanitized = prompt::caret_notation(text, false);
+    }
+    std::string escaped;
+    escaped.reserve(sanitized.size());
+    for (char ch : sanitized) {
+        if (ch == '[' || ch == '\\') {
+            escaped.push_back('\\');
+        }
+        escaped.push_back(ch);
+    }
+    return escaped;
 }
 
 std::string sanitize_status_callback_output(const std::string& raw_output) {
@@ -491,7 +510,7 @@ std::string format_suggestion_list(const std::vector<std::string>& suggestions) 
     std::vector<std::string> sanitized;
     sanitized.reserve(suggestions.size());
     for (const auto& entry : suggestions) {
-        std::string cleaned = sanitize_for_status(entry);
+        std::string cleaned = literal_status_text(entry);
         if (!cleaned.empty()) {
             sanitized.push_back(cleaned);
         }
@@ -518,10 +537,7 @@ std::string format_suggestion_list(const std::vector<std::string>& suggestions) 
 }
 
 std::string format_unknown_command_message(const UnknownCommandInfo& info) {
-    std::string sanitized_command = sanitize_for_status(info.command);
-    if (sanitized_command.empty()) {
-        sanitized_command = info.command;
-    }
+    const std::string sanitized_command = literal_status_text(info.command);
 
     std::string message = "Unknown command: ";
     (void)message.append(sanitized_command);
@@ -539,15 +555,12 @@ std::string format_unknown_command_message(const UnknownCommandInfo& info) {
 }
 
 std::string format_auto_cd_message(const AutoCdInfo& info) {
-    std::string token = sanitize_for_status(info.token);
-    if (token.empty()) {
-        token = info.token;
-    }
+    const std::string token = literal_status_text(info.token);
 
     std::string message = "Auto cd dir: ";
     (void)message.append(token);
     if (!info.target.empty()) {
-        std::string target = sanitize_for_status(info.target);
+        std::string target = literal_status_text(info.target);
         if (!target.empty()) {
             (void)message.append(" -> ");
             (void)message.append(target);
@@ -660,8 +673,10 @@ std::string build_validation_status_message(
         (void)line.append("]");
 
         std::string location = format_error_location(*error);
-        std::string sanitized_text = sanitize_for_status(error->message);
-        std::string sanitized_suggestion = sanitize_for_status(error->suggestion);
+        std::string sanitized_text =
+            error->message.empty() ? std::string{} : literal_status_text(error->message);
+        std::string sanitized_suggestion =
+            error->suggestion.empty() ? std::string{} : literal_status_text(error->suggestion);
         std::string detail_text;
 
         if (!location.empty()) {
@@ -823,16 +838,8 @@ std::string build_command_hint_message(Shell* shell, const std::string& input, s
         return {};
     }
 
-    // Status content is parsed as BBCode. Keep paths and descriptions literal.
-    auto escape = [](const std::string& text) {
-        std::string escaped;
-        for (char ch : sanitize_for_status(text)) {
-            if (ch == '[' || ch == '\\') {
-                escaped.push_back('\\');
-            }
-            escaped.push_back(ch);
-        }
-        return escaped;
+    const auto escape = [](const std::string& text) {
+        return text.empty() ? std::string{} : literal_status_text(text);
     };
     std::string message = "(" + escape(source) + ")";
     if (config::colors_enabled && config::syntax_highlighting_enabled) {

@@ -940,12 +940,13 @@ std::string expand_prompt_string(const std::string& templ, PromptContext context
     std::string result;
     result.reserve(templ.size() + 16);
     const bool trace = context == PromptContext::Trace;
-    // Keep path and Git text separate from the prompt syntax.
+    // Keep path, Git, user, host, shell, and terminal text separate from the prompt
+    // syntax: they are data, and the trace prompt must not expand them.
     std::vector<std::pair<size_t, std::string>> outside_texts;
     auto append_outside = [&](std::string text) {
         outside_texts.emplace_back(result.size(), std::move(text));
     };
-    auto append_path = [&](const std::string& value) {
+    auto append_data = [&](const std::string& value) {
         if (trace) {
             append_outside(caret_notation(value, false));
         } else {
@@ -1000,16 +1001,16 @@ std::string expand_prompt_string(const std::string& templ, PromptContext context
                 result.push_back('\033');
                 break;
             case 'h':
-                result += get_hostname(false);
+                append_data(get_hostname(false));
                 break;
             case 'H':
-                result += get_hostname(true);
+                append_data(get_hostname(true));
                 break;
             case 'j':
                 result += get_job_count();
                 break;
             case 'l':
-                result += get_terminal_name();
+                append_data(get_terminal_name());
                 break;
             case 'n':
                 result.push_back('\n');
@@ -1018,7 +1019,7 @@ std::string expand_prompt_string(const std::string& templ, PromptContext context
                 result.push_back('\r');
                 break;
             case 's':
-                result += get_shell_name();
+                append_data(get_shell_name());
                 break;
             case 't':
                 result += format_time("%H:%M:%S");
@@ -1033,7 +1034,7 @@ std::string expand_prompt_string(const std::string& templ, PromptContext context
                 result += format_time("%H:%M");
                 break;
             case 'u':
-                result += get_username();
+                append_data(get_username());
                 break;
             case 'v':
                 result += get_version_short();
@@ -1042,13 +1043,13 @@ std::string expand_prompt_string(const std::string& templ, PromptContext context
                 result += get_version_full();
                 break;
             case 'w':
-                append_path(get_cwd(true, false));
+                append_data(get_cwd(true, false));
                 break;
             case 'W':
-                append_path(get_cwd(true, true));
+                append_data(get_cwd(true, true));
                 break;
             case 'p':
-                append_path(get_abbreviated_cwd());
+                append_data(get_abbreviated_cwd());
                 break;
             case 'S':
                 result += status_symbol();

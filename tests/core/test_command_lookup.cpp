@@ -293,6 +293,10 @@ bool test_case_pattern_status() {
                         .find("Unknown command: " + empty_case_unknown) != std::string::npos,
                 "status reports a command after an empty same-line case") &&
          ok;
+    ok = expect(status_for("cjsh_[red]missing ").find("Unknown command: cjsh_\\[red]missing") !=
+                    std::string::npos,
+                "status shows an unknown command name as literal text, not markup") &&
+         ok;
     const std::string esac_pattern_unknown = "cjsh_esac_pattern_missing_command";
     ok = expect(status_for("case esac in (esac) " + esac_pattern_unknown + " ;; esac")
                         .find("Unknown command: " + esac_pattern_unknown) != std::string::npos,

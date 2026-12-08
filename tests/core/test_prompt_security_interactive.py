@@ -213,6 +213,17 @@ def check_prompt_values_are_literal(binary: str, root: Path) -> None:
     if trace.stderr != b"[red]x+ :\n":
         raise AssertionError(f"PS4 changed the directory name: {trace.stderr!r}")
 
+    # User, host, shell, and terminal names are data: PS4 must not expand them.
+    for escape, extra in (("\\u", []), ("\\s", ["$((A=7))"])):
+        trace = subprocess.run(
+            [binary, "-c", f'A=1; PS4="{escape}+ "; set -x; :; set +x; echo "A=$A"', *extra],
+            cwd=root,
+            env=dict(os.environ, HOME=str(root / "trace-home"), USER="$((A=99))"),
+            capture_output=True,
+        )
+        if trace.stdout != b"A=1\n":
+            raise AssertionError(f"PS4 {escape} ran its value: {trace.stdout!r} {trace.stderr!r}")
+
 
 def check_history_menu_text_is_literal(binary: str, root: Path) -> None:
     home = root / "home"
