@@ -548,7 +548,7 @@ again:;
                 (void)sbuf_append(eb->extra, "[ic-menu-selected]");
             }
             const char* arrow = (tty_is_utf8(env->tty) ? "\xE2\x86\x92" : ">");
-            (void)sbuf_appendf(eb->extra, "[!pre]%s ", (is_selected ? arrow : " "));
+            (void)sbuf_appendf(eb->extra, "[!pre]%s [/pre]", (is_selected ? arrow : " "));
 
             bool highlight_match = (is_filtered && !showing_all_due_to_no_matches &&
                                     match->match_len > 0 && match->match_pos >= 0);
@@ -559,8 +559,6 @@ again:;
             if (preview.append_ellipsis) {
                 (void)sbuf_append(eb->extra, "...");
             }
-
-            (void)sbuf_append(eb->extra, "[/pre]");
 
             if (tag_width > 0) {
                 (void)sbuf_append(eb->extra, tag_prefix);

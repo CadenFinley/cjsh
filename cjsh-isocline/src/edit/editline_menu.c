@@ -190,12 +190,34 @@ static const char* edit_menu_tag_style(bool selected) {
     return selected ? "ic-menu-selected-secondary" : "ic-diminish";
 }
 
+static void edit_menu_append_escaped_n(stringbuf_t* sb, const char* text, ssize_t len) {
+    if (sb == NULL || text == NULL || len <= 0) {
+        return;
+    }
+
+    ssize_t segment_start = 0;
+    for (ssize_t i = 0; i < len; ++i) {
+        if (text[i] != '[' && text[i] != '\\') {
+            continue;
+        }
+        if (i > segment_start) {
+            (void)sbuf_append_n(sb, text + segment_start, i - segment_start);
+        }
+        (void)sbuf_append_char(sb, '\\');
+        (void)sbuf_append_char(sb, text[i]);
+        segment_start = i + 1;
+    }
+    if (segment_start < len) {
+        (void)sbuf_append_n(sb, text + segment_start, len - segment_start);
+    }
+}
+
 static void edit_menu_append_tag_text(stringbuf_t* sb, bool selected, const char* text) {
     if (sb == NULL || text == NULL || text[0] == '\0') {
         return;
     }
     (void)sbuf_appendf(sb, "[%s]", edit_menu_tag_style(selected));
-    (void)sbuf_append(sb, text);
+    edit_menu_append_escaped_n(sb, text, ic_strlen(text));
     (void)sbuf_append(sb, "[/]");
 }
 
@@ -205,7 +227,7 @@ static void edit_menu_append_tag_text_n(stringbuf_t* sb, bool selected, const ch
         return;
     }
     (void)sbuf_appendf(sb, "[%s]", edit_menu_tag_style(selected));
-    (void)sbuf_append_n(sb, text, len);
+    edit_menu_append_escaped_n(sb, text, len);
     (void)sbuf_append(sb, "[/]");
 }
 
@@ -312,28 +334,6 @@ static bool edit_menu_append_attr_open(stringbuf_t* sb, attr_t attr) {
     }
     (void)sbuf_append_char(sb, ']');
     return true;
-}
-
-static void edit_menu_append_escaped_n(stringbuf_t* sb, const char* text, ssize_t len) {
-    if (sb == NULL || text == NULL || len <= 0) {
-        return;
-    }
-
-    ssize_t segment_start = 0;
-    for (ssize_t i = 0; i < len; ++i) {
-        if (text[i] != '[' && text[i] != '\\') {
-            continue;
-        }
-        if (i > segment_start) {
-            (void)sbuf_append_n(sb, text + segment_start, i - segment_start);
-        }
-        (void)sbuf_append_char(sb, '\\');
-        (void)sbuf_append_char(sb, text[i]);
-        segment_start = i + 1;
-    }
-    if (segment_start < len) {
-        (void)sbuf_append_n(sb, text + segment_start, len - segment_start);
-    }
 }
 
 static bool edit_menu_is_line_break_at(const char* text, ssize_t len, ssize_t pos,
@@ -1058,7 +1058,7 @@ static void edit_menu_append_indented_newlines(stringbuf_t* sb, const char* text
             continue;
         }
         if (p > segment) {
-            (void)sbuf_append_n(sb, segment, p - segment);
+            edit_menu_append_escaped_n(sb, segment, p - segment);
         }
         (void)sbuf_append(sb, "\n  ");
         if (*p == '\r' && p + 1 < end && p[1] == '\n') {
@@ -1067,7 +1067,7 @@ static void edit_menu_append_indented_newlines(stringbuf_t* sb, const char* text
         segment = p + 1;
     }
     if (segment < end) {
-        (void)sbuf_append_n(sb, segment, end - segment);
+        edit_menu_append_escaped_n(sb, segment, end - segment);
     }
 }
 
@@ -1164,14 +1164,12 @@ static ssize_t edit_menu_prepare_multiline_preview(ic_env_t* env, stringbuf_t* p
     const char* arrow = (tty_is_utf8(env->tty) ? "\xE2\x86\x92" : ">");
     const ssize_t display_len =
         (clipped_display == NULL ? ic_strlen(display) : clipped_display->visible_len);
-    (void)sbuf_appendf(preview, "[ic-menu-selected][!pre]%s ", arrow);
+    (void)sbuf_appendf(preview, "[ic-menu-selected][!pre]%s [/pre]", arrow);
     if (syntax_highlight) {
-        (void)sbuf_append(preview, "[/pre]");
         edit_menu_append_syntax_highlighted_text(env, preview, display, display_len, false, -1, 0,
                                                  true, false, "  ");
     } else {
         edit_menu_append_indented_newlines(preview, display, display_len);
-        (void)sbuf_append(preview, "[/pre]");
     }
     if (clipped_display != NULL && clipped_display->append_ellipsis) {
         (void)sbuf_append(preview, "...");
@@ -1261,7 +1259,7 @@ static void edit_menu_append_highlighted_prefix(stringbuf_t* sb, const char* dis
         if (match_pos < visible_len) {
             if (match_pos > 0) {
                 ssize_t prefix_len = (match_pos <= visible_len ? match_pos : visible_len);
-                (void)sbuf_append_n(sb, display, prefix_len);
+                edit_menu_append_escaped_n(sb, display, prefix_len);
             }
 
             if (match_len > 0) {
@@ -1275,23 +1273,23 @@ static void edit_menu_append_highlighted_prefix(stringbuf_t* sb, const char* dis
 
             if (match_len > 0) {
                 if (selected) {
-                    (void)sbuf_append(sb, "[/pre][u][!pre]");
+                    (void)sbuf_append(sb, "[u]");
                 } else {
-                    (void)sbuf_append(sb, "[/pre][u ic-emphasis][!pre]");
+                    (void)sbuf_append(sb, "[u ic-emphasis]");
                 }
-                (void)sbuf_append_n(sb, display + match_pos, match_len);
-                (void)sbuf_append(sb, "[/pre][/u][!pre]");
+                edit_menu_append_escaped_n(sb, display + match_pos, match_len);
+                (void)sbuf_append(sb, "[/u]");
             }
 
             ssize_t suffix_start = match_pos + match_len;
             if (suffix_start < visible_len) {
-                (void)sbuf_append_n(sb, display + suffix_start, visible_len - suffix_start);
+                edit_menu_append_escaped_n(sb, display + suffix_start, visible_len - suffix_start);
             }
             return;
         }
     }
 
-    (void)sbuf_append_n(sb, display, visible_len);
+    edit_menu_append_escaped_n(sb, display, visible_len);
 }
 
 static void edit_menu_append_scroll_hint(stringbuf_t* sb, ssize_t item_count, ssize_t display_count,

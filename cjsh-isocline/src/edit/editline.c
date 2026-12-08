@@ -1698,7 +1698,23 @@ static stringbuf_t* edit_append_extra_block(ic_env_t* env, editor_t* eb, stringb
     if (pos != NULL) {
         *pos = sbuf_len(extra);
     }
-    bbcode_append(env->bbcode, sbuf_string(block), extra, attrs);
+    // menus and status lines show history and other outside text: never pass its
+    // C0, DEL, or UTF-8 C1 controls to the terminal.
+    char* text = mem_strdup(eb->mem, sbuf_string(block));
+    if (text == NULL) {
+        return extra;
+    }
+    for (unsigned char* p = (unsigned char*)text; *p != 0; p++) {
+        if (p[0] == 0xC2 && p[1] >= 0x80 && p[1] <= 0x9F) {
+            p[0] = ' ';
+            p[1] = ' ';
+            p++;
+        } else if ((*p < 0x20 && *p != '\n') || *p == 0x7F) {
+            *p = ' ';
+        }
+    }
+    bbcode_append(env->bbcode, text, extra, attrs);
+    mem_free(eb->mem, text);
     return extra;
 }
 

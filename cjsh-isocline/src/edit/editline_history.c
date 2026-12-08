@@ -634,7 +634,17 @@ static const char* history_search_sort_label(ic_history_search_sort_t sort,
         case IC_HISTORY_SEARCH_SORT_METADATA_DESC: {
             const char* key =
                 (metadata_key != NULL && metadata_key[0] != '\0') ? metadata_key : "?";
-            int n = snprintf(label_buf, label_buf_size, "%s %s", key,
+            // the label is bbcode and the key comes from the history file.
+            char escaped_key[96];
+            size_t used = 0;
+            for (const char* p = key; *p != '\0' && used + 3 < sizeof(escaped_key); ++p) {
+                if (*p == '[' || *p == '\\') {
+                    escaped_key[used++] = '\\';
+                }
+                escaped_key[used++] = *p;
+            }
+            escaped_key[used] = '\0';
+            int n = snprintf(label_buf, label_buf_size, "%s %s", escaped_key,
                              sort == IC_HISTORY_SEARCH_SORT_METADATA_ASC ? "asc" : "desc");
             if (n < 0) {
                 label_buf[0] = '\0';
@@ -1416,10 +1426,7 @@ again:;
                 (void)sbuf_append(eb->extra, "[ic-menu-selected]");
             }
             const char* arrow = (tty_is_utf8(env->tty) ? "\xE2\x86\x92" : ">");
-            (void)sbuf_appendf(eb->extra, "[!pre]%s ", (is_selected ? arrow : " "));
-            if (syntax_highlight_item) {
-                (void)sbuf_append(eb->extra, "[/pre]");
-            }
+            (void)sbuf_appendf(eb->extra, "[!pre]%s [/pre]", (is_selected ? arrow : " "));
 
             bool highlight_match =
                 (is_filtered && !showing_all_due_to_no_matches &&
@@ -1431,10 +1438,6 @@ again:;
 
             if (preview.append_ellipsis) {
                 (void)sbuf_append(eb->extra, "...");
-            }
-
-            if (!syntax_highlight_item) {
-                (void)sbuf_append(eb->extra, "[/pre]");
             }
 
             if (metadata_suffix[0] != '\0') {

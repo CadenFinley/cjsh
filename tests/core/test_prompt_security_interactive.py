@@ -214,6 +214,24 @@ def check_prompt_values_are_literal(binary: str, root: Path) -> None:
         raise AssertionError(f"PS4 changed the directory name: {trace.stderr!r}")
 
 
+def check_history_menu_text_is_literal(binary: str, root: Path) -> None:
+    home = root / "home"
+    history = home / ".cache" / "cjsh" / "history.txt"
+    history.parent.mkdir(parents=True)
+    history.write_bytes(b"echo a\x1b]0;PWN\x07b [/pre][u]U\n")
+    os.environ.pop("CJSH_HISTORY_FILE", None)
+    session = start(binary, root, root, None)
+    try:
+        session.wait_for(PROMPT_INPUT_START, timeout=2.0)
+        start_offset = len(session.output)
+        session.write(b"\x12")  # Ctrl-R opens history search
+        session.wait_for_normalized(b"[/pre][u]U", timeout=2.0, start=start_offset)
+        if b"\x1b]0;PWN" in session.output:
+            raise AssertionError(f"history search sent an OSC sequence: {bytes(session.output)!r}")
+    finally:
+        session.close()
+
+
 def main() -> int:
     binary = str(Path(sys.argv[1]).resolve())
     with tempfile.TemporaryDirectory(prefix="cjsh-prompt-security-") as directory:
@@ -222,6 +240,7 @@ def main() -> int:
             ("git", check_git_prompt_runs_no_repository_code),
             ("dirty", check_git_prompt_shows_dirty_marker),
             ("literal", check_prompt_values_are_literal),
+            ("history-menu", check_history_menu_text_is_literal),
         ):
             (root / name).mkdir()
             check(binary, root / name)

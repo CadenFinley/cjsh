@@ -121,7 +121,7 @@ static void custom_menu_render_item(ic_env_t* env, editor_t* eb, stringbuf_t* di
         (void)sbuf_append(eb->extra, "[ic-menu-selected]");
     }
     const char* arrow = (tty_is_utf8(env->tty) ? "\xE2\x86\x92" : ">");
-    (void)sbuf_appendf(eb->extra, "[!pre]%s ", (is_selected ? arrow : " "));
+    (void)sbuf_appendf(eb->extra, "[!pre]%s [/pre]", (is_selected ? arrow : " "));
     bool highlight_match = (is_filtered && match->match_len > 0 && match->match_pos >= 0);
     edit_menu_append_highlighted_prefix(eb->extra, display, preview.visible_len, preview.entry_len,
                                         match->match_pos, match->match_len, is_selected,
@@ -129,7 +129,6 @@ static void custom_menu_render_item(ic_env_t* env, editor_t* eb, stringbuf_t* di
     if (preview.append_ellipsis) {
         (void)sbuf_append(eb->extra, "...");
     }
-    (void)sbuf_append(eb->extra, "[/pre]");
     if (is_selected) {
         (void)sbuf_append(eb->extra, "[/ic-menu-selected]");
     }
