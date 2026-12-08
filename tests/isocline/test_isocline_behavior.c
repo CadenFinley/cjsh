@@ -3030,6 +3030,27 @@ static bool test_brace_matching_skip_marker(void) {
     return true;
 }
 
+static bool test_attrbuf_delete_moves_whole_elements(void) {
+    attrbuf_t* attrs = attrbuf_new(test_allocator());
+    EXPECT_TRUE(attrs != NULL, "delete test needs an attribute buffer");
+    attr_t bold = attr_none();
+    bold.x.bold = IC_ON;
+    attrbuf_set_at(attrs, 0, 6, attr_none());
+    attrbuf_set_at(attrs, 4, 1, bold);
+    attrbuf_delete_at(attrs, 0, 2);
+    EXPECT_TRUE(attrbuf_len(attrs) == 4, "delete should remove two attributes");
+    EXPECT_TRUE(attrbuf_attr_at(attrs, 2).x.bold == IC_ON,
+                "delete should move whole attributes, not bytes");
+    EXPECT_FALSE(attrbuf_attr_at(attrs, 3).x.bold == IC_ON,
+                 "the attribute after the bold one should move too");
+    attrbuf_delete_at(attrs, 1, -1);
+    EXPECT_TRUE(attrbuf_len(attrs) == 4, "a negative count should delete nothing");
+    EXPECT_TRUE(attr_is_none(attrbuf_attr_at(attrs, 4)),
+                "a position at the end should have no attribute");
+    attrbuf_free(attrs);
+    return true;
+}
+
 static bool test_brace_pair_setters_validation(void) {
     ic_env_t* env = ensure_env();
     if (env == NULL) {
@@ -5291,6 +5312,7 @@ static const test_case_t kTests[] = {
     {"prompt_line_replacement_gate_matrix", test_prompt_line_replacement_gate_matrix},
     {"bbcode_default_styles_are_registered", test_bbcode_default_styles_are_registered},
     {"bbcode_rejects_overlong_attributes", test_bbcode_rejects_overlong_attributes},
+    {"attrbuf_delete_moves_whole_elements", test_attrbuf_delete_moves_whole_elements},
     {"history_rejects_invalid_metadata_keys", test_history_rejects_invalid_metadata_keys},
     {"history_update_and_remove_last_flow", test_history_update_and_remove_last_flow},
     {"history_snapshot_bounds_and_order", test_history_snapshot_bounds_and_order},

@@ -372,7 +372,7 @@ ic_private ssize_t attrbuf_append_n(stringbuf_t* sb, attrbuf_t* ab, const char* 
 }
 
 ic_private attr_t attrbuf_attr_at(attrbuf_t* ab, ssize_t pos) {
-    if (ab == NULL || pos < 0 || pos > ab->count) {
+    if (ab == NULL || pos < 0 || pos >= ab->count) {
         return attr_none();
     }
     return ab->attrs[pos];
@@ -396,10 +396,12 @@ ic_private void attrbuf_delete_at(attrbuf_t* ab, ssize_t pos, ssize_t count) {
     if (pos + count > ab->count) {
         count = ab->count - pos;
     }
-    if (count == 0) {
+    if (count <= 0) {
         return;
     }
     assert(pos + count <= ab->count);
-    ic_memmove(ab->attrs + pos, ab->attrs + pos + count, ab->count - (pos + count));
+    // ic_memmove counts bytes, not elements.
+    ic_memmove(ab->attrs + pos, ab->attrs + pos + count,
+               (ab->count - (pos + count)) * ssizeof(attr_t));
     ab->count -= count;
 }
