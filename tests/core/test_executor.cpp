@@ -145,14 +145,13 @@ int main() {
     const char* sanitizer_env = std::getenv("CJSH_TEST_SANITIZERS");
     const bool skip_zero_limit =
         sanitizer_env != nullptr && sanitizer_env[0] == '1' && sanitizer_env[1] == '\0';
-    std::vector<rlim_t> descriptor_limits{two_free};
-    if (skip_zero_limit) {
-        ++counts.skipped;
-        (void)std::printf("[SKIP] zero descriptor limit under sanitizers\n");
-    } else {
-        descriptor_limits.insert(descriptor_limits.begin(), rlim_t{0});
-    }
-    for (const auto limit : descriptor_limits) {
+    for (const auto limit : {rlim_t{0}, two_free}) {
+        if (limit == 0 && skip_zero_limit) {
+            counts.skipped += 3;
+            (void)std::printf(
+                "[SKIP] Linux sanitizers need file descriptors for the zero-limit checks\n");
+            continue;
+        }
         const struct rlimit reduced{limit, saved_limit.rlim_max};
         if (setrlimit(RLIMIT_NOFILE, &reduced) != 0) {
             std::perror("setrlimit");

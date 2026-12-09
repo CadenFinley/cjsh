@@ -407,7 +407,7 @@ echo ""
 echo "Printf Comprehensive Tests Summary:"
 echo "Passed: $TESTS_PASSED"
 echo "Failed: $TESTS_FAILED"
-echo "Skipped: $TESTS_SKIPPED"
+echo "CJSH_TEST_COUNTS passed=$TESTS_PASSED failed=$TESTS_FAILED skipped=$TESTS_SKIPPED"
 if [ $TESTS_FAILED -eq 0 ]; then
     echo "PASS"
     exit 0
