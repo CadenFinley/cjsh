@@ -54,6 +54,18 @@ else
     fail_test "basic subshell (got '$OUT')"
 fi
 
+OUT=$("$CJSH_PATH" -c "(
+    trap '' USR1
+    trap 'echo exit \$?' EXIT
+    /bin/sh -c 'kill -USR1 \$\$; exit 7'
+)")
+STATUS=$?
+if [ "$STATUS" -eq 7 ] && [ "$OUT" = "exit 7" ]; then
+    pass_test "external command retains signal ignores and subshell exit status"
+else
+    fail_test "subshell exit trap saw '$OUT' with status $STATUS"
+fi
+
 OUT=$("$CJSH_PATH" -c "VAR=outer; (VAR=inner; echo \$VAR); echo \$VAR")
 EXPECTED="inner
 outer"

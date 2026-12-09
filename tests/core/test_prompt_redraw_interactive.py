@@ -84,7 +84,7 @@ def check_git_prompt(binary: str, root: Path, dirty: bool) -> None:
     git.chmod(0o755)
     (root / ".cjshrc").write_text(
         f"export PATH={shlex.quote(str(root))}:$PATH\n"
-        "PS1='GIT-HEADER\\ngit \\g> '\n"
+        "PS1='GIT-HEADER \\g\\ngit \\g> '\n"
         "unset RPROMPT RPS1_FINAL\n"
         "RPS1='LIVE-RIGHT'\n"
         "PS1_FINAL='final> '\n"
@@ -99,6 +99,7 @@ def check_git_prompt(binary: str, root: Path, dirty: bool) -> None:
         session.wait_for_file(str(done))
         if dirty:
             assert_synchronized_redraw(session, "✗".encode(), start)
+            session.wait_for_normalized("GIT-HEADER git:(redraw-test) ✗".encode(), start=start)
             session.paste("echo café".encode())
             row = "git git:(redraw-test) ✗ > echo café".ljust(80 - len("LIVE-RIGHT"))
             session.wait_for_normalized((row + "LIVE-RIGHT").encode(), start=start)

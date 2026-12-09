@@ -38,7 +38,6 @@
 #include <atomic>
 #include <cerrno>
 #include <chrono>
-#include <condition_variable>
 #include <cstdint>
 #include <cstdio>
 #include <ctime>
@@ -660,7 +659,6 @@ class AsyncGitPromptManager {
     void reset_async_state_locked();
 
     std::mutex mutex_;
-    std::condition_variable cv_;
     bool async_enabled_cached_ = false;
     bool worker_running_ = false;
     size_t worker_request_id_ = 0;
@@ -677,8 +675,6 @@ class AsyncGitPromptManager {
     std::vector<size_t> placeholder_offsets_;
     std::string pending_segment_;
 };
-
-constexpr std::chrono::milliseconds kGitInlineBudget(35);
 
 void AsyncGitPromptManager::begin_render() {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -713,8 +709,6 @@ void AsyncGitPromptManager::append_segment(std::string& builder) {
 
     auto context = detect_git_context();
     if (!context) {
-        std::lock_guard<std::mutex> lock(mutex_);
-        reset_async_state_locked();
         return;
     }
 
@@ -733,26 +727,13 @@ void AsyncGitPromptManager::append_segment(std::string& builder) {
         if (!cached_status->empty()) {
             (void)builder.insert(status_insert_offset, *cached_status);
         }
-        std::lock_guard<std::mutex> lock(mutex_);
-        reset_async_state_locked();
         return;
     }
 
-    std::unique_lock<std::mutex> lock(mutex_);
+    std::lock_guard<std::mutex> lock(mutex_);
 
     if (!worker_running_ || worker_request_id_ != active_request_id_) {
         start_worker_locked(active_request_id_, *context);
-    }
-
-    if (cv_.wait_for(lock, kGitInlineBudget,
-                     [&] { return result_ready_ && result_request_id_ == active_request_id_; })) {
-        std::string status_text = pending_segment_;
-        reset_async_state_locked();
-        lock.unlock();
-        if (!status_text.empty()) {
-            (void)builder.insert(status_insert_offset, status_text);
-        }
-        return;
     }
 
     awaiting_async_result_ = true;
@@ -858,7 +839,9 @@ void AsyncGitPromptManager::handle_worker_result(size_t request_id, std::string 
     bool should_notify = false;
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        worker_running_ = false;
+        if (request_id == worker_request_id_) {
+            worker_running_ = false;
+        }
         if (!async_enabled_cached_ || request_id != active_request_id_) {
             return;
         }
@@ -873,7 +856,6 @@ void AsyncGitPromptManager::handle_worker_result(size_t request_id, std::string 
             }
         }
     }
-    cv_.notify_all();
     if (should_notify && g_prompt_refresh_allowed.load(std::memory_order_acquire)) {
         (void)ic_push_key_event(IC_KEY_EVENT_PROMPT_REFRESH);
     }

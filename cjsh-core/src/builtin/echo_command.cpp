@@ -112,15 +112,19 @@ bool parse_hex_byte(const std::string& text, size_t& i, unsigned int& value) {
 bool append_with_escapes(std::string& out, const std::string& input) {
     size_t i = 0;
     while (i < input.length()) {
-        unsigned char c = static_cast<unsigned char>(input[i]);
-
-        if (c != '\\' || i + 1 >= input.length()) {
-            out += static_cast<char>(c);
-            ++i;
-            continue;
+        if (input[i] != '\\') {
+            const size_t escape = input.find('\\', i);
+            out.append(input, i, escape - i);
+            if (escape == std::string::npos) {
+                break;
+            }
+            i = escape;
         }
-
-        c = static_cast<unsigned char>(input[++i]);
+        if (++i == input.size()) {
+            out += '\\';
+            break;
+        }
+        const auto c = static_cast<unsigned char>(input[i]);
 
         switch (c) {
             case 'a':
@@ -235,6 +239,13 @@ int echo_command(const std::vector<std::string>& args) {
     }
 
     std::string out;
+    if (!interpret_escapes && !posixly_correct && arg_idx < args_end) {
+        size_t size = args_end - arg_idx - 1 + static_cast<size_t>(append_newline);
+        for (size_t i = arg_idx; i < args_end; ++i) {
+            size += args[i].size();
+        }
+        out.reserve(size);
+    }
     bool first = true;
 
     while (arg_idx < args_end) {

@@ -70,6 +70,13 @@ else
     fail_test "echo produced unexpected bytes ($OUT)"
 fi
 
+OUT=$("$CJSH_PATH" -c 'echo -ne "$1" "$2"' cjsh 'ab\x43de\' 'fg')
+if [ "$OUT" = 'abCde\ fg' ]; then
+    pass_test "echo preserves literal text after a hex escape and a trailing backslash"
+else
+    fail_test "echo produced '$OUT' after a hex escape"
+fi
+
 OUT=$("$CJSH_PATH" -c "echo -h")
 if [ "$OUT" != "-h" ]; then
     fail_test "echo treats undocumented -h as an operand (got '$OUT')"

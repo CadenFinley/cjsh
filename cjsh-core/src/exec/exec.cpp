@@ -1411,8 +1411,9 @@ int Exec::execute_prepared_command_sync(cjsh_env::PreparedCommand command) {
 
     pid_t pid = -1;
 #if defined(__APPLE__)
+    // Substitutions use the fork path to manage process groups and relay signals.
     if (!monitor_mode && !shell_is_interactive && !is_builtin && env_assignments.empty() &&
-        !cached_exec_path.empty() && !SignalHandler::is_forked_child() &&
+        !cached_exec_path.empty() && !SignalHandler::in_substitution() &&
         (!config::script_extension_interpreter_enabled || config::is_posix_mode())) {
         pid = spawn_external_command(cmd_args_value, cached_exec_path);
     }

@@ -199,6 +199,9 @@ cjshopt prompt-refresh <seconds|off|status>      # redraw the prompt while editi
 The default `PS1` is `\S  [color=#5fd7ff]\p[/color] \g`. With `--minimal` or `--secure`, the default
 becomes `cjsh> `.
 
+In an interactive `PS1`, `\g` shows the branch immediately.
+If cjsh needs a fresh Git status, it adds the dirty marker when Git reports changes.
+
 ### Partial-line marker
 
 If output does not end in a newline, cjsh preserves the partial line, prints `PROMPT_EOL_MARK`, and
