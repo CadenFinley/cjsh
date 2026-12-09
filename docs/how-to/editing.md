@@ -140,8 +140,8 @@ cjshopt menu-highlighting none|single|all|reverse|status
 cjshopt menu-controls on|off|status
 ```
 
-Menus show key controls by default. Press `F4` to show or hide them for the current session.
-Use `cjshopt keybind set toggle-menu-controls <key>` to change the key.
+Menus show key controls by default. Press `F1` to show or hide them for the current session.
+Use `cjshopt keybind set show-help <key>` to change the key for both menus and editor help.
 Add `cjshopt menu-controls off` to `~/.cjshrc` to hide the controls when the shell starts.
 
 ### Passive suggestions
@@ -196,7 +196,7 @@ The editor shows fewer menu entries when it needs space for the status.
 `status-line-callback` lets a shell function write the status row. The function receives the buffer
 as `$1` and in `CJSH_STATUS_INPUT`, and sets `CJSH_STATUS_OUTPUT` to the text to display.
 
-Press `F1` for the full cheat sheet at any time.
+Press `F1` at the prompt to see the full cheat sheet.
 
 ## Mouse support
 

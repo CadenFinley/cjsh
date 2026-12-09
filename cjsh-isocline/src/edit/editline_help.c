@@ -112,7 +112,7 @@ static const help_line_t help_lines[] = {
     {HELP_LINE_BINDING, IC_KEY_ACTION_COMPLETE, NULL, "try to complete the current input", NULL},
     {HELP_LINE_BINDING, IC_KEY_ACTION_TOGGLE_MOUSE_REPORTING, NULL,
      "toggle mouse reporting for this prompt", NULL},
-    {HELP_LINE_BINDING, IC_KEY_ACTION_TOGGLE_MENU_CONTROLS, NULL, "show or hide menu controls",
+    {HELP_LINE_BINDING, IC_KEY_ACTION_SHOW_HELP, NULL, "show help or toggle controls in a menu",
      NULL},
     {HELP_LINE_BLANK, IC_KEY_ACTION__MAX, NULL, NULL, NULL},
     {HELP_LINE_HEADING, IC_KEY_ACTION__MAX, "In the completion menu:", NULL, NULL},

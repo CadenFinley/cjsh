@@ -248,7 +248,7 @@ cjshopt status-hints off|normal|transient|persistent|status
 cjshopt menu-controls on|off|status
 ```
 
-Press `F1` at any time for the full key-binding cheat sheet.
+Press `F1` at the prompt for the full key-binding cheat sheet.
 
 ## The command palette
 
@@ -275,7 +275,7 @@ These are the defaults from the Emacs-inspired profile.
 | `Ctrl+C` | Cancel input or the foreground command |
 | `Ctrl+D` | Exit when the buffer is empty |
 | `Ctrl+L` | Clear the screen |
-| `F1` | Key-binding help |
+| `F1` | Show help at the prompt or toggle controls in a menu |
 | `F2` | Toggle mouse clicking for this prompt |
 | `Alt+P` | Command palette |
 | `Esc` | Close a menu, or clear non-empty input |

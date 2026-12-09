@@ -1429,7 +1429,7 @@ static bool edit_menu_read_event(ic_env_t* env, editor_t* eb, edit_menu_session_
             continue;
         }
         sbuf_clear(eb->extra);
-        if (edit_menu_controls_handle_key(env, eb, *key)) {
+        if (edit_menu_controls_handle_key(env, *key)) {
             return false;
         }
         if (*key == KEY_LINEFEED) {
@@ -1471,8 +1471,6 @@ static edit_menu_input_t edit_menu_handle_input(ic_env_t* env, editor_t* eb, cod
     } else if (key == KEY_DEL) {
         edit_delete_char(env, eb);
         return EDIT_MENU_INPUT_QUERY;
-    } else if (key == KEY_F1) {
-        edit_show_help(env, eb);
     } else {
         char chr;
         unicode_t uchr;

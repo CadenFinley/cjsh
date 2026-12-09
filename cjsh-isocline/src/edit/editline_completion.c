@@ -853,7 +853,7 @@ read_key:
     }
     sbuf_clear(eb->extra);
 
-    if (edit_menu_controls_handle_key(env, eb, c)) {
+    if (edit_menu_controls_handle_key(env, c)) {
         goto again;
     }
     if (c == WITH_ALT('r')) {
@@ -985,10 +985,7 @@ read_key:
         }
     }
 
-    if (c == KEY_F1) {
-        edit_show_help(env, eb);
-        goto again;
-    } else if (c == KEY_ESC) {
+    if (c == KEY_ESC) {
         eb->completion_auto_menu_dismissed = true;
         completions_clear(env->completions);
         edit_refresh(env, eb);

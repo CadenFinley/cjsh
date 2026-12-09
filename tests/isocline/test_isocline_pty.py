@@ -68,7 +68,6 @@ SHIFT_TAB = b"\x1b[Z"
 F1 = b"\x1bOP"
 F2 = b"\x1bOQ"
 F3 = b"\x1bOR"
-F4 = b"\x1bOS"
 FOCUS_IN = b"\x1b[I"
 ALT_LT = b"\x1b<"
 ALT_GT = b"\x1b>"
@@ -1782,14 +1781,15 @@ def assert_menu_viewports(binary: str) -> None:
 
 def assert_menu_footer_toggle(binary: str) -> None:
     cases = [
-        ("completion", b"entry\t", "esc:cancel", r"^[→>] entry000"),
-        ("completion_passive", b"entry", "esc:hide", r"^ +entry000"),
-        ("history", b"\x12entry", "esc:cancel", r"^[→>] entry000"),
-        ("palette", ALT_P + b"zzviewport", "esc:cancel", r"^[→>] entry000"),
-        ("custom", F3, "esc:cancel", r"^[→>] entry000"),
+        ("completion", b"entry\t", "esc:cancel", r"^[→>] entry000", F1),
+        ("completion_passive", b"entry", "esc:hide", r"^ +entry000", F1),
+        ("history", b"\x12entry", "esc:cancel", r"^[→>] entry000", F1),
+        ("palette", ALT_P + b"zzviewport", "esc:cancel", r"^[→>] entry000", F1),
+        ("custom", F3, "esc:cancel", r"^[→>] entry000", F1),
+        ("completion_remap_help", b"entry\t", "esc:cancel", r"^[→>] entry000", b"\x1bOS"),
     ]
     rows, cols = 24, 160
-    for scenario, opening, footer, entry in cases:
+    for scenario, opening, footer, entry, help_key in cases:
         def menu_ready(controls_visible):
             def check(output):
                 lines = terminal_screen(output, rows, cols)
@@ -1803,9 +1803,9 @@ def assert_menu_footer_toggle(binary: str) -> None:
             [
                 ("send", opening),
                 ("wait_until", menu_ready(True)),
-                ("send", F4),
+                ("send", help_key),
                 ("wait_until", menu_ready(False)),
-                ("send", F4),
+                ("send", help_key),
                 ("wait_until", menu_ready(True)),
             ],
             initial_rows=rows,
