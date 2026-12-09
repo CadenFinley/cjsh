@@ -41,6 +41,41 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  runtime-coverage:
+    name: Runtime line coverage (macOS LLVM)
+    runs-on: macos-15
+    timeout-minutes: 180
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check coverage report logic
+        run: python3 tools/coverage.py --self-test
+
+      - name: Prepare pinned conformance suites
+        run: sh .github/scripts/setup-conformance.sh
+
+      - name: Configure coverage build
+        run: cmake --preset coverage
+
+      - name: Build coverage binaries
+        run: cmake --build --preset coverage --parallel 4
+
+      - name: Run tests and enforce runtime coverage
+        run: python3 tools/coverage.py
+
+      - name: Save coverage report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-line-coverage
+          path: |
+            build/coverage/coverage.json
+            build/coverage/html/
+
   lint:
     name: C/C++ Lint (LLVM 23)
     runs-on: macos-15

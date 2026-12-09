@@ -250,6 +250,9 @@ expect_option_success "set preserves long option after an operand" \
     'set first --all; printf "%s,%s" "$1" "$2"' "first,--all"
 
 # Supported long options and short-option values bypass invalid-option handling.
+expect_option_error "pwd identifies an unknown short option" "pwd -Z" 1 "invalid option: -Z"
+expect_option_error "pwd identifies an unknown long option" "pwd --unsupported" 1 "invalid option -- '--unsupported'"
+expect_option_success "pwd prints its version" "pwd --version" "pwd (cjsh builtin)"
 expect_option_success "pwd keeps supported long options" "pwd --physical" "$(pwd -P)"
 expect_option_success "version keeps supported long options" \
     'tag=$(version --tag) && test -n "$tag"' ""

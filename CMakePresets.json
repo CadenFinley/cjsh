@@ -163,6 +163,26 @@
         "CC": "clang",
         "CXX": "clang++"
       }
+    },
+    {
+      "name": "coverage",
+      "displayName": "Coverage",
+      "description": "macOS build with LLVM source-based coverage",
+      "inherits": "base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Coverage",
+        "CJSH_STRIP_BINARY": "OFF",
+        "CJSH_REQUIRE_CONFORMANCE": "ON",
+        "CMAKE_C_COMPILER": "/usr/bin/clang",
+        "CMAKE_CXX_COMPILER": "/usr/bin/clang++",
+        "CMAKE_C_FLAGS": "-O1 -fprofile-instr-generate=\"${sourceDir}/build/coverage/profiles/%m%c.profraw\" -fcoverage-mapping",
+        "CMAKE_CXX_FLAGS": "-O1 -fprofile-instr-generate=\"${sourceDir}/build/coverage/profiles/%m%c.profraw\" -fcoverage-mapping"
+      },
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Darwin"
+      }
     }
   ],
   "buildPresets": [
@@ -205,6 +225,10 @@
     {
       "name": "ci-macos-clang-release",
       "configurePreset": "ci-macos-clang-release"
+    },
+    {
+      "name": "coverage",
+      "configurePreset": "coverage"
     }
   ],
   "testPresets": [
@@ -295,6 +319,19 @@
       "configurePreset": "ci-macos-clang-release",
       "output": {
         "outputOnFailure": true
+      }
+    },
+    {
+      "name": "coverage",
+      "configurePreset": "coverage",
+      "environment": {
+        "TERM": "xterm-256color"
+      },
+      "output": {
+        "outputOnFailure": true
+      },
+      "execution": {
+        "noTestsAction": "error"
       }
     }
   ]

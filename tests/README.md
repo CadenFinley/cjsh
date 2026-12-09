@@ -162,6 +162,28 @@ CTest reports registered suites, and the custom summary additionally combines in
 case counts where suites provide them. Check both failures and skipped counts; neither a
 large total nor a passing summary is a substitute for relevant regression coverage.
 
+## Runtime line coverage
+
+CI measures executable lines under `cjsh-core/` and `cjsh-isocline/` with Apple Clang on macOS.
+The check requires a positive line count and fails if any measured line has zero executions.
+The percentage describes the code compiled for this platform.
+
+To reproduce the check on macOS, prepare the pinned Oils and yash checkouts as described below.
+Run these commands from the repository root.
+
+```sh
+cmake --preset coverage \
+  -DCJSH_OILS_SPEC_DIR="$PWD/build/conformance/oils" \
+  -DCJSH_YASH_SRC_DIR="$PWD/build/conformance/yash"
+cmake --build --preset coverage --parallel
+python3 tools/coverage.py
+```
+
+Use the paths to your local checkouts in the configure command.
+The script starts with fresh profiles and runs CTest.
+Open `build/coverage/html/index.html` to find lines the tests missed.
+The CI job saves the same report in the `macos-line-coverage` artifact.
+
 ## Conformance, corpus, and crash-matrix tests
 
 These tests measure how closely cjsh follows the POSIX and bash behavior that other shells

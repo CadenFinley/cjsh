@@ -58,6 +58,14 @@ else
   pass_test "alias with args"
 fi
 
+OUT_PRINT=$("$CJSH_PATH" --no-config -c 'alias hi="echo hello"; alias -p hi; unalias -a; alias -p')
+if [ "$OUT_PRINT" = "alias hi='echo hello'
+No aliases defined." ]; then
+  pass_test "alias -p prints reusable definitions and unalias -a clears aliases"
+else
+  fail_test "alias print or clear behavior (got '$OUT_PRINT')"
+fi
+
 OUT_TRAILING=$("$CJSH_PATH" --no-config -c 'alias a="echo "
 alias b="world"
 a b')

@@ -111,6 +111,15 @@ else
     fail_test "ulimit --all output mismatch"
 fi
 
+ALL_HARD=$("$CJSH_PATH" -c "ulimit -a -H" 2>/dev/null)
+ALL_HARD_STATUS=$?
+LISTED_HARD=$(printf '%s\n' "$ALL_HARD" | awk '/\(count, -n\)/ {print $NF}')
+if [ "$ALL_HARD_STATUS" -eq 0 ] && [ "$LISTED_HARD" = "$ORIG_HARD" ]; then
+    pass_test "ulimit -a -H lists hard resource limits"
+else
+    fail_test "ulimit -a -H did not list hard limits"
+fi
+
 # Check long option alias for -n
 ULIMIT_N_SHORT=$("$CJSH_PATH" -c "ulimit -n" 2>/dev/null)
 ULIMIT_N_STATUS=$?

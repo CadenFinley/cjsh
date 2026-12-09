@@ -106,6 +106,15 @@ else
     fail_test "umask -S not supported"
 fi
 
+OUT=$("$CJSH_PATH" --no-config -c "umask 0077; umask -p; umask -p -S; umask 0022; umask -S" 2>&1)
+if [ "$OUT" = "umask 0077
+umask u=rwx,g=,o=
+u=rwx,g=rx,o=rx" ]; then
+    pass_test "umask -p emits reusable octal and symbolic values"
+else
+    fail_test "umask -p output or state transition (got '$OUT')"
+fi
+
 OUT=$("$CJSH_PATH" -c "umask 0027; umask")
 if echo "$OUT" | grep -q "0027\|027"; then
     pass_test "umask preserves value"

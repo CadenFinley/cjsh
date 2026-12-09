@@ -199,6 +199,20 @@ else
     exit 1
 fi
 
+OUT=$("$CJSH_PATH" -c "fc -s first=second extra" 2>&1)
+if [ "$?" -ne 0 ] && echo "$OUT" | grep -q "Saved history requires an interactive shell"; then
+    pass_test "fc parses substitution operands before requiring interactive history"
+else
+    fail_test "fc substitution operand handling (got '$OUT')"
+fi
+
+OUT=$("$CJSH_PATH" -c "fc -z" 2>&1)
+if [ "$?" -ne 0 ] && echo "$OUT" | grep -q "invalid option: -z"; then
+    pass_test "fc rejects unknown short options"
+else
+    fail_test "fc unknown option handling (got '$OUT')"
+fi
+
 FC_TEST_DIR=$(mktemp -d "${TMPDIR:-/tmp}/cjsh-fc-security.XXXXXX")
 FC_EDITOR="$FC_TEST_DIR/editor.sh"
 FC_PATH_RECORD="$FC_TEST_DIR/path-record"
@@ -213,6 +227,7 @@ else
 fi
 printf '%s|%s\n' "$temp_file" "$file_mode" > "$FC_PATH_RECORD"
 printf '%s\n' 'printf secure-fc' > "$temp_file"
+exit "${FC_EDITOR_STATUS:-0}"
 EOF
 chmod +x "$FC_EDITOR"
 
@@ -232,6 +247,16 @@ else
     fail_test "fc temporary file hardening"
     rm -rf "$FC_TEST_DIR"
     exit 1
+fi
+rm "$FC_PATH_RECORD"
+FCEDIT="$FC_EDITOR" FC_PATH_RECORD="$FC_PATH_RECORD" FC_EDITOR_STATUS=7 HOME="$FC_TEST_DIR/home" \
+    "$CJSH_PATH" --no-source --no-history -c "fc -c 'printf unused'" >/dev/null 2>&1
+FC_STATUS=$?
+FC_TEMP_FILE=$(cut -d '|' -f 1 "$FC_PATH_RECORD" 2>/dev/null)
+if [ "$FC_STATUS" -eq 7 ] && [ -n "$FC_TEMP_FILE" ] && [ ! -e "$FC_TEMP_FILE" ]; then
+    pass_test "fc removes its temporary file when the editor fails"
+else
+    fail_test "fc editor failure cleanup (status=$FC_STATUS)"
 fi
 rm -rf "$FC_TEST_DIR"
 
@@ -578,6 +603,24 @@ else
     fail_test "cjshopt style_def --reset (got '$OUT')"
     exit 1
 fi
+
+for setting in history-search-case history-tag-expansion history-directory \
+    history-directory-subdirs history-directory-parents completion-case completion-spell \
+    completion-spell-enter completion-learning completion-auto-menu completion-click-accept \
+    smart-cd script-extension-interpreter scrollbars line-numbers-continuation \
+    line-numbers-replace-prompt current-line-number-highlight visible-whitespace multiline-indent \
+    multiline multiline-expand-on-submit inline-help status-line status-line-under-menu \
+    status-reporting mouse-clicking-status-line prompt-newline right-prompt-follow-cursor; do
+    OUT=$("$CJSH_PATH" --no-config -c "
+        cjshopt $setting off >/dev/null && cjshopt $setting status &&
+        cjshopt $setting on >/dev/null && cjshopt $setting status
+    ") || { fail_test "cjshopt $setting returned an error"; continue; }
+    case "$OUT" in
+        *"currently disabled."'
+'*"currently enabled.") pass_test "cjshopt $setting reports both states" ;;
+        *) fail_test "cjshopt $setting reported '$OUT'" ;;
+    esac
+done
 
 OUT=$("$CJSH_PATH" --no-config -c "cjsh-widget set-cursor ''" 2>&1)
 if [ $? -ne 0 ] && echo "$OUT" | grep -q "invalid position:"; then

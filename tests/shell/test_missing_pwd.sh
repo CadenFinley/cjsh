@@ -125,10 +125,41 @@ test_pwd_in_deleted_dir() {
     fi
 }
 
+# A logical path must identify the current directory and contain no dot components.
+test_logical_pwd_fallback() (
+    tmp_dir=$(mktemp -d) || exit 1
+    trap 'rm -rf "$tmp_dir"' EXIT
+    cd "$tmp_dir" || exit 1
+    mkdir physical || exit 1
+    ln -s physical .logical || exit 1
+    physical=$(cd physical && pwd -P) || exit 1
+    logical=$(pwd -P)/.logical
+    cd .logical || exit 1
+
+    actual=$(LOGICAL="$logical" "$CJSH_PATH" -c '
+        PWD=$LOGICAL
+        pwd -L
+        pwd -P
+        PWD=$LOGICAL/.
+        pwd -L
+        PWD=relative
+        pwd -L
+        unset PWD
+        pwd -L
+    ') || exit 1
+    expected=$(printf '%s\n' "$logical" "$physical" "$physical" "$physical" "$physical")
+    [ "$actual" = "$expected" ]
+)
+
 if ensure_cjsh_available; then
     test_noninteractive_command_after_cwd_removal
     test_change_directory_and_pwd_after_cwd_removal
     test_pwd_in_deleted_dir
+    if test_logical_pwd_fallback; then
+        pass_test "pwd validates the logical path"
+    else
+        fail_test "pwd validates the logical path"
+    fi
 fi
 
 echo ""

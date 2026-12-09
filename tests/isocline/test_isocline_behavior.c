@@ -2204,6 +2204,27 @@ static bool test_typeahead_clear_pending_state(void) {
     return true;
 }
 
+static bool test_typeahead_discard_reports_and_clears_pending_state(void) {
+    ic_env_t* env = ensure_env();
+    if (env == NULL) {
+        return false;
+    }
+
+    reset_typeahead_test_state(true);
+    EXPECT_TRUE(ic_typeahead_ingest_raw_input((const uint8_t*)"discard-me", strlen("discard-me")),
+                "enabled typeahead should ingest raw bytes");
+    EXPECT_TRUE(ic_typeahead_discard(), "discard should report pending typeahead");
+    EXPECT_TRUE(ic_typeahead_pending_initial_input_len(env) == 0,
+                "discard should remove pending initial input");
+    EXPECT_TRUE(ic_typeahead_pending_raw_byte_count(env) == 0,
+                "discard should remove pending raw bytes");
+    EXPECT_FALSE(ic_typeahead_discard(),
+                 "discard should report false after clearing pending state");
+
+    reset_typeahead_test_state(false);
+    return true;
+}
+
 static bool test_typeahead_capture_gate_registration_and_disabled_state(void) {
     reset_typeahead_test_state(false);
     g_typeahead_capture_gate_calls = 0;
@@ -5277,6 +5298,8 @@ static const test_case_t kTests[] = {
     {"escape_skip_charset_sequence_length", test_escape_skip_charset_sequence_length},
     {"typeahead_toggle_lifecycle", test_typeahead_toggle_lifecycle},
     {"typeahead_clear_pending_state", test_typeahead_clear_pending_state},
+    {"typeahead_discard_reports_and_clears_pending_state",
+     test_typeahead_discard_reports_and_clears_pending_state},
     {"typeahead_capture_gate_registration_and_disabled_state",
      test_typeahead_capture_gate_registration_and_disabled_state},
     {"typeahead_filter_preserves_plain_text", test_typeahead_filter_preserves_plain_text},

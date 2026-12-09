@@ -41,6 +41,31 @@ if [ -z "$TEST_HOME" ] || [ ! -d "$TEST_HOME" ]; then
 fi
 
 MARKER_PATH="$TEST_HOME/.cache/cjsh/.first_boot"
+trap 'rm -rf "$TEST_HOME"' EXIT
+
+expect_firstboot_error() {
+    expected_status=$1
+    expected_error=$2
+    command=$3
+    output=$(HOME="$TEST_HOME" "$CJSH_PATH" --no-config -c "$command" 2>&1)
+    status=$?
+    if [ "$status" -ne "$expected_status" ] || ! printf '%s' "$output" | grep -Fq "$expected_error"; then
+        echo "FAIL: firstboot returned $status ($output)"
+        exit 1
+    fi
+    echo "PASS: firstboot reports $expected_error"
+}
+
+expect_firstboot_error 2 "unexpected argument" "firstboot extra"
+touch "$TEST_HOME/.cache" || exit 1
+expect_firstboot_error 1 "failed to prepare first-boot directory" "firstboot"
+rm "$TEST_HOME/.cache" || exit 1
+mkdir -p "$(dirname "$MARKER_PATH")" || exit 1
+ln -s missing "$MARKER_PATH" || exit 1
+expect_firstboot_error 1 "first-boot marker already exists" "firstboot"
+[ -L "$MARKER_PATH" ] && [ ! -e "$MARKER_PATH" ] || exit 1
+rm "$MARKER_PATH" || exit 1
+
 FIRST_OUTPUT=$(HOME="$TEST_HOME" "$CJSH_PATH" -c "firstboot" 2>&1)
 FIRST_STATUS=$?
 
@@ -48,7 +73,6 @@ if [ "$FIRST_STATUS" -eq 0 ] && [ -f "$MARKER_PATH" ] && [ ! -s "$MARKER_PATH" ]
     echo "PASS: firstboot creates the marker"
 else
     echo "FAIL: firstboot did not create the marker (status=$FIRST_STATUS, output='$FIRST_OUTPUT')"
-    rm -rf "$TEST_HOME"
     exit 1
 fi
 
@@ -59,13 +83,11 @@ if [ "$SECOND_STATUS" -ne 0 ] && printf '%s' "$SECOND_OUTPUT" | grep -q "command
     echo "PASS: firstboot is unavailable after creating the marker"
 else
     echo "FAIL: firstboot remained available (status=$SECOND_STATUS, output='$SECOND_OUTPUT')"
-    rm -rf "$TEST_HOME"
     exit 1
 fi
 
 BUILTIN_OUTPUT=$(HOME="$TEST_HOME" "$CJSH_PATH" -c "builtin firstboot" 2>&1)
 BUILTIN_STATUS=$?
-rm -rf "$TEST_HOME"
 
 if [ "$BUILTIN_STATUS" -ne 0 ] && printf '%s' "$BUILTIN_OUTPUT" | grep -q "not a builtin"; then
     echo "PASS: builtin dispatch cannot bypass firstboot removal"
