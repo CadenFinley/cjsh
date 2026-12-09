@@ -888,7 +888,8 @@ come from the editor defaults and do not have <code>cjshopt</code> toggles.</p>
 <h2 id="syntax-highlighting">Syntax highlighting</h2>
 <p>Highlighting runs as you type and distinguishes commands, keywords, strings, variables, operators,
 comments, paths, heredoc delimiters, and syntax errors.
-Bracket highlighting treats brackets inside single quotes and <code>$'…'</code> strings as literal text.</p>
+Bracket highlighting treats brackets inside single quotes and <code>$'…'</code> strings as literal text.
+History references such as <code>!?status?</code> use the <code>history-expansion</code> style in command arguments.</p>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>cjsh<span class="w"> </span>--no-syntax-highlighting<span class="w">          </span><span class="c1"># disable at startup</span>
 </span><span id="__span-3-2"><a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>cjshopt<span class="w"> </span>style_def<span class="w"> </span>&lt;token&gt;<span class="w"> </span>&lt;style&gt;<span class="w">      </span><span class="c1"># change a style</span>
 </span></code></pre></div>
@@ -939,7 +940,8 @@ it, and <code>Esc</code> dismisses it until you press <code>Tab</code> again.</p
 </span></code></pre></div>
 <p>Completion data comes from builtins, <code>PATH</code>, your history, and man pages. The first time you ask for
 an external command's options, cjsh scrapes its manual page and caches the result under
-<code>~/.cache/cjsh/generated_completions/</code>. Pre-warm the cache with:</p>
+<code>~/.cache/cjsh/generated_completions/</code>. Command summaries include wrapped lines from the manual page's <code>NAME</code> section.
+Use these commands to prepare the cache.</p>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-8-1"><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a>generate-completions<span class="w">                 </span><span class="c1"># fill missing caches for PATH</span>
 </span><span id="__span-8-2"><a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a>generate-completions<span class="w"> </span>--force<span class="w"> </span>git<span class="w">     </span><span class="c1"># regenerate one entry</span>
 </span><span id="__span-8-3"><a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a>generate-completions<span class="w"> </span>--subcommands<span class="w"> </span>-j<span class="w"> </span><span class="m">8</span>

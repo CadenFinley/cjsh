@@ -725,7 +725,8 @@ Both dialects accept <code>. -- FILE [ARG ...]</code>. Native mode also accepts 
 Omitting the filename gives status 2.
 Use <code>printf -- FORMAT</code> to end option parsing. The <code>%c</code> conversion prints the first character of its operand.
 For <code>%s</code>, <code>printf</code> ignores the <code>0</code> flag and pads the field with spaces.
-For numeric conversions, <code>printf</code> treats a lone single or double quote as zero.</p>
+For numeric conversions, <code>printf</code> treats a lone single or double quote as zero.
+Numbered arguments can supply both width and precision. For example, <code>printf '[%3$*1$.*2$s]' 6 2 abcdef</code> prints <code>[    ab]</code>.</p>
 <p>In both dialects, <code>read -d</code> accepts a single-byte delimiter. An empty delimiter argument selects the NUL byte.
 For example, <code>IFS= read -r -d '' path</code> reads one NUL-terminated pathname, including any embedded newlines.
 When you omit the variable name and the <code>-a</code> option, <code>read</code> assigns the record to <code>REPLY</code> without field splitting.
@@ -870,6 +871,7 @@ the same name until the declaring function returns.</p>
   coprocess closes the parent's previous coprocess descriptors.</li>
 <li>Associative-array enumeration is deterministic and key-sorted in CJSH. Scripts should not depend
   on Bash or Zsh producing the same enumeration order.</li>
+<li>Assigning <code>"${map[*]}"</code> to a variable preserves separators for empty associative-array values.</li>
 <li>cjsh supports its native dialect and strict POSIX mode. It does not provide a Bash
   compatibility mode. The <code>shopt</code> registry is deliberately limited; unknown options fail.</li>
 <li>Native <code>printf -v NAME</code> assigns formatted text to a variable. Native <code>read -a NAME</code> assigns fields to an array.</li>

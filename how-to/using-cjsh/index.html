@@ -912,6 +912,8 @@ Press <code>Right</code> (or <code>End</code>) to accept the hint. Hints appear 
 </span></code></pre></div>
 <h2 id="history">History</h2>
 <p>The default history file is <code>~/.cache/cjsh/history.txt</code>. Each entry records its exit status and duration.
+If the shell cannot allocate memory for a history update, it retains the previous file.
+If a saved command contains an invalid escape, cjsh skips that command and reads the next record.
 Set <code>HISTFILE</code> to select a file when <code>CJSH_HISTORY_FILE</code> is unset.
 Set <code>HISTSIZE</code> to limit the number of entries. A value of zero disables history storage.</p>
 <p>The editor suppresses duplicate entries by default. Set <code>HISTCONTROL</code> to change which entries it records.
@@ -927,6 +929,8 @@ Set <code>HISTSIZE</code> to limit the number of entries. A value of zero disabl
 <h3 id="fuzzy-search">Fuzzy search</h3>
 <p>Press <code>Ctrl+R</code> or <code>Ctrl+S</code> to open fuzzy history search. Type to filter, use <code>Up</code>/<code>Down</code> to select,
 then press <code>Enter</code> to run the command or <code>Tab</code> to load it for editing. <code>Esc</code> cancels.</p>
+<p>Use <code>tag::ci</code> to match entries whose <code>tag</code> metadata equals <code>ci</code>.
+While you type <code>tag::</code>, history search continues to match the other words in your query.</p>
 <p>History search truncates commands that exceed one row by default. Run <code>cjshopt history-preview 3</code>
 to show up to three terminal rows of the selected command. Use <code>off</code> to disable the preview.
 Use <code>status</code> to check the current setting.</p>
