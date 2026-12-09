@@ -47,7 +47,7 @@ fail_test() {
     TESTS_FAILED=$((TESTS_FAILED + 1))
 }
 
-check_default_arguments() {
+check_printf() {
     description=$1
     script=$2
     expected=$3
@@ -61,13 +61,16 @@ check_default_arguments() {
 }
 
 # Missing values count as format slots, but must not advance past the argument array.
-check_default_arguments 'printf defaults with no operands' "printf '%s:%d'" ':0'
-check_default_arguments 'printf defaults after the last operand' \
+check_printf 'printf defaults with no operands' "printf '%s:%d'" ':0'
+check_printf 'printf defaults after the last operand' \
     "printf '%s:%d:%s' value" 'value:0:'
-check_default_arguments 'printf defaults after format reuse' \
+check_printf 'printf defaults after format reuse' \
     "printf '%s:%s;' a b c" 'a:b;c:;'
-check_default_arguments 'printf missing width and precision operands' \
+check_printf 'printf missing width and precision operands' \
     "printf '[%*.*s]'" '[]'
+
+check_printf 'printf ignores the zero flag for strings' \
+    "printf '[%06s][%-06.2s][%0.*s][%0.s]' abc abc 0 abc abc" '[   abc][ab    ][][]'
 
 OUT=$("$CJSH_PATH" -c "printf '%s\n' hello")
 if [ "$OUT" != "hello" ]; then

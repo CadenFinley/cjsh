@@ -376,7 +376,10 @@ builtin-printf#198	printf %6.4d -- "precision" does padding for integers
 builtin-printf#216	printf %6.4x X o
 builtin-printf#242	%06d zero padding vs. %6.6d
 builtin-printf#256	%06x %06X %06o
+builtin-printf#266	%06s is no-op
 builtin-printf#286	printf %6.4s does both truncation and padding
+builtin-printf#302	printf %6.0s and %0.0s
+builtin-printf#312	printf %6.s and %0.s
 builtin-printf#326	printf %*.*s (width/precision from args)
 builtin-printf#340	unsigned / octal / hex
 builtin-printf#396	empty string (osh is more strict)

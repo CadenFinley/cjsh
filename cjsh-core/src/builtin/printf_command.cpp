@@ -355,7 +355,10 @@ static void print_direc(const char* start, char conversion, bool have_field_widt
     }
 
     while (*p && strchr("-+ #0'", *p)) {
-        fmt << *p++;
+        if (*p != '0' || conversion != 's') {
+            fmt << *p;
+        }
+        ++p;
     }
 
     if (have_field_width) {
@@ -604,7 +607,7 @@ static int print_formatted(const char* format, int argc, char** argv) {
                         ok['c'] = ok['d'] = ok['i'] = ok['s'] = ok['u'] = false;
                         break;
                     case '0':
-                        ok['c'] = ok['s'] = false;
+                        ok['c'] = false;
                         break;
                 }
                 ac.f++;
