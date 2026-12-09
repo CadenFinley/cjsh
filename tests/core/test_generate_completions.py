@@ -162,6 +162,16 @@ def run_generation(
     return run_in_pty([binary, "-c", command], environment)
 
 
+def run_with_pipes(
+    binary: str, environment: dict[str, str], command: str, *flags: str
+) -> subprocess.CompletedProcess[bytes]:
+    # CTest supplies the executable. The test supplies the flags and command.
+    return subprocess.run(
+        [binary, "--no-config", *flags, "-c", command],  # nosemgrep: dangerous-subprocess-use-tainted-env-args
+        env=environment, capture_output=True, timeout=10,
+    )
+
+
 def check_options(binary: str, environment: dict[str, str], state: str) -> None:
     for options, diagnostic in (
         ("--jobs", b"missing value for --jobs"),
@@ -171,33 +181,24 @@ def check_options(binary: str, environment: dict[str, str], state: str) -> None:
         ("-j0", b"invalid argument for -j: 0"),
         ("--bogus", b"invalid option: --bogus"),
     ):
-        result = subprocess.run([binary, "--no-config", "-c", f"generate-completions {options}"],
-                                env=environment, capture_output=True, timeout=10)
+        result = run_with_pipes(binary, environment, f"generate-completions {options}")
         if result.returncode != 2 or diagnostic not in result.stderr:
             raise AssertionError(f"{options}: {result!r}")
 
-    short_jobs = subprocess.run(
-        [binary, "--no-config", "-c",
-         "generate-completions --quiet --force -j1 parallel-root"],
-        env=environment, capture_output=True, timeout=10,
+    short_jobs = run_with_pipes(
+        binary, environment, "generate-completions --quiet --force -j1 parallel-root",
     )
     if short_jobs.returncode != 0 or "summary: root command" not in read_cache(
         environment["HOME"], "parallel-root"
     ):
         raise AssertionError(f"attached -j count: {short_jobs!r}")
 
-    disabled = subprocess.run(
-        [binary, "--no-config", "--no-completions", "-c", "generate-completions"],
-        env=environment, capture_output=True, timeout=10,
-    )
+    disabled = run_with_pipes(binary, environment, "generate-completions", "--no-completions")
     if disabled.returncode != 1 or b"completions are disabled" not in disabled.stderr:
         raise AssertionError(f"disabled completion generation: {disabled!r}")
 
     empty_path = dict(environment, PATH=state)
-    discovered = subprocess.run(
-        [binary, "--no-config", "--no-system-paths", "-c", "generate-completions"],
-        env=empty_path, capture_output=True, timeout=10,
-    )
+    discovered = run_with_pipes(binary, empty_path, "generate-completions", "--no-system-paths")
     if discovered.returncode != 0 or b"no commands discovered" not in discovered.stdout:
         raise AssertionError(f"empty PATH discovery: {discovered!r}")
 
@@ -312,10 +313,8 @@ def main() -> int:
 
         failing_environment = environment.copy()
         failing_environment["CJSH_TEST_MAN_FAIL"] = "1"
-        failed_pipe = subprocess.run(
-            [sys.argv[1], "--no-config", "-c",
-             "generate-completions --force parallel-root"],
-            env=failing_environment, capture_output=True, timeout=10,
+        failed_pipe = run_with_pipes(
+            sys.argv[1], failing_environment, "generate-completions --force parallel-root",
         )
         if (failed_pipe.returncode != 1 or
                 b"parallel-root (no manual entry or unable to generate)" not in
