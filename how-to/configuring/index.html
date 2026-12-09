@@ -1101,6 +1101,8 @@ dotfiles hold the settings you want to keep.</p>
 </span></code></pre></div>
 <p>The default <code>PS1</code> is <code>\S  [color=#5fd7ff]\p[/color] \g</code>. With <code>--minimal</code> or <code>--secure</code>, the default
 becomes <code>cjsh&gt;</code>.</p>
+<p>In an interactive <code>PS1</code>, <code>\g</code> shows the branch immediately.
+If cjsh needs a fresh Git status, it adds the dirty marker when Git reports changes.</p>
 <h3 id="partial-line-marker">Partial-line marker</h3>
 <p>If output does not end in a newline, cjsh preserves the partial line, prints <code>PROMPT_EOL_MARK</code>, and
 forces a wrap before the next prompt. The default is a reverse+bold <code>%</code> for normal users and <code>#</code> for
