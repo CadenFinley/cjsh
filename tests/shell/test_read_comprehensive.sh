@@ -110,6 +110,18 @@ else
     fail_test "read -n not supported (got '$OUT', expected 'hello')"
 fi
 
+OUT=$(printf '%s\n' 'abc\' 'de:f\gh\rest' |
+    "$CJSH_PATH" -c 'read -n 4 && printf "<%s>" "$REPLY" &&
+        read -n 5 -d : part && printf "<%s>" "$part" &&
+        read -n 2 && printf "<%s>" "$REPLY" &&
+        read -r -n 2 && printf "<%s>" "$REPLY" &&
+        read tail && printf "<%s>" "$tail"')
+if [ "$?" -eq 0 ] && [ "$OUT" = '<abcd><e><fg><h\><rest>' ]; then
+    pass_test "read -n counts escaped input and stops at the delimiter"
+else
+    fail_test "read -n with escapes and a delimiter (got '$OUT')"
+fi
+
 OUT=$(echo "hello:world" | "$CJSH_PATH" -c "read -d ':' VAR 2>/dev/null; echo \$VAR")
 if [ "$OUT" = "hello" ]; then
     pass_test "read -d custom delimiter"

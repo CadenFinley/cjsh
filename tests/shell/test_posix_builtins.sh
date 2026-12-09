@@ -256,14 +256,10 @@ else
 fi
 
 log_test "read builtin"
-"$SHELL_TO_TEST" -c "read var 2>/dev/null; exit 0" >/dev/null 2>&1 &
-sleep 0.1
-kill $! 2>/dev/null
-wait $! 2>/dev/null
-if [ $? -eq 0 ] || [ $? -eq 143 ]; then  # 143 is SIGTERM exit code
+if printf '%s\n' 'input value' | "$SHELL_TO_TEST" -c 'read var && [ "$var" = "input value" ]'; then
     pass
 else
-    fail "read builtin failed. expected exit code 0 or 143, got $?"
+    fail "read did not assign the input value"
 fi
 
 log_test "readonly builtin"

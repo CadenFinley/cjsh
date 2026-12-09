@@ -99,8 +99,7 @@ const std::vector<std::string>& read_help_lines() {
         "  -r            do not allow backslashes to escape any characters",
         "  -a array      assign each field to an array element",
         "  -p prompt     output PROMPT without a trailing newline before reading",
-        "  -n nchars     return after reading NCHARS characters rather than waiting for a "
-        "newline",
+        "  -n nchars     read up to NCHARS characters before the delimiter",
         "  -d delim      continue until the first character of DELIM is read, rather than "
         "newline",
         "  -t timeout    time out after TIMEOUT seconds (fractional allowed)",
@@ -300,27 +299,24 @@ ReadInputStatus collect_input(const ReadOptions& options, std::string& input) {
     };
 
     char c = 0;
-    int chars_read = 0;
-
-    if (options.nchars == 0) {
-        return ReadInputStatus::Success;
-    } else if (options.nchars > 0) {
-        while (chars_read < options.nchars && read_char(c)) {
-            input += c;
-            chars_read++;
+    int remaining = options.nchars;
+    bool escaped = false;
+    while (remaining != 0 && read_char(c)) {
+        if (!escaped && options.delim.find(c) != std::string::npos) {
+            break;
         }
-    } else {
-        bool escaped = false;
-        while (read_char(c)) {
-            if (options.delim.find(c) != std::string::npos && !escaped) {
-                break;
-            }
-            input += c;
-            escaped = !options.raw_mode && c == '\\' && !escaped;
+        input += c;
+        if (!escaped && !options.raw_mode && c == '\\') {
+            escaped = true;
+            continue;
         }
-        if (reached_eof && escaped) {
-            input.pop_back();
+        if (remaining > 0 && (!escaped || c != '\n')) {
+            --remaining;
         }
+        escaped = false;
+    }
+    if (reached_eof && escaped) {
+        input.pop_back();
     }
 
     if (consumed < buffered &&
