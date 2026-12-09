@@ -2319,10 +2319,6 @@ CommandOutput execute_with_stdout_capture_impl(const std::function<int()>& child
     }
     CommandOutput result{"", -1, false};
 
-    if (!child_executor) {
-        return result;
-    }
-
     int pipefd[2];
     auto pipe_result = cjsh_filesystem::create_pipe_cloexec(pipefd);
     if (pipe_result.is_error()) {
@@ -2612,6 +2608,9 @@ pid_t wait_for_child(pid_t pid, int* status) {
 
 CommandOutput execute_with_stdout_capture(const std::function<int()>& child_executor,
                                           bool suppress_stderr) {
+    if (!child_executor) {
+        return {"", -1, false};
+    }
     return execute_with_stdout_capture_impl(
         [&] {
             if (shell) {

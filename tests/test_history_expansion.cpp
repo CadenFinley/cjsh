@@ -213,6 +213,12 @@ static bool test_committed_history_event_selection() {
         {"echo !!:$ !!:^ !!:*", "echo beta newest newest beta"},
         {"echo !:0 !:1-2 !:2-", "echo echo newest beta beta"},
         {"echo !-1:$ !echo:^ !?newest?:*", "echo beta newest newest beta"},
+        {"!00", "echo older alpha"},
+        {"!1:", "echo newest beta"},
+        {"!0:0", "echo"},
+        {"!0:1-", "older alpha"},
+        {"!0:1-2", "older alpha"},
+        {"!?alpha", "echo older alpha"},
         {"!!; !!", "echo newest beta; echo newest beta"},
     };
     for (const auto& [command, expected] : cases) {
@@ -242,13 +248,30 @@ static bool test_committed_history_errors_preserve_input() {
             return false;
         }
     }
-    const std::vector<std::string> commands = {"!-2",        "!1",   "!missing",
-                                               "!?missing?", "!!:9", "^missing^new^"};
+    const std::vector<std::string> commands = {"!-2",  "!1",     "!missing",     "!?missing?",
+                                               "!!:9", "!0:1-9", "^missing^new^"};
     return std::all_of(commands.begin(), commands.end(), [test_name](const std::string& command) {
         const auto result = HistoryExpansion::expand(command, {"echo only"});
         EXPECT_TRUE(result.has_error, test_name, command.c_str());
         EXPECT_FALSE(result.was_expanded, test_name, command.c_str());
         return expect_streq(result.expanded_command, command, test_name, command.c_str());
+    });
+}
+
+static bool test_word_designators_reject_missing_words() {
+    const char* test_name = "word_designators_reject_missing_words";
+    const std::vector<std::pair<std::string, std::string>> cases = {
+        {"!^", "!^: bad word specifier"},    {"!*", "!*: bad word specifier"},
+        {"!!:^", "!:^: bad word specifier"}, {"!!:*", "!:*: bad word specifier"},
+        {"!!:1", "bad word specifier"},      {"!!:1-", "bad word specifier"},
+    };
+    return std::all_of(cases.begin(), cases.end(), [test_name](const auto& item) {
+        const auto& [command, expected_error] = item;
+        const auto result = HistoryExpansion::expand(command, {"echo"});
+        EXPECT_TRUE(result.has_error, test_name, command.c_str());
+        EXPECT_FALSE(result.was_expanded, test_name, command.c_str());
+        return expect_streq(result.error_message, expected_error, test_name, command.c_str()) &&
+               expect_streq(result.expanded_command, command, test_name, command.c_str());
     });
 }
 
@@ -405,6 +428,7 @@ int main() {
         test_double_bang_replays_last_expanded_command,
         test_committed_history_event_selection,
         test_committed_history_errors_preserve_input,
+        test_word_designators_reject_missing_words,
         test_literal_history_syntax_is_not_reexpanded,
         test_bracket_negation_is_not_history_expansion,
         test_history_file_decodes_entries,

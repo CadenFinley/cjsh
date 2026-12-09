@@ -198,6 +198,9 @@ unalias --help|0|Remove one or more aliases
 abbreviate --help|0|List or define abbreviations
 unabbreviate --help|0|Remove one or more abbreviations
 alias -p missing|1|missing: not found
+alias missing|1|missing: not found
+abbr missing|1|missing: not found
+abbreviate missing|1|missing: not found
 alias -z|2|invalid option
 unalias -z|2|invalid option
 unalias -a name|1|does not accept additional operands

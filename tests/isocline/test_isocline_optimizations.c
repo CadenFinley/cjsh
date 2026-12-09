@@ -26,18 +26,26 @@
   SOFTWARE.
 */
 
+#ifndef _POSIX_C_SOURCE
+#define _POSIX_C_SOURCE 200809L
+#endif
+
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 
 #include "common.h"
 #include "completions.h"
 #include "env.h"
+#include "env_internal.h"
 #include "history.h"
 #include "isocline.h"
+#include "keybindings.h"
+#include "keycodes.h"
 #include "stringbuf.h"
 #include "undo.h"
 #include "unicode.h"
@@ -125,6 +133,11 @@ static void tracked_free(void* ptr) {
 }
 
 static alloc_t allocator = {tracked_malloc, tracked_realloc, tracked_free};
+static bool track_environment_allocations;
+
+ic_private alloc_t ic_default_allocator(void) {
+    return track_environment_allocations ? allocator : (alloc_t){malloc, realloc, free};
+}
 
 static void reset_measurements(void) {
     allocation.attempts = 0;
@@ -133,6 +146,170 @@ static void reset_measurements(void) {
     allocation.peak_bytes = allocation.live_bytes;
     allocation.fail_at = 0;
     allocation.fail_size = 0;
+}
+
+static bool test_terminal_queries_without_environment(void) {
+    size_t cursor_pos = 17;
+    CHECK(!ic_get_cursor_pos(&cursor_pos) && cursor_pos == 17);
+    CHECK(!ic_current_loop_refresh_status());
+    CHECK(ic_term_get_color_bits() == 4);
+    CHECK(!ic_queue_notification("editor unavailable"));
+    CHECK(!ic_enable_terminal_region_marking(true));
+
+    FILE* output = tmpfile();
+    CHECK(output != NULL && fflush(stdout) == 0);
+    const int saved = dup(STDOUT_FILENO);
+    CHECK(saved >= 0 && dup2(fileno(output), STDOUT_FILENO) >= 0);
+    ic_style_def("example", "b");
+    ic_style_open("example");
+    ic_print("text");
+    ic_println("line");
+    ic_printf("%d", 42);
+    ic_style_close();
+    ic_term_style("example");
+    ic_term_color_ansi(true, 1);
+    ic_term_color_rgb(false, 0xff0000);
+    ic_term_underline_color_ansi(2);
+    ic_term_underline_color_rgb(0x00ff00);
+    ic_term_bold(true);
+    ic_term_italic(true);
+    ic_term_underline(true);
+    ic_term_reverse(true);
+    ic_term_write("text");
+    ic_term_writeln("line");
+    ic_term_writef("%d", 42);
+    ic_term_reset();
+    ic_term_flush();
+    const bool silent = fflush(stdout) == 0 && ftell(output) == 0;
+    CHECK(dup2(saved, STDOUT_FILENO) >= 0);
+    close(saved);
+    CHECK(fclose(output) == 0);
+    CHECK(silent);
+    return true;
+}
+
+static bool test_options_without_environment_memory(void) {
+    CHECK(ic_get_env_if_initialized() == NULL);
+    track_environment_allocations = true;
+    allocation.fail_size = sizeof(alloc_t);
+    CHECK(ic_get_env() == NULL && allocation.live_blocks == 0);
+    allocation.fail_size = sizeof(ic_env_t);
+    CHECK(ic_get_env() == NULL && allocation.live_blocks == 0);
+
+    bool (*const toggles[])(bool) = {
+        ic_enable_multiline,
+        ic_enable_multiline_continuation_retention,
+        ic_enable_multiline_indent,
+        ic_enable_beep,
+        ic_enable_color,
+        ic_enable_history_auto_add,
+        ic_enable_history_duplicates,
+        ic_enable_history_tag_expansion,
+        ic_enable_completion_auto_menu,
+        ic_enable_completion_click_accept,
+        ic_enable_auto_tab,
+        ic_enable_multiline_expand_on_submit,
+        ic_enable_scrollbars,
+        ic_enable_line_numbers,
+        ic_enable_relative_line_numbers,
+        ic_enable_line_numbers_with_continuation_prompt,
+        ic_enable_line_number_prompt_replacement,
+        ic_enable_current_line_number_highlight,
+        ic_enable_visible_whitespace,
+        ic_enable_hint,
+        ic_enable_spell_correct,
+        ic_enable_spell_correct_on_enter,
+        ic_enable_highlight,
+        ic_enable_inline_help,
+        ic_enable_status_line_under_menu,
+        ic_enable_mouse_clicking,
+        ic_enable_mouse_reporting_status_line,
+        ic_enable_inline_right_prompt_cursor_follow,
+        ic_enable_brace_matching,
+        ic_enable_brace_insertion,
+        ic_enable_typeahead,
+    };
+    for (size_t i = 0; i < sizeof(toggles) / sizeof(toggles[0]); ++i) {
+        CHECK(!toggles[i](true));
+    }
+    CHECK(!ic_completion_click_accept_is_enabled());
+    CHECK(!ic_line_numbers_are_enabled() && !ic_line_numbers_are_relative());
+    CHECK(!ic_line_numbers_with_continuation_prompt_are_enabled());
+    CHECK(!ic_line_number_prompt_replacement_is_enabled());
+    CHECK(!ic_current_line_number_highlight_is_enabled());
+    CHECK(!ic_inline_right_prompt_follows_cursor());
+    CHECK(!ic_hint_is_enabled());
+    ic_clear_abbreviations();
+    CHECK(!ic_remove_abbreviation("abbr"));
+    CHECK(ic_set_completion_menu_max_line_count(4) == 15 &&
+          ic_get_completion_menu_max_line_count() == 15);
+    CHECK(ic_enable_history_fuzzy_case_sensitive(false));
+    CHECK(ic_history_fuzzy_search_is_case_sensitive());
+    CHECK(ic_set_history_preview_lines(7) == 0 && ic_get_history_preview_lines() == 0);
+    CHECK(ic_set_completion_preview_lines(7) == 0 && ic_get_completion_preview_lines() == 0);
+    CHECK(ic_set_multiline_start_line_count(7) == 1 && ic_get_multiline_start_line_count() == 1);
+    CHECK(ic_set_multiline_max_line_count(7) == 15 && ic_get_multiline_max_line_count() == 15);
+    CHECK(ic_set_multiline_bottom_line_count(7) == 3 && ic_get_multiline_bottom_line_count() == 3);
+    CHECK(ic_set_hint_delay(7) == 0 && ic_set_idle_timeout(7) == 0);
+    CHECK(ic_set_menu_highlight_mode(IC_MENU_HIGHLIGHT_ALL) == IC_MENU_HIGHLIGHT_NONE);
+    CHECK(ic_get_menu_highlight_mode() == IC_MENU_HIGHLIGHT_NONE);
+    CHECK(ic_set_status_hint_mode(IC_STATUS_HINT_OFF) == IC_STATUS_HINT_NORMAL);
+    CHECK(ic_get_status_hint_mode() == IC_STATUS_HINT_NORMAL);
+    CHECK(ic_set_mouse_clicking_mode(IC_MOUSE_CLICKING_SMART) == IC_MOUSE_CLICKING_DISABLED);
+    CHECK(ic_get_mouse_clicking_mode() == IC_MOUSE_CLICKING_DISABLED);
+    const char* sort_key = "directory";
+    CHECK(!ic_set_history_search_sort(IC_HISTORY_SEARCH_SORT_METADATA_ASC, sort_key));
+    CHECK(ic_get_history_search_sort(&sort_key) == IC_HISTORY_SEARCH_SORT_RECENT &&
+          sort_key == NULL);
+
+    ic_key_action_t action = IC_KEY_ACTION_CURSOR_LEFT;
+    CHECK(!ic_bind_key('j', IC_KEY_ACTION_NONE));
+    CHECK(!ic_get_key_binding('j', &action) && action == IC_KEY_ACTION_CURSOR_LEFT);
+    CHECK(!ic_clear_key_binding('j'));
+    ic_reset_key_bindings();
+    CHECK(ic_list_key_bindings(NULL, 0) == 0);
+    CHECK(!ic_set_key_binding_profile("vim"));
+    CHECK(strcmp(ic_get_key_binding_profile(), "emacs") == 0);
+    ic_prepare_terminal_for_command();
+    ic_recover_terminal();
+    ic_set_typeahead_capture_allowed_callback(NULL, NULL);
+    ic_typeahead_clear();
+    CHECK(!ic_typeahead_is_enabled());
+    CHECK(!ic_typeahead_capture_available_input());
+    CHECK(!ic_typeahead_discard());
+
+    CHECK(test_terminal_queries_without_environment());
+    ic_set_history(NULL, 0);
+    ic_history_add("echo hello");
+    ic_history_remove_last();
+    ic_history_clear();
+    ic_set_prompt_refresh(0, NULL, NULL);
+    ic_set_tty_esc_delay(10, 10);
+    ic_set_default_highlighter(NULL, NULL);
+    ic_set_unhandled_key_handler(NULL, NULL);
+    ic_set_check_for_continuation_or_return_callback(NULL, NULL);
+    ic_set_status_message_callback(NULL, NULL);
+    ic_set_command_palette_entry_handler(NULL, NULL);
+    CHECK(!ic_set_command_palette_entries(NULL, 0));
+    ic_clear_command_palette_entries();
+    ic_set_matching_braces("()");
+    ic_set_insertion_braces("[]");
+    CHECK(ic_strdup("prompt") == NULL);
+    ic_free(NULL);
+    ic_set_prompt_marker(">", "|");
+    ic_set_prompt_eol_mark("!");
+    ic_set_history_search_prompt("history");
+    ic_set_command_palette_prompt("commands");
+    ic_set_whitespace_marker(".");
+    CHECK(ic_get_prompt_marker() == NULL && ic_get_continuation_prompt_marker() == NULL);
+    CHECK(ic_get_history_search_prompt() == NULL && ic_get_command_palette_prompt() == NULL);
+    CHECK(ic_get_whitespace_marker() == NULL && ic_malloc(10) == NULL);
+    CHECK(ic_get_env_if_initialized() == NULL && allocation.live_blocks == 0);
+
+    allocation.fail_size = 0;
+    track_environment_allocations = false;
+    CHECK(ic_get_env() != NULL);
+    return true;
 }
 
 static bool test_option_updates_survive_allocation_failure(void) {
@@ -144,6 +321,13 @@ static bool test_option_updates_survive_allocation_failure(void) {
     CHECK(ic_set_history_search_sort(IC_HISTORY_SEARCH_SORT_RECENT, NULL));
     env->mem = &allocator;
 
+    allocation.fail_at = allocation.attempts + 1;
+    CHECK(ic_strdup("initial input") == NULL);
+    allocation.fail_at = 0;
+    const char* copy = ic_strdup("initial input");
+    CHECK(copy != NULL && strcmp(copy, "initial input") == 0);
+    ic_free((void*)copy);
+
     const ic_command_palette_entry_t replacement[] = {
         {.id = "new-a", .name = "New A", .description = "first", .keywords = "new"},
         {.name = "New B"},
@@ -151,6 +335,7 @@ static bool test_option_updates_survive_allocation_failure(void) {
     const size_t initial_attempts = allocation.attempts;
     CHECK(ic_set_command_palette_entries(replacement, 2));
     const size_t copy_attempts = allocation.attempts - initial_attempts;
+    CHECK(!ic_set_command_palette_entries(replacement, SIZE_MAX));
     ic_command_palette_entry_t current[2];
     CHECK(ic_list_command_palette_entries(current, 2) == 2);
     CHECK(strcmp(current[1].id, "New B") == 0 && current[1].description[0] == '\0' &&
@@ -176,6 +361,10 @@ static bool test_option_updates_survive_allocation_failure(void) {
     ic_clear_command_palette_entries();
 
     CHECK(ic_set_history_search_sort(IC_HISTORY_SEARCH_SORT_METADATA_ASC, "rank"));
+    // The public setter must reject unknown sort modes.
+    // NOLINTNEXTLINE(clang-analyzer-optin.core.EnumCastOutOfRange)
+    const ic_history_search_sort_t unknown_sort = (ic_history_search_sort_t)99;
+    CHECK(!ic_set_history_search_sort(unknown_sort, "ignored"));
     allocation.fail_at = allocation.attempts + 1;
     CHECK(!ic_set_history_search_sort(IC_HISTORY_SEARCH_SORT_METADATA_DESC, "branch"));
     const char* sort_key = NULL;
@@ -190,6 +379,7 @@ static bool test_option_updates_survive_allocation_failure(void) {
     allocation.fail_at = 0;
     CHECK(ic_add_abbreviation("first", "echo first"));
     CHECK(ic_add_abbreviation("second", "echo second"));
+    CHECK(!ic_remove_abbreviation(""));
     for (size_t fail = 1; fail <= 2; ++fail) {
         const size_t old_blocks = allocation.live_blocks;
         allocation.fail_at = allocation.attempts + fail;
@@ -205,10 +395,72 @@ static bool test_option_updates_survive_allocation_failure(void) {
     CHECK(ic_remove_abbreviation("first"));
     CHECK(env->abbreviation_count == 1);
     CHECK(strcmp(env->abbreviations[0].trigger, "second") == 0);
+    CHECK(ic_add_abbreviation("three", "echo 3"));
+    CHECK(ic_add_abbreviation("four", "echo 4"));
+    CHECK(ic_add_abbreviation("five", "echo 5"));
+    allocation.fail_at = allocation.attempts + 1;
+    CHECK(!ic_add_abbreviation("six", "echo 6"));
+    allocation.fail_at = 0;
+    CHECK(ic_add_abbreviation("six", "echo 6"));
+    CHECK(ic_remove_abbreviation("six") && ic_remove_abbreviation("second"));
     ic_clear_abbreviations();
     env->mem = original_allocator;
     CHECK(ic_add_abbreviation("abbr", "abbreviate"));
     CHECK(ic_add_abbreviation("unabbr", "unabbreviate"));
+    return true;
+}
+
+static bool test_key_binding_profile_allocation_failure(void) {
+    ic_env_t* env = ic_get_env();
+    CHECK(env != NULL && env->key_bindings == NULL);
+    alloc_t* original = env->mem;
+    env->mem = &allocator;
+    allocation.fail_at = allocation.attempts + 1;
+    const bool switched = ic_set_key_binding_profile("vim");
+    allocation.fail_at = 0;
+    env->mem = original;
+    CHECK(!switched && ic_list_key_bindings(NULL, 0) == 0);
+    CHECK(strcmp(ic_get_key_binding_profile(), "emacs") == 0);
+
+    const ic_keycode_t key = ic_key_char('q');
+    CHECK(ic_bind_key(key, IC_KEY_ACTION_CURSOR_LEFT));
+    ic_key_action_t action = IC_KEY_ACTION_NONE;
+    CHECK(ic_get_key_binding(key, &action) && action == IC_KEY_ACTION_CURSOR_LEFT);
+    env->mem = &allocator;
+    allocation.fail_at = allocation.attempts + 1;
+    const bool reused_storage = ic_set_key_binding_profile("vim");
+    allocation.fail_at = 0;
+    env->mem = original;
+    CHECK(reused_storage && !ic_get_key_binding(key, &action));
+    ic_keycode_t vim_key = 0;
+    CHECK(ic_parse_key_spec("alt+h", &vim_key));
+    CHECK(ic_get_key_binding(vim_key, &action) && action == IC_KEY_ACTION_CURSOR_LEFT);
+    CHECK(ic_set_key_binding_profile(NULL));
+    return true;
+}
+
+static bool test_line_count_limits(void) {
+    const struct {
+        size_t (*set)(size_t);
+        size_t (*get)(void);
+        size_t minimum;
+    } options[] = {
+        {ic_set_multiline_start_line_count, ic_get_multiline_start_line_count, 1},
+        {ic_set_multiline_max_line_count, ic_get_multiline_max_line_count, 1},
+        {ic_set_multiline_bottom_line_count, ic_get_multiline_bottom_line_count, 0},
+        {ic_set_completion_menu_max_line_count, ic_get_completion_menu_max_line_count, 1},
+        {ic_set_history_menu_max_line_count, ic_get_history_menu_max_line_count, 1},
+        {ic_set_command_palette_max_line_count, ic_get_command_palette_max_line_count, 1},
+        {ic_set_custom_menu_max_line_count, ic_get_custom_menu_max_line_count, 1},
+    };
+    for (size_t i = 0; i < sizeof(options) / sizeof(options[0]); ++i) {
+        const size_t original = options[i].get();
+        CHECK(options[i].set(0) == original);
+        CHECK(options[i].get() == options[i].minimum);
+        CHECK(options[i].set(257) == options[i].minimum);
+        CHECK(options[i].get() == 256);
+        CHECK(options[i].set(original) == 256);
+    }
     return true;
 }
 
@@ -350,7 +602,7 @@ static bool test_undo_memory_growth(void) {
     char input[10001] = {0};
     clock_t start = clock();
     for (ssize_t i = 0; i < 10000; ++i) {
-        CHECK(editstate_capture(&allocator, &states, input, i));
+        CHECK(editstate_capture(&allocator, &states, input, i, i));
         input[i] = 'x';
         input[i + 1] = '\0';
     }
@@ -384,10 +636,11 @@ typedef struct model_stack_s {
 
 static bool model_capture(model_stack_t* stack, const char* input, ssize_t pos) {
     CHECK(stack->count < 4096);
-    char* copy = malloc(strlen(input) + 1);
+    const size_t len = strlen(input);
+    char* copy = malloc(len + 1);
     CHECK(copy != NULL);
-    memcpy(copy, input, strlen(input) + 1);
-    CHECK(editstate_capture(&allocator, &stack->actual, input, pos));
+    memcpy(copy, input, len + 1);
+    CHECK(editstate_capture(&allocator, &stack->actual, input, (ssize_t)len, pos));
     stack->expected[stack->count++] = (model_state_t){copy, pos};
     return true;
 }
@@ -465,10 +718,10 @@ static bool test_undo_allocation_failures(void) {
     large[sizeof(large) - 1] = '\0';
     for (size_t fail = 1; fail <= 3; ++fail) {
         editstate_t* states = NULL;
-        CHECK(editstate_capture(&allocator, &states, "older", 2));
-        CHECK(editstate_capture(&allocator, &states, "abc", 1));
+        CHECK(editstate_capture(&allocator, &states, "older", 5, 2));
+        CHECK(editstate_capture(&allocator, &states, "abc", 3, 1));
         allocation.fail_at = allocation.attempts + fail;
-        CHECK(!editstate_capture(&allocator, &states, large, 300));
+        CHECK(!editstate_capture(&allocator, &states, large, sizeof(large) - 1, 300));
         allocation.fail_at = 0;
         const char* restored = NULL;
         ssize_t pos = -1;
@@ -481,8 +734,12 @@ static bool test_undo_allocation_failures(void) {
         CHECK(states == NULL);
     }
     editstate_t* states = NULL;
-    CHECK(editstate_capture(&allocator, &states, NULL, 0));
-    CHECK(editstate_capture(&allocator, &states, "\xCE\xBB\nsecond", 2));
+    CHECK(editstate_capture(&allocator, &states, NULL, 0, 0));
+    CHECK(!editstate_capture(&allocator, &states, NULL, 1, 0));
+    CHECK(!editstate_capture(&allocator, &states, "", -1, 0));
+    CHECK(!editstate_capture(&allocator, &states, "", (ssize_t)(SIZE_MAX / 2), 0));
+    const char second[] = "\xCE\xBB\nsecond";
+    CHECK(editstate_capture(&allocator, &states, second, sizeof(second) - 1, 2));
     const char* restored = "sentinel";
     ssize_t pos = 42;
     allocation.fail_at = allocation.attempts + 1;
@@ -534,6 +791,41 @@ static bool test_stringbuf_growth_and_failure(void) {
     allocation.fail_at = 0;
     CHECK(sbuf_insert_at(input, large, 3) == 4098);
     CHECK(sbuf_len(input) == 4104 && strcmp(sbuf_string(input) + 4098, "hanged") == 0);
+    sbuf_free(input);
+    return true;
+}
+
+static bool test_stringbuf_replace_and_conversion_contracts(void) {
+    stringbuf_t* input = sbuf_new(&allocator);
+    CHECK(input != NULL);
+    CHECK(sbuf_append(input, "old") == 3);
+    char large[4096];
+    memset(large, 'r', sizeof(large) - 1);
+    large[sizeof(large) - 1] = '\0';
+    allocation.fail_at = allocation.attempts + 1;
+    sbuf_replace(input, large);
+    allocation.fail_at = 0;
+    CHECK(sbuf_len(input) == 0 && strcmp(sbuf_string(input), "") == 0);
+    CHECK(sbuf_append(input, "recovered") == 9);
+
+    sbuf_replace(input, "A\x1b[31mB\xE2\x98\x83");
+    char* converted = sbuf_strdup_from_utf8(input);
+    CHECK(converted != NULL);
+    CHECK(strcmp(converted, "AB") == 0);
+    tracked_free(converted);
+
+    allocation.fail_at = allocation.attempts + 1;
+    CHECK(sbuf_strdup_from_utf8(input) == NULL);
+    allocation.fail_at = 0;
+    CHECK(strcmp(sbuf_string(input), "A\x1b[31mB\xE2\x98\x83") == 0);
+
+    CHECK(sbuf_insert_unicode_at(input, 0xEE0FF, sbuf_len(input)) > 0);
+    converted = sbuf_strdup_from_utf8(input);
+    CHECK(converted != NULL);
+    CHECK(converted[0] == 'A' && converted[1] == 'B' && (unsigned char)converted[2] == 0xFF &&
+          converted[3] == '\0');
+    tracked_free(converted);
+
     sbuf_free(input);
     return true;
 }
@@ -623,6 +915,208 @@ static bool test_history_cache_reuse(void) {
     return true;
 }
 
+static bool test_history_snapshot_allocation_failures(void) {
+    const char* filename = "./isocline_optimization_history_failures.log";
+    (void)remove(filename);
+    (void)remove("./isocline_optimization_history_failures.log.lock");
+    FILE* file = fopen(filename, "w");
+    CHECK(file != NULL);
+    CHECK(fputs("# tag=one\nfirst command\n# tag=two\nsecond command\n", file) >= 0);
+    CHECK(fclose(file) == 0);
+
+    history_t* history = history_new(&allocator);
+    CHECK(history != NULL);
+    history_load_from(history, filename, 16);
+    const size_t history_blocks = allocation.live_blocks;
+
+    history_snapshot_t baseline = {0};
+    reset_measurements();
+    CHECK(history_snapshot_load(history, &baseline, false));
+    const size_t load_allocations = allocation.attempts;
+    CHECK(history_snapshot_count(&baseline) == 2 && load_allocations > 0);
+    history_snapshot_free(history, &baseline);
+    CHECK(allocation.live_blocks == history_blocks);
+
+    history_snapshot_t search_snapshot = {0};
+    CHECK(history_snapshot_load(history, &search_snapshot, false));
+    history_match_t search_matches[2];
+    ssize_t search_count = 0;
+    bool metadata_filter_applied = false;
+    CHECK(history_snapshot_fuzzy_search(history, &search_snapshot, "first tag::one", search_matches,
+                                        2, &search_count, &metadata_filter_applied, false));
+    CHECK(search_count == 1 && metadata_filter_applied);
+    CHECK(strcmp(history_snapshot_get(&search_snapshot, search_matches[0].hidx)->command,
+                 "first command") == 0);
+    CHECK(!history_snapshot_fuzzy_search(history, &search_snapshot, "second tag::one",
+                                         search_matches, 2, &search_count, &metadata_filter_applied,
+                                         false));
+    CHECK(search_count == 0 && metadata_filter_applied);
+    CHECK(history_snapshot_fuzzy_search(history, &search_snapshot, "first tag::", search_matches, 2,
+                                        &search_count, &metadata_filter_applied, false));
+    CHECK(search_count == 1 && !metadata_filter_applied);
+    history_snapshot_free(history, &search_snapshot);
+    CHECK(allocation.live_blocks == history_blocks);
+
+    for (size_t fail = 1; fail <= load_allocations; ++fail) {
+        history_snapshot_t snap = {0};
+        allocation.fail_at = allocation.attempts + fail;
+        const bool loaded_after_failure = history_snapshot_load(history, &snap, false);
+        allocation.fail_at = 0;
+        CHECK(!loaded_after_failure);
+        CHECK(history_snapshot_count(&snap) == 0);
+        history_snapshot_free(history, &snap);
+        CHECK(allocation.live_blocks == history_blocks);
+
+        CHECK(history_snapshot_load(history, &snap, false));
+        CHECK(history_snapshot_count(&snap) == 2);
+        const history_entry_t* second = history_snapshot_get(&snap, 0);
+        const history_entry_t* first = history_snapshot_get(&snap, 1);
+        CHECK(strcmp(second->command, "second command") == 0);
+        CHECK(strcmp(first->command, "first command") == 0);
+        CHECK(strcmp(history_entry_get_metadata(second, "tag"), "two") == 0);
+        CHECK(strcmp(history_entry_get_metadata(first, "tag"), "one") == 0);
+        history_snapshot_free(history, &snap);
+        CHECK(allocation.live_blocks == history_blocks);
+    }
+
+    const ic_history_metadata_t matching_tag[] = {{"tag", "one"}};
+    const ic_history_metadata_t other_tag[] = {{"tag", "two"}};
+    CHECK(history_push_with_metadata(history, "another command", matching_tag, 1));
+    CHECK(history_push_with_metadata(history, "first tag::one", other_tag, 1));
+    history_snapshot_t query_snapshot = {0};
+    CHECK(history_snapshot_load(history, &query_snapshot, false));
+    const size_t query_blocks = allocation.live_blocks;
+
+    history_match_t matches[4];
+    ssize_t count = 0;
+    bool filtered = false;
+    size_t query_allocations = 0;
+    for (size_t fail = 0; fail <= query_allocations; ++fail) {
+        reset_measurements();
+        allocation.fail_at = fail;
+        const bool found = history_snapshot_fuzzy_search(history, &query_snapshot, "first tag::one",
+                                                         matches, 4, &count, &filtered, false);
+        allocation.fail_at = 0;
+        if (fail == 0) {
+            query_allocations = allocation.attempts;
+            CHECK(query_allocations > 0 && found && filtered && count == 1);
+            CHECK(strcmp(history_snapshot_get(&query_snapshot, matches[0].hidx)->command,
+                         "first command") == 0);
+        } else {
+            CHECK(!found && !filtered && count == 0);
+        }
+        CHECK(allocation.live_blocks == query_blocks);
+    }
+    history_snapshot_free(history, &query_snapshot);
+    history_free(history);
+    CHECK(remove(filename) == 0);
+    CHECK(remove("./isocline_optimization_history_failures.log.lock") == 0);
+    return true;
+}
+
+static bool test_history_write_allocation_failures(void) {
+    const char* filename = "./isocline_optimization_history_write_failures.log";
+    const char original[] =
+        "# note=old%20one%2F%25\nfirst command\n"
+        "# note=old%20two%2F%25\nsecond command\n";
+    const char appended[] = "# note=new%20value%2F%25\nthird\\ncommand \\x233\n";
+    const ic_history_metadata_t metadata[] = {{"note", "new value/%"}};
+    size_t attempts = 0;
+    for (size_t fail = 0; fail <= attempts; ++fail) {
+        FILE* file = fopen(filename, "w");
+        CHECK(file != NULL && fputs(original, file) >= 0);
+        CHECK(fclose(file) == 0);
+        history_t* history = history_new(&allocator);
+        CHECK(history != NULL);
+        history_load_from(history, filename, 16);
+
+        reset_measurements();
+        allocation.fail_at = fail;
+        const bool pushed = history_push_with_metadata(history, "third\ncommand #3", metadata, 1);
+        allocation.fail_at = 0;
+        if (fail == 0) {
+            attempts = allocation.attempts;
+            CHECK(attempts > 0);
+        }
+        history_free(history);
+        CHECK(pushed == (fail == 0) && allocation.live_blocks == 0);
+
+        char contents[sizeof(original) + sizeof(appended)] = {0};
+        file = fopen(filename, "r");
+        CHECK(file != NULL);
+        const size_t size = fread(contents, 1, sizeof(contents), file);
+        CHECK(feof(file) && !ferror(file));
+        CHECK(fclose(file) == 0);
+        CHECK(size == strlen(original) + (pushed ? strlen(appended) : 0));
+        CHECK(memcmp(contents, original, strlen(original)) == 0);
+        CHECK(strcmp(contents + strlen(original), pushed ? appended : "") == 0);
+    }
+    CHECK(remove(filename) == 0);
+    CHECK(remove("./isocline_optimization_history_write_failures.log.lock") == 0);
+    return true;
+}
+
+static bool file_matches_text(const char* filename, const char* text) {
+    FILE* file = fopen(filename, "r");
+    if (file == NULL) {
+        return false;
+    }
+    while (*text != 0 && fgetc(file) == (unsigned char)*text) {
+        ++text;
+    }
+    const bool matches = *text == 0 && fgetc(file) == EOF && !ferror(file);
+    return fclose(file) == 0 && matches;
+}
+
+static bool test_history_update_allocation_failures(void) {
+    const char* filename = "./isocline_optimization_history_update_failures.log";
+    const char original[] =
+        "# tag=first frequency=1 timestamp=100\nfirst command\n"
+        "# tag=last%20value frequency=2 timestamp=200\nlast command\n";
+    const char updated[] =
+        "# tag=first frequency=1 timestamp=100\nfirst command\n"
+        "# tag=last%20value frequency=2 timestamp=200\nupdated\\ncommand\n";
+    size_t update_allocations = 0;
+    for (size_t fail = 0; fail <= update_allocations; ++fail) {
+        FILE* file = fopen(filename, "w");
+        CHECK(file != NULL && fputs(original, file) >= 0);
+        CHECK(fclose(file) == 0);
+        history_t* history = history_new(&allocator);
+        CHECK(history != NULL);
+        history_load_from(history, filename, 16);
+
+        reset_measurements();
+        allocation.fail_at = fail;
+        const bool changed = history_update(history, "updated\ncommand");
+        allocation.fail_at = 0;
+        if (fail == 0) {
+            update_allocations = allocation.attempts;
+            CHECK(update_allocations > 0 && changed);
+            history_free(history);
+            CHECK(allocation.live_blocks == 0);
+            CHECK(file_matches_text(filename, updated));
+            continue;
+        }
+
+        CHECK(!changed);
+        history_free(history);
+        CHECK(allocation.live_blocks == 0);
+
+        CHECK(file_matches_text(filename, original));
+
+        history = history_new(&allocator);
+        CHECK(history != NULL);
+        history_load_from(history, filename, 16);
+        CHECK(history_update(history, "updated\ncommand"));
+        history_free(history);
+        CHECK(allocation.live_blocks == 0);
+        CHECK(file_matches_text(filename, updated));
+    }
+    CHECK(remove(filename) == 0);
+    CHECK(remove("./isocline_optimization_history_update_failures.log.lock") == 0);
+    return true;
+}
+
 static bool test_history_cache_invalidation(void) {
     const char* filename = "./isocline_optimization_invalidation.log";
     (void)remove(filename);
@@ -702,6 +1196,8 @@ int main(void) {
         const char* name;
         bool (*run)(void);
     } tests[] = {
+        {"options_without_environment_memory", test_options_without_environment_memory},
+        {"key_binding_profile_allocation_failure", test_key_binding_profile_allocation_failure},
         {"large_completions", test_large_completions},
         {"completion_edge_cases_and_budget", test_completion_edge_cases_and_budget},
         {"completion_allocation_failures", test_completion_allocation_failures},
@@ -709,12 +1205,18 @@ int main(void) {
         {"undo_randomized_roundtrips", test_undo_randomized_roundtrips},
         {"undo_allocation_failures", test_undo_allocation_failures},
         {"stringbuf_growth_and_failure", test_stringbuf_growth_and_failure},
+        {"stringbuf_replace_and_conversion_contracts",
+         test_stringbuf_replace_and_conversion_contracts},
         {"ascii_and_unicode_widths", test_ascii_and_unicode_widths},
         {"wrapped_ascii_layout", test_wrapped_ascii_layout},
         {"history_cache_reuse", test_history_cache_reuse},
+        {"history_snapshot_allocation_failures", test_history_snapshot_allocation_failures},
+        {"history_write_allocation_failures", test_history_write_allocation_failures},
+        {"history_update_allocation_failures", test_history_update_allocation_failures},
         {"history_cache_invalidation", test_history_cache_invalidation},
         {"option_updates_survive_allocation_failure",
          test_option_updates_survive_allocation_failure},
+        {"line_count_limits", test_line_count_limits},
     };
     for (size_t i = 0; i < sizeof(tests) / sizeof(tests[0]); ++i) {
         reset_measurements();

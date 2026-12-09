@@ -645,7 +645,7 @@ ic_private char* ic_editline(ic_env_t* env, const char* prompt_text,
 // capture the current edit state
 static bool editor_capture(editor_t* eb, editstate_t** es) {
     if (!eb->disable_undo) {
-        return editstate_capture(eb->mem, es, sbuf_string(eb->input), eb->pos);
+        return editstate_capture(eb->mem, es, sbuf_string(eb->input), sbuf_len(eb->input), eb->pos);
     }
     return false;
 }
@@ -2332,11 +2332,12 @@ static void edit_clear_with_prompt_prefix(ic_env_t* env, editor_t* eb,
     term_attr_reset(env->term);
     term_start_of_line(env->term);
     term_up(env->term, prompt_prefix_lines + cursor_row);
-    for (ssize_t i = 0; i < total_rows; ++i) {
+    term_clear_line(env->term);
+    for (ssize_t i = 1; i < total_rows; ++i) {
+        term_down(env->term, 1);
         term_clear_line(env->term);
-        term_writeln(env->term, "");
     }
-    term_up(env->term, total_rows);
+    term_up(env->term, total_rows - 1);
 }
 
 static void edit_clear_for_redraw(ic_env_t* env, editor_t* eb, ssize_t prefix_lines) {

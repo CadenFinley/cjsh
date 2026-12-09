@@ -164,7 +164,8 @@ large total nor a passing summary is a substitute for relevant regression covera
 
 ## Runtime line coverage
 
-CI measures executable lines under `cjsh-core/` and `cjsh-isocline/` with Apple Clang on macOS.
+CI measures executable lines under `cjsh-core/` and `cjsh-isocline/` with LLVM 23 on macOS.
+Single-byte coverage records which lines run in both the parent and child after `fork()`.
 CI compares the measured percentage with the whole percentage in [coverage-floor.txt](coverage-floor.txt).
 
 - CI fails if LLVM reports no executable lines or coverage falls below the floor.
@@ -175,7 +176,9 @@ To reproduce the check on macOS, prepare the pinned Oils and yash checkouts as d
 Run these commands from the repository root.
 
 ```sh
-cmake --preset coverage \
+brew install llvm@23
+export PATH="$(brew --prefix llvm@23)/bin:$PATH"
+cmake --fresh --preset coverage \
   -DCJSH_OILS_SPEC_DIR="$PWD/build/conformance/oils" \
   -DCJSH_YASH_SRC_DIR="$PWD/build/conformance/yash"
 cmake --build --preset coverage --parallel

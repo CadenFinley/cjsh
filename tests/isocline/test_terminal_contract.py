@@ -30,6 +30,7 @@
 import os
 from pathlib import Path
 import signal
+import subprocess
 import sys
 import tempfile
 import termios
@@ -100,10 +101,20 @@ class TerminalContractTests(unittest.TestCase):
                     ],
                 )
 
+    def test_initial_dimensions_from_environment(self):
+        for columns, lines, size in (("92", "37", "92 x 37"), ("92px", "37x", "80 x 25")):
+            with self.subTest(columns=columns, lines=lines):
+                result = subprocess.run(
+                    [self.binary, "dimensions"], env={**os.environ, "COLUMNS": columns, "LINES": lines},
+                    stdin=subprocess.DEVNULL, capture_output=True, text=True, check=True,
+                )
+                self.assertEqual(result.stdout.strip(), size)
+
     def test_key_and_mouse_escape_sequences(self):
         session = self.start("keys")
         self.assertEqual(session.wait_for_exit(), 0, bytes(session.output))
         self.assertIn(b"KEYS:1", session.output)
+        self.assertIn(b"UTF8:1", session.output)
 
     def test_graphic_rendition_and_attribute_edits(self):
         session = self.start("attributes")

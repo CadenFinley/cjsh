@@ -36,6 +36,7 @@ echo "Test: printf comprehensive..."
 
 TESTS_PASSED=0
 TESTS_FAILED=0
+TESTS_SKIPPED=0
 
 pass_test() {
     echo "PASS: $1"
@@ -80,10 +81,35 @@ check_printf 'printf hexadecimal floats preserve values in both cases' \
     '1.50|2.25'
 check_printf 'printf omits a negative positional precision' \
     "printf '[%1\$*2\$.*3\$s]' abc 6 -1" '[   abc]'
+check_printf 'printf combines positional width and precision' \
+    "printf '[%3\$*1\$.*2\$s][%3\$*1\$.2s]' 6 2 abcdef" '[    ab][    ab]'
+check_printf 'printf formats floats with positional precision' \
+    "LC_ALL=C; printf '[%3\$*1\$.*2\$f]' 9 2 1.03125" '[     1.03]'
+check_printf 'printf converts quoted characters to signed, unsigned and floating values' \
+    "printf '%d/%u/%.0f' '\"Q' '\"Q' '\"Q'" '81/81/81'
+check_printf 'printf gives a bare quote the numeric value zero' \
+    "printf '%d/%u/%.0f' '\"' '\"' '\"'" '0/0/0'
+utf8_locale=$(locale -a | awk 'tolower($0) ~ /^(en_us|c)\.utf-?8$/ { print; exit }')
+if [ -n "$utf8_locale" ]; then
+    LC_ALL="$utf8_locale" check_printf 'printf converts a complete UTF-8 character' \
+        "printf '%d/%u/%.0f' '\"é' '\"é' '\"é'" '233/233/233'
+fi
 
 PRINTF_ERROR=$(mktemp) || exit 1
 trap 'rm "$PRINTF_ERROR"' EXIT
 trap 'exit 1' INT TERM
+if [ "$CJSH_TEST_SANITIZERS" = 1 ]; then
+    echo "SKIP: printf descriptor exhaustion under sanitizers"
+    TESTS_SKIPPED=$((TESTS_SKIPPED + 1))
+else
+    output=$("$CJSH_PATH" --no-config -c 'value=saved; ulimit -n 3 || exit 2
+        printf -v value changed; status=$?; echo "$status:$value"' 2>"$PRINTF_ERROR")
+    if [ "$output" = "1:saved" ] && grep -Fq 'cannot capture formatted output' "$PRINTF_ERROR"; then
+        pass_test "printf preserves the variable after a capture failure"
+    else
+        fail_test "unexpected printf capture result '$output' with errors '$(cat "$PRINTF_ERROR")'"
+    fi
+fi
 while IFS='|' read -r script diagnostic; do
     status=0
     output=$("$CJSH_PATH" --secure -c "$script" 2>"$PRINTF_ERROR") || status=$?
@@ -381,6 +407,7 @@ echo ""
 echo "Printf Comprehensive Tests Summary:"
 echo "Passed: $TESTS_PASSED"
 echo "Failed: $TESTS_FAILED"
+echo "Skipped: $TESTS_SKIPPED"
 if [ $TESTS_FAILED -eq 0 ]; then
     echo "PASS"
     exit 0

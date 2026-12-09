@@ -101,6 +101,24 @@ class HistoryExpansionTests(unittest.TestCase):
         self.expansion(session, "!!", "echo ONLY", "ONLY\n")
         self.assertEqual(self.records(), ["echo ONLY"])
 
+    def test_cancel_history_search_preserves_typed_command(self):
+        session = self.session()
+        self.command(session, "echo OLDER")
+
+        start = len(session.output)
+        session.write(b"echo PRESERVED")
+        session.write(b"\x12")
+        session.wait_for_normalized(b"No matches - showing available history", start)
+        session.write(b"\x1b")
+        session.pump(0.5)
+        session.write(b"\r")
+        session.wait_for_prompt(start, command_completed=True)
+
+        segment = bytes(session.output[start:])
+        execution = segment.split(COMMAND_OUTPUT_START, 1)[1].split(COMMAND_OUTPUT_END, 1)[0]
+        self.assertEqual(normalize_terminal_output(execution).decode(), "PRESERVED\n")
+        self.assertEqual(self.records(), ["echo OLDER", "echo PRESERVED"])
+
     def test_echo_double_bang_uses_latest_command(self):
         session = self.session()
         self.command(session, "echo OLDER")

@@ -27,7 +27,6 @@
 */
 
 #include "builtin_option_parser.h"
-#include <algorithm>
 
 #include <cstddef>
 #include <functional>
@@ -115,20 +114,6 @@ bool builtin_parse_short_options(const std::vector<std::string>& args, size_t& s
                                  const std::string& command_name,
                                  const std::function<bool(char)>& handle_option, bool) {
     std::vector<BuiltinParsedShortOption> parsed_options;
-    const bool ok = builtin_parse_short_options_ex(
+    return builtin_parse_short_options_ex(
         args, start_index, command_name, handle_option, [](char) { return false; }, parsed_options);
-    if (!ok) {
-        return false;
-    }
-
-    return std::all_of(parsed_options.begin(), parsed_options.end(), [&](const auto& option) {
-        if (!handle_option(option.option)) {
-            print_error({ErrorType::INVALID_ARGUMENT,
-                         command_name,
-                         "invalid option: -" + std::string(1, option.option),
-                         {}});
-            return false;
-        }
-        return true;
-    });
 }

@@ -37,6 +37,8 @@ struct ic_env_s;
 
 typedef struct ic_env_s ic_env_t;
 
+ic_private alloc_t ic_default_allocator(void);
+
 // Shared helper used by the environment initializer and public setters
 // to update the prompt and continuation prompt markers consistently.
 ic_private void ic_env_apply_prompt_markers(ic_env_t* env, const char* prompt_marker,

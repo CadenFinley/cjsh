@@ -47,6 +47,18 @@ fail_test() {
     TESTS_FAILED=$((TESTS_FAILED + 1))
 }
 
+for name in break cd command continue eval exit fc generate-completions getopts hash \
+        history hook local pwd read readonly return source . type umask version which; do
+    if OUT=$("$CJSH_PATH" --no-config -c 'builtin "$1" --help' cjsh "$name"); then
+        case $OUT in
+            "Usage: $name"|"Usage: $name"[[:space:]]*) pass_test "$name --help" ;;
+            *) fail_test "$name --help printed unexpected usage: $OUT" ;;
+        esac
+    else
+        fail_test "$name --help returned an error"
+    fi
+done
+
 OUT=$("$CJSH_PATH" -c "echo 'hello world'")
 if [ "$OUT" != "hello world" ]; then
     fail_test "echo builtin (got '$OUT')"
@@ -99,6 +111,30 @@ if [ -z "$OUT" ]; then
     exit 1
 else
     pass_test "pwd builtin"
+fi
+
+OUT=$("$CJSH_PATH" -c 'pwd --physical')
+if [ "$OUT" = "$(pwd -P)" ]; then
+    pass_test "pwd --physical selects the physical directory"
+else
+    fail_test "pwd --physical (got '$OUT')"
+    exit 1
+fi
+
+OUT=$("$CJSH_PATH" -c 'pwd --')
+if [ "$OUT" = "$(pwd)" ]; then
+    pass_test "pwd -- ends option parsing"
+else
+    fail_test "pwd -- (got '$OUT')"
+    exit 1
+fi
+
+OUT=$("$CJSH_PATH" -c 'eval --')
+if [ $? -eq 0 ] && [ -z "$OUT" ]; then
+    pass_test "eval -- with no operands succeeds"
+else
+    fail_test "eval -- with no operands (got '$OUT')"
+    exit 1
 fi
 
 "$CJSH_PATH" -c "cd /tmp && pwd" >/dev/null
@@ -158,6 +194,16 @@ if [ "$OUT" != "sourced" ]; then
     exit 1
 else
     pass_test "source (.) builtin"
+fi
+
+OUT=$("$CJSH_PATH" -c 'source' 2>&1)
+STATUS=$?
+if [ "$STATUS" -ne 0 ] && echo "$OUT" | grep -q 'missing file operand'; then
+    pass_test "source requires a file operand"
+else
+    fail_test "source without operand (status=$STATUS, out='$OUT')"
+    rm -f "$SOURCE_RETURN_FILE"
+    exit 1
 fi
 printf '%s\n' 'echo before-return' 'return 7' 'echo after-return' > "$SOURCE_RETURN_FILE"
 OUT=$(
@@ -830,6 +876,8 @@ history-preview|2|history-preview is set to 2.
 history-preview|on|history-preview is set to on.
 history-preview|off|history-preview is set to off.
 completion-preview|2|completion-preview is set to 2.
+completion-case|case-sensitive|Completion case sensitivity is currently enabled.
+completion-case|case-insensitive|Completion case sensitivity is currently disabled.
 line-numbers|relative|enabled (relative numbering).
 line-numbers|absolute|enabled (absolute numbering).
 line-numbers|off|Line numbers are currently disabled.
@@ -862,6 +910,21 @@ prompt-refresh|2|The prompt refreshes every 2 seconds.
 prompt-refresh|off|Live prompt refresh is disabled.
 EOF
 
+while IFS='|' read -r setting value expected; do
+    if OUT=$("$CJSH_PATH" --no-config -c "cjshopt $setting $value >/dev/null && cjshopt $setting --help") &&
+        printf '%s\n' "$OUT" | grep -Fq "$expected"; then
+        pass_test "cjshopt $setting help shows the selected value"
+    else
+        fail_test "cjshopt $setting help omitted '$expected' (got '$OUT')"
+    fi
+done <<'EOF'
+completion-case|case-sensitive|Current: enabled
+exit-confirmation|never|Current: never (never confirm exit requests).
+menu-highlighting|none|Current: none
+status-hints|normal|Current: normal
+status-line-callback|off|Status-line callback is currently disabled.
+EOF
+
 while IFS='|' read -r options diagnostic; do
     OUT=$("$CJSH_PATH" --no-config -c "cjshopt $options" 2>&1)
     if [ "$?" -eq 1 ] && printf '%s\n' "$OUT" | grep -Fq -- "$diagnostic"; then
@@ -872,17 +935,24 @@ while IFS='|' read -r options diagnostic; do
 done <<'EOF'
 history-preview|Missing preview setting
 history-preview -1|Specify off or a supported positive line count
+line-numbers|Missing option argument
 line-numbers invalid|Unknown option
 menu-highlighting invalid|Unknown option
 status-hints invalid|Unknown option
 mouse-clicking invalid|Unknown option
 hint-delay -1|expected a non-negative integer
+hint-delay|Missing delay value
 multiline-start-lines 0|expected a positive integer
+multiline-start-lines|Missing line count
 multiline-bottom-lines -1|expected a non-negative integer
+multiline-bottom-lines|Missing line count
 exit-confirmation invalid|Unknown option
 auto-tab on extra|Too many arguments provided
 idle-timeout -1|Timeout must be a positive whole number
+idle-timeout|Missing timeout value
 prompt-refresh -1|Interval must be a positive whole number
+prompt-refresh|Missing interval value
+mouse-clicking|Missing option argument
 status-line-callback invalid-name|Invalid function name
 EOF
 
@@ -896,10 +966,11 @@ if OUT=$("$CJSH_PATH" --no-config -c "
     cjshopt status-line-callback off >/dev/null &&
     cjshopt status-line-callback status &&
     cjshopt status-hints transient >/dev/null &&
+    cjshopt status-hints transient &&
     cjshopt status-hints status
 " 2>&1); then
     case "$OUT" in
-        *"currently 'status_fixture'."*"callback output is hidden."*"callback is currently disabled."*"the banner stays hidden."*)
+        *"currently 'status_fixture'."*"callback output is hidden."*"callback is currently disabled."*"Status hints stay hidden"*"the banner stays hidden."*)
             pass_test "Status callbacks and hints respect the status-line setting" ;;
         *) fail_test "Status-line settings reported '$OUT'" ;;
     esac

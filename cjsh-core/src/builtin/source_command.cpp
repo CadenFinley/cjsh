@@ -50,7 +50,7 @@ int source_command(const std::vector<std::string>& args) {
     const bool invoked_as_source = !args.empty() && args[0] == "source";
     const std::string command_name = invoked_as_source ? "source" : ".";
     if (builtin_handle_help(args,
-                            {"Usage: " + command_name + " FILE",
+                            {"Usage: " + command_name + " [--] FILE [ARG ...]",
                              "Execute commands from FILE in the current shell environment."})) {
         return 0;
     }
@@ -62,9 +62,10 @@ int source_command(const std::vector<std::string>& args) {
                      {}});
         return 1;
     }
-    if (args.size() < 2) {
+    const size_t file_index = args.size() > 1 && args[1] == "--" ? 2 : 1;
+    if (args.size() <= file_index) {
         print_error({ErrorType::INVALID_ARGUMENT, command_name, "missing file operand", {}});
-        return posix_special_builtin_error(1);
+        return posix_special_builtin_error(2);
     }
 
     if (!shell) {
@@ -73,8 +74,9 @@ int source_command(const std::vector<std::string>& args) {
     }
 
     std::error_code status_ec;
-    std::filesystem::path target_path(args[1]);
-    if (args[1].find('/') == std::string::npos) {
+    const std::string& filename = args[file_index];
+    std::filesystem::path target_path(filename);
+    if (filename.find('/') == std::string::npos) {
         const std::string path = cjsh_env::get_shell_variable_value("PATH");
         size_t start = 0;
         std::filesystem::path path_target;
@@ -82,7 +84,7 @@ int source_command(const std::vector<std::string>& args) {
             const auto end = path.find(':', start);
             auto candidate = std::filesystem::path(
                                  path.substr(start, end == std::string::npos ? end : end - start)) /
-                             args[1];
+                             filename;
             if (access(candidate.c_str(), R_OK) == 0 &&
                 !std::filesystem::is_directory(candidate, status_ec)) {
                 path_target = std::move(candidate);
@@ -101,19 +103,19 @@ int source_command(const std::vector<std::string>& args) {
     }
     if (config::is_posix_mode() &&
         (target_path.empty() || access(target_path.c_str(), R_OK) != 0)) {
-        print_error({ErrorType::FILE_NOT_FOUND, command_name, "cannot read file: " + args[1], {}});
+        print_error({ErrorType::FILE_NOT_FOUND, command_name, "cannot read file: " + filename, {}});
         return posix_special_builtin_error(1);
     }
     if (std::filesystem::exists(target_path, status_ec) &&
         std::filesystem::is_directory(target_path, status_ec)) {
-        print_error({ErrorType::RUNTIME_ERROR, command_name, "is a directory: " + args[1], {}});
+        print_error({ErrorType::RUNTIME_ERROR, command_name, "is a directory: " + filename, {}});
         return posix_special_builtin_error(1);
     }
 
-    if (args.size() == 2) {
+    if (args.size() == file_index + 1) {
         return shell->execute_script_file(target_path);
     }
     flags::ScopedPositionalParameters positional_params(
-        std::vector<std::string>(args.begin() + 2, args.end()));
+        std::vector<std::string>(args.begin() + file_index + 1, args.end()));
     return shell->execute_script_file(target_path);
 }

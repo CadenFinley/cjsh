@@ -26,17 +26,105 @@
   SOFTWARE.
 */
 
+#include <sys/wait.h>
+#include <unistd.h>
+#include <cerrno>
 #include <cstdio>
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "builtin_option_parser.h"
+#include "command_command.h"
+#include "eval_command.h"
+#include "runtime_commands.h"
 #include "shell.h"
+#include "shell_dialect.h"
+#include "source_command.h"
 #include "test_support.h"
 
 std::unique_ptr<Shell> shell;
+
+static std::pair<int, std::string> run_null_shell_guard(int (*command)()) {
+    int output[2];
+    if (pipe(output) != 0) {
+        return {-1, {}};
+    }
+    const pid_t child = fork();
+    if (child < 0) {
+        close(output[0]);
+        close(output[1]);
+        return {-1, {}};
+    }
+    if (child == 0) {
+        close(output[0]);
+        if (dup2(output[1], STDERR_FILENO) < 0) {
+            _exit(126);
+        }
+        close(output[1]);
+        _exit(100 + command());
+    }
+    close(output[1]);
+    std::string text;
+    char buffer[256];
+    ssize_t count;
+    do {
+        count = read(output[0], buffer, sizeof(buffer));
+        if (count > 0) {
+            text.append(buffer, count);
+        }
+    } while (count > 0 || (count < 0 && errno == EINTR));
+    close(output[0]);
+    int status = -1;
+    pid_t waited;
+    do {
+        waited = waitpid(child, &status, 0);
+    } while (waited < 0 && errno == EINTR);
+    return {count == 0 && waited == child && WIFEXITED(status) ? WEXITSTATUS(status) : -1, text};
+}
+
+static void test_null_shell_builtin_guards(test_support::Counts& counts) {
+    auto check = [&](const std::string& name, int (*command)()) {
+        const auto [status, diagnostic] = run_null_shell_guard(command);
+        counts.check(status == 1 &&
+                     diagnostic ==
+                         "cjsh: " + name + ": fatal error: shell not initialized properly\n");
+    };
+    check("command", [] { return command_command({"command", "echo"}, nullptr); });
+    check("eval", [] { return eval_command({"eval", "echo"}, nullptr); });
+    check("source", [] { return source_command({"source", "file"}); });
+}
+
+static void test_runtime_command_dispatch(test_support::Counts& counts) {
+    const auto previous_dialect = config::shell_dialect();
+    const bool empty_args_fail = runtime_commands::execute_runtime_command({}, nullptr) == 1;
+    const bool non_runtime_name_fails =
+        runtime_commands::execute_runtime_command({"echo"}, nullptr) == 1;
+
+    config::set_shell_dialect(config::ShellDialect::Cjsh);
+    const bool native_recognition = !runtime_commands::is_runtime_command_name("[[") &&
+                                    !runtime_commands::is_runtime_command_name("echo");
+    config::set_shell_dialect(config::ShellDialect::Posix);
+    const bool posix_recognition = runtime_commands::is_runtime_command_name("[[") &&
+                                   !runtime_commands::is_runtime_command_name("echo");
+    config::set_shell_dialect(previous_dialect);
+
+    if (!counts.check(empty_args_fail)) {
+        (void)std::fprintf(stderr, "[FAIL] empty runtime command arguments should return 1\n");
+    }
+    if (!counts.check(non_runtime_name_fails)) {
+        (void)std::fprintf(stderr, "[FAIL] a non-runtime command should return 1\n");
+    }
+    if (!counts.check(native_recognition)) {
+        (void)std::fprintf(stderr,
+                           "[FAIL] native mode should not recognize [[ as a runtime command\n");
+    }
+    if (!counts.check(posix_recognition)) {
+        (void)std::fprintf(stderr, "[FAIL] POSIX mode should recognize [[ as a runtime command\n");
+    }
+}
 
 struct OptionCase {
     const char* name;
@@ -48,6 +136,8 @@ struct OptionCase {
 };
 
 bool run_test(test_support::Counts& counts) {
+    test_null_shell_builtin_guards(counts);
+    test_runtime_command_dispatch(counts);
     const std::vector<OptionCase> cases = {
         {"cluster", {"cmd", "-ab", "tail"}, true, 2, {{'a', {}}, {'b', {}}}},
         {"inline value", {"cmd", "-avalue", "tail"}, true, 2, {{'a', {}}, {'v', "alue"}}},
@@ -78,6 +168,17 @@ bool run_test(test_support::Counts& counts) {
         if (!counts.check(matches)) {
             (void)std::fprintf(stderr, "[FAIL] builtin option case: %s\n", test.name);
         }
+    }
+
+    size_t first_operand = 0;
+    std::string handled;
+    const bool accepted = builtin_parse_short_options({"cmd", "-aba", "--", "-b"}, first_operand,
+                                                      "test", [&](char option) {
+                                                          handled.push_back(option);
+                                                          return valid(option);
+                                                      });
+    if (!counts.check(accepted && handled == "aba" && first_operand == 3)) {
+        (void)std::fprintf(stderr, "[FAIL] handle each short option once in argument order\n");
     }
 
     const std::vector<std::string> timed_args = {"cmd", "-ab", "tail"};

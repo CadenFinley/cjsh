@@ -354,14 +354,6 @@ static void history_list_remove_at(history_t* h, history_list_t* list, ssize_t i
     list->entries[list->count].metadata_capacity = 0;
 }
 
-static bool history_write_successful(int result) {
-    if (result < 0) {
-        debug_msg("history: stream write failed\n");
-        return false;
-    }
-    return true;
-}
-
 static bool history_close_stream(FILE* f) {
     if (f == NULL) {
         return true;
@@ -1188,96 +1180,58 @@ static void history_query_filters_free(history_t* h, history_query_filter_t* fil
     mem_free(h->mem, filters);
 }
 
-static bool history_query_filters_append(history_t* h, history_query_filter_t** filters,
-                                         size_t* count, size_t* capacity, char* key, char* value) {
-    if (h == NULL || filters == NULL || count == NULL || capacity == NULL || key == NULL) {
-        return false;
-    }
-    if (!history_metadata_key_valid(key)) {
-        mem_free(h->mem, key);
-        mem_free(h->mem, value);
-        return false;
-    }
-    if (value == NULL) {
-        value = mem_strdup(h->mem, "");
-        if (value == NULL) {
-            mem_free(h->mem, key);
-            return false;
-        }
-    }
-    if (*count >= *capacity) {
-        size_t new_capacity = (*capacity == 0 ? 4 : *capacity * 2);
-        history_query_filter_t* resized =
-            mem_realloc_tp(h->mem, history_query_filter_t, *filters, (ssize_t)new_capacity);
-        if (resized == NULL) {
-            mem_free(h->mem, key);
-            mem_free(h->mem, value);
-            return false;
-        }
-        *filters = resized;
-        *capacity = new_capacity;
-    }
-    (*filters)[*count].key = key;
-    (*filters)[*count].value = value;
-    (*count)++;
-    return true;
-}
+typedef enum {
+    HISTORY_QUERY_TEXT,
+    HISTORY_QUERY_METADATA,
+    HISTORY_QUERY_ERROR
+} history_query_token_t;
 
-static bool history_parse_metadata_filter_token(history_t* h, const char* token, size_t len,
-                                                history_query_filter_t** filters,
-                                                size_t* filter_count, size_t* filter_capacity) {
-    if (h == NULL || token == NULL || len == 0) {
-        return false;
-    }
-
+static history_query_token_t history_parse_metadata_filter_token(history_t* h, const char* token,
+                                                                 size_t len,
+                                                                 history_query_filter_t** filters,
+                                                                 size_t* count, size_t* capacity) {
+    const char* end = token + len;
+    const char* delimiter = memchr(token, '=', len);
+    size_t separator_length = 1;
     for (size_t i = 0; i + 1 < len; ++i) {
         if (token[i] == ':' && token[i + 1] == ':') {
-            if (i == 0) {
-                return false;
-            }
-            ssize_t key_len = (ssize_t)i;
-            const char* value_start = token + i + 2;
-            ssize_t value_len = (ssize_t)((token + len) - value_start);
-
-            if (value_len <= 0) {
-                // Recognized `key::` metadata query prefix; consume the token so it does not
-                // interfere with fuzzy command matching while the user continues typing.
-                return true;
-            }
-
-            char* key = mem_strndup(h->mem, token, key_len);
-            char* value = mem_strndup(h->mem, value_start, value_len);
-            if (key == NULL || value == NULL) {
-                mem_free(h->mem, key);
-                mem_free(h->mem, value);
-                return false;
-            }
-            return history_query_filters_append(h, filters, filter_count, filter_capacity, key,
-                                                value);
-        }
-    }
-
-    const char* delim = NULL;
-    for (size_t i = 0; i < len; ++i) {
-        if (token[i] == '=') {
-            delim = token + i;
+            delimiter = token + i;
+            separator_length = 2;
             break;
         }
     }
-    if (delim == NULL || delim == token || delim >= token + len - 1) {
-        return false;
+    if (delimiter == NULL || delimiter == token) {
+        return HISTORY_QUERY_TEXT;
     }
-
-    ssize_t key_len = (ssize_t)(delim - token);
-    ssize_t value_len = (ssize_t)((token + len) - (delim + 1));
-    char* key = mem_strndup(h->mem, token, key_len);
-    char* value = mem_strndup(h->mem, delim + 1, value_len);
-    if (key == NULL || value == NULL) {
-        mem_free(h->mem, key);
-        mem_free(h->mem, value);
-        return false;
+    const char* value = delimiter + separator_length;
+    if (value == end) {
+        // Ignore an unfinished key:: filter while the user types its value.
+        return separator_length == 2 ? HISTORY_QUERY_METADATA : HISTORY_QUERY_TEXT;
     }
-    return history_query_filters_append(h, filters, filter_count, filter_capacity, key, value);
+    const size_t key_length = (size_t)(delimiter - token);
+    if (memchr(token, '=', key_length) != NULL) {
+        return HISTORY_QUERY_TEXT;
+    }
+    if (*count == *capacity) {
+        size_t next_capacity = (*capacity == 0 ? 4 : *capacity * 2);
+        history_query_filter_t* resized =
+            mem_realloc_tp(h->mem, history_query_filter_t, *filters, (ssize_t)next_capacity);
+        if (resized == NULL) {
+            return HISTORY_QUERY_ERROR;
+        }
+        *filters = resized;
+        *capacity = next_capacity;
+    }
+    history_query_filter_t* filter = &(*filters)[*count];
+    filter->key = mem_strndup(h->mem, token, (ssize_t)key_length);
+    filter->value = mem_strndup(h->mem, value, (ssize_t)(end - value));
+    if (filter->key == NULL || filter->value == NULL) {
+        mem_free(h->mem, filter->key);
+        mem_free(h->mem, filter->value);
+        return HISTORY_QUERY_ERROR;
+    }
+    (*count)++;
+    return HISTORY_QUERY_METADATA;
 }
 
 static bool history_entry_matches_filters(const history_entry_t* entry,
@@ -1305,18 +1259,11 @@ ic_private bool history_snapshot_fuzzy_search(const history_t* h, const history_
     if (metadata_filter_applied) {
         *metadata_filter_applied = false;
     }
-
-    if (h == NULL || snap == NULL || query == NULL || matches == NULL || max_matches <= 0) {
-        if (match_count) {
-            *match_count = 0;
-        }
-        return false;
+    if (match_count) {
+        *match_count = 0;
     }
-
-    if (history_is_disabled(h)) {
-        if (match_count) {
-            *match_count = 0;
-        }
+    if (h == NULL || snap == NULL || query == NULL || matches == NULL || max_matches <= 0 ||
+        history_is_disabled(h)) {
         return false;
     }
 
@@ -1325,7 +1272,7 @@ ic_private bool history_snapshot_fuzzy_search(const history_t* h, const history_
     size_t filter_count = 0;
     size_t filter_capacity = 0;
     char* sanitized_query = NULL;
-    bool sanitized_available = false;
+    bool has_metadata_token = false;
     size_t sanitized_len = 0;
 
     ssize_t original_query_len = ic_strlen(query);
@@ -1335,7 +1282,6 @@ ic_private bool history_snapshot_fuzzy_search(const history_t* h, const history_
     sanitized_query = mem_malloc_tp_n(mutable_h->mem, char, (size_t)original_query_len + 1);
     if (sanitized_query != NULL) {
         sanitized_query[0] = '\0';
-        sanitized_available = true;
     }
 
     const char* cursor = query;
@@ -1354,12 +1300,20 @@ ic_private bool history_snapshot_fuzzy_search(const history_t* h, const history_
             break;
         }
 
-        if (history_parse_metadata_filter_token(mutable_h, token_start, token_len, &filters,
-                                                &filter_count, &filter_capacity)) {
+        history_query_token_t parsed = history_parse_metadata_filter_token(
+            mutable_h, token_start, token_len, &filters, &filter_count, &filter_capacity);
+        if (parsed == HISTORY_QUERY_ERROR ||
+            (parsed == HISTORY_QUERY_METADATA && sanitized_query == NULL)) {
+            history_query_filters_free(mutable_h, filters, filter_count);
+            mem_free(mutable_h->mem, sanitized_query);
+            return false;
+        }
+        if (parsed == HISTORY_QUERY_METADATA) {
+            has_metadata_token = true;
             continue;
         }
 
-        if (sanitized_available) {
+        if (sanitized_query != NULL) {
             if (sanitized_len > 0) {
                 sanitized_query[sanitized_len++] = ' ';
             }
@@ -1369,28 +1323,7 @@ ic_private bool history_snapshot_fuzzy_search(const history_t* h, const history_
         }
     }
 
-    if (!sanitized_available && filter_count > 0) {
-        sanitized_query = mem_malloc_tp_n(mutable_h->mem, char, 1);
-        if (sanitized_query != NULL) {
-            sanitized_query[0] = '\0';
-            sanitized_available = true;
-            sanitized_len = 0;
-        }
-    }
-
-    const char* effective_query = query;
-    if (filter_count > 0) {
-        if (sanitized_available && sanitized_query != NULL) {
-            sanitized_query[sanitized_len] = '\0';
-            effective_query = sanitized_query;
-        } else {
-            effective_query = "";
-        }
-    }
-
-    if (effective_query == NULL) {
-        effective_query = "";
-    }
+    const char* effective_query = has_metadata_token ? sanitized_query : query;
 
     if (filter_count > 0 && metadata_filter_applied != NULL) {
         *metadata_filter_applied = true;
@@ -1655,102 +1588,78 @@ ic_public bool ic_history_decode_entry(const char* encoded, size_t encoded_lengt
     return true;
 }
 
-static char* history_read_entry(history_t* h, FILE* f, stringbuf_t* sbuf) {
+// A malformed escape skips the entry. A read or allocation failure stops the snapshot.
+static bool history_read_entry(history_t* h, FILE* f, stringbuf_t* sbuf, char** command) {
     sbuf_clear(sbuf);
     history_decoder_t decoder = {HISTORY_DECODE_TEXT, 0};
-    while (true) {
-        int c = fgetc(f);
-        if (c == EOF) {
-            if (ferror(f) || decoder.state != HISTORY_DECODE_TEXT) {
-                return NULL;
-            }
-            break;
-        }
-        if (c == '\n' && decoder.state == HISTORY_DECODE_TEXT) {
-            break;
+    bool valid = true;
+    int c;
+    while ((c = fgetc(f)) != EOF && c != '\n') {
+        if (!valid) {
+            continue;
         }
         char value = 0;
         bool emit = false;
-        if (!history_decode_byte(&decoder, (unsigned char)c, &value, &emit)) {
-            return NULL;
-        }
-        if (emit) {
-            (void)sbuf_append_char(sbuf, value);
-        }
-    }
-    if (sbuf_len(sbuf) == 0) {
-        return mem_strdup(h->mem, "");
-    }
-    return history_entry_dup_trimmed(h->mem, sbuf_string(sbuf));
-}
-
-static bool history_write_entry(const char* entry, FILE* f, stringbuf_t* sbuf) {
-    sbuf_clear(sbuf);
-
-    if (entry == NULL) {
-        return true;
-    }
-
-    if (*entry == '\0') {
-        return history_write_successful(fputc('\n', f));
-    }
-
-    while (*entry != 0) {
-        char c = *entry++;
-        if (c == '\\') {
-            (void)sbuf_append(sbuf, "\\\\");
-        } else if (c == '\n') {
-            (void)sbuf_append(sbuf, "\\n");
-        } else if (c == '\r') {
-            continue;
-        } else if (c == '\t') {
-            (void)sbuf_append(sbuf, "\\t");
-        } else if (c < ' ' || c > '~' || c == '#') {
-            char c1 = to_xdigit((uint8_t)c / 16);
-            char c2 = to_xdigit((uint8_t)c % 16);
-            (void)sbuf_append(sbuf, "\\x");
-            (void)sbuf_append_char(sbuf, c1);
-            (void)sbuf_append_char(sbuf, c2);
-        } else {
-            (void)sbuf_append_char(sbuf, c);
-        }
-    }
-
-    if (sbuf_len(sbuf) > 0) {
-        (void)sbuf_append(sbuf, "\n");
-        if (!history_write_successful(fputs(sbuf_string(sbuf), f))) {
+        valid = history_decode_byte(&decoder, (unsigned char)c, &value, &emit);
+        if (emit && value != '\0' && !sbuf_append_bytes(sbuf, (const uint8_t*)&value, 1)) {
             return false;
         }
     }
-    return true;
-}
-
-static bool history_metadata_write_escaped(stringbuf_t* sbuf, const char* value) {
-    if (sbuf == NULL) {
+    if (ferror(f)) {
         return false;
     }
-    if (value == NULL) {
+    if (!valid || decoder.state != HISTORY_DECODE_TEXT) {
         return true;
     }
-    for (const char* p = value; *p != '\0'; ++p) {
-        uint8_t c = (uint8_t)(*p);
-        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
-            c == '-' || c == '_' || c == '.' || c == '~') {
-            (void)sbuf_append_char(sbuf, (char)c);
-        } else {
-            (void)sbuf_append_char(sbuf, '%');
-            (void)sbuf_append_char(sbuf, to_xdigit((uint8_t)(c / 16)));
-            (void)sbuf_append_char(sbuf, to_xdigit((uint8_t)(c % 16)));
-        }
-    }
-    return true;
+    *command = history_entry_dup_trimmed(h->mem, sbuf_string(sbuf));
+    return *command != NULL;
 }
 
-static char* history_metadata_decode_escaped(history_t* h, const char* encoded) {
+static void history_write_entry(const char* entry, FILE* f) {
+    bool write_newline = (*entry == '\0');
+    for (; *entry != '\0'; entry++) {
+        const uint8_t c = (uint8_t)*entry;
+        if (c == '\r') {
+            continue;
+        }
+        write_newline = true;
+        if (c == '\\') {
+            (void)fputs("\\\\", f);
+        } else if (c == '\n') {
+            (void)fputs("\\n", f);
+        } else if (c == '\t') {
+            (void)fputs("\\t", f);
+        } else if (c < ' ' || c > '~' || c == '#') {
+            (void)fputs("\\x", f);
+            (void)fputc(to_xdigit(c / 16), f);
+            (void)fputc(to_xdigit(c % 16), f);
+        } else {
+            (void)fputc(c, f);
+        }
+    }
+    if (write_newline) {
+        (void)fputc('\n', f);
+    }
+}
+
+static void history_metadata_write_escaped(FILE* f, const char* value) {
+    for (const char* p = value; p != NULL && *p != '\0'; ++p) {
+        const uint8_t c = (uint8_t)*p;
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+            c == '-' || c == '_' || c == '.' || c == '~') {
+            (void)fputc(c, f);
+        } else {
+            (void)fputc('%', f);
+            (void)fputc(to_xdigit(c / 16), f);
+            (void)fputc(to_xdigit(c % 16), f);
+        }
+    }
+}
+
+static char* history_metadata_decode_escaped(history_t* h, const char* encoded, ssize_t len) {
     if (h == NULL || encoded == NULL) {
         return NULL;
     }
-    ssize_t len = (ssize_t)strlen(encoded);
     char* out = mem_malloc_tp_n(h->mem, char, len + 1);
     if (out == NULL) {
         return NULL;
@@ -1777,30 +1686,38 @@ static char* history_metadata_decode_escaped(history_t* h, const char* encoded) 
 static bool history_read_header_line(FILE* f, stringbuf_t* line) {
     const ssize_t max_header_length = 64 * 1024;
     sbuf_clear(line);
-    bool too_long = false;
+    bool discard_header = false;
     bool read_any = false;
     int c;
     while ((c = fgetc(f)) != EOF) {
         read_any = true;
-        if (!too_long) {
-            const ssize_t before = sbuf_len(line);
-            (void)sbuf_append_char(line, (char)c);
-            too_long = (sbuf_len(line) != before + 1 || sbuf_len(line) > max_header_length);
+        discard_header = discard_header || c == 0 || sbuf_len(line) >= max_header_length;
+        if (!discard_header) {
+            const uint8_t byte = (uint8_t)c;
+            if (!sbuf_append_bytes(line, &byte, 1)) {
+                return false;
+            }
         }
         if (c == '\n') {
             break;
         }
     }
-    if (too_long) {
+    if (discard_header) {
         sbuf_clear(line);
     }
     return read_any && !ferror(f);
 }
 
-static bool history_parse_metadata_header_line(history_t* h, history_entry_t* entry,
-                                               const char* header_line) {
+typedef enum {
+    HISTORY_HEADER_INVALID,
+    HISTORY_HEADER_VALID,
+    HISTORY_HEADER_ERROR
+} history_header_t;
+
+static history_header_t history_parse_metadata_header_line(history_t* h, history_entry_t* entry,
+                                                           const char* header_line) {
     if (h == NULL || entry == NULL || header_line == NULL) {
-        return false;
+        return HISTORY_HEADER_INVALID;
     }
 
     const char* cursor = header_line + 1;
@@ -1808,7 +1725,7 @@ static bool history_parse_metadata_header_line(history_t* h, history_entry_t* en
         cursor++;
     }
     if (*cursor == '\0' || *cursor == '\n' || *cursor == '\r') {
-        return false;
+        return HISTORY_HEADER_INVALID;
     }
 
     bool has_equals = false;
@@ -1823,7 +1740,7 @@ static bool history_parse_metadata_header_line(history_t* h, history_entry_t* en
     }
 
     if (!has_equals) {
-        return false;
+        return HISTORY_HEADER_INVALID;
     }
 
     const char* token = cursor;
@@ -1848,33 +1765,35 @@ static bool history_parse_metadata_header_line(history_t* h, history_entry_t* en
 
         if (equals > token && equals < token_end) {
             char* key = mem_strndup(h->mem, token, (ssize_t)(equals - token));
-            char* encoded_value =
-                mem_strndup(h->mem, equals + 1, (ssize_t)(token_end - equals - 1));
-            char* decoded =
-                history_metadata_decode_escaped(h, encoded_value == NULL ? "" : encoded_value);
-            mem_free(h->mem, encoded_value);
-            if (key != NULL && decoded != NULL) {
-                // the setter owns key and decoded, also when it fails.
-                (void)history_entry_set_metadata_owned(h, entry, key, decoded);
+            if (key == NULL) {
+                return HISTORY_HEADER_ERROR;
+            }
+            if (history_metadata_key_valid(key)) {
+                char* value =
+                    history_metadata_decode_escaped(h, equals + 1, token_end - equals - 1);
+                if (value == NULL) {
+                    mem_free(h->mem, key);
+                    return HISTORY_HEADER_ERROR;
+                }
+                if (!history_entry_set_metadata_owned(h, entry, key, value)) {
+                    return HISTORY_HEADER_ERROR;
+                }
             } else {
                 mem_free(h->mem, key);
-                mem_free(h->mem, decoded);
             }
         }
 
         token = token_end;
     }
-    return true;
+    return HISTORY_HEADER_VALID;
 }
 
-static bool history_write_record(const history_entry_t* entry, FILE* f, stringbuf_t* sbuf) {
+static bool history_write_record(const history_entry_t* entry, FILE* f) {
     if (entry == NULL || entry->command == NULL) {
         return true;
     }
 
-    sbuf_clear(sbuf);
-    (void)sbuf_append(sbuf, "#");
-
+    (void)fputc('#', f);
     bool wrote_metadata = false;
     for (ssize_t i = 0; i < entry->metadata_count; ++i) {
         const char* key = entry->metadata[i].key;
@@ -1882,35 +1801,20 @@ static bool history_write_record(const history_entry_t* entry, FILE* f, stringbu
             continue;
         }
         wrote_metadata = true;
-        (void)sbuf_append_char(sbuf, ' ');
-        (void)sbuf_append(sbuf, key);
-        (void)sbuf_append_char(sbuf, '=');
-        (void)history_metadata_write_escaped(
-            sbuf, entry->metadata[i].value == NULL ? "" : entry->metadata[i].value);
+        (void)fprintf(f, " %s=", key);
+        history_metadata_write_escaped(f, entry->metadata[i].value);
     }
     if (!wrote_metadata) {
-        (void)sbuf_append_char(sbuf, ' ');
-        (void)sbuf_append(sbuf, k_history_frequency_key);
-        (void)sbuf_append_char(sbuf, '=');
-        (void)sbuf_append(sbuf, "1");
-
-        char ts_buf[32];
-        int n = snprintf(ts_buf, sizeof(ts_buf), "%lld", (long long)time(NULL));
-        if (n <= 0 || n >= (int)sizeof(ts_buf)) {
-            return false;
-        }
-        (void)sbuf_append_char(sbuf, ' ');
-        (void)sbuf_append(sbuf, k_history_timestamp_key);
-        (void)sbuf_append_char(sbuf, '=');
-        (void)history_metadata_write_escaped(sbuf, ts_buf);
+        (void)fprintf(f, " %s=1 %s=%lld", k_history_frequency_key, k_history_timestamp_key,
+                      (long long)time(NULL));
     }
-    (void)sbuf_append_char(sbuf, '\n');
-
-    if (!history_write_successful(fputs(sbuf_string(sbuf), f))) {
+    (void)fputc('\n', f);
+    history_write_entry(entry->command, f);
+    if (ferror(f)) {
+        debug_msg("history: stream write failed\n");
         return false;
     }
-
-    return history_write_entry(entry->command, f, sbuf);
+    return true;
 }
 
 static bool history_collect_disk_entries(history_t* h, history_list_t* list, bool dedup) {
@@ -1989,17 +1893,19 @@ static bool history_collect_disk_entries(history_t* h, history_list_t* list, boo
                 success = false;
                 break;
             }
-            errno = 0;
             if (!history_read_header_line(f, header)) {
-                if (ferror(f) || !feof(f)) {
-                    success = false;
-                }
+                success = false;
                 break;
             }
 
-            if (sbuf_len(header) == 0 ||
-                !history_parse_metadata_header_line(h, &entry, sbuf_string(header))) {
+            if (sbuf_len(header) == 0) {
+                continue;
+            }
+            const history_header_t parsed =
+                history_parse_metadata_header_line(h, &entry, sbuf_string(header));
+            if (parsed != HISTORY_HEADER_VALID) {
                 history_entry_clear(h, &entry);
+                success = (parsed != HISTORY_HEADER_ERROR);
                 continue;
             }
             if (feof(f)) {  // a header at the end of the file has no command
@@ -2048,23 +1954,12 @@ static bool history_collect_disk_entries(history_t* h, history_list_t* list, boo
 
         clearerr(f);
 
-        char* command = history_read_entry(h, f, sbuf);
-        if (command == NULL) {
-            if (ferror(f)) {
-                history_entry_clear(h, &entry);
-                success = false;
-                break;
-            }
-            if (feof(f)) {
-                history_entry_clear(h, &entry);
-                break;
-            }
-            clearerr(f);
+        success = history_read_entry(h, f, sbuf, &entry.command);
+        if (!success || entry.command == NULL) {
             history_entry_clear(h, &entry);
             continue;
         }
 
-        entry.command = command;
         if (!history_entry_normalize_metadata(h, &entry, history_entry_frequency(&entry))) {
             history_entry_clear(h, &entry);
             history_list_free(h, list);
@@ -2239,14 +2134,9 @@ static bool history_write_all(const history_t* h, const history_list_t* list) {
     }
 #endif
     bool ok = f != NULL;
-    stringbuf_t* sbuf = sbuf_new(h->mem);
-    if (sbuf == NULL) {
-        ok = false;
-    }
     for (ssize_t i = 0; ok && i < list->count; i++) {
-        ok = history_write_record(&list->entries[i], f, sbuf);
+        ok = history_write_record(&list->entries[i], f);
     }
-    sbuf_free(sbuf);
     if (f != NULL) {
         if (fflush(f) != 0) {
             ok = false;

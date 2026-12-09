@@ -62,8 +62,18 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ### Fixed
 
+- Preserve a leading empty associative-array value when assigning `"${map[*]}"` to a variable.
+- Preserve wrapped manual page summaries and omit the separator from subcommand descriptions.
+- Preserve history commands and metadata when a read or write runs out of memory.
+- Preserve fuzzy history results while the user types a metadata filter such as `tag::`.
+- Skip an invalid history record without treating its remaining text as another command.
+- Preserve history expansion colors for substring searches and substitution modifiers in command arguments.
+
 - `ic_enable_beep()` now returns whether the terminal beep was enabled before the call.
 - Parse multi-parameter ANSI styles in terminal output and prompt markup. An empty ANSI style sequence resets the style.
+- Preserve terminal dimensions when `COLUMNS` or `LINES` contains trailing text.
+- Pass complete UTF-8 characters to token predicates when checking the start of a token.
+- Apply `printf` precision when a numbered argument supplies the field width.
 - Apply alignment, fill, and truncation options in prompt width markup.
 - `exec --` runs the command that follows `--`.
 - Rewrite the arithmetic evaluator to follow bash: compound bitwise and shift assignments, chained unary operators, the comma operator, `base#digits` constants, array elements, and variable values that are expressions now work. `x - -1` no longer decrements `x`. Invalid digits, operators, and operands are errors instead of silently ignored characters.

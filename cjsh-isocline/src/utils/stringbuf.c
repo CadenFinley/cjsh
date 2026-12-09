@@ -1220,45 +1220,40 @@ ic_public bool ic_char_is_nonwhite(const char* s, long len) {
     return !ic_char_is_white(s, len);
 }
 
-static bool parse_ssize_internal(const char* s, ssize_t* out, char** parsed_end) {
-    if (s == NULL || out == NULL) {
-        return false;
+static const char* parse_decimal_prefix(const char* s, ssize_t* out) {
+    if (s == NULL) {
+        return NULL;
     }
     errno = 0;
     char* local_end = NULL;
     long long value = strtoll(s, &local_end, 10);
     if (errno != 0 || local_end == s) {
-        return false;
+        return NULL;
     }
 #if defined(SSIZE_MAX) && defined(SSIZE_MIN)
     if (value < (long long)SSIZE_MIN || value > (long long)SSIZE_MAX) {
-        return false;
+        return NULL;
     }
 #endif
     *out = (ssize_t)value;
-    if (parsed_end != NULL) {
-        *parsed_end = local_end;
+    return local_end;
+}
+
+// Preserve the output when the string contains an incomplete decimal.
+ic_private bool ic_atoz(const char* s, ssize_t* out) {
+    ssize_t value = 0;
+    const char* end = parse_decimal_prefix(s, &value);
+    if (out == NULL || end == NULL || *end != '\0') {
+        return false;
     }
+    *out = value;
     return true;
 }
 
-static bool parse_ssize_strict(const char* s, ssize_t* out) {
-    char* endptr = NULL;
-    if (!parse_ssize_internal(s, out, &endptr)) {
-        return false;
-    }
-    return (endptr != NULL) ? (*endptr == '\0') : false;
-}
-
-// parse a decimal (leave pi unchanged on error)
-ic_private bool ic_atoz(const char* s, ssize_t* pi) {
-    return parse_ssize_strict(s, pi);
-}
-
 ic_private bool ic_atoz_span(const char* s, ssize_t len, ssize_t* pi) {
-    char* end = NULL;
     ssize_t value = 0;
-    if (!parse_ssize_internal(s, &value, &end) || end - s != len) {
+    const char* end = parse_decimal_prefix(s, &value);
+    if (pi == NULL || end == NULL || end - s != len) {
         return false;
     }
     *pi = value;
@@ -1267,17 +1262,15 @@ ic_private bool ic_atoz_span(const char* s, ssize_t len, ssize_t* pi) {
 
 // parse two decimals separated by a semicolon
 ic_private bool ic_atoz2(const char* s, ssize_t* pi, ssize_t* pj) {
-    if (s == NULL || pi == NULL || pj == NULL) {
+    ssize_t first = 0;
+    ssize_t second = 0;
+    const char* end = parse_decimal_prefix(s, &first);
+    if (pi == NULL || pj == NULL || end == NULL || *end != ';' || !ic_atoz(end + 1, &second)) {
         return false;
     }
-    char* endptr = NULL;
-    if (!parse_ssize_internal(s, pi, &endptr) || endptr == NULL) {
-        return false;
-    }
-    if (*endptr != ';') {
-        return false;
-    }
-    return parse_ssize_strict(endptr + 1, pj);
+    *pi = first;
+    *pj = second;
+    return true;
 }
 
 // Convenience: character class for separators `[ \t\r\n,.;:/\\\(\)\{\}\[\]]`.
@@ -1351,7 +1344,8 @@ ic_public long ic_is_token(const char* s, long pos, ic_is_char_class_fun_t* is_t
     if (pos >= len) {
         return -1;
     }
-    if (pos > 0 && is_token_char(s + pos - 1, 1)) {
+    const ssize_t previous = str_prev_ofs(s, pos, NULL);
+    if (previous > 0 && is_token_char(s + pos - previous, (long)previous)) {
         return -1;  // token start?
     }
     ssize_t i = pos;

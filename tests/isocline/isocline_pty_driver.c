@@ -71,6 +71,21 @@ static completion_mode_t g_completion_mode = COMPLETION_MODE_NONE;
 static bool g_notify_from_completion = false;
 static bool g_flatten_completion_display = false;
 static bool g_wrap_completion_input = false;
+static bool g_current_loop_advance_called = false;
+static bool g_current_loop_advance_succeeded = false;
+
+static bool current_loop_advance_prompt_handler(ic_keycode_t key, void* arg) {
+    (void)arg;
+    if (key != IC_KEY_F3) {
+        return false;
+    }
+    if (!g_current_loop_advance_called) {
+        g_current_loop_advance_called = true;
+        g_current_loop_advance_succeeded =
+            ic_current_loop_advance_with_prompt("replacement", "saved", NULL);
+    }
+    return true;
+}
 
 static bool history_cache_external_writer(ic_keycode_t key, void* arg) {
     if (key != IC_KEY_F3) {
@@ -403,6 +418,7 @@ static void contextual_menu_completer(ic_completion_env_t* cenv, const char* pre
     if (strcmp(prefix, "say w") == 0) {
         (void)ic_add_completion_prim(cenv, "whale", "whale [label]", NULL, 1, 0);
         (void)ic_add_completion_prim(cenv, "world", NULL, NULL, 1, 0);
+        (void)ic_add_completion_prim(cenv, "widen", "widen [styled]", NULL, 1, 0);
     }
 }
 
@@ -412,6 +428,8 @@ static void contextual_menu_highlighter(ic_highlight_env_t* henv, const char* in
         ic_highlight(henv, 4, 5, "ansi-red");
     } else if (strcmp(input, "whale [label]") == 0) {
         ic_highlight(henv, 0, 13, "ansi-green");
+    } else if (strcmp(input, "widen [styled]") == 0) {
+        ic_highlight_formatted(henv, input, "[i]wide[/][u]n [styled][/u]");
     }
 }
 
@@ -483,6 +501,8 @@ static int run_readline_status_case(const char* scenario) {
     const bool idle_history_menu = (strcmp(scenario, "idle_history_menu") == 0);
     const bool idle_command_palette = (strcmp(scenario, "idle_command_palette") == 0);
     const bool idle_custom_menu = (strcmp(scenario, "idle_custom_menu") == 0);
+    const bool visible_whitespace = (strcmp(scenario, "visible_whitespace") == 0);
+    const bool visible_whitespace_unicode = (strcmp(scenario, "visible_whitespace_unicode") == 0);
     // Prompt refresh ticks must not count as input, so the idle timeout still fires.
     const bool idle_refresh = (strcmp(scenario, "idle_refresh") == 0);
     const bool idle_case =
@@ -499,6 +519,8 @@ static int run_readline_status_case(const char* scenario) {
                                       ? 250
                                       : 75);
         if (idle_refresh) {
+            ic_term_writeln("earlier output");
+            ic_term_writeln("previous output");
             // Slow CI runners spend tens of milliseconds on each repaint. Leave room for ticks.
             (void)ic_set_idle_timeout(1000);
             ic_set_prompt_refresh(20, pty_prompt_refresh, NULL);
@@ -522,6 +544,9 @@ static int run_readline_status_case(const char* scenario) {
             }
             ic_set_unhandled_key_handler(pty_custom_menu_runoff_handler, NULL);
         }
+    } else if (visible_whitespace || visible_whitespace_unicode) {
+        (void)ic_enable_visible_whitespace(true);
+        ic_set_whitespace_marker(visible_whitespace_unicode ? "→" : "·");
     } else if (strcmp(scenario, "text") != 0 && strcmp(scenario, "ctrl_c") != 0 &&
                strcmp(scenario, "ctrl_d") != 0) {
         return 2;
@@ -533,9 +558,18 @@ static int run_readline_status_case(const char* scenario) {
         idle_input = "keep";
         idle_cursor = 4;
     }
+    const char* visible_input = "a b\t界";
+    if (visible_whitespace_unicode) {
+        visible_input = "a 界 b";
+    }
     ic_readline_result_t result =
-        (idle_case ? ic_readline_with_status_at_cursor("pty", NULL, idle_input, idle_cursor)
-                   : ic_readline_with_status("pty", NULL, NULL));
+        (idle_case || visible_whitespace || visible_whitespace_unicode
+             ? ic_readline_with_status_at_cursor(
+                   "pty", NULL,
+                   (visible_whitespace || visible_whitespace_unicode) ? visible_input : idle_input,
+                   (visible_whitespace || visible_whitespace_unicode) ? strlen(visible_input)
+                                                                      : idle_cursor)
+             : ic_readline_with_status("pty", NULL, NULL));
 
     ic_set_prompt_refresh(0, NULL, NULL);
 
@@ -873,7 +907,15 @@ static int run_case(const char* scenario) {
     bool external_pre_prompt_output = false;
     bool typeahead_two_readlines = false;
     const bool capture_typeahead_from_pty = (strncmp(scenario, "typeahead_capture_", 18) == 0);
-    if (strcmp(scenario, "help_custom_binding") == 0) {
+    if (strcmp(scenario, "current_loop_advance_prompt") == 0) {
+        initial_input = "original";
+        g_current_loop_advance_called = false;
+        g_current_loop_advance_succeeded = false;
+        if (!ic_bind_key(IC_KEY_F3, IC_KEY_ACTION_RUNOFF)) {
+            return 6;
+        }
+        ic_set_unhandled_key_handler(current_loop_advance_prompt_handler, NULL);
+    } else if (strcmp(scenario, "help_custom_binding") == 0) {
         if (!ic_bind_key(IC_KEY_TAB, IC_KEY_ACTION_NONE) ||
             !ic_bind_key(IC_KEY_F3, IC_KEY_ACTION_COMPLETE)) {
             return 6;
@@ -882,13 +924,16 @@ static int run_case(const char* scenario) {
         prompt_text = "HELP-HEADER\npty";
         initial_input = "keep";
     } else if (strncmp(scenario, "key_action_", 11) == 0) {
-        const ic_key_action_t action = ic_key_action_from_name(scenario + 11);
+        const bool empty_line_action = strncmp(scenario, "key_action_empty_line_", 22) == 0;
+        const char* action_name = scenario + (empty_line_action ? 22 : 11);
+        const ic_key_action_t action = ic_key_action_from_name(action_name);
         if (action == IC_KEY_ACTION__MAX || !ic_bind_key(IC_KEY_F3, action)) {
             return 6;
         }
         (void)ic_enable_multiline(true);
-        initial_input =
-            (action == IC_KEY_ACTION_CURSOR_MATCH_BRACE ? "abc\ndef (ghi)" : "abc\ndef ghi");
+        initial_input = (empty_line_action                            ? "abc\n\ndef"
+                         : action == IC_KEY_ACTION_CURSOR_MATCH_BRACE ? "abc\ndef (ghi)"
+                                                                      : "abc\ndef ghi");
         ic_history_add("echo earlier");
         ic_history_add("echo previous");
     } else if (strcmp(scenario, "paste_tab_binding") == 0) {
@@ -1382,6 +1427,13 @@ static int run_case(const char* scenario) {
         ic_history_add("history alpha");
         ic_history_add("history beta");
         ic_history_add("history");
+    } else if (strcmp(scenario, "history_search_wide_tag") == 0) {
+        initial_input = "wide";
+        (void)ic_enable_history_tag_expansion(false);
+        (void)ic_set_history_search_sort(IC_HISTORY_SEARCH_SORT_METADATA_ASC, "project");
+        ic_history_clear();
+        const ic_history_metadata_t metadata[] = {{"project", "界界界界界界界界界界界界界界界界"}};
+        ic_history_add_with_metadata("wide command", metadata, 1);
     } else if (strcmp(scenario, "history_search_multiline") == 0 ||
                strcmp(scenario, "history_search_multiline_preview_on") == 0) {
         initial_input = "mlhist";
@@ -1443,6 +1495,12 @@ static int run_case(const char* scenario) {
         ic_history_add("banana");
         ic_history_add("apple");
         ic_history_add("carrot");
+    } else if (strcmp(scenario, "history_search_case_toggle") == 0) {
+        initial_input = "needle";
+        (void)ic_enable_history_fuzzy_case_sensitive(false);
+        ic_history_clear();
+        ic_history_add("needle");
+        ic_history_add("Needle");
     } else if (strcmp(scenario, "history_search_timestamp_without_exit_code") == 0) {
         initial_input = "timestamp-only";
         ic_history_clear();
@@ -1831,6 +1889,12 @@ static int run_case(const char* scenario) {
     }
     if (line == NULL) {
         return 3;
+    }
+
+    if (strcmp(scenario, "current_loop_advance_prompt") == 0 &&
+        (!g_current_loop_advance_called || !g_current_loop_advance_succeeded)) {
+        ic_free(line);
+        return 8;
     }
 
     if (region_marking) {
