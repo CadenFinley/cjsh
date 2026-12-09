@@ -40,9 +40,10 @@ namespace highlight_helpers {
 
 // Each helper reads quotes from one QuoteMap of the whole input.
 void highlight_quotes_and_variables(ic_highlight_env_t* henv, const syntax::QuoteMap& quotes,
-                                    size_t start, size_t length);
+                                    size_t start, size_t length, size_t* next_region = nullptr);
 void highlight_variable_assignment(ic_highlight_env_t* henv, const syntax::QuoteMap& quotes,
-                                   size_t absolute_start, const std::string& token);
+                                   size_t absolute_start, const std::string& token,
+                                   size_t& next_region);
 void highlight_history_expansions(ic_highlight_env_t* henv, const char* input,
                                   const syntax::QuoteMap& quotes, size_t len);
 struct HeredocRange {

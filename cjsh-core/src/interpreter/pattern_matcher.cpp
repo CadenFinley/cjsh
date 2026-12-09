@@ -530,6 +530,17 @@ std::optional<std::vector<size_t>> PatternMatcher::match_end_positions(const std
         }
     }
     const auto& compiled = compiled_pattern_for(pattern, false);
+    // For ASCII input, libc can reject every substring with one unanchored bracket match.
+    if (multibyte && compiled.alternatives.size() == 1 && compiled.alternatives[0].size() == 1) {
+        const auto& node = compiled.alternatives[0][0];
+        if (node.kind == PatternNodeKind::CharacterClass &&
+            node.character_class.find('\0') == std::string::npos &&
+            std::all_of(text.begin(), text.end(),
+                        [](unsigned char ch) { return ch > 0 && ch < 128; }) &&
+            fnmatch(("*" + node.character_class + "*").c_str(), text.c_str(), 0) == FNM_NOMATCH) {
+            return std::vector<size_t>(text.size() + 1, std::string::npos);
+        }
+    }
     // Non-repeating groups can share suffix results just like ordinary globs.
     // Repetition and negation still use the general matcher; do not change their
     // endpoint semantics by treating them as simple alternatives.

@@ -53,7 +53,11 @@
 namespace command_analysis {
 
 std::vector<std::pair<size_t, size_t>> split_tokens(const std::string& cmd) {
-    const syntax::QuoteMap quotes(cmd);
+    return split_tokens(cmd, syntax::QuoteMap(cmd));
+}
+
+std::vector<std::pair<size_t, size_t>> split_tokens(const std::string& cmd,
+                                                    const syntax::QuoteMap& quotes) {
     const std::vector<size_t> ends = shell_validation::internal::substitution_ends(quotes);
     std::vector<std::pair<size_t, size_t>> tokens;
     const size_t len = cmd.length();
@@ -334,6 +338,9 @@ struct CasePatternRange {
 
 std::vector<CasePatternRange> case_pattern_ranges(const std::string& analysis,
                                                   const syntax::QuoteMap& quotes) {
+    if (analysis.find("case") == std::string::npos) {
+        return {};
+    }
     enum class Phase : std::uint8_t {
         Subject,
         In,

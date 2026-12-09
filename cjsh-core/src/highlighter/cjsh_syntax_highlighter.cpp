@@ -345,7 +345,7 @@ bool has_nearby_split_merge_candidate(const std::string& first_token,
 void highlight_command_range(ic_highlight_env_t* henv, const syntax::QuoteMap& quotes,
                              const std::string& analysis, size_t cmd_start, size_t cmd_end,
                              const std::unordered_set<std::string>& comparison_ops,
-                             HighlightPathContext& paths) {
+                             HighlightPathContext& paths, bool reuse_quotes = false) {
     using namespace token_classifier;
     using namespace highlight_helpers;
 
@@ -357,7 +357,8 @@ void highlight_command_range(ic_highlight_env_t* henv, const syntax::QuoteMap& q
     std::string cmd_str(analysis.c_str() + cmd_start, cmd_end - cmd_start);
 
     // One scan of the command gives all its tokens.
-    const auto tokens = command_analysis::split_tokens(cmd_str);
+    const auto tokens = reuse_quotes ? command_analysis::split_tokens(cmd_str, quotes)
+                                     : command_analysis::split_tokens(cmd_str);
     if (tokens.empty()) {
         return;
     }
@@ -413,6 +414,7 @@ void highlight_command_range(ic_highlight_env_t* henv, const syntax::QuoteMap& q
         }
     }
 
+    size_t next_region = 0;
     const char* command_style = nullptr;
     using Kind = command_analysis::CommandTokenKind;
     if (is_grouping_delimiter_token(token)) {
@@ -420,7 +422,8 @@ void highlight_command_range(ic_highlight_env_t* henv, const syntax::QuoteMap& q
     } else {
         switch (classification.kind) {
             case Kind::Variable:
-                highlight_variable_assignment(henv, quotes, absolute_token_start, token);
+                highlight_variable_assignment(henv, quotes, absolute_token_start, token,
+                                              next_region);
                 break;
             case Kind::Empty:
             case Kind::HistoryExpansion:
@@ -493,7 +496,7 @@ void highlight_command_range(ic_highlight_env_t* henv, const syntax::QuoteMap& q
         }
 
         else if (is_variable_reference(arg)) {
-            highlight_variable_assignment(henv, quotes, absolute_arg_start, arg);
+            highlight_variable_assignment(henv, quotes, absolute_arg_start, arg, next_region);
         }
 
         else if (is_grouping_delimiter_token(arg)) {
@@ -702,8 +705,10 @@ void SyntaxHighlighter::highlight(ic_highlight_env_t* henv, const char* input, v
                 }
             }
 
+            const bool whole_input = command_start == 0 && command_end == len &&
+                                     comment_ranges.empty() && heredoc_ranges.empty();
             highlight_command_range(henv, quotes, sanitized_input, command_start, command_end,
-                                    comparison_ops, paths);
+                                    comparison_ops, paths, whole_input);
             return true;
         },
         [&](size_t separator_start, const command_analysis::CommandSeparator& separator) {

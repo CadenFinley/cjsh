@@ -34,6 +34,7 @@
 #include <cstddef>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "agent_mode.h"
@@ -552,6 +553,15 @@ ParseResult parse_arguments(int argc, char* argv[]) {
 
 void set_positional_parameters(const std::vector<std::string>& params) {
     positional_parameters = params;
+}
+
+ScopedPositionalParameters::ScopedPositionalParameters(std::vector<std::string> params)
+    : saved_(std::move(params)) {
+    positional_parameters.swap(saved_);
+}
+
+ScopedPositionalParameters::~ScopedPositionalParameters() {
+    positional_parameters.swap(saved_);
 }
 
 // discard leading positional arguments without changing $0. this storage helper

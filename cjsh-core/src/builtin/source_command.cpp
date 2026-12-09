@@ -46,23 +46,6 @@
 #include "shell_dialect.h"
 #include "shell_env.h"
 
-namespace {
-class ScopedPositionalParameters {
-   public:
-    explicit ScopedPositionalParameters(const std::vector<std::string>& params)
-        : saved_(flags::get_positional_parameters()) {
-        flags::set_positional_parameters(params);
-    }
-
-    ~ScopedPositionalParameters() {
-        flags::set_positional_parameters(saved_);
-    }
-
-   private:
-    std::vector<std::string> saved_;
-};
-}  // namespace
-
 int source_command(const std::vector<std::string>& args) {
     const bool invoked_as_source = !args.empty() && args[0] == "source";
     const std::string command_name = invoked_as_source ? "source" : ".";
@@ -130,7 +113,7 @@ int source_command(const std::vector<std::string>& args) {
     if (args.size() == 2) {
         return shell->execute_script_file(target_path);
     }
-    ScopedPositionalParameters positional_params(
+    flags::ScopedPositionalParameters positional_params(
         std::vector<std::string>(args.begin() + 2, args.end()));
     return shell->execute_script_file(target_path);
 }

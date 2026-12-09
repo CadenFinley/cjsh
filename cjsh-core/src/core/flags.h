@@ -58,6 +58,17 @@ std::vector<std::string> get_positional_parameters();
 std::string get_positional_parameter(size_t index);
 size_t get_positional_parameter_count();
 
+class ScopedPositionalParameters {
+   public:
+    explicit ScopedPositionalParameters(std::vector<std::string> params);
+    ScopedPositionalParameters(const ScopedPositionalParameters&) = delete;
+    ScopedPositionalParameters& operator=(const ScopedPositionalParameters&) = delete;
+    ~ScopedPositionalParameters();
+
+   private:
+    std::vector<std::string> saved_;
+};
+
 }  // namespace flags
 
 #endif  // CJSH_CORE_SRC_CORE_FLAGS_H

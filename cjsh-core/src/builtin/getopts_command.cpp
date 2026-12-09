@@ -32,7 +32,6 @@
 
 #include <cstdlib>
 #include <string>
-#include <string_view>
 #include <utility>
 #include <vector>
 #include "error_out.h"
@@ -110,14 +109,15 @@ int getopts_parse(const std::vector<std::string>& args, Shell* shell) {
         return 2;
     }
 
-    std::vector<std::string> argv_list;
-    if (args.size() > 3) {
-        for (size_t i = 3; i < args.size(); ++i) {
-            argv_list.push_back(args[i]);
+    const bool explicit_args = args.size() > 3;
+    const size_t argv_count =
+        explicit_args ? args.size() - 3 : flags::get_positional_parameter_count();
+    const auto argv_at = [&](size_t index) -> std::string {
+        if (index >= argv_count) {
+            return {};
         }
-    } else {
-        argv_list = flags::get_positional_parameters();
-    }
+        return explicit_args ? args[index + 3] : flags::get_positional_parameter(index);
+    };
 
     int optind = 1;
     std::string optind_source;
@@ -140,8 +140,7 @@ int getopts_parse(const std::vector<std::string>& args, Shell* shell) {
     }
 
     const size_t index = static_cast<size_t>(optind - 1);
-    const std::string_view current_arg =
-        index < argv_list.size() ? std::string_view(argv_list[index]) : std::string_view{};
+    const std::string current_arg = argv_at(index);
     if (current_arg.size() < 2 || current_arg.front() != '-' || current_arg == "--") {
         set_special_var(shell, "OPTIND", current_arg == "--" ? optind + 1 : optind);
         set_getopts_pos(1);
@@ -213,8 +212,8 @@ int getopts_parse(const std::vector<std::string>& args, Shell* shell) {
             char_index = 1;
         } else {
             optind++;
-            if (optind <= static_cast<int>(argv_list.size())) {
-                optarg = argv_list[static_cast<size_t>(optind - 1)];
+            if (optind <= static_cast<int>(argv_count)) {
+                optarg = argv_at(static_cast<size_t>(optind - 1));
                 optind++;
             } else {
                 if (silent_errors) {

@@ -31,6 +31,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <ios>
@@ -1789,14 +1790,18 @@ static bool test_lexer_quotes_and_substitutions() {
 static double fastest_highlight(const std::string& input, const char* test_name) {
     double best = 0;
     for (int run = 0; run < 3; ++run) {
-        const auto start = std::chrono::steady_clock::now();
+        // Measure CPU work so other processes do not distort the scaling ratio.
+        const std::clock_t start = std::clock();
         attrbuf_t* attrs = highlight_input(input, test_name);
-        const double seconds =
-            std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+        const std::clock_t stop = std::clock();
         if (attrs == nullptr) {
             return -1;
         }
         attrbuf_free(attrs);
+        if (start == std::clock_t(-1) || stop == std::clock_t(-1)) {
+            return -1;
+        }
+        const double seconds = static_cast<double>(stop - start) / CLOCKS_PER_SEC;
         best = run == 0 ? seconds : std::min(best, seconds);
     }
     return best;

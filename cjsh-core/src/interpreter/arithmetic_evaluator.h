@@ -58,6 +58,8 @@ class ArithmeticEvaluator {
     VariableWriter write_variable;
     std::string_view text_;
     size_t pos_ = 0;
+    size_t operator_cache_pos_ = std::string_view::npos;
+    std::string_view operator_cache_;
     int skip_ = 0;  // above 0 inside an operand that &&, ||, or ?: does not use
 
     std::string_view peek_operator();

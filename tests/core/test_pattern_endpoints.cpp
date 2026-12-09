@@ -121,6 +121,12 @@ bool check_multibyte_endpoints(PatternMatcher& matcher, test_support::Counts& co
             }
         }
     }
+    const auto missing_digits = matcher.match_end_positions("letters", "[0-9]", true);
+    const auto digit = matcher.match_end_positions("letter7", "[0-9]", true);
+    if (!counts.check(missing_digits == std::vector<size_t>(8, std::string::npos)) ||
+        !counts.check(!digit || (digit->size() == 8 && (*digit)[6] == 7))) {
+        return false;
+    }
     for (const auto& pattern : {"[[:alpha:]]", "[a-z]", u8"é*", "@(a|b)"}) {
         if (!counts.check(!matcher.match_end_positions(u8"éa", pattern, true))) {
             (void)std::fprintf(stderr, "locale-sensitive pattern did not fall back: %s\n", pattern);

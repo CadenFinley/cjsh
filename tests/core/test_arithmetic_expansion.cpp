@@ -92,7 +92,7 @@ void test_arithmetic_errors_and_recovery(test_support::Counts& counts) {
     ArithmeticEvaluator evaluator([](const std::string&) { return 20; },
                                   [](const std::string&, long long) {});
     for (const char* expression :
-         {"2#2", "08", "65#1", "1 / 0", "1 % 0", "(2 + 3", "2 +", "(x+1)=4", "2 3"}) {
+         {"2#2", "08", "65#1", "1 / 0", "1 % 0", "(2 + 3", "2 +", "(x+1)=4", "2 3", "*"}) {
         bool rejected = false;
         try {
             (void)evaluator.evaluate(expression);
@@ -102,6 +102,8 @@ void test_arithmetic_errors_and_recovery(test_support::Counts& counts) {
         counts.check(test_support::expect(rejected, expression));
     }
 
+    counts.check(test_support::expect(evaluator.evaluate("-1") == -1,
+                                      "a new expression reads its own leading operator"));
     const std::string expression = "(3+4)*5+7";
     counts.check(test_support::expect(evaluator.evaluate(expression) == 42,
                                       "arithmetic precedence workload"));

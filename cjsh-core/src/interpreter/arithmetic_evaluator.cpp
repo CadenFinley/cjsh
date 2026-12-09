@@ -106,6 +106,7 @@ ArithmeticEvaluator::ArithmeticEvaluator(VariableReader var_reader, VariableWrit
 long long ArithmeticEvaluator::evaluate(const std::string& expr) {
     text_ = expr;
     pos_ = 0;
+    operator_cache_pos_ = std::string_view::npos;
     skip_ = 0;
     skip_spaces();
     if (pos_ >= text_.size()) {
@@ -127,6 +128,11 @@ void ArithmeticEvaluator::skip_spaces() {
 
 std::string_view ArithmeticEvaluator::peek_operator() {
     skip_spaces();
+    if (operator_cache_pos_ == pos_) {
+        return operator_cache_;
+    }
+    operator_cache_pos_ = pos_;
+    operator_cache_ = {};
     if (pos_ == text_.size()) {
         return {};
     }
@@ -138,6 +144,7 @@ std::string_view ArithmeticEvaluator::peek_operator() {
          i < kOperators.size() && kOperators[i].front() == text_[pos_]; ++i) {
         const auto op = kOperators[i];
         if (text_.substr(pos_, op.size()) == op) {
+            operator_cache_ = op;
             return op;
         }
     }

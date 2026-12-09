@@ -339,23 +339,18 @@ int ShellScriptInterpreter::execute_function_call(const std::vector<std::string>
 
     variable_manager.push_scope();
 
-    std::vector<std::string> saved_params = flags::get_positional_parameters();
+    int exit_code;
+    {
+        flags::ScopedPositionalParameters positional_params(
+            {expanded_args.begin() + 1, expanded_args.end()});
+        exit_code =
+            execute_tree_list(*function_definition->tree_list, *function_definition->tree_source, 0,
+                              function_definition->tree_line);
 
-    std::vector<std::string> func_params;
-    for (size_t pi = 1; pi < expanded_args.size(); ++pi) {
-        func_params.push_back(expanded_args[pi]);
+        if (auto returned = control_flow.consume_return()) {
+            exit_code = *returned;
+        }
     }
-    flags::set_positional_parameters(func_params);
-
-    int exit_code =
-        execute_tree_list(*function_definition->tree_list, *function_definition->tree_source, 0,
-                          function_definition->tree_line);
-
-    if (auto returned = control_flow.consume_return()) {
-        exit_code = *returned;
-    }
-
-    flags::set_positional_parameters(saved_params);
 
     variable_manager.pop_scope();
 

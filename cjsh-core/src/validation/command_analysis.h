@@ -58,6 +58,8 @@ struct CommandSeparator {
 // The [begin, end) offsets of each token of cmd, from one scan. A token ends at an
 // unquoted blank that is not inside a substitution.
 std::vector<std::pair<size_t, size_t>> split_tokens(const std::string& cmd);
+std::vector<std::pair<size_t, size_t>> split_tokens(const std::string& cmd,
+                                                    const syntax::QuoteMap& quotes);
 // The next token at or after cursor. Each call scans cmd, so use split_tokens to
 // read all tokens of a long command.
 bool extract_next_token(const std::string& cmd, size_t& cursor, size_t& token_start,

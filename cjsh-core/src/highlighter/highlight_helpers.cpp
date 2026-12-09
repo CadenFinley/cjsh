@@ -32,6 +32,7 @@
 #include <cctype>
 #include <cstddef>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "isocline.h"
@@ -137,14 +138,15 @@ static size_t parse_history_modifiers(const char* input, size_t start, size_t le
 }
 
 void highlight_variable_assignment(ic_highlight_env_t* henv, const syntax::QuoteMap& quotes,
-                                   size_t absolute_start, const std::string& token) {
+                                   size_t absolute_start, const std::string& token,
+                                   size_t& next_region) {
     if (!token.empty() && token[0] == '$') {
-        highlight_quotes_and_variables(henv, quotes, absolute_start, token.length());
+        highlight_quotes_and_variables(henv, quotes, absolute_start, token.length(), &next_region);
         return;
     }
     size_t eq_pos = token.find('=');
     if (eq_pos == std::string::npos) {
-        highlight_quotes_and_variables(henv, quotes, absolute_start, token.length());
+        highlight_quotes_and_variables(henv, quotes, absolute_start, token.length(), &next_region);
         return;
     }
 
@@ -169,16 +171,22 @@ void highlight_variable_assignment(ic_highlight_env_t* henv, const syntax::Quote
 // Highlight the closed quotes, substitutions, and parameters that the lexer found in
 // [start, start + length). A region inside a highlighted region keeps the outer style.
 void highlight_quotes_and_variables(ic_highlight_env_t* henv, const syntax::QuoteMap& quotes,
-                                    size_t start, size_t length) {
+                                    size_t start, size_t length, size_t* next_region) {
     using syntax::RegionKind;
     const size_t end = start + length;
     size_t covered = 0;
     // The regions are ordered by begin, so start at the first one in the range.
     const auto& regions = quotes.scan().regions;
-    auto first = std::lower_bound(
-        regions.begin(), regions.end(), start,
-        [](const syntax::Region& region, size_t offset) { return region.span.begin < offset; });
-    for (auto it = first; it != regions.end() && it->span.begin < end; ++it) {
+    auto it = regions.begin();
+    if (next_region != nullptr && *next_region < regions.size() &&
+        regions[*next_region].span.begin == start) {
+        it += static_cast<std::ptrdiff_t>(*next_region);
+    } else {
+        it = std::lower_bound(
+            it, regions.end(), start,
+            [](const syntax::Region& region, size_t offset) { return region.span.begin < offset; });
+    }
+    for (; it != regions.end() && it->span.begin < end; ++it) {
         const syntax::Region& region = *it;
         const syntax::Span span = region.span;
         if (span.begin < start || span.end > end || span.begin < covered || !region.closed) {
@@ -208,10 +216,16 @@ void highlight_quotes_and_variables(ic_highlight_env_t* henv, const syntax::Quot
                      style);
         covered = span.end;
     }
+    if (next_region != nullptr) {
+        *next_region = static_cast<size_t>(it - regions.begin());
+    }
 }
 
 void highlight_compound_redirections(ic_highlight_env_t* henv, const char* input,
                                      const syntax::QuoteMap& quotes, size_t start, size_t length) {
+    if (std::string_view(input + start, length).find('&') == std::string_view::npos) {
+        return;
+    }
     const size_t end = start + length;
     for (size_t i = start; i < end; ++i) {
         char c = input[i];

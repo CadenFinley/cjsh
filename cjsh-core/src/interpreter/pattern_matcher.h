@@ -52,9 +52,8 @@ class PatternMatcher {
     // Repeating/negated extended groups return nullopt for the general matcher;
     // ordinary globs and nested @() and ?() alternatives share suffix results.
     // In UTF-8 locales, ASCII literal/*/? patterns use character boundaries;
-    // other multibyte encodings, bracket expressions, non-ASCII patterns, and
-    // extended groups fall back. Non-ASCII text also falls back when libc retries
-    // failed character matches as byte matches.
+    // libc can also exclude a single bracket expression from ASCII text.
+    // Other multibyte encodings, unsupported patterns, and byte retries use the general matcher.
     std::optional<std::vector<size_t>> match_end_positions(const std::string& text,
                                                            const std::string& pattern,
                                                            bool longest) const;

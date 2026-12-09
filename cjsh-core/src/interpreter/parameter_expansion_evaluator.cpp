@@ -598,13 +598,15 @@ std::string ParameterExpansionEvaluator::pattern_substitute(const std::string& v
             return std::nullopt;
         }
         for (size_t begin = search_begin; begin <= value.size(); ++begin) {
-            for (size_t end = value.size(); end >= begin; --end) {
-                if (matches_pattern(value.substr(begin, end - begin), pattern)) {
-                    return MatchSpan{begin, end};
+            std::string candidate = value.substr(begin);
+            for (;;) {
+                if (matches_pattern(candidate, pattern)) {
+                    return MatchSpan{begin, begin + candidate.size()};
                 }
-                if (end == begin) {
+                if (candidate.empty()) {
                     break;
                 }
+                candidate.pop_back();
             }
         }
         return std::nullopt;
@@ -726,6 +728,22 @@ bool ParameterExpansionEvaluator::try_evaluate_substring(const std::string& para
             length_value = 0;
         }
         length_value *= length_sign;
+    }
+
+    if (offset_value >= 0 && (!length_specified || length_value >= 0)) {
+        std::mbstate_t state{};
+        size_t byte_offset = 0;
+        const auto advance = [&](long count) {
+            for (long i = 0; i < count && byte_offset < var_value.size(); ++i) {
+                byte_offset += string_utils::character_length(
+                    std::string_view(var_value).substr(byte_offset), state);
+            }
+            return byte_offset;
+        };
+        const size_t first = advance(offset_value);
+        const size_t end = length_specified ? advance(length_value) : var_value.size();
+        result = var_value.substr(first, end - first);
+        return true;
     }
 
     const auto offsets = string_utils::character_offsets(var_value);
