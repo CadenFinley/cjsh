@@ -173,15 +173,20 @@ class AgentUse(unittest.TestCase):
                         with self.assertRaises(ProcessLookupError, msg=f"Worker {worker} remained"):
                             os.kill(worker, 0)
                     for pid in pids:
-                        if sys.platform.startswith("linux"):
-                            try:
-                                state = Path(f"/proc/{pid}/stat").read_bytes().rsplit(b") ", 1)[1][:1]
-                            except (FileNotFoundError, ProcessLookupError):
-                                continue
-                            if state == b"Z" and pid != worker:
-                                continue  # The system reaper owns this exited grandchild.
-                        with self.assertRaises(ProcessLookupError, msg=f"PID {pid} survived"):
-                            os.kill(pid, 0)
+                        if sys.platform.startswith("linux") and pid != worker:
+                            # The shell can reap its worker before Linux finishes killing a grandchild.
+                            while True:
+                                try:
+                                    state = Path(f"/proc/{pid}/stat").read_bytes().rsplit(b") ", 1)[1][:1]
+                                except (FileNotFoundError, ProcessLookupError):
+                                    break
+                                if state == b"Z":
+                                    break
+                                self.assertLess(time.monotonic() - start, delay / 5, f"PID {pid} survived")
+                                time.sleep(.01)
+                        else:
+                            with self.assertRaises(ProcessLookupError, msg=f"PID {pid} survived"):
+                                os.kill(pid, 0)
 
     def test_substitution_sigint_delivery(self):
         for target_group in (False, True):
