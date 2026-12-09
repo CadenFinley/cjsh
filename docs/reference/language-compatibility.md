@@ -96,6 +96,7 @@ In native mode, `~+` expands to `PWD` and `~-` expands to `OLDPWD` when those va
 In both dialects, `eval` and `unset` succeed with no operands. They accept `--` before their operands.
 Use `printf -- FORMAT` to end option parsing. The `%c` conversion prints the first character of its operand.
 For `%s`, `printf` ignores the `0` flag and pads the field with spaces.
+For numeric conversions, `printf` treats a lone single or double quote as zero.
 
 In both dialects, `read -d` accepts a single-byte delimiter. An empty delimiter argument selects the NUL byte.
 For example, `IFS= read -r -d '' path` reads one NUL-terminated pathname, including any embedded newlines.

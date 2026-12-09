@@ -383,6 +383,7 @@ builtin-printf#312	printf %6.s and %0.s
 builtin-printf#326	printf %*.*s (width/precision from args)
 builtin-printf#340	unsigned / octal / hex
 builtin-printf#396	empty string (osh is more strict)
+builtin-printf#405	No char after ' => zero code point
 builtin-printf#417	Unicode char with '
 builtin-printf#598	negative numbers with unsigned / octal / hex
 builtin-printf#630	printf floating point (not required, but they all implement it)

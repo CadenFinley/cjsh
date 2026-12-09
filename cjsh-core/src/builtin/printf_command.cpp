@@ -122,7 +122,10 @@ Numeric parse_printf_numeric(const char* s, Parser parse) {
     char* end = nullptr;
     Numeric val{};
 
-    if ((*s == '"' || *s == '\'') && *(s + 1)) {
+    if (*s == '"' || *s == '\'') {
+        if (s[1] == '\0') {
+            return Numeric{};
+        }
         char quote = *s;
         unsigned char ch = static_cast<unsigned char>(*++s);
         val = static_cast<Numeric>(ch);
