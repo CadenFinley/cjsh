@@ -810,6 +810,7 @@ read-p.tst:24: single operand - with IFS non-whitespace
 read-p.tst:271: non-default delimiters
 read-p.tst:304: in subshell
 read-p.tst:311: failure by readonly variable
+read-p.tst:64: orphan backslash is ignored
 read-p.tst:6: single operand - without IFS
 readonly-p.tst:34: separator preceding operand
 redir-p.tst:100: input redirection, success

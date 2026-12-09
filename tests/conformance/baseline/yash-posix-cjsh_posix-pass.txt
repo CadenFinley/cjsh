@@ -1026,12 +1026,14 @@ read-p.tst:242: too many fields are joined with trailing whitespaces removed
 read-p.tst:24: single operand - with IFS non-whitespace
 read-p.tst:252: too many fields are joined, ending with non-whitespace delimiter
 read-p.tst:262: no field splitting with empty IFS
+read-p.tst:271: non-default delimiters
 read-p.tst:283: raw mode - backslash not in IFS
 read-p.tst:293: raw mode - backslash in IFS
 read-p.tst:304: in subshell
 read-p.tst:311: failure by readonly variable
 read-p.tst:33: EOF fails read
 read-p.tst:40: read does not read more than needed
+read-p.tst:64: orphan backslash is ignored
 read-p.tst:6: single operand - without IFS
 read-p.tst:73: set -o allexport
 read-p.tst:85: line continuation - followed by normal line

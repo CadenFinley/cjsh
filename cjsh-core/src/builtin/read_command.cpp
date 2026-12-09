@@ -131,7 +131,7 @@ bool parse_read_options(const std::vector<std::string>& args, size_t& start_inde
     }
 
     for (const auto& option : parsed_options) {
-        if (config::is_posix_mode() && option.option != 'r') {
+        if (config::is_posix_mode() && option.option != 'r' && option.option != 'd') {
             print_error({ErrorType::INVALID_ARGUMENT,
                          "read",
                          "option is disabled in POSIX mode: -" + std::string(1, option.option),
@@ -316,6 +316,9 @@ ReadInputStatus collect_input(const ReadOptions& options, std::string& input) {
             }
             input += c;
             escaped = !options.raw_mode && c == '\\' && !escaped;
+        }
+        if (reached_eof && escaped) {
+            input.pop_back();
         }
     }
 

@@ -353,6 +353,20 @@ else
     fail_test "read partial EOF status (got '$OUT')"
 fi
 
+OUT=$(printf '%s' 'end\\\' | "$CJSH_PATH" -c 'read value; printf "%s:%s" "$?" "$value"')
+if [ "$OUT" = '1:end\' ]; then
+    pass_test "read discards an unpaired backslash at EOF"
+else
+    fail_test "read with an unpaired backslash at EOF (got '$OUT')"
+fi
+
+OUT=$(printf '%s' 'end\' | "$CJSH_PATH" -c 'read -r value; printf "%s:%s" "$?" "$value"')
+if [ "$OUT" = '1:end\' ]; then
+    pass_test "read -r preserves a trailing backslash at EOF"
+else
+    fail_test "read -r with a trailing backslash at EOF (got '$OUT')"
+fi
+
 OUT=$(printf 'a\000b\n' | "$CJSH_PATH" -c 'read -d "" first; read second; printf "%s:%s" "$first" "$second"')
 if [ "$OUT" = "a:b" ]; then
     pass_test "read -d empty stops at NUL"

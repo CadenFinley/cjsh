@@ -313,7 +313,11 @@ builtin-read#42	read with zero args
 builtin-read#426	read multiple lines with IFS=:
 builtin-read#441	read with IFS=''
 builtin-read#465	dynamic scope used to set vars
+builtin-read#509	read -d : (colon-separated records)
 builtin-read#52	read builtin with no newline returns status 1
+builtin-read#530	read -d '' (null-separated records)
+builtin-read#551	read -rd
+builtin-read#565	read -d when there's no delimiter
 builtin-read#605	read -t 0.5
 builtin-read#65	read builtin splits value across multiple vars
 builtin-read#75	read builtin with too few variables
