@@ -499,6 +499,8 @@ static int run_readline_status_case(const char* scenario) {
                                       ? 250
                                       : 75);
         if (idle_refresh) {
+            ic_term_writeln("earlier output");
+            ic_term_writeln("previous output");
             // Slow CI runners spend tens of milliseconds on each repaint. Leave room for ticks.
             (void)ic_set_idle_timeout(1000);
             ic_set_prompt_refresh(20, pty_prompt_refresh, NULL);
