@@ -426,6 +426,7 @@ builtin-read#415	read with IFS=$'\n'
 builtin-read#42	read with zero args
 builtin-read#441	read with IFS=''
 builtin-read#465	dynamic scope used to set vars
+builtin-read#582	read -t 0 tests if input is available
 builtin-read#605	read -t 0.5
 builtin-read#65	read builtin splits value across multiple vars
 builtin-read#748	read with smooshed args

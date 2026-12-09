@@ -104,6 +104,8 @@ For example, `IFS= read -r -d '' path` reads one NUL-terminated pathname, includ
 When you omit the variable name and the `-a` option, `read` assigns the record to `REPLY` without field splitting.
 In native mode, `read -n` stops at the delimiter or the input limit.
 It counts escaped input once and excludes backslash-newline pairs, unless you use `-r`.
+In native mode, `read -t 0` checks whether input or EOF is ready.
+It leaves the input and destination variables untouched.
 At end of input, `read` assigns the partial record and returns status 1.
 It discards an unpaired trailing backslash unless `-r` is active.
 

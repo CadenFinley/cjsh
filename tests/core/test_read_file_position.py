@@ -69,6 +69,13 @@ class ReadPositionTests(unittest.TestCase):
                         'printf "<%s><%s><%s>\\n" "$a" "$b" "$c"; /bin/cat',
                         b"<ab><c><def>\ntail\n")
 
+    def test_zero_timeout_preserves_input_and_variable(self):
+        self.check_read(b"first\nsecond\n",
+                        'line=old; read -t 0 line; printf "%s:<%s>\\n" "$?" "$line"; '
+                        'read -r line; printf "%s:<%s>\\n" "$?" "$line"; '
+                        'read -t 0.0 line </dev/null; printf "%s:<%s>\\n" "$?" "$line"; /bin/cat',
+                        b"0:<old>\n0:<first>\n0:<first>\nsecond\n")
+
     def test_duplicated_descriptors_share_position(self):
         self.check_read(b"first\nsecond\nthird\n",
                         'exec 3<input; exec 4<&3; read -u 3 a; read -u 4 b; '

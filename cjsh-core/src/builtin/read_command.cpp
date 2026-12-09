@@ -33,6 +33,7 @@
 
 #include <fcntl.h>
 #include <poll.h>
+#include <sys/select.h>  // IWYU pragma: keep
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
@@ -103,6 +104,7 @@ const std::vector<std::string>& read_help_lines() {
         "  -d delim      continue until the first character of DELIM is read, rather than "
         "newline",
         "  -t timeout    time out after TIMEOUT seconds (fractional allowed)",
+        "                A timeout of zero checks readiness without reading input.",
         "  -u fd         read from file descriptor FD instead of standard input"};
     return kHelpLines;
 }
@@ -219,6 +221,29 @@ bool read_interrupted() {
            (SignalHandler::startup_interrupted() && !SignalHandler::executing_trap());
 }
 
+int poll_input_events(int input_fd, int timeout_ms) {
+    struct pollfd pfd{input_fd, POLLIN, 0};
+    int poll_result = 0;
+    do {
+        poll_result = poll(&pfd, 1, timeout_ms);
+    } while (poll_result < 0 && errno == EINTR && !read_interrupted());
+    return poll_result > 0 ? pfd.revents : 0;
+}
+
+bool input_is_ready(int input_fd) {
+    const int events = poll_input_events(input_fd, 0);
+    // macOS can report POLLNVAL for an open device such as /dev/null.
+    // shortcut: high descriptors use poll only, extend the fallback if a device needs select.
+    if ((events & POLLNVAL) != 0 && input_fd < FD_SETSIZE) {
+        fd_set readable;
+        FD_ZERO(&readable);
+        FD_SET(input_fd, &readable);
+        struct timeval timeout{};
+        return select(input_fd + 1, &readable, nullptr, nullptr, &timeout) > 0;
+    }
+    return (events & (POLLIN | POLLHUP)) != 0;
+}
+
 bool wait_for_input(const std::optional<std::chrono::steady_clock::time_point>& deadline,
                     int input_fd) {
     if (!deadline.has_value()) {
@@ -239,14 +264,7 @@ bool wait_for_input(const std::optional<std::chrono::steady_clock::time_point>& 
     const int timeout_ms =
         static_cast<int>(std::min<long long>(remaining_ms, std::numeric_limits<int>::max()));
 
-    struct pollfd pfd{input_fd, POLLIN, 0};
-
-    int poll_result = 0;
-    do {
-        poll_result = poll(&pfd, 1, timeout_ms);
-    } while (poll_result < 0 && errno == EINTR && !read_interrupted());
-
-    return poll_result > 0;
+    return poll_input_events(input_fd, timeout_ms) != 0;
 }
 
 ReadInputStatus collect_input(const ReadOptions& options, std::string& input) {
@@ -500,6 +518,9 @@ int read_command(const std::vector<std::string>& args, Shell* shell) {
     size_t start_index = 1;
     if (!parse_read_options(args, start_index, options)) {
         return 1;
+    }
+    if (options.has_timeout && options.timeout_seconds == 0.0) {
+        return input_is_ready(options.input_fd) ? 0 : 1;
     }
 
     const auto var_names =
