@@ -229,6 +229,13 @@ class TerminalContractTests(unittest.TestCase):
         self.assertEqual(session.wait_for_exit(), 0)
         self.assertIn(b"RESTORED:1", session.output)
 
+    def test_forked_child_signal_preserves_editor_modes(self) -> None:
+        session = self.start("fork-signal")
+        modes = termios.tcgetattr(session.fd)
+        self.assertEqual(modes[3] & (termios.ICANON | termios.ECHO), 0)
+        session.write(b"\r")
+        self.assertEqual(session.wait_for_exit(), 0)
+
     def test_reset_hand_is_honored(self) -> None:
         session = self.start("reset")
         if b"UNREPORTED_RESETHAND" in session.output:

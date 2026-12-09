@@ -518,6 +518,19 @@ int main(int argc, char** argv) {
         term_free(term);
     } else {
         (void)tty_start_raw(tty);
+        if (strcmp(scenario, "fork-signal") == 0) {
+            const pid_t child = fork();
+            if (child == 0) {
+                (void)raise(SIGINT);
+                _exit(1);
+            }
+            int child_status = 0;
+            if (child < 0 || waitpid(child, &child_status, 0) != child ||
+                !WIFSIGNALED(child_status) || WTERMSIG(child_status) != SIGINT) {
+                tty_free(tty);
+                return 7;
+            }
+        }
         (void)write(STDERR_FILENO, "SIGNAL_READY\n", 13);
         while (tty_read(tty) != KEY_ENTER) {
         }

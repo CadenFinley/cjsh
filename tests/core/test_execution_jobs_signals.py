@@ -204,6 +204,17 @@ echo survived
                 self.assertEqual((result.stdout, result.stderr, result.returncode),
                                  ("", "", -signal.SIGINT))
 
+    def test_interactive_stdin_continues_after_sigint(self) -> None:
+        script = 'trap - INT\nkill -s INT $$; echo abandoned\necho status=$?\necho survived\n'
+        for dialect in DIALECTS:
+            with self.subTest(dialect=dialect):
+                result = subprocess.run([self.binary, *dialect, "-i", "-m"], input=script,
+                                        capture_output=True, text=True, cwd=self.root,
+                                        env=dict(os.environ, HOME=str(self.root)), timeout=10,
+                                        start_new_session=True)
+                self.assertEqual((result.stdout, result.stderr, result.returncode),
+                                 ("status=130\nsurvived\n", "", 0))
+
     def test_untrapped_sigint_kills_shell_in_every_input_mode(self) -> None:
         # without a trap and without a child, cjsh dies by SIGINT. It does not exit with 130.
         script = "kill -INT $$\necho after\n"

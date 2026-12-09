@@ -996,7 +996,10 @@ int handle_non_interactive_mode(const std::string& script_file) {
             }
             status = shell->execute_commands(script_content);
             if (shell_script_interpreter::detail::is_terminating_signal_exit_code(status)) {
-                return read_exit_code_or(status);
+                if (!config::interactive_mode) {
+                    return read_exit_code_or(status);
+                }
+                shell_script_interpreter::detail::clear_shell_interrupt();
             }
             script_content.clear();
         }

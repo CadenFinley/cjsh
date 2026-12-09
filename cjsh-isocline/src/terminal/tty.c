@@ -1176,6 +1176,7 @@ ic_private bool tty_async_stop(const tty_t* tty) {
 #if defined(SIGWINCH) && defined(SA_RESTART)
 
 static tty_t* volatile sig_tty;  // read by signal handlers
+static volatile sig_atomic_t sig_tty_owner;
 
 typedef struct signal_handler_s {
     union {
@@ -1208,7 +1209,8 @@ static void sig_handler(int signum, siginfo_t* siginfo, void* uap) {
     ic_unused(siginfo);
     ic_unused(uap);
     const int saved_errno = errno;
-    tty_t* tty = sig_tty;
+    // A forked child can inherit the handler before exec and change the parent's terminal modes.
+    tty_t* tty = getpid() == sig_tty_owner ? sig_tty : NULL;
     // A shell can resume cjsh in the background. Leave its terminal modes alone then.
     const bool foreground =
         (signum != SIGCONT || (tty != NULL && tcgetpgrp(tty->fd_in) == getpgrp()));
@@ -1216,7 +1218,7 @@ static void sig_handler(int signum, siginfo_t* siginfo, void* uap) {
     if (signum == SIGCONT && resume_raw) {
         tty->redraw_request = 1;  // after a stop, other output may cover the input
     }
-    if (signum == SIGWINCH || (signum == SIGCONT && resume_raw)) {
+    if (tty != NULL && (signum == SIGWINCH || (signum == SIGCONT && resume_raw))) {
         ic_notify_resize();
     }
     if (resume_raw) {
@@ -1256,6 +1258,7 @@ static void sig_handler(int signum, siginfo_t* siginfo, void* uap) {
 }
 
 static void signals_install(tty_t* tty) {
+    sig_tty_owner = getpid();
     sig_tty = tty;
 
     for (signal_handler_t* sh = sighandlers; sh->signum != 0; sh++) {
@@ -1321,7 +1324,7 @@ static void tty_block_mode_signals(sigset_t* previous) {
     sigset_t blocked;
     sigemptyset(&blocked);
 #if defined(SIGWINCH) && defined(SA_RESTART)
-    for (signal_handler_t* sh = sighandlers; sh->signum != 0; sh++) {
+    for (signal_handler_t* sh = sighandlers; sh->signum > 0; sh++) {
         sigaddset(&blocked, sh->signum);
     }
 #endif
