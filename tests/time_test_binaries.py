@@ -89,6 +89,10 @@ COMMAND_PLAN = [
         "key": "prime_sieve",
         "description": "Generate primes up to 1000 using incremental divisibility checks",
     },
+    {
+        "key": "vampire_numbers",
+        "description": "Find vampire numbers up to 125460",
+    },
     {"key": "branching", "description": "Nested conditionals with arithmetic checks"},
     {"key": "function_calls", "description": "Define and repeatedly invoke a function"},
     {
@@ -135,6 +139,10 @@ EXPECTED_OUTPUTS = {
     "loop": {"line_count": 5000, "tolerance": 0},
     "loop_even": {"line_count": 2500, "tolerance": 0},
     "prime_sieve": {"line_count": 168, "tolerance": 0, "contains": "997"},
+    "vampire_numbers": {
+        "line_count": 24,
+        "contains": "125460 = 204 * 615 = 246 * 510",
+    },
     "branching": {"stdout": "133\n"},
     "function_calls": {"stdout": ""},
     "exit": {"returncode": 0},
@@ -230,6 +238,10 @@ def run_command_with_timing(shell_cmd: str, command: str) -> RunMetrics:
 
 
 def get_shell_command(shell: str, command_key: str) -> Optional[str]:
+    if command_key == "vampire_numbers":
+        if shell in {"cjsh", "bash", "zsh", "osh"} or shell.startswith("./cjsh"):
+            return "tests/shell/resources/vampire_numbers.sh"
+        return None
     if shell in ["bash", "zsh", "ksh", "osh", "yash", "dash"] or shell.startswith("./cjsh"):
         return SHELL_COMMANDS["posix"].get(command_key)
     if shell in ["fish", "../fish-shell/build/fish"]:
