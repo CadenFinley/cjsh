@@ -30,6 +30,7 @@
 #define CJSH_CORE_SRC_BUILTIN_CD_COMMAND_H
 
 #include <string>
+#include <system_error>
 #include <vector>
 
 class Shell;
@@ -39,6 +40,6 @@ int cd_command(const std::vector<std::string>& args, std::string& current_direct
 
 int change_directory(const std::string& dir, std::string& current_directory,
                      std::string& previous_directory, Shell* shell = nullptr,
-                     bool logical_mode = true);
+                     bool logical_mode = true, std::error_code* physical_path_error = nullptr);
 
 #endif  // CJSH_CORE_SRC_BUILTIN_CD_COMMAND_H
