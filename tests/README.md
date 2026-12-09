@@ -60,7 +60,7 @@ The timer sends `exit 42` at the marker and checks the exit status.
 Run `ctest --preset release-unit` to run the unit suites serially and print their timings.
 The main CTest run also includes these suites. To select one suite, add `-R '^syntax_parser_tests$'`.
 Use `ctest --preset debug -L '^unit$'` to run the unit suites with AddressSanitizer.
-Each `CJSH_METRIC` line gives the function, workload, and nanoseconds per call.
+Each `CJSH_METRIC` line gives the function, workload, and CPU time per call in nanoseconds.
 The timer reports the lowest average across three batches of at least 10 ms each.
 The timer samples the clock after every 64 calls to reduce clock overhead.
 The measurement includes result destruction and loop overhead. Correctness checks run outside the timer.
