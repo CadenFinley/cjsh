@@ -721,6 +721,8 @@ In native mode, <code>~+</code> expands to <code>PWD</code> and <code>~-</code> 
 <code>RANDOM</code> and <code>SECONDS</code> are ordinary variables. The shell does not generate values for them.</p>
 <p>In both dialects, <code>eval</code> and <code>unset</code> succeed with no operands. They accept <code>--</code> before their operands.
 The <code>shift</code>, <code>return</code>, and <code>exit</code> builtins accept <code>--</code> before an optional numeric operand.
+Both dialects accept <code>. -- FILE [ARG ...]</code>. Native mode also accepts <code>source -- FILE [ARG ...]</code>.
+Omitting the filename gives status 2.
 Use <code>printf -- FORMAT</code> to end option parsing. The <code>%c</code> conversion prints the first character of its operand.
 For <code>%s</code>, <code>printf</code> ignores the <code>0</code> flag and pads the field with spaces.
 For numeric conversions, <code>printf</code> treats a lone single or double quote as zero.</p>
@@ -817,7 +819,10 @@ At the end of options, <code>getopts</code> returns status 1, sets the result to
 <p><code>test</code> and <code>[</code> compare file modification times in both dialects. Native <code>[[</code> uses the same rules.
 If only one path resolves to a file, <code>-nt</code> and <code>-ot</code> treat that file as newer.
 If neither path resolves, both comparisons return false.</p>
-<p>In POSIX mode, <code>cd</code> without an operand uses the current value of <code>HOME</code>, including after a shell assignment.
+<p>In both dialects, <code>cd</code> uses the current value of <code>HOME</code> when you omit the directory. <code>cd -</code> uses the current value of <code>OLDPWD</code>.
+<code>cd ""</code> rejects the empty directory operand and normally returns status 1.
+With <code>cd -Pe</code>, status 1 means the directory changed but cjsh could not determine its physical pathname.
+Other errors under <code>cd -Pe</code> return status 2. The last <code>-L</code> or <code>-P</code> option selects the directory mode.
 In both dialects, <code>command exec &gt;file</code> redirects subsequent commands in the same shell.
 A command substitution in a downstream pipeline stage can read the output of the preceding stage.
 For example, <code>printf hello | printf '%s' "$(cat)"</code> prints <code>hello</code>.</p>
