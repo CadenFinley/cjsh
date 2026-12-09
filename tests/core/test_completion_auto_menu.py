@@ -75,11 +75,24 @@ def check_status_below_menu(binary: str, home: Path, commands: Path) -> None:
     try:
         session.wait_for_prompt(0)
         start = session.run_command(
+            b"cjshopt status-reporting off; cjshopt status-line-under-menu on"
+        )
+        shortcuts = b"complete: tab  search: ^r  help: f1"
+        session.wait_for_normalized(shortcuts, start)
+        start = len(session.output)
+        session.write(b"\x1bp")
+        menu = session.wait_for(b"command palette:", start)
+        if shortcuts in normalize_terminal_output(bytes(session.output[menu:])):
+            raise AssertionError("The command palette showed the prompt shortcuts.")
+        start = len(session.output)
+        session.write(b"\x1b")
+        session.wait_for_normalized(shortcuts, start)
+        start = session.run_command(
             (
                 f"export PATH={shlex.quote(str(commands))}; "
                 f"cd {shlex.quote(str(home))}; "
                 "PS1='cjsh> '; unset RPS1 RPROMPT PS1_FINAL RPS1_FINAL; "
-                "cjshopt hint off; cjshopt status-hints off; cjshopt status-reporting off; "
+                "cjshopt hint off; cjshopt status-hints persistent; cjshopt status-line-under-menu off; "
                 "menu_status() { CJSH_STATUS_OUTPUT=$'MENU_STATUS_FIRST\\nMENU_STATUS_SECOND'; }; "
                 "cjshopt status-line-callback menu_status; cjshopt completion-auto-menu on"
             ).encode()
@@ -105,6 +118,8 @@ def check_status_below_menu(binary: str, home: Path, commands: Path) -> None:
             session.wait_for_normalized(status, start)
             output = normalize_terminal_output(bytes(session.output[start:]))
             menu = output.rsplit(b"Completions", 1)[1]
+            if shortcuts in menu:
+                raise AssertionError("The completion menu showed the prompt shortcuts.")
             if b"automenu-tool1" not in menu:
                 raise AssertionError(f"expected a completion entry: {menu!r}")
             if not (0 <= menu.find(footer) < menu.find(status)):
@@ -321,7 +336,7 @@ def main(binary: str) -> None:
         finally:
             session.close()
         check_status_below_menu(os.path.abspath(binary), home, commands)
-    print("All 18 automatic completion menu integration tests passed")
+    print("All 19 automatic completion menu integration tests passed")
 
 
 if __name__ == "__main__":

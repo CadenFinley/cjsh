@@ -193,6 +193,7 @@ cjshopt status-line-callback <function|off|status>
 ```
 
 Use `cjshopt status-line-under-menu on` to show the status below menus, including automatic completions.
+The editor hides the prompt shortcuts for completion, history search, and help while a menu is open.
 The editor shows fewer menu entries when it needs space for the status.
 
 `status-line-callback` lets a shell function write the status row. The function receives the buffer
