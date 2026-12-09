@@ -142,17 +142,16 @@ else
     pass_test "shift builtin"
 fi
 
-echo 'echo "sourced"' > /tmp/test_source.sh
-OUT=$("$CJSH_PATH" -c ". /tmp/test_source.sh")
+SOURCE_RETURN_FILE=$(mktemp) || exit 1
+echo 'echo "sourced"' > "$SOURCE_RETURN_FILE"
+OUT=$("$CJSH_PATH" -c '. "$1"' cjsh "$SOURCE_RETURN_FILE")
 if [ "$OUT" != "sourced" ]; then
     fail_test "source (.) builtin (got '$OUT')"
+    rm -f "$SOURCE_RETURN_FILE"
     exit 1
 else
     pass_test "source (.) builtin"
 fi
-rm -f /tmp/test_source.sh
-
-SOURCE_RETURN_FILE=$(mktemp)
 printf '%s\n' 'echo before-return' 'return 7' 'echo after-return' > "$SOURCE_RETURN_FILE"
 OUT=$(
     "$CJSH_PATH" -c ". '$SOURCE_RETURN_FILE'; source_status=\$?; echo status:\$source_status; echo caller-continued" 2>&1
@@ -264,6 +263,17 @@ if [ "$FC_STATUS" -eq 7 ] && [ -n "$FC_TEMP_FILE" ] && [ ! -e "$FC_TEMP_FILE" ];
     pass_test "fc removes its temporary file when the editor fails"
 else
     fail_test "fc editor failure cleanup (status=$FC_STATUS)"
+fi
+cat > "$FC_EDITOR" <<'EOF'
+#!/bin/sh
+cp "$1" "$FC_PATH_RECORD" && : > "$1"
+EOF
+if OUT=$(FCEDIT= EDITOR="$FC_EDITOR" FC_PATH_RECORD="$FC_PATH_RECORD" \
+    HOME="$FC_TEST_DIR/home" "$CJSH_PATH" --no-source --no-history -c "fc -c 'exit 42'" 2>&1) &&
+    [ "$(cat "$FC_PATH_RECORD")" = "exit 42" ] && [ -z "$OUT" ]; then
+    pass_test "fc uses EDITOR and skips a command that the editor erased"
+else
+    fail_test "fc failed after the editor erased the command (got '$OUT')"
 fi
 rm -rf "$FC_TEST_DIR"
 
@@ -550,17 +560,18 @@ else
 fi
 
 if [ -f "$CJSH_PATH" ]; then
-    echo '#!/bin/sh\necho "test script"' > /tmp/cjsh_which_test.sh
-    chmod +x /tmp/cjsh_which_test.sh
-    
-    OUT=$("$CJSH_PATH" -c "cd /tmp && which ./cjsh_which_test.sh" 2>&1)
-    if echo "$OUT" | grep -q "cjsh_which_test.sh"; then
+    WHICH_SCRIPT=$(mktemp ./cjsh_which_test.XXXXXX) || exit 1
+    printf '%s\n' '#!/bin/sh' 'echo "test script"' > "$WHICH_SCRIPT"
+    chmod +x "$WHICH_SCRIPT"
+
+    if OUT=$("$CJSH_PATH" -c 'which "$1"' cjsh "$WHICH_SCRIPT" 2>&1) &&
+        printf '%s\n' "$OUT" | grep -Fq "${WHICH_SCRIPT#./}"; then
         pass_test "which handles relative paths"
     else
         fail_test "which handles relative paths (got '$OUT')"
     fi
-    
-    rm -f /tmp/cjsh_which_test.sh
+
+    rm -f "$WHICH_SCRIPT"
 else
     fail_test "which handles relative paths (cjsh binary not found for test setup)"
 fi
@@ -643,6 +654,35 @@ if [ $? -ne 0 ] && echo "$OUT" | grep -q "invalid position:"; then
 else
     fail_test "cjsh-widget accepts cursor position overflow (got '$OUT')"
     exit 1
+fi
+
+while IFS='|' read -r setting value expected warning; do
+    if OUT=$("$CJSH_PATH" --no-config -c "
+        cjshopt $setting $value >/dev/null && cjshopt $setting status
+    " 2>&1); then
+        case "$OUT" in
+            *"$warning"*"$expected"*) pass_test "cjshopt $setting reports $value" ;;
+            *) fail_test "cjshopt $setting $value reported '$OUT'" ;;
+        esac
+    else
+        fail_test "cjshopt $setting $value failed (got '$OUT')"
+    fi
+done <<'EOF'
+menu-highlighting|none|Menu highlighting mode is currently none
+EOF
+
+if OUT=$("$CJSH_PATH" --no-config -c '
+    cjshopt status-line off >/dev/null &&
+    cjshopt status-line-callback missing_status_callback &&
+    cjshopt status-line-callback status
+' 2>&1); then
+    case "$OUT" in
+        *"callback output stays hidden."*"Function 'missing_status_callback' is not defined yet"*"currently 'missing_status_callback', but the status-line toggle is off"*)
+            pass_test "undefined status-line callback warns and remains configured while hidden" ;;
+        *) fail_test "undefined status-line callback reported '$OUT'" ;;
+    esac
+else
+    fail_test "undefined status-line callback failed (got '$OUT')"
 fi
 
 "$CJSH_PATH" -c "break 2>/dev/null || true" >/dev/null 2>&1

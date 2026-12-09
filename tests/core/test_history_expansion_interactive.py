@@ -309,6 +309,7 @@ class HistoryExpansionTests(unittest.TestCase):
         command = "echo FIRST_LINE\necho SECOND_LINE"
         self.command(session, command)
         self.assertEqual(self.command(session, "history 1"), "    0  " + command + "\n")
+        self.assertEqual(self.command(session, "fc -l 0"), "    0  " + command + "\n")
         self.command(session, command)
         self.assertEqual(self.command(session, "fc -s"),
                          command + "\nFIRST_LINE\nSECOND_LINE\n")

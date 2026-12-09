@@ -2327,6 +2327,40 @@ static bool test_completion_spec_legacy_compatibility() {
     return true;
 }
 
+static bool test_cached_completion_value_types() {
+    const char* test_name = "cached_completion_value_types";
+    using namespace completion_specs;
+    struct ValueCase {
+        ValueType type;
+        const char* cache_name;
+        const char* provider;
+    };
+    const ValueCase cases[] = {
+        {ValueType::None, "none", ""},           {ValueType::Text, "text", ""},
+        {ValueType::File, "file", "file"},       {ValueType::Directory, "directory", "directory"},
+        {ValueType::Enum, "enum", ""},           {ValueType::Command, "command", "command"},
+        {ValueType::Branch, "branch", "branch"}, {ValueType::Process, "process", "process"},
+        {ValueType::Custom, "custom", ""},
+    };
+    for (const auto& [type, cache_name, provider] : cases) {
+        CommandDoc doc;
+        CompletionEntry entry{"--value", "Choose a value", EntryKind::Option};
+        entry.value.type = type;
+        entry.value.requirement = ValueRequirement::Required;
+        doc.entries.push_back(entry);
+        const auto cache = serialize_command_doc("sample", doc);
+        EXPECT_TRUE(
+            cache.find(std::string("\trequired\t") + cache_name + "\t") != std::string::npos,
+            test_name, cache_name);
+        const auto parsed = parse_command_doc("sample", cache);
+        EXPECT_TRUE(parsed && parsed->entries.size() == 1, test_name, cache_name);
+        const auto cached_type = parsed->entries.front().value.type;
+        EXPECT_TRUE(cached_type == type && default_provider_for_value_type(cached_type) == provider,
+                    test_name, cache_name);
+    }
+    return true;
+}
+
 static bool test_man_page_value_metadata() {
     const char* test_name = "man_page_value_metadata";
     const std::string man_text =
@@ -2364,6 +2398,32 @@ static bool test_man_page_value_metadata() {
     return true;
 }
 
+static bool test_man_page_command_references() {
+    const char* test_name = "man_page_command_references";
+    const auto doc = parse_man_page_completion_spec("sample",
+                                                    "NAME\n    sample inspect projects\n"
+                                                    "COMMANDS\n"
+                                                    "    unfinished(1\n"
+                                                    "    empty()\n"
+                                                    "    prose(see notes)\n"
+                                                    "    invalid(1!)\n"
+                                                    "    sample-list(1)\n"
+                                                    "    sample-show(1p) Show project details\n");
+    EXPECT_TRUE(doc.summary == "inspect projects", test_name,
+                "the summary should omit the command name");
+    EXPECT_TRUE(doc.entries.size() == 2, test_name,
+                "only valid manual references should produce subcommands");
+    const auto* list =
+        find_spec_entry(doc.entries, "list", completion_specs::EntryKind::Subcommand);
+    const auto* show =
+        find_spec_entry(doc.entries, "show", completion_specs::EntryKind::Subcommand);
+    EXPECT_TRUE(list && list->description == "subcommand", test_name,
+                "a bare manual reference should use the default description");
+    EXPECT_TRUE(show && show->description == "Show project details", test_name,
+                "a reference with a section suffix should keep its description");
+    return true;
+}
+
 static bool test_rich_completion_runtime() {
     const char* test_name = "rich_completion_runtime";
     using namespace completion_specs;
@@ -2392,6 +2452,7 @@ static bool test_rich_completion_runtime() {
     branch.value.requirement = ValueRequirement::Required;
     branch.value.type = ValueType::Branch;
     branch.value.dynamic_provider = "completion-test-branches";
+    branch.variadic = true;
     CompletionEntry remote{"remote", "Manage remotes", EntryKind::Subcommand};
     remote.children = {branch};
 
@@ -2467,12 +2528,14 @@ static bool test_rich_completion_runtime() {
     clear_generated_completions();
     EXPECT_TRUE(repeated_hidden, test_name, "non-repeatable option should be hidden after use");
 
-    (void)run_completion_generation("richspec-test --output json remote f", &cjsh_default_completer,
-                                    256);
-    bool dynamic_nested = generated_completions_include_replacement("feature ");
-    clear_generated_completions();
-    EXPECT_TRUE(dynamic_nested, test_name,
-                "nested positional should invoke its provider after a global option value");
+    for (const char* input :
+         {"richspec-test --output json remote f", "richspec-test --output=json remote f",
+          "richspec-test remote main f"}) {
+        (void)run_completion_generation(input, &cjsh_default_completer, 256);
+        const bool has_branch = generated_completions_include_replacement("feature ");
+        clear_generated_completions();
+        EXPECT_TRUE(has_branch, test_name, input);
+    }
 
     (void)run_completion_generation("richspec-test --ol", &cjsh_default_completer, 256);
     bool deprecated_labeled = generated_completions_include_source("deprecated · Legacy option");
@@ -3323,7 +3386,9 @@ static const test_case_t kTests[] = {
      test_completion_apply_consumes_existing_multiline_suffix},
     {"completion_spec_round_trip", test_completion_spec_round_trip},
     {"completion_spec_legacy_compatibility", test_completion_spec_legacy_compatibility},
+    {"cached_completion_value_types", test_cached_completion_value_types},
     {"man_page_value_metadata", test_man_page_value_metadata},
+    {"man_page_command_references", test_man_page_command_references},
     {"rich_completion_runtime", test_rich_completion_runtime},
     {"hints_defer_documentation_fetch", test_hints_defer_documentation_fetch},
     {"refused_documentation_fetch_is_not_cached", test_refused_documentation_fetch_is_not_cached},

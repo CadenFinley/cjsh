@@ -612,7 +612,7 @@ ic_private bool term_is_interactive(const term_t* term) {
 }
 
 ic_private bool term_enable_beep(term_t* term, bool enable) {
-    bool prev = term->silent;
+    bool prev = !term->silent;
     term->silent = !enable;
     return prev;
 }

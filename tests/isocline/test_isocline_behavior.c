@@ -2047,7 +2047,30 @@ struct tty_s {
     ssize_t typeahead_replay_pos;
     bool typeahead_capture_mode;
     bool typeahead_crlf_swapped;
+    long esc_initial_timeout;
+    unsigned long key_serial;
+    long esc_timeout;
 };
+
+static bool test_tty_escape_delay_setting(void) {
+    ic_env_t* env = ensure_env();
+    if (env == NULL) {
+        return false;
+    }
+
+    tty_t* previous_tty = env->tty;
+    struct tty_s tty_probe = {0};
+    env->tty = &tty_probe;
+    ic_set_tty_esc_delay(25, 7);
+    const bool ordinary_values = tty_probe.esc_initial_timeout == 25 && tty_probe.esc_timeout == 7;
+    ic_set_tty_esc_delay(-1, 5001);
+    const bool clamped_values = tty_probe.esc_initial_timeout == 0 && tty_probe.esc_timeout == 1000;
+    env->tty = previous_tty;
+
+    EXPECT_TRUE(ordinary_values, "TTY escape delays should accept in-range values");
+    EXPECT_TRUE(clamped_values, "TTY escape delays should clamp negative and oversized values");
+    return true;
+}
 
 static bool test_tty_character_pushback_capacity_guard(void) {
     struct tty_s tty_probe;
@@ -2841,6 +2864,52 @@ static bool test_status_hint_mode_validation(void) {
                 "status hint getter should expose OFF mode");
 
     (void)ic_set_status_hint_mode(IC_STATUS_HINT_NORMAL);
+    return true;
+}
+
+static void test_prompt_refresh_callback(void* arg) {
+    (void)arg;
+}
+
+static bool test_prompt_refresh_setting(void) {
+    ic_env_t* env = ensure_env();
+    if (env == NULL) {
+        return false;
+    }
+
+    const long previous_interval = env->prompt_refresh_interval;
+    ic_prompt_refresh_fun_t* previous_callback = env->prompt_refresh_callback;
+    void* previous_arg = env->prompt_refresh_arg;
+    int callback_arg = 1;
+
+    ic_set_prompt_refresh(125, test_prompt_refresh_callback, &callback_arg);
+    const bool configured = env->prompt_refresh_interval == 125 &&
+                            env->prompt_refresh_callback == test_prompt_refresh_callback &&
+                            env->prompt_refresh_arg == &callback_arg;
+    ic_set_prompt_refresh(-1, test_prompt_refresh_callback, &callback_arg);
+    const bool negative_interval_disabled = env->prompt_refresh_interval == 0;
+    ic_set_prompt_refresh(125, NULL, NULL);
+    const bool disabled = env->prompt_refresh_interval == 0 &&
+                          env->prompt_refresh_callback == NULL && env->prompt_refresh_arg == NULL;
+    ic_set_prompt_refresh(previous_interval, previous_callback, previous_arg);
+
+    EXPECT_TRUE(configured, "prompt refresh should store the interval, callback, and argument");
+    EXPECT_TRUE(negative_interval_disabled, "a negative interval should disable prompt refresh");
+    EXPECT_TRUE(disabled, "clearing the callback should disable prompt refresh");
+    return true;
+}
+
+static bool test_beep_toggle_roundtrip(void) {
+    ic_env_t* env = ensure_env();
+    if (env == NULL || env->term == NULL) {
+        return false;
+    }
+
+    const bool previous = ic_enable_beep(false);
+    const bool was_disabled = ic_enable_beep(true);
+    const bool was_enabled = ic_enable_beep(previous);
+    EXPECT_FALSE(was_disabled, "enabling beep should report the previous disabled state");
+    EXPECT_TRUE(was_enabled, "restoring beep should report the previous enabled state");
     return true;
 }
 
@@ -5355,6 +5424,8 @@ static const test_case_t kTests[] = {
     {"hint_delay_clamps", test_hint_delay_clamps},
     {"idle_timeout_setting", test_idle_timeout_setting},
     {"status_hint_mode_validation", test_status_hint_mode_validation},
+    {"prompt_refresh_setting", test_prompt_refresh_setting},
+    {"beep_toggle_roundtrip", test_beep_toggle_roundtrip},
     {"mouse_reporting_option_toggles", test_mouse_reporting_option_toggles},
     {"option_toggle_consistency", test_option_toggle_consistency},
     {"brace_pair_setters_validation", test_brace_pair_setters_validation},
@@ -5406,6 +5477,7 @@ static const test_case_t kTests[] = {
     {"key_spec_separator_and_invalid_forms", test_key_spec_separator_and_invalid_forms},
     {"key_binding_named_invalid_inputs", test_key_binding_named_invalid_inputs},
     {"tty_code_pushback_order_and_capacity_guard", test_tty_code_pushback_order_and_capacity_guard},
+    {"tty_escape_delay_setting", test_tty_escape_delay_setting},
     {"term_manual_visibility_override_api", test_term_manual_visibility_override_api},
     {"prompt_line_replacement_gate_matrix", test_prompt_line_replacement_gate_matrix},
     {"bbcode_default_styles_are_registered", test_bbcode_default_styles_are_registered},
