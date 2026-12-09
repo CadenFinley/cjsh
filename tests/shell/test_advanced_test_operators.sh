@@ -201,6 +201,15 @@ else
     fail_test "test -ot - file timestamp comparison not working in reference shell"
 fi
 
+if ln -s missing_target dangling_link &&
+    "$CJSH_PATH" -c 'test regular_file -nt dangling_link &&
+                     [ dangling_link -ot regular_file ] &&
+                     [[ regular_file -nt dangling_link && dangling_link -ot regular_file ]]'; then
+    pass_test "File timestamp comparisons follow symbolic links"
+else
+    fail_test "File timestamp comparisons follow symbolic links"
+fi
+
 echo "Test -ef operator for file equality"
 ln regular_file hardlink_file 2>/dev/null
 

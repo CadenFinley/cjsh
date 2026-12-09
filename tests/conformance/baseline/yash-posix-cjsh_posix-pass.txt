@@ -6762,6 +6762,7 @@ test-p.tst:359: test 100 < 11
 test-p.tst:361: test 11 > 100
 test-p.tst:362: test 11 > 11
 test-p.tst:363: test 100 > 11
+test-p.tst:365: test XXXXX -ot newer
 test-p.tst:366: test XXXXX -ot XXXXX
 test-p.tst:367: test newer -ot XXXXX
 test-p.tst:368: test older -ot newer
@@ -6769,6 +6770,7 @@ test-p.tst:369: test newer -ot newer
 test-p.tst:370: test newer -ot older
 test-p.tst:372: test XXXXX -nt newer
 test-p.tst:373: test XXXXX -nt XXXXX
+test-p.tst:374: test newer -nt XXXXX
 test-p.tst:375: test older -nt newer
 test-p.tst:376: test older -nt older
 test-p.tst:377: test newer -nt older

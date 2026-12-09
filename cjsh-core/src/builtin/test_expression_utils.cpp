@@ -134,8 +134,11 @@ std::optional<bool> evaluate_file_comparison(const std::string& left, const std:
         return std::nullopt;
     }
     struct stat left_stat{}, right_stat{};
-    if (stat(left.c_str(), &left_stat) != 0 || stat(right.c_str(), &right_stat) != 0) {
-        return false;
+    if (stat(left.c_str(), &left_stat) != 0) {
+        return op == "-ot" && stat(right.c_str(), &right_stat) == 0;
+    }
+    if (stat(right.c_str(), &right_stat) != 0) {
+        return op == "-nt";
     }
     if (op == "-ef") {
         return left_stat.st_dev == right_stat.st_dev && left_stat.st_ino == right_stat.st_ino;

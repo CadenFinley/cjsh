@@ -169,6 +169,10 @@ A negative history number counts back from the current entry. Use `fc -e -` to r
 `getopts` sets the result to `?` for an invalid option and allows the option loop to continue.
 At the end of options, `getopts` returns status 1, sets the result to `?`, and unsets `OPTARG`.
 
+`test` and `[` compare file modification times in both dialects. Native `[[` uses the same rules.
+If only one path resolves to a file, `-nt` and `-ot` treat that file as newer.
+If neither path resolves, both comparisons return false.
+
 In both dialects, a pipeline stage that runs `exit N` supplies status N to the pipeline.
 For example, `true | exit 7` returns 7 and the surrounding shell can continue.
 In POSIX mode, `case` expands a leading unquoted tilde in the subject and each tested pattern.
