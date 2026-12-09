@@ -1098,7 +1098,7 @@ void ic_set_whitespace_marker(const char* marker);
 const char* ic_get_whitespace_marker(void);
 
 /// Show or hide the key controls in menus. Menus show controls by default.
-/// Press F1 to see full help in either state.
+/// The help binding toggles the controls while a menu is open.
 /// Return the previous setting.
 bool ic_enable_menu_controls(bool enable);
 /// Return the current menu controls setting.

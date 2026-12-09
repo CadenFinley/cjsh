@@ -203,7 +203,7 @@ std::string get_help() {
     output << "  - cjsh embeds the isocline line editor for multiline input, highlighting,\n"
               "    and completion popups.\n";
     output << "  - Press <Tab> for context-aware completions and suggestions.\n";
-    output << "  - Press F1 to open isocline's interactive cheat sheet of key bindings.\n";
+    output << "  - Press F1 at the prompt for key binding help.\n";
     output << "  - Incremental history search (Ctrl+R) and other readline-style shortcuts are "
               "available.\n";
     output << "  - Configuration such as syntax colors can be adjusted via 'cjshopt style_def'.\n";
