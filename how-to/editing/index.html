@@ -887,7 +887,8 @@ delimiter inserts the closing one automatically (<code>()</code>, <code>[]</code
 come from the editor defaults and do not have <code>cjshopt</code> toggles.</p>
 <h2 id="syntax-highlighting">Syntax highlighting</h2>
 <p>Highlighting runs as you type and distinguishes commands, keywords, strings, variables, operators,
-comments, paths, heredoc delimiters, and syntax errors.</p>
+comments, paths, heredoc delimiters, and syntax errors.
+Bracket highlighting treats brackets inside single quotes and <code>$'…'</code> strings as literal text.</p>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>cjsh<span class="w"> </span>--no-syntax-highlighting<span class="w">          </span><span class="c1"># disable at startup</span>
 </span><span id="__span-3-2"><a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>cjshopt<span class="w"> </span>style_def<span class="w"> </span>&lt;token&gt;<span class="w"> </span>&lt;style&gt;<span class="w">      </span><span class="c1"># change a style</span>
 </span></code></pre></div>
