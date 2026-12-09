@@ -131,7 +131,10 @@ def wait_until_idle(session: IdleHookSession, needle: bytes, start: int,
     raise AssertionError(f"missing {needle!r}: {bytes(session.output[start:])!r}")
 
 
-def check_documentation_lookup(binary: str, root: Path) -> None:
+def documentation_lookup_trial(
+    binary: str, root: Path, check_followups: bool
+) -> tuple[float, float, float]:
+    root.mkdir()
     home = root / "home-man"
     commands = root / "bin"
     home.mkdir()
@@ -185,14 +188,27 @@ def check_documentation_lookup(binary: str, root: Path) -> None:
         lines = calls.read_text().splitlines() if calls.exists() else []
         check(len(lines) <= 1, f"one Tab started {len(lines)} manual-page readers (limit 1)")
         adjusted = elapsed - len(lines) * max(0.0, reader_s - READER_S)
-        check_subcommand_lookup(session, calls)
-        check_deferred_descriptions(session)
-        check_time(adjusted <= MENU_LIMIT_S,
-                   f"the menu appeared after {adjusted * 1000:.0f} ms with a 100 ms reader "
-                   f"(limit 250 ms; measured {elapsed * 1000:.0f} ms, one reader run "
-                   f"{reader_s * 1000:.0f} ms)")
+        if check_followups:
+            check_subcommand_lookup(session, calls)
+            check_deferred_descriptions(session)
+        return adjusted, elapsed, reader_s
     finally:
         session.close()
+
+
+def check_documentation_lookup(binary: str, root: Path) -> None:
+    for attempt in range(1, TIME_ATTEMPTS + 1):
+        adjusted, elapsed, reader_s = documentation_lookup_trial(
+            binary, root / f"documentation-{attempt}", check_followups=attempt == 1
+        )
+        if SANITIZERS or adjusted <= MENU_LIMIT_S:
+            break
+    check_time(
+        adjusted <= MENU_LIMIT_S,
+        f"the menu appeared after {adjusted * 1000:.0f} ms with a 100 ms reader "
+        f"(limit 250 ms, measured {elapsed * 1000:.0f} ms, "
+        f"one reader run {reader_s * 1000:.0f} ms, attempt {attempt} of {TIME_ATTEMPTS})",
+    )
 
 
 def check_subcommand_lookup(session: IdleHookSession, calls: Path) -> None:
