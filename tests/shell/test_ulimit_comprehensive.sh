@@ -130,6 +130,29 @@ else
     fail_test "ulimit --file-descriptor-count mismatch"
 fi
 
+if LONG_LIMITS=$("$CJSH_PATH" --no-config -c \
+    'ulimit --hard --file-descriptor-count -- && ulimit --soft --file-descriptor-count --') &&
+    [ "$LONG_LIMITS" = "$ORIG_HARD
+$ORIG_SOFT" ]; then
+    pass_test "ulimit accepts long limit selectors before the option terminator"
+else
+    fail_test "ulimit long selectors returned '$LONG_LIMITS'"
+fi
+
+while IFS='|' read -r script diagnostic; do
+    status=0
+    output=$("$CJSH_PATH" --no-config -c "$script" 2>&1) || status=$?
+    if [ "$status" -eq 1 ] && printf '%s\n' "$output" | grep -Fq -- "$diagnostic"; then
+        pass_test "$script reports $diagnostic"
+    else
+        fail_test "$script returned $status with output '$output'"
+    fi
+done <<'EOF'
+ulimit --cjsh-unknown-limit|invalid option: --cjsh-unknown-limit
+ulimit -f 36028797018963968|limit value out of range
+ulimit -Sn -- -1|invalid limit: '-1'
+EOF
+
 # Help output should include the full selector table
 HELP_OUT=$("$CJSH_PATH" -c "ulimit --help" 2>/dev/null)
 if echo "$HELP_OUT" | grep -q -- "-p, --pipe-size"; then
@@ -239,21 +262,17 @@ fi
 rm -f /tmp/cjsh_ulimit_empty_value.log
 
 # Optional resource (pipe size) should either work or provide a clear message
-ULIMIT_P_OUTPUT=$("$CJSH_PATH" -c "ulimit -p" 2>&1)
-ULIMIT_P_STATUS=$?
-if [ $ULIMIT_P_STATUS -eq 0 ]; then
-    if is_valid_limit "$ULIMIT_P_OUTPUT"; then
-        pass_test "ulimit -p reports pipe size limit"
+for pipe_option in -p --pipe-size; do
+    ULIMIT_P_STATUS=0
+    ULIMIT_P_OUTPUT=$("$CJSH_PATH" -c "ulimit $pipe_option" 2>&1) || ULIMIT_P_STATUS=$?
+    if [ "$ULIMIT_P_STATUS" -eq 0 ] && is_valid_limit "$ULIMIT_P_OUTPUT"; then
+        pass_test "ulimit $pipe_option reports the pipe size limit"
+    elif [ "$ULIMIT_P_STATUS" -ne 0 ] && printf '%s\n' "$ULIMIT_P_OUTPUT" | grep -qi "not available"; then
+        pass_test "ulimit $pipe_option reports an unsupported resource"
     else
-        fail_test "ulimit -p returned unexpected output"
+        fail_test "ulimit $pipe_option returned $ULIMIT_P_STATUS with output '$ULIMIT_P_OUTPUT'"
     fi
-else
-    if echo "$ULIMIT_P_OUTPUT" | grep -qi "not available"; then
-        pass_test "ulimit -p gracefully reports unsupported resource"
-    else
-        fail_test "ulimit -p failure without clear message"
-    fi
-fi
+done
 
 # Optional resource (swap) should either work or provide a clear message
 ULIMIT_W_OUTPUT=$("$CJSH_PATH" -c "ulimit -w" 2>&1)

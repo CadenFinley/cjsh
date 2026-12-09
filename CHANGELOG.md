@@ -63,6 +63,8 @@ date where available and the tag date otherwise, in the tag's local time zone.
 ### Fixed
 
 - `ic_enable_beep()` now returns whether the terminal beep was enabled before the call.
+- Parse multi-parameter ANSI styles in terminal output and prompt markup. An empty ANSI style sequence resets the style.
+- Apply alignment, fill, and truncation options in prompt width markup.
 - `exec --` runs the command that follows `--`.
 - Rewrite the arithmetic evaluator to follow bash: compound bitwise and shift assignments, chained unary operators, the comma operator, `base#digits` constants, array elements, and variable values that are expressions now work. `x - -1` no longer decrements `x`. Invalid digits, operators, and operands are errors instead of silently ignored characters.
 - `test` and `[` follow the POSIX rules for one to four arguments, so `[ -n ]`, `[ ! ]`, and `[ '(' = '(' ]` work. Both sides of `-a` and `-o` are always parsed, and an invalid or too large integer returns 2. `test --help` is a one-argument test and prints nothing.

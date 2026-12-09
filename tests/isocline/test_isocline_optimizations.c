@@ -35,6 +35,7 @@
 
 #include "common.h"
 #include "completions.h"
+#include "env.h"
 #include "history.h"
 #include "isocline.h"
 #include "stringbuf.h"
@@ -132,6 +133,83 @@ static void reset_measurements(void) {
     allocation.peak_bytes = allocation.live_bytes;
     allocation.fail_at = 0;
     allocation.fail_size = 0;
+}
+
+static bool test_option_updates_survive_allocation_failure(void) {
+    ic_env_t* env = ic_get_env();
+    CHECK(env != NULL);
+    alloc_t* original_allocator = env->mem;
+    ic_clear_command_palette_entries();
+    ic_clear_abbreviations();
+    CHECK(ic_set_history_search_sort(IC_HISTORY_SEARCH_SORT_RECENT, NULL));
+    env->mem = &allocator;
+
+    const ic_command_palette_entry_t replacement[] = {
+        {.id = "new-a", .name = "New A", .description = "first", .keywords = "new"},
+        {.name = "New B"},
+    };
+    const size_t initial_attempts = allocation.attempts;
+    CHECK(ic_set_command_palette_entries(replacement, 2));
+    const size_t copy_attempts = allocation.attempts - initial_attempts;
+    ic_command_palette_entry_t current[2];
+    CHECK(ic_list_command_palette_entries(current, 2) == 2);
+    CHECK(strcmp(current[1].id, "New B") == 0 && current[1].description[0] == '\0' &&
+          current[1].keywords[0] == '\0');
+
+    const ic_command_palette_entry_t original[] = {{.name = "Original"}};
+    CHECK(ic_set_command_palette_entries(original, 1));
+    const size_t original_blocks = allocation.live_blocks;
+    const size_t original_bytes = allocation.live_bytes;
+    for (size_t fail = 1; fail <= copy_attempts; ++fail) {
+        allocation.fail_at = allocation.attempts + fail;
+        CHECK(!ic_set_command_palette_entries(replacement, 2));
+        CHECK(allocation.live_blocks == original_blocks && allocation.live_bytes == original_bytes);
+        CHECK(ic_list_command_palette_entries(current, 2) == 1);
+        CHECK(strcmp(current[0].name, "Original") == 0);
+    }
+    allocation.fail_at = 0;
+    const ic_command_palette_entry_t invalid[] = {{.name = "Copies first"}, {.name = ""}};
+    CHECK(!ic_set_command_palette_entries(invalid, 2));
+    CHECK(allocation.live_blocks == original_blocks && allocation.live_bytes == original_bytes);
+    CHECK(ic_list_command_palette_entries(current, 2) == 1);
+    CHECK(strcmp(current[0].name, "Original") == 0);
+    ic_clear_command_palette_entries();
+
+    CHECK(ic_set_history_search_sort(IC_HISTORY_SEARCH_SORT_METADATA_ASC, "rank"));
+    allocation.fail_at = allocation.attempts + 1;
+    CHECK(!ic_set_history_search_sort(IC_HISTORY_SEARCH_SORT_METADATA_DESC, "branch"));
+    const char* sort_key = NULL;
+    CHECK(ic_get_history_search_sort(&sort_key) == IC_HISTORY_SEARCH_SORT_METADATA_ASC);
+    CHECK(sort_key != NULL && strcmp(sort_key, "rank") == 0);
+    allocation.fail_at = 0;
+    CHECK(ic_set_history_search_sort(IC_HISTORY_SEARCH_SORT_RECENT, NULL));
+
+    allocation.fail_at = allocation.attempts + 1;
+    CHECK(!ic_add_abbreviation("first", "echo first"));
+    CHECK(!ic_remove_abbreviation("first"));
+    allocation.fail_at = 0;
+    CHECK(ic_add_abbreviation("first", "echo first"));
+    CHECK(ic_add_abbreviation("second", "echo second"));
+    for (size_t fail = 1; fail <= 2; ++fail) {
+        const size_t old_blocks = allocation.live_blocks;
+        allocation.fail_at = allocation.attempts + fail;
+        CHECK(!ic_add_abbreviation("third", "echo third"));
+        CHECK(allocation.live_blocks == old_blocks);
+        CHECK(!ic_remove_abbreviation("third"));
+    }
+    allocation.fail_at = allocation.attempts + 1;
+    CHECK(!ic_add_abbreviation("first", "echo replaced"));
+    CHECK(env->abbreviation_count == 2);
+    CHECK(strcmp(env->abbreviations[0].expansion, "echo first") == 0);
+    allocation.fail_at = 0;
+    CHECK(ic_remove_abbreviation("first"));
+    CHECK(env->abbreviation_count == 1);
+    CHECK(strcmp(env->abbreviations[0].trigger, "second") == 0);
+    ic_clear_abbreviations();
+    env->mem = original_allocator;
+    CHECK(ic_add_abbreviation("abbr", "abbreviate"));
+    CHECK(ic_add_abbreviation("unabbr", "unabbreviate"));
+    return true;
 }
 
 typedef struct completion_fixture_s {
@@ -635,6 +713,8 @@ int main(void) {
         {"wrapped_ascii_layout", test_wrapped_ascii_layout},
         {"history_cache_reuse", test_history_cache_reuse},
         {"history_cache_invalidation", test_history_cache_invalidation},
+        {"option_updates_survive_allocation_failure",
+         test_option_updates_survive_allocation_failure},
     };
     for (size_t i = 0; i < sizeof(tests) / sizeof(tests[0]); ++i) {
         reset_measurements();

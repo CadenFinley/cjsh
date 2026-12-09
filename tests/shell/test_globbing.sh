@@ -109,6 +109,50 @@ else
   exit 1
 fi
 
+GLOB_FIXTURE="$TMPDIR/glob-edges"
+mkdir -p "$GLOB_FIXTURE/branch/alpha_dir/same" "$GLOB_FIXTURE/leaf/same" ||
+    exit 1
+touch "$GLOB_FIXTURE/branch/alpha_file" "$GLOB_FIXTURE/branch/alpha_dir/bit.txt" \
+    "$GLOB_FIXTURE/branch/same" "$GLOB_FIXTURE/root.txt"
+ln -s branch "$GLOB_FIXTURE/symlink"
+
+check_glob() {
+    if OUT=$(LC_ALL=C GLOB_FIXTURE="$GLOB_FIXTURE" "$CJSH_PATH" --no-config -c \
+        "cd \"\$GLOB_FIXTURE\" && shopt -s globstar && printf '<%s>\n' $1" 2>&1) &&
+        [ "$OUT" = "$2" ]; then
+        pass_test "$3"
+    else
+        fail_test "$1 produced '$OUT'"
+    fi
+}
+
+check_glob '*' '<branch/>
+<leaf/>
+<root.txt>
+<symlink/>' 'globs mark ordinary and symlink directories'
+check_glob '**' '<./>
+<branch/>
+<branch/alpha_dir/>
+<branch/alpha_dir/same/>
+<leaf/>
+<leaf/same/>
+<symlink/>' 'terminal globstar lists symlinks without visiting their targets again'
+check_glob '**/same/' '<branch/alpha_dir/same/>
+<leaf/same/>' 'a trailing slash excludes a matching file'
+check_glob '**/*/' '<branch/>
+<branch/alpha_dir/>
+<branch/alpha_dir/same/>
+<leaf/>
+<leaf/same/>
+<symlink/>' 'a final wildcard followed by a slash matches directories only'
+check_glob '**/alpha*/bit* missing/**/*' '<branch/alpha_dir/bit.txt>
+<missing/**/*>' 'globstar skips file prefixes and leaves unmatched patterns literal'
+
+touch "$GLOB_FIXTURE/é"
+check_glob 'r*.txt [[:alpha:]]*.txt absent/*' '<root.txt>
+<root.txt>
+<absent/*>' 'globbing preserves matches with non-ASCII entries and bracket classes'
+
 rm -rf "$GLOB_TMP"
 
 echo ""

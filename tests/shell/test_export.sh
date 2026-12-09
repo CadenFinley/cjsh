@@ -68,6 +68,70 @@ else
   fail_test "unset removes exported variable (got '$OUTPUT')"
 fi
 
+if OUTPUT=$("$CJSH_PATH" --no-config -s <<'EOF'
+export CJSH_SCOPED_EXPORT=outer
+unset CJSH_NEW_EXPORT
+scope() {
+    declare -x CJSH_SCOPED_EXPORT=inner CJSH_NEW_EXPORT=new
+    /bin/sh -c 'printf "%s:%s|" "$CJSH_SCOPED_EXPORT" "$CJSH_NEW_EXPORT"'
+}
+scope
+/bin/sh -c 'printf "%s:%s|" "$CJSH_SCOPED_EXPORT" "${CJSH_NEW_EXPORT-unset}"'
+scope_unset() {
+    declare -x CJSH_SCOPED_EXPORT=inner CJSH_NEW_EXPORT=new
+    unset CJSH_SCOPED_EXPORT CJSH_NEW_EXPORT
+    /bin/sh -c 'printf "%s:%s|" "$CJSH_SCOPED_EXPORT" "${CJSH_NEW_EXPORT-unset}"'
+}
+scope_unset
+/bin/sh -c 'printf "%s:%s" "$CJSH_SCOPED_EXPORT" "${CJSH_NEW_EXPORT-unset}"'
+EOF
+) && [ "$OUTPUT" = "inner:new|outer:unset|outer:unset|outer:unset" ]; then
+    pass_test "local export restores the previous child environment on unset and return"
+else
+    fail_test "local export changed the child environment (got '$OUTPUT')"
+fi
+
+if OUTPUT=$("$CJSH_PATH" --no-config -c '
+target=value
+inspect() {
+    declare -n ref=target
+    unset -n ref
+    printf "%s|%s" "$target" "${ref-unset}"
+}
+inspect
+' 2>&1) && [ "$OUTPUT" = "value|unset" ]; then
+    pass_test "unset -n clears a local reference while preserving its target"
+else
+    fail_test "unset -n changed the local reference target (got '$OUTPUT')"
+fi
+
+while IFS='|' read -r script diagnostic; do
+    STATUS=0
+    OUTPUT=$("$CJSH_PATH" --no-config -c "$script" 2>&1) || STATUS=$?
+    if [ "$STATUS" -eq 1 ] && printf '%s\n' "$OUTPUT" | grep -Fq -- "$diagnostic"; then
+        pass_test "$script reports $diagnostic"
+    else
+        fail_test "$script returned $STATUS with output '$OUTPUT'"
+    fi
+done <<'EOF'
+export ''|invalid identifier
+unset ''|invalid name
+unset 'array['|invalid name
+unset 'array[]'|invalid name
+unset 'bad-name[2]'|invalid name
+unset -f -- bad-name|invalid name: bad-name
+protect() { :; }; readonly -f protect; unset -f -- protect|protect: readonly function
+EOF
+
+for command in export unset; do
+    if OUTPUT=$("$CJSH_PATH" --no-config -c "$command --help") &&
+        printf '%s\n' "$OUTPUT" | grep -Fq "Usage: $command "; then
+        pass_test "$command lists its usage"
+    else
+        fail_test "$command --help returned '$OUTPUT'"
+    fi
+done
+
 "$CJSH_PATH" -c "export \$0=blah && echo RUN" >/tmp/export_readonly_test.out 2>&1
 EXPORT_STATUS=$?
 if [ $EXPORT_STATUS -ne 0 ] && ! grep -q "RUN" /tmp/export_readonly_test.out && \

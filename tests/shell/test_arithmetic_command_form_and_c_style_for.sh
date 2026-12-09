@@ -361,6 +361,17 @@ expect_exit "Missing do in C-style for reports syntax failure" \
     'for ((i=0; i<3; i++)); echo hi' \
     2
 
+expect_output "A division error in C-style for initialization skips the body" \
+    '{ for ((1/0; 1; )); do echo unexpected; done; } 2>/dev/null; echo "status:$?"' \
+    'status:1'
+expect_output "A division error in a C-style for condition skips the body" \
+    '{ for ((i=0; 1/0; )); do echo unexpected; done; } 2>/dev/null; echo "status:$?"' \
+    'status:1'
+expect_output "A division error in a C-style for update stops the next iteration" \
+    '{ for ((i=0; i<1; 1/0)); do echo first; done; } 2>/dev/null; echo "status:$?"' \
+    'first
+status:1'
+
 printf "\nArithmetic command + C-style for summary: %d passed, %d failed, %d total\n" \
     "$PASSED" "$FAILED" "$TOTAL"
 

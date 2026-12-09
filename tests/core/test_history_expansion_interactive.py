@@ -248,6 +248,67 @@ class HistoryExpansionTests(unittest.TestCase):
         self.expansion(session, "!!", "echo\tTAB_ARGUMENT", "TAB_ARGUMENT\n")
         self.assertEqual(self.records()[-1], "echo\\tTAB_ARGUMENT")
 
+    def test_history_search_filters_persisted_metadata(self):
+        self.history.parent.mkdir(parents=True)
+        self.history.write_text(
+            "# timestamp=946684800 code=2 rank=10\n"
+            "echo META ZULU\n"
+            "# timestamp=978307200 exit_code=1 rank=-2\n"
+            "echo META ALPHA\n"
+            "# timestamp=1009843200 code=0 rank=2\n"
+            "echo META BRAVO\n"
+        )
+        session = self.session()
+        self.command(session, "cjshopt history-tag-expansion off")
+        start = len(session.output)
+        session.write(b"\x12rank::")
+        session.wait_for_normalized(b"echo META ZULU [10]", start)
+        self.assertIn(b"echo META ALPHA [-2]", normalize_terminal_output(bytes(session.output[start:])))
+
+        start = len(session.output)
+        session.write(b"999")
+        session.wait_for_normalized(b"No history entries matched metadata filters", start)
+        start = len(session.output)
+        session.write(b"\x1b")
+        session.wait_for_prompt(start)
+
+        start = len(session.output)
+        session.write(b"\x12rank::10")
+        session.wait_for_normalized(b"1 match found (metadata filter)", start)
+        start = len(session.output)
+        session.write(b"\t")
+        session.wait_for_normalized(b"cjsh> echo META ZULU", start)
+        self.assertNotIn(COMMAND_OUTPUT_START, session.output[start:])
+        session.write(b" EDITED\r")
+        session.wait_for_prompt(start, command_completed=True)
+        self.assertIn(b"\nMETA ZULU EDITED\n", normalize_terminal_output(bytes(session.output[start:])))
+
+    def test_history_search_sorts_by_numeric_metadata(self):
+        self.history.parent.mkdir(parents=True)
+        self.history.write_text(
+            "# rank=10\n"
+            "echo META ALPHA\n"
+            "# rank=-2\n"
+            "echo META ZULU\n"
+            "# rank=2\n"
+            "echo META BRAVO\n"
+        )
+        session = self.session()
+        start = len(session.output)
+        session.write(b"\x12META")
+        session.wait_for_normalized(b"3 matches found", start)
+
+        for order in (b"command A-Z", b"command Z-A", b"rank asc", b"rank desc", b"recent"):
+            start = len(session.output)
+            session.write(b"\x1bs")
+            session.wait_for_normalized(b"sort " + order, start)
+            if order.startswith(b"rank"):
+                names = (b"ZULU", b"BRAVO", b"ALPHA")
+                if order == b"rank desc":
+                    names = tuple(reversed(names))
+                output = normalize_terminal_output(bytes(session.output[start:]))
+                self.assertEqual(sorted(names, key=output.index), list(names))
+
     def test_canceled_input_does_not_replace_previous_command(self):
         session = self.session()
         self.command(session, "echo RETAINED")

@@ -387,6 +387,45 @@ static void pty_completion_dispatcher(ic_completion_env_t* cenv, const char* pre
     ic_complete_word(cenv, prefix, pty_completion_word_provider, NULL);
 }
 
+static void chained_hint_completer(ic_completion_env_t* cenv, const char* prefix) {
+    const char* replacement = NULL;
+    if (strcmp(prefix, "co") == 0) {
+        replacement = "commit ";
+    } else if (strcmp(prefix, "commit ") == 0) {
+        replacement = "commit --all";
+    }
+    if (replacement != NULL) {
+        (void)ic_add_completion_prim(cenv, replacement, NULL, NULL, (long)strlen(prefix), 0);
+    }
+}
+
+static void contextual_menu_completer(ic_completion_env_t* cenv, const char* prefix) {
+    if (strcmp(prefix, "say w") == 0) {
+        (void)ic_add_completion_prim(cenv, "whale", "whale [label]", NULL, 1, 0);
+        (void)ic_add_completion_prim(cenv, "world", NULL, NULL, 1, 0);
+    }
+}
+
+static void contextual_menu_highlighter(ic_highlight_env_t* henv, const char* input, void* arg) {
+    (void)arg;
+    if (strcmp(input, "say world suffix") == 0) {
+        ic_highlight(henv, 4, 5, "ansi-red");
+    } else if (strcmp(input, "whale [label]") == 0) {
+        ic_highlight(henv, 0, 13, "ansi-green");
+    }
+}
+
+static void readline_override_completer(ic_completion_env_t* cenv, const char* prefix) {
+    const char* candidate = ic_completion_arg(cenv);
+    if (candidate != NULL && strncmp(candidate, prefix, strlen(prefix)) == 0) {
+        (void)ic_add_completion_prim(cenv, candidate, NULL, NULL, (long)strlen(prefix), 0);
+    }
+}
+
+static void readline_override_highlighter(ic_highlight_env_t* henv, const char* input, void* arg) {
+    ic_highlight(henv, 0, (long)strlen(input), arg);
+}
+
 static void emit_result(const char* line) {
     const char* text = (line == NULL ? "" : line);
     (void)printf("\n[IC_RESULT_BEGIN]");
@@ -666,6 +705,55 @@ static int run_case(const char* scenario) {
         return 2;
     }
 
+    if (strcmp(scenario, "readline_pipe") == 0) {
+        if (ic_async_stop()) {
+            return 6;
+        }
+        for (int i = 0; i < 4; i++) {
+            const ic_readline_result_t result = ic_readline_with_status(NULL, NULL, NULL);
+            (void)printf("%s:%zu:%s\n", ic_readline_disposition_name(result.disposition),
+                         result.cursor_pos, result.input == NULL ? "(null)" : result.input);
+            ic_free(result.input);
+        }
+        return 0;
+    }
+
+    if (strcmp(scenario, "readline_overrides") == 0) {
+        char global_word[] = "host";
+        char local_word[] = "hello";
+        char global_style[] = "ansi-green";
+        char local_style[] = "ansi-red";
+        ic_set_prompt_marker("> ", NULL);
+        ic_set_default_completer(readline_override_completer, global_word);
+        ic_set_default_highlighter(readline_override_highlighter, global_style);
+        (void)ic_enable_color(true);
+        (void)ic_enable_hint(false);
+        char* first = ic_readline_ex("pty", readline_override_completer, local_word,
+                                     readline_override_highlighter, local_style);
+        if (first == NULL) {
+            return 3;
+        }
+        emit_readline_step_done();
+        char* second = ic_readline("pty", NULL, NULL);
+        const bool correct =
+            second != NULL && strcmp(first, local_word) == 0 && strcmp(second, global_word) == 0;
+        emit_result(correct ? "overrides-restored" : "unexpected-completion");
+        ic_free(first);
+        ic_free(second);
+        return 0;
+    }
+
+    if (strcmp(scenario, "manual_prompts") == 0) {
+        ic_set_prompt_marker("> ", "... ");
+        (void)ic_enable_terminal_region_marking(true);
+        ic_print_prompt("pty", false);
+        ic_term_writeln("");
+        ic_print_prompt("pty", true);
+        ic_term_writeln("");
+        emit_result("printed");
+        return 0;
+    }
+
     if (strcmp(scenario, "paste_status_callback") == 0) {
         paste_status_t state = {false, false};
         ic_set_status_message_callback(paste_status_callback, &state);
@@ -784,7 +872,25 @@ static int run_case(const char* scenario) {
     bool external_pre_prompt_output = false;
     bool typeahead_two_readlines = false;
     const bool capture_typeahead_from_pty = (strncmp(scenario, "typeahead_capture_", 18) == 0);
-    if (strcmp(scenario, "paste_tab_binding") == 0) {
+    if (strcmp(scenario, "help_custom_binding") == 0) {
+        if (!ic_bind_key(IC_KEY_TAB, IC_KEY_ACTION_NONE) ||
+            !ic_bind_key(IC_KEY_F3, IC_KEY_ACTION_COMPLETE)) {
+            return 6;
+        }
+        (void)ic_enable_mouse_clicking(true);
+        prompt_text = "HELP-HEADER\npty";
+        initial_input = "keep";
+    } else if (strncmp(scenario, "key_action_", 11) == 0) {
+        const ic_key_action_t action = ic_key_action_from_name(scenario + 11);
+        if (action == IC_KEY_ACTION__MAX || !ic_bind_key(IC_KEY_F3, action)) {
+            return 6;
+        }
+        (void)ic_enable_multiline(true);
+        initial_input =
+            (action == IC_KEY_ACTION_CURSOR_MATCH_BRACE ? "abc\ndef (ghi)" : "abc\ndef ghi");
+        ic_history_add("echo earlier");
+        ic_history_add("echo previous");
+    } else if (strcmp(scenario, "paste_tab_binding") == 0) {
         if (!ic_bind_key(IC_KEY_TAB, IC_KEY_ACTION_NONE)) {
             return 6;
         }
@@ -1016,6 +1122,18 @@ static int run_case(const char* scenario) {
     } else if (strcmp(scenario, "completion_spell_mixed_tab") == 0) {
         g_completion_mode = COMPLETION_MODE_SPELL_MIXED;
         ic_set_default_completer(pty_completion_dispatcher, NULL);
+    } else if (strcmp(scenario, "contextual_completion_menu") == 0) {
+        initial_input = "say w suffix";
+        (void)ic_enable_color(true);
+        (void)ic_enable_highlight(true);
+        (void)ic_set_menu_highlight_mode(IC_MENU_HIGHLIGHT_ALL);
+        ic_set_default_highlighter(contextual_menu_highlighter, NULL);
+        ic_set_default_completer(contextual_menu_completer, NULL);
+    } else if (strcmp(scenario, "chained_inline_hint") == 0) {
+        (void)ic_enable_hint(true);
+        (void)ic_set_hint_delay(0);
+        (void)ic_enable_auto_tab(true);
+        ic_set_default_completer(chained_hint_completer, NULL);
     } else if (strcmp(scenario, "hint_clears_on_empty_line") == 0) {
         g_completion_mode = COMPLETION_MODE_SINGLE;
         (void)ic_enable_hint(true);

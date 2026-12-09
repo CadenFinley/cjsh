@@ -118,6 +118,88 @@ else
     fail_test "history invalid count exit code changed (got '$OUT')"
 fi
 
+FC_HISTORY_FILE="$TMP_DIR/fc-history"
+cat >"$FC_HISTORY_FILE" <<'EOF'
+echo one
+echo two
+echo three
+fc
+fc -l
+fc; :
+EOF
+
+run_fc() {
+    HOME="$TILDE_HISTORY_HOME" XDG_CONFIG_HOME="$TMP_DIR/config" XDG_CACHE_HOME="$TMP_DIR/cache" \
+        FCEDIT=- CJSH_HISTORY_FILE="$FC_HISTORY_FILE" \
+        "$CJSH_PATH" --no-config --no-titleline -i -c "$1" </dev/null
+}
+
+expect_fc_output() {
+    if OUT=$(run_fc "$1" 2>"$TMP_DIR/fc-error") &&
+        [ "$OUT" = "$2" ] && [ ! -s "$TMP_DIR/fc-error" ]; then
+        pass_test "$1 produces the expected output"
+    else
+        fail_test "$1 produced '$OUT' with errors '$(cat "$TMP_DIR/fc-error")'"
+    fi
+}
+
+expect_fc_output 'fc -lr 0 2' '    2  echo three
+    1  echo two
+    0  echo one'
+expect_fc_output 'fc -ln -4 -6' 'echo one
+echo two
+echo three'
+expect_fc_output 'fc -e - 2 0' 'one
+two
+three'
+expect_fc_output 'export FCEDIT="" EDITOR=-; fc' 'three'
+expect_fc_output "fc -s two=updated 'echo two'" 'echo updated
+updated'
+expect_fc_output 'fc -s echo' 'echo three
+three'
+expect_fc_output "fc --command 'echo supplied'" 'supplied'
+
+cat >"$TMP_DIR/empty-editor" <<'EOF'
+#!/bin/sh
+: >"$1"
+EOF
+cat >"$TMP_DIR/remove-editor" <<'EOF'
+#!/bin/sh
+rm "$1"
+EOF
+chmod +x "$TMP_DIR/empty-editor" "$TMP_DIR/remove-editor"
+expect_fc_output "fc -e '$TMP_DIR/empty-editor' -c 'echo discarded'" ''
+
+while IFS='|' read -r fc_args diagnostic; do
+    fc_status=0
+    OUT=$(run_fc "fc $fc_args" 2>"$TMP_DIR/fc-error") || fc_status=$?
+    if [ "$fc_status" -eq 1 ] && [ -z "$OUT" ] &&
+        grep -Fq -- "$diagnostic" "$TMP_DIR/fc-error"; then
+        pass_test "fc $fc_args reports $diagnostic"
+    else
+        fail_test "fc $fc_args returned $fc_status with output '$OUT' and errors '$(cat "$TMP_DIR/fc-error")'"
+    fi
+done <<EOF
+-l text|Invalid history index: text
+-l 20|Invalid history index: 20
+-l 0 20|Invalid history index: 20
+-l 0 1 2|Too many arguments
+-l -- -z|Unknown option: -z
+-s first second|Too many arguments for -s
+-s missing|No command in history starting with: missing
+-e '$TMP_DIR/remove-editor' -c 'echo discarded'|Failed to read edited commands
+EOF
+
+printf '%s\n' fc 'fc -l' 'fc; :' >"$FC_HISTORY_FILE"
+if OUT=$(run_fc 'fc -s' 2>&1); then
+    fail_test "fc -s accepted history with only fc entries"
+else
+    case "$OUT" in
+        *"No commands in history"*) pass_test "fc -s skips history entries that invoke fc" ;;
+        *) fail_test "fc -s reported '$OUT'" ;;
+    esac
+fi
+
 OUT=$("$CJSH_PATH" -c 'readonly alpha=beta; readonly' 2>/dev/null)
 if echo "$OUT" | grep -q "readonly alpha=beta"; then
     pass_test "readonly default listing format"

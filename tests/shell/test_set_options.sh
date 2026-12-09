@@ -336,6 +336,45 @@ case "$output" in
     *) fail_test "set - positional arguments (got '$output')" ;;
 esac
 
+for command in set shift; do
+    if output=$("$CJSH_PATH" --no-config -c "$command --help") &&
+        printf '%s\n' "$output" | grep -Fq "Usage: $command "; then
+        pass_test "$command lists its usage"
+    else
+        fail_test "$command --help returned '$output'"
+    fi
+done
+
+while IFS='|' read -r script diagnostic; do
+    status=0
+    output=$("$CJSH_PATH" --no-config -c "$script" 2>&1) || status=$?
+    if [ "$status" -eq 1 ] && printf '%s\n' "$output" | grep -Fq -- "$diagnostic"; then
+        pass_test "$script reports $diagnostic"
+    else
+        fail_test "$script returned $status with output '$output'"
+    fi
+done <<'EOF'
+set -o ''|option '-o' not supported
+set -o -----|option '-----' not supported
+set -o pipefail=on|option 'pipefail=on' not supported
+set --errexit-severity-option|option '--errexit-severity-option' not supported
+shift -1|negative shift count
+EOF
+
+if output=$("$CJSH_PATH" --no-config -c 'set -eo cjsh_invalid_option 2>/dev/null; false; echo retained') &&
+    [ "$output" = "retained" ]; then
+    pass_test "set leaves errexit disabled when a later option in its cluster fails"
+else
+    fail_test "set applied a partial option cluster (got '$output')"
+fi
+
+if output=$("$CJSH_PATH" --no-config -c 'set -o --pipefail; false | true; echo $?') &&
+    [ "$output" = "1" ]; then
+    pass_test "set accepts a dashed option name after -o"
+else
+    fail_test "set -o --pipefail returned '$output'"
+fi
+
 echo ""
 echo "================================"
 echo "Set Options Summary:"

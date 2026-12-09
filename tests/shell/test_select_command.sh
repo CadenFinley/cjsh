@@ -126,6 +126,32 @@ else
     fail_test "continue keeps select loop running, got: '$output'"
 fi
 
+if output=$(printf '99999999999999999999999\n 2 \n' | "$CJSH_PATH" --no-config -c '
+    select choice in alpha beta; do
+        printf "choice=<%s> reply=<%s>\n" "$choice" "$REPLY"
+        [ "$choice" = beta ] && break
+    done
+' 2>&1) &&
+    contains "$output" 'choice=<> reply=<99999999999999999999999>' &&
+    contains "$output" 'choice=<beta> reply=< 2 >'; then
+    pass_test "select rejects oversized input and preserves whitespace in REPLY"
+else
+    fail_test "select changed a reply or selected the wrong item (got '$output')"
+fi
+
+for name in REPLY choice; do
+    status=0
+    output=$(printf '1\n' | "$CJSH_PATH" --no-config -c \
+        "readonly $name; select choice in alpha; do echo unexpected-body; done" \
+        2>&1) || status=$?
+    if [ "$status" -eq 1 ] && contains "$output" "$name: readonly variable" &&
+        not_contains "$output" "unexpected-body"; then
+        pass_test "select rejects assignment to readonly $name"
+    else
+        fail_test "select returned $status with readonly $name (got '$output')"
+    fi
+done
+
 echo "Test break status from select"
 output=$(printf '1\n' | "$CJSH_PATH" -c 'select choice in alpha beta; do break; done; printf "after=%s\n" "$?"' 2>&1)
 if contains "$output" '#? after=0'; then

@@ -937,6 +937,84 @@ auto_background_with_redirection() {
     return 1
 }
 
+auto_background_discards_output() (
+    log "Test: &^! drains output after it resumes a background job"
+    local sandbox cjsh_pid target_pid target_group pipeline
+    sandbox=$(mktemp -d) || exit 1
+    cjsh_pid=
+    target_group=
+    trap '
+        if [ -n "$target_group" ]; then
+            kill -KILL -- "-$target_group" 2>/dev/null || true
+        fi
+        if [ -n "$cjsh_pid" ]; then
+            kill -KILL "$cjsh_pid" 2>/dev/null || true
+            wait "$cjsh_pid" 2>/dev/null || true
+        fi
+        rm -rf "$sandbox"
+    ' EXIT
+    trap 'exit 1' INT TERM
+
+    cat >"$sandbox/writer" <<'EOF'
+#!/bin/sh
+[ -t 1 ] && [ -t 2 ] || exit 1
+printf '%s\n' "$$"
+i=0
+while [ "$i" -lt 100 ]; do
+    [ -f "$1/release" ] && break
+    sleep 0.05
+    i=$((i + 1))
+done
+[ -f "$1/release" ] || exit 1
+echo discarded-stdout
+echo discarded-stderr >&2
+dd if=/dev/zero bs=4096 count=64 2>/dev/null || exit 1
+: >"$1/completed"
+EOF
+
+    for pipeline in '' 'true |'; do
+        rm -f "$sandbox/release" "$sandbox/completed"
+        "$CJSH_PATH" --no-config --no-titleline -i -c "
+            $pipeline /bin/sh '$sandbox/writer' '$sandbox' &^!
+            jobs
+            : >'$sandbox/release'
+            wait -f %1
+        " >"$sandbox/output" 2>&1 &
+        cjsh_pid=$!
+
+        target_pid=$(wait_for_pid_file "$sandbox/output") || {
+            echo "FAIL: output relay did not forward the foreground PID"
+            exit 1
+        }
+        target_pid=$(printf '%s' "$target_pid" | tr -d '[:space:]')
+        case "$target_pid" in
+            ''|*[!0-9]*) echo "FAIL: invalid foreground PID '$target_pid'"; exit 1 ;;
+        esac
+        target_group=$(ps -o pgid= -p "$target_pid" | tr -d '[:space:]')
+        if [ -z "$target_group" ] || ! kill -TSTP -- "-$target_group"; then
+            echo "FAIL: could not stop the foreground job"
+            exit 1
+        fi
+
+        if ! wait_for_process_exit "$cjsh_pid"; then
+            echo "FAIL: the background job did not finish"
+            exit 1
+        fi
+        wait "$cjsh_pid"
+        local result=$?
+        cjsh_pid=
+        target_group=
+        if [ "$result" -ne 0 ] || [ ! -f "$sandbox/completed" ] ||
+            ! grep -q 'Running' "$sandbox/output" ||
+            grep -Eq 'discarded-stdout|discarded-stderr' "$sandbox/output"; then
+            echo "FAIL: silent auto-background did not drain and discard output"
+            head -c 1024 "$sandbox/output"
+            exit 1
+        fi
+    done
+    echo "PASS: silent auto-background drains single commands and pipelines"
+)
+
 if ! test_background_persists; then
     status=1
 fi
@@ -1062,6 +1140,52 @@ if ! auto_background_pipeline; then
 fi
 
 if ! auto_background_with_redirection; then
+    status=1
+fi
+
+if ! auto_background_discards_output; then
+    status=1
+fi
+
+for command in bg fg jobs wait disown jobname suspend kill; do
+    if help_output=$("$CJSH_PATH" --no-config -c "$command --help") &&
+        printf '%s\n' "$help_output" | grep -q "Usage: $command "; then
+        echo "PASS: $command describes its usage"
+    else
+        echo "FAIL: $command --help returned '$help_output'"
+        status=1
+    fi
+done
+
+while IFS='|' read -r command expected_status diagnostic; do
+    command_status=0
+    output=$("$CJSH_PATH" --no-config -c "$command" 2>&1) || command_status=$?
+    if [ "$command_status" -eq "$expected_status" ] &&
+        printf '%s\n' "$output" | grep -Fq -- "$diagnostic"; then
+        echo "PASS: $command reports $diagnostic"
+    else
+        echo "FAIL: $command returned $command_status with output '$output'"
+        status=1
+    fi
+done <<'EOF'
+suspend|1|requires an interactive shell with a controlling terminal
+suspend -z|2|Usage: suspend [-f]
+wait -p|2|-p requires a variable name
+wait -pbad-name|2|'bad-name' is not a valid variable name
+kill|2|no targets specified
+kill --|2|no targets specified
+kill -s|2|-s requires a signal
+kill -n x $$|1|invalid signal number: x
+fg a b|1|too many arguments
+jobname|1|missing job spec or new name
+disown -x|1|invalid option: -x
+disown -- %42|1|%42: no such job
+EOF
+
+if "$CJSH_PATH" --no-config -c 'disown --all && disown --running'; then
+    echo "PASS: disown accepts empty job selections"
+else
+    echo "FAIL: disown rejected an empty job selection"
     status=1
 fi
 

@@ -156,6 +156,60 @@ else
     fail_test "colon error in while should abort trailing command (status=$STATUS, got '$OUT')"
 fi
 
+while IFS='|' read -r description script; do
+    STATUS=0
+    OUT=$("$CJSH_PATH" --no-config -c "unset tree_missing; $script; echo unexpected" 2>&1) || STATUS=$?
+    if [ "$STATUS" -ne 0 ] && printf '%s\n' "$OUT" | grep -Fq 'required-value' &&
+        ! printf '%s\n' "$OUT" | grep -qx 'unexpected'; then
+        pass_test "$description aborts the script on expansion failure"
+    else
+        fail_test "$description returned $STATUS with output '$OUT'"
+    fi
+done <<'EOF'
+for list|for item in "${tree_missing?required-value}"; do echo unexpected; done
+case word|case "${tree_missing?required-value}" in *) echo unexpected ;; esac
+arithmetic initializer|for ((i=${tree_missing?required-value}; 1; )); do echo unexpected; done
+EOF
+
+STATUS=0
+OUT=$("$CJSH_PATH" --no-config -c '
+unset tree_missing
+cat <<DOC
+${tree_missing?required-value}
+DOC
+echo unexpected
+' 2>&1) || STATUS=$?
+if [ "$STATUS" -ne 0 ] && printf '%s\n' "$OUT" | grep -Fq 'required-value' &&
+    ! printf '%s\n' "$OUT" | grep -qx 'unexpected'; then
+    pass_test "here-document expansion failure prevents command execution"
+else
+    fail_test "here-document expansion returned $STATUS with output '$OUT'"
+fi
+
+if OUT=$("$CJSH_PATH" --no-config -c '
+unset tree_missing
+printf "<%s>\n" "${tree_\
+missing:-"\$joined"}" "${tree_missing:-'"'"'two words'"'"'}"
+' 2>&1) && [ "$OUT" = '<$joined>
+<'"'"'two words'"'"'>' ]; then
+    pass_test "quoted parameter defaults preserve escaped dollars and literal quotes"
+else
+    fail_test "parameter defaults lost quoting (got '$OUT')"
+fi
+
+if OUT=$("$CJSH_PATH" --no-config -c '
+HOME=/fixture
+printf "<%s>\n" ~\
+/path ~\
+literal ~\/path
+' 2>&1) && [ "$OUT" = '</fixture/path>
+<~literal>
+</fixture/path>' ]; then
+    pass_test "native tilde expansion recognizes continued and escaped slashes"
+else
+    fail_test "native tilde expansion produced '$OUT'"
+fi
+
 echo ""
 echo "Parameter Expansion Edge Cases Summary:"
 echo "Passed: $TESTS_PASSED"

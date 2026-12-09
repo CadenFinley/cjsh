@@ -197,6 +197,45 @@ else
     exit 1
 fi
 
+if SHORT=$("$CJSH_PATH" --no-config -c 'version -a') && [ "$SHORT" = "$OUT" ]; then
+    pass_test "version -a matches --all"
+else
+    fail_test "version -a reported '$SHORT'"
+fi
+
+if FIELDS=$("$CJSH_PATH" --no-config -c \
+    'version --platform --arch --build-type --git-hash-full --git-hash --cxx-standard --compiler --build-time --tag'); then
+    EXPECTED=$(printf '%s\n' "$OUT" | awk '
+        NR == 1 {
+            tag = $2
+            line = $0
+            sub(/^.*[(]git /, "", line)
+            split(line, parts, "[)] [(]")
+            short_hash = parts[1]
+            sub(/[)]$/, "", parts[2])
+            separator = index(parts[2], "-")
+            arch = substr(parts[2], 1, separator - 1)
+            platform = substr(parts[2], separator + 1)
+        }
+        /^  Build time: / { timestamp = substr($0, 15) }
+        /^  Compiler: / { compiler = substr($0, 13) }
+        /^  C[+][+] standard: / { standard = substr($0, 17) }
+        /^  Git hash: / { full_hash = substr($0, 13) }
+        /^  Build type: / { build_type = substr($0, 15) }
+        END {
+            print tag "\n" timestamp "\n" compiler "\n" standard "\n" short_hash "\n" \
+                full_hash "\n" build_type "\n" arch "\n" platform
+        }
+    ')
+    if [ "$FIELDS" = "$EXPECTED" ]; then
+        pass_test "version field flags report metadata in the documented order"
+    else
+        fail_test "version field flags reported '$FIELDS'"
+    fi
+else
+    fail_test "version field selection failed"
+fi
+
 OUT=$("$CJSH_PATH" -c "fc --command" 2>&1)
 if [ $? -ne 0 ] && echo "$OUT" | grep -q "requires a command string argument"; then
     pass_test "fc --command long option parsing"
@@ -404,6 +443,45 @@ done" ]; then
 else
     fail_test "chpwd hook that changes the hook list (got '$OUT')"
 fi
+
+if OUT=$("$CJSH_PATH" --no-config -c '
+    hook list &&
+    hook add chpwd first && hook add chpwd first && hook add chpwd second &&
+    hook list && hook remove chpwd first && hook list chpwd &&
+    hook clear chpwd && hook list chpwd
+') && [ "$OUT" = 'No hooks registered.
+chpwd:
+  first
+  second
+chpwd:
+  second
+No chpwd hooks registered.' ]; then
+    pass_test "hook lists, removes, and clears registered functions"
+else
+    fail_test "hook registration reported '$OUT'"
+fi
+
+while IFS='|' read -r command diagnostic; do
+    if OUT=$("$CJSH_PATH" --no-config -c "$command" 2>&1); then
+        fail_test "accepted '$command'"
+    else
+        case "$OUT" in
+            *"$diagnostic"*) pass_test "'$command' reports $diagnostic" ;;
+            *) fail_test "'$command' reported '$OUT'" ;;
+        esac
+    fi
+done <<'EOF'
+version --bogus|invalid option
+version -- unexpected|unexpected argument
+version -z|invalid option
+hook|missing command
+hook bogus|unknown command
+hook list bogus|invalid hook type
+hook clear|missing hook type
+hook clear bogus|invalid hook type
+hook add idle|missing arguments
+hook remove bogus fixture|invalid hook type
+EOF
 
 for dialect in "" --posix; do
     OUT=$("$CJSH_PATH" $dialect -c "exec -- printf '%s|' a '1>' b" 2>&1)
@@ -622,6 +700,64 @@ else
     exit 1
 fi
 
+if OUT=$(
+    "$CJSH_PATH" --no-config -c 'cjshopt style_def --help' &&
+    "$CJSH_PATH" --no-config -c 'cjshopt style_def preview'
+); then
+    case "$OUT" in
+        *'Token types:'*'Syntax style preview:'*'heredoc-delimiter:'*'EOF'*'ic-whitespace-char:'*'space'*)
+            pass_test "cjshopt style_def lists styles and previews samples" ;;
+        *) fail_test "cjshopt style_def reported '$OUT'" ;;
+    esac
+else
+    fail_test "cjshopt style_def failed (got '$OUT')"
+fi
+
+if OUT=$("$CJSH_PATH" --no-config -c '
+    cjshopt set-completion-max status &&
+    cjshopt set-completion-max 7 >/dev/null &&
+    cjshopt set-completion-max status &&
+    cjshopt set-completion-max default >/dev/null &&
+    cjshopt set-completion-max status
+' 2>&1); then
+    DEFAULT_STATUS=$(printf '%s\n' "$OUT" | head -n 1)
+    if [ "$OUT" = "$DEFAULT_STATUS
+Completion menu currently shows up to 7 entries.
+$DEFAULT_STATUS" ]; then
+        pass_test "cjshopt set-completion-max changes and restores the limit"
+    else
+        fail_test "cjshopt set-completion-max reported '$OUT'"
+    fi
+else
+    fail_test "cjshopt set-completion-max failed (got '$OUT')"
+fi
+
+if OUT=$("$CJSH_PATH" --no-config -c 'cjshopt set-completion-max --help') &&
+    printf '%s\n' "$OUT" | grep -q 'Configure the maximum number of completion entries'; then
+    pass_test "cjshopt set-completion-max --help describes the limit"
+else
+    fail_test "cjshopt set-completion-max --help reported '$OUT'"
+fi
+
+while IFS='|' read -r args diagnostic; do
+    if OUT=$("$CJSH_PATH" --no-config -c "cjshopt $args" 2>&1); then
+        fail_test "cjshopt accepted '$args'"
+    else
+        case "$OUT" in
+            *"$diagnostic"*) pass_test "cjshopt reports $diagnostic for '$args'" ;;
+            *) fail_test "cjshopt $args reported '$OUT'" ;;
+        esac
+    fi
+done <<'EOF'
+set-completion-max|expected 1 argument
+set-completion-max 7 8|too many arguments
+set-completion-max text|invalid number
+set-completion-max 999999999999999999999999999|number out of range
+set-completion-max 0|value must be greater than or equal to
+style_def builtin|expected 2 arguments
+style_def bogus red|unknown token type: bogus
+EOF
+
 for setting in history-search-case history-tag-expansion history-directory \
     history-directory-subdirs history-directory-parents completion-case completion-spell \
     completion-spell-enter completion-learning completion-auto-menu completion-click-accept \
@@ -640,21 +776,36 @@ for setting in history-search-case history-tag-expansion history-directory \
     esac
 done
 
-OUT=$("$CJSH_PATH" --no-config -c "cjsh-widget set-cursor ''" 2>&1)
-if [ $? -ne 0 ] && echo "$OUT" | grep -q "invalid position:"; then
-    pass_test "cjsh-widget rejects an empty cursor position"
-else
-    fail_test "cjsh-widget accepts an empty cursor position (got '$OUT')"
-    exit 1
-fi
-
-OUT=$("$CJSH_PATH" --no-config -c "cjsh-widget set-cursor 999999999999999999999999999" 2>&1)
-if [ $? -ne 0 ] && echo "$OUT" | grep -q "invalid position:"; then
-    pass_test "cjsh-widget rejects cursor position overflow"
-else
-    fail_test "cjsh-widget accepts cursor position overflow (got '$OUT')"
-    exit 1
-fi
+while IFS='|' read -r args diagnostic; do
+    if OUT=$("$CJSH_PATH" --no-config -c "cjsh-widget $args" 2>&1); then
+        fail_test "cjsh-widget accepted '$args'"
+    else
+        case "$OUT" in
+            *"$diagnostic"*) pass_test "cjsh-widget reports $diagnostic for '$args'" ;;
+            *) fail_test "cjsh-widget $args reported '$OUT'" ;;
+        esac
+    fi
+done <<'EOF'
+|missing subcommand
+bogus|unknown subcommand: bogus
+set-buffer|set-buffer requires text argument
+set-cursor|set-cursor requires position argument
+set-cursor ''|invalid position:
+set-cursor 999999999999999999999999999|invalid position:
+insert|insert requires text argument
+append|append requires text argument
+action|action requires an editor action name
+action bogus|unknown or non-executable editor action: bogus
+get-buffer|no active readline session
+get-cursor|no active readline session
+set-buffer text|no active readline session
+set-cursor 0|no active readline session
+insert text|no active readline session
+append text|no active readline session
+clear|no active readline session
+action cursor-left|no active readline session
+accept|no active readline session
+EOF
 
 while IFS='|' read -r setting value expected warning; do
     if OUT=$("$CJSH_PATH" --no-config -c "
@@ -668,8 +819,86 @@ while IFS='|' read -r setting value expected warning; do
         fail_test "cjshopt $setting $value failed (got '$OUT')"
     fi
 done <<'EOF'
+history-preview|2|history-preview is set to 2.
+history-preview|on|history-preview is set to on.
+history-preview|off|history-preview is set to off.
+completion-preview|2|completion-preview is set to 2.
+line-numbers|relative|enabled (relative numbering).
+line-numbers|absolute|enabled (absolute numbering).
+line-numbers|off|Line numbers are currently disabled.
 menu-highlighting|none|Menu highlighting mode is currently none
+menu-highlighting|single|Menu highlighting mode is currently single
+menu-highlighting|all|Menu highlighting mode is currently all
+menu-highlighting|reverse|Menu highlighting mode is currently reverse
+status-hints|normal|Status hints are currently normal
+status-hints|transient|Status hints are currently transient
+status-hints|off|Status hints are currently hidden
+mouse-clicking|all-off|Mouse clicking mode is currently all-off
+mouse-clicking|off|Mouse clicking mode is currently off
+mouse-clicking|simple|Mouse clicking mode is currently simple
+mouse-clicking|smart|Mouse clicking mode is currently smart
+hint-delay|50|Hint delay is currently 50 milliseconds.
+hint-delay|999999|Hint delay is currently 5000 milliseconds.|exceeds the supported maximum
+multiline-start-lines|1|Multiline prompts currently start with 1 line.
+multiline-start-lines|2|Multiline prompts currently start with 2 lines.
+multiline-start-lines|999999|Multiline prompts currently start with 256 lines.|exceeds the supported maximum
+multiline-bottom-lines|1|cursor margin of up to 1 content line.
+multiline-bottom-lines|999999|cursor margin of up to 256 content lines.|exceeds the supported maximum
+exit-confirmation|smart|Exit confirmation mode is currently smart
+exit-confirmation|never|Exit confirmation mode is currently never
+exit-confirmation|always|Exit confirmation mode is currently always
+auto-tab|on|Automatic tab completion is currently enabled.
+auto-tab|off|Automatic tab completion is currently disabled.
+idle-timeout|1|Idle hooks run after 1 second without terminal input.
+idle-timeout|off|Idle hooks are disabled.
+prompt-refresh|2|The prompt refreshes every 2 seconds.
+prompt-refresh|off|Live prompt refresh is disabled.
 EOF
+
+while IFS='|' read -r options diagnostic; do
+    OUT=$("$CJSH_PATH" --no-config -c "cjshopt $options" 2>&1)
+    if [ "$?" -eq 1 ] && printf '%s\n' "$OUT" | grep -Fq -- "$diagnostic"; then
+        pass_test "cjshopt $options reports $diagnostic"
+    else
+        fail_test "cjshopt $options reported '$OUT'"
+    fi
+done <<'EOF'
+history-preview|Missing preview setting
+history-preview -1|Specify off or a supported positive line count
+line-numbers invalid|Unknown option
+menu-highlighting invalid|Unknown option
+status-hints invalid|Unknown option
+mouse-clicking invalid|Unknown option
+hint-delay -1|expected a non-negative integer
+multiline-start-lines 0|expected a positive integer
+multiline-bottom-lines -1|expected a non-negative integer
+exit-confirmation invalid|Unknown option
+auto-tab on extra|Too many arguments provided
+idle-timeout -1|Timeout must be a positive whole number
+prompt-refresh -1|Interval must be a positive whole number
+status-line-callback invalid-name|Invalid function name
+EOF
+
+if OUT=$("$CJSH_PATH" --no-config -c "
+    status_fixture() { :; }
+    cjshopt status-line on >/dev/null &&
+    cjshopt status-line-callback status_fixture >/dev/null &&
+    cjshopt status-line-callback status &&
+    cjshopt status-line off >/dev/null &&
+    cjshopt status-line-callback status &&
+    cjshopt status-line-callback off >/dev/null &&
+    cjshopt status-line-callback status &&
+    cjshopt status-hints transient >/dev/null &&
+    cjshopt status-hints status
+" 2>&1); then
+    case "$OUT" in
+        *"currently 'status_fixture'."*"callback output is hidden."*"callback is currently disabled."*"the banner stays hidden."*)
+            pass_test "Status callbacks and hints respect the status-line setting" ;;
+        *) fail_test "Status-line settings reported '$OUT'" ;;
+    esac
+else
+    fail_test "Status-line settings failed (got '$OUT')"
+fi
 
 if OUT=$("$CJSH_PATH" --no-config -c '
     cjshopt status-line off >/dev/null &&

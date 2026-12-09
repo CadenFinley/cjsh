@@ -133,6 +133,43 @@ EXIT" ]; then
     fi
 done
 
+if OUT=$("$CJSH_PATH" --no-config --posix -c "trap ':' USR1; trap -p") &&
+    printf '%s\n' "$OUT" | grep -Fxq 'trap -- - EXIT' &&
+    printf '%s\n' "$OUT" | grep -Fxq 'trap -- - TERM' &&
+    printf '%s\n' "$OUT" | grep -Fxq "trap -- ':' USR1"; then
+    pass_test "POSIX trap -p lists both default and configured actions"
+else
+    fail_test "POSIX trap -p returned '$OUT'"
+fi
+
+if OUT=$("$CJSH_PATH" --no-config -c "trap ':' DEBUG RETURN; trap --") &&
+    printf '%s\n' "$OUT" | grep -Fxq "trap -- ':' DEBUG" &&
+    printf '%s\n' "$OUT" | grep -Fxq "trap -- ':' RETURN"; then
+    pass_test "trap -- prints reusable DEBUG and RETURN actions"
+else
+    fail_test "trap -- returned '$OUT'"
+fi
+
+if OUT=$("$CJSH_PATH" --no-config -c 'trap --help') &&
+    printf '%s\n' "$OUT" | grep -Fq 'Usage: trap'; then
+    pass_test "trap --help lists its usage"
+else
+    fail_test "trap --help returned '$OUT'"
+fi
+
+while IFS='|' read -r script expected_status diagnostic; do
+    status=0
+    OUT=$("$CJSH_PATH" --no-config -c "$script" 2>&1) || status=$?
+    if [ "$status" -eq "$expected_status" ] && printf '%s\n' "$OUT" | grep -Fq -- "$diagnostic"; then
+        pass_test "$script reports $diagnostic"
+    else
+        fail_test "$script returned $status with output '$OUT'"
+    fi
+done <<'EOF'
+trap -l TERM|2|-l accepts no operands
+trap -p CJSH_UNKNOWN_SIGNAL|1|invalid signal specification
+EOF
+
 echo ""
 echo "POSIX Trap Tests Summary:"
 echo "Passed: $TESTS_PASSED"

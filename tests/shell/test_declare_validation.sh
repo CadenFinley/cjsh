@@ -113,8 +113,17 @@ run_expect_output_contains() {
 run_expect_fail "declare rejects unknown option" "declare -z var=1" "invalid option: -z"
 run_expect_fail "typeset rejects unknown option" "typeset -z var=1" "invalid option: -z"
 run_expect_fail "declare rejects +g" "declare +g var" "invalid option: +g"
+run_expect_fail "declare rejects +p" "declare +p var" "invalid option: +p"
+run_expect_fail "declare rejects +f" "declare +f fn" "invalid option: +f"
+run_expect_fail "declare rejects +F" "declare +F fn" "invalid option: +F"
 run_expect_fail "declare cannot unset readonly attribute" "declare +r var" "cannot unset readonly attribute"
 run_expect_fail "declare cannot unset array attribute" "declare +a arr" "cannot unset array attribute"
+run_expect_fail "declare cannot unset an associative array attribute" "declare +A arr" \
+    "cannot unset associative array attribute"
+run_expect_fail "declare rejects conflicting array attributes" "declare -aA arr" \
+    "cannot combine indexed and associative array attributes"
+run_expect_fail "declare rejects a nameref array" "declare -nA arr" \
+    "cannot combine nameref and array attributes"
 run_expect_fail "declare function mode rejects -x combination" "declare -fx fn" "incompatible option combination for function mode"
 run_expect_fail "declare function mode rejects -g combination" "declare -fg fn" "incompatible option combination for function mode"
 
@@ -125,6 +134,8 @@ run_expect_fail "declare -p rejects invalid identifier" "declare -p bad-name" "i
 run_expect_fail "declare -p reports missing variable" "declare -p DOES_NOT_EXIST_123" "not found"
 
 run_expect_fail "declare rejects malformed array literal" "declare -a arr=( one two" "unterminated array assignment"
+run_expect_fail "declare rejects an unclosed array supplied as operands" "declare -a 'arr=' '(' missing" \
+    "unclosed array assignment for arr"
 run_expect_fail "declare rejects invalid array literal index" "declare -a arr= ( [@]=1 )" "unexpected token '('"
 
 run_expect_fail "declare -f reports missing function" "declare -f missing_function_123" "function not found"
@@ -138,6 +149,7 @@ run_expect_posix_fail "typeset blocked at runtime in compound command" "if true;
 run_expect_output "declare assigns scalar values" 'declare scalar_ok=ready; printf "%s" "$scalar_ok"' "ready"
 run_expect_output "typeset aliases declare assignment" 'typeset alias_ok=works; printf "%s" "$alias_ok"' "works"
 run_expect_output_contains "declare -f prints known functions" "f_decl_test() { :; }; declare -f f_decl_test" "declare -f f_decl_test"
+run_expect_output_contains "declare help lists its array attributes" "declare --help" "-A declare associative arrays"
 
 echo ""
 echo "Declare Validation Tests Summary:"

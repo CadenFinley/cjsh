@@ -65,6 +65,28 @@ else
     fail_test "command_not_found_handler did not behave as expected (output: $OUT)"
 fi
 
+OUT=$("$CJSH_PATH" --no-config -c '
+command_not_found_handler() {
+    printf "handler:%s:%s:%s\n" "$1" "$2" "$fixture"
+    return 31
+}
+
+fixture=original
+fixture=temporary missing_redirected_handler arg-one < /dev/null
+printf "redirected:%s:%s\n" "$?" "$fixture"
+set -o pipefail
+missing_pipeline_handler arg-two | cat
+printf "pipeline:%s:%s\n" "$?" "$fixture"
+' 2>&1)
+if [ "$?" -eq 0 ] && [ "$OUT" = 'handler:missing_redirected_handler:arg-one:temporary
+redirected:31:original
+handler:missing_pipeline_handler:arg-two:original
+pipeline:31:original' ]; then
+    pass_test "command_not_found_handler preserves command scope and pipeline failure status"
+else
+    fail_test "command_not_found_handler returned unexpected output (got '$OUT')"
+fi
+
 OUT=$("$CJSH_PATH" -c '
 function command_not_found_handler() {
     echo "handler-ran:$1"

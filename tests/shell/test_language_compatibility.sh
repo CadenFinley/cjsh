@@ -72,6 +72,16 @@ run_expect_output "brace ranges support character strides" \
     'a c e g
 G E C A'
 
+run_expect_output "brace ranges preserve signed padding and treat a zero stride as one" \
+    'echo {-02..02}; echo {1..3..0}; echo {a..c..0}' \
+    '-02 -01 00 01 02
+1 2 3
+a b c'
+
+run_expect_output "invalid brace endpoints and strides remain literal" \
+    'echo {1..2..bad} {1..9999999999} {a..c..9999999999} {a..B}' \
+    '{1..2..bad} {1..9999999999} {a..c..9999999999} {a..B}'
+
 run_expect_output "brace ranges expand before unquoted parameter suffixes" \
     'v=x; echo {1..3}$v' \
     '1x 2x 3x'
@@ -213,6 +223,43 @@ run_expect_output "named compound coprocesses publish named descriptors" \
 run_expect_output "named coprocesses execute nested conditional commands" \
     'coproc WORKER { read line; if [ "$line" = ping ]; then printf "reply:%s\n" "$line"; else exit 7; fi; }; echo ping >&${WORKER[1]}; read -u ${WORKER[0]} reply; wait "$WORKER_PID"; printf "%s|%s" "$reply" "$?"' \
     'reply:ping|0'
+
+run_expect_output "a simple coprocess returns input and retains its exit status" \
+    "coproc /bin/sh -c 'read -r request; printf \"%s\\n\" \"response:\$request\"; exit 7'
+fd_read=\${COPROC[0]}; fd_write=\${COPROC[1]}; pid=\$COPROC_PID
+printf 'ping\\n' >&\"\$fd_write\"
+read -r -u \"\$fd_read\" reply
+wait \"\$pid\"
+printf '%s|%s' \"\$reply\" \"\$?\"" \
+    'response:ping|7'
+
+run_expect_output "a replacement coprocess closes the previous descriptor" \
+    'coproc { echo first; }
+old_read=${COPROC[0]}
+old_write=${COPROC[1]}
+read -r -u "$old_read" first
+wait "$COPROC_PID"
+coproc { echo second; }
+read -r -u "${COPROC[0]}" second
+wait "$COPROC_PID"
+if [ -d /dev/fd ] && [ ! -e "/dev/fd/$old_read" ] && [ ! -e "/dev/fd/$old_write" ]; then
+    printf "%s|%s" "$first" "$second"
+fi' \
+    'first|second'
+
+while IFS='|' read -r script expected_status diagnostic; do
+    status=0
+    output=$("$CJSH_PATH" --no-config -c "$script" 2>&1) || status=$?
+    if [ "$status" -eq "$expected_status" ] && printf '%s\n' "$output" | grep -Fq "$diagnostic"; then
+        pass_test "$script reports $diagnostic"
+    else
+        fail_test "$script returned $status with output '$output'"
+    fi
+done <<'EOF'
+coproc --help|0|Usage: coproc
+coproc|2|missing coprocess command
+ulimit -n 3 && coproc /bin/true|1|failed to create pipes
+EOF
 
 REDIR_FILE=$(mktemp "${TMPDIR:-/tmp}/cjsh-redirection.XXXXXX")
 run_expect_output "expanded descriptor operands preserve left-to-right redirections" \

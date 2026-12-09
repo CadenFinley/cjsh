@@ -114,7 +114,7 @@ static bool sgr_next_par(const char* s, ssize_t* pi, ssize_t* par) {
         return true;
     } else {
         *pi = i + n;
-        return ic_atoz(s + i, par);
+        return ic_atoz_span(s + i, n, par);
     }
 }
 
@@ -248,7 +248,7 @@ ic_private attr_t attr_from_esc_sgr(const char* s, ssize_t len) {
     if (len <= 2 || s[0] != '\x1B' || s[1] != '[' || s[len - 1] != 'm') {
         return attr_none();
     }
-    return attr_from_sgr(s + 2, len - 2);
+    return len == 3 ? attr_default() : attr_from_sgr(s + 2, len - 3);
 }
 
 //-------------------------------------------------------------
@@ -359,7 +359,7 @@ ic_private void attrbuf_update_at(attrbuf_t* ab, ssize_t pos, ssize_t count, att
 }
 
 ic_private void attrbuf_insert_at(attrbuf_t* ab, ssize_t pos, ssize_t count, attr_t attr) {
-    if (pos < 0 || pos > ab->count || count <= 0) {
+    if (ab == NULL || pos < 0 || pos > ab->count || count <= 0) {
         return;
     }
     if (!attrbuf_ensure_extra(ab, count)) {

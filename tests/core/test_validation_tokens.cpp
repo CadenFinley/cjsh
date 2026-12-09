@@ -39,6 +39,7 @@
 #include "error_out.h"
 #include "grammar_rules.h"
 #include "interpreter.h"
+#include "parser_utils.h"
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
@@ -568,6 +569,228 @@ bool test_lexer_quotes() {
     return ok;
 }
 
+bool test_expression_and_redirection_diagnostics() {
+    using Interpreter = ShellScriptInterpreter;
+    using Validator =
+        std::vector<Interpreter::SyntaxError> (Interpreter::*)(const std::vector<std::string>&);
+    auto* interpreter = shell->get_interpreter();
+    const struct {
+        Validator validate;
+        const char* source;
+        const char* code;
+        ErrorSeverity severity = ErrorSeverity::ERROR;
+    } cases[] = {
+        {&Interpreter::validate_arithmetic_expressions, "echo $((1 + 2)", "ARITH001"},
+        {&Interpreter::validate_arithmetic_expressions, "echo $(())", "ARITH002"},
+        {&Interpreter::validate_arithmetic_expressions, "echo $((1 + ))", "ARITH003"},
+        {&Interpreter::validate_arithmetic_expressions, "echo $((1/0))", "ARITH004",
+         ErrorSeverity::WARNING},
+        {&Interpreter::validate_arithmetic_expressions, "echo $((1) + 2)", "ARITH005"},
+        {&Interpreter::validate_arithmetic_expressions, "echo $[1+2]", "ARITH006",
+         ErrorSeverity::WARNING},
+        {&Interpreter::validate_pipeline_syntax, "a[]=value", "VAR005"},
+        {&Interpreter::validate_pipeline_syntax, "a[inner[1]]=value", "VAR005"},
+        {&Interpreter::validate_pipeline_syntax, "a[${bad]=value", "VAR005"},
+        {&Interpreter::validate_parameter_expansions, "9name=value", "VAR004"},
+        {&Interpreter::validate_parameter_expansions, "item= value", "VAR005"},
+        {&Interpreter::validate_array_syntax, "items=(zero", "SYN009"},
+        {&Interpreter::validate_pipeline_syntax, "items[1 2]=value", "VAR005"},
+        {&Interpreter::validate_pipeline_syntax, "| grep pattern", "PIPE002"},
+        {&Interpreter::validate_pipeline_syntax, "echo ok || | cat", "PIPE001"},
+        {&Interpreter::validate_pipeline_syntax, "echo ok | &", "PIPE001"},
+        {&Interpreter::validate_redirection_syntax, "echo text >", "RED001"},
+        {&Interpreter::validate_redirection_syntax, "echo text >&bad", "RED002"},
+        {&Interpreter::validate_redirection_syntax, "echo text > >out", "RED005"},
+        {&Interpreter::validate_redirection_syntax, "cat < <in", "RED005"},
+        {&Interpreter::validate_redirection_syntax, "echo text >> >out", "RED005"},
+        {&Interpreter::validate_redirection_syntax, "cat << <EOF", "RED005"},
+    };
+    bool ok = true;
+    for (const auto& test : cases) {
+        const auto errors = (interpreter->*test.validate)({"# line one", test.source});
+        const auto found = std::find_if(errors.begin(), errors.end(), [&](const auto& error) {
+            return error.error_code == test.code && error.severity == test.severity;
+        });
+        ok = expect(found != errors.end() && found->position.line_number == 2 &&
+                        found->position.column_end > found->position.column_start &&
+                        !found->suggestion.empty(),
+                    (std::string(test.code) + " describes " + test.source).c_str()) &&
+             ok;
+    }
+    const auto closed =
+        interpreter->validate_array_syntax({R"SH(items=(zero '(' "$(echo text)" escaped\)))SH"});
+    const auto descriptors = interpreter->validate_redirection_syntax(
+        {R"SH(echo text >&2 3<&$source 4>&- >"path with spaces" >$(printf '%s' 'other path'))SH"});
+    ok = expect(closed.empty() && descriptors.empty(),
+                "Quoted delimiters and valid redirection operands pass validation") &&
+         ok;
+    return ok;
+}
+
+bool test_posix_extension_diagnostics() {
+    auto* interpreter = shell->get_interpreter();
+    config::set_shell_dialect(config::ShellDialect::Posix);
+    const std::vector<std::pair<std::string, std::string>> cases = {
+        {"echo off; [[ -n test ]]", "POSIX001"},
+        {"function demo { :; }", "POSIX002"},
+        {"echo data |& cat", "POSIX007"},
+        {"echo data &>>file", "POSIX008"},
+        {"source file", "POSIX009"},
+        {"local sample=1", "POSIX010"},
+        {"typeset sample=1", "POSIX011"},
+        {"sleep 1 &^!", "POSIX012"},
+        {"case x in x) : ;;& esac", "POSIX013"},
+        {"((sample += 1))", "POSIX015"},
+        {"for ((i=0; i<1; ++i)); do :; done", "POSIX015"},
+        {"select sample in value; do :; done", "POSIX016"},
+    };
+    bool ok = true;
+    for (const auto& test : cases) {
+        const auto errors = interpreter->validate_script_syntax({"# line one", test.first});
+        ok = expect(std::any_of(errors.begin(), errors.end(),
+                                [&](const auto& error) {
+                                    return error.error_code == test.second &&
+                                           error.position.line_number == 2 &&
+                                           error.severity == ErrorSeverity::ERROR &&
+                                           !error.suggestion.empty();
+                                }),
+                    (test.second + " describes " + test.first).c_str()) &&
+             ok;
+    }
+    const auto plain = interpreter->validate_script_syntax(
+        {R"SH(printf '%s\n' '[[ |& &^ &> ;;&' $((1 << 2)) # |&)SH"});
+    ok = expect(plain.empty(),
+                "POSIX validation accepts quoted operators and arithmetic expansion") &&
+         ok;
+    const auto redirections =
+        interpreter->validate_redirection_syntax({"cat <(echo text)", "cat <<<text"});
+    ok = expect(redirections.size() == 2 && redirections[0].error_code == "POSIX003" &&
+                    redirections[1].error_code == "POSIX004",
+                "POSIX validation reports process substitution and here-strings separately") &&
+         ok;
+    const auto array = interpreter->validate_array_syntax({"items=(one two)"});
+    ok = expect(array.size() == 1 && array[0].error_code == "POSIX005",
+                "POSIX validation reports array declarations") &&
+         ok;
+    const auto parameter = interpreter->validate_parameter_expansions({R"(: "${item:1}")"});
+    ok = expect(parameter.size() == 1 && parameter[0].error_code == "POSIX014",
+                "POSIX validation reports substring expansion") &&
+         ok;
+    config::set_shell_dialect(config::ShellDialect::Cjsh);
+    return ok;
+}
+
+bool test_parser_delimiter_helpers() {
+    bool ok = true;
+    size_t end = 0;
+    const std::string substitution =
+        R"SH($(case x in (x) printf '%s' "$(echo ')')";; (*) :;; esac) suffix)SH";
+    ok = expect(parser_find_matching_command_substitution_end(substitution, 2, end) &&
+                    substitution.substr(end) == ") suffix",
+                "Command substitution skips case patterns and quoted closers") &&
+         ok;
+    ok = expect(!parser_find_matching_command_substitution_end("$(echo missing", 2, end),
+                "An unfinished command substitution has no closing delimiter") &&
+         ok;
+    const std::string arithmetic = R"SH((( "ignored ))" + 'ignored ((' + ((1)) + \) )) tail)SH";
+    size_t start = 0;
+    size_t after = 0;
+    ok = expect(parser_find_balanced_double_parens(arithmetic, 0, start, end, after) &&
+                    start == 2 && end + 2 == after && arithmetic.substr(after) == " tail",
+                "Arithmetic delimiters skip quotes, escapes, and nested groups") &&
+         ok;
+    ok = expect(!parser_find_balanced_double_parens("((1 + ((2))", 0, start, end, after),
+                "An inner pair cannot close an unfinished arithmetic expression") &&
+         ok;
+    const std::string expansion = R"(${name:-${other:-'{x}'}\}} suffix)";
+    ok = expect(parser_find_matching_parameter_expansion_end(expansion, 1, end) &&
+                    expansion.substr(end) == "} suffix",
+                "Parameter expansion skips escaped and nested braces") &&
+         ok;
+    ok = expect(!parser_find_matching_parameter_expansion_end(R"(${name:-${other)", 1, end),
+                "An unfinished nested expansion has no closing delimiter") &&
+         ok;
+    const std::string block =
+        "while echo done; do until true; do echo 'done'; done; echo done; done; echo suffix";
+    int depth = 0;
+    end = parser_find_block_end(block, {"while", "until"}, "done", depth);
+    ok = expect(end == block.rfind("done") && depth == 0,
+                "Block scanning skips literal keywords and matches the outer closer") &&
+         ok;
+    depth = 0;
+    ok = expect(parser_find_block_end("while true; do :\n", {"while"}, "done", depth) ==
+                        std::string::npos &&
+                    depth == 1,
+                "Block scanning preserves the depth of an unfinished loop") &&
+         ok;
+    ok = expect(parser_is_command_group_brace("then { :; }", 5) &&
+                    parser_is_command_group_brace("echo value; { :; }", 12) &&
+                    parser_is_command_group_brace("echo value\n  { :; }", 13) &&
+                    !parser_is_command_group_brace("echo value {x,y}", 11) &&
+                    !parser_is_command_group_brace("echo value {", 11),
+                "Group braces are separate tokens at command boundaries") &&
+         ok;
+    const std::string escapes = R"($'\a\b\f\v\c\\\u20ac\U0001f600\xZZ' tail)";
+    std::string quoted;
+    ok = expect(decode_dollar_single_quote(escapes, 0, end, quoted) &&
+                    escapes.substr(end) == " tail" &&
+                    quoted == "'\a\b\f\v\x1c\xe2\x82\xac\xf0\x9f\x98\x80\\xZZ'",
+                "Dollar quotes decode controls and multibyte Unicode") &&
+         ok;
+    ok = expect(!decode_dollar_single_quote("$'unfinished", 0, end, quoted),
+                "An unfinished dollar quote has no decoded word") &&
+         ok;
+    return ok;
+}
+
+bool test_control_diagnostics() {
+    auto* interpreter = shell->get_interpreter();
+    const struct {
+        const char* source;
+        const char* code;
+        const char* message;
+    } cases[] = {
+        {"elif false", "SYN001", "'elif' without matching"},
+        {"else", "SYN001", "'else' without matching"},
+        {"done", "SYN001", "'done' without matching"},
+        {"esac", "SYN001", "'esac' without matching"},
+        {"}", "SYN001", "Unmatched closing brace"},
+        {"until", "SYN003", "missing condition expression and 'do'"},
+        {"until [ -n value; do :; done", "SYN003", "Unclosed test expression"},
+        {"case x", "SYN008", "missing 'in' keyword"},
+        {"if", "SYN004", "missing condition and 'then'"},
+        {"select item in; do :; done", "SYN002", "missing selection list"},
+        {"select item in value", "SYN002", "missing 'do'"},
+        {"select item in value; do :", "SYN002", "missing closing 'done'"},
+        {"select 9item in value; do :; done", "SYN002", "invalid loop variable"},
+        {"function", "FUNC001", "missing name"},
+        {"9name() { :; }", "FUNC002", "Invalid function name"},
+        {"cat <<EOF", "SYN010", "missing 'EOF'"},
+    };
+    bool ok = true;
+    for (const auto& test : cases) {
+        const auto errors = interpreter->validate_comprehensive_syntax({"# line one", test.source});
+        ok = expect(std::any_of(errors.begin(), errors.end(),
+                                [&](const auto& error) {
+                                    return error.error_code == test.code &&
+                                           error.position.line_number == 2 &&
+                                           error.message.find(test.message) != std::string::npos;
+                                }),
+                    (std::string(test.code) + " describes " + test.source).c_str()) &&
+             ok;
+    }
+    const auto conditional = interpreter->validate_script_syntax(
+        {"if false; then", "  :", "elif true; then", "  :", "else", "  :", "fi"});
+    ok = expect(conditional.empty(), "Each branch belongs to the same conditional") && ok;
+    const auto case_lines =
+        interpreter->validate_script_syntax({"case item", "in", "item) :;;", "esac"});
+    ok = expect(case_lines.empty(), "A case header accepts 'in' on the next line") && ok;
+    const auto closed_doc =
+        interpreter->validate_heredoc_syntax({"cat <<-'END'", "\tbody", "\tEND"});
+    ok = expect(closed_doc.empty(), "A quoted heredoc delimiter matches after tab stripping") && ok;
+    return ok;
+}
+
 int main() {
     test_support::initialize_shell(shell);
     const bool tokens_ok = test_whitespace_and_locale();
@@ -579,15 +802,21 @@ int main() {
     const bool literal_keywords_ok = test_literal_control_keywords();
     const bool unexpected_then_ok = test_unexpected_then();
     const bool lexer_quotes_ok = test_lexer_quotes();
+    const bool expressions_ok = test_expression_and_redirection_diagnostics();
+    const bool posix_ok = test_posix_extension_diagnostics();
+    const bool delimiters_ok = test_parser_delimiter_helpers();
+    const bool control_diagnostics_ok = test_control_diagnostics();
     shell.reset();
     if (tokens_ok && diagnostics_ok && execution_ok && assignments_ok && prime_loop_ok &&
-        control_ok && literal_keywords_ok && unexpected_then_ok && lexer_quotes_ok) {
-        std::puts("All 9 validation token tests passed");
+        control_ok && literal_keywords_ok && unexpected_then_ok && lexer_quotes_ok &&
+        expressions_ok && posix_ok && delimiters_ok && control_diagnostics_ok) {
+        std::puts("All 13 validation token tests passed");
         return 0;
     }
-    (void)std::fprintf(stderr, "%d/9 validation token tests failed\n",
+    (void)std::fprintf(stderr, "%d/13 validation token tests failed\n",
                        !tokens_ok + !diagnostics_ok + !execution_ok + !assignments_ok +
                            !prime_loop_ok + !control_ok + !literal_keywords_ok +
-                           !unexpected_then_ok + !lexer_quotes_ok);
+                           !unexpected_then_ok + !lexer_quotes_ok + !expressions_ok + !posix_ok +
+                           !delimiters_ok + !control_diagnostics_ok);
     return 1;
 }

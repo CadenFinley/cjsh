@@ -58,8 +58,70 @@ class TerminalContractTests(unittest.TestCase):
         ready = b"QUERY_READY" if query else b"SIGNAL_READY"
         if scenario == "background":
             ready = b"BACKGROUND_READY"
+        elif scenario == "styles":
+            ready = b"STYLES:"
+        elif scenario == "print":
+            ready = b"PRINT:"
+        elif scenario == "keys":
+            ready = b"KEYS:"
+        elif scenario == "attributes":
+            ready = b"ATTRIBUTES:"
         session.wait_for(ready)
         return session
+
+    def test_terminal_styles_match_palette(self):
+        cases = (
+            ("monochrome", 1, b"", b"", b"", b""),
+            ("8color", 3, b"\x1b[1;31m\x1b[1;44m", b"\x1b[22;31m\x1b[22;44m",
+             b"\x1b[22;34m\x1b[22;43m", b"\x1b[58;5;9m\x1b[58;5;237m\x1b[59m"),
+            ("16color", 4, b"\x1b[91m\x1b[104m", b"\x1b[31m\x1b[44m",
+             b"\x1b[34m\x1b[43m", b"\x1b[58;5;9m\x1b[58;5;237m\x1b[59m"),
+            ("256color", 8, b"\x1b[91m\x1b[104m", b"\x1b[31m\x1b[44m",
+             b"\x1b[38;5;237m\x1b[48;5;58m", b"\x1b[58;5;9m\x1b[58;5;237m\x1b[59m"),
+            ("truecolor", 24, b"\x1b[91m\x1b[104m", b"\x1b[31m\x1b[44m",
+             b"\x1b[38;2;18;52;86m\x1b[48;2;101;67;33m", b"\x1b[58;5;9m\x1b[58;2;18;52;86m\x1b[59m"),
+        )
+        for palette, bits, ansi, basic, rgb, underline in cases:
+            with self.subTest(palette=palette):
+                session = self.start("styles", palette)
+                self.assertEqual(session.wait_for_exit(), 0)
+                output = bytes(session.output).split(b"STYLES:", 1)[1]
+                self.assertEqual(
+                    output.splitlines(),
+                    [
+                        str(bits).encode(),
+                        b"\x1b[1mstyle",
+                        ansi + b"ansi",
+                        basic + b"basic",
+                        rgb + b"rgb",
+                        underline + b"underline-color",
+                        b"\x1b[1m\x1b[3m\x1b[4m\x1b[7mflags",
+                        b"\x1b[22m\x1b[23m\x1b[24m\x1b[27m\x1b[mreset",
+                    ],
+                )
+
+    def test_key_and_mouse_escape_sequences(self):
+        session = self.start("keys")
+        self.assertEqual(session.wait_for_exit(), 0, bytes(session.output))
+        self.assertIn(b"KEYS:1", session.output)
+
+    def test_graphic_rendition_and_attribute_edits(self):
+        session = self.start("attributes")
+        self.assertEqual(session.wait_for_exit(), 0, bytes(session.output))
+        self.assertIn(b"ATTRIBUTES:1", session.output)
+
+    def test_printing_applies_compound_styles(self):
+        session = self.start("print")
+        self.assertEqual(session.wait_for_exit(), 0, bytes(session.output))
+        output = bytes(session.output).split(b"PRINT:", 1)[1]
+        values, aligned, right, left, center = output.splitlines()[1:6]
+        for control in (b"\x1b[1m", b"\x1b[31m", b"\x1b[44m"):
+            self.assertLess(values.index(control), values.index(b"value=17"))
+        self.assertTrue(values.endswith(b" plain"), values)
+        self.assertIn(b"....ok", aligned)
+        for control in (b"\x1b[3m", b"\x1b[4m"):
+            self.assertLess(aligned.index(control), aligned.index(b"both"))
+        self.assertEqual((right, left, center), (b"...fgh", b"abc...", b"..ok.."))
 
     def test_background_continue_keeps_terminal_modes(self):
         session = self.start("background")

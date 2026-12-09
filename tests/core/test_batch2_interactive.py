@@ -49,14 +49,18 @@ class InteractiveTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.home = Path(directory.name)
 
-    def session(self, history=False, *, terminal_size=None, syntax_highlighting=False):
-        args = [self.binary, "--no-config", "--no-titleline", "--no-prompt-vars",
-                "--no-completions"]
+    def session(self, history=False, *, terminal_size=None, syntax_highlighting=False,
+                completions=False):
+        args = [self.binary, "--no-config", "--no-titleline", "--no-prompt-vars"]
+        if not completions:
+            args.append("--no-completions")
         if not syntax_highlighting:
             args.append("--no-syntax-highlighting")
         if not history:
             args.append("--no-history")
-        s = IdleHookSession(self.binary, str(self.home), argv=args, terminal_size=terminal_size)
+        with mock.patch.dict(os.environ):
+            os.environ.pop("NO_COLOR", None)
+            s = IdleHookSession(self.binary, str(self.home), argv=args, terminal_size=terminal_size)
         self.addCleanup(s.close)
         s.wait_for_prompt(0)
         return s
@@ -129,6 +133,229 @@ class InteractiveTests(unittest.TestCase):
             )
             self.assertEqual(result.read_text(), "complete\n")
             result.unlink()
+
+    def test_widget_edits_and_submits_the_input_buffer(self):
+        session = self.session()
+        insert = shlex.quote(r"'%s\n' widget-")
+        append = shlex.quote(' > "$HOME/widget-result"')
+        widget = (
+            "cjsh-widget clear && "
+            'cjsh-widget get-buffer > "$HOME/widget-cleared" && '
+            "cjsh-widget set-buffer printf tail && "
+            "cjsh-widget set-cursor 7 && "
+            'cjsh-widget get-cursor > "$HOME/widget-cursor" && '
+            f"cjsh-widget insert {insert} && "
+            f"cjsh-widget append {append} && "
+            "cjsh-widget accept"
+        )
+        binding = ["cjshopt", "keybind", "ext", "set", "alt+o", widget]
+        session.run_command(shlex.join(binding).encode())
+
+        start = len(session.output)
+        session.write(b"discard this line\x1bo")
+        session.wait_for_prompt(start, command_completed=True)
+        self.assertEqual((self.home / "widget-cleared").read_bytes(), b"")
+        self.assertEqual((self.home / "widget-cursor").read_text(), "7")
+        self.assertEqual((self.home / "widget-result").read_text(), "widget-tail\n")
+
+    def test_visible_whitespace_changes_the_display_only(self):
+        for highlighting in (False, True):
+            with self.subTest(syntax_highlighting=highlighting):
+                session = self.session(terminal_size=(24, 120), syntax_highlighting=highlighting)
+                session.run_command(b"cjshopt visible-whitespace on")
+                command = "printf '%s\\n' 'café  words'".encode()
+                start = len(session.output)
+                session.write(b"\x1b[200~" + command + b"\x1b[201~")
+                session.wait_for_normalized("café··words".encode(), start)
+                session.write(b"\r")
+                session.wait_for_prompt(start, command_completed=True)
+                executed = session.output.index(b"\x1b]133;C", start)
+                output = normalize_terminal_output(bytes(session.output[executed:]))
+                self.assertTrue(output.startswith("café  words\n".encode()), output)
+
+    def test_relative_line_numbers_follow_the_cursor(self):
+        session = self.session(terminal_size=(24, 120))
+        session.run_command(
+            b"cjshopt line-numbers relative; cjshopt line-numbers-continuation on; "
+            b"cjshopt multiline-start-lines 3"
+        )
+        start = len(session.output)
+        session.write(b"\x1b[200~echo FIRST\necho SECOND\necho THIRD\x1b[201~")
+        session.wait_for_normalized(b"1| echo SECOND\n   3| echo THIRD", start)
+
+        start = len(session.output)
+        session.write(b"\x1b[A")
+        session.wait_for_normalized(b"2| echo SECOND\n   1| echo THIRD", start)
+        session.write(b"\r")
+        session.wait_for_prompt(start, command_completed=True)
+        executed = session.output.index(b"\x1b]133;C", start)
+        output = normalize_terminal_output(bytes(session.output[executed:]))
+        self.assertTrue(output.startswith(b"FIRST\nSECOND\nTHIRD\n"), output)
+
+    def test_completion_menu_highlights_the_configured_rows(self):
+        fixture = self.home / "echo-fixture"
+        fixture.write_text("#!/bin/sh\nprintf 'fixture ran\\n'\n")
+        fixture.chmod(0o755)
+        session = self.session(terminal_size=(24, 112), syntax_highlighting=True, completions=True)
+        session.run_command(
+            b'export PATH="$HOME:$PATH"; cjshopt completion-learning off; '
+            b"cjshopt completion-auto-menu off; cjshopt status-line off; "
+            b"cjshopt style_def builtin ansi-red; cjshopt style_def system ansi-blue"
+        )
+        for mode, selected, other in (
+            (b"none", False, False),
+            (b"single", True, False),
+            (b"all", True, True),
+            (b"reverse", False, True),
+        ):
+            with self.subTest(mode=mode):
+                session.run_command(b"cjshopt menu-highlighting " + mode)
+                start = len(session.output)
+                session.write(b"\x1b[200~echo\x1b[201~\t")
+                session.wait_for_normalized(b"echo-fixture", start)
+                frame = bytes(session.output[start:]).rsplit(b"Completions", 1)[1]
+                self.assertEqual(b"\x1b[91mecho\x1b" in frame, selected, frame)
+                self.assertEqual(b"\x1b[94mecho-fixture\x1b" in frame, other, frame)
+                if mode != b"reverse":
+                    start = len(session.output)
+                    session.write(b"\x03")
+                    session.wait_for_prompt(start)
+
+        start = len(session.output)
+        session.write(b"\x1b[B\r")
+        session.wait_for_normalized(b"cjsh> echo-fixture", start)
+        self.assertNotIn(b"\x1b]133;C", session.output[start:])
+        session.write(b"\r")
+        session.wait_for_prompt(start, command_completed=True)
+        executed = session.output.index(b"\x1b]133;C", start)
+        output = normalize_terminal_output(bytes(session.output[executed:]))
+        self.assertTrue(output.startswith(b"fixture ran\n"), output)
+
+    def test_editor_help_shows_current_bindings_without_changing_input(self):
+        session = self.session(terminal_size=(45, 160))
+        session.run_command(b"cjshopt keybind set history-search F8 ctrl-g")
+        start = len(session.output)
+        session.write(b"\x1b[200~echo HELP_INPUT\x1b[201~\x1bOP")
+        session.wait_for_normalized(b"In the command palette:", start)
+        output = normalize_terminal_output(bytes(session.output[start:]))
+        self.assertRegex(output, rb"f8, \^g +: search the history")
+
+        start = len(session.output)
+        session.write(b"\r")
+        session.wait_for_prompt(start, command_completed=True)
+        executed = session.output.index(b"\x1b]133;C", start)
+        output = normalize_terminal_output(bytes(session.output[executed:]))
+        self.assertTrue(output.startswith(b"HELP_INPUT\n"), output)
+
+    def test_status_callback_limits_output_and_preserves_shell_state(self):
+        session = self.session(terminal_size=(26, 150))
+        session.run_command(b"CJSH_STATUS_INPUT=original-in; CJSH_STATUS_OUTPUT=original-out")
+        session.run_command(
+            rb"""status_callback() {
+                if [ "$1" = 'echo probe' ]; then
+                    CJSH_STATUS_OUTPUT=$'  STATUS\t DATA  \r\n   \nSECOND\nTHIRD\nFOURTH\nFIFTH\nSIXTH\nHIDDEN';
+                fi;
+                return 7;
+            }
+            cjshopt status-line-callback status_callback"""
+        )
+        start = len(session.output)
+        session.write(b"\x1b[200~echo probe\x1b[201~")
+        session.wait_for_normalized(b"STATUS DATA\nSECOND\nTHIRD\nFOURTH\nFIFTH\nSIXTH", start)
+        self.assertNotIn(b"HIDDEN", session.output[start:])
+
+        start = len(session.output)
+        session.write(b"\x03")
+        session.wait_for_prompt(start)
+        session.run_command(b"false")
+        start = session.run_command(
+            b"printf '%s|%s|%s\\n' " b'"$?" "$CJSH_STATUS_INPUT" "$CJSH_STATUS_OUTPUT"'
+        )
+        executed = session.output.index(b"\x1b]133;C", start)
+        output = normalize_terminal_output(bytes(session.output[executed:]))
+        self.assertTrue(output.startswith(b"1|original-in|original-out\n"), output)
+
+    def test_abbreviation_expands_at_space_and_on_submission(self):
+        session = self.session()
+        session.run_command(b"abbr \"zzfixture=printf '%s\\n' START\"")
+        start = len(session.output)
+        session.write(b"zzfixture ")
+        session.wait_for_normalized(rb"printf '%s\n' START ", start)
+        session.write(b"SPACE\r")
+        session.wait_for_prompt(start, command_completed=True)
+        executed = session.output.index(b"\x1b]133;C", start)
+        output = normalize_terminal_output(bytes(session.output[executed:]))
+        self.assertTrue(output.startswith(b"START\nSPACE\n"), output)
+
+        start = len(session.output)
+        session.write(b"\x1b[200~zzfixture CURSOR\x1b[201~" + b"\x1b[D" * len(b"CURSOR") + b"\r")
+        session.wait_for_prompt(start, command_completed=True)
+        executed = session.output.index(b"\x1b]133;C", start)
+        output = normalize_terminal_output(bytes(session.output[executed:]))
+        self.assertTrue(output.startswith(b"START\nCURSOR\n"), output)
+
+    def test_spelling_correction_on_history_recall_and_submission(self):
+        fixture = self.home / "zzeditorprobe"
+        fixture.write_text("#!/bin/sh\nprintf 'spell fixture ran\\n'\n")
+        fixture.chmod(0o755)
+        session = self.session(history=True, terminal_size=(25, 155), completions=True)
+        session.run_command(
+            b'export PATH="$HOME:/usr/bin:/bin"; cjshopt completion-learning off; '
+            b"cjshopt completion-auto-menu off; cjshopt completion-spell on; "
+            b"cjshopt completion-spell-enter off"
+        )
+        start = session.run_command(b"zzeditorprobf")
+        executed = session.output.index(b"\x1b]133;C", start)
+        output = normalize_terminal_output(bytes(session.output[executed:]))
+        self.assertIn(b"zzeditorprobf: command not found", output)
+
+        start = len(session.output)
+        session.write(b"\x1b[1;2A")
+        session.wait_for_normalized(b"cjsh> zzeditorprobe", start)
+        session.write(b"\r")
+        session.wait_for_prompt(start, command_completed=True)
+        executed = session.output.index(b"\x1b]133;C", start)
+        output = normalize_terminal_output(bytes(session.output[executed:]))
+        self.assertTrue(output.startswith(b"spell fixture ran\n"), output)
+
+        session.run_command(b"cjshopt completion-spell-enter on")
+        start = session.run_command(b"zzeditorprobf")
+        executed = session.output.index(b"\x1b]133;C", start)
+        output = normalize_terminal_output(bytes(session.output[executed:]))
+        self.assertTrue(output.startswith(b"spell fixture ran\n"), output)
+
+    def test_completion_menu_updates_when_editing_at_the_cursor(self):
+        for suffix in ("ascii", "éclair"):
+            fixture = self.home / f"zzmenu{suffix}"
+            fixture.write_text(f"#!/bin/sh\nprintf '{suffix}\\n'\n")
+            fixture.chmod(0o755)
+        session = self.session(terminal_size=(26, 120), completions=True)
+        session.run_command(
+            b'export PATH="$HOME:/usr/bin:/bin"; cjshopt completion-learning off; '
+            b"cjshopt completion-auto-menu off; cjshopt completion-spell off; "
+            b"cjshopt auto-tab off; cjshopt status-line off"
+        )
+        start = len(session.output)
+        session.write(b"\x1b[200~zzmenuX\x1b[201~\x1b[D\t")
+        session.wait_for_normalized(b"Completions", start)
+
+        start = len(session.output)
+        session.write(b"\x1b[3~")
+        session.wait_for_normalized(b"cjsh> zzmenu\nCompletions", start)
+        start = len(session.output)
+        session.write("é".encode())
+        session.wait_for_normalized("zzmenuéclair".encode(), start)
+        output = normalize_terminal_output(bytes(session.output[start:]))
+        self.assertNotIn(b"zzmenuascii", output.rsplit(b"Completions", 1)[-1])
+
+        start = len(session.output)
+        session.write(b"\t")
+        session.wait_for_normalized("cjsh> zzmenuéclair ".encode(), start)
+        session.write(b"\r")
+        session.wait_for_prompt(start, command_completed=True)
+        executed = session.output.index(b"\x1b]133;C", start)
+        output = normalize_terminal_output(bytes(session.output[executed:]))
+        self.assertTrue(output.startswith("éclair\n".encode()), output)
 
     def test_multiline_loop_closes_after_body_command(self):
         session = self.session(terminal_size=(24, 120))

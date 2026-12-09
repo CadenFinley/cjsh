@@ -311,11 +311,9 @@ static void attr_update_width(width_t* pwidth, char default_fill, const char* va
     width_t width;
     memset(&width, 0, sizeof(width));
     width.fill = default_fill;  // use 0 for no-fill (as for max-width)
-    if (ic_atoz(value, &width.w)) {
-        ssize_t i = 0;
-        while (value[i] != ';' && value[i] != 0) {
-            i++;
-        }
+    const char* delimiter = strchr(value, ';');
+    ssize_t i = (delimiter == NULL ? ic_strlen(value) : delimiter - value);
+    if (ic_atoz_span(value, i, &width.w)) {
         if (value[i] == ';') {
             i++;
             ssize_t len = 0;

@@ -33,10 +33,12 @@ import re
 import select
 import signal
 import struct
+import subprocess
 import sys
 import termios
 import time
 import fcntl
+from unittest.mock import patch
 
 
 RESULT_RE = re.compile(r"\[IC_RESULT_BEGIN\](.*?)\[IC_RESULT_END\]", re.S)
@@ -2123,6 +2125,82 @@ def assert_multiline_history_navigation(binary: str) -> None:
                 )
 
 
+def assert_bound_editor_actions(binary: str) -> None:
+    for action, before, after, expected in (
+        ("none", b"", b"X", "abc\ndef ghiX"),
+        ("cursor-input-start", b"", b"X", "Xabc\ndef ghi"),
+        ("cursor-input-end", CTRL_HOME, b"X", "abc\ndef ghiX"),
+        ("cursor-line-start", b"", b"X", "abc\nXdef ghi"),
+        ("cursor-line-end", HOME, b"X", "abc\ndef ghiX"),
+        ("cursor-right", HOME, b"X", "abc\ndXef ghi"),
+        ("cursor-up", LEFT, b"X", "abcX\ndef ghi"),
+        ("cursor-down", CTRL_HOME + RIGHT, b"X", "abc\ndXef ghi"),
+        ("cursor-match-brace", b"", b"X", "abc\ndef (Xghi)"),
+        ("cursor-word-prev", b"", b"X", "abc\ndefX ghi"),
+        ("cursor-word-next", HOME, b"X", "abc\ndef Xghi"),
+        ("delete-backward", b"", b"", "abc\ndef gh"),
+        ("delete-forward", HOME, b"", "abc\nef ghi"),
+        ("delete-word-end", HOME, b"", "abc\nghi"),
+        ("delete-word-start-ws", b"", b"", "abc\ndef "),
+        ("delete-word-start", b"", b"", "abc\ndef"),
+        ("delete-line-start", b"", b"X", "abc\nX"),
+        ("delete-line-end", HOME, b"X", "abc\nX"),
+        ("transpose-chars", LEFT, b"", "abc\ndef gih"),
+        ("yank-last-arg", b" ", b"", "abc\ndef ghi previous"),
+        ("insert-newline", HOME, b"X", "abc\n\nXdef ghi"),
+        ("history-prev", b"", b"", "echo previous"),
+        ("history-next", UP * 2, b"", "echo previous"),
+        ("undo", b"Z", b"", "abc\ndef ghi"),
+        ("redo", b"Z\x1f", b"", "abc\ndef ghiZ"),
+        ("clear-screen", b"", b"", "abc\ndef ghi"),
+    ):
+        assert_case(binary, action, "key_action_" + action, before + F3 + after + b"\r", expected)
+
+
+def assert_contextual_completion_menu(binary: str) -> None:
+    with patch.dict(os.environ, {"COLORTERM": "16color"}):
+        assert_resize_case(
+            binary, "contextual_completion_menu", "contextual_completion_menu",
+            [("send", HOME + RIGHT * 5 + b"\t"),
+             ("wait", b"\x1b[91mworld"), ("wait", b"\x1b[32mwhale [label]"),
+             ("send", DOWN + b"\r\r")],
+            "say world suffix", initial_cols=100,
+        )
+
+
+def assert_help_lists_custom_binding(binary: str) -> None:
+    result, output = run_case(binary, "help_custom_binding", b"\x1bOP\r", capture_output=True)
+    if result != "keep":
+        raise AssertionError(f"Help changed the input to {result!r}")
+    text = normalize_terminal_output(output)
+    completion = re.search(r"(.*): try to complete the current input", text)
+    if completion is None or not re.search(r"\bf3\b", completion[1], re.I):
+        raise AssertionError(f"Help omitted the custom completion binding: {text!r}")
+    if re.search(r"\btab\b", completion[1], re.I):
+        raise AssertionError(f"Help listed the disabled Tab binding: {completion[0]!r}")
+    if "Mouse clicking is enabled" not in text or text.count("HELP-HEADER") < 2:
+        raise AssertionError(f"Help omitted mouse status or failed to redraw the prompt: {text!r}")
+
+
+def assert_public_readline_apis(binary: str) -> None:
+    with patch.dict(os.environ, {"COLORTERM": "16color"}):
+        assert_resize_case(
+            binary, "readline_overrides", "readline_overrides",
+            [
+                ("send", b"h\t"), ("wait", b"\x1b[91mhello"), ("send", b"\r"),
+                ("wait", READLINE_STEP_MARKER), ("send", b"h\t"),
+                ("wait", b"\x1b[32mhost"), ("send", b"\r"),
+            ],
+            "overrides-restored", initial_cols=100,
+        )
+    result, output = run_case(binary, "manual_prompts", b"", capture_output=True)
+    plain = normalize_terminal_output(output)
+    if result != "printed" or "pty> \n ... " not in plain:
+        raise AssertionError(f"Unexpected manual prompts: {plain!r}")
+    if "\x1b]133;A\x1b\\" not in output or "\x1b]133;A;k=s\x1b\\" not in output:
+        raise AssertionError(f"Missing prompt markers: {output!r}")
+
+
 def main() -> int:
     if len(sys.argv) != 2:
         print(f"usage: {sys.argv[0]} <isocline_pty_driver>", file=sys.stderr)
@@ -2133,9 +2211,26 @@ def main() -> int:
         print(f"driver binary not found: {binary}", file=sys.stderr)
         return 2
 
+    pipe_result = subprocess.run(
+        [binary, "readline_pipe"], input=b"first\nnext\nlast", capture_output=True,
+        check=True, timeout=5,
+    )
+    expected = b"submit:5:first\nsubmit:4:next\nsubmit:4:last\neof:8:<CTRL+D>\n"
+    if pipe_result.stdout != expected or pipe_result.stderr:
+        raise AssertionError(f"Unexpected pipe output: {pipe_result!r}")
+
     assert_line_wrap_marker(binary)
     assert_menu_viewports(binary)
     assert_menu_dismissal(binary)
+    assert_bound_editor_actions(binary)
+    assert_contextual_completion_menu(binary)
+    assert_help_lists_custom_binding(binary)
+    assert_public_readline_apis(binary)
+    assert_resize_case(
+        binary, "chained_inline_hint", "chained_inline_hint",
+        [("send", b"co"), ("wait", "pty> commit --all"), ("send", b"\r")],
+        "co", initial_cols=100,
+    )
 
     for scenario, keys, expected in [
         ("notification_edit", LEFT + b"\x1b[17~X\r", "aXb"),

@@ -26,14 +26,20 @@
   SOFTWARE.
 */
 
+#include <algorithm>
 #include <cstdio>
+#include <cstdlib>
+#include <fstream>
 #include <iostream>
 #include <memory>
 #include <optional>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
+
+#include <unistd.h>
 
 #include "agent_mode.h"
 #include "cjshopt_command.h"
@@ -43,6 +49,7 @@
 #include "keycodes.h"
 #include "prompt.h"
 #include "shell.h"
+#include "shell_dialect.h"
 #include "shell_env.h"
 #include "test_support.h"
 
@@ -209,12 +216,15 @@ bool test_response_types() {
                 "agent errors should retain their message and type")) {
         return false;
     }
-    return expect(agent_mode::parse_response(R"([{"command":"pwd","description":"Location"}])",
-                                             &response, &error),
-                  "existing command arrays should still parse as responses") &&
+    return expect(agent_mode::parse_response(
+                      R"([{},{"command":"pwd","description":"Location\b\f","metadata":[{},[]]}])",
+                      &response, &error),
+                  "suggestions accept escaped text and nested metadata") &&
            expect(response.type == agent_mode::ResponseType::Suggestions &&
                       response.suggestions.size() == 1 && response.message.empty(),
-                  "command responses should clear earlier text and errors");
+                  "command responses should clear earlier text and errors") &&
+           expect(response.suggestions.front().description == "Location^H^L",
+                  "display descriptions escape backspace and form feed");
 }
 
 bool test_rejects_invalid_responses() {
@@ -238,9 +248,32 @@ bool test_rejects_invalid_responses() {
         R"({"text":"answer","command":"pwd"})",
         R"({"text":"answer",})",
         R"({"text":"answer",)",
+        R"({"text" "answer"})",
+        R"({"text":"answer" "metadata":{}})",
+        R"({"text":"answer","metadata":)",
+        R"({"text":"answer","metadata":{"kind" true}})",
+        R"({"text":"answer","metadata":{"kind":true "ready":false}})",
+        R"({"text":"answer","metadata":{"kind":true,)",
+        R"({"text":"answer","metadata":[true false]})",
+        R"({"text":"answer","metadata":[true,)",
+        R"({"text":"answer","metadata":]})",
+        R"({"text":"answer","metadata":nonsense})",
+        R"({"text":"\q"})",
+        "{\"text\":\"raw\nnewline\"}",
+        "{\"text\":\"trailing\\",
+        R"({"text":"\u1)",
+        R"({"text":"\u123z"})",
         R"({"text":"\uD800"})",
+        R"({"text":"\uD800\u00A0"})",
         R"({"error":"unterminated})",
         R"({"metadata":{"text":"nested"}})",
+        R"([42])",
+        R"([{"command":"pwd"} {"command":"date"}])",
+        R"([{"command":"pwd"},)",
+        R"([{42:"pwd"}])",
+        R"([{"command" "pwd"}])",
+        R"([{"command":"pwd" "description":"directory"}])",
+        R"([{"command":"pwd",)",
     };
     for (const auto& output : invalid) {
         response = {agent_mode::ResponseType::Text, {{"old", "old"}}, "old"};
@@ -307,6 +340,94 @@ bool test_executor_stream_capture() {
                   "successful responses should parse independently of stderr diagnostics");
 }
 
+bool test_executor_progress_and_cancellation() {
+    char ready_file[] = "cjsh-executor-ready.XXXXXX";
+    const int fd = mkstemp(ready_file);
+    if (!expect(fd >= 0, "create a file for executor readiness")) {
+        return false;
+    }
+    (void)close(fd);
+
+    bool cancel = false;
+    int progress_calls = 0;
+    const auto result = exec_utils::execute_command_vector_for_output_with_progress(
+        {"/bin/sh", "-c",
+         "trap 'printf interrupted; exit 42' INT; "
+         "printf ready > \"$1\"; i=0; "
+         "while [ \"$i\" -lt 100 ]; do sleep 0.05; i=$((i+1)); done; exit 7",
+         "capture-test", ready_file},
+        [&] {
+            ++progress_calls;
+            std::ifstream readiness(ready_file);
+            cancel = readiness.peek() == 'r';
+        },
+        1, [&] { return std::exchange(cancel, false); });
+    (void)unlink(ready_file);
+
+    return expect(progress_calls > 0, "invoke the progress callback while the executor runs") &&
+           expect(!result.success && result.exit_code == 42 && result.output == "interrupted",
+                  "cancellation must deliver SIGINT and retain the executor trap result");
+}
+
+bool test_spawned_output_capture() {
+    const std::vector<std::string> environment = {"PATH=/nonexistent-cjsh-test-directory:/bin",
+                                                  "CJSH_CAPTURE_VALUE=fixture"};
+    const auto result = exec_utils::capture_spawned_output(
+        {"sh", "-c",
+         "read -r unexpected && exit 9; printf '%s' \"$CJSH_CAPTURE_VALUE\"; "
+         "printf diagnostic >&2; exit 7"},
+        environment);
+    if (!expect(!result.success && result.exit_code == 7 && result.output == "fixture" &&
+                    result.error_output.empty(),
+                "spawned capture searches the supplied PATH, closes input, and discards errors")) {
+        return false;
+    }
+
+    const std::vector<std::vector<std::string>> failures = {
+        {},
+        {""},
+        {"cjsh-test-missing-executable"},
+        {"/nonexistent-cjsh-test-directory/executable"}};
+    return std::all_of(failures.begin(), failures.end(), [&](const auto& arguments) {
+        const auto failed = exec_utils::capture_spawned_output(arguments, environment);
+        return expect(!failed.success && failed.exit_code == -1 && failed.output.empty(),
+                      "failed spawn must return an empty result and a failure status");
+    });
+}
+
+bool test_capture_child_exception_status() {
+    struct Case {
+        config::ShellDialect dialect;
+        int requested_status;
+        int expected_status;
+    };
+    for (const auto& capture :
+         {Case{config::ShellDialect::Cjsh, 0, 1}, Case{config::ShellDialect::Posix, 0, 2},
+          Case{config::ShellDialect::Posix, 37, 37}}) {
+        const auto result = exec_utils::execute_with_stdout_capture([&]() -> int {
+            config::set_shell_dialect(capture.dialect);
+            if (capture.requested_status != 0) {
+                const std::string exit_code = std::to_string(capture.requested_status);
+                if (setenv("EXIT_CODE", exit_code.c_str(), 1) != 0) {
+                    return 125;
+                }
+                cjsh_env::request_exit();
+            }
+            (void)std::fputs("output before failure", stdout);
+            throw std::runtime_error("capture failed");
+        });
+        if (!expect(
+                !result.success && result.exit_code == capture.expected_status &&
+                    result.output == "output before failure",
+                "a capture child flushes its output and exits with the applicable error status")) {
+            return false;
+        }
+    }
+    const auto empty = exec_utils::execute_command_vector_for_output_with_progress({}, {});
+    return expect(!empty.success && empty.exit_code == -1 && empty.output.empty(),
+                  "capture rejects an empty command vector");
+}
+
 bool test_literal_control_display() {
     const std::string text = u8"café\t\u0085\n";
     return expect(prompt::caret_notation(text, true) == u8"café\t<85>\n",
@@ -317,7 +438,11 @@ bool test_literal_control_display() {
 
 bool test_configuration_validation_and_state() {
     bool ok = true;
-    ok &= expect_command({"agent-mode", "reset"}, 0, "reset should restore defaults");
+    int status = -1;
+    ok &= expect(capture_command_output({"agent-mode", "reset"}, &status)
+                             .find("executor configuration cleared") != std::string::npos &&
+                     status == 0,
+                 "reset reports that it cleared executor configuration");
     ok &= expect(agent_mode::palette_entry_enabled(), "agent mode should default to enabled");
     ok &= expect(capture_command_output({"agent-mode", "status"}).find("Executors: none") !=
                      std::string::npos,
@@ -335,11 +460,16 @@ bool test_configuration_validation_and_state() {
     ok &=
         expect_command({"agent-mode", "set", "--unknown"}, 1, "set should reject unknown options");
 
-    ok &= expect_command({"agent-mode", "set", "--command=true"}, 0,
-                         "set should accept an equals-form fallback command");
-    ok &= expect_command(
-        {"agent-mode", "set", "--command=true", "--system-prompt=portable", "--trigger-prefix=ai:"},
-        0, "set should accept equals-form options");
+    ok &= expect(capture_command_output({"agent-mode", "set", "--command=true"}, &status)
+                             .find("Configured the default agent executor") != std::string::npos &&
+                     status == 0,
+                 "set reports a default executor configured with equals-form options");
+    ok &= expect(capture_command_output({"agent-mode", "set", "--command=true",
+                                         "--system-prompt=portable", "--trigger-prefix=ai:"},
+                                        &status)
+                             .find("Configured agent prefix \"ai:\"") != std::string::npos &&
+                     status == 0,
+                 "set reports a prefix configured with equals-form options");
     ok &= expect(
         agent_mode::matching_trigger_prefix_length("ai:request") == std::optional<std::size_t>(3),
         "configured prefixes should be available to editor integrations");
@@ -347,11 +477,13 @@ bool test_configuration_validation_and_state() {
                  "a configured prefix should install the Enter runoff binding");
     ok &= expect(key_uses_action("alt-a", IC_KEY_ACTION_RUNOFF),
                  "enabled agent mode should install its activation runoff binding");
+    ok &=
+        expect(!agent_mode::handle_palette_entry() && !agent_mode::handle_runoff_key(IC_KEY_ENTER),
+               "agent actions require an active editor buffer");
 
     ok &= expect_command({"agent-mode", "set", "--command=false", "--system-prompt=replaced",
                           "--trigger-prefix=ai:"},
                          0, "setting the same prefix should replace its executor");
-    int status = -1;
     const std::string status_output = capture_command_output({"agent-mode", "status"}, &status);
     ok &= expect(status == 0, "status should succeed");
     ok &= expect(status_output.find("Agent assistance: enabled") != std::string::npos,
@@ -372,6 +504,8 @@ bool test_configuration_validation_and_state() {
     ok &= expect(!agent_mode::palette_entry_enabled(), "off should hide the palette entry");
     ok &= expect(!agent_mode::matching_trigger_prefix_length("ai:request").has_value(),
                  "off should disable prefix matching");
+    ok &= expect(!agent_mode::handle_runoff_key(IC_KEY_ENTER),
+                 "a disabled agent must leave Enter available to the editor");
     ok &= expect(!key_uses_action("enter", IC_KEY_ACTION_RUNOFF),
                  "off should remove the Enter runoff binding");
     ok &= expect(!key_uses_action("alt-a", IC_KEY_ACTION_RUNOFF),
@@ -438,8 +572,12 @@ bool test_key_configuration_and_precedence() {
     ok &= expect(ic_parse_key_spec("F4", &f4), "F4 should parse for precedence testing");
     if (f4 != IC_KEY_NONE) {
         set_custom_keybinding(f4, "true", "custom F4");
-        ok &= expect_command({"agent-mode", "key", "F4"}, 0,
-                             "agent key configuration should tolerate a custom conflict");
+        int status = -1;
+        ok &= expect(
+            capture_command_output({"agent-mode", "key", "F4"}, &status).find("takes precedence") !=
+                    std::string::npos &&
+                status == 0,
+            "agent key configuration identifies an existing binding conflict");
         ok &= expect(has_custom_keybinding(f4),
                      "agent configuration must preserve the custom command binding");
         ok &= expect(capture_command_output({"agent-mode", "status"})
@@ -520,6 +658,9 @@ int main() {
         {"control characters", test_control_characters},
         {"literal control display", test_literal_control_display},
         {"executor stream capture", test_executor_stream_capture},
+        {"executor progress and cancellation", test_executor_progress_and_cancellation},
+        {"spawned output capture", test_spawned_output_capture},
+        {"capture child exception status", test_capture_child_exception_status},
         {"configuration validation and state", test_configuration_validation_and_state},
         {"key configuration and precedence", test_key_configuration_and_precedence},
         {"clear selectors", test_clear_selectors},

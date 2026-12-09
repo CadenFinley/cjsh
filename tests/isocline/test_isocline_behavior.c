@@ -26,14 +26,24 @@
   SOFTWARE.
 */
 
+#ifndef _DEFAULT_SOURCE
+#define _DEFAULT_SOURCE
+#endif
+#ifndef _DARWIN_C_SOURCE
+#define _DARWIN_C_SOURCE
+#endif
+
 #include <signal.h>
 #include <stdarg.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <sys/types.h>
+#include <unistd.h>
 
 #include "attr.h"
 #include "bbcode.h"
@@ -531,6 +541,90 @@ static bool test_nested_word_completers_keep_their_closures(void) {
                  "the nested completion should reach the completion list");
     completions_set_completer(env->completions, prev_fun, prev_arg);
     return true;
+}
+
+static void complete_fixture_filename(ic_completion_env_t* cenv, const char* prefix) {
+    ic_complete_filename(cenv, prefix, 0, ic_completion_arg(cenv), ".long;.txt");
+}
+
+static bool check_filename_completion(ic_env_t* env, const char* roots, const char* input,
+                                      const char* expected) {
+    completions_t* completions = completions_new(env->mem);
+    stringbuf_t* buffer = sbuf_new(env->mem);
+    bool matches = false;
+    if (completions != NULL && buffer != NULL) {
+        completions_t* previous = env->completions;
+        env->completions = completions;
+        completions_set_completer(completions, &complete_fixture_filename, (void*)roots);
+        const ssize_t cursor = (ssize_t)strlen(input);
+        if (completions_generate(env, completions, input, cursor, 8) == 1) {
+            sbuf_replace(buffer, input);
+            const ssize_t position = completions_apply(completions, 0, buffer, cursor);
+            matches =
+                position == (ssize_t)strlen(expected) && strcmp(sbuf_string(buffer), expected) == 0;
+        }
+        env->completions = previous;
+    }
+    sbuf_free(buffer);
+    completions_free(completions);
+    if (!matches) {
+        expect_safe_log("Completing '%s' did not produce '%s'\n", input, expected);
+    }
+    return matches;
+}
+
+static bool test_filename_completion_paths_and_quoting(void) {
+    ic_env_t* env = ensure_env();
+    char root[] = "/tmp/cjsh-isocline-completion-XXXXXX";
+    EXPECT_TRUE(env != NULL && mkdtemp(root) != NULL, "The completion fixture must exist");
+
+    char subdir[sizeof(root) + 8];
+    char text_file[sizeof(root) + 40];
+    char log_file[sizeof(root) + 40];
+    char roots[2 * sizeof(root) + 12];
+    char absolute_prefix[sizeof(root) + 16];
+    char absolute_result[sizeof(root) + 40];
+    (void)snprintf(subdir, sizeof(subdir), "%s/sub", root);
+    (void)snprintf(text_file, sizeof(text_file), "%s/sub/spaced title.txt", root);
+    (void)snprintf(log_file, sizeof(log_file), "%s/sub/spaced title.log", root);
+    (void)snprintf(roots, sizeof(roots), "%s/missing;%s", root, root);
+    (void)snprintf(absolute_prefix, sizeof(absolute_prefix), "%s/sub/sp", root);
+    (void)snprintf(absolute_result, sizeof(absolute_result), "%s/sub/spaced\\ title.txt", root);
+
+    bool passed = false;
+    if (mkdir(subdir, 0700) == 0) {
+        FILE* text = fopen(text_file, "w");
+        FILE* log = fopen(log_file, "w");
+        if (text != NULL && log != NULL) {
+            const struct {
+                const char* input;
+                const char* expected;
+            } cases[] = {
+                {"echo su", "echo sub/"},
+                {"echo sub/sp", "echo sub/spaced\\ title.txt"},
+                {"echo sub/spaced\\ t", "echo sub/spaced\\ title.txt"},
+                {"echo 'sub/sp", "echo 'sub/spaced title.txt'"},
+                {absolute_prefix, absolute_result},
+            };
+            passed = true;
+            for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+                if (!check_filename_completion(env, roots, cases[i].input, cases[i].expected)) {
+                    passed = false;
+                }
+            }
+        }
+        if (text != NULL) {
+            (void)fclose(text);
+        }
+        if (log != NULL) {
+            (void)fclose(log);
+        }
+    }
+    (void)remove(text_file);
+    (void)remove(log_file);
+    (void)remove(subdir);
+    (void)remove(root);
+    return passed;
 }
 
 static void forged_trust_completion_builder(ic_completion_env_t* cenv, const char* prefix) {
@@ -1279,12 +1373,21 @@ static bool test_history_rejects_invalid_metadata_keys(void) {
         return false;
     }
     // a vertical tab or form feed makes the key invalid; the parser must free it once.
-    (void)fputs("# a\vb=1 c\fd=2 ok=3\necho kept\n", f);
+    (void)fputs("# unused=before\n# a\vb=1 c\fd=2 ok=3\necho kept\n# unused=after", f);
     (void)fclose(f);
     history_load_from(history, history_path, 16);
     EXPECT_TRUE(history_count(history) == 1, "the entry after invalid metadata keys should load");
     EXPECT_STREQ(history_get(history, 0), "echo kept",
                  "invalid metadata keys should not change the command");
+    history_snapshot_t snapshot = {0};
+    EXPECT_TRUE(history_snapshot_load(history, &snapshot, false), "The history file must load");
+    const history_entry_t* entry = history_snapshot_get(&snapshot, 0);
+    const bool retained_only_attached_metadata =
+        entry != NULL && history_entry_get_metadata(entry, "unused") == NULL &&
+        history_entry_get_metadata(entry, "ok") != NULL;
+    history_snapshot_free(history, &snapshot);
+    EXPECT_TRUE(retained_only_attached_metadata,
+                "History must save metadata only for the entry that follows its header");
     history_clear(history);
     history_free(history);
     (void)remove(history_path);
@@ -3150,6 +3253,57 @@ static bool test_brace_matching_skip_marker(void) {
     return true;
 }
 
+static void highlight_multibyte_ranges(ic_highlight_env_t* henv, const char* input, void* arg) {
+    (void)arg;
+    ic_highlight_formatted(henv, input, "a[b]\xE2\x82\xAC[/b]\xC3\xA9");
+    if (ic_highlight_is_visible(henv, 4, 6)) {
+        ic_highlight(henv, 4, -1, "italic");
+    }
+    ic_highlight(henv, 4, -2, "underline");
+}
+
+static bool test_highlight_multibyte_ranges(void) {
+    ic_env_t* env = ensure_env();
+    attrbuf_t* attrs = (env == NULL ? NULL : attrbuf_new(env->mem));
+    EXPECT_TRUE(attrs != NULL, "The highlighting fixture must exist");
+    const char* input = "a\xE2\x82\xAC\xC3\xA9";
+    highlight(env->mem, env->bbcode, input, attrs, highlight_multibyte_ranges, NULL, 4, 6);
+    const bool first_unstyled = attr_is_none(attrbuf_attr_at(attrs, 0));
+    bool euro_bold = true;
+    for (ssize_t i = 1; i < 4; i++) {
+        euro_bold = euro_bold && attrbuf_attr_at(attrs, i).x.bold == IC_ON;
+    }
+    bool accented_italic = true;
+    for (ssize_t i = 4; i < 6; i++) {
+        const attr_t attr = attrbuf_attr_at(attrs, i);
+        accented_italic = accented_italic && attr.x.italic == IC_ON && attr.x.underline != IC_ON;
+    }
+    attrbuf_free(attrs);
+    EXPECT_TRUE(first_unstyled, "Formatted highlighting must preserve the unstyled prefix");
+    EXPECT_TRUE(euro_bold, "Formatted highlighting must style all bytes of the euro sign");
+    EXPECT_TRUE(accented_italic, "A range of one code point must style both bytes of the accent");
+    return true;
+}
+
+static bool test_find_matching_brace_balanced_and_invalid_input(void) {
+    const char* braces = "()[]{}";
+    bool balanced = false;
+    EXPECT_TRUE(find_matching_brace("([x])", 5, braces, &balanced) == 1 && balanced,
+                "The outer closing brace must match the outer opening brace");
+    EXPECT_TRUE(find_matching_brace("([x])", 2, braces, &balanced) == 4 && balanced,
+                "The inner opening brace must match the inner closing brace");
+    EXPECT_TRUE(find_matching_brace("([)]", 3, braces, &balanced) == -1 && !balanced,
+                "Mismatched closing braces must report an unbalanced input");
+    EXPECT_TRUE(find_matching_brace(")", 1, braces, &balanced) == -1 && !balanced,
+                "A closing brace without an opening brace must report an unbalanced input");
+    char deep[66];
+    memset(deep, '(', sizeof(deep) - 1);
+    deep[sizeof(deep) - 1] = '\0';
+    EXPECT_TRUE(find_matching_brace(deep, 1, braces, &balanced) == -1 && !balanced,
+                "Excessive nesting must report an unbalanced input");
+    return true;
+}
+
 static bool test_attrbuf_delete_moves_whole_elements(void) {
     attrbuf_t* attrs = attrbuf_new(test_allocator());
     EXPECT_TRUE(attrs != NULL, "delete test needs an attribute buffer");
@@ -3182,7 +3336,36 @@ static bool test_sbuf_appendf_fills_buffer_exactly(void) {
     EXPECT_TRUE(sbuf_len(sb) == 256, "appendf should count every formatted byte");
     EXPECT_TRUE((ssize_t)strlen(sbuf_string(sb)) == sbuf_len(sb),
                 "appendf output that fills the buffer must not end in an embedded zero");
+    (void)sbuf_appendf(sb, "%s", text);
+    EXPECT_TRUE(sbuf_len(sb) == 512 && memcmp(sbuf_string(sb), text, 256) == 0 &&
+                    strcmp(sbuf_string(sb) + 256, text) == 0,
+                "Buffer growth must preserve both formatted strings");
     sbuf_free(sb);
+    return true;
+}
+
+static bool test_stringbuf_navigation_boundaries(void) {
+    const char* text = "x\x1b[31m\xE7\x95\x8Cz";
+    EXPECT_TRUE(str_skip_until_fit(text, 4) == 0, "Text that fits needs no prefix removal");
+    EXPECT_STREQ(text + str_skip_until_fit(text, 3), "\x1b[31m\xE7\x95\x8Cz",
+                 "Display clipping must preserve the full wide character and its color");
+    EXPECT_STREQ(text + str_skip_until_fit(text, 2), "z",
+                 "Display clipping must discard the wide character if it cannot fit");
+    EXPECT_TRUE(str_take_while_fit(NULL, 2) == 0 && str_skip_until_fit(NULL, 2) == 0,
+                "Missing text must have zero display width");
+
+    stringbuf_t* buffer = new_stringbuf();
+    EXPECT_TRUE(buffer != NULL, "The text buffer must exist");
+    sbuf_replace(buffer, "a+b  cd");
+    const bool whitespace_boundaries =
+        sbuf_find_ws_word_end(buffer, -1) == 3 && sbuf_find_ws_word_end(buffer, 3) == 7 &&
+        sbuf_find_ws_word_end(buffer, 99) == 7 && sbuf_find_ws_word_start(buffer, 99) == 5 &&
+        sbuf_find_ws_word_start(buffer, -1) == 0;
+    sbuf_delete_at(buffer, 3, 99);
+    const bool deletion_clamped = strcmp(sbuf_string(buffer), "a+b") == 0;
+    sbuf_free(buffer);
+    EXPECT_TRUE(whitespace_boundaries, "Word navigation must clamp positions to the buffer");
+    EXPECT_TRUE(deletion_clamped, "Deletion must stop at the end of the buffer");
     return true;
 }
 
@@ -4522,6 +4705,16 @@ static bool test_history_fuzzy_metadata_filtering(void) {
     EXPECT_TRUE(match_count >= 1,
                 "combined text and metadata query should produce at least one filtered match");
 
+    match_count = 0;
+    metadata_filter_applied = false;
+    EXPECT_TRUE(history_fuzzy_search(history, "result=fail tag=ci", matches, 8, &match_count,
+                                     &metadata_filter_applied),
+                "The equals sign must select a metadata value");
+    EXPECT_TRUE(metadata_filter_applied && match_count == 1,
+                "Both metadata filters must match the same entry");
+    EXPECT_STREQ(history_get(history, matches[0].hidx), "run tests",
+                 "The metadata query must omit commands outside the selected tag");
+
     history_snapshot_t snap = {0};
     EXPECT_TRUE(history_snapshot_load(history, &snap, true),
                 "snapshot should load entries with metadata intact");
@@ -4857,6 +5050,13 @@ static bool test_history_search_prefix_empty_query_behavior(void) {
                 "non-empty prefix search should still work after empty-prefix checks");
     EXPECT_TRUE(idx == 0, "newest entry should be matched first when searching backward");
 
+    idx = -1;
+    EXPECT_TRUE(history_search_prefix(history, 2, "be", false, &idx),
+                "Forward prefix search must skip an index beyond the oldest entry");
+    EXPECT_TRUE(idx == 0, "Forward prefix search must find the matching newer entry");
+    EXPECT_FALSE(history_search_prefix(history, 1, "missing", false, NULL),
+                 "Forward prefix search must report a missing prefix");
+
     history_clear(history);
     history_free(history);
     (void)remove(history_path);
@@ -5027,6 +5227,59 @@ static bool test_history_remove_last_on_empty_safe(void) {
     return true;
 }
 
+static bool test_history_disables_persistence_after_file_and_lock_errors(void) {
+    char root[] = "/tmp/cjsh-isocline-history-XXXXXX";
+    alloc_t* mem = test_allocator();
+    EXPECT_TRUE(mem != NULL && mkdtemp(root) != NULL, "The history fixture must exist");
+
+    char path[sizeof(root) + 12];
+    char lock[sizeof(path) + 5];
+    (void)snprintf(path, sizeof(path), "%s/history", root);
+    (void)snprintf(lock, sizeof(lock), "%s.lock", path);
+    history_t* history = history_new(mem);
+    bool rejected_directory = false;
+    bool saved_entry = false;
+    bool rejected_lock = false;
+    bool recovered = false;
+    if (history != NULL && mkdir(path, 0700) == 0) {
+        history_load_from(history, path, 16);
+        rejected_directory = !history_push(history, "lost command");
+    }
+    history_free(history);
+    (void)rmdir(path);
+
+    history = history_new(mem);
+    if (history != NULL) {
+        history_load_from(history, path, 16);
+        saved_entry = history_push(history, "kept command");
+        if (remove(lock) == 0 && mkdir(lock, 0700) == 0) {
+            rejected_lock = !history_push(history, "blocked command");
+            (void)rmdir(lock);
+        }
+    }
+    history_free(history);
+
+    history = history_new(mem);
+    if (history != NULL) {
+        history_load_from(history, path, 16);
+        if (history_push(history, "recovered command")) {
+            const char* oldest = history_get(history, 1);
+            recovered = history_count(history) == 2 && oldest != NULL &&
+                        strcmp(oldest, "kept command") == 0;
+        }
+    }
+    history_free(history);
+    (void)remove(path);
+    (void)remove(lock);
+    (void)rmdir(root);
+
+    EXPECT_TRUE(rejected_directory, "History must reject a directory as its data file");
+    EXPECT_TRUE(saved_entry, "A new history session must accept commands on an available path");
+    EXPECT_TRUE(rejected_lock, "History must reject a directory as its lock file");
+    EXPECT_TRUE(recovered, "A new session must preserve history when the lock becomes available");
+    return true;
+}
+
 static bool test_history_fuzzy_max_matches_cap(void) {
     alloc_t* mem = test_allocator();
     if (mem == NULL) {
@@ -5101,6 +5354,17 @@ static bool test_key_queue_api_noop_inputs(void) {
     return true;
 }
 
+static size_t palette_allocations_before_failure;
+static ic_malloc_fun_t* palette_original_malloc;
+
+static void* palette_malloc_with_limit(size_t size) {
+    if (palette_allocations_before_failure == 0) {
+        return NULL;
+    }
+    palette_allocations_before_failure--;
+    return palette_original_malloc(size);
+}
+
 static bool test_command_palette_entry_registration_and_listing(void) {
     ic_env_t* env = ensure_env();
     if (env == NULL) {
@@ -5151,12 +5415,30 @@ static bool test_command_palette_entry_registration_and_listing(void) {
         {"snippet-while", "Snippet: while loop", "insert a while-loop skeleton",
          "snippet while loop template"},
     };
-    EXPECT_TRUE(ic_set_command_palette_entries(replacement, 1),
-                "setting command palette entries should replace prior registrations");
-    EXPECT_TRUE(ic_list_command_palette_entries(NULL, 0) == 1,
-                "replacing command palette entries should shrink registry to new count");
+    palette_original_malloc = env->mem->malloc;
+    bool committed = false;
+    for (size_t allowance = 0; allowance < 16; allowance++) {
+        palette_allocations_before_failure = allowance;
+        env->mem->malloc = palette_malloc_with_limit;
+        committed = ic_set_command_palette_entries(replacement, 1);
+        env->mem->malloc = palette_original_malloc;
+        if (committed) {
+            break;
+        }
+        EXPECT_TRUE(ic_list_command_palette_entries(listed, 4) == 2,
+                    "A failed replacement must retain both entries");
+        EXPECT_STREQ(listed[0].id, "snippet-for",
+                     "A failed replacement must retain the first entry");
+        EXPECT_STREQ(listed[1].id, "Snippet: if guard",
+                     "A failed replacement must retain the second entry");
+    }
+    EXPECT_TRUE(committed, "The palette replacement must succeed when allocation is available");
+    EXPECT_TRUE(ic_list_command_palette_entries(listed, 4) == 1,
+                "A successful replacement must leave one entry");
+    EXPECT_STREQ(listed[0].id, "snippet-while", "The replacement entry must be present");
 
-    ic_clear_command_palette_entries();
+    EXPECT_TRUE(ic_set_command_palette_entries(NULL, 0),
+                "An empty replacement must clear the palette");
     EXPECT_TRUE(ic_list_command_palette_entries(NULL, 0) == 0,
                 "command palette entry clear API should remove all registered rows");
     return true;
@@ -5268,6 +5550,32 @@ static bool test_term_color_bits_and_toggle_roundtrip(void) {
                      "re-enabling color should report it was disabled by the previous toggle");
     }
 
+    return true;
+}
+
+static bool test_public_memory_and_option_apis(void) {
+    char original[] = "original";
+    const char* copy = ic_strdup(original);
+    char* allocation = ic_malloc(sizeof(original));
+    const bool allocated = allocation != NULL && copy != NULL;
+    if (allocated) {
+        memcpy(allocation, copy, sizeof(original));
+    }
+    original[0] = 'O';
+    const bool copied =
+        allocated && strcmp(copy, "original") == 0 && strcmp(allocation, "original") == 0;
+    ic_free((void*)copy);
+    ic_free(allocation);
+    EXPECT_TRUE(copied, "The library must allocate independent string storage");
+    EXPECT_TRUE(ic_strdup(NULL) == NULL, "A missing string must remain missing");
+
+    const size_t lines_before = ic_set_history_preview_lines(3);
+    const bool preview_enabled = ic_history_preview_is_enabled();
+    const bool disabled_from_on = ic_enable_history_preview(false);
+    const bool preview_disabled = !ic_history_preview_is_enabled();
+    (void)ic_set_history_preview_lines(lines_before);
+    EXPECT_TRUE(preview_enabled && disabled_from_on && preview_disabled,
+                "The preview flag must reflect the configured line count");
     return true;
 }
 
@@ -5430,6 +5738,9 @@ static const test_case_t kTests[] = {
     {"option_toggle_consistency", test_option_toggle_consistency},
     {"brace_pair_setters_validation", test_brace_pair_setters_validation},
     {"brace_matching_skip_marker", test_brace_matching_skip_marker},
+    {"highlight_multibyte_ranges", test_highlight_multibyte_ranges},
+    {"find_matching_brace_balanced_and_invalid_input",
+     test_find_matching_brace_balanced_and_invalid_input},
     {"abbreviation_management", test_abbreviation_management},
     {"key_spec_parse_and_format_roundtrip", test_key_spec_parse_and_format_roundtrip},
     {"key_binding_crud_and_profiles", test_key_binding_crud_and_profiles},
@@ -5484,9 +5795,11 @@ static const test_case_t kTests[] = {
     {"bbcode_rejects_overlong_attributes", test_bbcode_rejects_overlong_attributes},
     {"attrbuf_delete_moves_whole_elements", test_attrbuf_delete_moves_whole_elements},
     {"sbuf_appendf_fills_buffer_exactly", test_sbuf_appendf_fills_buffer_exactly},
+    {"stringbuf_navigation_boundaries", test_stringbuf_navigation_boundaries},
     {"scanners_stay_within_their_length", test_scanners_stay_within_their_length},
     {"bbcode_boolean_attribute_values", test_bbcode_boolean_attribute_values},
     {"nested_word_completers_keep_their_closures", test_nested_word_completers_keep_their_closures},
+    {"filename_completion_paths_and_quoting", test_filename_completion_paths_and_quoting},
     {"history_rejects_invalid_metadata_keys", test_history_rejects_invalid_metadata_keys},
     {"history_update_and_remove_last_flow", test_history_update_and_remove_last_flow},
     {"history_snapshot_bounds_and_order", test_history_snapshot_bounds_and_order},
@@ -5498,6 +5811,8 @@ static const test_case_t kTests[] = {
     {"history_max_entries_pruning", test_history_max_entries_pruning},
     {"history_snapshot_load_dedup_mode", test_history_snapshot_load_dedup_mode},
     {"history_remove_last_on_empty_safe", test_history_remove_last_on_empty_safe},
+    {"history_disables_persistence_after_file_and_lock_errors",
+     test_history_disables_persistence_after_file_and_lock_errors},
     {"history_fuzzy_max_matches_cap", test_history_fuzzy_max_matches_cap},
     {"key_spec_alias_and_f24_roundtrip", test_key_spec_alias_and_f24_roundtrip},
     {"key_queue_api_noop_inputs", test_key_queue_api_noop_inputs},
@@ -5508,6 +5823,7 @@ static const test_case_t kTests[] = {
      test_custom_menu_rejects_calls_without_active_editor},
     {"status_message_callback_registration", test_status_message_callback_registration},
     {"term_color_bits_and_toggle_roundtrip", test_term_color_bits_and_toggle_roundtrip},
+    {"public_memory_and_option_apis", test_public_memory_and_option_apis},
 };
 
 int main(void) {

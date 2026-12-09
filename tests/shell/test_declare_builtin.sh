@@ -131,6 +131,38 @@ run_expect_output "declare -a supports indexed assignment" \
     "declare -a ARR_INDEXED; ARR_INDEXED[3]=three; printf '%s' \"\${ARR_INDEXED[3]}\"" \
     "three"
 
+run_expect_output "declare creates associative elements in their selected scope" \
+    'declare -A profile[tone]=outer
+f() {
+    declare -A profile[tone]=inner
+    printf "%s|" "${profile[tone]}"
+}
+f
+printf "%s" "${profile[tone]}"' \
+    'inner|outer'
+
+run_expect_output "declare creates local indexed elements without changing the global variable" \
+    'value=outer
+f() {
+    declare -a value[4]=inner
+    printf "%s|" "${value[4]}"
+}
+f
+printf "%s" "$value"' \
+    'inner|outer'
+
+run_expect_output "a bare local declaration shadows the global value" \
+    'value=outer; f() { declare value; printf "<%s>|" "$value"; }; f; printf "%s" "$value"' \
+    '<>|outer'
+
+run_expect_output "declare appends associative elements without losing a scalar value" \
+    'a=original; declare -A "a+=" "(" "[key]=added" ")"; printf "%s|%s" "${a[0]}" "${a[key]}"' \
+    'original|added'
+
+run_expect_output "declare prints scalar values with reusable quoting" \
+    "declare text=\"one'two\"; saved=\$(declare -p text); unset text; eval \"\$saved\"; printf '%s' \"\$text\"" \
+    "one'two"
+
 run_expect_contains "declare -p prints declaration format" \
     "declare PRINT_ME=value; declare -p PRINT_ME" \
     "declare"

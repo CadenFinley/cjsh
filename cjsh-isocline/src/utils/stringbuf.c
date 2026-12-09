@@ -1255,6 +1255,16 @@ ic_private bool ic_atoz(const char* s, ssize_t* pi) {
     return parse_ssize_strict(s, pi);
 }
 
+ic_private bool ic_atoz_span(const char* s, ssize_t len, ssize_t* pi) {
+    char* end = NULL;
+    ssize_t value = 0;
+    if (!parse_ssize_internal(s, &value, &end) || end - s != len) {
+        return false;
+    }
+    *pi = value;
+    return true;
+}
+
 // parse two decimals separated by a semicolon
 ic_private bool ic_atoz2(const char* s, ssize_t* pi, ssize_t* pj) {
     if (s == NULL || pi == NULL || pj == NULL) {

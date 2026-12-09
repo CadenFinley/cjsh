@@ -27,11 +27,13 @@
 # SOFTWARE.
 
 import shlex
+import socket
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 
+from pty_support import normalize_terminal_output
 from test_agent_mode_interactive import COMMAND_OUTPUT_END, PROMPT_INPUT_START, Session
 
 SYNC_UPDATE_BEGIN = b"\x1b[?2026h"
@@ -193,6 +195,80 @@ class PromptRedrawTests(unittest.TestCase):
 
     def test_default_terminal_title_tracks_directory(self):
         check_default_terminal_title_tracks_directory(self.binary, self.root)
+
+    def test_prompt_escapes_and_right_prompt_precedence(self):
+        prompt = (
+            r"IDs:\h|\H|\j|\l|\v|\V\n"
+            r"Clock:\d|\t|\T|\@|\A|\D{%Z}|\D\n"
+            r"Raw:\a\e[0m\E[0m\[L\]\101\7X\z\n"
+            r"CR:\rEND:" + "\\"
+        )
+        (self.root / ".cjshrc").write_text(
+            f"export LC_ALL=C TZ=UTC0\nPS1={shlex.quote(prompt)}\n"
+            "RPS1=FALLBACK-RIGHT\nRPROMPT=\n"
+        )
+        session = Session(self.binary, str(self.root), cwd=str(self.root), prompt_vars=True)
+        self.addCleanup(session.close)
+        session.wait_for(b"END:\\")
+        session.wait_for(PROMPT_INPUT_START)
+        output = normalize_terminal_output(bytes(session.output))
+        host = socket.gethostname()
+        self.assertIn(f"IDs:{host.split('.')[0]}|{host}|0|".encode(), output)
+        self.assertRegex(output, rb"\|[a-zA-Z0-9._-]+\|\d+\.\d+\|\d+\.\d+\.\d+")
+        self.assertRegex(
+            output,
+            rb"Clock:[A-Z][a-z]{2} [A-Z][a-z]{2} +\d+\|\d\d:\d\d:\d\d\|"
+            rb"\d\d:\d\d:\d\d\|\d\d:\d\d [AP]M\|\d\d:\d\d\|UTC\|D",
+        )
+        self.assertIn(b"Raw:\a\x1b[0m\x1b[0mLA\aXz", session.output)
+        self.assertIn(b"CR:\rEND:\\", session.output)
+        self.assertNotIn(b"FALLBACK-RIGHT", session.output)
+
+        start = len(session.output)
+        session.run_command(rb"unset RPROMPT; PS1='status=\? > '; false")
+        command_end = session.output.index(COMMAND_OUTPUT_END, start)
+        session.wait_for_normalized(b"status=1 >", start=command_end)
+        session.wait_for(b"FALLBACK-RIGHT", start=command_end)
+
+    def test_live_right_prompt_updates_after_worktree_head_changes(self):
+        worktree = self.root / "worktree"
+        worktree.mkdir()
+        metadata = self.root / "git-metadata"
+        metadata.mkdir()
+        (worktree / ".git").write_text("gitdir: ../git-metadata\n")
+        head = metadata / "HEAD"
+        head.write_text("a1b2c3d4e5f60718293a4b5c6d7e8f9a0b1c2d3e\n")
+
+        git = self.root / "git"
+        git.write_text("#!/bin/sh\nexit 0\n")
+        git.chmod(0o755)
+        (self.root / ".cjshrc").write_text(
+            'export PATH="$HOME:$PATH"\n'
+            "PS1='LIVE> '\n"
+            "RPROMPT='right:\\g'\n"
+            "PROMPT_COMMAND='printf \"%s\\n\" tick >> \"$HOME/prompt-ticks\"'\n"
+            "cjshopt prompt-refresh 1\n"
+        )
+        ticks = self.root / "prompt-ticks"
+        session = Session(
+            self.binary, str(self.root), cwd=str(worktree), prompt_vars=True, columns=100
+        )
+        self.addCleanup(session.close)
+        session.wait_for(PROMPT_INPUT_START)
+        session.wait_for_normalized(b"right:git:(a1b2c3d)")
+        session.paste(b"echo retained")
+        session.wait_for_normalized(b"LIVE> echo retained")
+
+        start = len(session.output)
+        head.write_text("ref: refs/heads/renamed-worktree\n")
+        session.wait_for_normalized(b"right:git:(renamed-worktree)", start=start)
+        self.assertEqual(ticks.read_text(), "tick\n")
+
+        start = len(session.output)
+        session.write(b"\r")
+        session.wait_for_next_prompt(start)
+        session.wait_for_normalized(b"\nretained\n", start=start)
+        self.assertEqual(ticks.read_text(), "tick\ntick\n")
 
 
 if __name__ == "__main__":

@@ -31,6 +31,7 @@ from __future__ import annotations
 import errno
 import fcntl
 import os
+import signal
 import stat
 import struct
 import subprocess
@@ -71,6 +72,15 @@ case "$target" in
         [ -f "$CJSH_TEST_MAN_STATE/$other" ] || exit 1
         printf 'NAME\\n    %s - %s command\\n' "$target" "$name"
         ;;
+    slow-root)
+        : >"$CJSH_TEST_MAN_STATE/waiting"
+        count=0
+        while [ ! -f "$CJSH_TEST_MAN_STATE/release" ] && [ "$count" -lt 500 ]; do
+            sleep 0.01
+            count=$((count + 1))
+        done
+        exit 1
+        ;;
     *)
         exit 1
         ;;
@@ -78,9 +88,10 @@ esac
 """
 
 
-def run_in_pty(arguments: list[str], environment: dict[str, str]) -> tuple[int, bytes]:
+def run_in_pty(arguments: list[str], environment: dict[str, str],
+               columns: int = 100) -> tuple[int, bytes]:
     master_fd, slave_fd = os.openpty()
-    fcntl.ioctl(slave_fd, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 100, 0, 0))
+    fcntl.ioctl(slave_fd, termios.TIOCSWINSZ, struct.pack("HHHH", 24, columns, 0, 0))
     # The caller supplies the test binary and a fixture command.
     process = subprocess.Popen(
         arguments,  # nosemgrep: dangerous-subprocess-use-tainted-env-args
@@ -91,8 +102,6 @@ def run_in_pty(arguments: list[str], environment: dict[str, str]) -> tuple[int, 
         close_fds=True,
         start_new_session=True,
     )
-    os.close(slave_fd)
-
     flags = fcntl.fcntl(master_fd, fcntl.F_GETFL)
     fcntl.fcntl(master_fd, fcntl.F_SETFL, flags | os.O_NONBLOCK)
     output = bytearray()
@@ -100,27 +109,30 @@ def run_in_pty(arguments: list[str], environment: dict[str, str]) -> tuple[int, 
 
     try:
         while time.monotonic() < deadline:
+            exited = process.poll() is not None
             try:
                 chunk = os.read(master_fd, 4096)
             except BlockingIOError:
-                chunk = b""
+                if exited:
+                    break
+                time.sleep(0.01)
+                continue
             except OSError as exc:
                 if exc.errno == errno.EIO:
                     break
                 raise
 
-            if chunk:
-                output.extend(chunk)
-                continue
-            if process.poll() is not None:
+            if not chunk:
                 break
-            time.sleep(0.01)
+            output.extend(chunk)
         else:
             process.kill()
             raise AssertionError("generate-completions did not finish within 8 seconds")
 
         return process.wait(timeout=2.0), bytes(output)
     finally:
+        # macOS can discard unread output when the last slave descriptor closes.
+        os.close(slave_fd)
         os.close(master_fd)
         if process.poll() is None:
             process.kill()
@@ -148,6 +160,74 @@ def run_generation(
 ) -> tuple[int, bytes]:
     command = "generate-completions " + options + " parallel-root"
     return run_in_pty([binary, "-c", command], environment)
+
+
+def check_options(binary: str, environment: dict[str, str], state: str) -> None:
+    for options, diagnostic in (
+        ("--jobs", b"missing value for --jobs"),
+        ("--jobs=", b"missing value for --jobs"),
+        ("--jobs=0", b"invalid argument for --jobs"),
+        ("--bogus", b"invalid option: --bogus"),
+    ):
+        result = subprocess.run([binary, "--no-config", "-c", f"generate-completions {options}"],
+                                env=environment, capture_output=True, timeout=10)
+        if result.returncode != 2 or diagnostic not in result.stderr:
+            raise AssertionError(f"{options}: {result!r}")
+
+    disabled = subprocess.run(
+        [binary, "--no-config", "--no-completions", "-c", "generate-completions"],
+        env=environment, capture_output=True, timeout=10,
+    )
+    if disabled.returncode != 1 or b"completions are disabled" not in disabled.stderr:
+        raise AssertionError(f"disabled completion generation: {disabled!r}")
+
+    empty_path = dict(environment, PATH=state)
+    discovered = subprocess.run(
+        [binary, "--no-config", "--no-system-paths", "-c", "generate-completions"],
+        env=empty_path, capture_output=True, timeout=10,
+    )
+    if discovered.returncode != 0 or b"no commands discovered" not in discovered.stdout:
+        raise AssertionError(f"empty PATH discovery: {discovered!r}")
+
+    command = [binary, "--no-config", "-c", "generate-completions --jobs=1 -- parallel-root"]
+    for columns in (45, 71, 126):
+        status, output = run_in_pty(command, environment, columns)
+        frames = [part.split(b"\r", 1)[0] for part in output.split(b"\x1b[2K")
+                  if part.startswith(b"generate-completions ") and b"%" in part]
+        if (status != 0 or not frames or any(len(frame) >= columns for frame in frames)
+                or not any(b"1/1 100%" in frame for frame in frames)):
+            raise AssertionError(f"progress at width {columns}: {status}, {output!r}")
+    status, output = run_in_pty(command, dict(environment, TERM="dumb"))
+    if status != 0 or b"\x1b[2K" in output or b"1/1 updated" not in output:
+        raise AssertionError(f"progress on a dumb terminal: {status}, {output!r}")
+
+
+def check_interruption(binary: str, environment: dict[str, str], state: str) -> None:
+    marker = os.path.join(state, "waiting")
+    with subprocess.Popen(
+        [binary, "--no-config", "-c", "generate-completions --force slow-root"],
+        env=environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True,
+    ) as process:
+        try:
+            deadline = time.monotonic() + 5
+            while not os.path.exists(marker) and process.poll() is None:
+                if time.monotonic() >= deadline:
+                    raise AssertionError("the manual process did not start")
+                time.sleep(0.01)
+            if process.poll() is not None:
+                raise AssertionError("generation exited before the interrupt")
+            process.send_signal(signal.SIGINT)
+            with open(os.path.join(state, "release"), "wb"):
+                pass
+            stdout, stderr = process.communicate(timeout=5)
+            if process.returncode not in (-signal.SIGINT, 128 + signal.SIGINT):
+                raise AssertionError(f"interrupt: {process.returncode}, {stdout!r}, {stderr!r}")
+        finally:
+            if process.poll() is None:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
 
 
 def main() -> int:
@@ -260,6 +340,9 @@ def main() -> int:
         )
         if os.path.exists(marker):
             raise AssertionError("--secure ran the CJSH_MAN_PATH override")
+
+        check_options(sys.argv[1], environment, state)
+        check_interruption(sys.argv[1], environment, state)
 
     print("generate-completions behavior tests passed")
     return 0

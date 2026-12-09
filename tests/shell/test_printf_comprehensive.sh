@@ -72,6 +72,46 @@ check_printf 'printf missing width and precision operands' \
 check_printf 'printf ignores the zero flag for strings' \
     "printf '[%06s][%-06.2s][%0.*s][%0.s]' abc abc 0 abc abc" '[   abc][ab    ][][]'
 
+check_printf 'printf emits exact control and Unicode bytes' \
+    "set -o pipefail; printf '\a\b\e\f\r\v\u0041\u00e9\u20ac\U0001f603' | od -An -tx1 | tr -d '[:space:]'" \
+    '07081b0c0d0b41c3a9e282acf09f9883'
+check_printf 'printf hexadecimal floats preserve values in both cases' \
+    'LC_ALL=C; lower=$(printf "%a" 1.5) && upper=$(printf "%A" 2.25) && printf "%.2f|%.2f" "$lower" "$upper"' \
+    '1.50|2.25'
+check_printf 'printf omits a negative positional precision' \
+    "printf '[%1\$*2\$.*3\$s]' abc 6 -1" '[   abc]'
+
+PRINTF_ERROR=$(mktemp) || exit 1
+trap 'rm "$PRINTF_ERROR"' EXIT
+trap 'exit 1' INT TERM
+while IFS='|' read -r script diagnostic; do
+    status=0
+    output=$("$CJSH_PATH" --secure -c "$script" 2>"$PRINTF_ERROR") || status=$?
+    if [ "$status" -eq 1 ] && [ "$output" = "before" ] &&
+        grep -Fq -- "$diagnostic" "$PRINTF_ERROR"; then
+        pass_test "$script reports $diagnostic"
+    else
+        fail_test "$script returned $status with output '$output' and errors '$(cat "$PRINTF_ERROR")'"
+    fi
+done <<'EOF'
+printf 'before\x-after'|missing hexadecimal number in escape
+printf 'before\u12-after'|missing hexadecimal number in escape
+printf 'before\U123-after'|missing hexadecimal number in escape
+printf 'before%.*s-after' 1000001 abc|precision too large
+printf 'before%.1000001s-after' abc|precision too large
+printf 'before%1025$s-after' abc|positional argument index too large
+printf 'before%*1025$s-after' abc|positional argument index too large
+printf 'before%.*1025$s-after' abc|positional argument index too large
+printf "before%'s-after" abc|invalid conversion specification
+EOF
+
+if help_output=$("$CJSH_PATH" --secure -c 'printf --help') &&
+    printf '%s\n' "$help_output" | grep -Fq 'Usage: printf [-v VAR]'; then
+    pass_test 'printf help describes variable assignment'
+else
+    fail_test "printf --help returned '$help_output'"
+fi
+
 OUT=$("$CJSH_PATH" -c "printf '%s\n' hello")
 if [ "$OUT" != "hello" ]; then
     fail_test "printf basic string (got '$OUT')"
@@ -171,14 +211,6 @@ if [ $status -ne 0 ]; then
     pass_test "printf rejects extremely large field widths"
 else
     fail_test "printf accepted huge field width (status=$status, output: '$OUT')"
-fi
-
-OUT=$("$CJSH_PATH" -c "printf '%1000000000000\\$d\n' 1" 2>&1)
-status=$?
-if [ $status -ne 0 ]; then
-    pass_test "printf rejects oversized positional argument indexes"
-else
-    fail_test "printf accepted oversized positional argument (status=$status, output: '$OUT')"
 fi
 
 OUT=$("$CJSH_PATH" -c "printf 'hello\nworld\n'")

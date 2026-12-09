@@ -113,6 +113,20 @@ else
   pass_test "while loop"
 fi
 
+if WHILE_OUTPUT=$("$CJSH_PATH" --no-config -c '
+    i=0
+    while i=$((i+1)); if [ "$i" -eq 1 ]; then continue; fi; [ "$i" -le 2 ]; do
+        echo "$i"
+    done
+') && [ "$WHILE_OUTPUT" = "2" ]; then
+    pass_test "continue in a while condition skips that iteration"
+else
+    fail_test "continue in a while condition produced '$WHILE_OUTPUT'"
+fi
+
+assert_error_contains "for rejects assignment to a readonly loop variable" \
+    'readonly value; for value in item; do echo unexpected; done' "value: readonly variable"
+
 assert_error_contains "inline for missing do" "for i in 1 2 3 do echo \$i" "missing 'do' keyword"
 MULTILINE_FOR_MISSING_DO='for i in 1 2 3
 echo $i

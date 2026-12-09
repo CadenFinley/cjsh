@@ -143,6 +143,69 @@ else
   fail_test "POSIX aliases changed here-document text or command output (got '$OUT_HEREDOC')"
 fi
 
+if OUT=$("$CJSH_PATH" --no-config -c '
+alias reader=cat
+reader <<DOC; echo after
+fixture
+DOC
+alias background="echo running"
+background &
+wait
+' 2>&1) && [ "$OUT" = 'fixture
+after
+running' ]; then
+    pass_test "aliases preserve pending here-documents and background execution"
+else
+    fail_test "alias changed redirection or background execution (got '$OUT')"
+fi
+
+if OUT=$("$CJSH_PATH" --no-config --posix -c '
+alias selected="echo picked"
+case needle in
+    needle) selected ;;
+esac
+' 2>&1) && [ "$OUT" = "picked" ]; then
+    pass_test "POSIX aliases expand inside a case arm"
+else
+    fail_test "POSIX case alias produced '$OUT'"
+fi
+
+if OUT=$("$CJSH_PATH" --no-config -c '
+    abbreviate short="echo first" keep="echo second" &&
+    abbreviate short &&
+    unabbreviate short &&
+    abbr &&
+    unabbr keep &&
+    abbr
+') && [ "$OUT" = "abbreviate short='echo first'
+abbr keep='echo second'
+No abbreviations defined." ]; then
+    pass_test "abbreviation listing reflects named removals"
+else
+    fail_test "abbreviation listing produced '$OUT'"
+fi
+
+while IFS='|' read -r command expected_status diagnostic; do
+    OUT=$("$CJSH_PATH" --no-config -c "$command" 2>&1)
+    if [ "$?" -eq "$expected_status" ] && printf '%s\n' "$OUT" | grep -Fq -- "$diagnostic"; then
+        pass_test "$command reports $diagnostic"
+    else
+        fail_test "$command reported '$OUT'"
+    fi
+done <<'EOF'
+alias --help|0|List or define aliases
+unalias --help|0|Remove one or more aliases
+abbreviate --help|0|List or define abbreviations
+unabbreviate --help|0|Remove one or more abbreviations
+alias -p missing|1|missing: not found
+alias -z|2|invalid option
+unalias -z|2|invalid option
+unalias -a name|1|does not accept additional operands
+abbr "two words=echo invalid"|1|abbreviation name cannot contain whitespace
+unabbr|1|not enough arguments
+unabbr missing|1|missing: not found
+EOF
+
 echo ""
 echo "Alias Tests Summary:"
 echo "Passed: $TESTS_PASSED"

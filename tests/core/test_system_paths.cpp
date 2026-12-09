@@ -30,13 +30,18 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <fcntl.h>
+#include <signal.h>
+
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <ios>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "cjsh_filesystem.h"
 #include "shell.h"
@@ -90,6 +95,16 @@ bool test_interactive_path_cache(const std::filesystem::path& root, test_support
         const ScopedInteractivePathLookup scope;
         return find_executable_in_path(name);
     };
+
+    const std::string indexed_path = ":" + path + ":" + (root / "missing").string();
+    (void)setenv("PATH", indexed_path.c_str(), 1);
+    auto executables = get_executables_in_path();
+    std::sort(executables.begin(), executables.end());
+    expect(executables == std::vector<std::string>({"linked", "tool"}),
+           "the PATH index should deduplicate commands and omit unusable entries");
+    expect(get_executables_in_path().size() == executables.size(),
+           "repeated PATH scans should preserve indexed commands");
+    (void)setenv("PATH", path.c_str(), 1);
 
     expect(interactive("t").empty() && interactive("to").empty(),
            "incomplete PATH names should remain unknown");
@@ -153,6 +168,132 @@ bool test_interactive_path_cache(const std::filesystem::path& root, test_support
     (void)setenv("PATH", "", 1);
     expect(interactive("tool").empty(), "empty PATH must discard previous interactive results");
     reset_path_hash();
+    return ok;
+}
+
+bool test_shell_path_tokens(const std::filesystem::path& root, test_support::Counts& counts) {
+    namespace fs = std::filesystem;
+    using namespace cjsh_filesystem;
+    const auto previous = root / "previous";
+    const auto child = previous / "child";
+    fs::create_directories(child);
+    fs::create_directory_symlink(child, root / "child-link");
+    std::ofstream(root / "plain-file") << "file";
+    const auto cwd = root.string();
+    const auto oldpwd = previous.string();
+    bool ok = true;
+    auto expect = [&](bool condition, const char* message) {
+        if (!counts.check(condition)) {
+            (void)std::fprintf(stderr, "[FAIL] %s\n", message);
+            ok = false;
+        }
+    };
+
+    expect(expand_shell_path_token("-", cwd, oldpwd) == previous,
+           "the previous directory shortcut should resolve to OLDPWD");
+    expect(expand_shell_path_token("-/child", cwd, oldpwd) == child,
+           "a path after the shortcut should resolve below OLDPWD");
+    expect(expand_shell_path_token("-/", cwd, oldpwd) == previous,
+           "an empty suffix should resolve to OLDPWD");
+    for (const std::string token : {"", "-", "-/child"}) {
+        expect(resolve_shell_token_path(token, cwd, "") == token &&
+                   resolve_existing_shell_directory_token(token, cwd, "").empty() &&
+                   !is_auto_cd_directory_token(token, cwd, ""),
+               "an unresolved shortcut should not select the current directory");
+    }
+    expect(resolve_existing_shell_directory_token("child-link", cwd, "") ==
+               fs::canonical(child).string(),
+           "directory lookup should follow symlinks");
+    expect(resolve_existing_shell_directory_token("plain-file", cwd, "").empty(),
+           "directory lookup should reject regular files");
+    expect(normalize_override_path("child-link").is_absolute(),
+           "relative overrides should become absolute");
+
+    const auto saved_cwd = fs::current_path();
+    fs::current_path("/");
+    expect(formatted_current_directory(false, true) == "/", "the root should display as /");
+    fs::current_path(saved_cwd);
+    return ok;
+}
+
+bool test_filesystem_descriptors(const std::filesystem::path& root, test_support::Counts& counts) {
+    using namespace cjsh_filesystem;
+    bool ok = true;
+    auto expect = [&](bool condition, const char* message) {
+        if (!counts.check(condition)) {
+            (void)std::fprintf(stderr, "[FAIL] %s\n", message);
+            ok = false;
+        }
+    };
+    expect(move_fd(-1, -1).is_error(), "reusing a closed descriptor should report an error");
+    expect(redirect_fd("/dev/null", -1, O_RDONLY).is_error(),
+           "redirecting to an invalid descriptor should report an error");
+    expect(write_all(-1, "data").is_error(), "writing to an invalid descriptor should fail");
+    expect(read_file_content(root.string()).is_error(),
+           "reading a directory as a file should fail");
+
+    int pipe_fds[2] = {-1, -1};
+    const auto opened = create_pipe_cloexec(pipe_fds);
+    expect(opened.is_ok(), "the pipe should open");
+    if (opened.is_ok()) {
+        const int saved_read = pipe_fds[0];
+        const int saved_write = pipe_fds[1];
+        expect(
+            fcntl(saved_read, F_GETFD) == FD_CLOEXEC && fcntl(saved_write, F_GETFD) == FD_CLOEXEC,
+            "both pipe ends should close on exec");
+        const auto previous_sigpipe = signal(SIGPIPE, SIG_IGN);
+        safe_close(saved_read);
+        pipe_fds[0] = -1;
+        const auto failure = write_all(saved_write, "data");
+        (void)signal(SIGPIPE, previous_sigpipe);
+        expect(failure.is_error() && failure.error().find("EPIPE") != std::string::npos,
+               "writing to a pipe without a reader should report EPIPE");
+        close_pipe(pipe_fds);
+        expect(pipe_fds[0] == -1 && pipe_fds[1] == -1 && fcntl(saved_write, F_GETFD) == -1,
+               "closing a pipe should invalidate its descriptors");
+    }
+    return ok;
+}
+
+bool test_startup_file_templates(const std::filesystem::path& root, test_support::Counts& counts) {
+    namespace fs = std::filesystem;
+    using namespace cjsh_filesystem;
+    const auto config_path = root / "templates";
+    bool ok = true;
+    auto expect = [&](bool condition, const char* message) {
+        if (!counts.check(condition)) {
+            (void)std::fprintf(stderr, "[FAIL] %s\n", message);
+            ok = false;
+        }
+    };
+
+    const struct {
+        const char* name;
+        bool (*create)(const fs::path&);
+        const char* header;
+    } cases[] = {
+        {".cjprofile", create_profile_file, "# cjsh Configuration File"},
+        {".cjshenv", create_env_file, "# cjsh Environment File"},
+        {".cjshrc", create_source_file, "# cjsh Source File"},
+        {".cjlogout", create_logout_file, "# cjsh Logout File"},
+    };
+    for (const auto& [name, create, header] : cases) {
+        const auto path = config_path / name;
+        expect(create(path), "the startup template should create its parent and file");
+        fs::permissions(path, fs::perms::owner_all | fs::perms::group_read);
+        std::ofstream(path, std::ios::app) << "old content\n";
+        expect(create(path), "writing a template again should replace the previous contents");
+        const auto text = read_file_content(path.string(), true);
+        expect(text.is_ok() && text.value().find("#!/usr/bin/env cjsh\n") == 0 &&
+                   text.value().find(header) != std::string::npos &&
+                   text.value().find("old content") == std::string::npos,
+               "the startup template should contain its header and fresh contents");
+        expect(fs::status(path).permissions() == (fs::perms::owner_read | fs::perms::owner_write),
+               "the startup template should grant access to its owner");
+    }
+    expect(!create_env_file(config_path / ".cjprofile" / "invalid"),
+           "a regular file cannot act as a configuration directory");
+    expect(!create_env_file(config_path), "a startup template cannot replace a directory");
     return ok;
 }
 
@@ -327,6 +468,9 @@ int main() {
     }
 
     ok = test_interactive_path_cache(root, counts) && ok;
+    ok = test_shell_path_tokens(root, counts) && ok;
+    ok = test_filesystem_descriptors(root, counts) && ok;
+    ok = test_startup_file_templates(root, counts) && ok;
     std::filesystem::remove_all(root);
     counts.report();
     return ok ? 0 : 1;

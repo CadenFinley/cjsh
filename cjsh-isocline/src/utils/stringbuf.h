@@ -95,6 +95,7 @@ ic_private ssize_t ic_count_end_overlap(const char* s, const char* postfix);
 
 // parse a decimal
 ic_private bool ic_atoz(const char* s, ssize_t* i);
+ic_private bool ic_atoz_span(const char* s, ssize_t len, ssize_t* i);
 // parse two decimals separated by a semicolon
 ic_private bool ic_atoz2(const char* s, ssize_t* i, ssize_t* j);
 

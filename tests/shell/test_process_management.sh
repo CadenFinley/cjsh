@@ -71,13 +71,69 @@ else
     pass_test "exit status propagation"
 fi
 
-OUT=$("$CJSH_PATH" -c "echo hello | wc -w" | tr -d ' ')
-if [ "$OUT" != "1" ]; then
-    fail_test "process substitution (got '$OUT')"
-    exit 1
+PROCESS_TMP=$(mktemp -d) || exit 1
+trap 'rm -rf "$PROCESS_TMP"' EXIT
+trap 'exit 1' INT TERM
+mkdir "$PROCESS_TMP/fifos" || exit 1
+
+expect_substitution() {
+    if OUT=$(TMPDIR="$PROCESS_TMP/fifos" PROCESS_OUTPUT="$PROCESS_TMP/output" \
+        "$CJSH_PATH" --no-config -c "$2" 2>"$PROCESS_TMP/error") &&
+        [ "$OUT" = "$3" ] && [ ! -s "$PROCESS_TMP/error" ] &&
+        [ -z "$(ls -A "$PROCESS_TMP/fifos")" ]; then
+        pass_test "$1"
+    else
+        fail_test "$1 produced '$OUT' with errors '$(cat "$PROCESS_TMP/error")'"
+    fi
+}
+
+expect_substitution "a pipeline reads from an input substitution" \
+    'cat <(echo hello) | cat' 'hello'
+expect_substitution "a pipeline writes to an output substitution" \
+    'printf "%s\n" cedar | cat > >(tr a-z A-Z > "$PROCESS_OUTPUT"); cat "$PROCESS_OUTPUT"' 'CEDAR'
+expect_substitution "a builtin writes to an output substitution" \
+    'printf "%s\n" birch > >(tr a-z A-Z > "$PROCESS_OUTPUT"); cat "$PROCESS_OUTPUT"' 'BIRCH'
+expect_substitution "the shell cleans up an unused input substitution" \
+    'true <(echo unexpected); echo ready' 'ready'
+expect_substitution "an unused output substitution receives EOF" \
+    'true >(if read -r line; then echo unexpected; else echo EOF; fi > "$PROCESS_OUTPUT"); cat "$PROCESS_OUTPUT"' 'EOF'
+
+if OUT=$(TMPDIR="$PROCESS_TMP/fifos" "$CJSH_PATH" --no-config -c \
+    'time -p cat <(echo payload)' 2>"$PROCESS_TMP/error") &&
+    [ "$OUT" = "payload" ] && grep -q '^real [0-9]' "$PROCESS_TMP/error" &&
+    [ -z "$(ls -A "$PROCESS_TMP/fifos")" ]; then
+    pass_test "time preserves process substitution arguments"
 else
-    pass_test "process substitution"
+    fail_test "time produced '$OUT' with errors '$(cat "$PROCESS_TMP/error")'"
 fi
+
+SUB_STATUS=0
+OUT=$(TMPDIR="$PROCESS_TMP/missing" "$CJSH_PATH" --no-config -c \
+    'echo unexpected <(echo hidden)' 2>"$PROCESS_TMP/error") || SUB_STATUS=$?
+if [ "$SUB_STATUS" -ne 0 ] && [ -z "$OUT" ] &&
+    grep -Fq 'failed to create private process substitution directory' "$PROCESS_TMP/error"; then
+    pass_test "process substitution reports unavailable temporary storage"
+else
+    fail_test "process substitution returned $SUB_STATUS with output '$OUT' and errors '$(cat "$PROCESS_TMP/error")'"
+fi
+
+while IFS='~' read -r script expected_status diagnostic; do
+    SUB_STATUS=0
+    OUT=$(TMPDIR="$PROCESS_TMP/fifos" "$CJSH_PATH" --no-config -c "$script" \
+        2>"$PROCESS_TMP/error") || SUB_STATUS=$?
+    if [ "$SUB_STATUS" -eq "$expected_status" ] && [ -z "$OUT" ] &&
+        grep -Fq "$diagnostic" "$PROCESS_TMP/error" &&
+        [ -z "$(ls -A "$PROCESS_TMP/fifos")" ]; then
+        pass_test "$script reports $diagnostic"
+    else
+        fail_test "$script returned $SUB_STATUS with output '$OUT' and errors '$(cat "$PROCESS_TMP/error")'"
+    fi
+done <<'EOF'
+ulimit -n 3 && printf unexpected | cat~71~failed to create pipe
+ulimit -n 3 && /bin/cat > >(printf unexpected)~71~failed to create process-substitution readiness pipe
+ulimit -n 3 && cat <<< unexpected~1~Cannot redirect here string
+printf unexpected >&2147483647~71~file descriptor is too large
+EOF
 
 OUT=$("$CJSH_PATH" -c "echo first; echo second")
 EXPECTED="first
@@ -118,6 +174,34 @@ if [ "$OUT" != "exec test" ]; then
     exit 1
 else
     pass_test "exec command"
+fi
+
+if OUT=$("$CJSH_PATH" --no-config -s <<'EOF'
+set -m
+value=$(exec /bin/sh -c 'printf replaced; exit 42')
+printf '%s|%s' "$value" "$?"
+EOF
+) && [ "$OUT" = "replaced|42" ]; then
+    pass_test "exec in a monitored substitution preserves output and child status"
+else
+    fail_test "exec in a monitored substitution produced '$OUT'"
+fi
+
+if OUT=$("$CJSH_PATH" --no-config -c "
+set -m
+value=\$(exec '$PROCESS_TMP/missing-executable' 2>/dev/null)
+printf '%s|%s' \"\$value\" \"\$?\"
+") && [ "$OUT" = "|127" ]; then
+    pass_test "failed exec in a monitored substitution returns 127"
+else
+    fail_test "failed exec in a monitored substitution produced '$OUT'"
+fi
+
+if OUT=$("$CJSH_PATH" --no-config -c "exec --help") &&
+    printf '%s\n' "$OUT" | grep -Fq "Usage: exec "; then
+    pass_test "exec --help lists its usage"
+else
+    fail_test "exec --help produced '$OUT'"
 fi
 
 "$CJSH_PATH" -c "exit 42"

@@ -105,6 +105,21 @@ expect_output "A computed subscript selects one element before its default" \
     'a=(zero one); printf "%s" "${a[$(printf 1)]:-$(echo wrong >&2)}"' \
     "one"
 
+expect_output "A continued subscript preserves the array default operand" \
+    'a[2]=present; printf "<%s>|<%s>" "${a[\
+2]:-fallback}" "${a[\
+3]:-missing}"' \
+    '<present>|<missing>'
+
+expect_output "Quoting preserves one empty array alternate field" \
+    'a=(populated)
+set -- "${a[@]:+}"; printf "quoted:%s|<%s>\n" "$#" "$1"
+set -- ${a[@]:+}; printf "unquoted:%s|<%s>\n" "$#" "$1"
+a=(""); set -- "${a[@]:+unused}"; printf "null:%s|<%s>\n" "$#" "$1"' \
+    'quoted:1|<>
+unquoted:0|<>
+null:1|<>'
+
 expect_output "Element plus operators on unset index" \
     'unset arr; echo "x${arr[0]+Y}x|x${arr[0]:+Y}x"' \
     "xx|xx"
