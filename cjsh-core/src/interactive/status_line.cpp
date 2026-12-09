@@ -30,11 +30,13 @@
 
 #include <algorithm>
 #include <cctype>
+#include <clocale>
 #include <cstddef>
 #include <exception>
 #include <optional>
 #include <string>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 #include "builtin.h"
@@ -44,11 +46,13 @@
 #include "error_out.h"
 #include "external_sub_completions.h"
 #include "function_evaluator.h"
+#include "grammar_rules.h"
 #include "interpreter.h"
 #include "isocline.h"
 #include "pipeline_status_utils.h"
 #include "prompt.h"
 #include "shell.h"
+#include "shell_dialect.h"
 #include "shell_env.h"
 #include "suggestion_utils.h"
 #include "validation/command_analysis.h"
@@ -66,6 +70,44 @@ struct AutoCdInfo {
     std::string token;
     std::string target;
 };
+
+struct StatusInputAnalysis {
+    StatusInputAnalysis(std::string source, const char* ctype_locale,
+                        config::ShellDialect shell_dialect, bool extended_glob)
+        : input(std::move(source)),
+          locale(ctype_locale != nullptr ? ctype_locale : ""),
+          dialect(shell_dialect),
+          extglob(extended_glob),
+          quotes(input, syntax::grammar_rules(dialect, extglob)),
+          sanitized(command_analysis::sanitize_input_for_analysis(input, quotes)) {
+    }
+
+    std::string input;
+    std::string locale;
+    config::ShellDialect dialect;
+    bool extglob;
+    syntax::QuoteMap quotes;
+    std::string sanitized;
+};
+
+thread_local std::optional<StatusInputAnalysis> cached_input_analysis;
+
+const StatusInputAnalysis* get_status_input_analysis(std::string&& input) {
+    if (!config::status_reporting_enabled || shell == nullptr || input.empty()) {
+        cached_input_analysis.reset();
+        return nullptr;
+    }
+
+    const char* locale = std::setlocale(LC_CTYPE, nullptr);
+    const auto dialect = config::shell_dialect();
+    const bool extglob = config::extglob_enabled;
+    if (!cached_input_analysis || cached_input_analysis->input != input || locale == nullptr ||
+        cached_input_analysis->locale != locale || cached_input_analysis->dialect != dialect ||
+        cached_input_analysis->extglob != extglob) {
+        cached_input_analysis.emplace(std::move(input), locale, dialect, extglob);
+    }
+    return &*cached_input_analysis;
+}
 
 constexpr const char* kStatusCallbackInputVar = "CJSH_STATUS_INPUT";
 constexpr const char* kStatusCallbackOutputVar = "CJSH_STATUS_OUTPUT";
@@ -672,22 +714,15 @@ std::string build_validation_status_message(
     return message;
 }
 
-std::string build_cjsh_status_reporting_message(Shell* shell, const std::string& current_input) {
+std::string build_cjsh_status_reporting_message(Shell* shell, const StatusInputAnalysis& buffer) {
     // Limit cached lookups to our analysis; user status callbacks may execute explicit queries.
     const cjsh_filesystem::ScopedInteractivePathLookup path_lookup;
-    if (!config::status_reporting_enabled) {
-        return {};
-    }
-
-    if (current_input.empty()) {
-        return {};
-    }
-
-    bool has_visible_content = std::any_of(current_input.begin(), current_input.end(), [](char ch) {
+    const auto& input = buffer.input;
+    const bool has_visible_content = std::any_of(input.begin(), input.end(), [](char ch) {
         return std::isspace(static_cast<unsigned char>(ch)) == 0;
     });
 
-    if (!has_visible_content || shell == nullptr) {
+    if (!has_visible_content) {
         return {};
     }
 
@@ -698,7 +733,7 @@ std::string build_cjsh_status_reporting_message(Shell* shell, const std::string&
 
     std::vector<ShellScriptInterpreter::SyntaxError> errors;
     try {
-        errors = interpreter->validate_input(current_input);
+        errors = interpreter->validate_input(input);
     } catch (const std::exception& ex) {
         std::string failure_message = "Validation failed: ";
         (void)failure_message.append(sanitize_for_status(ex.what()));
@@ -707,16 +742,14 @@ std::string build_cjsh_status_reporting_message(Shell* shell, const std::string&
         return "Validation failed: unknown error.";
     }
 
-    const syntax::QuoteMap quotes(current_input);
-    const std::string analysis =
-        command_analysis::sanitize_input_for_analysis(current_input, quotes);
+    const auto& quotes = buffer.quotes;
+    const auto& analysis = buffer.sanitized;
     std::string validation_message = build_validation_status_message(errors);
 
     std::string combined_message;
-    if (const auto auto_cd_info = detect_auto_cd_command(shell, current_input, analysis, quotes)) {
+    if (const auto auto_cd_info = detect_auto_cd_command(shell, input, analysis, quotes)) {
         combined_message = format_auto_cd_message(*auto_cd_info);
-    } else if (const auto unknown_info =
-                   detect_unknown_command(shell, current_input, analysis, quotes)) {
+    } else if (const auto unknown_info = detect_unknown_command(shell, input, analysis, quotes)) {
         combined_message = format_unknown_command_message(*unknown_info);
     }
 
@@ -730,14 +763,15 @@ std::string build_cjsh_status_reporting_message(Shell* shell, const std::string&
     return combined_message;
 }
 
-std::string build_command_hint_message(Shell* shell, const std::string& input, size_t cursor_pos) {
-    if (shell == nullptr || !config::status_reporting_enabled || cursor_pos > input.size()) {
+std::string build_command_hint_message(Shell* shell, const StatusInputAnalysis& buffer,
+                                       size_t cursor_pos) {
+    if (cursor_pos > buffer.input.size()) {
         return {};
     }
 
     const cjsh_filesystem::ScopedInteractivePathLookup path_lookup;
-    const syntax::QuoteMap quotes(input);
-    const std::string analysis = command_analysis::sanitize_input_for_analysis(input, quotes);
+    const auto& quotes = buffer.quotes;
+    const auto& analysis = buffer.sanitized;
     std::string source;
     std::string description;
     const auto visit_command = [&](size_t command_start, size_t command_end) {
@@ -839,18 +873,25 @@ const char* create_below_syntax_message_at_cursor(const char* input_buffer, size
         status_message.clear();
         previous_passed_buffer.clear();
         previous_passed_buffer_valid = false;
+        cached_input_analysis.reset();
         return nullptr;
     }
 
-    const std::string current_input = (input_buffer != nullptr) ? input_buffer : "";
+    std::string current_input = (input_buffer != nullptr) ? input_buffer : "";
+    const bool input_changed =
+        !previous_passed_buffer_valid || previous_passed_buffer != current_input;
 
     // Cursor-only refreshes should not repeat syntax validation or invoke user functions.
-    if (!previous_passed_buffer_valid || previous_passed_buffer != current_input) {
+    if (input_changed) {
         previous_passed_buffer = current_input;
         previous_passed_buffer_valid = true;
         buffer_message = build_user_status_callback_message(shell.get(), current_input);
+    }
+
+    const auto* analysis = get_status_input_analysis(std::move(current_input));
+    if (input_changed && analysis != nullptr) {
         const std::string reporting_message =
-            build_cjsh_status_reporting_message(shell.get(), current_input);
+            build_cjsh_status_reporting_message(shell.get(), *analysis);
         if (!reporting_message.empty()) {
             if (!buffer_message.empty()) {
                 buffer_message.push_back('\n');
@@ -861,7 +902,7 @@ const char* create_below_syntax_message_at_cursor(const char* input_buffer, size
 
     status_message = buffer_message;
     const std::string command_hint =
-        build_command_hint_message(shell.get(), current_input, cursor_pos);
+        analysis != nullptr ? build_command_hint_message(shell.get(), *analysis, cursor_pos) : "";
     if (!command_hint.empty()) {
         if (!status_message.empty()) {
             status_message.push_back('\n');

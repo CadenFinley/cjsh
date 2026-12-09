@@ -386,6 +386,16 @@ bool test_cursor_command_path(const fs::path& root) {
                     "find the command under the cursor after command separators") &&
              ok;
     }
+    const std::string glob = "echo @(word|lookuptool )";
+    const size_t glob_cursor = glob.find("lookuptool") + 2;
+    const bool saved_extglob = config::extglob_enabled;
+    config::extglob_enabled = false;
+    ok = expect(hint(glob, glob_cursor) == expected, "Show the command hint after a pipe") && ok;
+    config::extglob_enabled = true;
+    ok =
+        expect(hint(glob, glob_cursor).empty(), "Refresh the quote map when extglob changes") && ok;
+    config::extglob_enabled = saved_extglob;
+
     for (const std::string input :
          {"echo lookuptool", "echo > lookuptool", "# lookuptool", "lookupplain", "lookupdirectory",
           "lookupbroken", "$lookuptool", "echo", "lookupfunction", ""}) {
