@@ -40,8 +40,10 @@
 // Syntax highlighting
 //-------------------------------------------------------------
 
+// A negative visible_end includes the rest of the input.
 ic_private void highlight(alloc_t* mem, bbcode_t* bb, const char* s, attrbuf_t* attrs,
-                          ic_highlight_fun_t* highlighter, void* arg);
+                          ic_highlight_fun_t* highlighter, void* arg, ssize_t visible_start,
+                          ssize_t visible_end);
 ic_private void highlight_match_braces(const char* s, attrbuf_t* attrs, ssize_t cursor_pos,
                                        const char* braces, attr_t match_attr, attr_t error_attr);
 ic_private ssize_t find_matching_brace(const char* s, ssize_t cursor_pos, const char* braces,

@@ -31,7 +31,7 @@
 #include "shell_env.h"
 
 #include <cstddef>
-#include <iostream>
+#include <cstdio>
 #include <string>
 #include <vector>
 
@@ -109,13 +109,13 @@ bool parse_hex_byte(const std::string& text, size_t& i, unsigned int& value) {
     return true;
 }
 
-bool print_with_escapes(std::ostream& out, const std::string& input) {
+bool append_with_escapes(std::string& out, const std::string& input) {
     size_t i = 0;
     while (i < input.length()) {
         unsigned char c = static_cast<unsigned char>(input[i]);
 
         if (c != '\\' || i + 1 >= input.length()) {
-            out << static_cast<char>(c);
+            out += static_cast<char>(c);
             ++i;
             continue;
         }
@@ -124,44 +124,43 @@ bool print_with_escapes(std::ostream& out, const std::string& input) {
 
         switch (c) {
             case 'a':
-                out << '\a';
+                out += '\a';
                 break;
             case 'b':
-                out << '\b';
+                out += '\b';
                 break;
             case 'c':
-                (void)out.flush();
                 return false;
             case 'e':
-                out << '\x1B';
+                out += '\x1B';
                 break;
             case 'f':
-                out << '\f';
+                out += '\f';
                 break;
             case 'n':
-                out << '\n';
+                out += '\n';
                 break;
             case 'r':
-                out << '\r';
+                out += '\r';
                 break;
             case 't':
-                out << '\t';
+                out += '\t';
                 break;
             case 'v':
-                out << '\v';
+                out += '\v';
                 break;
             case 'x': {
                 unsigned int value = 0;
                 if (parse_hex_byte(input, i, value)) {
-                    out << static_cast<char>(static_cast<unsigned char>(value));
+                    out += static_cast<char>(static_cast<unsigned char>(value));
                 } else {
-                    out << '\\' << 'x';
+                    out += "\\x";
                 }
                 break;
             }
             case '0': {
                 unsigned int value = consume_octal_digits(input, i, 0U, 3);
-                out << static_cast<char>(static_cast<unsigned char>(value));
+                out += static_cast<char>(static_cast<unsigned char>(value));
                 break;
             }
             case '1':
@@ -173,14 +172,15 @@ bool print_with_escapes(std::ostream& out, const std::string& input) {
             case '7': {
                 unsigned int value =
                     consume_octal_digits(input, i, static_cast<unsigned int>(c - '0'), 2);
-                out << static_cast<char>(static_cast<unsigned char>(value));
+                out += static_cast<char>(static_cast<unsigned char>(value));
                 break;
             }
             case '\\':
-                out << '\\';
+                out += '\\';
                 break;
             default:
-                out << '\\' << static_cast<char>(c);
+                out += '\\';
+                out += static_cast<char>(c);
                 break;
         }
 
@@ -234,31 +234,33 @@ int echo_command(const std::vector<std::string>& args) {
         }
     }
 
-    std::ostream& out = std::cout;
+    std::string out;
     bool first = true;
 
     while (arg_idx < args_end) {
         if (!first) {
-            out << ' ';
+            out += ' ';
         }
         first = false;
 
         const std::string& value = args[arg_idx];
         if (interpret_escapes || posixly_correct) {
-            if (!print_with_escapes(out, value)) {
-                return 0;
+            if (!append_with_escapes(out, value)) {
+                append_newline = false;
+                break;
             }
         } else {
-            out << value;
+            out += value;
         }
 
         ++arg_idx;
     }
 
     if (append_newline) {
-        out << '\n';
+        out += '\n';
     }
 
-    (void)out.flush();
-    return 0;
+    const size_t written = std::fwrite(out.data(), 1, out.size(), stdout);
+    // A pipe reader can wait for these bytes before it sends the shell more input.
+    return std::fflush(stdout) == 0 && written == out.size() ? 0 : 1;
 }

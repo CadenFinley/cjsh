@@ -707,6 +707,9 @@ void ic_set_default_highlighter(ic_highlight_fun_t* highlighter, void* arg);
 /// Set the style of characters starting at position `pos`.
 void ic_highlight(ic_highlight_env_t* henv, long pos, long count, const char* style);
 
+/// Return true if the byte range [start, end) intersects the displayed input.
+bool ic_highlight_is_visible(const ic_highlight_env_t* henv, long start, long end);
+
 /// Exclude one character from automatic brace matching.
 void ic_highlight_brace_skip(ic_highlight_env_t* henv, long pos);
 

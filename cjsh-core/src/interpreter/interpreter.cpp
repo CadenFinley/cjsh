@@ -33,6 +33,7 @@
 #include <unistd.h>
 
 #include <cerrno>
+#include <charconv>
 #include <csignal>
 #include <cstddef>
 #include <cstdio>
@@ -48,6 +49,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -583,6 +585,18 @@ long long ShellScriptInterpreter::evaluate_arithmetic_expression(const std::stri
                 --value;
             }
         } scope{++depth};
+        if (var_value.size() == 1 && var_value[0] == '0') {
+            return 0;
+        }
+        if (!var_value.empty() && var_value[0] >= '1' && var_value[0] <= '9') {
+            long long value = 0;
+            const char* begin = var_value.data();
+            const char* end = begin + var_value.size();
+            const auto parsed = std::from_chars(begin, end, value);
+            if (parsed.ec == std::errc{} && parsed.ptr == end) {
+                return value;
+            }
+        }
         return evaluate_arithmetic_expression(var_value);
     };
 
@@ -633,6 +647,10 @@ std::string ShellScriptInterpreter::expand_parameter_expression(
     const std::function<std::string(const std::string&)>& operand_expander, size_t name_end,
     const std::function<std::string(const std::string&)>& pattern_expander,
     std::vector<std::string>* elements) {
+    if (elements == nullptr && is_valid_identifier(param_expr) &&
+        (!shell || !shell->get_shell_option(ShellOption::Nounset))) {
+        return variable_manager.get_variable_value(param_expr);
+    }
     const std::string* element = nullptr;
     auto var_reader = [this, &element](const std::string& name) -> std::string {
         if (element != nullptr) {

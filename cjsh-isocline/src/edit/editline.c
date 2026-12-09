@@ -1988,6 +1988,13 @@ static bool edit_current_line_is_empty(editor_t* eb) {
     return (end <= start);
 }
 
+static ssize_t input_offset_without_hint(ssize_t offset, ssize_t pos, ssize_t hint_len) {
+    if (offset <= pos) {
+        return offset;
+    }
+    return offset - pos < hint_len ? pos : offset - hint_len;
+}
+
 static void edit_refresh_impl(ic_env_t* env, editor_t* eb, bool full_input) {
     // Repainting can erase a terminal's native selection during the capture handoff.
     if (eb->mouse_terminal_selection_suspended) {
@@ -1999,26 +2006,9 @@ static void edit_refresh_impl(ic_env_t* env, editor_t* eb, bool full_input) {
     ssize_t promptw, cpromptw;
     edit_get_prompt_width(env, eb, false, &promptw, &cpromptw);
 
-    if (eb->attrs != NULL) {
-        highlight(env->mem, env->bbcode, sbuf_string(eb->input), eb->attrs,
-                  (env->no_highlight ? NULL : env->highlighter), env->highlighter_arg);
-    }
-
-    // highlight matching braces
-    if (eb->attrs != NULL && !env->no_bracematch) {
-        highlight_match_braces(
-            sbuf_string(eb->input), eb->attrs, eb->pos, ic_env_get_match_braces(env),
-            bbcode_style(env->bbcode, "ic-bracematch"), bbcode_style(env->bbcode, "ic-error"));
-    }
-
-    // insert hint
-    if (sbuf_len(eb->hint) > 0) {
-        if (eb->attrs != NULL) {
-            attrbuf_insert_at(eb->attrs, eb->pos, sbuf_len(eb->hint),
-                              bbcode_style(env->bbcode, "ic-hint"));
-        }
-        (void)sbuf_insert_at(eb->input, sbuf_string(eb->hint), eb->pos);
-    }
+    const ssize_t hint_len =
+        sbuf_len(eb->hint) > 0 ? sbuf_insert_at(eb->input, sbuf_string(eb->hint), eb->pos) - eb->pos
+                               : 0;
 
     const bool menu_active = (sbuf_len(eb->extra) > 0);
     ssize_t menu_status_pos = -1;
@@ -2128,6 +2118,37 @@ static void edit_refresh_impl(ic_env_t* env, editor_t* eb, bool full_input) {
                                             requested_first_row));
     const ssize_t first_input_row = viewport.input_first_row;
     const ssize_t last_input_row = first_input_row + viewport.input_row_count - 1;
+    if (eb->attrs != NULL) {
+        ssize_t begin = 0;
+        ssize_t end = -1;
+        if (!env->no_highlight && env->highlighter != NULL) {
+            if (first_input_row > 0) {
+                begin = sbuf_get_pos_at_rc(eb->input, eb->inputw, promptw, cpromptw,
+                                           env->line_wrap_marker_width, first_input_row, 0);
+            }
+            if (last_input_row + 1 < rows_input) {
+                end = sbuf_get_pos_at_rc(eb->input, eb->inputw, promptw, cpromptw,
+                                         env->line_wrap_marker_width, last_input_row + 1, 0);
+            }
+        }
+        // Layout includes the hint. The shell reads only the editable text.
+        if (hint_len > 0) {
+            sbuf_delete_at(eb->input, eb->pos, hint_len);
+            begin = input_offset_without_hint(begin, eb->pos, hint_len);
+            end = input_offset_without_hint(end, eb->pos, hint_len);
+        }
+        highlight(env->mem, env->bbcode, sbuf_string(eb->input), eb->attrs,
+                  (env->no_highlight ? NULL : env->highlighter), env->highlighter_arg, begin, end);
+        if (!env->no_bracematch) {
+            highlight_match_braces(
+                sbuf_string(eb->input), eb->attrs, eb->pos, ic_env_get_match_braces(env),
+                bbcode_style(env->bbcode, "ic-bracematch"), bbcode_style(env->bbcode, "ic-error"));
+        }
+        if (hint_len > 0) {
+            (void)sbuf_insert_at(eb->input, sbuf_string(eb->hint), eb->pos);
+            attrbuf_insert_at(eb->attrs, eb->pos, hint_len, bbcode_style(env->bbcode, "ic-hint"));
+        }
+    }
     const ssize_t view_rows = viewport.input_row_count + viewport.extra_row_count;
     const ssize_t visible_status_rows =
         (status_rows < viewport.extra_row_count ? status_rows : viewport.extra_row_count);
@@ -2239,7 +2260,7 @@ static void edit_refresh_impl(ic_env_t* env, editor_t* eb, bool full_input) {
     (void)term_set_buffer_mode(env->term, bmode);
 
     // restore input by removing the hint
-    sbuf_delete_at(eb->input, eb->pos, sbuf_len(eb->hint));
+    sbuf_delete_at(eb->input, eb->pos, hint_len);
     sbuf_delete_at(eb->extra, 0, sbuf_len(eb->hint_help));
     attrbuf_clear(eb->attrs);
     attrbuf_clear(eb->attrs_extra);

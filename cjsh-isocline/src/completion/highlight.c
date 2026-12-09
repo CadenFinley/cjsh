@@ -44,6 +44,8 @@ struct ic_highlight_env_s {
     attrbuf_t* attrs;
     const char* input;
     ssize_t input_len;
+    ssize_t visible_start;
+    ssize_t visible_end;
     bbcode_t* bbcode;
     alloc_t* mem;
     ssize_t cached_upos;  // cached unicode position
@@ -51,7 +53,8 @@ struct ic_highlight_env_s {
 };
 
 ic_private void highlight(alloc_t* mem, bbcode_t* bb, const char* s, attrbuf_t* attrs,
-                          ic_highlight_fun_t* highlighter, void* arg) {
+                          ic_highlight_fun_t* highlighter, void* arg, ssize_t visible_start,
+                          ssize_t visible_end) {
     const ssize_t len = ic_strlen(s);
     if (len <= 0) {
         return;
@@ -62,6 +65,8 @@ ic_private void highlight(alloc_t* mem, bbcode_t* bb, const char* s, attrbuf_t* 
         henv.attrs = attrs;
         henv.input = s;
         henv.input_len = len;
+        henv.visible_start = visible_start;
+        henv.visible_end = (visible_end < 0 ? len : visible_end);
         henv.bbcode = bb;
         henv.mem = mem;
         henv.cached_cpos = 0;
@@ -141,6 +146,11 @@ static void highlight_attr(ic_highlight_env_t* henv, ssize_t pos, ssize_t count,
         return;
     }
     attrbuf_update_at(henv->attrs, pos, count, attr);
+}
+
+ic_public bool ic_highlight_is_visible(const ic_highlight_env_t* henv, long start, long end) {
+    return henv != NULL && start < end && henv->visible_start < henv->visible_end &&
+           start < henv->visible_end && end > henv->visible_start;
 }
 
 ic_public void ic_highlight(ic_highlight_env_t* henv, long pos, long count, const char* style) {

@@ -490,7 +490,7 @@ static void edit_menu_append_syntax_highlighted_plain(ic_env_t* env, stringbuf_t
         edit_menu_append_escaped_n(sb, text, len);
         return;
     }
-    highlight(env->mem, env->bbcode, text, attrs, env->highlighter, env->highlighter_arg);
+    highlight(env->mem, env->bbcode, text, attrs, env->highlighter, env->highlighter_arg, 0, -1);
     const attr_t* attr_data = attrbuf_attrs(attrs, len);
     if (attr_data == NULL) {
         attrbuf_free(attrs);
@@ -590,7 +590,8 @@ static bool edit_menu_append_completion_syntax_highlighted_text(
 
     const ssize_t accepted_len = sbuf_len(accepted);
     const char* accepted_text = sbuf_string(accepted);
-    highlight(env->mem, env->bbcode, accepted_text, attrs, env->highlighter, env->highlighter_arg);
+    highlight(env->mem, env->bbcode, accepted_text, attrs, env->highlighter, env->highlighter_arg,
+              attr_start, attr_start + plain_len);
     const attr_t* attr_data = attrbuf_attrs(attrs, accepted_len);
     if (attr_data != NULL) {
         edit_menu_append_attr_slice(sb, plain, plain_len, attr_data, attr_start, accepted_len,

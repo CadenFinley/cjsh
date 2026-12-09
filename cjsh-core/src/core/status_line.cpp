@@ -52,6 +52,7 @@
 #include "shell_env.h"
 #include "suggestion_utils.h"
 #include "validation/command_analysis.h"
+#include "word_scanner.h"
 
 namespace status_line {
 namespace {
@@ -413,16 +414,19 @@ std::optional<UnknownCommandInfo> analyze_command_range(
 
 std::optional<UnknownCommandInfo> detect_unknown_command(Shell* shell,
                                                          const std::string& original_input,
-                                                         const std::string& analysis) {
+                                                         const std::string& analysis,
+                                                         const syntax::QuoteMap& quotes) {
     std::unordered_set<std::string> available_commands = shell->get_available_commands();
 
     std::optional<UnknownCommandInfo> result;
     (void)command_analysis::visit_command_ranges(
-        analysis, [&](size_t command_start, size_t command_end) {
+        analysis,
+        [&](size_t command_start, size_t command_end) {
             result = analyze_command_range(shell, original_input, analysis, available_commands,
                                            command_start, command_end);
             return !result.has_value();
-        });
+        },
+        nullptr, &quotes);
     return result;
 }
 
@@ -441,10 +445,10 @@ std::string resolve_auto_cd_target(const std::string& token, Shell* shell) {
 }
 
 std::optional<AutoCdInfo> detect_auto_cd_command(Shell* shell, const std::string& original_input,
-                                                 const std::string& analysis) {
+                                                 const std::string& analysis,
+                                                 const syntax::QuoteMap& quotes) {
     std::optional<AutoCdInfo> result;
-    (void)command_analysis::visit_command_ranges(analysis, [&](size_t command_start,
-                                                               size_t command_end) {
+    const auto visit_command = [&](size_t command_start, size_t command_end) {
         std::string cmd_str = analysis.substr(command_start, command_end - command_start);
         size_t token_cursor = 0;
         size_t token_start = 0;
@@ -459,7 +463,8 @@ std::optional<AutoCdInfo> detect_auto_cd_command(Shell* shell, const std::string
             }
         }
         return true;
-    });
+    };
+    (void)command_analysis::visit_command_ranges(analysis, visit_command, nullptr, &quotes);
     return result;
 }
 
@@ -704,19 +709,16 @@ std::string build_cjsh_status_reporting_message(Shell* shell, const std::string&
         return "Validation failed: unknown error.";
     }
 
-    const std::string analysis = command_analysis::sanitize_input_for_analysis(current_input);
-    std::optional<AutoCdInfo> auto_cd_info;
-    std::optional<UnknownCommandInfo> unknown_info;
-    if (!analysis.empty()) {
-        auto_cd_info = detect_auto_cd_command(shell, current_input, analysis);
-        unknown_info = detect_unknown_command(shell, current_input, analysis);
-    }
+    const syntax::QuoteMap quotes(current_input);
+    const std::string analysis =
+        command_analysis::sanitize_input_for_analysis(current_input, quotes);
     std::string validation_message = build_validation_status_message(errors);
 
     std::string combined_message;
-    if (auto_cd_info.has_value()) {
+    if (const auto auto_cd_info = detect_auto_cd_command(shell, current_input, analysis, quotes)) {
         combined_message = format_auto_cd_message(*auto_cd_info);
-    } else if (unknown_info.has_value()) {
+    } else if (const auto unknown_info =
+                   detect_unknown_command(shell, current_input, analysis, quotes)) {
         combined_message = format_unknown_command_message(*unknown_info);
     }
 
@@ -736,11 +738,11 @@ std::string build_command_hint_message(Shell* shell, const std::string& input, s
     }
 
     const cjsh_filesystem::ScopedInteractivePathLookup path_lookup;
-    const std::string analysis = command_analysis::sanitize_input_for_analysis(input);
+    const syntax::QuoteMap quotes(input);
+    const std::string analysis = command_analysis::sanitize_input_for_analysis(input, quotes);
     std::string source;
     std::string description;
-    (void)command_analysis::visit_command_ranges(analysis, [&](size_t command_start,
-                                                               size_t command_end) {
+    const auto visit_command = [&](size_t command_start, size_t command_end) {
         if (cursor_pos < command_start || cursor_pos > command_end) {
             return true;
         }
@@ -794,7 +796,8 @@ std::string build_command_hint_message(Shell* shell, const std::string& input, s
             }
         }
         return false;
-    });
+    };
+    (void)command_analysis::visit_command_ranges(analysis, visit_command, nullptr, &quotes);
     if (source.empty()) {
         return {};
     }

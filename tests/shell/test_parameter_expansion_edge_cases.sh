@@ -67,6 +67,10 @@ for invalid in '${}' '${1a}'; do
     fi
 done
 
+expect_output "Plain parameter reads follow the active local binding" \
+    'x=outer; f() { local x=inner; printf "%s " "${x}"; }; f; printf "%s" "$x"' \
+    'inner outer'
+
 expect_output "pattern replacement without a replacement deletes the match" \
     'x=abcabc; printf "%s" "${x/abc}"' \
     'abc'

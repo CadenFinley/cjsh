@@ -245,6 +245,10 @@ expect_output "Variable values are expressions" \
     'x=1+2; y=z; z=4; echo $((x*2)) $((y+1))' \
     "6 5"
 
+expect_output "Arithmetic variable reads preserve numeric forms and evaluate expressions" \
+    'zero=0; x=123456789; octal=012; expr="2+3"; wrap=18446744073709551615; echo $((zero)) $((x)) $((octal)) $((expr)) $((wrap))' \
+    "0 123456789 10 5 -1"
+
 expect_output "Array elements in arithmetic" \
     'a=(5 6); ((a[1]+=10)); echo $((a[0]*a[1])) ${a[1]}' \
     "80 16"

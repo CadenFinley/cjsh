@@ -315,7 +315,8 @@ void highlight_command_range(ic_highlight_env_t* henv, const syntax::QuoteMap& q
     using namespace token_classifier;
     using namespace highlight_helpers;
 
-    if (cmd_start >= cmd_end) {
+    if (cmd_start >= cmd_end ||
+        !ic_highlight_is_visible(henv, static_cast<long>(cmd_start), static_cast<long>(cmd_end))) {
         return;
     }
 
@@ -433,20 +434,22 @@ void highlight_command_range(ic_highlight_env_t* henv, const syntax::QuoteMap& q
     }
 
     bool is_cd_command = (token == "cd");
-    size_t arg_index = 0;
     for (size_t token_index = 1; token_index < tokens.size(); ++token_index) {
         const size_t arg_start = tokens[token_index].first;
         const size_t arg_end = tokens[token_index].second;
         size_t absolute_arg_start = cmd_start + arg_start;
         size_t arg_length = arg_end - arg_start;
+        if (!ic_highlight_is_visible(henv, static_cast<long>(absolute_arg_start),
+                                     static_cast<long>(cmd_start + arg_end))) {
+            continue;
+        }
         std::string arg = cmd_str.substr(arg_start, arg_length);
 
-        if (highlight_split_unknown_second_token && arg_index == 0 &&
+        if (highlight_split_unknown_second_token && token_index == 1 &&
             absolute_arg_start == split_second_token_absolute_start &&
             arg_length == split_second_token_length) {
             ic_highlight(henv, static_cast<long>(absolute_arg_start), static_cast<long>(arg_length),
                          "cjsh-unknown-command");
-            ++arg_index;
             continue;
         }
 
@@ -489,7 +492,7 @@ void highlight_command_range(ic_highlight_env_t* henv, const syntax::QuoteMap& q
             if (is_quoted_string(arg, quote_type)) {
                 ic_highlight(henv, static_cast<long>(absolute_arg_start),
                              static_cast<long>(arg_length), "cjsh-string");
-            } else if (is_sudo_command && arg_index == 0) {
+            } else if (is_sudo_command && token_index == 1) {
                 if (!command_analysis::token_is_history_expansion(arg, absolute_arg_start)) {
                     if (arg.rfind("./", 0) == 0) {
                         if (!std::filesystem::exists(arg) ||
@@ -546,8 +549,6 @@ void highlight_command_range(ic_highlight_env_t* henv, const syntax::QuoteMap& q
             (arg.find('$') != std::string::npos || arg.find('`') != std::string::npos)) {
             highlight_quotes_and_variables(henv, quotes, absolute_arg_start, arg_length);
         }
-
-        ++arg_index;
     }
 }
 

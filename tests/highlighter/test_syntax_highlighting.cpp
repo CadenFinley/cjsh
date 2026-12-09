@@ -102,7 +102,8 @@ static void ensure_style_definitions() {
     initialized = true;
 }
 
-static attrbuf_t* highlight_input(const std::string& input, const char* test_name) {
+static attrbuf_t* highlight_input(const std::string& input, const char* test_name,
+                                  ssize_t begin = 0, ssize_t end = -1) {
     ic_env_t* env = ensure_env(test_name);
     if (env == nullptr) {
         return nullptr;
@@ -115,14 +116,16 @@ static attrbuf_t* highlight_input(const std::string& input, const char* test_nam
         return nullptr;
     }
 
-    highlight(env->mem, env->bbcode, input.c_str(), attrs, syntax_highlight_bridge, nullptr);
+    highlight(env->mem, env->bbcode, input.c_str(), attrs, syntax_highlight_bridge, nullptr, begin,
+              end);
     return attrs;
 }
 
 class HighlightedInput {
    public:
-    HighlightedInput(const std::string& input, const char* test_name)
-        : attrs_(highlight_input(input, test_name)), env_(nullptr) {
+    HighlightedInput(const std::string& input, const char* test_name, ssize_t begin = 0,
+                     ssize_t end = -1)
+        : attrs_(highlight_input(input, test_name, begin, end)), env_(nullptr) {
         if (attrs_ != nullptr) {
             env_ = ensure_env(test_name);
         }
@@ -1164,6 +1167,17 @@ static bool test_case_pattern_brace_highlighting() {
     return true;
 }
 
+static bool test_clipped_command_highlighting() {
+    const char* test_name = "clipped_command_highlighting";
+    const std::string input = "cjsh_missing_command; local_fn() { :; }; local_fn --example";
+    const auto call = static_cast<ssize_t>(input.rfind("local_fn"));
+    HighlightedInput highlighted(input, test_name, call + 2, call + 5);
+    return highlighted && attr_is_none(attrbuf_attr_at(highlighted.attrs(), 0)) &&
+           expect_style_range(highlighted.attrs(), highlighted.bbcode(), call + 2, 3,
+                              "cjsh-builtin", test_name,
+                              "a visible call uses the preceding definition");
+}
+
 static bool test_function_definition_in_script_highlighting() {
     const char* test_name = "function_definition_in_script_highlighting";
     const std::string function = "same_digits";
@@ -1849,6 +1863,7 @@ static const test_case_t kTests[] = {
     {"brace_glob_highlighting", test_brace_glob_highlighting},
     {"case_pattern_highlighting", test_case_pattern_highlighting},
     {"case_pattern_brace_highlighting", test_case_pattern_brace_highlighting},
+    {"clipped_command_highlighting", test_clipped_command_highlighting},
     {"function_definition_in_script_highlighting", test_function_definition_in_script_highlighting},
     {"heredoc_operator_highlighting", test_heredoc_operator_highlighting},
     {"heredoc_delimiter_highlighting", test_heredoc_delimiter_highlighting},

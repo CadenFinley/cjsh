@@ -63,6 +63,13 @@ else
     pass_test "echo -n option"
 fi
 
+OUT=$("$CJSH_PATH" -c 'printf A; echo -ne "B\0C\cignored" extra; printf D' | od -An -tx1 | tr -d ' \n')
+if [ "$OUT" = "4142004344" ]; then
+    pass_test "echo preserves binary output and command order"
+else
+    fail_test "echo produced unexpected bytes ($OUT)"
+fi
+
 OUT=$("$CJSH_PATH" -c "echo -h")
 if [ "$OUT" != "-h" ]; then
     fail_test "echo treats undocumented -h as an operand (got '$OUT')"
