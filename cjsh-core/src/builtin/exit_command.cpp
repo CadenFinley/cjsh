@@ -67,7 +67,7 @@ int get_last_command_status() {
 int exit_command(const std::vector<std::string>& args) {
     const std::string command_name = args.empty() ? "exit" : args[0];
     if (builtin_handle_help(args,
-                            {"Usage: " + command_name + " [-f|--force] [N]",
+                            {"Usage: " + command_name + " [-f|--force] [--] [N]",
                              "Exit the shell with status N (default last command).",
                              "Use --force to bypass confirmation and run normal exit cleanup."})) {
         return 0;
@@ -75,8 +75,11 @@ int exit_command(const std::vector<std::string>& args) {
     int exit_code = get_last_command_status();
     bool force_exit = false;
     std::vector<std::string> operands;
+    bool end_of_options = false;
     for (size_t i = 1; i < args.size(); ++i) {
-        if (args[i] == "-f" || args[i] == "--force") {
+        if (!end_of_options && operands.empty() && args[i] == "--") {
+            end_of_options = true;
+        } else if (!end_of_options && (args[i] == "-f" || args[i] == "--force")) {
             force_exit = true;
         } else {
             operands.push_back(args[i]);

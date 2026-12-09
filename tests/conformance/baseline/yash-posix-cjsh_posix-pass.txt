@@ -648,6 +648,7 @@ exec-p.tst:8: exec without arguments
 exit-p.tst:10: exiting with 17
 exit-p.tst:14: exiting with 19 in subshell
 exit-p.tst:18: default exit status without previous command
+exit-p.tst:207: separator preceding operand
 exit-p.tst:22: default exit status with previous succeeding command
 exit-p.tst:27: default exit status with previous failing command
 exit-p.tst:32: default exit status in subshell
@@ -1108,6 +1109,7 @@ return-p.tst:251: returning out of for loop
 return-p.tst:262: returning out of while loop
 return-p.tst:273: returning out of until loop
 return-p.tst:284: returning out of case
+return-p.tst:296: separator preceding operand
 return-p.tst:60: returning from function, nested in dot script
 return-p.tst:75: returning from dot script, unnested
 return-p.tst:7: returning from function, unnested
@@ -1172,6 +1174,7 @@ shift-p.tst:65: default operand is 1: success
 shift-p.tst:75: default operand is 1: failure
 shift-p.tst:79: arguments are shifted in function
 shift-p.tst:7: shift 0 -> 0
+shift-p.tst:88: separator preceding operand
 sigcont1-p.tst:7000: SIGCONT spares shell (main, self, +i +m, initially defaulted, keep -> keep)
 sigcont1-p.tst:7001: SIGCONT spares shell (main, other, +i +m, initially defaulted, clear -> keep)
 sigcont1-p.tst:7002: SIGCONT spares shell (main, self, +i +m, initially defaulted, clear -> clear)

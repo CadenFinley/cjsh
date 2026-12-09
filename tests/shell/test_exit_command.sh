@@ -150,6 +150,15 @@ else
     fail "Exit with --force and code 55 should return 55, got $?"
 fi
 
+log_test "Exit treats --force after -- as an operand"
+"$SHELL_TO_TEST" -c "exit -- --force" 2>/dev/null
+exit_code=$?
+if [ "$exit_code" -eq 2 ]; then
+    pass
+else
+    fail "Expected status 2 for an invalid exit operand, got $exit_code"
+fi
+
 log_test "Exit with forced cleanup (-f)"
 "$SHELL_TO_TEST" -c "exit -f" 2>/dev/null
 if [ $? -eq 0 ]; then

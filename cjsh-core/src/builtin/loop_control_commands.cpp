@@ -33,6 +33,7 @@
 
 #include <algorithm>
 #include <climits>
+#include <cstddef>
 #include <string>
 #include <vector>
 #include "control_flow.h"
@@ -107,15 +108,16 @@ int continue_command(const std::vector<std::string>& args) {
 
 int return_command(const std::vector<std::string>& args) {
     if (builtin_handle_help(
-            args, {"Usage: return [N]",
+            args, {"Usage: return [--] [N]",
                    "Exit a function with status N (default uses last command status)."})) {
         return 0;
     }
     int exit_code = numeric_utils::parse_exit_status_or(cjsh_env::get_shell_variable_value("?"), 0);
-    if (args.size() > 1) {
-        if (!numeric_utils::parse_int_in_range(args[1], 0, 255, exit_code)) {
+    const std::size_t first = (args.size() > 1 && args[1] == "--") ? 2 : 1;
+    if (args.size() > first) {
+        if (!numeric_utils::parse_int_in_range(args[first], 0, 255, exit_code)) {
             print_error(
-                {ErrorType::INVALID_ARGUMENT, "return", "invalid exit code: " + args[1], {}});
+                {ErrorType::INVALID_ARGUMENT, "return", "invalid exit code: " + args[first], {}});
             return posix_special_builtin_error(1);
         }
     }

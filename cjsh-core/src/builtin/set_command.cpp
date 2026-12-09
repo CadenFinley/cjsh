@@ -383,8 +383,8 @@ int set_command(const std::vector<std::string>& args, Shell* shell) {
 }
 
 int shift_command(const std::vector<std::string>& args, Shell* shell) {
-    if (builtin_handle_help(
-            args, {"Usage: shift [N]", "Discard the first N positional parameters (default 1)."})) {
+    if (builtin_handle_help(args, {"Usage: shift [--] [N]",
+                                   "Discard the first N positional parameters (default 1)."})) {
         return 0;
     }
     if (shell == nullptr) {
@@ -392,18 +392,21 @@ int shift_command(const std::vector<std::string>& args, Shell* shell) {
         return 1;
     }
 
-    if (args.size() > 2) {
-        print_error(
-            {ErrorType::INVALID_ARGUMENT, "shift", "too many arguments", {"Usage: shift [N]"}});
+    const size_t first = (args.size() > 1 && args[1] == "--") ? 2 : 1;
+    if (args.size() > first + 1) {
+        print_error({ErrorType::INVALID_ARGUMENT,
+                     "shift",
+                     "too many arguments",
+                     {"Usage: shift [--] [N]"}});
         return 2;
     }
 
     int shift_count = 1;
 
-    if (args.size() > 1) {
-        if (!numeric_utils::parse_int_strict(args[1], shift_count)) {
+    if (args.size() > first) {
+        if (!numeric_utils::parse_int_strict(args[first], shift_count)) {
             print_error(
-                {ErrorType::INVALID_ARGUMENT, "shift", "invalid shift count: " + args[1], {}});
+                {ErrorType::INVALID_ARGUMENT, "shift", "invalid shift count: " + args[first], {}});
             return 1;
         }
         if (shift_count < 0) {
