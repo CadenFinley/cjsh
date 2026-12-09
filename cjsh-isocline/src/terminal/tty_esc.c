@@ -503,8 +503,9 @@ static code_t tty_read_csi(tty_t* tty, uint8_t c1, uint8_t peek, code_t mods0, l
     uint8_t final = peek;
     code_t modifiers = mods0;
 
-    debug_msg("tty: escape sequence: ESC %c %c %d;%d;%d %c\n", c1, (special == 0 ? '_' : special),
-              num1, num2, num3, final);
+    debug_msg("tty: escape sequence: ESC %c %c %lu;%lu;%lu %c\n", c1,
+              (special == 0 ? '_' : special), (unsigned long)num1, (unsigned long)num2,
+              (unsigned long)num3, final);
 
     // Adjust special cases into standard ones.
     if ((final == '@' || final == '9') && c1 == '[' && num1 == 1) {
@@ -585,7 +586,8 @@ static code_t tty_read_csi(tty_t* tty, uint8_t c1, uint8_t peek, code_t mods0, l
     }
 
     if (code == KEY_NONE && final != 'R') {
-        debug_msg("tty: ignore escape sequence: ESC %c %zu;%zu %c\n", c1, num1, num2, final);
+        debug_msg("tty: ignore escape sequence: ESC %c %lu;%lu %c\n", c1, (unsigned long)num1,
+                  (unsigned long)num2, final);
     }
     return (code != KEY_NONE ? (code | modifiers) : KEY_NONE);
 }

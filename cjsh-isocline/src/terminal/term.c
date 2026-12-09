@@ -725,7 +725,7 @@ static bool term_write_direct(term_t* term, const char* s, ssize_t n) {
         if (nwritten > 0) {
             count += nwritten;
         } else if (errno != EINTR && errno != EAGAIN) {
-            debug_msg("term: write failed: length %i, errno %i: \"%s\"\n", n, errno, s);
+            debug_msg("term: write failed: length %zd, errno %i: \"%s\"\n", n, errno, s);
             return false;
         }
     }
@@ -1338,7 +1338,7 @@ static void term_update_ansi16(term_t* term) {
         for (ssize_t i = 0; i < 48; i += 3) {
             uint32_t color =
                 ((uint32_t)(cmap[i]) << 16) | ((uint32_t)(cmap[i + 1]) << 8) | cmap[i + 2];
-            debug_msg("term (ioctl) ansi color %d: 0x%06x\n", i, color);
+            debug_msg("term (ioctl) ansi color %zd: 0x%06x\n", i, color);
             ansi256[i / 3] = color;  // three bytes for each of the 16 colors
         }
         return;
@@ -1356,7 +1356,7 @@ static void term_update_ansi16(term_t* term) {
             if (!term_esc_query_color_raw(term, i, &color)) {
                 break;
             }
-            debug_msg("term ansi color %d: 0x%06x\n", i, color);
+            debug_msg("term ansi color %zd: 0x%06x\n", i, color);
             ansi256[i] = color;
         }
         tty_end_raw(term->tty);
