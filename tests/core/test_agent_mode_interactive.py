@@ -546,9 +546,7 @@ def main() -> int:
             typeahead_start = len(session.output)
             session.enter_text(b":typeahead wait")
             session.wait_for_normalized(b"Running [0s]:", start=typeahead_start)
-            session.write(
-                f'(p={shlex.quote(typeahead_result)}; echo TYPEAHEAD-OK > "$p.tmp" && mv "$p.tmp" "$p")\r'.encode()
-            )
+            session.write(b"echo TYPEAHEAD-OK > typed.tmp && mv typed.tmp ../typeahead-result\r")
             session.wait_for_file(typeahead_result)
             with open(typeahead_result, encoding="utf-8") as typed:
                 if typed.read() != "TYPEAHEAD-OK\n":
