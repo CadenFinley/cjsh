@@ -66,7 +66,8 @@ Run `cjshopt --help` for the full list. The options used most often:
 | `completion-preview`, `completion-auto-menu`, `auto-tab` | Completion display and behaviour |
 | `history-preview`, `history-tag-expansion` | Expand the selected history command or its metadata tag |
 | `completion-spell`, `completion-spell-enter`, `completion-case` | Spell correction and matching |
-| `hint`, `hint-delay`, `inline-help` | Inline hints and helper text |
+| `hint`, `hint-delay` | Inline hints |
+| `menu-controls`, `inline-help` | Key controls in menus |
 | `status-line`, `status-line-under-menu`, `status-reporting`, `status-hints` | Status visibility and placement |
 | `mouse-clicking`, `mouse-clicking-status-line` | Mouse capture modes |
 | `prompt-newline`, `prompt-refresh`, `right-prompt-follow-cursor` | Prompt layout |

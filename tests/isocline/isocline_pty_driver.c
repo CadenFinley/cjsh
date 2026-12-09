@@ -839,7 +839,8 @@ static int run_case(const char* scenario) {
     (void)ic_enable_multiline_continuation_retention(
         strcmp(scenario, "multiline_backslash_continuation_retained") == 0);
     (void)ic_enable_hint(false);
-    (void)ic_enable_inline_help(false);
+    (void)ic_enable_menu_controls(strstr(scenario, "completion") != NULL ||
+                                  strstr(scenario, "_controls") != NULL);
     (void)ic_enable_completion_preview(false);
     (void)ic_enable_auto_tab(false);
     (void)ic_enable_completion_click_accept(true);

@@ -3121,6 +3121,12 @@ static bool test_option_toggle_consistency(void) {
         return false;
     }
 
+    EXPECT_TRUE(ic_menu_controls_are_enabled(), "Menus show controls by default");
+    EXPECT_TRUE(ic_enable_menu_controls(false), "The setter returns the previous setting");
+    EXPECT_FALSE(ic_inline_help_is_enabled(), "The legacy getter returns the same setting");
+    EXPECT_FALSE(ic_enable_inline_help(true), "The legacy setter returns the previous setting");
+    EXPECT_TRUE(ic_menu_controls_are_enabled(), "The legacy setter restores menu controls");
+
     EXPECT_FALSE(ic_completion_auto_menu_is_enabled(),
                  "automatic completion menu should default to disabled");
     EXPECT_FALSE(ic_enable_completion_auto_menu(true),

@@ -87,6 +87,7 @@ const std::vector<KeyBindingDefault>& key_binding_defaults() {
         {IC_KEY_ACTION_REDO, "redo"},
         {IC_KEY_ACTION_COMPLETE, "complete"},
         {IC_KEY_ACTION_INSERT_NEWLINE, "insert-newline"},
+        {IC_KEY_ACTION_TOGGLE_MENU_CONTROLS, "toggle-menu-controls"},
     };
     return kDefaults;
 }

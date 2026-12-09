@@ -962,7 +962,7 @@ ic_public bool ic_enable_highlight(bool enable) {
     return !prev;
 }
 
-ic_public bool ic_enable_inline_help(bool enable) {
+ic_public bool ic_enable_menu_controls(bool enable) {
     ic_env_t* env = ic_get_env();
     if (env == NULL) {
         return false;
@@ -972,9 +972,17 @@ ic_public bool ic_enable_inline_help(bool enable) {
     return !prev;
 }
 
-ic_public bool ic_inline_help_is_enabled(void) {
+ic_public bool ic_menu_controls_are_enabled(void) {
     const ic_env_t* env = ic_get_env();
     return env != NULL && !env->no_help;
+}
+
+ic_public bool ic_enable_inline_help(bool enable) {
+    return ic_enable_menu_controls(enable);
+}
+
+ic_public bool ic_inline_help_is_enabled(void) {
+    return ic_menu_controls_are_enabled();
 }
 
 ic_public ic_status_hint_mode_t ic_set_status_hint_mode(ic_status_hint_mode_t mode) {

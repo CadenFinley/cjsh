@@ -1429,6 +1429,9 @@ static bool edit_menu_read_event(ic_env_t* env, editor_t* eb, edit_menu_session_
             continue;
         }
         sbuf_clear(eb->extra);
+        if (edit_menu_controls_handle_key(env, eb, *key)) {
+            return false;
+        }
         if (*key == KEY_LINEFEED) {
             session->maximized = !session->maximized;
             return false;

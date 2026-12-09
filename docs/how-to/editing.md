@@ -137,7 +137,12 @@ cjshopt history-menu-max-lines <count|status>
 cjshopt command-palette-max-lines <count|status>
 cjshopt custom-menu-max-lines <count|status>
 cjshopt menu-highlighting none|single|all|reverse|status
+cjshopt menu-controls on|off|status
 ```
+
+Menus show key controls by default. Press `F4` to show or hide them for the current session.
+Use `cjshopt keybind set toggle-menu-controls <key>` to change the key.
+Add `cjshopt menu-controls off` to `~/.cjshrc` to hide the controls when the shell starts.
 
 ### Passive suggestions
 
@@ -177,7 +182,7 @@ is wrong, delete it to force a rescrape on the next `Tab`.
 ```bash
 cjshopt hint on|off|status                       # inline ghost-text hints (default on)
 cjshopt hint-delay <milliseconds|status>         # default 0
-cjshopt inline-help on|off|status                # shortcut messages in menus (default on)
+cjshopt inline-help on|off|status                # alias for menu-controls
 cjshopt status-line on|off|status                # the whole status row (default on)
 cjshopt status-line-under-menu on|off|status     # show status below menus (default off)
 cjshopt status-reporting on|off|status           # validation and error text

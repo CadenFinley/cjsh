@@ -1097,11 +1097,16 @@ void ic_set_whitespace_marker(const char* marker);
 /// Get the marker string currently used for visible whitespace (defaults to a middle dot).
 const char* ic_get_whitespace_marker(void);
 
-/// Disable or enable display of short help messages for history search etc. (enabled by default)
-/// (full help is always dispayed when pressing F1 regardless of this setting)
-/// @returns the previous setting.
+/// Show or hide the key controls in menus. Menus show controls by default.
+/// Press F1 to see full help in either state.
+/// Return the previous setting.
+bool ic_enable_menu_controls(bool enable);
+/// Return the current menu controls setting.
+bool ic_menu_controls_are_enabled(void);
+
+/// Alias for `ic_enable_menu_controls()`.
 bool ic_enable_inline_help(bool enable);
-/// Return the current setting without changing it.
+/// Alias for `ic_menu_controls_are_enabled()`.
 bool ic_inline_help_is_enabled(void);
 
 /// Enable or disable cursor-tracking for the inline right prompt (RPS1).

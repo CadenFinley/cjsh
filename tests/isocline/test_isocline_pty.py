@@ -68,6 +68,7 @@ SHIFT_TAB = b"\x1b[Z"
 F1 = b"\x1bOP"
 F2 = b"\x1bOQ"
 F3 = b"\x1bOR"
+F4 = b"\x1bOS"
 FOCUS_IN = b"\x1b[I"
 ALT_LT = b"\x1b<"
 ALT_GT = b"\x1b>"
@@ -1779,6 +1780,39 @@ def assert_menu_viewports(binary: str) -> None:
         raise AssertionError(f"menu content limit should include the expanded preview: {preview!r}")
 
 
+def assert_menu_footer_toggle(binary: str) -> None:
+    cases = [
+        ("completion", b"entry\t", "esc:cancel", r"^[→>] entry000"),
+        ("completion_passive", b"entry", "esc:hide", r"^ +entry000"),
+        ("history", b"\x12entry", "esc:cancel", r"^[→>] entry000"),
+        ("palette", ALT_P + b"zzviewport", "esc:cancel", r"^[→>] entry000"),
+        ("custom", F3, "esc:cancel", r"^[→>] entry000"),
+    ]
+    rows, cols = 24, 160
+    for scenario, opening, footer, entry in cases:
+        def menu_ready(controls_visible):
+            def check(output):
+                lines = terminal_screen(output, rows, cols)
+                assert any(re.match(entry, line) for line in lines), lines
+                assert any(footer in line for line in lines) == controls_visible, lines
+            return terminal_check_ready(check)
+
+        observe_resize_case(
+            binary,
+            "menu_viewport_" + scenario + "_limit_controls",
+            [
+                ("send", opening),
+                ("wait_until", menu_ready(True)),
+                ("send", F4),
+                ("wait_until", menu_ready(False)),
+                ("send", F4),
+                ("wait_until", menu_ready(True)),
+            ],
+            initial_rows=rows,
+            initial_cols=cols,
+        )
+
+
 def assert_menu_dismissal(binary: str) -> None:
     menus = {
         "completion": (
@@ -2221,6 +2255,7 @@ def main() -> int:
 
     assert_line_wrap_marker(binary)
     assert_menu_viewports(binary)
+    assert_menu_footer_toggle(binary)
     assert_menu_dismissal(binary)
     assert_bound_editor_actions(binary)
     assert_contextual_completion_menu(binary)

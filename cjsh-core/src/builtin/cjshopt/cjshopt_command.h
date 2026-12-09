@@ -83,6 +83,7 @@ int command_palette_max_lines_command(const std::vector<std::string>& args);
 int custom_menu_max_lines_command(const std::vector<std::string>& args);
 int multiline_bottom_lines_command(const std::vector<std::string>& args);
 int inline_help_command(const std::vector<std::string>& args);
+int menu_controls_command(const std::vector<std::string>& args);
 int status_hints_command(const std::vector<std::string>& args);
 int status_line_command(const std::vector<std::string>& args);
 int status_line_under_menu_command(const std::vector<std::string>& args);

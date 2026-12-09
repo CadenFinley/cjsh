@@ -330,11 +330,14 @@ static void edit_refresh_completion_auto_menu(ic_env_t* env, editor_t* eb, bool 
         sbuf_delete_at(eb->input, eb->pos, hint_len);
     }
 
-    char footer[192];
-    (void)snprintf(footer, sizeof(footer), "[ic-diminish](tab:%s%s%s ctrl+j:resize esc:hide)[/]",
-                   (count == 1 ? "complete" : "activate completions"),
-                   (editor_pos_is_at_end(eb) ? " down:activate" : ""),
-                   (eb->mouse_reporting_enabled ? " wheel/click:activate" : ""));
+    char footer[192] = {0};
+    if (!env->no_help) {
+        (void)snprintf(footer, sizeof(footer),
+                       "[ic-diminish](tab:%s%s%s ctrl+j:resize esc:hide)[/]",
+                       (count == 1 ? "complete" : "activate completions"),
+                       (editor_pos_is_at_end(eb) ? " down:activate" : ""),
+                       (eb->mouse_reporting_enabled ? " wheel/click:activate" : ""));
+    }
     const char* more = (count >= IC_MAX_COMPLETIONS_TO_TRY ? " (more available)" : "");
     char header[192];
     (void)snprintf(header, sizeof(header), "[ic-info]Completions%s[/]\n", more);
@@ -701,7 +704,7 @@ again:
         }
     }
 
-    const char* footer = edit_completion_menu_footer(more_available);
+    const char* footer = (env->no_help ? "" : edit_completion_menu_footer(more_available));
     const ssize_t footer_rows = edit_menu_rendered_rows(env, eb, footer);
     char header[384];
     const char* hint_suffix = (more_available ? " (more available)" : "");
@@ -850,6 +853,9 @@ read_key:
     }
     sbuf_clear(eb->extra);
 
+    if (edit_menu_controls_handle_key(env, eb, c)) {
+        goto again;
+    }
     if (c == WITH_ALT('r')) {
         eb->clear_to_end_on_refresh = true;
         goto again;

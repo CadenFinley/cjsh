@@ -1507,6 +1507,21 @@ int inline_help_command(const std::vector<std::string>& args) {
     return handle_toggle_command(config, args);
 }
 
+int menu_controls_command(const std::vector<std::string>& args) {
+    static const ToggleCommandConfig config{
+        "menu-controls",
+        {cjshopt_subcommand_usage("menu-controls")},
+        ic_menu_controls_are_enabled,
+        [](bool enable) { (void)ic_enable_menu_controls(enable); },
+        "Menu controls",
+        true,
+        "Add `cjshopt {command} {state}` to your ~/.cjshrc to persist this change.\n",
+        {},
+        {}};
+
+    return handle_toggle_command(config, args);
+}
+
 int status_hints_command(const std::vector<std::string>& args) {
     static const std::vector<std::string> usage_lines = {
         cjshopt_subcommand_usage("status-hints"),

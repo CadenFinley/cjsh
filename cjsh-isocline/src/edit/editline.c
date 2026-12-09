@@ -423,6 +423,9 @@ static bool key_action_execute(ic_env_t* env, editor_t* eb, ic_key_action_t acti
         case IC_KEY_ACTION_TOGGLE_MOUSE_REPORTING:
             edit_toggle_mouse_reporting(env, eb);
             return true;
+        case IC_KEY_ACTION_TOGGLE_MENU_CONTROLS:
+            env->no_help = !env->no_help;
+            return true;
         default:
             break;
     }
@@ -3627,6 +3630,11 @@ static bool edit_key_is_mouse_toggle_binding(const ic_env_t* env, code_t key) {
     return edit_key_is_action_binding(env, key, IC_KEY_ACTION_TOGGLE_MOUSE_REPORTING);
 }
 
+static bool edit_menu_controls_handle_key(ic_env_t* env, editor_t* eb, code_t key) {
+    return edit_key_is_action_binding(env, key, IC_KEY_ACTION_TOGGLE_MENU_CONTROLS) &&
+           key_action_execute(env, eb, IC_KEY_ACTION_TOGGLE_MENU_CONTROLS, key);
+}
+
 static bool edit_mouse_auto_resume_triggered_by_key(code_t key) {
     code_t key_no_mods = KEY_NO_MODS(key);
     if (key_no_mods == KEY_NONE) {
@@ -4597,6 +4605,13 @@ edit_loop_entry:
             }
 
             if (edit_handle_input_scroll_wheel(env, &eb, c)) {
+                continue;
+            }
+
+            if (edit_menu_controls_handle_key(env, &eb, c)) {
+                if (eb.completion_auto_menu_visible) {
+                    edit_refresh_completion_auto_menu(env, &eb, false);
+                }
                 continue;
             }
 
