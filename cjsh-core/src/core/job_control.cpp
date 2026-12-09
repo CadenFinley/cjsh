@@ -40,8 +40,10 @@
 #include "suggestion_utils.h"
 #include "wait_status_utils.h"
 
+#include <sys/select.h>
 #include <sys/types.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 #include <algorithm>
 #include <atomic>
@@ -345,6 +347,39 @@ std::optional<ResolvedJob> resolve_control_job_target(const std::vector<std::str
     return ResolvedJob{job->job_id, job};
 }
 
+pid_t wait_for_child_event(pid_t target, int* status, int options) {
+    static const auto signals = [] {
+        std::vector<int> numbers;
+        for (const auto& signal : SignalHandler::available_signals()) {
+            if (signal.can_trap) {
+                numbers.push_back(signal.signal);
+            }
+        }
+        return numbers;
+    }();
+
+    pid_t waited = -1;
+    int wait_error = EINTR;
+    {
+        const SignalMask mask(signals);
+        if (!SignalHandler::has_pending_signals()) {
+            const pid_t ready = waitpid(target, status, options | WNOHANG);
+            if (ready != 0) {
+                waited = ready;
+                wait_error = errno;
+            } else {
+                // Some forked shells use the default SIGCHLD action and need the timeout.
+                const timespec interval{0, 10'000'000};
+                if (pselect(0, nullptr, nullptr, nullptr, &interval, mask.previous_mask()) < 0) {
+                    wait_error = errno;
+                }
+            }
+        }
+    }
+    errno = wait_error;
+    return waited;
+}
+
 // wait using aggregate job state rather than assuming the last waitpid result is
 // the pipeline result. stop policy belongs to the caller, and terminal ownership
 // must already have been arranged by a foreground-control caller when needed.
@@ -372,6 +407,16 @@ std::optional<int> wait_for_job(const std::shared_ptr<JobControlJob>& job, JobMa
         return ready;
     }
 
+    const auto dispatch_signals = [&](bool reap_children) {
+        const SignalProcessingResult pending =
+            shell ? shell->process_pending_signals(reap_children) : SignalProcessingResult{};
+        if (trapped_signal != nullptr && !pending.trapped_signals.empty()) {
+            *trapped_signal = pending.trapped_signals.back();
+            return true;
+        }
+        return cjsh_env::exit_requested();
+    };
+
     for (;;) {
         if (job->remaining_pids.empty()) {
             return current_result();
@@ -381,16 +426,12 @@ std::optional<int> wait_for_job(const std::shared_ptr<JobControlJob>& job, JobMa
         // than accidentally waiting for the shell's own process group.
         const pid_t target = job->process_group ? -job->pgid : *job->remaining_pids.begin();
         int status = 0;
-        const pid_t pid = waitpid(target, &status, WUNTRACED | WCONTINUED);
+        const int options = WUNTRACED | WCONTINUED;
+        const pid_t pid = trapped_signal != nullptr ? wait_for_child_event(target, &status, options)
+                                                    : waitpid(target, &status, options);
         if (pid < 0) {
             if (errno == EINTR) {
-                const SignalProcessingResult pending =
-                    shell ? shell->process_pending_signals() : SignalProcessingResult{};
-                if (trapped_signal != nullptr && !pending.trapped_signals.empty()) {
-                    *trapped_signal = pending.trapped_signals.back();
-                    return std::nullopt;
-                }
-                if (cjsh_env::exit_requested()) {
+                if (dispatch_signals(true)) {
                     return std::nullopt;
                 }
                 if (auto ready = current_result()) {
@@ -414,6 +455,9 @@ std::optional<int> wait_for_job(const std::shared_ptr<JobControlJob>& job, JobMa
         job_manager.handle_child_status(pid, status);
         if (status_pid != nullptr && (WIFEXITED(status) || WIFSIGNALED(status))) {
             *status_pid = pid;
+        }
+        if (trapped_signal != nullptr && dispatch_signals(false)) {
+            return std::nullopt;
         }
         if (auto ready = current_result()) {
             return ready;

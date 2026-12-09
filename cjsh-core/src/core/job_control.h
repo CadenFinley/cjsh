@@ -110,6 +110,8 @@ struct ResolvedJob {
 std::optional<ResolvedJob> resolve_control_job_target(const std::vector<std::string>& args,
                                                       JobManager& job_manager);
 
+pid_t wait_for_child_event(pid_t target, int* status, int options);
+
 // With trapped_signal, a trapped signal ends the wait: it returns no value and sets the signal.
 std::optional<int> wait_for_job(const std::shared_ptr<JobControlJob>& job, JobManager& job_manager,
                                 bool return_on_stop = true, pid_t* status_pid = nullptr,

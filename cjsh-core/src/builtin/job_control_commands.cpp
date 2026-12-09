@@ -614,12 +614,15 @@ int wait_command(const std::vector<std::string>& args) {
         }
         return std::nullopt;
     };
-    auto dispatch_signals = [&]() -> std::optional<int> {
+    auto dispatch_signals = [&](bool reap_children) -> std::optional<int> {
         const SignalProcessingResult pending =
-            shell ? shell->process_pending_signals() : SignalProcessingResult{};
+            shell ? shell->process_pending_signals(reap_children) : SignalProcessingResult{};
         return interrupted_status(pending.trapped_signals.empty() ? 0
                                                                   : pending.trapped_signals.back());
     };
+    if (auto interrupted = dispatch_signals(false)) {
+        return *interrupted;
+    }
 
     auto publish_waited_id = [&](pid_t id) {
         if (!result_variable.empty() && id > 0) {
@@ -654,10 +657,11 @@ int wait_command(const std::vector<std::string>& args) {
             }
 
             int status = 0;
-            pid_t pid = waitpid(-1, &status, WUNTRACED | WCONTINUED);
+            pid_t pid =
+                job_control_helpers::wait_for_child_event(-1, &status, WUNTRACED | WCONTINUED);
             if (pid < 0) {
                 if (errno == EINTR) {
-                    if (auto interrupted = dispatch_signals()) {
+                    if (auto interrupted = dispatch_signals(true)) {
                         return *interrupted;
                     }
                     continue;
@@ -667,6 +671,9 @@ int wait_command(const std::vector<std::string>& args) {
 
             auto changed_job = job_manager.get_job_by_pid(pid);
             job_manager.handle_child_status(pid, status);
+            if (auto interrupted = dispatch_signals(false)) {
+                return *interrupted;
+            }
 
             bool selected = false;
             for (const auto& target : targets) {
@@ -729,12 +736,12 @@ int wait_command(const std::vector<std::string>& args) {
 
         int status = 0;
         const int options = force_completion ? 0 : WUNTRACED;
-        pid_t waited = waitpid(target.pid, &status, options);
+        pid_t waited = job_control_helpers::wait_for_child_event(target.pid, &status, options);
         while (waited < 0 && errno == EINTR) {
-            if (auto interrupted = dispatch_signals()) {
+            if (auto interrupted = dispatch_signals(true)) {
                 return *interrupted;
             }
-            waited = waitpid(target.pid, &status, options);
+            waited = job_control_helpers::wait_for_child_event(target.pid, &status, options);
         }
         if (waited < 0) {
             if (auto cached = job_manager.consume_completed_pid_status(target.pid)) {
@@ -751,6 +758,9 @@ int wait_command(const std::vector<std::string>& args) {
         last_exit_status =
             WIFSTOPPED(status) ? 128 + WSTOPSIG(status) : wait_status_utils::to_exit_code(status);
         job_manager.handle_child_status(waited, status);
+        if (auto interrupted = dispatch_signals(false)) {
+            return *interrupted;
+        }
         publish_waited_id(waited);
     }
 

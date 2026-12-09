@@ -190,7 +190,7 @@ echo survived
         trap = 'me=$$; trap "echo trap" USR1; (sleep 0.3; kill -USR1 $me) & sleep 2 >/dev/null 2>&1 & '
         expected = f"trap\nwait={128 + signal.SIGUSR1}\n"
         for dialect in DIALECTS:
-            for waiter in ("wait $!", "wait"):
+            for waiter in ("wait $!", "wait", "wait -n"):
                 with self.subTest(waiter=waiter, dialect=dialect):
                     result, elapsed = self.run_shell(trap + waiter + "; echo wait=$?", dialect)
                     self.assertEqual((result.stdout, result.stderr, result.returncode),

@@ -143,6 +143,7 @@ An interactive POSIX shell ignores untrapped TERM. An interactive native shell e
 When untrapped TERM or HUP terminates the shell, it also cancels active command and process substitutions.
 Without a controlling terminal, the shell also signals the substitution's process group, including background jobs and external grandchildren.
 With a controlling terminal, foreground commands share terminal input and Ctrl-C with the surrounding pipeline.
+A trapped signal interrupts `wait`. The status is 128 plus the signal number.
 
 In both dialects, a non-interactive shell keeps the inherited action for untrapped `SIGTSTP`.
 With the default action, `SIGTSTP` suspends the shell unless its process group is orphaned.
