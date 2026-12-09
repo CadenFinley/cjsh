@@ -122,6 +122,8 @@ typedef struct editor_s {
     stringbuf_t* input;                   // current user input
     stringbuf_t* extra;                   // extra displayed info (for completion menu etc)
     stringbuf_t* status;                  // transient status message below the prompt
+    stringbuf_t* status_shortcuts;        // shortcuts for the prompt
+    stringbuf_t* mouse_status;            // mouse status for the prompt and menus
     stringbuf_t* hint;                    // hint displayed as part of the input
     stringbuf_t* hint_help;               // help for a hint.
     stringbuf_t* history_prefix;          // cached prefix before history navigation
@@ -1695,7 +1697,7 @@ static stringbuf_t* edit_append_extra_block(ic_env_t* env, editor_t* eb, stringb
         bbcode_append(env->bbcode, "\n", extra, attrs);
     }
 
-    if (pos != NULL) {
+    if (pos != NULL && *pos < 0) {
         *pos = sbuf_len(extra);
     }
     // menus and status lines show history and other outside text: never pass its
@@ -1723,11 +1725,14 @@ static stringbuf_t* edit_render_extra(ic_env_t* env, editor_t* eb, attrbuf_t* at
     stringbuf_t* extra = NULL;
     const bool menu_active = (sbuf_len(eb->extra) > 0);
     if (!menu_active) {
+        extra = edit_append_extra_block(env, eb, extra, eb->mouse_status, attrs, NULL);
+        extra = edit_append_extra_block(env, eb, extra, eb->status_shortcuts, attrs, NULL);
         extra = edit_append_extra_block(env, eb, extra, eb->status, attrs, NULL);
     }
     extra = edit_append_extra_block(env, eb, extra, eb->hint_help, attrs, NULL);
     extra = edit_append_extra_block(env, eb, extra, eb->extra, attrs, NULL);
     if (menu_active && env->status_line_under_menu) {
+        extra = edit_append_extra_block(env, eb, extra, eb->mouse_status, attrs, menu_status_pos);
         extra = edit_append_extra_block(env, eb, extra, eb->status, attrs, menu_status_pos);
     }
     return extra;
@@ -4036,6 +4041,14 @@ static bool insert_initial_input(const char* initial_input, editor_t* eb, size_t
     return has_trailing_enter;
 }
 
+static bool edit_set_status_text(stringbuf_t* block, const char* text) {
+    if (strcmp(sbuf_string(block), text) == 0) {
+        return false;
+    }
+    sbuf_replace(block, text);
+    return true;
+}
+
 static bool edit_update_status_message(ic_env_t* env, editor_t* eb) {
     if (env == NULL || eb == NULL || eb->status == NULL) {
         return false;
@@ -4089,7 +4102,6 @@ static bool edit_update_status_message(ic_env_t* env, editor_t* eb) {
     const ic_status_hint_mode_t mode = env->status_hint_mode;
 
     bool request_default = false;
-    bool combine_with_custom = false;
     switch (mode) {
         case IC_STATUS_HINT_OFF:
             request_default = false;
@@ -4102,91 +4114,36 @@ static bool edit_update_status_message(ic_env_t* env, editor_t* eb) {
             break;
         case IC_STATUS_HINT_PERSISTENT:
             request_default = true;
-            combine_with_custom = has_custom_message;
             break;
         default:
             request_default = !has_custom_message;
             break;
     }
 
-    char fallback_buffer[EDIT_STATUS_HINT_BUFFER_LEN];
-    char mouse_status_text[EDIT_STATUS_HINT_BUFFER_LEN];
-    char mouse_status_bbcode[EDIT_STATUS_HINT_BUFFER_LEN];
-    const char* mouse_status_prefix = "[ic-status]Mouse clicking is enabled[/]";
-    const char* next = custom_message;
-    stringbuf_t* combined = NULL;
-    stringbuf_t* with_mouse_prefix = NULL;
-
+    char shortcuts[EDIT_STATUS_HINT_BUFFER_LEN] = "";
     if (request_default) {
-        if (edit_format_default_status_hints(env, fallback_buffer, sizeof(fallback_buffer))) {
-            if (combine_with_custom && has_custom_message) {
-                combined = sbuf_new(eb->mem);
-                if (combined != NULL) {
-                    (void)sbuf_append(combined, fallback_buffer);
-                    if (custom_message[0] != '\0') {
-                        (void)sbuf_append_char(combined, '\n');
-                        (void)sbuf_append(combined, custom_message);
-                    }
-                    next = sbuf_string(combined);
-                } else {
-                    next = custom_message;
-                }
-            } else {
-                next = fallback_buffer;
-            }
-        } else if (!has_custom_message) {
-            if (sbuf_len(eb->status) > 0) {
-                sbuf_clear(eb->status);
-                return true;
-            }
-            return false;
-        }
+        (void)edit_format_default_status_hints(env, shortcuts, sizeof(shortcuts));
     }
 
+    const char* mouse_status = "";
+    char mouse_status_bbcode[EDIT_STATUS_HINT_BUFFER_LEN];
     if ((eb->mouse_reporting_enabled || eb->mouse_terminal_selection_suspended) &&
         env->mouse_reporting_status_line_enabled) {
+        char mouse_status_text[EDIT_STATUS_HINT_BUFFER_LEN];
         edit_format_mouse_enabled_status_hint(env, true, mouse_status_text,
                                               sizeof(mouse_status_text));
         if (snprintf(mouse_status_bbcode, sizeof(mouse_status_bbcode), "[ic-status]%s[/]",
                      mouse_status_text) >= 0) {
-            mouse_status_prefix = mouse_status_bbcode;
-        }
-
-        with_mouse_prefix = sbuf_new(eb->mem);
-        if (with_mouse_prefix != NULL) {
-            (void)sbuf_append(with_mouse_prefix, mouse_status_prefix);
-            if (next != NULL && next[0] != '\0') {
-                (void)sbuf_append_char(with_mouse_prefix, '\n');
-                (void)sbuf_append(with_mouse_prefix, next);
-            }
-            next = sbuf_string(with_mouse_prefix);
-        } else if (next == NULL || next[0] == '\0') {
-            next = mouse_status_prefix;
+            mouse_status = mouse_status_bbcode;
+        } else {
+            mouse_status = "[ic-status]Mouse clicking is enabled[/]";
         }
     }
 
-    bool changed = false;
-    const char* current = sbuf_string(eb->status);
-    if (next == NULL) {
-        if (sbuf_len(eb->status) > 0) {
-            sbuf_clear(eb->status);
-            changed = true;
-        }
-    } else if (current == NULL || strcmp(current, next) != 0) {
-        sbuf_replace(eb->status, next);
-        changed = true;
-    }
-
-    if (combined != NULL) {
-        sbuf_free(combined);
-    }
-    if (custom_combined != NULL) {
-        sbuf_free(custom_combined);
-    }
-    if (with_mouse_prefix != NULL) {
-        sbuf_free(with_mouse_prefix);
-    }
-
+    bool changed = edit_set_status_text(eb->mouse_status, mouse_status);
+    changed = edit_set_status_text(eb->status_shortcuts, shortcuts) || changed;
+    changed = edit_set_status_text(eb->status, has_custom_message ? custom_message : "") || changed;
+    sbuf_free(custom_combined);
     return changed;
 }
 
@@ -4232,6 +4189,8 @@ static void edit_release_editor(ic_env_t* env, editor_t* eb) {
     sbuf_free(eb->input);
     sbuf_free(eb->extra);
     sbuf_free(eb->status);
+    sbuf_free(eb->status_shortcuts);
+    sbuf_free(eb->mouse_status);
     sbuf_free(eb->hint);
     sbuf_free(eb->hint_help);
     sbuf_free(eb->history_prefix);
@@ -4253,6 +4212,8 @@ static char* edit_line(ic_env_t* env, const char* prompt_text, const char* inlin
     sbuf_set_caret_controls(eb.input, true);
     eb.extra = sbuf_new(env->mem);
     eb.status = sbuf_new(env->mem);
+    eb.status_shortcuts = sbuf_new(env->mem);
+    eb.mouse_status = sbuf_new(env->mem);
     eb.hint = sbuf_new(env->mem);
     eb.hint_help = sbuf_new(env->mem);
     eb.history_prefix = sbuf_new(env->mem);
@@ -4370,8 +4331,9 @@ static char* edit_line(ic_env_t* env, const char* prompt_text, const char* inlin
         seeded_multiline_lines = apply_default_multiline_start_lines(env, &eb);
     }
 
-    if (eb.input == NULL || eb.extra == NULL || eb.status == NULL || eb.hint == NULL ||
-        eb.hint_help == NULL || eb.history_prefix == NULL) {
+    if (eb.input == NULL || eb.extra == NULL || eb.status == NULL || eb.status_shortcuts == NULL ||
+        eb.mouse_status == NULL || eb.hint == NULL || eb.hint_help == NULL ||
+        eb.history_prefix == NULL) {
         env->current_editor = NULL;
         edit_release_editor(env, &eb);
         return NULL;
@@ -5002,10 +4964,9 @@ edit_loop_entry:
     }
 
     eb.mouse_terminal_selection_suspended = false;
-    if (eb.status != NULL && sbuf_len(eb.status) > 0) {
-        // Ensure status lines are cleared before handing control back to the caller
-        sbuf_clear(eb.status);
-    }
+    sbuf_clear(eb.status);
+    sbuf_clear(eb.status_shortcuts);
+    sbuf_clear(eb.mouse_status);
 
     if (line_numbers_enabled(env)) {
         eb.force_linear_line_numbers = true;
@@ -5281,6 +5242,8 @@ ic_public bool ic_current_loop_advance_with_prompt(const char* new_buffer,
     // belong to the active editor and should not become terminal output.
     sbuf_clear(eb->extra);
     sbuf_clear(eb->status);
+    sbuf_clear(eb->status_shortcuts);
+    sbuf_clear(eb->mouse_status);
     sbuf_clear(eb->hint);
     sbuf_clear(eb->hint_help);
     edit_refresh(env, eb);

@@ -740,8 +740,11 @@ static ssize_t edit_menu_rendered_rows(ic_env_t* env, editor_t* eb, const char* 
 }
 
 static ssize_t edit_menu_status_rows(ic_env_t* env, editor_t* eb) {
-    return (env->status_line_under_menu ? edit_menu_rendered_rows(env, eb, sbuf_string(eb->status))
-                                        : 0);
+    if (!env->status_line_under_menu) {
+        return 0;
+    }
+    return edit_menu_rendered_rows(env, eb, sbuf_string(eb->mouse_status)) +
+           edit_menu_rendered_rows(env, eb, sbuf_string(eb->status));
 }
 
 static ssize_t edit_menu_available_lines(ic_env_t* env, editor_t* eb, ssize_t reserved_rows,
