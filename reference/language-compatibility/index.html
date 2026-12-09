@@ -725,6 +725,9 @@ For <code>%s</code>, <code>printf</code> ignores the <code>0</code> flag and pad
 For numeric conversions, <code>printf</code> treats a lone single or double quote as zero.</p>
 <p>In both dialects, <code>read -d</code> accepts a single-byte delimiter. An empty delimiter argument selects the NUL byte.
 For example, <code>IFS= read -r -d '' path</code> reads one NUL-terminated pathname, including any embedded newlines.
+When you omit the variable name and the <code>-a</code> option, <code>read</code> assigns the record to <code>REPLY</code> without field splitting.
+In native mode, <code>read -n</code> stops at the delimiter or the input limit.
+It counts escaped input once and excludes backslash-newline pairs, unless you use <code>-r</code>.
 At end of input, <code>read</code> assigns the partial record and returns status 1.
 It discards an unpaired trailing backslash unless <code>-r</code> is active.</p>
 <p><code>set -</code> disables tracing and verbose mode. Operands after <code>set -</code> replace the positional parameters.
