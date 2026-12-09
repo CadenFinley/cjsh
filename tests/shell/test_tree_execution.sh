@@ -120,12 +120,18 @@ fi
 # like zsh's FUNCNEST. Adjacent ** components do not multiply the directory walk.
 for script in 'f() { f; echo in; }; f; echo after' 'e='"'"'eval "$e"'"'"'; eval "$e"; echo after' ". '$work/self-source.sh'; echo after"; do
     printf '. "%s"\n' "$work/self-source.sh" > "$work/self-source.sh"
-    actual=$(perl -e 'alarm 120; exec @ARGV' "$CJSH_PATH" --no-config -c "$script" 2>&1)
+    # Exercise the guard when ASan moves local variables to its fake stack.
+    actual=$(ASAN_OPTIONS="${ASAN_OPTIONS:+$ASAN_OPTIONS:}detect_stack_use_after_return=1" \
+        perl -e 'alarm 120; exec @ARGV' "$CJSH_PATH" --no-config -c "$script" 2>&1)
     status=$?
-    case $actual in
-        *"maximum nesting depth exceeded"*) [ "$status" -lt 128 ] && [ "$(printf '%s\n' "$actual" | wc -l | tr -d ' ')" = 1 ] && PASSED=$((PASSED + 1)) || { printf 'FAIL: nesting guard for %s: <%s> %s\n' "$script" "$actual" "$status"; FAILED=$((FAILED + 1)); } ;;
-        *) printf 'FAIL: nesting guard for %s: <%s> %s\n' "$script" "$actual" "$status"; FAILED=$((FAILED + 1)) ;;
-    esac
+    if [ "$status" -gt 0 ] && [ "$status" -lt 128 ] &&
+        [ "$(printf '%s\n' "$actual" | wc -l)" -eq 1 ] &&
+        printf '%s\n' "$actual" | grep -q 'maximum nesting depth exceeded$'; then
+        PASSED=$((PASSED + 1))
+    else
+        printf 'FAIL: nesting guard for %s: <%s> %s\n' "$script" "$actual" "$status"
+        FAILED=$((FAILED + 1))
+    fi
 done
 mkdir -p "$work/globstar/a/b/c/d/e" && : > "$work/globstar/a/b/c/d/e/zz"
 actual=$(cd "$work/globstar" && perl -e 'alarm 60; exec @ARGV' "$CJSH_PATH" --no-config -c 'shopt -s globstar; echo **/**/**/**/**/**/**/**/**/**/**/**/**/**/**/**/zz' 2>&1)
@@ -273,20 +279,24 @@ for dialect in "" --posix; do
         FAILED=$((FAILED + 1))
     fi
 done
-# The fastest of three runs of cjsh with FILE on standard input, in seconds.
+# Measure child CPU time so other processes do not affect the parser scaling checks.
 # With "file" as the second argument, cjsh reads FILE as a script instead.
 fastest_stdin_run() {
     python3 -c '
-import subprocess, sys, time
+import resource, subprocess, sys
+def child_cpu_seconds():
+    usage = resource.getrusage(resource.RUSAGE_CHILDREN)
+    return usage.ru_utime + usage.ru_stime
+
 best = None
 for _ in range(3):
     with open(sys.argv[2], "rb") as source:
-        start = time.perf_counter()
+        start = child_cpu_seconds()
         if sys.argv[3] == "file":
-            subprocess.run([sys.argv[1], "--no-config", sys.argv[2]], stdout=subprocess.DEVNULL)
+            subprocess.run([sys.argv[1], "--no-config", sys.argv[2]], stdout=subprocess.DEVNULL, check=True)
         else:
-            subprocess.run([sys.argv[1], "--no-config"], stdin=source, stdout=subprocess.DEVNULL)
-        elapsed = time.perf_counter() - start
+            subprocess.run([sys.argv[1], "--no-config"], stdin=source, stdout=subprocess.DEVNULL, check=True)
+        elapsed = child_cpu_seconds() - start
     best = elapsed if best is None else min(best, elapsed)
 print(best)' "$CJSH_PATH" "$1" "${2:-stdin}"
 }
@@ -1585,7 +1595,8 @@ check_missing_let
 check_tree "POSIX coproc reaches restricted-name dispatch" \
     "cjsh: line 1: coproc: invalid argument: 'coproc' is not available in POSIX mode" \
     'coproc echo hi' posix
-check_tree "tilde words without HOME" "<$HOME><$HOME/x>" 'unset HOME; printf "<%s>" ~ ~/x; echo' native
+XDG_CONFIG_HOME="$work/config" XDG_CACHE_HOME="$work/cache" \
+    check_tree "tilde words without HOME" "<$HOME><$HOME/x>" 'unset HOME; printf "<%s>" ~ ~/x; echo' native
 check_tree "tilde before a quoted suffix" "</tmp/home base/foo bar>" \
     'HOME="/tmp/home base"; printf "<%s>" ~/"foo bar"; echo' native
 check_tree "escaped brace words" "<x{br,ace}><a{b,c}><a><b}c>" 'printf "<%s>" x\{br,ace\} a\{b,c} {a,b\}c}' native

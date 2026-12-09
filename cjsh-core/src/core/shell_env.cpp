@@ -788,12 +788,12 @@ TemporaryEnvAssignmentScope::~TemporaryEnvAssignmentScope() {
 }
 
 namespace {
-const char* g_stack_base = nullptr;
+std::uintptr_t g_stack_base = 0;
 size_t g_stack_budget = 0;
 }  // namespace
 
 void record_stack_base(const void* base) {
-    g_stack_base = static_cast<const char*>(base);
+    g_stack_base = reinterpret_cast<std::uintptr_t>(base);
     struct rlimit limit{};
     size_t size = 8U * 1024U * 1024U;
     if (getrlimit(RLIMIT_STACK, &limit) == 0 && limit.rlim_cur != RLIM_INFINITY &&
@@ -806,13 +806,13 @@ void record_stack_base(const void* base) {
 }
 
 bool stack_nearly_exhausted() {
-    if (g_stack_base == nullptr) {
+    if (g_stack_base == 0) {
         return false;
     }
-    const char marker = 0;
-    const char* here = &marker;
+    // ASan can place local variables on a fake stack.
+    const auto here = reinterpret_cast<std::uintptr_t>(__builtin_frame_address(0));
     // stacks grow down on the platforms cjsh supports.
-    const size_t used = here < g_stack_base ? static_cast<size_t>(g_stack_base - here) : 0;
+    const size_t used = here < g_stack_base ? g_stack_base - here : 0;
     return used > g_stack_budget;
 }
 

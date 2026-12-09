@@ -165,6 +165,8 @@ void initialize_shell(int argc, char* argv[], const flags::ParseResult& parse_re
     cjsh_env::setup_environment_variables(argv[0]);
     flags::save_startup_arguments(argc, argv);
     cjsh_env::sync_env_vars_from_system(*shell);
+    // Preserve the initial home for tilde expansion after unset HOME.
+    (void)cjsh_filesystem::g_user_home_path();
 
     // an explicit configuration directory from the command line takes precedence
     // over the environment override. an empty override leaves the default in place.
@@ -377,8 +379,7 @@ int run_cjsh(int argc, char* argv[]) {
 }  // namespace
 
 int main(int argc, char* argv[]) {
-    const char stack_base = 0;
-    cjsh_env::record_stack_base(&stack_base);
+    cjsh_env::record_stack_base(__builtin_frame_address(0));
     // keep the invocation's local state inside the runner so it unwinds before
     // normal cleanup. explicit exit() calls reach the registered callback instead.
     const int exit_code = run_cjsh(argc, argv);

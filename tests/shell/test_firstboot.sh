@@ -41,6 +41,7 @@ if [ -z "$TEST_HOME" ] || [ ! -d "$TEST_HOME" ]; then
 fi
 
 MARKER_PATH="$TEST_HOME/.cache/cjsh/.first_boot"
+unset XDG_CONFIG_HOME XDG_CACHE_HOME CJSH_CONFIG_HOME
 trap 'rm -rf "$TEST_HOME"' EXIT
 
 expect_firstboot_error() {

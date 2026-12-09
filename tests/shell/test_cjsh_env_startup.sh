@@ -48,6 +48,7 @@ fail_test() {
 }
 
 TEST_HOME=$(mktemp -d)
+unset XDG_CONFIG_HOME XDG_CACHE_HOME CJSH_CONFIG_HOME
 export HOME="$TEST_HOME"
 mkdir -p "$TEST_HOME/.config/cjsh"
 

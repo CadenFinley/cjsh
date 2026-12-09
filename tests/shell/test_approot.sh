@@ -34,6 +34,11 @@ fi
 
 echo "Test: approot builtin..."
 
+test_home=$(mktemp -d) || exit 1
+trap 'rm -rf "$test_home"' EXIT
+HOME=$(cd "$test_home" && pwd -P) || exit 1
+export HOME
+unset XDG_CONFIG_HOME XDG_CACHE_HOME CJSH_CONFIG_HOME
 export CJSH_ENV=""
 export CJSH_HISTORY_FILE=""
 

@@ -53,7 +53,8 @@ class StartupTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.home = Path(directory.name).resolve()
         self.env = dict(os.environ, HOME=str(self.home), TERM="xterm")
-        for name in ("CJSH_ENV", "CJSH_CONFIG_HOME", "CJSH_HISTORY_FILE", "ENV"):
+        for name in ("CJSH_ENV", "CJSH_CONFIG_HOME", "CJSH_HISTORY_FILE", "ENV",
+                     "XDG_CONFIG_HOME", "XDG_CACHE_HOME"):
             self.env.pop(name, None)
 
     def run_shell(self, *args, input=None):
