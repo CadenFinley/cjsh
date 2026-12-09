@@ -126,15 +126,6 @@ ic_private bool tty_read_esc_response_with_timeout(tty_t* tty, char esc_start, b
 // The top 4 bits are used for modifiers.
 //-------------------------------------------------------------
 
-static inline code_t key_char(char c) {
-    // careful about signed character conversion (negative char ~> 0x80 - 0xFF)
-    return ((uint8_t)c);
-}
-
-static inline code_t key_unicode(unicode_t u) {
-    return u;
-}
-
 #define KEY_MOD_SHIFT IC_KEY_MOD_SHIFT
 #define KEY_MOD_ALT IC_KEY_MOD_ALT
 #define KEY_MOD_CTRL IC_KEY_MOD_CTRL

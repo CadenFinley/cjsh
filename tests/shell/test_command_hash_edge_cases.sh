@@ -47,6 +47,14 @@ fail_test() {
     TESTS_FAILED=$((TESTS_FAILED + 1))
 }
 
+OUT=$("$CJSH_PATH" -c 'hash -z' 2>&1)
+STATUS=$?
+if [ "$STATUS" -eq 2 ] && echo "$OUT" | grep -q 'invalid option'; then
+    pass_test "hash rejects unknown options"
+else
+    fail_test "hash unknown option (status=$STATUS, out='$OUT')"
+fi
+
 TMP_DIR=$(mktemp -d)
 trap 'rm -rf "$TMP_DIR"' EXIT INT TERM
 

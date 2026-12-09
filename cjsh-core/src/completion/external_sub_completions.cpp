@@ -604,8 +604,7 @@ std::optional<std::pair<std::string, std::string>> parse_command_line(
         description_part = string_utils::trim_ascii_whitespace_copy(working.substr(split_pos));
     } else {
         std::size_t hyphen_pos = working.find(" - ");
-        if (hyphen_pos != std::string::npos && hyphen_pos != 0 &&
-            first_space != std::string::npos && hyphen_pos == first_space + 1) {
+        if (hyphen_pos != std::string::npos && hyphen_pos == first_space) {
             name_part = string_utils::trim_ascii_whitespace_copy(working.substr(0, hyphen_pos));
             description_part =
                 string_utils::trim_ascii_whitespace_copy(working.substr(hyphen_pos + 3));
@@ -958,10 +957,7 @@ std::string extract_command_summary(const std::string& doc_target, const std::st
         }
 
         if (is_section_heading(trimmed_line)) {
-            if (!collected_line.empty()) {
-                break;
-            }
-            continue;
+            break;
         }
 
         if (collected_line.empty()) {
@@ -969,8 +965,6 @@ std::string extract_command_summary(const std::string& doc_target, const std::st
         } else {
             collected_line += ' ' + trimmed_line;
         }
-
-        break;
     }
 
     if (collected_line.empty()) {

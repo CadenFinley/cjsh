@@ -163,7 +163,7 @@ ic_private int ic_strnicmp(const char* s1, const char* s2, ssize_t n) {
         return 1;
     }
     ssize_t i;
-    for (i = 0; s1[i] != 0 && i < n; i++) {  // note: if s2[i] == 0 the loop will stop as c1 != c2
+    for (i = 0; i < n && s1[i] != 0; i++) {
         char c1 = ic_tolower(s1[i]);
         char c2 = ic_tolower(s2[i]);
         if (c1 < c2) {
@@ -185,23 +185,7 @@ ic_private int ic_stricmp(const char* s1, const char* s2) {
     if (len1 > len2) {
         return 1;
     }
-    return ic_strnicmp(s1, s2, (len1 >= len2 ? len1 : len2));
-}
-
-static const char* ic_stristr(const char* s, const char* pat) {
-    if (s == NULL) {
-        return NULL;
-    }
-    if (pat == NULL || pat[0] == 0) {
-        return s;
-    }
-    ssize_t patlen = ic_strlen(pat);
-    for (ssize_t i = 0; s[i] != 0; i++) {
-        if (ic_strnicmp(s + i, pat, patlen) == 0) {
-            return (s + i);
-        }
-    }
-    return NULL;
+    return ic_strnicmp(s1, s2, len1);
 }
 
 ic_private bool ic_contains(const char* big, const char* s) {
@@ -218,10 +202,16 @@ ic_private bool ic_icontains(const char* big, const char* s) {
     if (big == NULL) {
         return false;
     }
-    if (s == NULL) {
+    if (s == NULL || *s == 0) {
         return true;
     }
-    return (ic_stristr(big, s) != NULL);
+    const ssize_t len = ic_strlen(s);
+    for (; *big != 0; big++) {
+        if (ic_strnicmp(big, s, len) == 0) {
+            return true;
+        }
+    }
+    return false;
 }
 
 //-------------------------------------------------------------

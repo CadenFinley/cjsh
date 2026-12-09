@@ -463,8 +463,8 @@ static code_t tty_read_csi(tty_t* tty, uint8_t c1, uint8_t peek, code_t mods0, l
     if (peek != 0 && strchr(":<=>?", (char)peek) != NULL) {
         special = peek;
         if (!tty_readc_noblock(tty, &peek, esc_timeout)) {
-            tty_cpush_char(tty, special);            // recover
-            return (key_unicode(c1) | KEY_MOD_ALT);  // Alt+<anychar>
+            tty_cpush_char(tty, special);               // recover
+            return (ic_key_unicode(c1) | KEY_MOD_ALT);  // Alt+<anychar>
         }
     }
 
@@ -573,7 +573,7 @@ static code_t tty_read_csi(tty_t* tty, uint8_t c1, uint8_t peek, code_t mods0, l
         code = esc_decode_vt(num1);
     } else if (c1 == '[' && final == 'u') {
         // unicode; larger values would alias internal event codes such as paste end.
-        code = num1 <= KEY_UNICODE_MAX ? key_unicode(num1) : KEY_NONE;
+        code = num1 <= KEY_UNICODE_MAX ? ic_key_unicode(num1) : KEY_NONE;
     } else if (c1 == 'O' && ((final >= 'A' && final <= 'Z') || (final >= 'a' && final <= 'z'))) {
         // ss3
         code = esc_decode_ss3(final);
@@ -656,7 +656,7 @@ ic_private code_t tty_read_esc(tty_t* tty, long esc_initial_timeout, long esc_ti
             // A new escape starts the next key, not an SS3 continuation.
             // Preserve it so queued Alt+O followed by e.g. F4 decodes as two keys.
             tty_cpush_char(tty, peek);
-            return (key_unicode(c1) | KEY_MOD_ALT | mods);
+            return (ic_key_unicode(c1) | KEY_MOD_ALT | mods);
         }
         if (c1 == 'o') {
             // ETerm uses this for ctrl+<cursor>
@@ -677,5 +677,5 @@ ic_private code_t tty_read_esc(tty_t* tty, long esc_initial_timeout, long esc_ti
 
 alt:
     // Alt+<char>
-    return (key_unicode(peek) | KEY_MOD_ALT);  // ESC <anychar>
+    return (ic_key_unicode(peek) | KEY_MOD_ALT);  // ESC <anychar>
 }

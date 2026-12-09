@@ -70,13 +70,13 @@
 #include "common.c"
 #include "isocline_env.c"
 #include "isocline_options.c"
-#else
-#if defined(__GNUC__) || defined(__clang__)
-#define IC_ANCHOR_UNUSED __attribute__((unused))
-#else
-#define IC_ANCHOR_UNUSED
 #endif
-static void IC_ANCHOR_UNUSED ic_isocline_translation_unit_anchor(void) {
+
+#include <stdlib.h>
+
+#include "common.h"
+#include "env_internal.h"
+
+ic_private alloc_t ic_default_allocator(void) {
+    return (alloc_t){malloc, realloc, free};
 }
-#undef IC_ANCHOR_UNUSED
-#endif

@@ -210,6 +210,17 @@ def check_scrollbars(binary: str) -> None:
                     + pty_tests.mouse_left_release(3, target))
         return keys
 
+    result = pty_tests.run_resize_case(
+        binary, "input_scrollbar_limit_mouse", [
+            ("send", pty_tests.CTRL_HOME), ("idle", 0.15), ("check", expect(0)),
+            ("send", click_track(True)), ("idle", 0.15), ("check", expect(8)),
+            ("send", wheel(True) * 9), ("idle", 0.15), ("check", expect(0)),
+            ("send", b"X\r")], initial_rows=rows, initial_cols=cols,
+        respond_to_cursor_queries=True,
+    )
+    if result != BUFFER.replace("input-line-00", "Xinput-line-00"):
+        raise AssertionError(f"wheel scroll at the first input row changed the cursor: {result!r}")
+
     for mode in ("mouse", "smart"):
         observe("limit_" + mode, [
             ("send", pty_tests.CTRL_HOME), ("idle", 0.15), ("check", expect(0)),

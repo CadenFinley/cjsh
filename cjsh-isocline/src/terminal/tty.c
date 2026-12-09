@@ -288,7 +288,7 @@ static code_t tty_read_utf8(tty_t* tty, uint8_t c0) {
               buf[3]);
 
     ssize_t read = 0;
-    code_t code = key_unicode(unicode_from_qutf8(buf, count, &read));
+    code_t code = ic_key_unicode(unicode_from_qutf8(buf, count, &read));
 
     while (count > read) {
         count--;
@@ -413,11 +413,11 @@ static bool tty_read_timeout_code(tty_t* tty, long timeout_ms, code_t* code) {
                 continue;
             }
         } else if (c <= 0x7F) {
-            *code = key_unicode(c);
+            *code = ic_key_unicode(c);
         } else if (tty->is_utf8) {
             *code = tty_read_utf8(tty, c);
         } else {
-            *code = key_unicode(unicode_from_raw(c));
+            *code = ic_key_unicode(unicode_from_raw(c));
         }
 
         *code = modify_code(*code, tty->paste_mode);
@@ -453,9 +453,9 @@ static code_t modify_code(code_t code, bool in_paste_mode) {
         code = KEY_BACKSP | mods;
     }
 
-    else if (key == key_char('\x1F') && (mods & KEY_MOD_ALT) == 0) {
+    else if (key == ic_key_char('\x1F') && (mods & KEY_MOD_ALT) == 0) {
         key = '_';
-        code = WITH_CTRL(key_char('_'));
+        code = WITH_CTRL(ic_key_char('_'));
     }
 
     else if (in_paste_mode && key == KEY_ENTER) {

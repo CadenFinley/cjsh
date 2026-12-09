@@ -40,6 +40,7 @@
 #include <string>
 #include <system_error>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 extern "C" {
@@ -57,6 +58,7 @@ extern "C" {
 #include "command_analysis.h"
 #include "shell.h"
 #include "shell_env.h"
+#include "token_classifier.h"
 #include "token_constants.h"
 
 std::unique_ptr<Shell> shell;
@@ -320,6 +322,35 @@ static bool test_variable_assignment_highlighting() {
     const std::string input = "FOO=42";
     return expect_assignment_style(test_name, input, 2, "cjsh-number",
                                    "42 should be highlighted as number");
+}
+
+static bool test_token_classifier_numbers_and_fd_redirections() {
+    const char* test_name = "token_classifier_numbers_and_fd_redirections";
+    const std::pair<const char*, bool> numbers[] = {
+        {"0", true},   {"-12", true},  {"+3.5", true}, {".5", true},
+        {"1.", true},  {"1e-3", true}, {"1e", false},  {"0xAF", true},
+        {"0x", false}, {"+", false},   {"--2", false}, {"2.3.4", false},
+    };
+    const std::pair<const char*, bool> redirections[] = {
+        {"2>&1", true}, {"10>>", true},   {"3<&-", true},   {">&2", true},
+        {"2>&", true},  {"2>&1x", false}, {"x2>&1", false}, {"12", false},
+    };
+    bool ok = true;
+    for (const auto& [token, expected] : numbers) {
+        if (token_classifier::is_numeric_literal(token) != expected) {
+            log_failure(test_name,
+                        (std::string("numeric classification mismatch: ") + token).c_str());
+            ok = false;
+        }
+    }
+    for (const auto& [token, expected] : redirections) {
+        if (token_classifier::is_redirection_operator(token) != expected) {
+            log_failure(test_name,
+                        (std::string("redirection classification mismatch: ") + token).c_str());
+            ok = false;
+        }
+    }
+    return ok;
 }
 
 static bool test_comment_highlighting() {
@@ -941,10 +972,23 @@ static bool test_nested_command_substitution_highlighting() {
 
 static bool test_history_expansion_modifier_highlighting() {
     const char* test_name = "history_expansion_modifier_highlighting";
-    const std::string input = "echo !!:p";
-    return expect_input_style(test_name, input, "!!:p", "cjsh-history-expansion",
-                              "failed to locate history expansion with modifier",
-                              "!!:p should be highlighted as history expansion");
+    for (const char* event : {"!!:p", "!#", "!?word?", "!42:2-3:h", "!-12:$",
+                              "!cmd.name:gs/old/new/", "!_cmd:s:old:new:"}) {
+        const auto input = std::string("echo ") + event + " suffix";
+        HighlightedInput highlighted(input, test_name);
+        if (!highlighted ||
+            !expect_style_range(highlighted.attrs(), highlighted.bbcode(), 5,
+                                std::string(event).size(), "cjsh-history-expansion", test_name,
+                                event) ||
+            !expect_not_style_range(highlighted.attrs(), highlighted.bbcode(), input.find("suffix"),
+                                    6, "cjsh-history-expansion", test_name, event)) {
+            return false;
+        }
+    }
+    return expect_input_style(test_name, "echo '!?word?'", "!?word?", "cjsh-string",
+                              "missing quoted event", "single quotes preserve the string style") &&
+           expect_input_style(test_name, "echo ok # !?word?", "!?word?", "cjsh-comment",
+                              "missing comment event", "comments preserve the comment style");
 }
 
 static bool test_history_expansion_caret_highlighting() {
@@ -1853,6 +1897,8 @@ static const test_case_t kTests[] = {
     {"many_variable_arguments", test_many_variable_arguments},
     {"command_membership_changes_between_redraws", test_command_membership_changes_between_redraws},
     {"variable_assignment_highlighting", test_variable_assignment_highlighting},
+    {"token_classifier_numbers_and_fd_redirections",
+     test_token_classifier_numbers_and_fd_redirections},
     {"comment_highlighting", test_comment_highlighting},
     {"command_substitution_and_variable", test_command_substitution_and_variable},
     {"function_definition_highlighting", test_function_definition_highlighting},

@@ -28,19 +28,23 @@
 
 #include <pwd.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include <fcntl.h>
 #include <signal.h>
 
 #include <algorithm>
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <ios>
 #include <memory>
+#include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "cjsh_filesystem.h"
@@ -104,6 +108,17 @@ bool test_interactive_path_cache(const std::filesystem::path& root, test_support
            "the PATH index should deduplicate commands and omit unusable entries");
     expect(get_executables_in_path().size() == executables.size(),
            "repeated PATH scans should preserve indexed commands");
+    expect(resolve_executable_for_execution("tool") == (first / "tool").string() &&
+               hash_executable("tool"),
+           "a manual hash should retain the path selected during execution");
+    const auto entries = get_path_hash_entries();
+    expect(
+        entries.size() == 2 && entries[0].command == "tool" && entries[0].hits == 1 &&
+            entries[0].manually_added && entries[1].command == "linked" && entries[1].hits == 0 &&
+            !entries[1].manually_added,
+        "the hash listing should put frequently executed commands first and retain manual marks");
+    expect(find_executable_in_path("missing-command").empty(),
+           "a missing command should remain missing when PATH contains empty entries");
     (void)setenv("PATH", path.c_str(), 1);
 
     expect(interactive("t").empty() && interactive("to").empty(),
@@ -208,6 +223,15 @@ bool test_shell_path_tokens(const std::filesystem::path& root, test_support::Cou
            "directory lookup should reject regular files");
     expect(normalize_override_path("child-link").is_absolute(),
            "relative overrides should become absolute");
+    expect(
+        normalize_override_path("~") == g_user_home_path() && normalize_override_path("").empty(),
+        "a tilde override should select home and an empty override should stay empty");
+    expect(!token_has_explicit_path_hint("") && !resolves_to_executable("", cwd),
+           "an empty token should not identify an executable");
+    fs::permissions(root / "plain-file", fs::perms::owner_exec, fs::perm_options::add);
+    expect(resolves_to_executable("./plain-file", cwd) &&
+               !resolves_to_executable("./plain-file", oldpwd),
+           "relative executable paths should resolve against the supplied directory");
 
     const auto saved_cwd = fs::current_path();
     fs::current_path("/");
@@ -231,6 +255,22 @@ bool test_filesystem_descriptors(const std::filesystem::path& root, test_support
     expect(write_all(-1, "data").is_error(), "writing to an invalid descriptor should fail");
     expect(read_file_content(root.string()).is_error(),
            "reading a directory as a file should fail");
+    const auto rejects_access = [](auto access) {
+        try {
+            access();
+        } catch (const std::runtime_error&) {
+            return true;
+        }
+        return false;
+    };
+    auto missing = safe_open((root / "missing-result-file").string(), O_RDONLY);
+    expect(missing.is_error() && !missing.error().empty(), "an open failure carries a diagnostic");
+    expect(rejects_access([&] { (void)missing.value(); }) &&
+               rejects_access([&] { (void)std::as_const(missing).value(); }),
+           "an open failure rejects both mutable and read-only value access");
+    expect(rejects_access([] { (void)Result<int>::ok(0).error(); }) &&
+               rejects_access([] { (void)Result<void>::ok().error(); }),
+           "successful results reject error access");
 
     int pipe_fds[2] = {-1, -1};
     const auto opened = create_pipe_cloexec(pipe_fds);
@@ -241,6 +281,9 @@ bool test_filesystem_descriptors(const std::filesystem::path& root, test_support
         expect(
             fcntl(saved_read, F_GETFD) == FD_CLOEXEC && fcntl(saved_write, F_GETFD) == FD_CLOEXEC,
             "both pipe ends should close on exec");
+        expect(move_fd(saved_read, saved_read).is_ok() && fcntl(saved_read, F_GETFD) == 0 &&
+                   fcntl(saved_write, F_GETFD) == FD_CLOEXEC,
+               "moving a descriptor onto itself clears close-on-exec only on that descriptor");
         const auto previous_sigpipe = signal(SIGPIPE, SIG_IGN);
         safe_close(saved_read);
         pipe_fds[0] = -1;
@@ -297,6 +340,48 @@ bool test_startup_file_templates(const std::filesystem::path& root, test_support
     return ok;
 }
 
+bool test_path_display_formatting(const std::filesystem::path& root, test_support::Counts& counts) {
+    namespace fs = std::filesystem;
+    const fs::path parent = fs::canonical(root);
+    const fs::path home = parent / "home";
+    const fs::path sibling = parent / "home-sibling";
+    fs::create_directories(home / "nested");
+    fs::create_directory(sibling);
+
+    const pid_t child = fork();
+    if (child == 0) {
+        if (setenv("HOME", home.c_str(), 1) != 0) {
+            _exit(1);
+        }
+        const auto displays = [](const fs::path& directory, const std::string& full,
+                                 const std::string& basename) {
+            return chdir(directory.c_str()) == 0 &&
+                   cjsh_filesystem::formatted_current_directory(true, false) == full &&
+                   cjsh_filesystem::formatted_current_directory(true, true) == basename;
+        };
+        _exit(displays(home, "~", "~") && displays(home / "nested", "~/nested", "nested") &&
+                      displays(sibling, sibling.string(), "home-sibling")
+                  ? 0
+                  : 1);
+    }
+    if (child < 0) {
+        std::perror("fork");
+        return counts.check(false);
+    }
+
+    int status = 0;
+    pid_t waited;
+    do {
+        waited = waitpid(child, &status, 0);
+    } while (waited < 0 && errno == EINTR);
+    const bool ok = counts.check(waited == child && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    if (!ok) {
+        (void)std::fprintf(stderr,
+                           "[FAIL] home path display should abbreviate only home descendants\n");
+    }
+    return ok;
+}
+
 // A missing or empty HOME uses the account home, never a shared directory.
 bool test_home_lookup_without_home() {
     const char* saved = getenv("HOME");
@@ -338,8 +423,9 @@ int main() {
     const std::string file = (root / "paths").string();
     const std::string directory = (root / "paths.d").string();
     auto setup = [&] { cjsh_env::setup_path_variables(file, directory); };
+    bool ok = test_path_display_formatting(root, counts);
     // Run first: g_user_home_path() keeps the first value that it finds.
-    bool ok = test_home_lookup_without_home();
+    ok = test_home_lookup_without_home() && ok;
 
     (void)unsetenv("PATH");
     setup();

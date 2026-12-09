@@ -101,6 +101,7 @@ Omitting the filename gives status 2.
 Use `printf -- FORMAT` to end option parsing. The `%c` conversion prints the first character of its operand.
 For `%s`, `printf` ignores the `0` flag and pads the field with spaces.
 For numeric conversions, `printf` treats a lone single or double quote as zero.
+Numbered arguments can supply both width and precision. For example, `printf '[%3$*1$.*2$s]' 6 2 abcdef` prints `[    ab]`.
 
 In both dialects, `read -d` accepts a single-byte delimiter. An empty delimiter argument selects the NUL byte.
 For example, `IFS= read -r -d '' path` reads one NUL-terminated pathname, including any embedded newlines.
@@ -240,6 +241,7 @@ the same name until the declaring function returns.
   coprocess closes the parent's previous coprocess descriptors.
 - Associative-array enumeration is deterministic and key-sorted in CJSH. Scripts should not depend
   on Bash or Zsh producing the same enumeration order.
+- Assigning `"${map[*]}"` to a variable preserves separators for empty associative-array values.
 - cjsh supports its native dialect and strict POSIX mode. It does not provide a Bash
   compatibility mode. The `shopt` registry is deliberately limited; unknown options fail.
 - Native `printf -v NAME` assigns formatted text to a variable. Native `read -a NAME` assigns fields to an array.

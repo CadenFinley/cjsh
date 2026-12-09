@@ -30,9 +30,17 @@
 #ifndef _POSIX_C_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #endif
+#if defined(__APPLE__) && !defined(_DARWIN_C_SOURCE)
+#define _DARWIN_C_SOURCE
+#endif
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
 
+#include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <pwd.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -46,6 +54,14 @@ static uid_t injected_geteuid(void) {
 }
 static gid_t injected_getegid(void) {
     return getgid() + (getenv("CJSH_TEST_GID_MISMATCH") != NULL ? 1 : 0);
+}
+static struct passwd* injected_getpwuid(uid_t uid) {
+    if (getenv("CJSH_TEST_NO_ACCOUNT_HOME") != NULL) {
+        return NULL;
+    }
+    struct passwd* (*real_getpwuid)(uid_t) =
+        (struct passwd * (*)(uid_t)) dlsym(RTLD_NEXT, "getpwuid");
+    return real_getpwuid == NULL ? NULL : real_getpwuid(uid);
 }
 static const char* prepare_open_path(const char* path) {
     const char* profile = getenv("CJSH_TEST_SYSTEM_PROFILE");
@@ -117,6 +133,7 @@ static int injected_open(const char* path, int flags, ...) {
         (const void*)&replacement, (const void*)&replacee};
 INTERPOSE(injected_geteuid, geteuid)
 INTERPOSE(injected_getegid, getegid)
+INTERPOSE(injected_getpwuid, getpwuid)
 INTERPOSE(injected_fopen, fopen)
 INTERPOSE(injected_open, open)
 #else
@@ -139,6 +156,9 @@ uid_t geteuid(void) {
 }
 gid_t getegid(void) {
     return injected_getegid();
+}
+struct passwd* getpwuid(uid_t uid) {
+    return injected_getpwuid(uid);
 }
 FILE* fopen64(const char* path, const char* mode) {
     return injected_fopen(path, mode);

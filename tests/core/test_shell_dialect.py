@@ -99,6 +99,9 @@ def main():
     native("posix restores extglob", 'shopt -s extglob; cjshopt dialect posix; cjshopt dialect cjsh; shopt -q extglob', "")
     native("posix startup restores environment", 'cjshopt dialect cjsh; echo "${POSIXLY_CORRECT-unset}"', "unset\n", flags=("--posix",))
     native("posix runtime restores variable", 'POSIXLY_CORRECT=original; cjshopt dialect posix; echo "$POSIXLY_CORRECT"; cjshopt dialect cjsh; echo "$POSIXLY_CORRECT"', "1\noriginal\n")
+    native("child inherits restored POSIXLY_CORRECT",
+           "export POSIXLY_CORRECT=original; cjshopt dialect posix; printenv POSIXLY_CORRECT; "
+           "cjshopt dialect cjsh; printenv POSIXLY_CORRECT", "1\noriginal\n")
     native("posix rejects shopt listing flag", ':', "", 2, flags=("--posix", "-O"))
     native("explicit shopt persists", 'shopt -s expand_aliases; cjshopt dialect posix; cjshopt dialect cjsh; shopt -q expand_aliases', "")
     native("native autocd default", 'shopt -q autocd', "")

@@ -159,6 +159,10 @@ run_expect_output "declare appends associative elements without losing a scalar 
     'a=original; declare -A "a+=" "(" "[key]=added" ")"; printf "%s|%s" "${a[0]}" "${a[key]}"' \
     'original|added'
 
+run_expect_output "a joined associative array preserves empty values" \
+    'declare -A a=([a]="" [b]=word [c]=""); joined="${a[*]}"; printf "<%s>" "$joined"' \
+    '< word >'
+
 run_expect_output "declare prints scalar values with reusable quoting" \
     "declare text=\"one'two\"; saved=\$(declare -p text); unset text; eval \"\$saved\"; printf '%s' \"\$text\"" \
     "one'two"

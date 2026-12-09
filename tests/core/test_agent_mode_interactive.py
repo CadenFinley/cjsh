@@ -107,6 +107,8 @@ class Session:
         no_color: bool = False,
         stdout_fd: int | None = None,
         columns: int = 240,
+        term: str = "xterm-256color",
+        colorterm: str | None = "truecolor",
     ) -> None:
         self.master_fd, slave_fd = os.openpty()
         # The default width keeps long executor paths on one row for style checks.
@@ -114,8 +116,11 @@ class Session:
         flags = fcntl.fcntl(self.master_fd, fcntl.F_GETFL)
         fcntl.fcntl(self.master_fd, fcntl.F_SETFL, flags | os.O_NONBLOCK)
         env = os.environ.copy()
-        env["TERM"] = "xterm-256color"
-        env["COLORTERM"] = "truecolor"
+        env["TERM"] = term
+        if colorterm is None:
+            env.pop("COLORTERM", None)
+        else:
+            env["COLORTERM"] = colorterm
         env.pop("NO_COLOR", None)
         if no_color:
             env["NO_COLOR"] = "1"
@@ -541,7 +546,7 @@ def main() -> int:
             typeahead_start = len(session.output)
             session.enter_text(b":typeahead wait")
             session.wait_for_normalized(b"Running [0s]:", start=typeahead_start)
-            session.write(f"echo TYPEAHEAD-OK > {typeahead_result}\r".encode())
+            session.write(b"echo TYPEAHEAD-OK > typed.tmp && mv typed.tmp ../typeahead-result\r")
             session.wait_for_file(typeahead_result)
             with open(typeahead_result, encoding="utf-8") as typed:
                 if typed.read() != "TYPEAHEAD-OK\n":

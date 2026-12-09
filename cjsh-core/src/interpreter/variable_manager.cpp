@@ -998,11 +998,13 @@ std::string VariableManager::join_array_keys(const IndexedArray& array) const {
 
 std::string VariableManager::join_associative_values(const AssociativeArray& array) const {
     std::string joined;
+    bool first = true;
     for (const auto& [_, value] : array) {
-        if (!joined.empty()) {
+        if (!first) {
             joined.push_back(' ');
         }
         joined += value;
+        first = false;
     }
     return joined;
 }

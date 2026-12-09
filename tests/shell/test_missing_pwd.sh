@@ -89,6 +89,13 @@ scenario_pwd_only() {
     fi
 }
 
+scenario_pwd_without_saved_path() (
+    fallback_home=$(mktemp -d) || exit 1
+    trap 'rm -rf "$fallback_home"' EXIT
+    output=$(HOME="$fallback_home" "$CJSH_PATH" --no-config -c 'unset PWD; pwd -P') || exit 1
+    [ "$output" = "$fallback_home" ]
+)
+
 test_noninteractive_command_after_cwd_removal() {
     TEST_NAME="non-interactive command still runs after cwd deletion"
 
@@ -140,6 +147,7 @@ test_logical_pwd_fallback() (
         PWD=$LOGICAL
         pwd -L
         pwd -P
+        pwd --physical --logical --
         PWD=$LOGICAL/.
         pwd -L
         PWD=relative
@@ -147,7 +155,7 @@ test_logical_pwd_fallback() (
         unset PWD
         pwd -L
     ') || exit 1
-    expected=$(printf '%s\n' "$logical" "$physical" "$physical" "$physical" "$physical")
+    expected=$(printf '%s\n' "$logical" "$physical" "$logical" "$physical" "$physical" "$physical")
     [ "$actual" = "$expected" ]
 )
 
@@ -155,6 +163,11 @@ if ensure_cjsh_available; then
     test_noninteractive_command_after_cwd_removal
     test_change_directory_and_pwd_after_cwd_removal
     test_pwd_in_deleted_dir
+    if run_in_deleted_directory scenario_pwd_without_saved_path; then
+        pass_test "pwd uses HOME when both the directory and PWD are missing"
+    else
+        fail_test "pwd uses HOME when both the directory and PWD are missing"
+    fi
     if test_logical_pwd_fallback; then
         pass_test "pwd validates the logical path"
     else

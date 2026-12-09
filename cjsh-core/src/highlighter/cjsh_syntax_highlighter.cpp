@@ -659,10 +659,6 @@ void SyntaxHighlighter::highlight(ic_highlight_env_t* henv, const char* input, v
     const std::string sanitized_input =
         command_analysis::sanitize_input_for_analysis(input_view, quotes, &comment_ranges);
 
-    if (config::history_expansion_enabled) {
-        highlight_history_expansions(henv, input, quotes, len);
-    }
-
     const auto& comparison_ops = token_constants::comparison_operators();
     HighlightPathContext paths;
     // Bound the cost of an unsuccessful scan by the amount of input, and build
@@ -728,6 +724,10 @@ void SyntaxHighlighter::highlight(ic_highlight_env_t* henv, const char* input, v
             }
         },
         &quotes);
+
+    if (config::history_expansion_enabled) {
+        highlight_history_expansions(henv, input, quotes, len);
+    }
 
     size_t scan_start = 0;
     for (const auto& range : comment_ranges) {

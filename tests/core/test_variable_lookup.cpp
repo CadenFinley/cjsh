@@ -33,6 +33,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -44,6 +45,7 @@
 #include "shell.h"
 #include "shell_env.h"
 #include "test_support.h"
+#include "variable_expander.h"
 #include "variable_manager.h"
 
 std::unique_ptr<Shell> shell;
@@ -110,10 +112,53 @@ bool test_parser_parameter_operator_routing() {
     expand("${__route_value:1:2}", "bc", "parser routes native substring expansion");
     expand("${__route_value/bc/X}", "aXdef", "parser routes native replacement expansion");
 
-    std::string arithmetic = "$((1 / 0))";
-    shell->get_parser()->expand_env_vars(arithmetic);
-    ok = expect(arithmetic == "$((1 / 0))", "failed arithmetic preserves its full source") && ok;
+    expand("$((1 / 0))", "$((1 / 0))", "failed arithmetic preserves its full source");
+    expand("$((1 + ((2 * 3))))", "7", "nested parentheses retain their arithmetic grouping");
+    expand("prefix$((2 + 3)", "prefix$((2 + 3)", "unfinished arithmetic preserves its source");
     return ok;
+}
+
+bool test_expansion_before_shell_startup() {
+    const std::unordered_map<std::string, std::string> env = {{"__cjsh_fallback", "saved"},
+                                                              {"7", "seven"}};
+    VariableExpander expander(nullptr, env);
+    setenv("__cjsh_startup_env", "process", 1);
+    bool ok = true;
+    auto check = [&](std::string word, const std::string& expected) {
+        const auto input = word;
+        expander.expand_env_vars(word);
+        ok = expect(word == expected, ("startup expansion of " + input).c_str()) && ok;
+    };
+    check("${__cjsh_startup_env}", "process");
+    check("$__cjsh_fallback$__cjsh_startup_env", "savedprocess");
+    check(R"(\$__cjsh_fallback)", "$__cjsh_fallback");
+    check("${__cjsh_startup_env:-unused}", "process");
+    check("${__cjsh_startup_env-unused}", "process");
+    check("${__cjsh_missing:-$__cjsh_fallback}", "saved");
+    check("${__cjsh_missing-$__cjsh_fallback}", "saved");
+    check("${__cjsh_missing:1}", "");
+    check("$7/$8", "seven/");
+    unsetenv("__cjsh_startup_env");
+    return ok;
+}
+
+bool test_prompt_literals_in_expansions() {
+    PromptLiterals literals("");
+    std::string expr = "$((1 / ";
+    literals.append(expr, "$denominator");
+    expr += "))";
+    shell->get_parser()->expand_env_vars(expr, &literals);
+    bool ok = expect(expr == "$((1 / $denominator))",
+                     "invalid arithmetic restores the original prompt literal");
+
+    cjsh_env::set_shell_variable_value("__cjsh_prefix", "prefix");
+    std::string prompt = "$__cjsh_prefix";
+    literals.append(prompt, "$__cjsh_prefix");
+    shell->get_parser()->expand_env_vars(prompt, &literals);
+    cjsh_env::unset_shell_variable_value("__cjsh_prefix");
+    return expect(prompt == "prefix$__cjsh_prefix",
+                  "a literal ends the preceding parameter and preserves its own dollar sign") &&
+           ok;
 }
 
 bool test_scalar_and_nameref_transitions() {
@@ -211,6 +256,15 @@ bool test_variable_presence_and_scope() {
     check("__lookup_assoc[label]", "", true);
     check("__lookup_assoc[other]", "value", true);
     check("__lookup_assoc[missing]", "", false);
+    check("__lookup_assoc[*]", " value", true);
+    ok = expect(variables.get_array_keys("__lookup_array[@]") == "2 5" &&
+                    variables.get_array_keys("__lookup_empty[*]").empty(),
+                "sparse and empty arrays enumerate their assigned indices") &&
+         ok;
+    ok = expect(variables.get_array_keys("__lookup_assoc[*]") == "label other" &&
+                    variables.get_array_keys("__lookup_scalar[@]") == "0",
+                "associative arrays and scalars enumerate their keys") &&
+         ok;
     variables.set_environment_variable("__lookup_key", "other");
     check("__lookup_assoc[$__lookup_key]", "value", true);
     ok = expect(variables.set_nameref("__lookup_ref", "__lookup_array", true), "create nameref") &&
@@ -225,16 +279,25 @@ bool test_variable_presence_and_scope() {
                 "create local array") &&
          ok;
     check("__lookup_ref[1]", "local", true);
-    check("__lookup_ref[5]", "", false);
-    variables.set_local_variable("__lookup_assoc", "");
-    ok = expect(variables.assign_associative_literal("__lookup_assoc", {"[label]=local"}),
-                "create local associative array") &&
+    ok = expect(variables.get_array_keys("__lookup_ref[@]") == "1",
+                "a nameref enumerates the array in the current scope") &&
          ok;
+    check("__lookup_ref[5]", "", false);
+    ok = expect(variables.assign_global_variable("__lookup_array[5]", "-global", true),
+                "append to a global element while a local array shadows it") &&
+         ok;
+    variables.set_local_variable("__lookup_assoc", "scalar");
+    ok = expect(variables.set_nameref("__lookup_local_ref", "__lookup_assoc") &&
+                    variables.assign_associative_literal("__lookup_local_ref", {"[label]=local"},
+                                                         true),
+                "append through a local reference to convert its target to an associative array") &&
+         ok;
+    check("__lookup_assoc[0]", "scalar", true);
     check("__lookup_assoc[label]", "local", true);
     check("__lookup_assoc[other]", "", false);
     variables.pop_scope();
     check("__lookup_scalar", "outer", true);
-    check("__lookup_ref[5]", "five", true);
+    check("__lookup_ref[5]", "five-global", true);
     check("__lookup_assoc[other]", "value", true);
 
     flags::set_positional_parameters({"", "second"});
@@ -679,6 +742,7 @@ int main() {
     cjsh_env::reset_shell_state();
     config::interactive_mode = false;
     config::force_interactive = false;
+    const bool startup_ok = test_expansion_before_shell_startup();
     shell = std::make_unique<Shell>();
     shell->set_interactive_mode(false);
     const bool transitions_ok = test_scalar_and_nameref_transitions();
@@ -688,14 +752,16 @@ int main() {
     const bool removal_ok = test_literal_pattern_removal();
     const bool import_ok = test_environment_import();
     const bool routing_ok = test_parser_parameter_operator_routing();
+    const bool literals_ok = test_prompt_literals_in_expansions();
     const bool pattern_ok = test_pattern_matching();
     const bool endpoints_ok = test_pattern_endpoints_and_expansion();
     const bool frontiers_ok = test_extended_pattern_frontiers();
     shell.reset();
     if (!lookup_ok || !expansion_ok || !replacement_ok || !removal_ok || !import_ok ||
-        !pattern_ok || !transitions_ok || !endpoints_ok || !frontiers_ok || !routing_ok) {
+        !pattern_ok || !transitions_ok || !endpoints_ok || !frontiers_ok || !routing_ok ||
+        !literals_ok || !startup_ok) {
         return 1;
     }
-    std::puts("All 10 variable lookup and expansion tests passed");
+    std::puts("All 12 variable lookup and expansion tests passed");
     return 0;
 }

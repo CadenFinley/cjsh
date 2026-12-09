@@ -37,8 +37,10 @@
 #include <cstdlib>
 #include <cstring>
 #include <cwchar>
+#include <optional>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "error_out.h"
@@ -340,76 +342,20 @@ static void printf_value(const std::string& fmt, T value) {
 #endif
 }
 
-static void print_direc(const char* start, char conversion, bool have_field_width, int field_width,
-                        bool have_precision, int precision, const char* argument) {
+static void print_direc(std::string_view flags, char conversion, std::optional<int> field_width,
+                        std::optional<int> precision, const char* argument) {
     std::ostringstream fmt;
-    const char* p = start;
-
     fmt << "%";
-    ++p;
-
-    // skip an n$ argument position. C printf must not read it as a field width.
-    const char* digits_end = p;
-    while (*digits_end >= '0' && *digits_end <= '9') {
-        ++digits_end;
-    }
-    if (digits_end > p && *digits_end == '$') {
-        p = digits_end + 1;
-    }
-
-    while (*p && strchr("-+ #0'", *p)) {
-        if (*p != '0' || conversion != 's') {
-            fmt << *p;
-        }
-        ++p;
-    }
-
-    if (have_field_width) {
-        fmt << field_width;
-
-        if (*p == '*') {
-            ++p;
-        } else {
-            while (*p && *p >= '0' && *p <= '9') {
-                ++p;
-            }
-        }
-    } else {
-        while (*p && *p >= '0' && *p <= '9') {
-            fmt << *p++;
+    for (char flag : flags) {
+        if (flag != '0' || conversion != 's') {
+            fmt << flag;
         }
     }
-
-    if (*p == '.') {
-        if (have_precision) {
-            fmt << "." << precision;
-            ++p;
-
-            if (*p == '*') {
-                ++p;
-            } else {
-                while (*p && *p >= '0' && *p <= '9') {
-                    ++p;
-                }
-            }
-        } else if (p[1] == '*') {
-            p += 2;  // a negative * precision counts as omitted
-            while (*p && *p >= '0' && *p <= '9') {
-                ++p;
-            }
-            if (*p == '$') {
-                ++p;
-            }
-        } else {
-            fmt << *p++;
-            while (*p && *p >= '0' && *p <= '9') {
-                fmt << *p++;
-            }
-        }
+    if (field_width) {
+        fmt << *field_width;
     }
-
-    while (*p && strchr("hlLjzt", *p)) {
-        ++p;
+    if (precision) {
+        fmt << "." << *precision;
     }
 
     switch (conversion) {
@@ -544,18 +490,11 @@ static int print_formatted(const char* format, int argc, char** argv) {
     ac.curr_arg = ac.curr_s_arg = ac.end_arg = ac.direc_arg = -1;
     ac.error = false;
     ac.error_msg.clear();
-    const char* direc_start;
-    bool have_field_width;
-    int field_width = 0;
-    bool have_precision;
-    int precision = 0;
     bool ok[256] = {false};
 
     for (ac.f = format; *ac.f && !output_stopped; ac.f++) {
         if (*ac.f == '%') {
-            direc_start = ac.f;
             ac.f++;
-            have_field_width = have_precision = false;
 
             if (*ac.f == '%') {
                 (void)printf_putchar('%');
@@ -600,6 +539,7 @@ static int print_formatted(const char* format, int argc, char** argv) {
                 ok['g'] = ok['G'] = ok['i'] = ok['o'] = ok['s'] = ok['u'] = ok['x'] = ok['X'] =
                     true;
 
+            const char* flags_start = ac.f;
             while (*ac.f && strchr("-+ #0'", *ac.f)) {
                 switch (*ac.f) {
                     case '\'':
@@ -616,6 +556,8 @@ static int print_formatted(const char* format, int argc, char** argv) {
                 ac.f++;
             }
 
+            const std::string_view flags(flags_start, static_cast<size_t>(ac.f - flags_start));
+            std::optional<int> field_width;
             if (*ac.f == '*') {
                 ac.f++;
                 ac = get_curr_arg(1, ac);
@@ -633,7 +575,6 @@ static int print_formatted(const char* format, int argc, char** argv) {
                     return -1;
                 }
                 field_width = static_cast<int>(width_value);
-                have_field_width = true;
             } else {
                 const char* width_start = ac.f;
                 long long literal_width = 0;
@@ -649,13 +590,16 @@ static int print_formatted(const char* format, int argc, char** argv) {
                     }
                     ++ac.f;
                 }
-                if ((ac.f > width_start) &&
-                    (width_overflow || literal_width > kMaxPrintfFieldWidth)) {
+                if (width_overflow) {
                     report_format_error("field width too large");
                     return -1;
                 }
+                if (ac.f != width_start) {
+                    field_width = static_cast<int>(literal_width);
+                }
             }
 
+            std::optional<int> precision;
             if (*ac.f == '.') {
                 ok['c'] = false;
                 ac.f++;
@@ -669,18 +613,15 @@ static int print_formatted(const char* format, int argc, char** argv) {
                     long long precision_value = 0;
                     if (ac.curr_arg >= 0 && ac.curr_arg < argc) {
                         precision_value = vstrtoimax(argv[ac.curr_arg]);
-                        if (precision_value < 0) {
-                            precision_value = -1;
-                        }
                     }
-                    if (precision_value >= 0 && precision_value > kMaxPrintfPrecision) {
+                    if (precision_value > kMaxPrintfPrecision) {
                         report_format_error("precision too large");
                         return -1;
                     }
-                    precision = static_cast<int>(precision_value);
-                    have_precision = precision_value >= 0;
+                    if (precision_value >= 0) {
+                        precision = static_cast<int>(precision_value);
+                    }
                 } else {
-                    const char* precision_start = ac.f;
                     long long literal_precision = 0;
                     bool precision_overflow = false;
                     while (std::isdigit(static_cast<unsigned char>(*ac.f)) != 0) {
@@ -694,11 +635,11 @@ static int print_formatted(const char* format, int argc, char** argv) {
                         }
                         ++ac.f;
                     }
-                    if ((ac.f > precision_start) &&
-                        (precision_overflow || literal_precision > kMaxPrintfPrecision)) {
+                    if (precision_overflow) {
                         report_format_error("precision too large");
                         return -1;
                     }
+                    precision = static_cast<int>(literal_precision);
                 }
             }
 
@@ -721,8 +662,7 @@ static int print_formatted(const char* format, int argc, char** argv) {
                 return -1;
             }
 
-            print_direc(direc_start, static_cast<char>(conversion), have_field_width, field_width,
-                        have_precision, precision,
+            print_direc(flags, static_cast<char>(conversion), field_width, precision,
                         ac.curr_arg >= 0 && ac.curr_arg < argc ? argv[ac.curr_arg] : nullptr);
 
         } else if (*ac.f == '\\') {

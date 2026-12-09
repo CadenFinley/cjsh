@@ -113,6 +113,8 @@ cjshopt hint-delay <milliseconds|status>
 ## History
 
 The default history file is `~/.cache/cjsh/history.txt`. Each entry records its exit status and duration.
+If the shell cannot allocate memory for a history update, it retains the previous file.
+If a saved command contains an invalid escape, cjsh skips that command and reads the next record.
 Set `HISTFILE` to select a file when `CJSH_HISTORY_FILE` is unset.
 Set `HISTSIZE` to limit the number of entries. A value of zero disables history storage.
 
@@ -130,6 +132,9 @@ The editor suppresses duplicate entries by default. Set `HISTCONTROL` to change 
 
 Press `Ctrl+R` or `Ctrl+S` to open fuzzy history search. Type to filter, use `Up`/`Down` to select,
 then press `Enter` to run the command or `Tab` to load it for editing. `Esc` cancels.
+
+Use `tag::ci` to match entries whose `tag` metadata equals `ci`.
+While you type `tag::`, history search continues to match the other words in your query.
 
 History search truncates commands that exceed one row by default. Run `cjshopt history-preview 3`
 to show up to three terminal rows of the selected command. Use `off` to disable the preview.

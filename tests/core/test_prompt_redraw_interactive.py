@@ -26,6 +26,7 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
+import re
 import shlex
 import socket
 import sys
@@ -175,6 +176,12 @@ def check_default_terminal_title_tracks_directory(binary: str, root: Path) -> No
         start = len(session.output)
         session.run_command(f"cd {shlex.quote(str(subdirectory))}".encode())
         session.wait_for(f"\x1b]0;cjsh - {subdirectory}\x07".encode(), start=start)
+        start = len(session.output)
+        session.run_command(b"TWINPROMPT='build session'")
+        session.wait_for(b"\x1b]0;build session\x07", start=start)
+        start = len(session.output)
+        session.run_command(b"unset TWINPROMPT PWD")
+        session.wait_for(f"\x1b]0;cjsh - {subdirectory}\x07".encode(), start=start)
     finally:
         session.close()
 
@@ -184,6 +191,30 @@ class PromptRedrawTests(unittest.TestCase):
         directory = tempfile.TemporaryDirectory(prefix="cjsh-redraw-")
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
+
+    def test_default_prompt_respects_terminal_color_capabilities(self):
+        cases = (
+            ("xterm-256color", None, False, True),
+            ("xterm-nocolor", None, False, False),
+            ("xterm-256color", None, True, False),
+            ("xterm-256color", "monochrome", False, False),
+        )
+        color_code = re.compile(rb"\x1b\[(?:3[0-7]|9[0-7]|38;[^m]*|38:[^m]*)m")
+        for term, colorterm, no_color, expected_color in cases:
+            with self.subTest(term=term, colorterm=colorterm, no_color=no_color):
+                home = self.root / f"home-{term}-{colorterm}-{no_color}"
+                home.mkdir()
+                session = Session(
+                    self.binary, str(home), cwd=str(home), prompt_vars=True,
+                    no_color=no_color, term=term, colorterm=colorterm,
+                )
+                try:
+                    session.wait_for(PROMPT_INPUT_START)
+                    prompt_output = bytes(session.output)
+                    self.assertEqual(color_code.search(prompt_output) is not None,
+                                     expected_color, prompt_output)
+                finally:
+                    session.close()
 
     def test_clean_git_prompt(self):
         check_git_prompt(self.binary, self.root, dirty=False)

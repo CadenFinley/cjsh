@@ -66,16 +66,17 @@ ic_private void editstate_done(alloc_t* mem, editstate_t** es) {
     *es = NULL;
 }
 
-ic_private bool editstate_capture(alloc_t* mem, editstate_t** es, const char* input, ssize_t pos) {
-    const ssize_t len = (input == NULL ? 0 : ic_strlen(input));
+ic_private bool editstate_capture(alloc_t* mem, editstate_t** es, const char* input, ssize_t len,
+                                  ssize_t pos) {
+    const ssize_t maxsize = (ssize_t)(SIZE_MAX / 2);
+    // The buffer needs one additional byte for its terminator.
+    if (len < 0 || len == maxsize || (input == NULL && len != 0)) {
+        return false;
+    }
     if (input == NULL) {
         input = "";
     }
     editstate_t* previous = *es;
-    const ssize_t maxsize = (ssize_t)(SIZE_MAX / 2);
-    if (len < 0 || len == maxsize) {
-        return false;  // the buffer capacity must also include a terminator
-    }
     ssize_t prefix = 0;
     ssize_t suffix = 0;
     if (previous != NULL) {

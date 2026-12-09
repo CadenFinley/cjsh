@@ -43,7 +43,7 @@ concurrency:
 jobs:
   runtime-coverage:
     name: Runtime line coverage (macOS LLVM)
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 180
     steps:
       - name: Checkout repository
@@ -52,8 +52,15 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Check coverage report logic
-        run: python3 tests/coverage.py --self-test
+      - name: Install LLVM 23 for coverage
+        run: |
+          brew install llvm@23
+          echo "$(brew --prefix llvm@23)/bin" >> "$GITHUB_PATH"
+
+      - name: Check coverage accounting
+        run: |
+          python3 tests/coverage.py --self-test
+          python3 tests/tooling/test_coverage.py -v
 
       - name: Check the coverage floor against the base commit
         env:

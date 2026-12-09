@@ -57,6 +57,14 @@ expect_firstboot_error() {
     echo "PASS: firstboot reports $expected_error"
 }
 
+if HELP=$(HOME="$TEST_HOME" "$CJSH_PATH" --no-config -c 'firstboot --help') &&
+   printf '%s\n' "$HELP" | grep -qx 'Usage: firstboot' && [ ! -e "$MARKER_PATH" ]; then
+    echo "PASS: firstboot help preserves the missing marker"
+else
+    echo "FAIL: firstboot help or marker state"
+    exit 1
+fi
+
 expect_firstboot_error 2 "unexpected argument" "firstboot extra"
 touch "$TEST_HOME/.cache" || exit 1
 expect_firstboot_error 1 "failed to prepare first-boot directory" "firstboot"

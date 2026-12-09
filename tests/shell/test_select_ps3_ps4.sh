@@ -69,6 +69,14 @@ else
     fail_test "PS4 should expand prompt escapes, got: '$output'"
 fi
 
+account=$(id -un 2>/dev/null) || account=
+output=$("$CJSH_PATH" --no-config -c 'unset USER; PS4="\s/\u> "; set -x; echo hello' /test/bin/prompt-name 2>&1)
+if printf '%s\n' "$output" | grep -Fxq "prompt-name/$account> echo hello"; then
+    pass_test "PS4 uses the shell basename and the effective account"
+else
+    fail_test "unexpected shell name or account in PS4 output '$output'"
+fi
+
 output=$("$CJSH_PATH" -c 'TRACE_PREFIX=TRACE; PS4="${TRACE_PREFIX}> "; set -x; echo hello' 2>&1)
 if echo "$output" | grep -q '^TRACE> echo hello$'; then
     pass_test "PS4 expands shell variables at trace time"
@@ -80,6 +88,42 @@ fi
 # name before variable expansion, so a directory named `$NAME` showed NAME's value.
 PS4_DIR=$(mktemp -d)
 PS4_DIR=$(cd "$PS4_DIR" && pwd -P)
+mkdir -p "$PS4_DIR/repository/.git" "$PS4_DIR/repository/checkout" "$PS4_DIR/git-data"
+printf 'ref: refs/heads/parent\n' > "$PS4_DIR/repository/.git/HEAD"
+gitfile="$PS4_DIR/repository/checkout/.git"
+check_git_trace() {
+    output=$(cd "$PS4_DIR/repository/checkout" &&
+        PATH="$PS4_DIR/git-data" PS4='<\g> ' "$CJSH_PATH" --no-config -c 'set -x; :' 2>&1)
+    if [ "$?" -eq 0 ] && [ "$output" = "<$1> :" ]; then
+        pass_test "$2"
+    else
+        fail_test "$2 (got '$output')"
+    fi
+}
+printf 'gitdir: %s\n' "$PS4_DIR/git-data" > "$gitfile"
+printf 'ref: refs/heads/topic\n' > "$PS4_DIR/git-data/HEAD"
+check_git_trace 'git:(topic) ' 'PS4 reads an absolute worktree reference'
+printf 'gitdir: ../../git-data\n' > "$gitfile"
+printf 'fedcba9876543210\n' > "$PS4_DIR/git-data/HEAD"
+check_git_trace 'git:(fedcba9) ' 'PS4 abbreviates a detached HEAD through a relative worktree reference'
+printf 'ref: HEAD\n' > "$PS4_DIR/git-data/HEAD"
+check_git_trace 'git:(HEAD) ' 'PS4 preserves a reference without a directory prefix'
+printf '\n' > "$PS4_DIR/git-data/HEAD"
+check_git_trace '' 'PS4 omits the Git segment for an empty HEAD'
+rm "$PS4_DIR/git-data/HEAD"
+check_git_trace '' 'PS4 omits the Git segment for a missing HEAD'
+for malformed in 'gitdir:   ' 'unrecognized'; do
+    printf '%s\n' "$malformed" > "$gitfile"
+    check_git_trace 'git:(parent) ' 'PS4 searches the parent for a repository after an invalid worktree reference'
+done
+mkdir -p "$PS4_DIR/.hidden/child"
+output=$(cd "$PS4_DIR/.hidden/child" &&
+    HOME="$PS4_DIR" PS4='<\p|\l> ' "$CJSH_PATH" --no-config -c 'set -x; :' </dev/null 2>&1)
+if [ "$output" = '<~/.h/child|> :' ]; then
+    pass_test 'PS4 abbreviates hidden directories and omits the terminal name for a file'
+else
+    fail_test "Unexpected abbreviated path or terminal name in '$output'"
+fi
 mkdir "$PS4_DIR/\$PS4_MARK"
 output=$(cd "$PS4_DIR/\$PS4_MARK" &&
     PS4_MARK=EXPANDED "$CJSH_PATH" -c 'PS4="${PS4_MARK} \W> "; set -x; : hello' 2>&1)

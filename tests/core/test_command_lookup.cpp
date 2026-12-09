@@ -88,6 +88,26 @@ bool suggests(const std::string& query, const std::string& command) {
            suggestions.end();
 }
 
+bool test_invocation_name() {
+    using cjsh_filesystem::resolve_cjsh_argv0;
+    bool ok = expect(resolve_cjsh_argv0({"-sh"}, "/bin/cjsh") == "sh",
+                     "a login shell preserves its invocation name");
+    ok = expect(resolve_cjsh_argv0({"-/bin/sh"}, "/bin/cjsh") == "sh",
+                "a login shell removes directories from its invocation name") &&
+         ok;
+    ok = expect(resolve_cjsh_argv0({"-"}, "/bin/sh") == "sh",
+                "an empty login name uses the executable name") &&
+         ok;
+    ok = expect(resolve_cjsh_argv0({}, "/") == "cjsh",
+                "an executable path without a filename uses the default name") &&
+         ok;
+    const fs::path running_image = cjsh_filesystem::resolve_cjsh_executable_path();
+    return expect(resolve_cjsh_argv0() ==
+                      (running_image.empty() ? "cjsh" : running_image.filename().string()),
+                  "missing startup arguments use the running executable name") &&
+           ok;
+}
+
 bool test_suggestions(const fs::path& root) {
     executable(root / "lookuptool");
     executable(root / "unrelated-executable-in-path");
@@ -237,6 +257,21 @@ bool test_status_lookup_scope(const fs::path& root) {
     message = status_line::create_below_syntax_message("lookupnew ", nullptr);
     ok = expect(!message || std::string(message).find("Unknown command") == std::string::npos,
                 "status analysis recognizes new commands after a prompt refresh") &&
+         ok;
+
+    for (const char* name : {"statussuggesta", "statussuggestb", "statussuggestc"}) {
+        executable(root / name);
+    }
+    cjsh_filesystem::reset_interactive_path_cache();
+    status_line::clear_transient_status_message();
+    message = status_line::create_below_syntax_message("statussuggest ", nullptr);
+    const std::string formatted = message == nullptr ? std::string() : std::string(message);
+    ok = expect(formatted.find("Did you mean:") != std::string::npos &&
+                    formatted.find(", or ") != std::string::npos &&
+                    formatted.find("statussuggesta") != std::string::npos &&
+                    formatted.find("statussuggestb") != std::string::npos &&
+                    formatted.find("statussuggestc") != std::string::npos,
+                "three command suggestions use comma and final-or formatting") &&
          ok;
 
     // A user callback must run outside the advisory scope, even though built-in analysis uses it.
@@ -543,6 +578,7 @@ int main() {
     shell->set_interactive_mode(false);
     (void)cjsh_env::set_shell_variable_value("PATH", root.string());
 
+    const bool invocation = test_invocation_name();
     const bool suggestions = test_suggestions(root);
     const bool builtins = test_builtin_resolution(root);
     const bool default_path = test_default_path_queries(root);
@@ -554,9 +590,9 @@ int main() {
     shell.reset();
     fs::remove_all(root);
     if (!(suggestions && builtins && default_path && status && case_status && function_status &&
-          cursor_path && shell_hints)) {
+          cursor_path && shell_hints && invocation)) {
         return 1;
     }
-    (void)std::printf("All 8 command lookup tests passed\n");
+    (void)std::printf("All 9 command lookup tests passed\n");
     return 0;
 }
