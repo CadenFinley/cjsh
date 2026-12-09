@@ -920,8 +920,8 @@ Menus shrink to fit the terminal and default to 15 content rows; adjust each men
 </span><span id="__span-6-5"><a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a>cjshopt<span class="w"> </span>menu-highlighting<span class="w"> </span>none<span class="p">|</span>single<span class="p">|</span>all<span class="p">|</span>reverse<span class="p">|</span>status
 </span><span id="__span-6-6"><a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a>cjshopt<span class="w"> </span>menu-controls<span class="w"> </span>on<span class="p">|</span>off<span class="p">|</span>status
 </span></code></pre></div>
-<p>Menus show key controls by default. Press <code>F4</code> to show or hide them for the current session.
-Use <code>cjshopt keybind set toggle-menu-controls &lt;key&gt;</code> to change the key.
+<p>Menus show key controls by default. Press <code>F1</code> to show or hide them for the current session.
+Use <code>cjshopt keybind set show-help &lt;key&gt;</code> to change the key for both menus and editor help.
 Add <code>cjshopt menu-controls off</code> to <code>~/.cjshrc</code> to hide the controls when the shell starts.</p>
 <h3 id="passive-suggestions">Passive suggestions</h3>
 <p><code>cjshopt completion-auto-menu on</code> shows an unselected list while you type. The list does not extend
@@ -961,7 +961,7 @@ is wrong, delete it to force a rescrape on the next <code>Tab</code>.</p>
 The editor shows fewer menu entries when it needs space for the status.</p>
 <p><code>status-line-callback</code> lets a shell function write the status row. The function receives the buffer
 as <code>$1</code> and in <code>CJSH_STATUS_INPUT</code>, and sets <code>CJSH_STATUS_OUTPUT</code> to the text to display.</p>
-<p>Press <code>F1</code> for the full cheat sheet at any time.</p>
+<p>Press <code>F1</code> at the prompt to see the full cheat sheet.</p>
 <h2 id="mouse-support">Mouse support</h2>
 <p>Mouse handling has four modes:</p>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-10-1"><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a>cjshopt<span class="w"> </span>mouse-clicking<span class="w"> </span>all-off<span class="p">|</span>off<span class="p">|</span>simple<span class="p">|</span>smart<span class="p">|</span>status
