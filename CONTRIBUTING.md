@@ -116,7 +116,7 @@ Check all C/C++ sources and headers, including tests, from the repository root:
 
 ```bash
 cmake --preset release
-python3 tools/lint.py
+python3 tests/lint.py
 ```
 
 The script checks formatting and analyzes every compilation unit, its project
@@ -132,7 +132,7 @@ to analyze the debug configuration, and `--jobs 4` to limit parallel workers.
 
 ```bash
 brew install llvm
-python3 tools/lint.py \
+python3 tests/lint.py \
   --clang-format "$(brew --prefix llvm)/bin/clang-format" \
   --clang-tidy "$(brew --prefix llvm)/bin/clang-tidy"
 ```
@@ -199,7 +199,7 @@ When opening a pull request:
 Pull requests and pushes to `master` run the GitHub Actions workflows in `.github/workflows/`. Keep local verification aligned with the parts of CI your change is expected to affect.
 
 The **C/C++ Lint (LLVM 23)** job checks formatting and static analysis on macOS, using
-the same `tools/lint.py` command as local development. Any reported project warning,
+the same `tests/lint.py` command as local development. Any reported project warning,
 formatting violation, tool failure, or timeout fails the job. Linux portability is
 still exercised by the existing build/test jobs; this is not a Linux static-analysis run.
 Repository administrators should make the lint job and build/test jobs required checks

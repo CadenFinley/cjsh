@@ -41,7 +41,7 @@ import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
-SPEC = importlib.util.spec_from_file_location("cjsh_lint", ROOT / "tools/lint.py")
+SPEC = importlib.util.spec_from_file_location("cjsh_lint", ROOT / "tests/lint.py")
 lint = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(lint)
 

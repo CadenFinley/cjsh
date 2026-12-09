@@ -47,6 +47,8 @@ repository root after configuring and building a preset. See
 | `conformance/` | Oils and yash conformance ratchets, corpus check, crash matrix, and their pass lists |
 | `fuzz/` | Lexical parser and syntax-validation libFuzzer drivers and seed corpus; no command execution |
 | `tooling/` | Lint-driver behavior and release/archive/install license-notice checks |
+| `lint.py` | C/C++ formatting and static-analysis driver; its own behavior is tested in `tooling/` |
+| `coverage.py` | Runtime coverage measurement and floor enforcement for the `coverage` preset |
 | `test_history_expansion.cpp` | Focused history-expansion tests |
 
 The `time_startup_binaries.py` and `time_test_binaries.py` scripts are manual timing
@@ -182,7 +184,7 @@ cmake --fresh --preset coverage \
   -DCJSH_OILS_SPEC_DIR="$PWD/build/conformance/oils" \
   -DCJSH_YASH_SRC_DIR="$PWD/build/conformance/yash"
 cmake --build --preset coverage --parallel
-python3 tools/coverage.py
+python3 tests/coverage.py
 ```
 
 Use the paths to your local checkouts in the configure command.

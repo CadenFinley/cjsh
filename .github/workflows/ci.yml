@@ -59,7 +59,7 @@ jobs:
 
       - name: Check coverage accounting
         run: |
-          python3 tools/coverage.py --self-test
+          python3 tests/coverage.py --self-test
           python3 tests/tooling/test_coverage.py -v
 
       - name: Check the coverage floor against the base commit
@@ -87,7 +87,7 @@ jobs:
         run: cmake --build --preset coverage --parallel 4
 
       - name: Run tests and enforce runtime coverage
-        run: python3 tools/coverage.py
+        run: python3 tests/coverage.py
 
       - name: Save coverage report
         if: always()
@@ -135,7 +135,7 @@ jobs:
 
       - name: Check formatting and static analysis
         run: |
-          python3 tools/lint.py --jobs 4 \
+          python3 tests/lint.py --jobs 4 \
             --clang-format "$LLVM_PREFIX/bin/clang-format" \
             --clang-tidy "$LLVM_PREFIX/bin/clang-tidy"
 
