@@ -958,6 +958,7 @@ is wrong, delete it to force a rescrape on the next <code>Tab</code>.</p>
 </span><span id="__span-9-8"><a id="__codelineno-9-8" name="__codelineno-9-8" href="#__codelineno-9-8"></a>cjshopt<span class="w"> </span>status-line-callback<span class="w"> </span>&lt;<span class="k">function</span><span class="p">|</span>off<span class="p">|</span>status&gt;
 </span></code></pre></div>
 <p>Use <code>cjshopt status-line-under-menu on</code> to show the status below menus, including automatic completions.
+The editor hides the prompt shortcuts for completion, history search, and help while a menu is open.
 The editor shows fewer menu entries when it needs space for the status.</p>
 <p><code>status-line-callback</code> lets a shell function write the status row. The function receives the buffer
 as <code>$1</code> and in <code>CJSH_STATUS_INPUT</code>, and sets <code>CJSH_STATUS_OUTPUT</code> to the text to display.</p>
