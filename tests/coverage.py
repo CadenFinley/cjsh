@@ -88,6 +88,7 @@ def report() -> bool:
     print(result, flush=True)
     if summary_path := os.getenv("GITHUB_STEP_SUMMARY"):
         with Path(summary_path).open("a", encoding="utf-8") as step_summary:
+            print("### Measured runtime coverage\n", file=step_summary)
             print(result, file=step_summary)
     subprocess.run(
         [llvm_bin / "llvm-cov", "show", "-format=html", f"-output-dir={BUILD}/html", *sources],

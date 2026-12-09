@@ -67,14 +67,28 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before || 'origin/master' }}
         run: |
           file=tests/coverage-floor.txt
+          floor=$(cat "$file")
           if [[ "$BASE_SHA" =~ ^0+$ ]]; then BASE_SHA=origin/master; fi
           entry=$(git ls-tree "$BASE_SHA" -- "$file")
+          base_floor="None"
+          result="No base floor"
           if [[ -n "$entry" ]]; then
             previous=$(git show "$BASE_SHA:$file")
-            if [ "$(cat "$file")" -lt "$previous" ]; then
-              echo "::error::The coverage floor must be at least $previous%."
-              exit 1
+            base_floor="$previous%"
+            result="Passed"
+            if [ "$floor" -lt "$previous" ]; then
+              result="Failed"
             fi
+          fi
+          {
+            printf '### Coverage floor ratchet\n\n'
+            printf '| Base floor | Configured floor | Result |\n'
+            printf '| ---: | ---: | :--- |\n'
+            printf '| %s | %s%% | %s |\n' "$base_floor" "$floor" "$result"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$result" = Failed ]]; then
+            echo "::error::The coverage floor must be at least $previous%."
+            exit 1
           fi
 
       - name: Prepare pinned conformance suites
