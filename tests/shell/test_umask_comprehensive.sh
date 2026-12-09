@@ -212,6 +212,25 @@ else
     fail_test "umask chained operators (got '$OUT')"
 fi
 
+for dialect in native posix; do
+    set --
+    if [ "$dialect" = posix ]; then
+        set -- --posix
+    fi
+    if OUT=$("$CJSH_PATH" "$@" --no-config -c '
+        umask 0177 && umask g=u,o=g && umask &&
+        umask 0177 && umask g+u,o+rwx-u && umask u=o && umask || exit 1
+        if umask g=u,o=gr 2>/dev/null; then exit 1; fi
+        umask
+    ' 2>&1) && [ "$OUT" = "0111
+0616
+0616" ]; then
+        pass_test "umask copies permissions in $dialect mode"
+    else
+        fail_test "umask permission copies in $dialect mode (got '$OUT')"
+    fi
+done
+
 "$CJSH_PATH" -c "umask u=r," >/dev/null 2>&1
 if [ $? -ne 0 ]; then
     pass_test "umask rejects a trailing comma"

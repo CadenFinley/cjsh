@@ -38,6 +38,7 @@
 #include <iostream>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "error_out.h"
@@ -114,8 +115,8 @@ bool parse_octal_mode(const std::string& str, mode_t& result) {
 }
 
 bool parse_symbolic_mode(const std::string& str, mode_t current_mask, mode_t& result) {
-    mode_t perms = (~current_mask) & 0777;
-    mode_t new_perms = perms;
+    mode_t new_perms = (~current_mask) & 0777;
+    constexpr std::string_view copy_sources = "ogu";
 
     size_t pos = 0;
 
@@ -154,23 +155,26 @@ bool parse_symbolic_mode(const std::string& str, mode_t current_mask, mode_t& re
             }
             pos++;
 
-            mode_t perm_bits = 0;
-            while (pos < str.length() && (str[pos] == 'r' || str[pos] == 'w' || str[pos] == 'x')) {
-                if (str[pos] == 'r') {
-                    perm_bits |= (who_mask & S_IRWXU) ? S_IRUSR : 0;
-                    perm_bits |= (who_mask & S_IRWXG) ? S_IRGRP : 0;
-                    perm_bits |= (who_mask & S_IRWXO) ? S_IROTH : 0;
-                } else if (str[pos] == 'w') {
-                    perm_bits |= (who_mask & S_IRWXU) ? S_IWUSR : 0;
-                    perm_bits |= (who_mask & S_IRWXG) ? S_IWGRP : 0;
-                    perm_bits |= (who_mask & S_IRWXO) ? S_IWOTH : 0;
-                } else if (str[pos] == 'x') {
-                    perm_bits |= (who_mask & S_IRWXU) ? S_IXUSR : 0;
-                    perm_bits |= (who_mask & S_IRWXG) ? S_IXGRP : 0;
-                    perm_bits |= (who_mask & S_IRWXO) ? S_IXOTH : 0;
-                }
+            mode_t class_bits = 0;
+            const auto source = copy_sources.find(str[pos]);
+            if (source != std::string_view::npos) {
+                class_bits = (new_perms >> (3 * source)) & S_IRWXO;
                 pos++;
+            } else {
+                while (pos < str.length() &&
+                       (str[pos] == 'r' || str[pos] == 'w' || str[pos] == 'x')) {
+                    if (str[pos] == 'r') {
+                        class_bits |= S_IROTH;
+                    } else if (str[pos] == 'w') {
+                        class_bits |= S_IWOTH;
+                    } else {
+                        class_bits |= S_IXOTH;
+                    }
+                    pos++;
+                }
             }
+            const mode_t perm_bits =
+                ((class_bits << 6) | (class_bits << 3) | class_bits) & who_mask;
 
             if (op == '=') {
                 new_perms = (new_perms & ~who_mask) | perm_bits;

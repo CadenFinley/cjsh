@@ -46,6 +46,7 @@ is the source of truth for the extensions that are intentionally supported.
 | ANSI-C quoting | POSIX.1-2024 | `$'…'` decodes escapes such as `\n`, `\t`, `\e`, `\x41`, `\101`, `\u00e9`, `\U0001F600`, `\'`, and `\cA` in the native dialect and in POSIX mode. The `$` that ends `$$` does not start one, so `$$'x'` is the process ID followed by `x`. |
 | Brace range strides | Supported extension | Numeric and character ranges accept `{start..end..stride}`. Direction is inferred, and numeric zero padding is preserved. |
 | Pattern replacement | Supported extension | `${parameter/pattern/replacement}` uses the leftmost-longest wildcard match; `//` replaces all matches and `/#`/`/%` anchor a single replacement. Escaped slashes, character classes, and extglobs are supported. |
+| Symbolic `umask` permission copies | Supported in both modes | A source class of `u`, `g`, or `o` supplies the permissions for `=`, `+`, or `-`. For example, `umask g=u` copies the owner's allowed permissions to the group. Later operations use the results of earlier operations in the same operand. |
 
 `for` and `select` require a literal variable name and an unquoted `in` keyword before
 an explicit list. Malformed headers such as `for i n 1 2; do ...; done` report a syntax

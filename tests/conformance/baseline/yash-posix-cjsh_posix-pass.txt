@@ -6866,6 +6866,11 @@ umask-p.tst:119: symbolic operand u=xr
 umask-p.tst:120: symbolic operand u=wx
 umask-p.tst:121: symbolic operand u=xwr
 umask-p.tst:128: symbolic operand u=rwx,u-w
+umask-p.tst:132: symbolic operand g=u
+umask-p.tst:133: symbolic operand o=u
+umask-p.tst:134: symbolic operand og=u
+umask-p.tst:135: symbolic operand og=u
+umask-p.tst:136: symbolic operand g+u,o+rwx-u
 umask-p.tst:140: with operand, -S option is ignored
 umask-p.tst:17: restoring umask using previous output, non-symbolic, 000
 umask-p.tst:18: restoring umask using previous output, non-symbolic, 001
