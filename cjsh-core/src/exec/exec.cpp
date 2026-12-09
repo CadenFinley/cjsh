@@ -413,7 +413,7 @@ bool is_background_command_job(const Command& cmd) {
 }
 
 std::string job_display_text(const Command& cmd) {
-    return cmd.tree_action ? cmd.original_text : join_arguments(cmd.args);
+    return cmd.tree_action || cmd.prepare_in_child ? cmd.original_text : join_arguments(cmd.args);
 }
 
 bool prints_job_notices() {
@@ -427,6 +427,23 @@ struct ProcessSubstitutionResources {
     std::vector<bool> inputs;  // true for <( ), false for >( )
     std::vector<int> readiness_read_fds;
 };
+
+bool open_pipeline_pipe(std::array<int, 2>& ends) {
+    if (pipe(ends.data()) == -1) {
+        return false;
+    }
+    // Closing the original pipe ends must leave the stage's standard descriptors intact.
+    for (int& fd : ends) {
+        if (fd <= STDERR_FILENO) {
+            const int moved = fcntl(fd, F_DUPFD_CLOEXEC, STDERR_FILENO + 1);
+            if (moved == -1) {
+                return false;
+            }
+            cjsh_filesystem::safe_close(std::exchange(fd, moved));
+        }
+    }
+    return true;
+}
 
 struct PipelineDescriptors {
     const std::vector<std::array<int, 2>>& pipes;
@@ -1296,6 +1313,23 @@ bool Exec::can_execute_in_process(const Command& cmd) const {
     return false;
 }
 
+static bool exec_keeps_redirections(const std::vector<std::string>& args) {
+    size_t i = 0;
+    while (i < args.size() && args[i] == "command") {
+        ++i;
+        // Only -p can precede a command that changes the shell descriptors.
+        while (i < args.size() && args[i].size() > 1 && args[i].front() == '-' &&
+               args[i].find_first_not_of('p', 1) == std::string::npos) {
+            ++i;
+        }
+        if (i < args.size() && args[i] == "--") {
+            ++i;
+        }
+    }
+    return i < args.size() && args[i] == "exec" &&
+           (i + 1 == args.size() || (i + 2 == args.size() && args.back() == "--"));
+}
+
 // preserve parent-shell builtin effects while temporarily changing descriptors.
 // bare exec is the exception: its redirections are requested as persistent state.
 int Exec::execute_builtin_with_redirections(Command cmd) {
@@ -1306,7 +1340,7 @@ int Exec::execute_builtin_with_redirections(Command cmd) {
         return EX_SOFTWARE;
     }
 
-    bool persist_fd_changes = (!cmd.args.empty() && cmd.args[0] == "exec" && cmd.args.size() == 1);
+    const bool persist_fd_changes = exec_keeps_redirections(cmd.args);
     std::string command_name = cmd.args.empty() ? "builtin" : cmd.args[0];
 
     auto action = [&]() -> int { return execute_builtin_or_special_command(cmd.args); };
@@ -1836,7 +1870,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
     try {
         stage_substitutions.reserve(commands.size());
         for (size_t i = 0; i < commands.size() - 1; i++) {
-            if (pipe(pipes[i].data()) == -1) {
+            if (!open_pipeline_pipe(pipes[i])) {
                 set_error(ErrorType::RUNTIME_ERROR, "",
                           "failed to create pipe " + std::to_string(i + 1) +
                               " for pipeline: " + std::string(strerror(errno)));
@@ -1853,25 +1887,6 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                     setup_process_substitutions(cmd, &pipeline_descriptors));
                 cmd.process_substitutions.clear();
             }
-            std::vector<std::pair<std::string, std::string>> env_assignments;
-            size_t cmd_start_idx = cmd.collect_env_assignments(env_assignments);
-            const size_t original_arg_count = cmd.args.size();
-            const bool has_temporary_env = strip_temporary_env_assignments(
-                cmd, cmd_start_idx, original_arg_count, env_assignments);
-
-            std::string cached_exec_path;
-            if (!cmd.args.empty()) {
-                cached_exec_path = cjsh_filesystem::resolve_executable_for_execution(cmd.args[0]);
-            }
-
-            if (cmd.args.empty() && !cmd.tree_action) {
-                set_error(ErrorType::INVALID_ARGUMENT, "",
-                          "command " + std::to_string(i + 1) + " in pipeline is empty");
-                print_last_error();
-
-                return fail_pipeline(1);
-            }
-
             pid_t pid = fork_command_child(commands.back().background);
 
             if (pid == -1) {
@@ -1902,15 +1917,6 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                 if (!monitor_mode && commands.back().background) {
                     ignore_interrupts_in_async_list();
                 }
-                for (const auto& [name, value] : env_assignments) {
-                    (void)value;
-                    if (!readonly_manager_can_assign(name, "assignment")) {
-                        _exit(1);
-                    }
-                }
-                if (has_temporary_env) {
-                    cjsh_env::apply_env_assignments(env_assignments);
-                }
                 if (!monitor_mode && commands.back().background && i == 0 &&
                     job_utils::command_consumes_terminal_stdin(cmd)) {
                     int null_fd = open("/dev/null", O_RDONLY);
@@ -1925,54 +1931,92 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                                 std::string("dup2 pipe input failed: ") + strerror(saved_errno));
                 }
 
-                if ((output_pty.has_value() && i == commands.size() - 1 &&
-                     !command_has_stdout_redirection(cmd)) &&
-                    (dup2(output_pty->slave_fd, STDOUT_FILENO) == -1)) {
-                    const int saved_errno = errno;
-                    child_error(
-                        ErrorType::RUNTIME_ERROR,
-                        std::string("dup2 output relay stdout failed: ") + strerror(saved_errno));
-                }
-
                 if (i + 1 < commands.size() && dup2(pipes[i][1], STDOUT_FILENO) == -1) {
                     const int saved_errno = errno;
                     child_error(ErrorType::RUNTIME_ERROR,
                                 std::string("dup2 pipe output failed: ") + strerror(saved_errno));
                 }
 
-                if ((output_pty.has_value() && !command_has_stderr_redirection(cmd)) &&
-                    (dup2(output_pty->slave_fd, STDERR_FILENO) == -1)) {
-                    const int saved_errno = errno;
-                    child_error(
-                        ErrorType::RUNTIME_ERROR,
-                        std::string("dup2 output relay stderr failed: ") + strerror(saved_errno));
-                }
-
-                close_output_pty(output_pty);
-
                 // inherited unused writers would keep downstream readers from
                 // seeing EOF even after the actual producing stage exits. close them
                 // before the redirections, which may reuse the same descriptor numbers.
                 pipeline_descriptors.close_pipes();
 
-                // explicit redirections override pipeline wiring in source order.
-                // a stage can intentionally read from a file instead of its upstream pipe.
-                apply_child_redirections(cmd);
-
-                ShellScriptInterpreter* interpreter = shell ? shell->get_interpreter() : nullptr;
-
                 try {
+                    if (cmd.prepare_in_child) {
+                        Command expanded;
+                        expanded.source_line = cmd.source_line;
+                        const int status = cmd.prepare_in_child(expanded);
+                        if (status != 0) {
+                            finish_shell_child(status);
+                        }
+                        cmd = std::move(expanded);
+                        shell->inherit_job_process_group();
+                    }
+
+                    if ((output_pty.has_value() && i == commands.size() - 1 &&
+                         !command_has_stdout_redirection(cmd)) &&
+                        (dup2(output_pty->slave_fd, STDOUT_FILENO) == -1)) {
+                        const int saved_errno = errno;
+                        child_error(ErrorType::RUNTIME_ERROR,
+                                    std::string("dup2 output relay stdout failed: ") +
+                                        strerror(saved_errno));
+                    }
+
+                    if ((output_pty.has_value() && !command_has_stderr_redirection(cmd)) &&
+                        (dup2(output_pty->slave_fd, STDERR_FILENO) == -1)) {
+                        const int saved_errno = errno;
+                        child_error(ErrorType::RUNTIME_ERROR,
+                                    std::string("dup2 output relay stderr failed: ") +
+                                        strerror(saved_errno));
+                    }
+
+                    close_output_pty(output_pty);
+
+                    if (!cmd.process_substitutions.empty()) {
+                        // Keep a shell process to remove the FIFOs after the stage exits.
+                        cmd.subshell_job = true;
+                        const int result = execute_pipeline({std::move(cmd)});
+                        print_error_if_needed(result);
+                        finish_shell_child(result);
+                    }
+                    std::vector<std::pair<std::string, std::string>> env_assignments;
+                    const size_t prefix = cmd.collect_env_assignments(env_assignments);
+                    const bool has_temporary_env = strip_temporary_env_assignments(
+                        cmd, prefix, cmd.args.size(), env_assignments);
+                    if (cmd.args.empty() && !cmd.tree_action) {
+                        child_exit_with_error(
+                            ErrorType::INVALID_ARGUMENT, "",
+                            "command " + std::to_string(i + 1) + " in pipeline is empty");
+                    }
+                    for (const auto& [name, value] : env_assignments) {
+                        (void)value;
+                        if (!readonly_manager_can_assign(name, "assignment")) {
+                            _exit(1);
+                        }
+                    }
+                    if (has_temporary_env) {
+                        cjsh_env::apply_env_assignments(env_assignments);
+                    }
+                    // explicit redirections override pipeline wiring in source order.
+                    // a stage can intentionally read from a file instead of its upstream pipe.
+                    apply_child_redirections(cmd);
+
+                    ShellScriptInterpreter* interpreter =
+                        shell ? shell->get_interpreter() : nullptr;
+
                     if (cmd.tree_action) {
                         finish_shell_child(cmd.tree_action());
                     }
                     if (interpreter && interpreter->has_function(cmd.args[0])) {
                         finish_shell_child(interpreter->invoke_function(cmd.args));
                     }
+                    const auto plan = resolve_command_exec_plan(cmd.args);
+                    exec_builtin_or_external_child(cmd.args, plan.is_builtin,
+                                                   plan.cached_exec_path);
                 } catch (...) {
                     exec_utils::exit_child_after_exception();
                 }
-                exec_builtin_or_external_child(cmd.args, is_builtin_or_special_command(cmd.args),
-                                               cached_exec_path);
             }
 
             if (i == 0) {
@@ -2008,7 +2052,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
     }
 
     const std::string job_name =
-        commands[0].tree_action ? commands[0].original_text : commands[0].args.front();
+        commands[0].args.empty() ? commands[0].original_text : commands[0].args.front();
     auto job =
         std::make_shared<Job>(0, pgid, pids, job_name + (commands.size() > 1 ? " | ..." : ""),
                               commands.back().background, monitor_mode);

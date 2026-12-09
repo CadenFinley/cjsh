@@ -50,10 +50,10 @@
 namespace {
 
 std::filesystem::path find_cdpath_target(const std::string& directory,
-                                         const std::string& current_directory) {
+                                         const std::string& current_directory, bool from_home) {
     const auto first_component = std::string_view(directory).substr(0, directory.find('/'));
-    if (directory.empty() || directory.front() == '/' || directory == "-" || directory == "~" ||
-        first_component == "." || first_component == ".." || first_component == "-") {
+    if (directory.empty() || directory.front() == '/' || first_component == "." ||
+        first_component == ".." || (!from_home && (directory == "~" || first_component == "-"))) {
         return {};
     }
 
@@ -156,8 +156,15 @@ int cd_command(const std::vector<std::string>& args, std::string& current_direct
     }
 
     const std::string operand = args.size() > operand_index ? args[operand_index] : "";
-    const auto cdpath_target = find_cdpath_target(operand, current_directory);
-    std::string target = cdpath_target.empty() ? operand : cdpath_target.string();
+    const bool from_home = args.size() == operand_index && config::is_posix_mode() &&
+                           cjsh_env::shell_variable_is_set("HOME");
+    const auto directory = from_home ? cjsh_env::get_shell_variable_value("HOME") : operand;
+    const auto cdpath_target = find_cdpath_target(directory, current_directory, from_home);
+    std::string target = cdpath_target.empty() ? directory : cdpath_target.string();
+    if (from_home && cdpath_target.empty()) {
+        // HOME can contain a relative path named "-" or "~".
+        target = (std::filesystem::path(current_directory) / directory).string();
+    }
     if (operand == "-" && config::is_posix_mode()) {
         target = cjsh_env::get_shell_variable_value("OLDPWD");
         if (target.empty()) {

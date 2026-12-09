@@ -51,6 +51,19 @@ else
   exit 1
 fi
 
+for mode in '' --posix; do
+    if OUTPUT=$(printf parent | "$CJSH_PATH" $mode -c '
+        printf pipe | printf "<%s>" "$(cat)" </dev/null | printf "[%s]" "$(cat)"
+        printf "/%s" "$(cat)"
+        command exec 0<&-
+        printf closed | printf "/%s" "$(cat)"
+    ') && [ "$OUTPUT" = '[<pipe>]/parent/closed' ]; then
+        pass_test "pipeline substitutions read each stage input (${mode:-native})"
+    else
+        fail_test "pipeline substitutions expected '[<pipe>]/parent/closed', got '$OUTPUT' (${mode:-native})"
+    fi
+done
+
 if OUTPUT=$("$CJSH_PATH" -c '
     ulimit -n 16 || exit 1
     true | true | true | true | true | true | true | true | true && exit 1

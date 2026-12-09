@@ -86,6 +86,8 @@ struct Command {
     size_t assignment_word_count = 0;
     std::string original_text;
     std::function<int()> tree_action;
+    // Expand a downstream stage after its child connects the pipeline input.
+    std::function<int(Command&)> prepare_in_child;
     bool subshell_job = false;
     size_t source_line = 0;
     bool background = false;

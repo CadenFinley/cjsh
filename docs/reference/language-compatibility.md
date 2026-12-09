@@ -174,6 +174,11 @@ At the end of options, `getopts` returns status 1, sets the result to `?`, and u
 If only one path resolves to a file, `-nt` and `-ot` treat that file as newer.
 If neither path resolves, both comparisons return false.
 
+In POSIX mode, `cd` without an operand uses the current value of `HOME`, including after a shell assignment.
+In both dialects, `command exec >file` redirects subsequent commands in the same shell.
+A command substitution in a downstream pipeline stage can read the output of the preceding stage.
+For example, `printf hello | printf '%s' "$(cat)"` prints `hello`.
+
 In both dialects, a pipeline stage that runs `exit N` supplies status N to the pipeline.
 For example, `true | exit 7` returns 7 and the surrounding shell can continue.
 In POSIX mode, `case` expands a leading unquoted tilde in the subject and each tested pattern.

@@ -60,6 +60,25 @@ else
   pass_test "cd to HOME directory"
 fi
 
+if HOME=/tmp "$CJSH_PATH" --posix --no-config -c 'unset HOME; HOME=/; cd && [ "$PWD" = / ]'; then
+  pass_test "POSIX cd uses current unexported HOME"
+else
+  fail_test "POSIX cd did not use the new HOME"
+fi
+
+if HOME=/tmp "$CJSH_PATH" --posix --no-config -c 'cd / && HOME= && cd && [ "$PWD" = / ]'; then
+  pass_test "POSIX cd stays in the current directory when HOME is empty"
+else
+  fail_test "POSIX cd with empty HOME"
+fi
+
+if OUTPUT=$(CDPATH=/usr HOME=/tmp "$CJSH_PATH" --posix --no-config -c 'cd / && HOME=bin && cd && pwd') &&
+    [ "$OUTPUT" = "$(printf '/usr/bin\n/usr/bin')" ]; then
+  pass_test "POSIX cd searches CDPATH for a relative HOME"
+else
+  fail_test "POSIX cd with relative HOME returned '$OUTPUT'"
+fi
+
 echo ""
 echo "CD Edge Cases Tests Summary:"
 echo "Passed: $TESTS_PASSED"

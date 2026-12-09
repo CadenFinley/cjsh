@@ -966,18 +966,10 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
     Command single_stage;
     std::vector<Command> pipeline_stages(stage_count > 1 ? stage_count : 0);
     Command* const stages = stage_count == 1 ? &single_stage : pipeline_stages.data();
-    size_t stage_counted = pipeline.span.begin;
-    size_t stage_line = pipeline_line;
-    for (size_t i = 0; i < stage_count; ++i) {
+    const auto prepare_stage = [&](Command& prepared, size_t i, size_t stage_line) -> int {
         const auto& stage = pipeline.commands[i];
-        stage_line += static_cast<size_t>(
-            std::count(source.begin() + static_cast<std::ptrdiff_t>(stage_counted),
-                       source.begin() + static_cast<std::ptrdiff_t>(stage.span.begin), '\n'));
-        stage_counted = stage.span.begin;
         ActiveLineScope line_scope(stage_line + 1, source, stage.span.begin);
         try {
-            auto& prepared = stages[i];
-            prepared.source_line = stage_line + 1;
             if (stage.kind == syntax::CommandKind::Subshell) {
                 prepared.original_text =
                     source.substr(stage.span.begin, stage.span.end - stage.span.begin);
@@ -1008,10 +1000,10 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
             } else {
                 expand_arguments(stage, source, prepared);
             }
-            for (const auto& redirect : pipeline.commands[i].redirections) {
+            for (const auto& redirect : stage.redirections) {
                 auto type = tree_redirection_type(redirect);
                 std::string value;
-                const size_t redirection_index = stages[i].redirection_order.size();
+                const size_t redirection_index = prepared.redirection_order.size();
                 if (redirect.here_document) {
                     value = here_document_body(source, *redirect.here_document);
                 } else if (process_substitution(redirect.target)) {
@@ -1053,9 +1045,9 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                     } else if (digits && numeric_utils::parse_int_strict(number, target)) {
                         if (move) {
                             if (target != fd) {
-                                stages[i].add_redirection(type, "", fd, target);
+                                prepared.add_redirection(type, "", fd, target);
                             }
-                            stages[i].add_redirection(CommandRedirectionType::Close, "", target);
+                            prepared.add_redirection(CommandRedirectionType::Close, "", target);
                             continue;
                         }
                     } else if (!digits && redirect.op == ">&" && redirect.fd == -1 &&
@@ -1067,18 +1059,41 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                 } else if (type == CommandRedirectionType::ReadWrite && fd < 0) {
                     fd = STDIN_FILENO;
                 }
-                stages[i].add_redirection(type, std::move(value), fd, target);
+                prepared.add_redirection(type, std::move(value), fd, target);
                 if (redirect.op == "&>>") {
-                    stages[i].add_redirection(CommandRedirectionType::Duplicate, "", STDERR_FILENO,
-                                              STDOUT_FILENO);
+                    prepared.add_redirection(CommandRedirectionType::Duplicate, "", STDERR_FILENO,
+                                             STDOUT_FILENO);
                 }
             }
             if (i < pipeline.operators.size() && pipeline.operators[i] == "|&") {
-                stages[i].add_redirection(CommandRedirectionType::Duplicate, "", STDERR_FILENO,
-                                          STDOUT_FILENO);
+                prepared.add_redirection(CommandRedirectionType::Duplicate, "", STDERR_FILENO,
+                                         STDOUT_FILENO);
             }
         } catch (const std::runtime_error& error) {
             return handle_runtime_exception(error);
+        }
+        return 0;
+    };
+    size_t stage_counted = pipeline.span.begin;
+    size_t stage_line = pipeline_line;
+    for (size_t i = 0; i < stage_count; ++i) {
+        const auto& stage = pipeline.commands[i];
+        stage_line += static_cast<size_t>(
+            std::count(source.begin() + static_cast<std::ptrdiff_t>(stage_counted),
+                       source.begin() + static_cast<std::ptrdiff_t>(stage.span.begin), '\n'));
+        stage_counted = stage.span.begin;
+        stages[i].source_line = stage_line + 1;
+        if (i > 0) {
+            stages[i].original_text =
+                source.substr(stage.span.begin, stage.span.end - stage.span.begin);
+            stages[i].prepare_in_child = [&, i, stage_line](Command& prepared) {
+                return prepare_stage(prepared, i, stage_line);
+            };
+        } else {
+            const int status = prepare_stage(stages[i], i, stage_line);
+            if (status != 0) {
+                return status;
+            }
         }
     }
     std::optional<std::string> last_argument;

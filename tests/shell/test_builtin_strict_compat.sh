@@ -260,6 +260,22 @@ else
     fail_test "exec process replacement (expected 'replaced', got '$OUT')"
 fi
 
+for mode in '' --posix; do
+    if OUT=$(cd "$TMP_DIR" && "$CJSH_PATH" $mode -c '
+        command -v exec >description &&
+        printf before &&
+        command -p -- command exec 3>descriptor &&
+        printf saved >&3 &&
+        command exec >result &&
+        printf after
+    ') && [ "$OUT" = before ] && [ "$(cat "$TMP_DIR/description")" = exec ] &&
+        [ "$(cat "$TMP_DIR/descriptor")" = saved ] && [ "$(cat "$TMP_DIR/result")" = after ]; then
+        pass_test "command exec keeps redirections (${mode:-native})"
+    else
+        fail_test "command exec redirections (${mode:-native}, stdout='$OUT')"
+    fi
+done
+
 echo ""
 echo "================================"
 echo "Strict Builtin Compatibility Summary:"
