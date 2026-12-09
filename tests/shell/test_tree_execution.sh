@@ -279,24 +279,27 @@ for dialect in "" --posix; do
         FAILED=$((FAILED + 1))
     fi
 done
-# Measure child CPU time so other processes do not affect the parser scaling checks.
+# Short-lived children can report zero CPU time on WSL. Measure batches with a monotonic clock.
 # With "file" as the second argument, cjsh reads FILE as a script instead.
 fastest_stdin_run() {
     python3 -c '
-import resource, subprocess, sys
-def child_cpu_seconds():
-    usage = resource.getrusage(resource.RUSAGE_CHILDREN)
-    return usage.ru_utime + usage.ru_stime
+import subprocess, sys, time
 
 best = None
 for _ in range(3):
-    with open(sys.argv[2], "rb") as source:
-        start = child_cpu_seconds()
-        if sys.argv[3] == "file":
-            subprocess.run([sys.argv[1], "--no-config", sys.argv[2]], stdout=subprocess.DEVNULL, check=True)
-        else:
-            subprocess.run([sys.argv[1], "--no-config"], stdin=source, stdout=subprocess.DEVNULL, check=True)
-        elapsed = child_cpu_seconds() - start
+    start = time.perf_counter()
+    calls = 0
+    while True:
+        with open(sys.argv[2], "rb") as source:
+            if sys.argv[3] == "file":
+                subprocess.run([sys.argv[1], "--no-config", sys.argv[2]], stdout=subprocess.DEVNULL, check=True)
+            else:
+                subprocess.run([sys.argv[1], "--no-config"], stdin=source, stdout=subprocess.DEVNULL, check=True)
+        calls += 1
+        duration = time.perf_counter() - start
+        if duration >= 0.05:
+            break
+    elapsed = duration / calls
     best = elapsed if best is None else min(best, elapsed)
 print(best)' "$CJSH_PATH" "$1" "${2:-stdin}"
 }

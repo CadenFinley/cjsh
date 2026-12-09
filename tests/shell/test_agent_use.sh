@@ -176,7 +176,7 @@ class AgentUse(unittest.TestCase):
                         if sys.platform.startswith("linux"):
                             try:
                                 state = Path(f"/proc/{pid}/stat").read_bytes().rsplit(b") ", 1)[1][:1]
-                            except FileNotFoundError:
+                            except (FileNotFoundError, ProcessLookupError):
                                 continue
                             if state == b"Z" and pid != worker:
                                 continue  # The system reaper owns this exited grandchild.

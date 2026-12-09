@@ -258,7 +258,6 @@ while IFS='|' read -r script expected_status diagnostic; do
 done <<'EOF'
 coproc --help|0|Usage: coproc
 coproc|2|missing coprocess command
-ulimit -n 3 && coproc /bin/true|1|failed to create pipes
 EOF
 
 REDIR_FILE=$(mktemp "${TMPDIR:-/tmp}/cjsh-redirection.XXXXXX")
@@ -306,7 +305,7 @@ hello
 EOF
 printf "%s" "$value"' \
     'hello'
-if "$CJSH_PATH" -c 'read -u 99999 value 99999<<<hello' >/dev/null 2>&1; then
+if "$CJSH_PATH" -c 'ulimit -n 256 && read -u 99999 value 99999<<<hello' >/dev/null 2>&1; then
     fail_test "numbered here strings reject invalid descriptors"
 else
     pass_test "numbered here strings reject invalid descriptors"

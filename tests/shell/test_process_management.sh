@@ -36,6 +36,7 @@ fi
 
 TESTS_PASSED=0
 TESTS_FAILED=0
+TESTS_SKIPPED=0
 
 pass_test() {
     echo "PASS: $1"
@@ -117,7 +118,15 @@ else
     fail_test "process substitution returned $SUB_STATUS with output '$OUT' and errors '$(cat "$PROCESS_TMP/error")'"
 fi
 
-while IFS='~' read -r script expected_status diagnostic; do
+while IFS='~' read -r limit script expected_status diagnostic; do
+    if [ -n "$limit" ]; then
+        if [ "${CJSH_TEST_SANITIZERS:-0}" = 1 ]; then
+            echo "SKIP: Linux sanitizers need file descriptors to check $script"
+            TESTS_SKIPPED=$((TESTS_SKIPPED + 1))
+            continue
+        fi
+        script="ulimit -n $limit && $script"
+    fi
     SUB_STATUS=0
     OUT=$(TMPDIR="$PROCESS_TMP/fifos" "$CJSH_PATH" --no-config -c "$script" \
         2>"$PROCESS_TMP/error") || SUB_STATUS=$?
@@ -129,10 +138,11 @@ while IFS='~' read -r script expected_status diagnostic; do
         fail_test "$script returned $SUB_STATUS with output '$OUT' and errors '$(cat "$PROCESS_TMP/error")'"
     fi
 done <<'EOF'
-ulimit -n 3 && printf unexpected | cat~71~failed to create pipe
-ulimit -n 3 && /bin/cat > >(printf unexpected)~71~failed to create process-substitution readiness pipe
-ulimit -n 3 && cat <<< unexpected~1~Cannot redirect here string
-printf unexpected >&2147483647~71~file descriptor is too large
+3~coproc /bin/true~1~failed to create pipes
+3~printf unexpected | cat~71~failed to create pipe
+3~/bin/cat > >(printf unexpected)~71~failed to create process-substitution readiness pipe
+3~cat <<< unexpected~1~Cannot redirect here string
+~printf unexpected >&2147483647~71~file descriptor is too large
 EOF
 
 OUT=$("$CJSH_PATH" -c "echo first; echo second")
@@ -249,6 +259,7 @@ echo ""
 echo "Process Management Tests Summary:"
 echo "Passed: $TESTS_PASSED"
 echo "Failed: $TESTS_FAILED"
+echo "CJSH_TEST_COUNTS passed=$TESTS_PASSED failed=$TESTS_FAILED skipped=$TESTS_SKIPPED"
 if [ $TESTS_FAILED -eq 0 ]; then
     echo "PASS"
     exit 0

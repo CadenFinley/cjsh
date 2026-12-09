@@ -55,6 +55,21 @@ jobs:
       - name: Check coverage report logic
         run: python3 tools/coverage.py --self-test
 
+      - name: Check the coverage floor against the base commit
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before || 'origin/master' }}
+        run: |
+          file=tests/coverage-floor.txt
+          if [[ "$BASE_SHA" =~ ^0+$ ]]; then BASE_SHA=origin/master; fi
+          entry=$(git ls-tree "$BASE_SHA" -- "$file")
+          if [[ -n "$entry" ]]; then
+            previous=$(git show "$BASE_SHA:$file")
+            if [ "$(cat "$file")" -lt "$previous" ]; then
+              echo "::error::The coverage floor must be at least $previous%."
+              exit 1
+            fi
+          fi
+
       - name: Prepare pinned conformance suites
         run: sh .github/scripts/setup-conformance.sh
 
