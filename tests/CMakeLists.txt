@@ -122,6 +122,13 @@ set_property(
     "CJSH_TEST_SANITIZERS=$<OR:$<CONFIG:Debug>,$<BOOL:${CJSH_ENABLE_UBSAN}>>"
 )
 
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    set_property(
+        TEST shell.test_process_management APPEND PROPERTY ENVIRONMENT
+        "CJSH_TEST_SANITIZERS=$<OR:$<CONFIG:Debug>,$<BOOL:${CJSH_ENABLE_UBSAN}>>"
+    )
+endif()
+
 # These legacy suites both write and remove /tmp/exit_code_test.out.
 set_tests_properties(
     shell.test_edge_cases shell.test_security_validation

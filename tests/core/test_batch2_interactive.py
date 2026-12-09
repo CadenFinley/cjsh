@@ -198,7 +198,7 @@ class InteractiveTests(unittest.TestCase):
         fixture.chmod(0o755)
         session = self.session(terminal_size=(24, 112), syntax_highlighting=True, completions=True)
         session.run_command(
-            b'export PATH="$HOME:$PATH"; cjshopt completion-learning off; '
+            b'export PATH="$HOME"; cjshopt completion-learning off; '
             b"cjshopt completion-auto-menu off; cjshopt status-line off; "
             b"cjshopt style_def builtin ansi-red; cjshopt style_def system ansi-blue"
         )

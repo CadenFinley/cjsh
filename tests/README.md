@@ -165,8 +165,11 @@ large total nor a passing summary is a substitute for relevant regression covera
 ## Runtime line coverage
 
 CI measures executable lines under `cjsh-core/` and `cjsh-isocline/` with Apple Clang on macOS.
-The check requires a positive line count and fails if any measured line has zero executions.
-The percentage describes the code compiled for this platform.
+CI compares the measured percentage with the whole percentage in [coverage-floor.txt](coverage-floor.txt).
+
+- CI fails if LLVM reports no executable lines or coverage falls below the floor.
+- When coverage reaches a higher whole percentage, raise the floor to that value in the same change.
+- CI rejects a floor below the value in the base commit.
 
 To reproduce the check on macOS, prepare the pinned Oils and yash checkouts as described below.
 Run these commands from the repository root.

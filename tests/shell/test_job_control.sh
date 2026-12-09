@@ -945,7 +945,7 @@ auto_background_discards_output() (
     target_group=
     trap '
         if [ -n "$target_group" ]; then
-            kill -KILL -- "-$target_group" 2>/dev/null || true
+            kill -KILL "-$target_group" 2>/dev/null || true
         fi
         if [ -n "$cjsh_pid" ]; then
             kill -KILL "$cjsh_pid" 2>/dev/null || true
@@ -991,7 +991,7 @@ EOF
             ''|*[!0-9]*) echo "FAIL: invalid foreground PID '$target_pid'"; exit 1 ;;
         esac
         target_group=$(ps -o pgid= -p "$target_pid" | tr -d '[:space:]')
-        if [ -z "$target_group" ] || ! kill -TSTP -- "-$target_group"; then
+        if [ -z "$target_group" ] || ! kill -TSTP "-$target_group"; then
             echo "FAIL: could not stop the foreground job"
             exit 1
         fi

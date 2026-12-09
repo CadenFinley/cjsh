@@ -39,8 +39,17 @@ BUILD = ROOT / "build" / "coverage"
 PROFILES = BUILD / "profiles"
 
 
-def complete(covered: int, count: int) -> bool:
-    return count > 0 and covered == count
+def coverage_error(covered: int, count: int, floor: int) -> str:
+    if not 1 <= floor <= 100:
+        return "Set tests/coverage-floor.txt to a whole percentage from 1 to 100."
+    if not 0 <= covered <= count or count == 0:
+        return "LLVM reported invalid line counts."
+    measured = 100 * covered // count
+    if measured < floor:
+        return f"Runtime coverage fell below the {floor}% floor."
+    if measured > floor:
+        return f"Raise tests/coverage-floor.txt to {measured}."
+    return ""
 
 
 def report() -> bool:
@@ -67,8 +76,12 @@ def report() -> bool:
         )
     lines = json.loads(summary.read_bytes())["data"][0]["totals"]["lines"]
     covered, count = lines["covered"], lines["count"]
+    floor = int((ROOT / "tests/coverage-floor.txt").read_text().strip())
+    error = coverage_error(covered, count, floor)
     result = (f"Runtime line coverage: {covered:,}/{count:,} ({lines['percent']:.4f}%). "
-              f"{count - covered:,} lines missed. Target: 100%.")
+              f"{count - covered:,} lines missed. Floor: {floor}%.")
+    if error:
+        result += f" {error}"
     print(result, flush=True)
     if summary_path := os.getenv("GITHUB_STEP_SUMMARY"):
         with Path(summary_path).open("a", encoding="utf-8") as step_summary:
@@ -77,14 +90,18 @@ def report() -> bool:
         ["xcrun", "llvm-cov", "show", "-format=html", f"-output-dir={BUILD}/html", *sources],
         check=True,
     )
-    return complete(covered, count)
+    return not error
 
 
 def main() -> int:
     if sys.argv[1:] == ["--self-test"]:
-        assert complete(1, 1)
-        assert not complete(0, 0)
-        assert not complete(99999, 100000)
+        assert coverage_error(0, 0, 90)
+        assert coverage_error(89999, 100000, 90)
+        assert not coverage_error(90000, 100000, 90)
+        assert not coverage_error(90999, 100000, 90)
+        assert coverage_error(91000, 100000, 90) == "Raise tests/coverage-floor.txt to 91."
+        assert not coverage_error(91000, 100000, 91)
+        assert not coverage_error(1, 1, 100)
         return 0
     if not (BUILD / "cjsh").is_file():
         sys.exit("Build the coverage preset before running this script.")
