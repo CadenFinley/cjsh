@@ -672,6 +672,11 @@ is the source of truth for the extensions that are intentionally supported.</p>
 <td>Supported extension</td>
 <td><code>${parameter/pattern/replacement}</code> uses the leftmost-longest wildcard match; <code>//</code> replaces all matches and <code>/#</code>/<code>/%</code> anchor a single replacement. Escaped slashes, character classes, and extglobs are supported.</td>
 </tr>
+<tr>
+<td>Symbolic <code>umask</code> permission copies</td>
+<td>Supported in both modes</td>
+<td>A source class of <code>u</code>, <code>g</code>, or <code>o</code> supplies the permissions for <code>=</code>, <code>+</code>, or <code>-</code>. For example, <code>umask g=u</code> copies the owner's allowed permissions to the group. Later operations use the results of earlier operations in the same operand.</td>
+</tr>
 </tbody>
 </table>
 <p><code>for</code> and <code>select</code> require a literal variable name and an unquoted <code>in</code> keyword before
@@ -716,7 +721,8 @@ In native mode, <code>~+</code> expands to <code>PWD</code> and <code>~-</code> 
 <code>RANDOM</code> and <code>SECONDS</code> are ordinary variables. The shell does not generate values for them.</p>
 <p>In both dialects, <code>eval</code> and <code>unset</code> succeed with no operands. They accept <code>--</code> before their operands.
 Use <code>printf -- FORMAT</code> to end option parsing. The <code>%c</code> conversion prints the first character of its operand.
-For <code>%s</code>, <code>printf</code> ignores the <code>0</code> flag and pads the field with spaces.</p>
+For <code>%s</code>, <code>printf</code> ignores the <code>0</code> flag and pads the field with spaces.
+For numeric conversions, <code>printf</code> treats a lone single or double quote as zero.</p>
 <p>In both dialects, <code>read -d</code> accepts a single-byte delimiter. An empty delimiter argument selects the NUL byte.
 For example, <code>IFS= read -r -d '' path</code> reads one NUL-terminated pathname, including any embedded newlines.
 At end of input, <code>read</code> assigns the partial record and returns status 1.
