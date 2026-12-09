@@ -625,6 +625,13 @@ void SyntaxHighlighter::highlight(ic_highlight_env_t* henv, const char* input, v
 
     std::optional<syntax::QuoteMap> local_quotes;
     const auto& quotes = highlight_quotes(input_view, local_quotes);
+    for (size_t i = input_view.find_first_of("()[]{}"); i != std::string_view::npos;
+         i = input_view.find_first_of("()[]{}", i + 1)) {
+        const auto quote = quotes.quote(i);
+        if (quote == syntax::Quote::Single || quote == syntax::Quote::DollarSingle) {
+            ic_highlight_brace_skip(henv, static_cast<long>(i));
+        }
+    }
     const auto heredoc_ranges = find_heredoc_ranges(quotes);
     std::string masked_input;
     if (!heredoc_ranges.empty()) {

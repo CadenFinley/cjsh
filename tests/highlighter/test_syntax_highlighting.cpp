@@ -1168,6 +1168,24 @@ static bool test_case_pattern_brace_highlighting() {
     return true;
 }
 
+static bool test_single_quoted_brace_highlighting() {
+    const char* test_name = "single_quoted_brace_highlighting";
+    const std::string input = "awk '[}' $'[}'";
+    HighlightedInput highlighted(input, test_name);
+    if (!highlighted) {
+        return false;
+    }
+    highlight_match_braces(input.c_str(), highlighted.attrs(), static_cast<ssize_t>(input.size()),
+                           "()[]{}", bbcode_style(highlighted.bbcode(), "ic-bracematch"),
+                           bbcode_style(highlighted.bbcode(), "ic-error"));
+
+    const size_t offsets[] = {input.find('}'), input.rfind('}')};
+    return std::all_of(std::begin(offsets), std::end(offsets), [&](size_t offset) {
+        return expect_style_range(highlighted.attrs(), highlighted.bbcode(), offset, 1,
+                                  "cjsh-string", test_name, "Keep the string style on the brace");
+    });
+}
+
 static bool test_clipped_command_highlighting() {
     const char* test_name = "clipped_command_highlighting";
     std::string input;
@@ -1877,6 +1895,7 @@ static const test_case_t kTests[] = {
     {"brace_glob_highlighting", test_brace_glob_highlighting},
     {"case_pattern_highlighting", test_case_pattern_highlighting},
     {"case_pattern_brace_highlighting", test_case_pattern_brace_highlighting},
+    {"single_quoted_brace_highlighting", test_single_quoted_brace_highlighting},
     {"clipped_command_highlighting", test_clipped_command_highlighting},
     {"function_definition_in_script_highlighting", test_function_definition_in_script_highlighting},
     {"heredoc_operator_highlighting", test_heredoc_operator_highlighting},

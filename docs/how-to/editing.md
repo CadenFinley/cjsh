@@ -94,6 +94,7 @@ come from the editor defaults and do not have `cjshopt` toggles.
 
 Highlighting runs as you type and distinguishes commands, keywords, strings, variables, operators,
 comments, paths, heredoc delimiters, and syntax errors.
+Bracket highlighting treats brackets inside single quotes and `$'…'` strings as literal text.
 
 ```bash
 cjsh --no-syntax-highlighting          # disable at startup
