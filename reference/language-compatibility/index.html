@@ -720,6 +720,7 @@ In a native array literal, <code>values=(")" "" "two words")</code> preserves al
 In native mode, <code>~+</code> expands to <code>PWD</code> and <code>~-</code> expands to <code>OLDPWD</code> when those variables exist.
 <code>RANDOM</code> and <code>SECONDS</code> are ordinary variables. The shell does not generate values for them.</p>
 <p>In both dialects, <code>eval</code> and <code>unset</code> succeed with no operands. They accept <code>--</code> before their operands.
+The <code>shift</code>, <code>return</code>, and <code>exit</code> builtins accept <code>--</code> before an optional numeric operand.
 Use <code>printf -- FORMAT</code> to end option parsing. The <code>%c</code> conversion prints the first character of its operand.
 For <code>%s</code>, <code>printf</code> ignores the <code>0</code> flag and pads the field with spaces.
 For numeric conversions, <code>printf</code> treats a lone single or double quote as zero.</p>
