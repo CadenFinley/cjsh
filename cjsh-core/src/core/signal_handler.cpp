@@ -272,6 +272,19 @@ bool SignalHandler::child_ignored(int signum) {
            (it != s_signal_states.end() && it->second.disposition == SignalDisposition::IGNORE);
 }
 
+#if defined(__APPLE__)
+sigset_t SignalHandler::child_default_signals() {
+    sigset_t defaults;
+    (void)sigemptyset(&defaults);
+    for (const auto& info : available_signals()) {
+        if (info.can_trap && !child_ignored(info.signal)) {
+            (void)sigaddset(&defaults, info.signal);
+        }
+    }
+    return defaults;
+}
+#endif
+
 // prepare a child or exec replacement without carrying shell handlers or blocked
 // launch signals into the new program. preserve ignores selected by child policy.
 void reset_child_signals() {

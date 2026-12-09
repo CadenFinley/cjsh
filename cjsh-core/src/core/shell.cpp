@@ -390,7 +390,7 @@ int Shell::execute_command(std::vector<std::string> args) {
 }
 
 int Shell::execute_prepared_command(cjsh_env::PreparedCommand command) {
-    const auto& args = command.original_args;
+    const auto& args = command.original_args();
     // reject readonly assignment prefixes before executing any part of the command,
     // as bash and dash do. the POSIX error helper also requests exit for
     // non-interactive POSIX shells.

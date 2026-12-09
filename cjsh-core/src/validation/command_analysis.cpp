@@ -204,9 +204,9 @@ std::string sanitize_input_for_analysis(const std::string& input,
     return sanitize_input_for_analysis(input, syntax::QuoteMap(input), comment_ranges);
 }
 
-std::string sanitize_input_for_analysis(const std::string& input, const syntax::QuoteMap& quotes,
+std::string sanitize_input_for_analysis(std::string_view input, const syntax::QuoteMap& quotes,
                                         std::vector<CommentRange>* comment_ranges) {
-    std::string sanitized = input;
+    std::string sanitized(input);
     for (const syntax::Region& region : quotes.scan().regions) {
         if (region.kind != syntax::RegionKind::Comment) {
             continue;

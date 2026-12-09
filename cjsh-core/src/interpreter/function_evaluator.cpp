@@ -32,6 +32,7 @@
 #include <cstddef>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -39,7 +40,7 @@
 
 namespace function_evaluator {
 
-std::optional<FunctionHeader> parse_function_header(const std::string& source,
+std::optional<FunctionHeader> parse_function_header(std::string_view source,
                                                     bool allow_missing_body) {
     auto skip_space = [&](size_t& pos) {
         while (pos < source.size() && std::isspace(static_cast<unsigned char>(source[pos]))) {
@@ -72,7 +73,7 @@ std::optional<FunctionHeader> parse_function_header(const std::string& source,
            std::isspace(static_cast<unsigned char>(source[name_end - 1]))) {
         --name_end;
     }
-    std::string name = source.substr(name_start, name_end - name_start);
+    std::string name(source.substr(name_start, name_end - name_start));
     if (name.empty() || name.find(' ') != std::string::npos) {
         return std::nullopt;
     }

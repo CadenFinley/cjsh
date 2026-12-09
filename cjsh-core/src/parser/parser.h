@@ -96,8 +96,6 @@ struct Command {
     std::vector<CommandRedirection> redirection_order;
     std::vector<ProcessSubstitution> process_substitutions;
 
-    Command();
-
     size_t collect_env_assignments(
         std::vector<std::pair<std::string, std::string>>& assignments) const;
 

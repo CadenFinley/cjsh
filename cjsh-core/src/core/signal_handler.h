@@ -99,6 +99,9 @@ class SignalHandler {
     static int pending_exit_signal();
     static void prepare_substitution_child();
     static pid_t fork_substitution_member(bool background = false);
+#if defined(__APPLE__)
+    static sigset_t child_default_signals();
+#endif
     static bool in_substitution();
     static bool owns_substitution_group();
     [[noreturn]] static void terminate_by_signal(int signum);

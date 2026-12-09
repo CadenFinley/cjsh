@@ -481,6 +481,9 @@ std::optional<PosixTreeIssue> posix_pipeline_issue(const syntax::Pipeline& pipel
                                                    bool check_builtins = true) {
     const auto check_part = [&](const auto& self, const syntax::WordPart& part,
                                 bool allow_runtime) -> std::optional<PosixTreeIssue> {
+        if (part.kind == syntax::WordPartKind::Literal) {
+            return std::nullopt;
+        }
         const auto part_text = source.substr(part.span.begin, part.span.end - part.span.begin);
         if (part.kind == syntax::WordPartKind::Parameter &&
             parameter_open_brace(part_text) != std::string_view::npos &&
@@ -959,10 +962,13 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
         prepared.args.insert(prepared.args.begin(), prefix.begin(), prefix.end());
         prepared.assignment_word_count = 0;
     };
-    std::vector<Command> stages(pipeline.commands.size());
+    const size_t stage_count = pipeline.commands.size();
+    Command single_stage;
+    std::vector<Command> pipeline_stages(stage_count > 1 ? stage_count : 0);
+    Command* const stages = stage_count == 1 ? &single_stage : pipeline_stages.data();
     size_t stage_counted = pipeline.span.begin;
     size_t stage_line = pipeline_line;
-    for (size_t i = 0; i < stages.size(); ++i) {
+    for (size_t i = 0; i < stage_count; ++i) {
         const auto& stage = pipeline.commands[i];
         stage_line += static_cast<size_t>(
             std::count(source.begin() + static_cast<std::ptrdiff_t>(stage_counted),
@@ -986,8 +992,8 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                         job);
                 };
             } else if (stage.kind != syntax::CommandKind::Simple || stage.words.empty()) {
-                TreeNode node{&stage, source, stage_line, i + 1, stages.size(), {}};
-                if (stages.size() > 1 && !stage.assignments.empty()) {
+                TreeNode node{&stage, source, stage_line, i + 1, stage_count, {}};
+                if (stage_count > 1 && !stage.assignments.empty()) {
                     Command assignments;
                     expand_arguments(stage, source, assignments);
                     if (!assignments.args.empty()) {
@@ -1076,23 +1082,27 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
         }
     }
     std::optional<std::string> last_argument;
-    if (stages.size() == 1 && terminator.empty() &&
+    if (stage_count == 1 && terminator.empty() &&
         pipeline.commands.front().kind == syntax::CommandKind::Simple) {
-        const auto& stage = stages.front();
-        last_argument =
-            stage.args.size() > stage.assignment_word_count ? stage.args.back() : std::string();
+        last_argument = single_stage.args.size() > single_stage.assignment_word_count
+                            ? single_stage.args.back()
+                            : std::string();
     }
 
-    prepend_timer(stages.front());
-    const bool direct = stages.size() == 1 && !pipeline.negated && terminator.empty() &&
-                        !stages.front().tree_action && stages.front().redirection_order.empty() &&
-                        stages.front().process_substitutions.empty();
-    stages.front().negate_pipeline = pipeline.negated;
-    stages.back().background = terminator == "&";
-    stages.back().auto_background_on_stop = terminator == "&^" || terminator == "&^!";
-    stages.back().auto_background_on_stop_silent = terminator == "&^!";
+    prepend_timer(stages[0]);
+    const bool direct = stage_count == 1 && !pipeline.negated && terminator.empty() &&
+                        !single_stage.tree_action && single_stage.redirection_order.empty() &&
+                        single_stage.process_substitutions.empty();
+    stages[0].negate_pipeline = pipeline.negated;
+    auto& last_stage = stages[stage_count - 1];
+    last_stage.background = terminator == "&";
+    last_stage.auto_background_on_stop = terminator == "&^" || terminator == "&^!";
+    last_stage.auto_background_on_stop_silent = terminator == "&^!";
+    if (stage_count == 1 && !direct) {
+        pipeline_stages.push_back(std::move(single_stage));
+    }
     const int status =
-        direct ? dispatch_arguments(std::move(stages.front())) : run_pipeline(stages);
+        direct ? dispatch_arguments(std::move(single_stage)) : run_pipeline(pipeline_stages);
 
     if (last_argument) {
         cjsh_env::env_vars().insert_or_assign("_", std::move(*last_argument));
@@ -1286,14 +1296,14 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
                                                source.begin() + static_cast<std::ptrdiff_t>(end),
                                                '\n'));
         input_stop_depth = 0;
-        std::string text = source.substr(begin, end - begin);
+        auto text = std::string_view(source).substr(begin, end - begin);
         // POSIX mode expands aliases in the text of a command before it runs, as bash
         // does. An alias can change the grammar, so the expanded text is read again.
         // Native mode expands the alias of each simple command when it runs.
         std::string expanded;
         if (!aliases_expanded && config::is_posix_mode() && !shell->get_aliases().empty() &&
             list_has_alias(*command, view)) {
-            expanded = parser->expand_aliases(text);
+            expanded = parser->expand_aliases(std::string(text));
             // An alias can leave the command open, as alias a= does before "| a". The
             // next complete command then continues it.
             syntax::CompletenessCheck check;
@@ -1313,8 +1323,8 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
                     std::count(source.begin() + static_cast<std::ptrdiff_t>(end),
                                source.begin() + static_cast<std::ptrdiff_t>(next_end), '\n'));
                 end = next_end;
-                text = source.substr(begin, end - begin);
-                expanded = parser->expand_aliases(text);
+                text = std::string_view(source).substr(begin, end - begin);
+                expanded = parser->expand_aliases(std::string(text));
                 check.reset();
             }
         }

@@ -135,10 +135,17 @@ void increment_command_sequence();
 void reset_shell_state();
 
 struct PreparedCommand {
-    std::vector<std::string> original_args;
     std::vector<std::string> args;
     std::vector<std::pair<std::string, std::string>> assignments;
     std::optional<bool> is_builtin;
+
+    void set_args(std::vector<std::string> words, size_t assignment_count);
+    const std::vector<std::string>& original_args() const {
+        return prefixed_args.empty() ? args : prefixed_args;
+    }
+
+   private:
+    std::vector<std::string> prefixed_args;
 };
 
 PreparedCommand prepare_command(std::vector<std::string> args);

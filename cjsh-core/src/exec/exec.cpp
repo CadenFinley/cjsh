@@ -164,6 +164,30 @@ pid_t fork_command_child(bool background = false) {
     return pid;
 }
 
+#if defined(__APPLE__)
+pid_t spawn_external_command(const std::vector<std::string>& args, const std::string& path) {
+    auto argv = cjsh_env::build_exec_argv(args);
+    posix_spawnattr_t attributes;
+    if (posix_spawnattr_init(&attributes) != 0) {
+        return -1;
+    }
+    sigset_t mask;
+    (void)sigemptyset(&mask);
+    const auto defaults = SignalHandler::child_default_signals();
+    pid_t pid = -1;
+    // macOS reports exec errors to the caller. Fork handles script fallback and diagnostics.
+    if (posix_spawnattr_setsigmask(&attributes, &mask) != 0 ||
+        posix_spawnattr_setsigdefault(&attributes, &defaults) != 0 ||
+        posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF) !=
+            0 ||
+        posix_spawn(&pid, path.c_str(), nullptr, &attributes, argv.data(), environ) != 0) {
+        pid = -1;
+    }
+    (void)posix_spawnattr_destroy(&attributes);
+    return pid;
+}
+#endif
+
 int set_process_group(pid_t pid, pid_t pgid) {
     // parent and child both establish the job's group. on macOS their concurrent
     // calls can report EPERM before or after the requested group is in place, so
@@ -1211,7 +1235,7 @@ bool Exec::handle_empty_args(const std::vector<std::string>& args) {
 }
 
 std::optional<int> Exec::handle_prepared_assignments(const cjsh_env::PreparedCommand& command) {
-    if (handle_empty_args(command.original_args)) {
+    if (handle_empty_args(command.original_args())) {
         set_last_pipeline_statuses({last_exit_code});
         return last_exit_code;
     }
@@ -1328,7 +1352,7 @@ void Exec::set_last_pipeline_statuses(std::vector<int> statuses) {
 // prepare helpers before fork, register both job views, then let the foreground
 // path perform terminal handoff, barrier release, and waiting.
 int Exec::execute_prepared_command_sync(cjsh_env::PreparedCommand command) {
-    const auto& args = command.original_args;
+    const auto& args = command.original_args();
     if (shell) {
         shell->mark_terminal_dirty();
     }
@@ -1351,7 +1375,17 @@ int Exec::execute_prepared_command_sync(cjsh_env::PreparedCommand command) {
 
     auto launch_barrier = make_launch_barrier(monitor_mode && shell_is_interactive, shell_terminal);
 
-    pid_t pid = fork_command_child();
+    pid_t pid = -1;
+#if defined(__APPLE__)
+    if (!monitor_mode && !shell_is_interactive && !is_builtin && env_assignments.empty() &&
+        !cached_exec_path.empty() && !SignalHandler::is_forked_child() &&
+        (!config::script_extension_interpreter_enabled || config::is_posix_mode())) {
+        pid = spawn_external_command(cmd_args_value, cached_exec_path);
+    }
+#endif
+    if (pid < 0) {
+        pid = fork_command_child();
+    }
 
     if (pid == -1) {
         set_error(ErrorType::RUNTIME_ERROR, cmd_args_value.empty() ? "unknown" : cmd_args_value[0],
@@ -2324,13 +2358,17 @@ CommandOutput execute_with_stdout_capture_impl(const std::function<int()>& child
     if (!progress_callback && !startup_cancellable && !separate_stderr) {
         char buffer[4096];
         pollfd input{pipefd[0], POLLIN, 0};
+        bool writers_closed = false;
         while (SignalHandler::pending_exit_signal() == 0) {
-            const int ready = poll(&input, 1, 100);
-            if (ready == 0 || (ready < 0 && errno == EINTR)) {
-                continue;
-            }
-            if (ready < 0) {
-                break;
+            if (!writers_closed) {
+                const int ready = poll(&input, 1, 100);
+                if (ready == 0 || (ready < 0 && errno == EINTR)) {
+                    continue;
+                }
+                if (ready < 0) {
+                    break;
+                }
+                writers_closed = (input.revents & POLLHUP) != 0;
             }
             const ssize_t bytes_read = read(pipefd[0], buffer, sizeof(buffer));
             if (bytes_read == 0) {

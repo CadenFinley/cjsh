@@ -33,11 +33,13 @@
 
 #include <cctype>
 #include <cerrno>
+#include <clocale>
 #include <cstring>
 #include <filesystem>
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <unordered_map>
 #include <unordered_set>
@@ -49,10 +51,12 @@
 #include "command_analysis.h"
 #include "command_lookup.h"
 #include "function_evaluator.h"
+#include "grammar_rules.h"
 #include "highlight_helpers.h"
 #include "isocline.h"
 #include "parser_utils.h"
 #include "shell.h"
+#include "shell_dialect.h"
 #include "shell_env.h"
 #include "syntax_tree.h"
 #include "token_classifier.h"
@@ -60,6 +64,36 @@
 #include "word_scanner.h"
 
 namespace {
+
+const syntax::QuoteMap& highlight_quotes(std::string_view input,
+                                         std::optional<syntax::QuoteMap>& local) {
+    // Limit the retained quote map to multiline input of a typical size.
+    if (input.size() < 1024 || input.size() > 64 * 1024 ||
+        input.find('\n') == std::string_view::npos) {
+        return local.emplace(input);
+    }
+
+    struct CachedQuotes {
+        std::string input;
+        std::string locale;
+        config::ShellDialect dialect;
+        bool extglob;
+        syntax::QuoteMap quotes;
+    };
+    static thread_local std::optional<CachedQuotes> cached;
+    const char* locale = std::setlocale(LC_CTYPE, nullptr);
+    const auto dialect = config::shell_dialect();
+    const bool extglob = config::extglob_enabled;
+    if (locale == nullptr) {
+        return local.emplace(input);
+    }
+    if (!cached || cached->input != input || cached->locale != locale ||
+        cached->dialect != dialect || cached->extglob != extglob) {
+        cached = CachedQuotes{std::string(input), locale, dialect, extglob,
+                              syntax::QuoteMap(input, syntax::grammar_rules(dialect, extglob))};
+    }
+    return cached->quotes;
+}
 
 bool is_grouping_delimiter_token(const std::string& token) {
     return token == "(" || token == ")" || token == "{" || token == "}";
@@ -575,9 +609,8 @@ void SyntaxHighlighter::highlight(ic_highlight_env_t* henv, const char* input, v
         return;
     }
 
-    std::string raw_input(input, len);
-
-    const auto agent_prefix_length = agent_mode::matching_trigger_prefix_length(raw_input);
+    std::string_view input_view(input, len);
+    const auto agent_prefix_length = agent_mode::matching_trigger_prefix_length(input_view);
     if (agent_prefix_length.has_value()) {
         ic_highlight(henv, 0L, static_cast<long>(*agent_prefix_length), "cjsh-agent-prefix");
         if (*agent_prefix_length < len) {
@@ -587,19 +620,23 @@ void SyntaxHighlighter::highlight(ic_highlight_env_t* henv, const char* input, v
         return;
     }
 
-    // The lexer reads the input once. Blanking here-document text keeps each offset.
-    const syntax::QuoteMap quotes(raw_input);
+    std::optional<syntax::QuoteMap> local_quotes;
+    const auto& quotes = highlight_quotes(input_view, local_quotes);
     const auto heredoc_ranges = find_heredoc_ranges(quotes);
-    // Keep heredoc text out of command/variable/comment classification. In
-    // particular, closing markers must not inherit unknown-command underlines.
-    for (const auto& range : heredoc_ranges) {
-        for (size_t i = range.start; i < range.end; ++i) {
-            if (raw_input[i] != '\n') {
-                raw_input[i] = ' ';
+    std::string masked_input;
+    if (!heredoc_ranges.empty()) {
+        masked_input.assign(input_view);
+        // Preserve newlines and offsets when masking here-documents.
+        for (const auto& range : heredoc_ranges) {
+            for (size_t i = range.start; i < range.end; ++i) {
+                if (masked_input[i] != '\n') {
+                    masked_input[i] = ' ';
+                }
             }
         }
+        input = masked_input.c_str();
+        input_view = masked_input;
     }
-    input = raw_input.c_str();
     const auto highlight_heredocs = [&] {
         for (const auto& range : heredoc_ranges) {
             ic_highlight(henv, static_cast<long>(range.start),
@@ -609,8 +646,8 @@ void SyntaxHighlighter::highlight(ic_highlight_env_t* henv, const char* input, v
     };
 
     std::vector<command_analysis::CommentRange> comment_ranges;
-    std::string sanitized_input =
-        command_analysis::sanitize_input_for_analysis(raw_input, quotes, &comment_ranges);
+    const std::string sanitized_input =
+        command_analysis::sanitize_input_for_analysis(input_view, quotes, &comment_ranges);
 
     if (config::history_expansion_enabled) {
         highlight_history_expansions(henv, input, quotes, len);
@@ -632,8 +669,8 @@ void SyntaxHighlighter::highlight(ic_highlight_env_t* henv, const char* input, v
     (void)command_analysis::visit_command_ranges(
         sanitized_input,
         [&](size_t command_start, size_t command_end) {
-            const std::string command =
-                sanitized_input.substr(command_start, command_end - command_start);
+            const auto command = std::string_view(sanitized_input)
+                                     .substr(command_start, command_end - command_start);
             if (const auto header = function_evaluator::parse_function_header(command, true)) {
                 const std::string& function_name = header->name;
                 if (is_valid_identifier(function_name)) {

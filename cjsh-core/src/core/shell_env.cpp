@@ -625,14 +625,21 @@ size_t collect_env_assignments(const std::vector<std::string>& args,
     return cmd_start_idx;
 }
 
-// keep original words for tracing while providing assignment-free argv to dispatch.
-// this separates words already supplied by the caller; it does not expand them.
+void PreparedCommand::set_args(std::vector<std::string> words, size_t assignment_count) {
+    if (assignment_count == 0) {
+        args = std::move(words);
+        prefixed_args.clear();
+        return;
+    }
+    prefixed_args = std::move(words);
+    args.assign(prefixed_args.begin() + static_cast<std::ptrdiff_t>(assignment_count),
+                prefixed_args.end());
+}
+
 PreparedCommand prepare_command(std::vector<std::string> args) {
     PreparedCommand command;
-    command.original_args = std::move(args);
-    const size_t start = collect_env_assignments(command.original_args, command.assignments);
-    command.args.assign(command.original_args.begin() + static_cast<std::ptrdiff_t>(start),
-                        command.original_args.end());
+    const size_t start = collect_env_assignments(args, command.assignments);
+    command.set_args(std::move(args), start);
     return command;
 }
 

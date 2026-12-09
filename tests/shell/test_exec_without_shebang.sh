@@ -65,6 +65,14 @@ check() {
 
 for OPTIONS in "" "--posix"; do
     # shellcheck disable=SC2086
+    "$CJSH_PATH" --no-config $OPTIONS -c '/bin/sh -c '"'"'kill -TERM "$$"; exit 7'"'"'' >/dev/null 2>&1
+    check "external command uses the default signal action $OPTIONS" "143" "$?"
+
+    # shellcheck disable=SC2086
+    "$CJSH_PATH" --no-config $OPTIONS -c 'trap "" TERM; /bin/sh -c '"'"'kill -TERM "$$"; exit 7'"'"'' >/dev/null 2>&1
+    check "external command inherits ignored signals $OPTIONS" "7" "$?"
+
+    # shellcheck disable=SC2086
     OUT=$("$CJSH_PATH" --no-config $OPTIONS -c "\"$SCRIPT\" a b" 2>&1)
     check "path with arguments $OPTIONS" "args=2 first=a" "$OUT"
 

@@ -38,11 +38,19 @@
 
 namespace {
 
-// Longest first, so that "<<=" is not read as "<<" and "=".
+// Group operators by their first character and put longer matches first.
 constexpr std::array<std::string_view, 39> kOperators = {
-    "<<=", ">>=", "**", "<<", ">>", "<=", ">=", "==", "!=", "&&", "||", "++", "--",
-    "+=",  "-=",  "*=", "/=", "%=", "&=", "^=", "|=", "+",  "-",  "*",  "/",  "%",
-    "<",   ">",   "&",  "|",  "^",  "!",  "~",  "?",  ":",  "=",  ",",  "(",  ")"};
+    "<<=", "<<", "<=", "<",  ">>=", ">>", ">=", ">", "**", "*=", "*", "==", "=",
+    "!=",  "!",  "&&", "&=", "&",   "||", "|=", "|", "++", "+=", "+", "--", "-=",
+    "-",   "/=", "/",  "%=", "%",   "^=", "^",  "~", "?",  ":",  ",", "(",  ")"};
+
+constexpr auto kOperatorStarts = [] {
+    std::array<size_t, 128> starts{};
+    for (size_t i = kOperators.size(); i > 0; --i) {
+        starts[static_cast<unsigned char>(kOperators[i - 1].front())] = i;
+    }
+    return starts;
+}();
 
 constexpr std::array<std::string_view, 11> kAssignmentOperators = {
     "=", "*=", "/=", "%=", "+=", "-=", "<<=", ">>=", "&=", "^=", "|="};
@@ -122,9 +130,14 @@ std::string_view ArithmeticEvaluator::peek_operator() {
     if (pos_ == text_.size()) {
         return {};
     }
-    const char first = text_[pos_];
-    for (const auto op : kOperators) {
-        if (op.front() == first && text_.substr(pos_, op.size()) == op) {
+    const auto first = static_cast<unsigned char>(text_[pos_]);
+    if (first >= kOperatorStarts.size() || kOperatorStarts[first] == 0) {
+        return {};
+    }
+    for (size_t i = kOperatorStarts[first] - 1;
+         i < kOperators.size() && kOperators[i].front() == text_[pos_]; ++i) {
+        const auto op = kOperators[i];
+        if (text_.substr(pos_, op.size()) == op) {
             return op;
         }
     }

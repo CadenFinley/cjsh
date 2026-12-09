@@ -50,10 +50,6 @@
 #include "variable_expander.h"
 #include "word_scanner.h"
 
-Command::Command() {
-    args.reserve(8);
-}
-
 size_t Command::collect_env_assignments(
     std::vector<std::pair<std::string, std::string>>& assignments) const {
     size_t i = 0;

@@ -485,9 +485,7 @@ int ShellScriptInterpreter::dispatch_arguments(Command command) {
         }
     }
 
-    prepared.original_args = std::move(args);
-    prepared.args.assign(prepared.original_args.begin() + static_cast<std::ptrdiff_t>(first),
-                         prepared.original_args.end());
+    prepared.set_args(std::move(args), first);
     return set_last_status(shell->execute_prepared_command(std::move(prepared)));
 }
 

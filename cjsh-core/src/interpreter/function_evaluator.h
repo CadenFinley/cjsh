@@ -33,6 +33,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -48,7 +49,7 @@ struct FunctionHeader {
     char closing;
 };
 
-std::optional<FunctionHeader> parse_function_header(const std::string& source,
+std::optional<FunctionHeader> parse_function_header(std::string_view source,
                                                     bool allow_missing_body = false);
 size_t find_function_body_end(const std::string& source, const FunctionHeader& header);
 

@@ -33,6 +33,7 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <string_view>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -95,7 +96,7 @@ bool is_known_command_token(const std::string& token, size_t absolute_cmd_start,
 // comments from quotes, a QuoteMap of input or of a text with the same offsets.
 std::string sanitize_input_for_analysis(const std::string& input,
                                         std::vector<CommentRange>* comment_ranges = nullptr);
-std::string sanitize_input_for_analysis(const std::string& input, const syntax::QuoteMap& quotes,
+std::string sanitize_input_for_analysis(std::string_view input, const syntax::QuoteMap& quotes,
                                         std::vector<CommentRange>* comment_ranges = nullptr);
 
 CommandSeparator scan_command_separator(const std::string& analysis, size_t index);

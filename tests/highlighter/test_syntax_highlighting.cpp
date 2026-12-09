@@ -1169,13 +1169,22 @@ static bool test_case_pattern_brace_highlighting() {
 
 static bool test_clipped_command_highlighting() {
     const char* test_name = "clipped_command_highlighting";
-    const std::string input = "cjsh_missing_command; local_fn() { :; }; local_fn --example";
+    std::string input;
+    for (size_t i = 0; i < 600; ++i) {
+        input += ":\n";
+    }
+    input += "cjsh_missing_command; local_fn() { :; }; local_fn --example";
     const auto call = static_cast<ssize_t>(input.rfind("local_fn"));
+    const auto option = static_cast<ssize_t>(input.rfind("--example"));
     HighlightedInput highlighted(input, test_name, call + 2, call + 5);
+    HighlightedInput next_view(input, test_name, option, option + 9);
     return highlighted && attr_is_none(attrbuf_attr_at(highlighted.attrs(), 0)) &&
            expect_style_range(highlighted.attrs(), highlighted.bbcode(), call + 2, 3,
                               "cjsh-builtin", test_name,
-                              "a visible call uses the preceding definition");
+                              "A visible call uses the preceding definition") &&
+           attr_is_none(attrbuf_attr_at(highlighted.attrs(), option)) && next_view &&
+           expect_style_range(next_view.attrs(), next_view.bbcode(), option, 9, "cjsh-option",
+                              test_name, "The current viewport controls the visible range");
 }
 
 static bool test_function_definition_in_script_highlighting() {

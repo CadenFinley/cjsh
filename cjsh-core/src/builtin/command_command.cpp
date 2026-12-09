@@ -166,8 +166,9 @@ int command_command(const std::vector<std::string>& args, Shell* shell) {
     }
 
     RegularBuiltinScope regular_scope(args[start_index]);
-    int exit_code =
-        shell->execute_prepared_command({exec_args, std::move(exec_args), {}, std::nullopt});
+    cjsh_env::PreparedCommand prepared;
+    prepared.args = std::move(exec_args);
+    int exit_code = shell->execute_prepared_command(std::move(prepared));
 
     if (swap_path) {
         if (saved_path) {

@@ -30,8 +30,12 @@
 
 #include <sys/stat.h>
 #include <unistd.h>
+#include <cerrno>
+#include <charconv>
+#include <cstdlib>
 #include <optional>
 #include <string>
+#include <system_error>
 #include <utility>
 
 namespace test_expression_utils {
@@ -150,6 +154,21 @@ namespace {
 bool is_numeric_comparison_operator(const std::string& op) {
     return op == "-eq" || op == "-ne" || op == "-lt" || op == "-le" || op == "-gt" || op == "-ge";
 }
+
+bool parse_decimal_prefix(const std::string& text, long long& value) {
+    const char* begin = text.c_str();
+    const char* end = begin + text.size();
+    const auto result = std::from_chars(begin, end, value);
+    if (result.ec == std::errc{} && result.ptr == end) {
+        return true;
+    }
+
+    // Preserve the original rules for whitespace, signs, and numeric prefixes.
+    char* tail = nullptr;
+    errno = 0;
+    value = std::strtoll(begin, &tail, 10);
+    return tail != begin && errno != ERANGE;
+}
 }  // namespace
 
 std::optional<bool> evaluate_numeric_comparison(const std::string& left, const std::string& op,
@@ -158,29 +177,28 @@ std::optional<bool> evaluate_numeric_comparison(const std::string& left, const s
         return std::nullopt;
     }
 
-    try {
-        long long left_val = std::stoll(left);
-        long long right_val = std::stoll(right);
-
-        if (op == "-eq") {
-            return left_val == right_val;
-        }
-        if (op == "-ne") {
-            return left_val != right_val;
-        }
-        if (op == "-lt") {
-            return left_val < right_val;
-        }
-        if (op == "-le") {
-            return left_val <= right_val;
-        }
-        if (op == "-gt") {
-            return left_val > right_val;
-        }
-        return left_val >= right_val;
-    } catch (...) {
+    long long left_val = 0;
+    long long right_val = 0;
+    if (!parse_decimal_prefix(left, left_val) || !parse_decimal_prefix(right, right_val)) {
         return false;
     }
+
+    if (op == "-eq") {
+        return left_val == right_val;
+    }
+    if (op == "-ne") {
+        return left_val != right_val;
+    }
+    if (op == "-lt") {
+        return left_val < right_val;
+    }
+    if (op == "-le") {
+        return left_val <= right_val;
+    }
+    if (op == "-gt") {
+        return left_val > right_val;
+    }
+    return left_val >= right_val;
 }
 
 }  // namespace test_expression_utils

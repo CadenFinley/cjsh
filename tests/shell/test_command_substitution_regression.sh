@@ -508,6 +508,16 @@ else
   exit 1
 fi
 
+# Check output that exceeds the parent read buffer.
+LARGE_OUT=$("$CJSH_PATH" --no-config -c '
+    value=$(printf "%16384s" x)
+    printf "%s %s\n" "${#value}" "${value##* }"
+')
+if [ "$LARGE_OUT" != "16384 x" ]; then
+  echo "FAIL: command substitution truncated large output"
+  exit 1
+fi
+
 # Test 44: A substitution child ends when its parent shell is killed
 "$CJSH_PATH" -c 'x=$(while :; do :; done); echo "$x"' >/dev/null 2>&1 &
 ORPHAN_PARENT=$!
