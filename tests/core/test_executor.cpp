@@ -33,6 +33,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
+#include <string_view>
 #include <vector>
 
 #include "exec.h"
@@ -133,54 +134,53 @@ int main() {
     }
     cjsh_env::clear_exit_request();
 
-    struct rlimit saved_limit{};
-    int probe[2];
-    if (getrlimit(RLIMIT_NOFILE, &saved_limit) != 0 || pipe(probe) != 0) {
-        std::perror("file descriptor limit");
-        return 1;
-    }
-    const auto two_free = static_cast<rlim_t>(std::max(probe[0], probe[1]) + 1);
-    close(probe[0]);
-    close(probe[1]);
     const char* sanitizer_env = std::getenv("CJSH_TEST_SANITIZERS");
-    const bool skip_zero_limit =
-        sanitizer_env != nullptr && sanitizer_env[0] == '1' && sanitizer_env[1] == '\0';
-    for (const auto limit : {rlim_t{0}, two_free}) {
-        if (limit == 0 && skip_zero_limit) {
-            counts.skipped += 3;
-            (void)std::printf(
-                "[SKIP] Linux sanitizers need file descriptors for the zero-limit checks\n");
-            continue;
-        }
-        const struct rlimit reduced{limit, saved_limit.rlim_max};
-        if (setrlimit(RLIMIT_NOFILE, &reduced) != 0) {
-            std::perror("setrlimit");
+    if (sanitizer_env != nullptr && std::string_view(sanitizer_env) == "1") {
+        counts.skipped += 6;
+        (void)std::printf(
+            "[SKIP] Linux sanitizers need file descriptors during exhaustion checks\n");
+    } else {
+        struct rlimit saved_limit{};
+        int probe[2];
+        if (getrlimit(RLIMIT_NOFILE, &saved_limit) != 0 || pipe(probe) != 0) {
+            std::perror("file descriptor limit");
             return 1;
         }
-        const auto result = exec_utils::execute_command_vector_for_output_with_progress(
-            {"/bin/echo", "captured"}, {});
-        check(!result.success && result.exit_code == -1 && result.output.empty(),
-              "capture reports failure when it cannot open both pipes");
-        if (limit == 0) {
-            const auto spawned = exec_utils::capture_spawned_output({"/bin/echo", "captured"}, {});
-            check(!spawned.success && spawned.exit_code == -1 && spawned.output.empty(),
-                  "spawn reports failure when it cannot open the capture pipe");
-        }
-        check(executor.execute_pipeline({stage, stage, stage}) == EX_OSERR &&
-                  executor.get_last_pipeline_statuses() == std::vector<int>{EX_OSERR},
-              "a pipeline records the pipe allocation error");
-        if (limit == two_free) {
-            const bool released = pipe(probe) == 0;
-            check(released, "capture releases the first pipe when the second pipe fails");
-            if (released) {
-                close(probe[0]);
-                close(probe[1]);
+        const auto two_free = static_cast<rlim_t>(std::max(probe[0], probe[1]) + 1);
+        close(probe[0]);
+        close(probe[1]);
+        for (const auto limit : {rlim_t{0}, two_free}) {
+            const struct rlimit reduced{limit, saved_limit.rlim_max};
+            if (setrlimit(RLIMIT_NOFILE, &reduced) != 0) {
+                std::perror("setrlimit");
+                return 1;
+            }
+            const auto result = exec_utils::execute_command_vector_for_output_with_progress(
+                {"/bin/echo", "captured"}, {});
+            check(!result.success && result.exit_code == -1 && result.output.empty(),
+                  "capture reports failure when it cannot open both pipes");
+            if (limit == 0) {
+                const auto spawned =
+                    exec_utils::capture_spawned_output({"/bin/echo", "captured"}, {});
+                check(!spawned.success && spawned.exit_code == -1 && spawned.output.empty(),
+                      "spawn reports failure when it cannot open the capture pipe");
+            }
+            check(executor.execute_pipeline({stage, stage, stage}) == EX_OSERR &&
+                      executor.get_last_pipeline_statuses() == std::vector<int>{EX_OSERR},
+                  "a pipeline records the pipe allocation error");
+            if (limit == two_free) {
+                const bool released = pipe(probe) == 0;
+                check(released, "capture releases the first pipe when the second pipe fails");
+                if (released) {
+                    close(probe[0]);
+                    close(probe[1]);
+                }
             }
         }
-    }
-    if (setrlimit(RLIMIT_NOFILE, &saved_limit) != 0) {
-        std::perror("restore file descriptor limit");
-        return 1;
+        if (setrlimit(RLIMIT_NOFILE, &saved_limit) != 0) {
+            std::perror("restore file descriptor limit");
+            return 1;
+        }
     }
     const auto result =
         exec_utils::execute_command_vector_for_output_with_progress({"/bin/echo", "captured"}, {});
