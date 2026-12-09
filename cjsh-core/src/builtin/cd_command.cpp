@@ -81,14 +81,16 @@ std::filesystem::path find_cdpath_target(const std::string& directory,
 
 int cd_command(const std::vector<std::string>& args, std::string& current_directory,
                std::string& previous_directory, Shell* shell) {
-    if (builtin_handle_help(args, {"Usage: cd [-L|-P] [DIR]", "Change the current directory.",
+    if (builtin_handle_help(args, {"Usage: cd [-L|-P] [-e] [DIR]", "Change the current directory.",
                                    "Use '-' to switch to the previous directory.",
                                    "-L keeps logical paths (default).",
-                                   "-P resolves symbolic links to physical paths."})) {
+                                   "-P resolves symbolic links to physical paths.",
+                                   "With -P, -e returns 1 if the new physical path is unknown."})) {
         return 0;
     }
 
     bool logical_mode = true;
+    bool check_physical_path = false;
     size_t operand_index = 1;
 
     while (operand_index < args.size()) {
@@ -122,6 +124,8 @@ int cd_command(const std::vector<std::string>& args, std::string& current_direct
                     logical_mode = true;
                 } else if (token[i] == 'P') {
                     logical_mode = false;
+                } else if (token[i] == 'e') {
+                    check_physical_path = true;
                 } else {
                     valid = false;
                     break;
@@ -150,38 +154,55 @@ int cd_command(const std::vector<std::string>& args, std::string& current_direct
         ErrorInfo error = {ErrorType::INVALID_ARGUMENT,
                            "cd",
                            "too many arguments",
-                           {"Usage: cd [-L|-P] [directory]"}};
+                           {"Usage: cd [-L|-P] [-e] [directory]"}};
         print_error(error);
         return 2;
     }
 
+    const bool require_physical_path = check_physical_path && !logical_mode;
+    const int error_status = require_physical_path ? 2 : 1;
     const std::string operand = args.size() > operand_index ? args[operand_index] : "";
-    const bool from_home = args.size() == operand_index && config::is_posix_mode() &&
-                           cjsh_env::shell_variable_is_set("HOME");
+    if (args.size() > operand_index && operand.empty()) {
+        print_error({ErrorType::INVALID_ARGUMENT, "cd", "empty directory operand", {}});
+        return error_status;
+    }
+    const bool from_home = args.size() == operand_index && cjsh_env::shell_variable_is_set("HOME");
     const auto directory = from_home ? cjsh_env::get_shell_variable_value("HOME") : operand;
-    const auto cdpath_target = find_cdpath_target(directory, current_directory, from_home);
+    const auto cdpath_target =
+        find_cdpath_target(directory, logical_mode ? current_directory : ".", from_home);
     std::string target = cdpath_target.empty() ? directory : cdpath_target.string();
     if (from_home && cdpath_target.empty()) {
         // HOME can contain a relative path named "-" or "~".
-        target = (std::filesystem::path(current_directory) / directory).string();
+        target = (std::filesystem::path(".") / directory).string();
     }
-    if (operand == "-" && config::is_posix_mode()) {
+    if (operand == "-") {
         target = cjsh_env::get_shell_variable_value("OLDPWD");
         if (target.empty()) {
             print_error({ErrorType::RUNTIME_ERROR, "cd", "OLDPWD is empty or unset", {}});
-            return 1;
+            return error_status;
         }
         if (!std::filesystem::path(target).is_absolute()) {
             target = "./" + target;
         }
     }
 
-    const int status =
-        change_directory(target, current_directory, previous_directory, shell, logical_mode);
-    if (status == 0 && (operand == "-" || !cdpath_target.empty())) {
+    std::error_code physical_path_error;
+    if (change_directory(target, current_directory, previous_directory, shell, logical_mode,
+                         &physical_path_error) != 0) {
+        return error_status;
+    }
+    if (require_physical_path && physical_path_error) {
+        print_error(
+            {ErrorType::RUNTIME_ERROR,
+             "cd",
+             "cannot determine the physical working directory: " + physical_path_error.message(),
+             {}});
+        return 1;
+    }
+    if (!physical_path_error && (operand == "-" || !cdpath_target.empty())) {
         std::cout << current_directory << '\n';
     }
-    return status;
+    return 0;
 }
 
 namespace {
@@ -218,7 +239,8 @@ bool logical_components_exist(const std::filesystem::path& path) {
 }  // namespace
 
 int change_directory(const std::string& dir, std::string& current_directory,
-                     std::string& previous_directory, Shell* shell, bool logical_mode) {
+                     std::string& previous_directory, Shell* shell, bool logical_mode,
+                     std::error_code* physical_path_error) {
     std::string target_dir = dir;
     std::string requested_dir = dir;
 
@@ -248,8 +270,8 @@ int change_directory(const std::string& dir, std::string& current_directory,
     std::filesystem::path dir_path;
 
     try {
-        dir_path = cjsh_filesystem::expand_shell_path_token(target_dir, current_directory,
-                                                            previous_directory);
+        dir_path = cjsh_filesystem::expand_shell_path_token(
+            target_dir, logical_mode ? current_directory : "", previous_directory);
         if (dir_path.empty()) {
             ErrorInfo error = {
                 ErrorType::FILE_NOT_FOUND, "cd", requested_dir + ": no such file or directory", {}};
@@ -305,16 +327,15 @@ int change_directory(const std::string& dir, std::string& current_directory,
         if (logical_mode) {
             next_directory = normalize_logical_directory(dir_path);
         } else {
-            std::error_code canonical_error;
-            std::filesystem::path canonical_path =
-                std::filesystem::canonical(dir_path, canonical_error);
-            if (!canonical_error && !canonical_path.empty()) {
-                next_directory = canonical_path.string();
+            std::error_code error;
+            next_directory = std::filesystem::current_path(error).string();
+            if (physical_path_error != nullptr) {
+                *physical_path_error = error;
             }
-        }
-
-        if (next_directory.empty()) {
-            next_directory = cjsh_filesystem::safe_current_directory();
+            if (error) {
+                next_directory =
+                    normalize_logical_directory(std::filesystem::path(old_directory) / dir_path);
+            }
         }
 
         current_directory = next_directory;

@@ -217,6 +217,7 @@ cd-p.tst:123: found in dot cd path (-P)
 cd-p.tst:135: cd path ending with slash (-L)
 cd-p.tst:146: cd path ending with slash (-P)
 cd-p.tst:157: found not in any cd path, but in PWD (-L)
+cd-p.tst:15: default operand is HOME (-L)
 cd-p.tst:168: found not in any cd path, but in PWD (-P)
 cd-p.tst:179: cd paths are ignored for absolute path operand (-L)
 cd-p.tst:189: cd paths are ignored for absolute path operand (-P)
@@ -226,6 +227,7 @@ cd-p.tst:221: cd paths are ignored for operand starting with dot-dot (-L)
 cd-p.tst:234: cd paths are ignored for operand starting with dot-dot (-P)
 cd-p.tst:247: not found in any cd path nor in PWD (-L)
 cd-p.tst:258: not found in any cd path nor in PWD (-P)
+cd-p.tst:25: default operand is HOME (-P)
 cd-p.tst:271: directory not found (with unset CDPATH, -L)
 cd-p.tst:282: directory not found (with unset CDPATH, -P)
 cd-p.tst:297: non-directory file in operand component (-P)
@@ -236,11 +238,16 @@ cd-p.tst:331: symbolic links are resolved (in old PWD, -P)
 cd-p.tst:343: default option is -L
 cd-p.tst:354: the last option wins (-L)
 cd-p.tst:365: the last option wins (-P)
+cd-p.tst:376: exit status of success with -e
 cd-p.tst:383: exit status of change error with -e
 cd-p.tst:394: changing to unsearchable directory (-L)
 cd-p.tst:398: changing to unsearchable directory (-P)
+cd-p.tst:404: hyphen operand means OLDPWD (-L)
+cd-p.tst:415: hyphen operand means OLDPWD (-P)
 cd-p.tst:41: found in first cd path (-L)
 cd-p.tst:426: OLDPWD is set to old PWD (-L)
+cd-p.tst:435: empty operand (-L)
+cd-p.tst:439: empty operand (-P)
 cd-p.tst:443: readonly PWD (-L)
 cd-p.tst:455: readonly PWD (-P)
 cd-p.tst:467: readonly OLDPWD (-L)
@@ -336,6 +343,7 @@ dot-p.tst:20: empty dot script
 dot-p.tst:25: non-empty dot script
 dot-p.tst:32: recursive dot script
 dot-p.tst:40: with verbose option
+dot-p.tst:47: option-operand separator
 dot-p.tst:62: dot script in $PATH
 dot-p.tst:72: dot script not found, in $PATH, subshell, exiting
 dot-p.tst:80: dot script not found, in $PATH, subshell, exit status
