@@ -33,6 +33,8 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <string_view>
+#include <variant>
 #include <vector>
 
 namespace syntax {
@@ -62,13 +64,29 @@ enum class WordPartKind : std::uint8_t {
 };
 
 struct WordPart {
+    using Parts = std::vector<WordPart>;
+    using Elements = std::vector<Word>;
+
+    struct Substitution {
+        std::shared_ptr<List> body;
+        // Backquote body spans index this text.
+        std::string text;
+    };
+
     WordPartKind kind = WordPartKind::Literal;
     Span span;
-    std::vector<WordPart> parts;
-    std::vector<Word> elements;
-    // The commands of a substitution. Spans in a backquote body are offsets in unescaped_text.
-    std::shared_ptr<List> body;
-    std::string unescaped_text;
+    std::variant<Parts, Elements, Substitution, std::string> payload;
+
+    const Parts& parts() const {
+        static const Parts empty;
+        const auto* parts = std::get_if<Parts>(&payload);
+        return parts ? *parts : empty;
+    }
+
+    std::string_view generated_text() const {
+        const auto* text = std::get_if<std::string>(&payload);
+        return text ? std::string_view(*text) : std::string_view{};
+    }
 };
 
 struct Word {

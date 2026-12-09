@@ -49,6 +49,7 @@
 #include <string_view>
 #include <system_error>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "cjsh_filesystem.h"
@@ -271,7 +272,7 @@ std::string_view background_terminator(const syntax::ListItem& item, std::string
 
 bool part_has_process_substitution(const syntax::WordPart& part) {
     return part.kind == syntax::WordPartKind::ProcessSubstitution ||
-           std::any_of(part.parts.begin(), part.parts.end(), part_has_process_substitution);
+           std::any_of(part.parts().begin(), part.parts().end(), part_has_process_substitution);
 }
 
 bool word_has_process_substitution(const syntax::Word& word) {
@@ -313,16 +314,19 @@ void shift_spans(syntax::Word& word, size_t offset);
 
 void shift_spans(syntax::WordPart& part, size_t offset) {
     shift_span(part.span, offset);
-    for (auto& child : part.parts) {
-        shift_spans(child, offset);
-    }
-    for (auto& element : part.elements) {
-        shift_spans(element, offset);
-    }
-    if (part.body && part.kind != syntax::WordPartKind::Backquote) {
-        auto body = std::make_shared<syntax::List>(*part.body);
+    if (auto* parts = std::get_if<syntax::WordPart::Parts>(&part.payload)) {
+        for (auto& child : *parts) {
+            shift_spans(child, offset);
+        }
+    } else if (auto* elements = std::get_if<syntax::WordPart::Elements>(&part.payload)) {
+        for (auto& element : *elements) {
+            shift_spans(element, offset);
+        }
+    } else if (auto* substitution = std::get_if<syntax::WordPart::Substitution>(&part.payload);
+               substitution && part.kind != syntax::WordPartKind::Backquote) {
+        auto body = std::make_shared<syntax::List>(*substitution->body);
         shift_spans(*body, offset);
-        part.body = std::move(body);
+        substitution->body = std::move(body);
     }
 }
 
@@ -388,11 +392,12 @@ size_t here_document_end(const syntax::Command& command, size_t end);
 size_t here_document_end(const syntax::List& list, size_t end);
 
 size_t here_document_end(const syntax::WordPart& part, size_t end) {
-    for (const auto& child : part.parts) {
+    for (const auto& child : part.parts()) {
         end = here_document_end(child, end);
     }
-    if (part.kind != syntax::WordPartKind::Backquote && part.body) {
-        end = here_document_end(*part.body, end);
+    if (const auto* substitution = std::get_if<syntax::WordPart::Substitution>(&part.payload);
+        substitution && part.kind != syntax::WordPartKind::Backquote) {
+        end = here_document_end(*substitution->body, end);
     }
     return end;
 }
@@ -498,17 +503,16 @@ std::optional<PosixTreeIssue> posix_pipeline_issue(const syntax::Pipeline& pipel
         if (part.kind == syntax::WordPartKind::ArrayLiteral) {
             return PosixTreeIssue{"POSIX005", "Arrays are disabled in POSIX mode"};
         }
-        for (const auto& child : part.parts) {
+        for (const auto& child : part.parts()) {
             if (const auto issue = self(self, child, allow_runtime)) {
                 return issue;
             }
         }
-        if (part.body) {
-            if (const auto issue = posix_tree_issue(*part.body,
-                                                    part.kind == syntax::WordPartKind::Backquote
-                                                        ? std::string_view(part.unescaped_text)
-                                                        : source,
-                                                    false)) {
+        if (const auto* substitution = std::get_if<syntax::WordPart::Substitution>(&part.payload)) {
+            const auto body_source = part.kind == syntax::WordPartKind::Backquote
+                                         ? std::string_view(substitution->text)
+                                         : source;
+            if (const auto issue = posix_tree_issue(*substitution->body, body_source, false)) {
                 return issue;
             }
         }
@@ -2118,10 +2122,11 @@ std::optional<syntax::Span> parameter_subscript(const syntax::WordPart& part,
         return std::nullopt;
     }
     const size_t begin = static_cast<size_t>(expr.data() - source.data()) + open + 1;
-    auto child = part.parts.begin();
+    const auto& children = part.parts();
+    auto child = children.begin();
     int depth = 1;
     for (size_t pos = begin; pos < part.span.end - 1; ++pos) {
-        if (child != part.parts.end() && pos == child->span.begin) {
+        if (child != children.end() && pos == child->span.begin) {
             pos = child->span.end - 1;
             ++child;
         } else if (source[pos] == '\\') {
@@ -2146,23 +2151,23 @@ bool value_part_supported(const syntax::WordPart& part, std::string_view source,
         case syntax::WordPartKind::Backquote:
             return true;
         case syntax::WordPartKind::Arithmetic:
-            return std::all_of(part.parts.begin(), part.parts.end(), [&](const auto& child) {
+            return std::all_of(part.parts().begin(), part.parts().end(), [&](const auto& child) {
                 return child.kind != syntax::WordPartKind::SingleQuoted &&
                        child.kind != syntax::WordPartKind::DollarSingleQuoted &&
                        value_part_supported(child, source, true);
             });
         case syntax::WordPartKind::DoubleQuoted:
-            return std::all_of(part.parts.begin(), part.parts.end(),
+            return std::all_of(part.parts().begin(), part.parts().end(),
                                [&](const syntax::WordPart& inner) {
                                    return value_part_supported(inner, source, true);
                                });
         case syntax::WordPartKind::ExtendedGlob:
             return config::extglob_enabled && !quoted &&
-                   std::all_of(part.parts.begin(), part.parts.end(), [&](const auto& child) {
+                   std::all_of(part.parts().begin(), part.parts().end(), [&](const auto& child) {
                        return value_part_supported(child, source, false);
                    });
         case syntax::WordPartKind::Parameter:
-            return std::all_of(part.parts.begin(), part.parts.end(), [&](const auto& child) {
+            return std::all_of(part.parts().begin(), part.parts().end(), [&](const auto& child) {
                 return value_part_supported(child, source, quoted);
             });
         default:
@@ -2391,10 +2396,11 @@ std::string ShellScriptInterpreter::expand_parameter_operand(
     syntax::Word word;
     word.span = {begin, end};
     size_t pos = begin;
-    auto child = std::find_if(part.parts.begin(), part.parts.end(),
+    const auto& children = part.parts();
+    auto child = std::find_if(children.begin(), children.end(),
                               [&](const auto& item) { return item.span.begin >= begin; });
     while (pos < end) {
-        if (child != part.parts.end() && child->span.begin == pos) {
+        if (child != children.end() && child->span.begin == pos) {
             if (child->span.end > end) {
                 throw std::runtime_error("invalid parameter operand");
             }
@@ -2406,7 +2412,7 @@ std::string ShellScriptInterpreter::expand_parameter_operand(
             ++child;
             continue;
         }
-        const size_t limit = child == part.parts.end() ? end : std::min(end, child->span.begin);
+        const size_t limit = child == children.end() ? end : std::min(end, child->span.begin);
         const size_t start = pos++;
         syntax::WordPart segment;
         if (source[start] == '\\' && pos < limit &&
@@ -2489,13 +2495,14 @@ bool ShellScriptInterpreter::expand_value_part(const syntax::WordPart& part,
             // quote $, `, ", \, or a newline.
             size_t pos = part.span.begin + 1;
             const size_t end = part.span.end - 1;
+            const auto& children = part.parts();
             size_t next_part = 0;
             while (pos < end) {
-                if (next_part < part.parts.size() && part.parts[next_part].span.begin == pos) {
-                    if (!expand_value_part(part.parts[next_part], source, true, out)) {
+                if (next_part < children.size() && children[next_part].span.begin == pos) {
+                    if (!expand_value_part(children[next_part], source, true, out)) {
                         return false;
                     }
-                    pos = part.parts[next_part++].span.end;
+                    pos = children[next_part++].span.end;
                     continue;
                 }
                 const char ch = source[pos];
@@ -2516,7 +2523,7 @@ bool ShellScriptInterpreter::expand_value_part(const syntax::WordPart& part,
             out += '(';
             size_t pos = part.span.begin + 1;
             const size_t end = part.span.end - 1;
-            for (const auto& child : part.parts) {
+            for (const auto& child : part.parts()) {
                 out.append(source.substr(pos, child.span.begin - pos));
                 if (!expand_value_part(child, source, quoted, out)) {
                     return false;
@@ -2540,7 +2547,7 @@ bool ShellScriptInterpreter::expand_value_part(const syntax::WordPart& part,
                 out += string_utils::join_strings(values, string_utils::first_character(ifs));
                 return true;
             }
-            if (braced && (!is_plain_parameter(name) || !part.parts.empty())) {
+            if (braced && (!is_plain_parameter(name) || !part.parts().empty())) {
                 out += expand_tree_parameter(part, source, quoted);
                 return !parameter_expansion_failed();
             }
@@ -2560,7 +2567,7 @@ bool ShellScriptInterpreter::expand_value_part(const syntax::WordPart& part,
             const size_t end = source.rfind(')', part.span.end - 2);
             const size_t begin = pos;
             std::string expression;
-            for (const auto& child : part.parts) {
+            for (const auto& child : part.parts()) {
                 expression += arithmetic_text(source, pos, child.span.begin);
                 if (!expand_value_part(child, source, true, expression)) {
                     return false;
@@ -2578,11 +2585,12 @@ bool ShellScriptInterpreter::expand_value_part(const syntax::WordPart& part,
         }
         case syntax::WordPartKind::CommandSubstitution:
         case syntax::WordPartKind::Backquote: {
-            if (!part.body) {
+            const auto* substitution = std::get_if<syntax::WordPart::Substitution>(&part.payload);
+            if (!substitution) {
                 return false;
             }
             const bool backquote = part.kind == syntax::WordPartKind::Backquote;
-            const std::string_view body_source = backquote ? part.unescaped_text : source;
+            const std::string_view body_source = backquote ? substitution->text : source;
             const size_t body_begin = backquote ? 0 : part.span.begin;
             const size_t active_line = ActiveLineScope::line_at(source, part.span.begin);
             auto captured = exec_utils::execute_with_stdout_capture(
@@ -2592,8 +2600,9 @@ bool ShellScriptInterpreter::expand_value_part(const syntax::WordPart& part,
                     if (config::is_posix_mode()) {
                         shell->set_shell_option(ShellOption::ExpandAliases, true);
                     }
-                    const int status = execute_tree_list(*part.body, body_source, body_begin,
-                                                         active_line ? active_line - 1 : 0, true);
+                    const int status =
+                        execute_tree_list(*substitution->body, body_source, body_begin,
+                                          active_line ? active_line - 1 : 0, true);
                     std::cout.flush();
                     std::cerr.flush();
                     std::clog.flush();
@@ -2653,7 +2662,7 @@ std::string ShellScriptInterpreter::expand_match_word(const syntax::Word& word,
         if (part.kind == syntax::WordPartKind::ExtendedGlob) {
             result += '(';
             size_t pos = part.span.begin + 1;
-            for (const auto& child : part.parts) {
+            for (const auto& child : part.parts()) {
                 result.append(source.substr(pos, child.span.begin - pos));
                 append_part(child);
                 pos = child.span.end;
@@ -2749,7 +2758,7 @@ static bool word_part_has_expansion(const syntax::WordPart& part) {
         case syntax::WordPartKind::ProcessSubstitution:
             return true;
         default:
-            return std::any_of(part.parts.begin(), part.parts.end(), word_part_has_expansion);
+            return std::any_of(part.parts().begin(), part.parts().end(), word_part_has_expansion);
     }
 }
 
@@ -2772,7 +2781,7 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(const syntax::Co
         bool append = false;
         const auto name =
             normalize_assignment_target(std::string(target.substr(0, target.size() - 1)), append);
-        const auto& elements = parts.back().elements;
+        const auto& elements = std::get<syntax::WordPart::Elements>(parts.back().payload);
         if (!is_valid_identifier(name) ||
             !std::all_of(elements.begin(), elements.end(), [&](const auto& element) {
                 return word_fields_supported(element, source);
@@ -2841,9 +2850,9 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(const syntax::Co
             }
         }
         if (first != nullptr && first->span.begin == value_begin &&
-            first->kind == syntax::WordPartKind::DoubleQuoted && !first->parts.empty() &&
-            first->parts.front().span.begin == first->span.begin + 1) {
-            first = &first->parts.front();
+            first->kind == syntax::WordPartKind::DoubleQuoted && !first->parts().empty() &&
+            first->parts().front().span.begin == first->span.begin + 1) {
+            first = &first->parts().front();
         }
         const std::string_view first_text =
             first == nullptr
@@ -2860,7 +2869,7 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(const syntax::Co
                 case syntax::WordPartKind::Backquote:
                     return true;
                 default:
-                    return std::any_of(part.parts.begin(), part.parts.end(),
+                    return std::any_of(part.parts().begin(), part.parts().end(),
                                        [&](const auto& child) { return self(self, child); });
             }
         };
@@ -3138,12 +3147,12 @@ bool field_part_supported(const syntax::WordPart& part, std::string_view source,
             return !quoted;
         case syntax::WordPartKind::ExtendedGlob:
             return config::extglob_enabled && !quoted &&
-                   std::all_of(part.parts.begin(), part.parts.end(),
+                   std::all_of(part.parts().begin(), part.parts().end(),
                                [&](const syntax::WordPart& inner) {
                                    return field_part_supported(inner, source, false);
                                });
         case syntax::WordPartKind::DoubleQuoted:
-            return std::all_of(part.parts.begin(), part.parts.end(),
+            return std::all_of(part.parts().begin(), part.parts().end(),
                                [&](const syntax::WordPart& inner) {
                                    return field_part_supported(inner, source, true);
                                });
@@ -3164,7 +3173,7 @@ bool literal_brace_word(const syntax::Word& word, std::string_view source) {
     }
     bool has_brace = false;
     for (const auto& part : word.parts) {
-        if (!part.unescaped_text.empty()) {
+        if (!part.generated_text().empty()) {
             return false;
         }
         const auto part_text = source.substr(part.span.begin, part.span.end - part.span.begin);
@@ -3247,7 +3256,7 @@ std::optional<BraceRange> mixed_brace_range(const syntax::Word& word, std::strin
     ExpansionEngine engine(shell.get());
     std::vector<size_t> opens;
     for (const auto& part : word.parts) {
-        if (part.kind != syntax::WordPartKind::Literal || !part.unescaped_text.empty()) {
+        if (part.kind != syntax::WordPartKind::Literal || !part.generated_text().empty()) {
             continue;
         }
         for (size_t i = part.span.begin; i < part.span.end; ++i) {
@@ -3396,7 +3405,8 @@ ProcessSubstitution ShellScriptInterpreter::prepare_process_substitution(
     ProcessSubstitution result;
     result.spelling = source.substr(part.span.begin, part.span.end - part.span.begin);
     const size_t line = ActiveLineScope::line_at(source, part.span.begin);
-    result.execute = [this, body = part.body, source, begin = part.span.begin, line] {
+    const auto& substitution = std::get<syntax::WordPart::Substitution>(part.payload);
+    result.execute = [this, body = substitution.body, source, begin = part.span.begin, line] {
         return execute_tree_list(*body, source, begin, line ? line - 1 : 0, true);
     };
     return result;
@@ -3408,14 +3418,14 @@ void ShellScriptInterpreter::expand_word_fields(const syntax::Word& word, std::s
     if (word.parts.size() == 1) {
         const auto& part = word.parts.front();
         const auto text = source.substr(part.span.begin, part.span.end - part.span.begin);
-        if (part.kind == syntax::WordPartKind::Literal && part.unescaped_text.empty() &&
+        if (part.kind == syntax::WordPartKind::Literal && part.generated_text().empty() &&
             !text.empty() && text.front() != '~' &&
             text.find_first_of("{*?[") == std::string_view::npos) {
             out.emplace_back(text);
             return;
         }
         if (part.kind == syntax::WordPartKind::SingleQuoted ||
-            (part.kind == syntax::WordPartKind::DoubleQuoted && part.parts.empty() &&
+            (part.kind == syntax::WordPartKind::DoubleQuoted && part.parts().empty() &&
              text.find('\\') == std::string_view::npos)) {
             out.emplace_back(text.substr(1, text.size() - 2));
             return;
@@ -3431,7 +3441,7 @@ void ShellScriptInterpreter::expand_word_fields(const syntax::Word& word, std::s
             syntax::WordPart generated;
             generated.kind = syntax::WordPartKind::Literal;
             generated.span = {range->open, range->close + 1};
-            generated.unescaped_text = value;
+            generated.payload = value;
             selected.parts.push_back(std::move(generated));
             append_word_range(selected, word, range->close + 1, word.span.end);
             expand_word_fields(selected, source, out, substitutions);
@@ -3470,8 +3480,8 @@ void ShellScriptInterpreter::expand_word_fields(const syntax::Word& word, std::s
     std::function<void(const syntax::WordPart&, bool)> expand_part;
     expand_part = [&](const syntax::WordPart& part, bool quoted) {
         const std::string_view text =
-            part.kind == syntax::WordPartKind::Literal && !part.unescaped_text.empty()
-                ? std::string_view(part.unescaped_text)
+            part.kind == syntax::WordPartKind::Literal && !part.generated_text().empty()
+                ? part.generated_text()
                 : source.substr(part.span.begin, part.span.end - part.span.begin);
         switch (part.kind) {
             case syntax::WordPartKind::Literal:
@@ -3482,7 +3492,7 @@ void ShellScriptInterpreter::expand_word_fields(const syntax::Word& word, std::s
                 }
                 break;
             case syntax::WordPartKind::ExtendedGlob:
-                if (quoted || part.parts.empty()) {
+                if (quoted || part.parts().empty()) {
                     if (quoted) {
                         fields.quoted(text);
                     } else {
@@ -3491,7 +3501,7 @@ void ShellScriptInterpreter::expand_word_fields(const syntax::Word& word, std::s
                 } else {
                     fields.literal(text.substr(0, 1));
                     size_t cursor = part.span.begin + 1;
-                    for (const auto& inner : part.parts) {
+                    for (const auto& inner : part.parts()) {
                         if (inner.span.begin > cursor) {
                             fields.literal(source.substr(cursor, inner.span.begin - cursor));
                         }
@@ -3524,17 +3534,18 @@ void ShellScriptInterpreter::expand_word_fields(const syntax::Word& word, std::s
             }
             case syntax::WordPartKind::DoubleQuoted: {
                 // "$@" alone gives no field without positional parameters.
+                const auto& children = part.parts();
                 const auto only_text =
-                    part.parts.size() == 1
-                        ? source.substr(part.parts.front().span.begin,
-                                        part.parts.front().span.end - part.parts.front().span.begin)
+                    children.size() == 1
+                        ? source.substr(children.front().span.begin,
+                                        children.front().span.end - children.front().span.begin)
                         : std::string_view{};
                 const auto only_array = array_fields(only_text);
                 const bool only_all =
-                    part.parts.size() == 1 &&
-                    part.parts.front().kind == syntax::WordPartKind::Parameter &&
-                    part.parts.front().span.begin == part.span.begin + 1 &&
-                    part.parts.front().span.end + 1 == part.span.end &&
+                    children.size() == 1 &&
+                    children.front().kind == syntax::WordPartKind::Parameter &&
+                    children.front().span.begin == part.span.begin + 1 &&
+                    children.front().span.end + 1 == part.span.end &&
                     (parameter_name(only_text) == "@" || (only_array && !only_array->star));
                 if (!only_all) {
                     fields.mark_started();
@@ -3550,10 +3561,10 @@ void ShellScriptInterpreter::expand_word_fields(const syntax::Word& word, std::s
                     }
                 };
                 while (pos < end) {
-                    if (next_part < part.parts.size() && part.parts[next_part].span.begin == pos) {
+                    if (next_part < children.size() && children[next_part].span.begin == pos) {
                         flush();
-                        expand_part(part.parts[next_part], true);
-                        pos = part.parts[next_part++].span.end;
+                        expand_part(children[next_part], true);
+                        pos = children[next_part++].span.end;
                         continue;
                     }
                     const char ch = source[pos];
@@ -3657,7 +3668,7 @@ void ShellScriptInterpreter::expand_word_fields(const syntax::Word& word, std::s
                     break;
                 }
                 if (parameter_open_brace(logical_text) != std::string_view::npos &&
-                    (!is_field_parameter(name) || !part.parts.empty())) {
+                    (!is_field_parameter(name) || !part.parts().empty())) {
                     const std::string result = expand_tree_parameter(part, source, quoted, emit);
                     if (!emitted) {
                         if (quoted) {
@@ -3811,7 +3822,7 @@ void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
             if (const auto* array = prefix ? array_operand(word, prefix) : nullptr) {
                 prepared.args.emplace_back(source.substr(word.span.begin, prefix));
                 prepared.args.emplace_back("(");
-                for (const auto& element : array->elements) {
+                for (const auto& element : std::get<syntax::WordPart::Elements>(array->payload)) {
                     expand_word_fields(element, source, prepared.args,
                                        &prepared.process_substitutions);
                 }

@@ -203,17 +203,20 @@ void test_word_parts() {
                parts[1].kind == Kind::DoubleQuoted,
            "quote spans");
     if (parts.size() == 2) {
-        const auto& inner = parts[1].parts;
+        const auto& inner = parts[1].parts();
         expect(inner.size() == 5 && inner[0].kind == Kind::Parameter &&
                    inner[1].kind == Kind::CommandSubstitution && inner[2].kind == Kind::Backquote &&
                    inner[3].kind == Kind::Arithmetic && inner[4].kind == Kind::Parameter &&
                    text(source, inner[4].span) == "${g:-h}",
                "expansions inside double quotes");
         if (inner.size() == 5) {
-            const auto& substitution = inner[1].body->items[0].and_or.pipelines[0].commands[0];
+            const auto& substitution = std::get<syntax::WordPart::Substitution>(inner[1].payload)
+                                           .body->items[0]
+                                           .and_or.pipelines[0]
+                                           .commands[0];
             expect(substitution.words.size() == 2, "command substitution body");
-            expect(inner[2].unescaped_text == "f" && inner[2].body->items.size() == 1,
-                   "backquote body");
+            const auto& backquote = std::get<syntax::WordPart::Substitution>(inner[2].payload);
+            expect(backquote.text == "f" && backquote.body->items.size() == 1, "backquote body");
         }
     }
     expect(words[2].parts.size() == 1 && words[2].parts[0].kind == Kind::DollarSingleQuoted,
@@ -527,6 +530,7 @@ void test_line_continuations() {
              "echo a |\\\n| echo b",
              "if true; then :; f\\\ni",
              "whi\\\nle false; do :; do\\\nne",
+             "i\\\nf true; then :; f\\\ni\nwhi\\\nle false; do :; do\\\nne\n",
              "echo $((1 + (2))\\\n)",
          }) {
         for (const auto& rules : {native(), posix()}) {

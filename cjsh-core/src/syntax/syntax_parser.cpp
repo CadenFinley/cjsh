@@ -686,6 +686,7 @@ WordPart Parser::scan_single_quoted(size_t begin, WordPartKind kind) {
 
 WordPart Parser::scan_double_quoted() {
     WordPart part;
+    auto& parts = std::get<WordPart::Parts>(part.payload);
     part.kind = WordPartKind::DoubleQuoted;
     part.span.begin = pos_;
     ++pos_;
@@ -710,9 +711,9 @@ WordPart Parser::scan_double_quoted() {
             }
             pos_ = std::min(pos_ + 2, source_.size());
         } else if (ch == '`') {
-            part.parts.push_back(scan_backquote(true));
+            parts.push_back(scan_backquote(true));
         } else if (auto expansion = scan_dollar(true)) {
-            part.parts.push_back(std::move(*expansion));
+            parts.push_back(std::move(*expansion));
         } else {
             ++pos_;
         }
@@ -759,7 +760,8 @@ std::optional<WordPart> Parser::scan_dollar(bool in_double_quotes) {
         const size_t second = skip_continuations(after + 1);
         if (second < source_.size() && source_[second] == '(') {
             const DepthGuard guard = enter(begin);
-            if (try_arithmetic(begin, second + 1, false, &part.parts)) {
+            if (try_arithmetic(begin, second + 1, false,
+                               &std::get<WordPart::Parts>(part.payload))) {
                 part.kind = WordPartKind::Arithmetic;
                 part.span = {begin, pos_};
                 record(RegionKind::Arithmetic, part.span);
@@ -826,6 +828,7 @@ void Parser::scan_nested_construct(std::vector<WordPart>& parts, bool in_double_
 
 WordPart Parser::scan_braced_parameter(size_t begin, size_t body, bool in_double_quotes) {
     WordPart part;
+    auto& parts = std::get<WordPart::Parts>(part.payload);
     part.kind = WordPartKind::Parameter;
     pos_ = body;
     size_t op = skip_continuations(body);
@@ -868,7 +871,7 @@ WordPart Parser::scan_braced_parameter(size_t begin, size_t body, bool in_double
             const size_t opening = pos_++;
             while (pos_ < source_.size() && source_[pos_] != '\'') {
                 if (source_[pos_] == '$' || source_[pos_] == '`' || source_[pos_] == '\\') {
-                    scan_nested_construct(part.parts, true);
+                    scan_nested_construct(parts, true);
                 } else {
                     ++pos_;
                 }
@@ -878,11 +881,11 @@ WordPart Parser::scan_braced_parameter(size_t begin, size_t body, bool in_double
             pos_ = std::min(pos_ + 1, source_.size());
             record(RegionKind::SingleQuoted, {opening, pos_}, matched);
         } else if (ch == '\'' && !quotes_literal) {
-            part.parts.push_back(scan_single_quoted(pos_, WordPartKind::SingleQuoted));
+            parts.push_back(scan_single_quoted(pos_, WordPartKind::SingleQuoted));
         } else if (ch == '\'') {
             ++pos_;
         } else {
-            scan_nested_construct(part.parts, quoted_value);
+            scan_nested_construct(parts, quoted_value);
         }
     }
     part.span = {begin, pos_};
@@ -989,8 +992,6 @@ WordPart Parser::scan_backquote(bool in_double_quotes) {
     WordPart part;
     part.kind = WordPartKind::Backquote;
     part.span = {begin, pos_};
-    part.body = std::make_shared<List>();
-    part.body->span = {0, text.size()};
     record(RegionKind::Backquote, part.span, closed);
     try {
         if (scan_ != nullptr) {
@@ -1019,14 +1020,16 @@ WordPart Parser::scan_backquote(bool in_double_quotes) {
             scan_->regions.insert(scan_->regions.end(), found->second.begin(), found->second.end());
             return part;
         }
+        auto body = std::make_shared<List>();
+        body->span = {0, text.size()};
         Parser inner(text, rules_, interrupted_, depth_ + 1);
         while (auto command = inner.next_complete_command()) {
-            append_items(*part.body, std::move(*command));
+            append_items(*body, std::move(*command));
         }
+        part.payload = WordPart::Substitution{std::move(body), std::move(text)};
     } catch (const SyntaxError& error) {
         fail(std::string(error.what()) + " in backquote substitution", begin);
     }
-    part.unescaped_text = std::move(text);
     return part;
 }
 
@@ -1041,7 +1044,8 @@ WordPart Parser::scan_nested_list(size_t begin, size_t body_begin, WordPartKind 
     pos_ = body_begin;
     WordPart part;
     part.kind = kind;
-    part.body = std::make_shared<List>();
+    auto& substitution = part.payload.emplace<WordPart::Substitution>();
+    substitution.body = std::make_shared<List>();
     bool closed = true;
     try {
         // A tolerant scan uses the grammar first, so that a case pattern does
@@ -1049,7 +1053,7 @@ WordPart Parser::scan_nested_list(size_t begin, size_t body_begin, WordPartKind 
         // the ) that closes the substitution. A failed offset is not tried again.
         if (scan_ == nullptr || not_list_.count(begin) == 0) {
             try {
-                *part.body = parse_list(false);
+                *substitution.body = parse_list(false);
                 part.span = {begin, expect_operator(")")};
             } catch (const SyntaxError&) {
                 if (scan_ == nullptr || too_deep_) {
@@ -1085,6 +1089,7 @@ WordPart Parser::scan_array_literal(size_t begin) {
     const DepthGuard guard = enter(begin);
     WordPart part;
     part.kind = WordPartKind::ArrayLiteral;
+    auto& elements = part.payload.emplace<WordPart::Elements>();
     ++pos_;
     bool closed = true;
     for (;;) {
@@ -1110,9 +1115,9 @@ WordPart Parser::scan_array_literal(size_t begin) {
             }
             fail(std::string("unexpected token '") + ch + "' in array assignment", pos_);
         } else {
-            part.elements.push_back(scan_word());
+            elements.push_back(scan_word());
             if (scan_ == nullptr) {
-                reject_array_literal(part.elements.back());
+                reject_array_literal(elements.back());
             }
         }
     }
@@ -1123,6 +1128,7 @@ WordPart Parser::scan_array_literal(size_t begin) {
 
 WordPart Parser::scan_extended_glob(size_t begin) {
     WordPart part;
+    auto& parts = std::get<WordPart::Parts>(part.payload);
     part.kind = WordPartKind::ExtendedGlob;
     size_t parens = 0;
     while (pos_ < source_.size()) {
@@ -1138,7 +1144,7 @@ WordPart Parser::scan_extended_glob(size_t begin) {
                 return part;
             }
         } else {
-            scan_nested_construct(part.parts, false);
+            scan_nested_construct(parts, false);
         }
     }
     unterminated("unterminated extended glob: missing ')'", begin);
@@ -1370,6 +1376,7 @@ std::optional<List> Parser::next_complete_command() {
     } else if (token.kind != TokenKind::End) {
         unexpected(token);
     }
+    joined_words_.clear();
     return list;
 }
 
@@ -2250,7 +2257,8 @@ std::optional<Command> Parser::parse_arithmetic_command() {
     peeked_.reset();
     WordPart expression;
     expression.kind = WordPartKind::Arithmetic;
-    if (try_arithmetic(open.span.begin, paren_at(open.span.end) + 1, true, &expression.parts)) {
+    if (try_arithmetic(open.span.begin, paren_at(open.span.end) + 1, true,
+                       &std::get<WordPart::Parts>(expression.payload))) {
         Command command;
         command.kind = CommandKind::Arithmetic;
         command.span = expression.span = {open.span.begin, pos_};
