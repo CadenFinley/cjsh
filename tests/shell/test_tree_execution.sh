@@ -583,6 +583,16 @@ caller:1:parent" \
     "set -- parent; . '$work/source-args.sh' first second; echo \"caller:\$#:\$1\"" \
     "command file stdin"
 
+cp "$work/source-args.sh" "$work/--help"
+check "dot accepts -- before a filename and preserves later operands" \
+    "source-args:1:parent:
+source-args:2:--:two words
+caller:1:parent" \
+    "PATH='$work':\$PATH; set -- parent; . -- --help; . -- --help -- 'two words'; echo \"caller:\$#:\$1\"" \
+    "command file stdin"
+check "dot requires a filename after --" "2" \
+    "( . -- ) 2>/dev/null; echo \$?" "command"
+
 mkdir -p "$work/source-path"
 printf 'echo from-path\n' > "$work/source-path/path-source"
 actual=$("$CJSH_PATH" --no-config -c \
