@@ -728,6 +728,8 @@ For example, <code>IFS= read -r -d '' path</code> reads one NUL-terminated pathn
 When you omit the variable name and the <code>-a</code> option, <code>read</code> assigns the record to <code>REPLY</code> without field splitting.
 In native mode, <code>read -n</code> stops at the delimiter or the input limit.
 It counts escaped input once and excludes backslash-newline pairs, unless you use <code>-r</code>.
+In native mode, <code>read -t 0</code> checks whether input or EOF is ready.
+It leaves the input and destination variables untouched.
 At end of input, <code>read</code> assigns the partial record and returns status 1.
 It discards an unpaired trailing backslash unless <code>-r</code> is active.</p>
 <p><code>set -</code> disables tracing and verbose mode. Operands after <code>set -</code> replace the positional parameters.
@@ -811,6 +813,9 @@ A negative history number counts back from the current entry. Use <code>fc -e -<
 <code>command -v</code> reports functions, aliases, builtins, keywords, and executable paths.
 <code>getopts</code> sets the result to <code>?</code> for an invalid option and allows the option loop to continue.
 At the end of options, <code>getopts</code> returns status 1, sets the result to <code>?</code>, and unsets <code>OPTARG</code>.</p>
+<p><code>test</code> and <code>[</code> compare file modification times in both dialects. Native <code>[[</code> uses the same rules.
+If only one path resolves to a file, <code>-nt</code> and <code>-ot</code> treat that file as newer.
+If neither path resolves, both comparisons return false.</p>
 <p>In both dialects, a pipeline stage that runs <code>exit N</code> supplies status N to the pipeline.
 For example, <code>true | exit 7</code> returns 7 and the surrounding shell can continue.
 In POSIX mode, <code>case</code> expands a leading unquoted tilde in the subject and each tested pattern.
