@@ -93,6 +93,7 @@ const std::vector<std::string>& read_help_lines() {
         "Usage: read [-r] [-a array] [-p prompt] [-n nchars] [-d delim] [-t timeout] [-u fd] [name "
         "...]",
         "Read a line from standard input and split it into fields.",
+        "With no name or array, assign the record to REPLY without splitting it.",
         "",
         "Options:",
         "  -r            do not allow backslashes to escape any characters",
@@ -360,10 +361,6 @@ std::vector<std::string> collect_variable_names(const std::vector<std::string>& 
         var_names.push_back(args[i]);
     }
 
-    if (var_names.empty()) {
-        var_names.push_back(kDefaultReplyVariable);
-    }
-
     return var_names;
 }
 
@@ -421,6 +418,9 @@ bool assign_read_fields(const std::vector<std::string>& var_names, const std::st
             input += raw[i];
             quoted.push_back(false);
         }
+    }
+    if (var_names.empty() && !options.array_name) {
+        return assign_fields_to_variables({kDefaultReplyVariable}, {input}, shell);
     }
     const std::string ifs = cjsh_env::get_ifs_delimiters();
     auto delimiter = [&](size_t pos) {

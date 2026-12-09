@@ -185,11 +185,23 @@ else
     fail_test "read from file (got '$OUT')"
 fi
 
-OUT=$(echo "default" | "$CJSH_PATH" -c "read; echo \$REPLY" 2>/dev/null)
-if [ "$OUT" = "default" ]; then
-    pass_test "read with no variable uses REPLY"
+OUT=$(printf '%s\n' '  a\ b  ' '  a\ b  ' '  a b  ' |
+    "$CJSH_PATH" -c 'read && printf "<%s>" "$REPLY" &&
+        read -r && printf "<%s>" "$REPLY" &&
+        read REPLY && printf "<%s>" "$REPLY"')
+if [ "$?" -eq 0 ] && [ "$OUT" = '<  a b  ><  a\ b  ><a b>' ]; then
+    pass_test "read preserves whitespace in implicit REPLY"
 else
-    fail_test "read REPLY (got '$OUT', expected 'default')"
+    fail_test "read REPLY whitespace and escapes (got '$OUT')"
+fi
+
+OUT=$(printf '%s\n' '  a\' ' b  ' |
+    "$CJSH_PATH" --posix -c 'read -d :; printf "%s:<%s>" "$?" "$REPLY"')
+EXPECTED=$(printf '1:<  a b  \n>')
+if [ "$OUT" = "$EXPECTED" ]; then
+    pass_test "read preserves the partial record in implicit REPLY at EOF"
+else
+    fail_test "read REPLY at EOF (got '$OUT')"
 fi
 
 echo "test" | "$CJSH_PATH" -c "read VAR" >/dev/null 2>&1

@@ -101,6 +101,7 @@ For numeric conversions, `printf` treats a lone single or double quote as zero.
 
 In both dialects, `read -d` accepts a single-byte delimiter. An empty delimiter argument selects the NUL byte.
 For example, `IFS= read -r -d '' path` reads one NUL-terminated pathname, including any embedded newlines.
+When you omit the variable name and the `-a` option, `read` assigns the record to `REPLY` without field splitting.
 At end of input, `read` assigns the partial record and returns status 1.
 It discards an unpaired trailing backslash unless `-r` is active.
 

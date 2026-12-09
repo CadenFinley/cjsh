@@ -306,6 +306,7 @@ builtin-read#1046	IFS=x read a b <<< xxxxxx
 builtin-read#1104	read and "\ "
 builtin-read#1168	read bash bug
 builtin-read#15	read from empty file
+builtin-read#231	read without args uses $REPLY, no splitting occurs (without -n)
 builtin-read#34	read /dev/null
 builtin-read#349	read -r ignores backslashes
 builtin-read#375	read multiple vars spanning many lines
@@ -324,6 +325,7 @@ builtin-read#65	read builtin splits value across multiple vars
 builtin-read#75	read builtin with too few variables
 builtin-read#794	read -n from directory
 builtin-read#825	read -n 0
+builtin-read#905	"backslash + newline" should be swallowed regardless of "-d <delim>"
 builtin-read#966	IFS='x ' read a b: trailing spaces (with max_split)
 builtin-set#127	reset option with long flag
 builtin-set#134	reset option with short flag

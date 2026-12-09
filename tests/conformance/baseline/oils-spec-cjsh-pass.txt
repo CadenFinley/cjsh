@@ -415,8 +415,11 @@ builtin-process#46	Exit out of function
 builtin-process#503	ulimit -S for soft limit (default), -H for hard limit
 builtin-process#561	Changing resource limit is denied
 builtin-process#7	exec builtin
+builtin-read#100	read -n doesn't strip whitespace (bug fix)
 builtin-read#15	read from empty file
+builtin-read#154	read -d -n - respects delimiter and splits
 builtin-read#220	read -n from pipe
+builtin-read#231	read without args uses $REPLY, no splitting occurs (without -n)
 builtin-read#324	read will unset extranous vars
 builtin-read#34	read /dev/null
 builtin-read#415	read with IFS=$'\n'
@@ -428,6 +431,7 @@ builtin-read#65	read builtin splits value across multiple vars
 builtin-read#748	read with smooshed args
 builtin-read#75	read builtin with too few variables
 builtin-read#85	read -n (with $REPLY)
+builtin-read#905	"backslash + newline" should be swallowed regardless of "-d <delim>"
 builtin-read#93	IFS= read -n (OSH regression: value saved in tempenv)
 builtin-set#127	reset option with long flag
 builtin-set#134	reset option with short flag
