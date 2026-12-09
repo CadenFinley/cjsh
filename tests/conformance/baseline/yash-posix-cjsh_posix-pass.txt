@@ -248,6 +248,7 @@ cd-p.tst:331: symbolic links are resolved (in old PWD, -P)
 cd-p.tst:343: default option is -L
 cd-p.tst:354: the last option wins (-L)
 cd-p.tst:365: the last option wins (-P)
+cd-p.tst:376: exit status of success with -e
 cd-p.tst:383: exit status of change error with -e
 cd-p.tst:394: changing to unsearchable directory (-L)
 cd-p.tst:398: changing to unsearchable directory (-P)
@@ -255,6 +256,8 @@ cd-p.tst:404: hyphen operand means OLDPWD (-L)
 cd-p.tst:415: hyphen operand means OLDPWD (-P)
 cd-p.tst:41: found in first cd path (-L)
 cd-p.tst:426: OLDPWD is set to old PWD (-L)
+cd-p.tst:435: empty operand (-L)
+cd-p.tst:439: empty operand (-P)
 cd-p.tst:443: readonly PWD (-L)
 cd-p.tst:455: readonly PWD (-P)
 cd-p.tst:467: readonly OLDPWD (-L)
@@ -355,6 +358,7 @@ dot-p.tst:20: empty dot script
 dot-p.tst:25: non-empty dot script
 dot-p.tst:32: recursive dot script
 dot-p.tst:40: with verbose option
+dot-p.tst:47: option-operand separator
 dot-p.tst:62: dot script in $PATH
 dot-p.tst:66: dot script not found, in $PATH, non-interactive shell
 dot-p.tst:72: dot script not found, in $PATH, subshell, exiting

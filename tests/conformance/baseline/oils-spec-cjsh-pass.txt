@@ -272,6 +272,7 @@ builtin-cd#108	pwd after cd ..
 builtin-cd#120	pwd with symlink and -P
 builtin-cd#215	pwd in symlinked dir on shell initialization
 builtin-cd#236	Test the current directory after 'cd ..' involving symlinks
+builtin-cd#253	cd with no arguments
 builtin-cd#26	cd with 2 or more args - with strict_arg_parse
 builtin-cd#260	cd to nonexistent dir
 builtin-cd#266	cd away from dir that was deleted
@@ -304,7 +305,9 @@ builtin-echo#93	echo -ez (invalid flag)
 builtin-eval-source#134	exit within eval (regression)
 builtin-eval-source#140	exit within source (regression)
 builtin-eval-source#148	Source
+builtin-eval-source#155	source accepts/ignores --
 builtin-eval-source#164	Source nonexistent
+builtin-eval-source#170	Source with no arguments
 builtin-eval-source#210	Source with syntax error
 builtin-eval-source#224	Eval with syntax error
 builtin-eval-source#291	source works for files in current directory (bash only)

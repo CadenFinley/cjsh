@@ -60,11 +60,55 @@ else
   pass_test "cd to HOME directory"
 fi
 
-if HOME=/tmp "$CJSH_PATH" --posix --no-config -c 'unset HOME; HOME=/; cd && [ "$PWD" = / ]'; then
-  pass_test "POSIX cd uses current unexported HOME"
-else
-  fail_test "POSIX cd did not use the new HOME"
-fi
+for mode in '' --posix; do
+  if HOME=/tmp "$CJSH_PATH" $mode --no-config -c 'unset HOME; HOME=/; cd && [ "$PWD" = / ]'; then
+    pass_test "cd uses the current unexported HOME (${mode:-native})"
+  else
+    fail_test "cd did not use the new HOME (${mode:-native})"
+  fi
+
+  if OUTPUT=$("$CJSH_PATH" $mode --no-config -c 'cd / && OLDPWD=/dev && cd - && [ "$PWD" = /dev ]') &&
+      [ "$OUTPUT" = /dev ]; then
+    pass_test "cd - uses the current OLDPWD (${mode:-native})"
+  else
+    fail_test "cd - did not select /dev (${mode:-native})"
+  fi
+
+  if "$CJSH_PATH" $mode --no-config -c '
+    cd / || exit 1
+    previous=$OLDPWD
+    cd ""
+    [ "$?" -eq 1 ] && [ "$PWD" = / ] && [ "$OLDPWD" = "$previous" ]
+  ' 2>/dev/null; then
+    pass_test "cd rejects an empty directory operand (${mode:-native})"
+  else
+    fail_test "cd mishandled an empty directory operand (${mode:-native})"
+  fi
+
+  if "$CJSH_PATH" $mode --no-config -c '
+    cd -eP -- / && [ "$PWD" = / ] || exit 1
+    cd -Pe /dev/null
+    [ "$?" -gt 1 ] && [ "$PWD" = / ] || exit 1
+    cd -PeL /dev/null
+    [ "$?" -eq 1 ]
+  ' 2>/dev/null; then
+    pass_test "cd -e follows the final directory mode (${mode:-native})"
+  else
+    fail_test "cd -e returned the wrong status (${mode:-native})"
+  fi
+
+  removed=$(mktemp -d) || exit 1
+  if "$CJSH_PATH" $mode --no-config -c '
+    cd -P -- "$1" && rmdir "$1" || exit 1
+    cd -P -e .
+    [ "$?" -eq 1 ] && cd -P . && cd -Pe / && [ "$PWD" = / ]
+  ' cjsh "$removed" 2>/dev/null; then
+    pass_test "cd -Pe reports an unavailable physical pathname (${mode:-native})"
+  else
+    fail_test "cd -Pe mishandled a removed working directory (${mode:-native})"
+  fi
+  rmdir "$removed" 2>/dev/null || :
+done
 
 if HOME=/tmp "$CJSH_PATH" --posix --no-config -c 'cd / && HOME= && cd && [ "$PWD" = / ]'; then
   pass_test "POSIX cd stays in the current directory when HOME is empty"
