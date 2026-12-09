@@ -247,6 +247,22 @@ class InteractiveTests(unittest.TestCase):
         output = normalize_terminal_output(bytes(session.output[executed:]))
         self.assertTrue(output.startswith(b"HELP_INPUT\n"), output)
 
+    def test_validation_status_renders_colored_underline(self):
+        session = self.session(terminal_size=(24, 160))
+        session.run_command(b"unset BROWSER; cjshopt status-reporting on")
+        start = len(session.output)
+        session.write(b'\x1b[200~echo "$BROWSER"\x1b[201~')
+        warning = (
+            b"[warning] line 1 - Variable 'BROWSER' used but not defined in this script"
+            b" | Define the variable before use: BROWSER=value"
+        )
+        session.wait_for_normalized(warning, start)
+        output = bytes(session.output[start:])
+        self.assertRegex(output, rb"\x1b\[4m\x1b\[58;(?:5;214|2;255;175;0)m\[warning\]")
+        visible = normalize_terminal_output(output)
+        for literal in (b"[4m", b"[58;5;214m", b"[0m"):
+            self.assertNotIn(literal, visible)
+
     def test_status_callback_limits_output_and_preserves_shell_state(self):
         session = self.session(terminal_size=(26, 150))
         session.run_command(b"CJSH_STATUS_INPUT=original-in; CJSH_STATUS_OUTPUT=original-out")

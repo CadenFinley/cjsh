@@ -549,19 +549,17 @@ const char* severity_to_label(ErrorSeverity severity) {
     }
 }
 
-constexpr const char* kAnsiReset = "\x1b[0m";
-
 const char* severity_to_underline_style(ErrorSeverity severity) {
     switch (severity) {
         case ErrorSeverity::CRITICAL:
-            return "\x1b[4m\x1b[58;5;196m";
+            return "[underline ansi-underline-color=196]";
         case ErrorSeverity::ERROR:
-            return "\x1b[4m\x1b[58;5;160m";
+            return "[underline ansi-underline-color=160]";
         case ErrorSeverity::WARNING:
-            return "\x1b[4m\x1b[58;5;214m";
+            return "[underline ansi-underline-color=214]";
         case ErrorSeverity::INFO:
         default:
-            return "\x1b[4m\x1b[58;5;51m";
+            return "[underline ansi-underline-color=51]";
     }
 }
 
@@ -634,7 +632,7 @@ std::string build_validation_status_message(
 
         std::string line;
         line.reserve(128);
-        line.push_back('[');
+        (void)line.append("\\[");
         (void)line.append(severity_to_label(error->severity));
         (void)line.append("]");
 
@@ -668,7 +666,7 @@ std::string build_validation_status_message(
 
         (void)message.append(severity_to_underline_style(error->severity));
         (void)message.append(line);
-        (void)message.append(kAnsiReset);
+        (void)message.append("[/]");
     }
 
     return message;

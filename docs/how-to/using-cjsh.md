@@ -245,6 +245,8 @@ For example, with the cursor on `ls`, the status row shows the path and a short 
 `(/bin/ls) - list directory contents`. Builtins, aliases, abbreviations, functions, and keywords
 get the same treatment.
 
+On terminals that support color, diagnostic underline colors indicate severity.
+
 ```bash
 cjshopt status-line on|off|status          # hide or show the entire row
 cjshopt status-line-under-menu on|off|status  # show status below menus (default off)
