@@ -196,6 +196,8 @@ cjshopt right-prompt-follow-cursor on|off|status # right prompt follows the curs
 cjshopt prompt-refresh <seconds|off|status>      # redraw the prompt while editing
 ```
 
+A refresh keeps the prompt in place at the bottom of the terminal when its height stays the same.
+
 The default `PS1` is `\S  [color=#5fd7ff]\p[/color] \g`. With `--minimal` or `--secure`, the default
 becomes `cjsh> `.
 

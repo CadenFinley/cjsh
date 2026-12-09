@@ -1092,7 +1092,7 @@ def assert_menu_replaces_multiline_prompt(output_text: str, menu_prompt: str) ->
             f"missing menu prompt {menu_prompt!r}: output={output_text!r}"
         )
 
-    clear_index = output_text.rfind("\x1b[2A", 0, menu_index)
+    clear_index = output_text.rfind("\x1b[2A\r\x1b[K", 0, menu_index)
     if clear_index < 0:
         raise AssertionError(
             "menu did not move above both multi-line prompt prefix rows before rendering: "
@@ -1122,7 +1122,7 @@ def assert_final_prompt_replaces_multiline_prompt(output_text: str) -> None:
     if final_index < 0:
         raise AssertionError(f"missing multi-line final prompt: output={output_text!r}")
 
-    clear_index = output_text.rfind("\x1b[2A", 0, final_index)
+    clear_index = output_text.rfind("\x1b[2A\r\x1b[K", 0, final_index)
     if clear_index < 0:
         raise AssertionError(
             "final prompt did not move above both original prompt-prefix rows before clearing: "
@@ -2800,7 +2800,7 @@ def main() -> int:
         raise AssertionError(
             f"multiline viewport prompt reset omitted the final prompt: output={reset_output!r}"
         )
-    reset_clear_index = reset_output.rfind("\x1b[2A", 0, final_prompt_index)
+    reset_clear_index = reset_output.rfind("\x1b[2A\r\x1b[K", 0, final_prompt_index)
     if reset_clear_index < 0:
         raise AssertionError(
             "multiline viewport prompt reset did not move up by its two visible cursor rows: "
@@ -3014,7 +3014,7 @@ def main() -> int:
 
     # Refresh ticks repaint the prompt but are not input, so the idle timeout still fires.
     idle_refresh, idle_refresh_output = run_case(
-        binary, "status_idle_refresh", b"", capture_output=True
+        binary, "status_idle_refresh", b"", capture_output=True, initial_rows=4, initial_cols=80
     )
     if idle_refresh != "idle|abc\n|cursor=1|tty=1|lost=0|ticks=ok":
         raise AssertionError(
@@ -3024,6 +3024,20 @@ def main() -> int:
     if "tick> " not in idle_refresh_output:
         raise AssertionError(
             f"status_idle_refresh did not repaint the prompt: {idle_refresh_output!r}"
+        )
+    initial_frame_end = idle_refresh_output.index("\x1b[?2026h")
+    initial_screen = terminal_screen(idle_refresh_output[:initial_frame_end], 4, 80)
+    refresh_end = idle_refresh_output.index("\x1b[?2026l")
+    refreshed_screen = terminal_screen(idle_refresh_output[:refresh_end], 4, 80)
+    if (
+        initial_screen[:2] != ["earlier output", "previous output"]
+        or refreshed_screen[:2] != initial_screen[:2]
+        or "tick> " not in refreshed_screen[2]
+        or "abc" not in refreshed_screen[2]
+        or not refreshed_screen[3].strip()
+    ):
+        raise AssertionError(
+            f"Prompt refresh changed the viewport: before={initial_screen!r}, after={refreshed_screen!r}"
         )
 
     idle_menu_cases = [
