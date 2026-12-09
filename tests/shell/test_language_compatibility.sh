@@ -233,6 +233,10 @@ wait \"\$pid\"
 printf '%s|%s' \"\$reply\" \"\$?\"" \
     'response:ping|7'
 
+run_expect_output "the coproc builtin preserves argument boundaries" \
+    '"coproc" printf "<%s>\n" "two words"; read -r -u "${COPROC[0]}" reply; wait "$COPROC_PID"; printf "%s|%s" "$reply" "$?"' \
+    '<two words>|0'
+
 run_expect_output "a replacement coprocess closes the previous descriptor" \
     'coproc { echo first; }
 old_read=${COPROC[0]}

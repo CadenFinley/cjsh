@@ -1744,14 +1744,17 @@ fi
 # legacy expansion copied the whole value several times for each append: twice the
 # appends took about 3.5 times as long. Compare two runs on this machine.
 ratio=$(python3 -c '
-import subprocess, sys, time
+import resource, subprocess, sys
+def child_cpu_seconds():
+    usage = resource.getrusage(resource.RUSAGE_CHILDREN)
+    return usage.ru_utime + usage.ru_stime
 def run(count):
     script = "s=; i=0; while [ $i -lt %d ]; do s=\"${s}x\"; i=$((i+1)); done; echo ${#s}" % count
     best = None
     for _ in range(3):
-        start = time.perf_counter()
-        out = subprocess.run([sys.argv[1], "--no-config", "-c", script], capture_output=True, text=True).stdout
-        elapsed = time.perf_counter() - start
+        start = child_cpu_seconds()
+        out = subprocess.run([sys.argv[1], "--no-config", "-c", script], check=True, capture_output=True, text=True).stdout
+        elapsed = child_cpu_seconds() - start
         if out.strip() != str(count):
             sys.exit("wrong length " + out)
         best = elapsed if best is None else min(best, elapsed)

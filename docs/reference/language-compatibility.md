@@ -101,6 +101,7 @@ For `%s`, `printf` ignores the `0` flag and pads the field with spaces.
 For numeric conversions, `printf` treats a lone single or double quote as zero.
 
 In both dialects, `read -d` accepts a single-byte delimiter. An empty delimiter argument selects the NUL byte.
+Numbered arguments can supply both width and precision. For example, `printf '[%3$*1$.*2$s]' 6 2 abcdef` prints `[    ab]`.
 For example, `IFS= read -r -d '' path` reads one NUL-terminated pathname, including any embedded newlines.
 When you omit the variable name and the `-a` option, `read` assigns the record to `REPLY` without field splitting.
 In native mode, `read -n` stops at the delimiter or the input limit.
@@ -240,6 +241,7 @@ the same name until the declaring function returns.
 - Native `printf -v NAME` assigns formatted text to a variable. Native `read -a NAME` assigns fields to an array.
 - CJSH does not support the Bash integer or case-conversion attributes `declare -i`, `declare -l`, and `declare -u`.
 - Zsh-only parameter modifiers, glob qualifiers, option dialect, modules, and completion language
+- Assigning `"${map[*]}"` to a variable preserves separators for empty associative-array values.
   are outside the supported extensions listed above.
 
 For maximally portable scripts, continue to target POSIX `sh` syntax and test with `cjsh --posix`.

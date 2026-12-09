@@ -167,12 +167,24 @@ def check_options(binary: str, environment: dict[str, str], state: str) -> None:
         ("--jobs", b"missing value for --jobs"),
         ("--jobs=", b"missing value for --jobs"),
         ("--jobs=0", b"invalid argument for --jobs"),
+        ("-j", b"missing value for -j"),
+        ("-j0", b"invalid argument for -j: 0"),
         ("--bogus", b"invalid option: --bogus"),
     ):
         result = subprocess.run([binary, "--no-config", "-c", f"generate-completions {options}"],
                                 env=environment, capture_output=True, timeout=10)
         if result.returncode != 2 or diagnostic not in result.stderr:
             raise AssertionError(f"{options}: {result!r}")
+
+    short_jobs = subprocess.run(
+        [binary, "--no-config", "-c",
+         "generate-completions --quiet --force -j1 parallel-root"],
+        env=environment, capture_output=True, timeout=10,
+    )
+    if short_jobs.returncode != 0 or "summary: root command" not in read_cache(
+        environment["HOME"], "parallel-root"
+    ):
+        raise AssertionError(f"attached -j count: {short_jobs!r}")
 
     disabled = subprocess.run(
         [binary, "--no-config", "--no-completions", "-c", "generate-completions"],
@@ -300,6 +312,18 @@ def main() -> int:
 
         failing_environment = environment.copy()
         failing_environment["CJSH_TEST_MAN_FAIL"] = "1"
+        failed_pipe = subprocess.run(
+            [sys.argv[1], "--no-config", "-c",
+             "generate-completions --force parallel-root"],
+            env=failing_environment, capture_output=True, timeout=10,
+        )
+        if (failed_pipe.returncode != 1 or
+                b"parallel-root (no manual entry or unable to generate)" not in
+                failed_pipe.stderr or read_cache_bytes(home, "parallel-root") != original):
+            raise AssertionError(
+                f"non-terminal failed target reporting changed cache: {failed_pipe!r}"
+            )
+
         status, output = run_generation(sys.argv[1], failing_environment, "--force")
         if status == 0 or read_cache_bytes(home, "parallel-root") != original:
             raise AssertionError(

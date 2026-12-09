@@ -122,18 +122,92 @@ bool test_whitespace_and_locale() {
     return ok;
 }
 
+bool test_validation_scanning_edges() {
+    using shell_validation::internal::analyze_for_loop_syntax;
+    using shell_validation::internal::for_each_effective_char;
+    using shell_validation::internal::IterationAction;
+    using shell_validation::internal::QuoteState;
+    using shell_validation::internal::validate_array_index_expression;
+
+    const struct {
+        const char* input;
+        bool valid;
+        const char* issue;
+    } index_cases[] = {
+        {"", false, "Empty array index"},
+        {"item+2*(value-1)%size", true, ""},
+        {"$name_2", true, ""},
+        {"${name_2}", true, ""},
+        {"item value", false, "Array index cannot contain whitespace"},
+        {"${unclosed", false, "Invalid characters in array index"},
+        {"name[index]", false, "Invalid characters in array index"},
+        {"$", false, "Invalid characters in array index"},
+    };
+    bool ok = true;
+    for (const auto& test : index_cases) {
+        std::string issue;
+        const bool valid = validate_array_index_expression(test.input, issue);
+        ok = expect(valid == test.valid, "array index scanner returns the expected validity") && ok;
+        ok = expect(issue == test.issue, "array index scanner returns the exact diagnostic") && ok;
+    }
+
+    const std::string line = "for x; do echo x; done";
+    std::string scanned;
+    std::vector<size_t> offsets;
+    for_each_effective_char(line, true, false,
+                            [&](size_t offset, char character, QuoteState, size_t&) {
+                                if (character == ';') {
+                                    return IterationAction::Break;
+                                }
+                                offsets.push_back(offset);
+                                scanned.push_back(character);
+                                return IterationAction::Continue;
+                            });
+    ok = expect(scanned == "for x" && offsets == std::vector<size_t>({0, 1, 2, 3, 4}),
+                "effective character scanning preserves byte offsets and stops at the callback") &&
+         ok;
+
+    const auto incomplete_loop =
+        analyze_for_loop_syntax({"for", "((i=0;", "i<3;", "i++"}, "for ((i=0; i<3; i++");
+    ok = expect(incomplete_loop.incomplete,
+                "an unfinished C-style loop header remains incomplete") &&
+         ok;
+    return ok;
+}
+
 bool test_variable_diagnostics() {
     auto* interpreter = shell->get_interpreter();
+    const std::pair<const char*, const char*> identifier_cases[] = {
+        {"[red]=#ff0000", "red"},
+        {"[blue]=#0000ff", "blue"},
+        {"map[key]=value", "map"},
+        {"123", ""},
+        {"", ""},
+    };
+    bool ok = true;
+    for (const auto& [token, expected] : identifier_cases) {
+        ok = expect(shell_validation::internal::extract_identifier_from_token(token) == expected,
+                    "validation extracts the identifier from associative key/value tokens") &&
+             ok;
+    }
+    for (const auto& word : {"name+=value", "map[key]+=value", "[key]=value"}) {
+        ok = expect(looks_like_assignment(word), word) && ok;
+    }
+    for (const auto& word :
+         {"+=value", "[]=value", "[key=value", "1map[key]=value", "map[]=value", "=value"}) {
+        ok = expect(!looks_like_assignment(word), word) && ok;
+    }
     const std::vector<std::string> lines = {
         "export __audit_export='two words'; read -r -p 'prompt words' __audit_read; "
         "declare __audit_declared=value",
         ": \"$__audit_export\" \"$__audit_read\" \"$__audit_declared\" \"$__audit_missing\"",
     };
     auto errors = interpreter->validate_variable_usage(lines);
-    bool ok = expect(errors.size() == 1 && errors.front().error_code == "VAR002" &&
-                         errors.front().position.line_number == 2 &&
-                         errors.front().message.find("__audit_missing") != std::string::npos,
-                     "declarations and read operands retain undefined-variable diagnostics");
+    ok = expect(errors.size() == 1 && errors.front().error_code == "VAR002" &&
+                    errors.front().position.line_number == 2 &&
+                    errors.front().message.find("__audit_missing") != std::string::npos,
+                "declarations and read operands retain undefined-variable diagnostics") &&
+         ok;
     interpreter->get_variable_manager().set_environment_variable("__audit_missing", "defined");
     ok = expect(interpreter->validate_variable_usage(lines).empty(),
                 "a subsequent validation sees newly defined variables") &&
@@ -152,6 +226,13 @@ bool test_variable_diagnostics() {
     };
     ok = expect(interpreter->validate_variable_usage(parameter_expansions).empty(),
                 "parameter length, nested, and replacement expansions read base variables") &&
+         ok;
+
+    const auto associative = interpreter->validate_variable_usage(
+        {"declare -A __audit_colors=([red]='#ff0000' [blue]='#0000ff')",
+         ": \"${__audit_colors[red]}\" \"${__audit_colors[blue]}\""});
+    ok = expect(associative.empty(),
+                "associative array keys and values preserve the declared variable name") &&
          ok;
 
     const auto multiline_parameter = interpreter->validate_variable_usage(
@@ -187,6 +268,16 @@ bool test_variable_diagnostics() {
                     std::any_of(real_diagnostics.begin(), real_diagnostics.end(),
                                 [](const auto& error) { return error.error_code == "VAR003"; }),
                 "undefined reads and unused assignments retain diagnostics") &&
+         ok;
+
+    const auto declaration_query = interpreter->validate_variable_usage(
+        {"declare -p __audit_declared; declare -f __audit_function; : $__audit_declared"});
+    ok = expect(std::any_of(declaration_query.begin(), declaration_query.end(),
+                            [](const auto& e) {
+                                return e.error_code == "VAR002" &&
+                                       e.message.find("__audit_declared") != std::string::npos;
+                            }),
+                "declare query options do not define queried variable names") &&
          ok;
 
     const auto malformed = interpreter->validate_variable_usage({": \"${__audit_unclosed\""});
@@ -617,6 +708,11 @@ bool test_expression_and_redirection_diagnostics() {
                     (std::string(test.code) + " describes " + test.source).c_str()) &&
              ok;
     }
+    const auto nested_arithmetic =
+        interpreter->validate_arithmetic_expressions({"echo $((1 + (2 * (3 + 4))))"});
+    ok = expect(nested_arithmetic.empty(),
+                "balanced nested arithmetic groups pass expression validation") &&
+         ok;
     const auto closed =
         interpreter->validate_array_syntax({R"SH(items=(zero '(' "$(echo text)" escaped\)))SH"});
     const auto descriptors = interpreter->validate_redirection_syntax(
@@ -691,6 +787,18 @@ bool test_parser_delimiter_helpers() {
          ok;
     ok = expect(!parser_find_matching_command_substitution_end("$(echo missing", 2, end),
                 "An unfinished command substitution has no closing delimiter") &&
+         ok;
+    const std::string group =
+        "(if true; then case x in (x) case y in y) echo case;; esac;& (*) :;; esac; fi) tail";
+    ok = expect(find_matching_paren(group, 0) == group.rfind(')'),
+                "Case patterns and nested cases preserve the outer group delimiter") &&
+         ok;
+    ok = expect(find_matching_paren("(case x in x) :;; esac", 0) == std::string::npos,
+                "A case pattern cannot close an unfinished group") &&
+         ok;
+    const std::string loop = "for item in do re mi; do echo ok; done";
+    ok = expect(parser_find_inline_do_position(loop) == loop.find("; do") + 2,
+                "A loop item named do does not start the body") &&
          ok;
     const std::string arithmetic = R"SH((( "ignored ))" + 'ignored ((' + ((1)) + \) )) tail)SH";
     size_t start = 0;
@@ -794,6 +902,7 @@ bool test_control_diagnostics() {
 int main() {
     test_support::initialize_shell(shell);
     const bool tokens_ok = test_whitespace_and_locale();
+    const bool scanning_edges_ok = test_validation_scanning_edges();
     const bool diagnostics_ok = test_variable_diagnostics();
     const bool execution_ok = test_execution_variable_syntax();
     const bool assignments_ok = test_assignment_diagnostics();
@@ -807,15 +916,15 @@ int main() {
     const bool delimiters_ok = test_parser_delimiter_helpers();
     const bool control_diagnostics_ok = test_control_diagnostics();
     shell.reset();
-    if (tokens_ok && diagnostics_ok && execution_ok && assignments_ok && prime_loop_ok &&
-        control_ok && literal_keywords_ok && unexpected_then_ok && lexer_quotes_ok &&
-        expressions_ok && posix_ok && delimiters_ok && control_diagnostics_ok) {
-        std::puts("All 13 validation token tests passed");
+    if (tokens_ok && scanning_edges_ok && diagnostics_ok && execution_ok && assignments_ok &&
+        prime_loop_ok && control_ok && literal_keywords_ok && unexpected_then_ok &&
+        lexer_quotes_ok && expressions_ok && posix_ok && delimiters_ok && control_diagnostics_ok) {
+        std::puts("All 14 validation token tests passed");
         return 0;
     }
-    (void)std::fprintf(stderr, "%d/13 validation token tests failed\n",
-                       !tokens_ok + !diagnostics_ok + !execution_ok + !assignments_ok +
-                           !prime_loop_ok + !control_ok + !literal_keywords_ok +
+    (void)std::fprintf(stderr, "%d/14 validation token tests failed\n",
+                       !tokens_ok + !scanning_edges_ok + !diagnostics_ok + !execution_ok +
+                           !assignments_ok + !prime_loop_ok + !control_ok + !literal_keywords_ok +
                            !unexpected_then_ok + !lexer_quotes_ok + !expressions_ok + !posix_ok +
                            !delimiters_ok + !control_diagnostics_ok);
     return 1;

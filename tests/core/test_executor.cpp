@@ -1,0 +1,181 @@
+/*
+  test_executor.cpp
+
+  This file is part of cjsh, CJ's Shell
+
+  MIT License
+
+  Copyright (c) 2026 Caden Finley
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.
+*/
+
+#include <sys/resource.h>
+#include <sysexits.h>
+#include <unistd.h>
+#include <algorithm>
+#include <cstdio>
+#include <memory>
+#include <vector>
+
+#include "exec.h"
+#include "parser.h"
+#include "pipeline_status_utils.h"
+#include "shell.h"
+#include "shell_dialect.h"
+#include "shell_env.h"
+#include "test_support.h"
+
+std::unique_ptr<Shell> shell;
+
+int main() {
+    test_support::initialize_shell(shell);
+    test_support::Counts counts;
+    auto check = [&](bool condition, const char* message) {
+        if (!counts.check(condition)) {
+            (void)std::fprintf(stderr, "[FAIL] %s\n", message);
+        }
+    };
+    Exec& executor = *shell->executor;
+    (void)cjsh_env::set_shell_variable_value("PIPESTATUS", "stale");
+    pipeline_status_utils::apply_execution_status_env(17, nullptr);
+    check(pipeline_status_utils::last_status() == 17 &&
+              !cjsh_env::shell_variable_is_set("PIPESTATUS"),
+          "publishing a status without an executor clears stale PIPESTATUS");
+    pipeline_status_utils::apply_execution_status_env(0, &executor);
+    check(cjsh_env::get_shell_variable_value("PIPESTATUS") == "0",
+          "a new executor publishes its initial success status");
+    check(executor.execute_pipeline({}) == EX_USAGE, "an empty pipeline reports a usage error");
+    check(executor.get_last_pipeline_statuses() == std::vector<int>{EX_USAGE},
+          "the empty pipeline records its error status");
+    check(executor.execute_prepared_command_sync({}) == EX_DATAERR &&
+              executor.get_last_pipeline_statuses() == std::vector<int>{EX_DATAERR},
+          "an empty prepared command records a data error");
+    check(executor.execute_prepared_command_sync(
+              cjsh_env::prepare_command({"CJSH_EXECUTOR_ASSIGNMENT=prepared"})) == 0 &&
+              cjsh_env::get_shell_variable_value("CJSH_EXECUTOR_ASSIGNMENT") == "prepared",
+          "an assignment-only prepared command updates the shell");
+    Command assignment;
+    assignment.args = {"CJSH_EXECUTOR_ASSIGNMENT=pipeline"};
+    assignment.assignment_word_count = 1;
+    check(executor.execute_pipeline({assignment}) == 0 &&
+              cjsh_env::get_shell_variable_value("CJSH_EXECUTOR_ASSIGNMENT") == "pipeline",
+          "an assignment-only pipeline updates the shell");
+    assignment.args = {"CJSH_EXECUTOR_ASSIGNMENT=persistent", ":"};
+    check(executor.execute_pipeline({assignment}) == 0 &&
+              cjsh_env::get_shell_variable_value("CJSH_EXECUTOR_ASSIGNMENT") == "persistent",
+          "assignments before the colon builtin persist in the shell");
+    const auto empty_capture = exec_utils::execute_with_stdout_capture({});
+    check(!empty_capture.success && empty_capture.exit_code == -1 && empty_capture.output.empty(),
+          "capture without a callback reports that it could not start a child");
+
+    int calls = 0;
+    Command stage;
+    stage.tree_action = [&] {
+        ++calls;
+        return 23;
+    };
+    stage.negate_pipeline = true;
+    check(executor.execute_pipeline({stage}) == 0 && calls == 1,
+          "negation inverts the action status");
+    check(executor.get_last_pipeline_statuses() == std::vector<int>{23},
+          "negation preserves the original stage status");
+
+    shell->set_shell_option(ShellOption::Noexec, true);
+    Command background = stage;
+    background.background = true;
+    check(executor.execute_pipeline({background}) == 1 && calls == 1,
+          "noexec skips a negated background action");
+    check(executor.get_last_pipeline_statuses() == std::vector<int>{23},
+          "noexec preserves foreground statuses for a background pipeline");
+    check(executor.execute_pipeline({stage, stage}) == 1 && calls == 1,
+          "noexec skips both foreground stages before applying negation");
+    check(executor.get_last_pipeline_statuses() == std::vector<int>({0, 0}),
+          "noexec records a zero status for each foreground stage");
+    pipeline_status_utils::apply_execution_status_env(1, &executor);
+    check(cjsh_env::get_shell_variable_value("PIPESTATUS") == "0 0",
+          "publishing a negated pipeline retains both stage statuses");
+    shell->set_shell_option(ShellOption::Noexec, false);
+    stage.negate_pipeline = false;
+    check(executor.execute_pipeline({stage, Command{}}) == 1,
+          "a missing final command fails the pipeline");
+    check(executor.get_last_pipeline_statuses() == std::vector<int>({23, 1}),
+          "a missing final command preserves the preceding stage status");
+
+    cjsh_env::request_exit();
+    for (const auto dialect : {config::ShellDialect::Cjsh, config::ShellDialect::Posix}) {
+        config::set_shell_dialect(dialect);
+        const int fallback = dialect == config::ShellDialect::Posix ? 2 : 1;
+        for (const char* invalid : {"0", "-1", "256", "12x", ""}) {
+            (void)cjsh_env::set_shell_variable_value("EXIT_CODE", invalid);
+            check(exec_utils::exception_exit_status() == fallback,
+                  "an invalid requested exit status uses the dialect default");
+        }
+        (void)cjsh_env::set_shell_variable_value("EXIT_CODE", "255");
+        check(exec_utils::exception_exit_status() == 255, "the child keeps a valid exit status");
+    }
+    cjsh_env::clear_exit_request();
+
+    struct rlimit saved_limit{};
+    int probe[2];
+    if (getrlimit(RLIMIT_NOFILE, &saved_limit) != 0 || pipe(probe) != 0) {
+        std::perror("file descriptor limit");
+        return 1;
+    }
+    const auto two_free = static_cast<rlim_t>(std::max(probe[0], probe[1]) + 1);
+    close(probe[0]);
+    close(probe[1]);
+    for (const auto limit : {rlim_t{0}, two_free}) {
+        const struct rlimit reduced{limit, saved_limit.rlim_max};
+        if (setrlimit(RLIMIT_NOFILE, &reduced) != 0) {
+            std::perror("setrlimit");
+            return 1;
+        }
+        const auto result = exec_utils::execute_command_vector_for_output_with_progress(
+            {"/bin/echo", "captured"}, {});
+        check(!result.success && result.exit_code == -1 && result.output.empty(),
+              "capture reports failure when it cannot open both pipes");
+        if (limit == 0) {
+            const auto spawned = exec_utils::capture_spawned_output({"/bin/echo", "captured"}, {});
+            check(!spawned.success && spawned.exit_code == -1 && spawned.output.empty(),
+                  "spawn reports failure when it cannot open the capture pipe");
+        }
+        check(executor.execute_pipeline({stage, stage, stage}) == EX_OSERR &&
+                  executor.get_last_pipeline_statuses() == std::vector<int>{EX_OSERR},
+              "a pipeline records the pipe allocation error");
+        if (limit == two_free) {
+            const bool released = pipe(probe) == 0;
+            check(released, "capture releases the first pipe when the second pipe fails");
+            if (released) {
+                close(probe[0]);
+                close(probe[1]);
+            }
+        }
+    }
+    if (setrlimit(RLIMIT_NOFILE, &saved_limit) != 0) {
+        std::perror("restore file descriptor limit");
+        return 1;
+    }
+    const auto result =
+        exec_utils::execute_command_vector_for_output_with_progress({"/bin/echo", "captured"}, {});
+    check(result.success && result.output == "captured\n", "capture succeeds after recovery");
+    shell.reset();
+    counts.report();
+    return counts.failed == 0 ? 0 : 1;
+}

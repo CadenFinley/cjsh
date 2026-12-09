@@ -251,21 +251,10 @@ GitPromptCache& git_prompt_cache() {
     return *cache;
 }
 
-std::string get_env(const char* name, const char* fallback = nullptr) {
-    std::string value = cjsh_env::get_shell_variable_value(name);
-    if (!value.empty()) {
-        return value;
-    }
-    if (fallback != nullptr) {
-        return fallback;
-    }
-    return {};
-}
-
 std::string get_exit_status();
 
 std::string get_shell_name() {
-    std::string shell_name = get_env("0");
+    std::string shell_name = cjsh_env::get_shell_variable_value("0");
     if (shell_name.empty() && !flags::startup_args().empty()) {
         shell_name = flags::startup_args().front();
     }
@@ -280,7 +269,7 @@ std::string get_shell_name() {
 }
 
 std::string get_username() {
-    std::string username = get_env("USER");
+    std::string username = cjsh_env::get_shell_variable_value("USER");
     if (!username.empty()) {
         return username;
     }
@@ -343,7 +332,7 @@ bool terminal_supports_color() {
 std::string build_default_terminal_title() {
     std::string shell_value = "cjsh";
 
-    std::string pwd_value = get_env("PWD");
+    std::string pwd_value = cjsh_env::get_shell_variable_value("PWD");
     if (pwd_value.empty()) {
         std::error_code ec;
         auto cwd = std::filesystem::current_path(ec);
@@ -932,7 +921,7 @@ std::string get_version_full() {
 }
 
 std::string get_exit_status() {
-    return get_env("?");
+    return cjsh_env::get_shell_variable_value("?");
 }
 
 std::string get_job_count() {
@@ -1355,7 +1344,7 @@ void execute_prompt_command() {
     if (config::secure_mode || config::is_posix_mode()) {
         return;
     }
-    std::string command = get_env("PROMPT_COMMAND");
+    std::string command = cjsh_env::get_shell_variable_value("PROMPT_COMMAND");
     if (command.empty()) {
         return;
     }

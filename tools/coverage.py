@@ -44,9 +44,12 @@ def complete(covered: int, count: int) -> bool:
 
 
 def report() -> bool:
+    cache = (BUILD / "CMakeCache.txt").read_text().splitlines()
+    compiler = next(line.split("=", 1)[1] for line in cache if line.startswith("CMAKE_C_COMPILER:"))
+    llvm_bin = Path(compiler).parent
     merged = BUILD / "coverage.profdata"
     subprocess.run(
-        ["xcrun", "llvm-profdata", "merge", "-sparse", PROFILES, "-o", merged], check=True
+        [llvm_bin / "llvm-profdata", "merge", "-sparse", PROFILES, "-o", merged], check=True
     )
     # Tests can instantiate inline functions from production headers.
     test_binaries = sorted(p for p in (BUILD / "tests").iterdir() if p.is_file() and os.access(p, os.X_OK))
@@ -63,7 +66,7 @@ def report() -> bool:
     summary = BUILD / "coverage.json"
     with summary.open("wb") as output:
         subprocess.run(
-            ["xcrun", "llvm-cov", "export", "-summary-only", *sources], stdout=output, check=True
+            [llvm_bin / "llvm-cov", "export", "-summary-only", *sources], stdout=output, check=True
         )
     lines = json.loads(summary.read_bytes())["data"][0]["totals"]["lines"]
     covered, count = lines["covered"], lines["count"]
@@ -74,7 +77,7 @@ def report() -> bool:
         with Path(summary_path).open("a", encoding="utf-8") as step_summary:
             print(result, file=step_summary)
     subprocess.run(
-        ["xcrun", "llvm-cov", "show", "-format=html", f"-output-dir={BUILD}/html", *sources],
+        [llvm_bin / "llvm-cov", "show", "-format=html", f"-output-dir={BUILD}/html", *sources],
         check=True,
     )
     return complete(covered, count)

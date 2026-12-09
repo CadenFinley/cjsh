@@ -103,6 +103,15 @@ if [ $ALL_SHORT_STATUS -eq 0 ] && echo "$ALL_SHORT" | grep -q "Maximum size of c
 else
     fail_test "ulimit -a did not list expected entries"
 fi
+PIPE_STATUS=0
+"$CJSH_PATH" -c 'ulimit -p' >/dev/null 2>&1 || PIPE_STATUS=$?
+if [ "$PIPE_STATUS" -ne 0 ]; then
+    pass_test "ulimit -a omits the unsupported pipe-size entry"
+elif [ "$ALL_SHORT_STATUS" -eq 0 ] && echo "$ALL_SHORT" | grep -Fq '(512-byte blocks, -p)'; then
+    pass_test "ulimit -a prints block units for pipe size"
+else
+    fail_test "ulimit -a omitted the pipe-size unit"
+fi
 
 ALL_LONG=$("$CJSH_PATH" -c "ulimit --all" 2>/dev/null)
 if [ $? -eq 0 ] && [ "$ALL_SHORT" = "$ALL_LONG" ]; then
@@ -149,8 +158,10 @@ while IFS='|' read -r script diagnostic; do
     fi
 done <<'EOF'
 ulimit --cjsh-unknown-limit|invalid option: --cjsh-unknown-limit
+ulimit -z|invalid option: -z
 ulimit -f 36028797018963968|limit value out of range
 ulimit -Sn -- -1|invalid limit: '-1'
+ulimit -Sn 1 2|too many arguments
 EOF
 
 # Help output should include the full selector table

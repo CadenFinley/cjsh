@@ -94,6 +94,7 @@ come from the editor defaults and do not have `cjshopt` toggles.
 
 Highlighting runs as you type and distinguishes commands, keywords, strings, variables, operators,
 comments, paths, heredoc delimiters, and syntax errors.
+History references such as `!?status?` use the `history-expansion` style in command arguments.
 
 ```bash
 cjsh --no-syntax-highlighting          # disable at startup
@@ -159,7 +160,8 @@ cjshopt set-completion-max <number|default|status>
 
 Completion data comes from builtins, `PATH`, your history, and man pages. The first time you ask for
 an external command's options, cjsh scrapes its manual page and caches the result under
-`~/.cache/cjsh/generated_completions/`. Pre-warm the cache with:
+`~/.cache/cjsh/generated_completions/`. Command summaries include wrapped lines from the manual page's `NAME` section.
+Use these commands to prepare the cache.
 
 ```bash
 generate-completions                 # fill missing caches for PATH

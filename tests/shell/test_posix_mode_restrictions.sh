@@ -216,6 +216,7 @@ run_expect_fail "which builtin disabled" "which echo" "not available in POSIX mo
 run_expect_fail "jobname builtin disabled" "jobname %1 test-name" "not available in POSIX mode"
 run_expect_fail "disown builtin disabled" "disown" "not available in POSIX mode"
 run_expect_fail "coproc builtin disabled" "coproc echo hi" "not available in POSIX mode"
+run_expect_fail "quoted coproc builtin disabled" '"coproc" echo hi' "not available in POSIX mode"
 run_expect_fail "cjshopt builtin disabled" "cjshopt" "not available in POSIX mode"
 run_expect_fail "hook builtin disabled" "hook" "not available in POSIX mode"
 run_expect_fail "abbr builtin disabled" "abbr" "not available in POSIX mode"

@@ -63,14 +63,11 @@ static ic_abbreviation_entry_t* ic_env_find_abbreviation(ic_env_t* env, const ch
     return NULL;
 }
 
-static bool ic_env_ensure_abbreviation_capacity(ic_env_t* env, ssize_t needed) {
-    if (env->abbreviation_capacity >= needed) {
+static bool ic_env_reserve_abbreviation(ic_env_t* env) {
+    if (env->abbreviation_count < env->abbreviation_capacity) {
         return true;
     }
     ssize_t new_capacity = (env->abbreviation_capacity == 0 ? 4 : env->abbreviation_capacity * 2);
-    while (new_capacity < needed) {
-        new_capacity *= 2;
-    }
     ic_abbreviation_entry_t* resized =
         mem_realloc_tp(env->mem, ic_abbreviation_entry_t, env->abbreviations, new_capacity);
     if (resized == NULL) {
@@ -1180,7 +1177,7 @@ ic_public bool ic_add_abbreviation(const char* trigger, const char* expansion) {
         return true;
     }
 
-    if (!ic_env_ensure_abbreviation_capacity(env, env->abbreviation_count + 1)) {
+    if (!ic_env_reserve_abbreviation(env)) {
         return false;
     }
 
@@ -1205,17 +1202,9 @@ ic_public bool ic_add_abbreviation(const char* trigger, const char* expansion) {
 
 ic_public bool ic_remove_abbreviation(const char* trigger) {
     ic_env_t* env = ic_get_env();
-    if (env == NULL || trigger == NULL || env->abbreviation_count <= 0) {
-        return false;
-    }
-
-    ssize_t trigger_len = ic_strlen(trigger);
-    if (trigger_len <= 0) {
-        return false;
-    }
-
     ssize_t index = -1;
-    ic_abbreviation_entry_t* entry = ic_env_find_abbreviation(env, trigger, trigger_len, &index);
+    ic_abbreviation_entry_t* entry =
+        ic_env_find_abbreviation(env, trigger, ic_strlen(trigger), &index);
     if (entry == NULL) {
         return false;
     }

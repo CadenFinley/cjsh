@@ -881,6 +881,30 @@ printf '%s\\n' "$value"
                 home = account.pw_dir if missing in ("HOME", "empty-HOME") else str(self.home)
                 self.assertEqual(result.stdout, f"{user}|{logname}|{home}\n")
 
+    @unittest.skipIf(SKIP_PRELOAD_INJECTION, "account lookup injection requires a dynamic binary")
+    def test_interactive_shell_without_account_home_uses_no_cwd_storage(self):
+        working_directory = self.home / "missing-home-cwd"
+        working_directory.mkdir()
+        child_env = self.env.copy()
+        child_env.pop("HOME", None)
+        child_env.pop("CJSH_ERROR_LOG", None)
+        child_env["CJSH_TEST_NO_ACCOUNT_HOME"] = "1"
+        child_env["DYLD_INSERT_LIBRARIES" if sys.platform == "darwin" else "LD_PRELOAD"] = (
+            self.injector
+        )
+
+        result = subprocess.run(
+            [self.binary, "-i", "--no-titleline", "-c", "echo usable"],
+            cwd=working_directory, env=child_env, text=True, capture_output=True, timeout=8,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "usable\n")
+        self.assertIn(
+            "cannot find the home directory. Startup files, history, and caches are off for this session.",
+            result.stderr,
+        )
+        self.assertEqual(list(working_directory.iterdir()), [])
+
     def test_default_system_paths(self):
         for value in ("/batch2/supplied:/batch2/supplied/bin:/batch2/supplied", "", None):
             for manpath in ("/batch2/man", "", None):

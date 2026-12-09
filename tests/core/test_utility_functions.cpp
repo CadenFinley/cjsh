@@ -36,7 +36,9 @@
 
 #include "edit_distance_utils.h"
 #include "numeric_utils.h"
+#include "quote_info.h"
 #include "redirection_utils.h"
+#include "string_utils.h"
 #include "test_support.h"
 #include "wait_status_utils.h"
 
@@ -45,6 +47,17 @@ int main() {
     const auto expect = [&](bool condition, const char* name) {
         counts.check(test_support::expect(condition, name));
     };
+    expect(remove_escape_markers("literal") == "literal", "plain text needs no escape decoding");
+    expect(remove_escape_markers("a\x1f*\x1f") == "a*",
+           "a trailing escape marker adds no character");
+    expect(remove_escape_markers("\x1f\x1f") == "\x1f",
+           "an escaped marker represents a literal marker");
+    const std::vector<std::string> parts = {"unused", "", "value", ""};
+    expect(string_utils::join_strings(parts, ":", 1) == ":value:",
+           "joining a suffix preserves its empty elements");
+    expect(string_utils::join_strings(parts, ":", parts.size()).empty() &&
+               string_utils::join_strings({}, ":").empty(),
+           "joining an empty range produces an empty string");
 
     struct NumericCase {
         const char* text;

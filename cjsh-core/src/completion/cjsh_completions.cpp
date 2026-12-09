@@ -756,10 +756,6 @@ bool add_split_unknown_command_completions(ic_completion_env_t* cenv,
     }
 
     std::string merged_prefix = first_token + second_token;
-    if (merged_prefix.empty()) {
-        return false;
-    }
-
     auto sources = collect_command_completion_sources();
     add_command_name_completions(cenv, sources, merged_prefix, full_prefix.length(), false);
     return ic_has_completions(cenv);
@@ -775,27 +771,17 @@ bool is_valid_variable_completion_prefix(const std::string& prefix) {
 
 bool find_last_expandable_dollar(const std::string& token, bool& braced, size_t& var_start) {
     const syntax::QuoteMap quotes(token);
-    size_t last_dollar = std::string::npos;
-    bool last_braced = false;
-    size_t last_var_start = std::string::npos;
-
-    for (size_t i = 0; i < token.size(); ++i) {
+    for (size_t end = token.size(); end > 0; --end) {
+        const size_t i = end - 1;
         const syntax::Quote quote = quotes.quote(i);
         if (token[i] == '$' && !quotes.mark(i) && !quotes.escaped(i) &&
             quote != syntax::Quote::Single && quote != syntax::Quote::DollarSingle) {
-            last_dollar = i;
-            last_braced = (i + 1 < token.size() && token[i + 1] == '{');
-            last_var_start = last_braced ? i + 2 : i + 1;
+            braced = end < token.size() && token[end] == '{';
+            var_start = braced ? end + 1 : end;
+            return true;
         }
     }
-
-    if (last_dollar == std::string::npos) {
-        return false;
-    }
-
-    braced = last_braced;
-    var_start = last_var_start;
-    return true;
+    return false;
 }
 
 bool add_variable_completions(ic_completion_env_t* cenv, const std::string& prefix) {
@@ -814,10 +800,6 @@ bool add_variable_completions(ic_completion_env_t* cenv, const std::string& pref
     bool braced = false;
     size_t var_start = std::string::npos;
     if (!find_last_expandable_dollar(token_prefix, braced, var_start)) {
-        return false;
-    }
-
-    if (var_start > token_prefix.size()) {
         return false;
     }
 
@@ -844,10 +826,6 @@ bool add_variable_completions(ic_completion_env_t* cenv, const std::string& pref
     static const char* kSpecialVars[] = {"?", "$", "#", "*", "@", "!", "0"};
     for (const char* var_name : kSpecialVars) {
         (void)candidates.insert(var_name);
-    }
-
-    if (candidates.empty()) {
-        return false;
     }
 
     std::vector<std::string> ordered_candidates(candidates.begin(), candidates.end());

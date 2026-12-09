@@ -82,6 +82,20 @@ EOF
     fail_test "auto cd should not override existing command"
   fi
 
+  mkdir "$AUTO_CD_TMP/pwd" "$AUTO_CD_TMP/aliasdir" "$AUTO_CD_TMP/funcdir"
+  OUTPUT=$(cd "$AUTO_CD_TMP" && "$CJSH_PATH" --no-config -c '
+    alias aliasdir="echo alias"
+    funcdir() { echo function; }
+    pwd
+    aliasdir
+    funcdir
+    pwd')
+  if [ "$?" -eq 0 ] && [ "$OUTPUT" = "$(printf '%s\nalias\nfunction\n%s' "$EXPECTED_DIR" "$EXPECTED_DIR")" ]; then
+    pass_test "builtins, aliases, and functions take precedence over directories"
+  else
+    fail_test "auto cd changed command resolution (got '$OUTPUT')"
+  fi
+
   rm -rf "$AUTO_CD_TMP"
 else
   fail_test "auto cd precedence (mktemp unavailable)"

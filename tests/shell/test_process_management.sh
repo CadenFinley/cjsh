@@ -107,15 +107,21 @@ else
     fail_test "time produced '$OUT' with errors '$(cat "$PROCESS_TMP/error")'"
 fi
 
-SUB_STATUS=0
-OUT=$(TMPDIR="$PROCESS_TMP/missing" "$CJSH_PATH" --no-config -c \
-    'echo unexpected <(echo hidden)' 2>"$PROCESS_TMP/error") || SUB_STATUS=$?
-if [ "$SUB_STATUS" -ne 0 ] && [ -z "$OUT" ] &&
-    grep -Fq 'failed to create private process substitution directory' "$PROCESS_TMP/error"; then
-    pass_test "process substitution reports unavailable temporary storage"
-else
-    fail_test "process substitution returned $SUB_STATUS with output '$OUT' and errors '$(cat "$PROCESS_TMP/error")'"
-fi
+while IFS='~' read -r script expected_status; do
+    SUB_STATUS=0
+    OUT=$(TMPDIR="$PROCESS_TMP/missing" "$CJSH_PATH" --no-config -c "$script" \
+        2>"$PROCESS_TMP/error") || SUB_STATUS=$?
+    if [ "$SUB_STATUS" -eq "$expected_status" ] && [ -z "$OUT" ] &&
+        [ "$(grep -Fc 'failed to create private process substitution directory' "$PROCESS_TMP/error")" -eq 1 ]; then
+        pass_test "$script reports unavailable temporary storage once"
+    else
+        fail_test "$script returned $SUB_STATUS with output '$OUT' and errors '$(cat "$PROCESS_TMP/error")'"
+    fi
+done <<'EOF'
+echo unexpected <(echo hidden)~71
+/bin/cat <(echo hidden)~71
+true | cat <(echo hidden)~1
+EOF
 
 while IFS='~' read -r script expected_status diagnostic; do
     SUB_STATUS=0

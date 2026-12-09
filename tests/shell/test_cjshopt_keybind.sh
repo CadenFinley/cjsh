@@ -45,6 +45,8 @@ export CJSH_ENV=
     cjshopt keybind list > "$HOME/set" &&
     cjshopt keybind add delete-word-end ctrl-q &&
     cjshopt keybind list > "$HOME/add" &&
+    cjshopt keybind set cursor-left ctrl+q 2> "$HOME/conflict" &&
+    cjshopt keybind list > "$HOME/conflict-list" &&
     cjshopt keybind reset &&
     cjshopt keybind list > "$HOME/reset"
 ' >/dev/null || exit 1
@@ -65,6 +67,19 @@ delete-word-end ctrl+q" ]; then
 fi
 if [ "$(bindings reset)" != "$(bindings before)" ]; then
     echo "FAIL: keybind reset did not restore the default bindings"
+    exit 1
+fi
+
+if ! grep -Fq "keybind: invalid argument: Key 'ctrl+q' was already bound to 'delete-word-end' and will be overridden." "$TEST_HOME/conflict" ||
+   ! grep -Fqx "Use 'cjshopt keybind list' to inspect current bindings." "$TEST_HOME/conflict"; then
+    echo "FAIL: keybind did not report the exact conflicting binding"
+    cat "$TEST_HOME/conflict"
+    exit 1
+fi
+if [ "$(bindings conflict-list)" != "cursor-left ctrl+q
+delete-word-end (none)" ]; then
+    echo "FAIL: conflicting key binding did not replace the prior action"
+    bindings conflict-list
     exit 1
 fi
 
@@ -144,7 +159,9 @@ scan scan echo scanned' ]; then
 fi
 
 expect_error 'Unknown action' 'cjshopt keybind set missing-action ctrl-q'
+expect_error 'Invalid key specification' 'cjshopt keybind set cursor-left ctrl-q invalid-key'
 expect_error 'Invalid key specification' 'cjshopt keybind set cursor-left invalid-key'
+expect_error 'profile set requires a profile name' 'cjshopt keybind profile set vim extra'
 expect_error 'reset does not accept additional arguments' 'cjshopt keybind reset extra'
 expect_error "Unknown subcommand 'bogus'" 'cjshopt keybind bogus'
 while IFS='|' read -r args diagnostic; do

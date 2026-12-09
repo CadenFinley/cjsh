@@ -283,8 +283,22 @@ static int check_terminal_keys(void) {
         (void)fprintf(stderr, "Alt+O consumed the next escape byte\n");
         ok = false;
     }
+    const uint8_t multibyte[] = {0xCE, 0xBB};
+    code_t decoded = KEY_NONE;
+    const bool unicode_read = tty_replay_typeahead(tty, multibyte, sizeof(multibyte)) &&
+                              tty_read_timeout(tty, 0, &decoded) && decoded == 0x03BB;
+    const uint8_t malformed[] = {0xC2, 'A'};
+    const bool malformed_read = tty_replay_typeahead(tty, malformed, sizeof(malformed)) &&
+                                tty_read_timeout(tty, 0, &decoded) &&
+                                decoded == (code_t)unicode_from_raw(0xC2) &&
+                                tty_read_timeout(tty, 0, &decoded) && decoded == 'A';
+    if (!unicode_read || !malformed_read) {
+        (void)fprintf(stderr, "UTF-8 input did not preserve decoded and trailing keys\n");
+        ok = false;
+    }
     tty_free(tty);
     (void)printf("KEYS:%d\n", ok);
+    (void)printf("UTF8:%d\n", unicode_read && malformed_read);
     return ok ? 0 : 1;
 }
 
@@ -354,6 +368,11 @@ int main(int argc, char** argv) {
         return 2;
     }
     const char* scenario = argv[1];
+    if (strcmp(scenario, "dimensions") == 0) {
+        term_t* term = ic_get_env()->term;
+        printf("%zd x %zd\n", term_get_width(term), term_get_height(term));
+        return 0;
+    }
     if (strcmp(scenario, "styles") == 0 && argc == 3) {
         return write_terminal_styles(argv[2]);
     }

@@ -52,6 +52,7 @@
 #include "builtins_completions_handler.h"
 #include "cjsh_completions.h"
 #include "cjsh_filesystem.h"
+#include "cjshopt_registry.h"
 #include "command_line_utils.h"
 #include "completion_context.h"
 #include "completion_spec.h"
@@ -63,6 +64,7 @@
 #include "job_control.h"
 #include "shell.h"
 #include "shell_env.h"
+#include "suggestion_utils.h"
 extern "C" {
 #include "common.h"
 #include "completions.h"
@@ -103,6 +105,51 @@ struct CompletionAction {
     long delete_after;
     const char* source;
 };
+
+static bool test_cd_suggestion_path_contexts() {
+    const char* test_name = "cd_suggestion_path_contexts";
+    namespace fs = std::filesystem;
+    const fs::path root = fs::path(std::getenv("HOME")) / "cd-suggestions";
+    fs::create_directories(root / "projects" / "alpha");
+    fs::create_directory(root / "archive");
+    std::ofstream(root / "report").put('x');
+
+    const auto missing_leaf = suggestion_utils::generate_cd_suggestions("archiv", root.string());
+    EXPECT_TRUE(std::find(missing_leaf.begin(), missing_leaf.end(), "Did you mean 'cd archive'?") !=
+                    missing_leaf.end(),
+                test_name, "missing leaf should suggest a similar directory");
+
+    const auto missing_name = suggestion_utils::generate_cd_suggestions("absent", root.string());
+    EXPECT_TRUE(std::find(missing_name.begin(), missing_name.end(),
+                          "Try 'ls' to see available directories.") != missing_name.end(),
+                test_name, "missing name should include the directory diagnostic");
+    EXPECT_TRUE(std::find(missing_name.begin(), missing_name.end(),
+                          "Use 'cd ..' to go to parent directory.") != missing_name.end(),
+                test_name, "missing leaf should include the parent diagnostic");
+
+    const std::string nested_typo = (root / "projects" / "alpa").string();
+    const auto nested = suggestion_utils::generate_cd_suggestions(nested_typo, root.string());
+    EXPECT_TRUE(std::find(nested.begin(), nested.end(),
+                          "Did you mean 'cd " + (root / "projects" / "alpha").string() + "'?") !=
+                    nested.end(),
+                test_name, "absolute nested path should suggest its sibling directory");
+    EXPECT_TRUE(
+        std::find(nested.begin(), nested.end(),
+                  "Check if '" + (root / "projects").string() + "' exists first.") != nested.end(),
+        test_name, "nested path should name its parent diagnostic");
+
+    const auto relative_nested =
+        suggestion_utils::generate_cd_suggestions("projects/alpa", root.string());
+    EXPECT_TRUE(std::find(relative_nested.begin(), relative_nested.end(),
+                          "Did you mean 'cd projects/alpha'?") != relative_nested.end(),
+                test_name, "relative nested path should preserve a relative suggestion");
+
+    const auto file = suggestion_utils::generate_cd_suggestions("report", root.string());
+    EXPECT_TRUE(std::find(file.begin(), file.end(), "Did you mean 'cd report'?") == file.end(),
+                test_name, "cd should omit regular files");
+
+    return true;
+}
 
 static std::vector<CompletionAction> g_completion_actions;
 static const std::unordered_map<std::string, completion_spell::SpellCorrectionMatch>*
@@ -193,6 +240,22 @@ static bool generated_completions_include_replacement(const char* replacement) {
     }
 
     return false;
+}
+
+static std::string generated_completion_source_for_replacement(const char* replacement) {
+    ic_env_t* env = ic_get_env();
+    if (replacement == nullptr || env == nullptr || env->completions == nullptr) {
+        return {};
+    }
+
+    for (ssize_t i = 0; i < completions_count(env->completions); ++i) {
+        const char* candidate = completions_get_replacement(env->completions, i);
+        const char* source = completions_get_source(env->completions, i);
+        if (candidate != nullptr && source != nullptr && std::strcmp(candidate, replacement) == 0) {
+            return source;
+        }
+    }
+    return {};
 }
 
 static std::vector<std::string> generated_completion_replacements() {
@@ -968,6 +1031,83 @@ static bool test_history_file_completion_priority_filters() {
     return ok;
 }
 
+static bool test_history_file_path_classification() {
+    const char* test_name = "history_file_path_classification";
+    struct Fixture {
+        const char* prefix;
+        const char* command;
+        bool expected;
+    };
+    const Fixture fixtures[] = {
+        {"/tmp/cjsh", "/tmp/cjsh_file", false},
+        {"./cjsh", "./cjsh_file", false},
+        {"../cjsh", "../cjsh_file", false},
+        {"~/cjsh", "~/cjsh_file", false},
+        {"nested/cjsh", "nested/cjsh_file", false},
+        {"cjsh_file", "cjsh_file.txt", false},
+        {"cjsh_file", "cjsh_file.TXT", false},
+        {"cjsh_", "cjsh_file.unknown", true},
+        {".cjsh", ".cjsh_file", true},
+        {"cjsh_", "cjsh_command", true},
+    };
+
+    for (const auto& fixture : fixtures) {
+        EXPECT_TRUE(write_completion_history(std::string("# code=0\n") + fixture.command + "\n"),
+                    test_name, "history fixture should be written");
+        (void)run_completion_generation(fixture.prefix, &cjsh_history_completer, 256);
+        EXPECT_TRUE(generated_completions_include_replacement(fixture.command) == fixture.expected,
+                    test_name, "history completion should classify paths and command names");
+        clear_generated_completions();
+    }
+
+    (void)write_completion_history("");
+    return true;
+}
+
+static bool test_empty_prefix_filename_candidates() {
+    const char* test_name = "empty_prefix_filename_candidates";
+    namespace fs = std::filesystem;
+    const auto suffix = std::chrono::steady_clock::now().time_since_epoch().count();
+    const fs::path root =
+        fs::temp_directory_path() / ("cjsh-completion-empty-prefix-" + std::to_string(suffix));
+    std::error_code ec;
+    fs::create_directories(root / "fixture-directory", ec);
+    if (ec) {
+        fs::remove_all(root, ec);
+        EXPECT_TRUE(false, test_name, "the directory fixture should be created");
+    }
+    std::ofstream(root / "fixture-file").put('x');
+
+    const auto original_directory = fs::current_path(ec);
+    EXPECT_TRUE(!ec, test_name, "the current directory should be readable");
+    fs::current_path(root, ec);
+    EXPECT_TRUE(!ec, test_name, "the completion fixture should be entered");
+
+    const bool previous_history = config::history_enabled;
+    const bool previous_learning = config::completion_learning_enabled;
+    config::history_enabled = false;
+    config::completion_learning_enabled = false;
+    const ssize_t count = run_completion_generation("echo ", &cjsh_default_completer, 64);
+    const bool found_file = generated_completions_include_replacement("fixture-file ");
+    const bool found_directory = generated_completions_include_replacement("fixture-directory/");
+    const auto file_source = generated_completion_source_for_replacement("fixture-file ");
+    const auto directory_source = generated_completion_source_for_replacement("fixture-directory/");
+    clear_generated_completions();
+    config::history_enabled = previous_history;
+    config::completion_learning_enabled = previous_learning;
+
+    fs::current_path(original_directory, ec);
+    EXPECT_TRUE(!ec, test_name, "the original current directory should be restored");
+    fs::remove_all(root, ec);
+
+    EXPECT_TRUE(count >= 2, test_name, "an empty argument path prefix should return both entries");
+    EXPECT_TRUE(found_file && file_source == "file", test_name,
+                "file completion should insert its name with file metadata");
+    EXPECT_TRUE(found_directory && directory_source == "directory", test_name,
+                "directory completion should insert its name with a slash");
+    return true;
+}
+
 static bool test_history_prefix_metadata_isolation() {
     const char* test_name = "history_prefix_metadata_isolation";
     EXPECT_TRUE(write_completion_history("# code=127\nunmatched command\n"
@@ -1589,6 +1729,32 @@ static bool test_default_completer_suppresses_assignment_lhs_midline() {
     return true;
 }
 
+static bool test_variable_completion_without_interpreter() {
+    const char* test_name = "variable_completion_without_interpreter";
+    auto previous_shell = std::move(shell);
+    auto& variables = cjsh_env::env_vars();
+    auto saved_variables = std::move(variables);
+    variables = {{"Fixture_Name", "mixed"}, {"FIXTURE_NAME", "upper"}};
+    const bool previous_case = is_completion_case_sensitive();
+    set_completion_case_sensitive(false);
+    (void)run_completion_generation("echo $HOME/${fix", &cjsh_default_completer, 256);
+    const auto matches = generated_completion_replacements();
+    clear_generated_completions();
+    set_completion_case_sensitive(true);
+    (void)run_completion_generation("echo $Fixt", &cjsh_default_completer, 256);
+    const bool exact = first_generated_completion_matches("Fixture_Name", "variable") &&
+                       !generated_completions_include_replacement("FIXTURE_NAME");
+    clear_generated_completions();
+    set_completion_case_sensitive(previous_case);
+    variables = std::move(saved_variables);
+    shell = std::move(previous_shell);
+
+    EXPECT_TRUE(matches == std::vector<std::string>({"FIXTURE_NAME}", "Fixture_Name}"}), test_name,
+                "braced completion should close both case variants in stable order");
+    EXPECT_TRUE(exact, test_name, "case-sensitive completion should preserve the variable name");
+    return true;
+}
+
 static bool test_default_completer_suppresses_before_existing_word() {
     const char* test_name = "default_completer_suppresses_before_existing_word";
     const std::string input =
@@ -1924,10 +2090,18 @@ static bool test_spell_match_add_limit() {
     g_spell_matches = &matches;
     g_spell_prefix_len = 4;
     ssize_t count = run_completion_generation("spel", &spell_match_completer, 64);
+    const auto empty = run_completion_generation("spel", &spell_match_completer, 0);
+    const auto budget = run_completion_generation("spel", &spell_match_completer, 2);
+    const long previous_limit = get_completion_max_results();
+    (void)set_completion_max_results(3);
+    const auto configured = run_completion_generation("spel", &spell_match_completer, 64);
+    (void)set_completion_max_results(previous_limit);
     g_spell_matches = nullptr;
     g_spell_prefix_len = 0;
 
     EXPECT_TRUE(count == 10, test_name, "spell match insertion should cap at 10 entries");
+    EXPECT_TRUE(empty == 0 && budget == 2, test_name, "spell matches respect the editor budget");
+    EXPECT_TRUE(configured == 3, test_name, "spell matches respect the configured limit");
     return true;
 }
 
@@ -1936,11 +2110,11 @@ static bool test_collect_spell_candidates_filter_and_case_normalization() {
     const bool original_setting = is_completion_case_sensitive();
     set_completion_case_sensitive(false);
 
-    std::vector<std::string> candidates = {"Git", "gti", "grep"};
+    std::vector<std::string> candidates = {"Git", "gti", "gta"};
     std::unordered_map<std::string, completion_spell::SpellCorrectionMatch> matches;
     completion_spell::collect_spell_correction_candidates(
         candidates, [](const std::string& value) { return value; },
-        [](const std::string& value) { return value != "grep"; }, "gti", matches);
+        [](const std::string& value) { return value != "gta"; }, "gti", matches);
 
     bool ok = true;
     if (matches.size() != 1) {
@@ -1997,15 +2171,29 @@ static bool test_collect_spell_candidates_distance_thresholds() {
 
 static bool test_collect_spell_candidates_without_filter() {
     const char* test_name = "collect_spell_candidates_without_filter";
-    std::vector<std::string> candidates = {"gti"};
+    const std::vector<std::string> candidates = {"git"};
     std::unordered_map<std::string, completion_spell::SpellCorrectionMatch> matches;
-    const std::function<bool(const std::string&)> no_filter;
-
-    completion_spell::collect_spell_correction_candidates(
-        candidates, [](const std::string& value) { return value; }, no_filter, "git", matches);
-
-    EXPECT_TRUE(matches.find("gti") != matches.end(), test_name,
-                "empty filter should behave as allow-all");
+    const struct {
+        const char* query;
+        int distance;
+        bool transposed;
+        size_t prefix;
+    } cases[] = {{"gxz", 2, false, 1},
+                 {"bit", 1, false, 0},
+                 {"gix", 1, false, 2},
+                 {"gti", 1, true, 1},
+                 {"gitx", 1, true, 1}};
+    for (const auto& item : cases) {
+        completion_spell::collect_spell_correction_candidates(
+            candidates, [](const std::string& value) { return value; }, {}, item.query, matches);
+        const auto found = matches.find("git");
+        EXPECT_TRUE(matches.size() == 1 && found != matches.end(), test_name,
+                    "an empty filter should retain the candidate once");
+        const auto& best = found->second;
+        EXPECT_TRUE(best.distance == item.distance && best.is_transposition == item.transposed &&
+                        best.shared_prefix_len == item.prefix,
+                    test_name, item.query);
+    }
     return true;
 }
 
@@ -2431,18 +2619,22 @@ static bool test_man_page_option_and_command_layouts() {
     const auto doc =
         parse_man_page_completion_spec("sample",
                                        "NAME\n\n"
-                                       "    sample--inspect local projects\n"
+                                       "    sample--inspect local\n"
+                                       "        projects\n"
                                        "OPTIONS\n"
                                        "    -d, --directory <DIRECTORY>\tRead a project\n"
                                        "        from this directory.\n"
                                        "    --run COMMAND  Run a command\n"
                                        "    --branch BRANCH  Select a branch\n"
                                        "    --pid PID  Select a process\n"
+                                       "    -q, --quiet, --silent.  Suppress messages\n"
+                                       "    --quiet  Suppress messages\n"
                                        "    --flag\n"
                                        "COMMANDS\n"
                                        "    sample Open\tOpen a project\n"
                                        "    * close  Close the project\n"
                                        "    show::Show project details\n"
+                                       "    fetch - Fetch a project\n"
                                        "    sample-list(1a) List projects\n"
                                        "    prune\n"
                                        "    search Find a project\n"
@@ -2469,11 +2661,17 @@ static bool test_man_page_option_and_command_layouts() {
     const auto* flag = find_spec_entry(doc.entries, "--flag", EntryKind::Option);
     EXPECT_TRUE(flag != nullptr && flag->description == "option", test_name,
                 "an option without a description should use the default");
+    const auto* quiet = find_spec_entry(doc.entries, "--quiet", EntryKind::Option);
+    EXPECT_TRUE(quiet && quiet->text == "--silent" && quiet->aliases.size() == 2 &&
+                    quiet == find_spec_entry(doc.entries, "-q", EntryKind::Option),
+                test_name, "all three option names should select the same entry");
+    EXPECT_TRUE(doc.entries.size() == 13, test_name, "a repeated option should appear once");
 
     const std::pair<const char*, const char*> commands[] = {
         {"open", "Open a project"},
         {"close", "Close the project"},
         {"show", "Show project details"},
+        {"fetch", "Fetch a project"},
         {"list", "List projects"},
         {"prune", "subcommand"},
         {"search", "Find a project (The search includes hidden projects.)"},
@@ -2488,9 +2686,17 @@ static bool test_man_page_option_and_command_layouts() {
 
 static bool test_man_page_command_references() {
     const char* test_name = "man_page_command_references";
+    EXPECT_TRUE(parse_man_page_completion_spec("sample", "NAME\nOPTIONS\n    -a  All files")
+                    .summary.empty(),
+                test_name, "an empty NAME section should have an empty summary");
     const auto doc = parse_man_page_completion_spec("sample",
                                                     "NAME\n    sample inspect projects\n"
                                                     "COMMANDS\n"
+                                                    "    sample-\n"
+                                                    "    *\n"
+                                                    "    read/File Read a file\n"
+                                                    "    mixedCase Read a file\n"
+                                                    "    32-bit  compatibility mode\n"
                                                     "    unfinished(1\n"
                                                     "    empty()\n"
                                                     "    prose(see notes)\n"
@@ -3109,6 +3315,7 @@ static bool test_job_and_signal_completions() {
     auto& manager = JobManager::instance();
     const int id = manager.add_job(pid, {pid}, "completion fixture", true, false, false);
     manager.set_current_job(id);
+    const int previous_id = manager.add_job(0, {}, "previous fixture", true, false, false);
     const bool ok = [&] {
         const auto* kill_doc = lookup_builtin_command_doc("kill");
         const auto pid_text = std::to_string(pid);
@@ -3126,10 +3333,24 @@ static bool test_job_and_signal_completions() {
         EXPECT_TRUE(found_job, test_name, "wait should offer the numbered job");
         (void)run_completion_generation("fg +", &cjsh_default_completer, 256);
         const bool found_current = generated_completions_include_replacement("+ ");
+        const auto current_source = generated_completion_source_for_replacement("+ ");
         clear_generated_completions();
         EXPECT_TRUE(found_current, test_name, "fg should offer the current job");
+        EXPECT_TRUE(current_source == "current job · previous fixture · job %" +
+                                          std::to_string(previous_id) + " · pid unavailable",
+                    test_name, "the current-job completion should describe its job");
+
+        (void)run_completion_generation("fg -", &cjsh_default_completer, 256);
+        const bool found_previous = generated_completions_include_replacement("- ");
+        const auto previous_source = generated_completion_source_for_replacement("- ");
+        clear_generated_completions();
+        EXPECT_TRUE(found_previous, test_name, "fg should offer the previous job");
+        EXPECT_TRUE(previous_source == "previous job · completion fixture · job %" +
+                                           std::to_string(id) + " · pid " + std::to_string(pid),
+                    test_name, "the previous-job completion should describe its job");
         return true;
     }();
+    manager.remove_job(previous_id);
     manager.remove_job(id);
     (void)close(release[1]);
     int child_status = 0;
@@ -3185,6 +3406,8 @@ static bool test_home_and_previous_directory_completions() {
 
 static bool test_builtin_docs() {
     const char* test_name = "builtin_docs";
+    EXPECT_TRUE(cjshopt_subcommand_usage("missing-subcommand") == "Usage: missing-subcommand",
+                test_name, "an unknown subcommand retains its name in usage text");
 
     const auto* cjsh_doc = builtin_completions::lookup_builtin_command_doc("cjsh");
     EXPECT_TRUE(cjsh_doc != nullptr, test_name, "cjsh doc should exist");
@@ -3540,11 +3763,14 @@ using test_case_t = struct test_case_s {
 };
 
 static const test_case_t kTests[] = {
+    {"cd_suggestion_path_contexts", test_cd_suggestion_path_contexts},
     {"history_completer_exit_code_ordering", test_history_completer_exit_code_ordering},
     {"empty_prompt_history_ranking", test_empty_prompt_history_ranking},
     {"history_directory_completions", test_history_directory_completions},
     {"history_file_completion_priority", test_history_file_completion_priority},
     {"history_file_completion_priority_filters", test_history_file_completion_priority_filters},
+    {"history_file_path_classification", test_history_file_path_classification},
+    {"empty_prefix_filename_candidates", test_empty_prefix_filename_candidates},
     {"history_prefix_metadata_isolation", test_history_prefix_metadata_isolation},
     {"history_regular_completion_priority", test_history_regular_completion_priority},
     {"history_command_completion_priority", test_history_command_completion_priority},
@@ -3586,6 +3812,7 @@ static const test_case_t kTests[] = {
      test_default_completer_does_not_spell_correct_assignments},
     {"default_completer_suppresses_assignment_lhs_midline",
      test_default_completer_suppresses_assignment_lhs_midline},
+    {"variable_completion_without_interpreter", test_variable_completion_without_interpreter},
     {"default_completer_suppresses_before_existing_word",
      test_default_completer_suppresses_before_existing_word},
     {"default_completer_suppresses_inside_known_command",

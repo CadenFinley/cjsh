@@ -642,7 +642,7 @@ ic_private char* ic_editline(ic_env_t* env, const char* prompt_text,
 // capture the current edit state
 static bool editor_capture(editor_t* eb, editstate_t** es) {
     if (!eb->disable_undo) {
-        return editstate_capture(eb->mem, es, sbuf_string(eb->input), eb->pos);
+        return editstate_capture(eb->mem, es, sbuf_string(eb->input), sbuf_len(eb->input), eb->pos);
     }
     return false;
 }

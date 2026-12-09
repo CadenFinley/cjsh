@@ -107,6 +107,8 @@ class Session:
         no_color: bool = False,
         stdout_fd: int | None = None,
         columns: int = 240,
+        term: str = "xterm-256color",
+        colorterm: str | None = "truecolor",
     ) -> None:
         self.master_fd, slave_fd = os.openpty()
         # The default width keeps long executor paths on one row for style checks.
@@ -114,8 +116,11 @@ class Session:
         flags = fcntl.fcntl(self.master_fd, fcntl.F_GETFL)
         fcntl.fcntl(self.master_fd, fcntl.F_SETFL, flags | os.O_NONBLOCK)
         env = os.environ.copy()
-        env["TERM"] = "xterm-256color"
-        env["COLORTERM"] = "truecolor"
+        env["TERM"] = term
+        if colorterm is None:
+            env.pop("COLORTERM", None)
+        else:
+            env["COLORTERM"] = colorterm
         env.pop("NO_COLOR", None)
         if no_color:
             env["NO_COLOR"] = "1"

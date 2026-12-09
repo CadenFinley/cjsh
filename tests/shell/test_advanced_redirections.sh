@@ -276,6 +276,30 @@ fi
 
 FD_SCOPE_DIR=$(mktemp -d "${TMPDIR:-/tmp}/cjsh-fd-scope.XXXXXX")
 
+OUT=$("$CJSH_PATH" -c "echo append >> '$FD_SCOPE_DIR'" 2>&1)
+STATUS=$?
+case "$OUT" in
+    *"$FD_SCOPE_DIR: Is a directory"*) REDIRECT_DIAGNOSTIC=1 ;;
+    *) REDIRECT_DIAGNOSTIC=0 ;;
+esac
+if [ "$STATUS" -ne 0 ] && [ "$REDIRECT_DIAGNOSTIC" -eq 1 ]; then
+    pass_test "append redirection rejects a directory"
+else
+    fail_test "append redirection failure (status=$STATUS, output='$OUT')"
+fi
+
+OUT=$("$CJSH_PATH" -c "echo both &> '$FD_SCOPE_DIR'" 2>&1)
+STATUS=$?
+case "$OUT" in
+    *"$FD_SCOPE_DIR: Is a directory"*) REDIRECT_DIAGNOSTIC=1 ;;
+    *) REDIRECT_DIAGNOSTIC=0 ;;
+esac
+if [ "$STATUS" -ne 0 ] && [ "$REDIRECT_DIAGNOSTIC" -eq 1 ]; then
+    pass_test "combined redirection rejects a directory"
+else
+    fail_test "combined redirection failure (status=$STATUS, output='$OUT')"
+fi
+
 OUT=$("$CJSH_PATH" -c "exec 9>&-; : 9>'$FD_SCOPE_DIR/temporary'; if echo leaked >&9; then echo leaked; else echo closed; fi" 2>/dev/null)
 if [ "$OUT" = "closed" ]; then
     pass_test "temporary custom descriptor is closed after a builtin"

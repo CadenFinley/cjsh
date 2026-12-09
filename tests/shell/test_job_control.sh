@@ -1180,7 +1180,19 @@ fg a b|1|too many arguments
 jobname|1|missing job spec or new name
 disown -x|1|invalid option: -x
 disown -- %42|1|%42: no such job
+disown|1|no current job
+jobname %42 missing-target|1|%42: no such job
+wait 2147483647|127|2147483647: not a child of this shell
 EOF
+
+wait_output=$("$CJSH_PATH" --no-config -c \
+    "sh -c 'exit 42' & child=\$!; wait -- \$child; waited=\$?; printf 'wait-status=%s\\n' \$waited")
+if [ "$wait_output" = "wait-status=42" ]; then
+    echo "PASS: wait -- accepts a child PID and preserves its exit status"
+else
+    echo "FAIL: wait -- returned '$wait_output'"
+    status=1
+fi
 
 if "$CJSH_PATH" --no-config -c 'disown --all && disown --running'; then
     echo "PASS: disown accepts empty job selections"

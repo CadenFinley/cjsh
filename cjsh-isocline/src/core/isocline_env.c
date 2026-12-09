@@ -154,27 +154,13 @@ ic_private void ic_emit_continuation_indent(ic_env_t* env, const char* prompt_te
 // Environment allocation & teardown
 //-------------------------------------------------------------
 
-static void ic_atexit(void);
-
-static ic_env_t* ic_env_create(ic_malloc_fun_t* _malloc, ic_realloc_fun_t* _realloc,
-                               ic_free_fun_t* _free) {
-    if (_malloc == NULL) {
-        _malloc = &malloc;
-    }
-    if (_realloc == NULL) {
-        _realloc = &realloc;
-    }
-    if (_free == NULL) {
-        _free = &free;
-    }
-    // allocate allocator wrapper
-    alloc_t* mem = (alloc_t*)_malloc(sizeof(alloc_t));
+static ic_env_t* ic_env_create(void) {
+    const alloc_t allocator = ic_default_allocator();
+    alloc_t* mem = allocator.malloc(sizeof(*mem));
     if (mem == NULL) {
         return NULL;
     }
-    mem->malloc = _malloc;
-    mem->realloc = _realloc;
-    mem->free = _free;
+    *mem = allocator;
 
     ic_env_t* env = mem_zalloc_tp(mem, ic_env_t);
     if (env == NULL) {
@@ -353,7 +339,7 @@ static void ic_atexit(void) {
 
 ic_private ic_env_t* ic_get_env(void) {
     if (rpenv == NULL) {
-        rpenv = ic_env_create(NULL, NULL, NULL);
+        rpenv = ic_env_create();
         if (rpenv != NULL) {
             (void)atexit(&ic_atexit);
         }

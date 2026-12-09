@@ -398,6 +398,24 @@ check_eof E 'body\\' 'body\\'
 check_eof E 'body\\\\' 'body\\\n'
 check_eof "'E'" 'body\\' 'body\\\n'
 
+log_test "Small here-documents work when the temporary directory is missing"
+printf 'cat <<E\nsmall\nE\n' > "$eof_dir/input"
+result=$(TMPDIR="$eof_dir/missing" "$SHELL_TO_TEST" --no-config "$eof_dir/input" 2>"$eof_dir/error")
+if [ "$?" -eq 0 ] && [ "$result" = small ] && [ ! -s "$eof_dir/error" ]; then
+    pass
+else
+    fail "Expected the small here-document on stdout"
+fi
+
+log_test "Large here-documents report an unavailable temporary directory"
+awk 'BEGIN { print "cat <<E"; for (i = 0; i < 16384; ++i) printf "a"; print "\nE" }' > "$eof_dir/input"
+TMPDIR="$eof_dir/missing" "$SHELL_TO_TEST" --no-config "$eof_dir/input" > "$eof_dir/output" 2>"$eof_dir/error"
+if [ "$?" -eq 1 ] && [ ! -s "$eof_dir/output" ] && grep -q "Cannot find the temporary directory" "$eof_dir/error"; then
+    pass
+else
+    fail "Expected status 1 and a diagnostic about the temporary directory"
+fi
+
 log_test "Backslashes in backquotes, dollar parentheses, and escaped backquotes"
 cat > "$eof_dir/input" <<'SCRIPT'
 cat <<E

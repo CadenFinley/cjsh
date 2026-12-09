@@ -60,7 +60,7 @@ The timer sends `exit 42` at the marker and checks the exit status.
 Run `ctest --preset release-unit` to run the unit suites serially and print their timings.
 The main CTest run also includes these suites. To select one suite, add `-R '^syntax_parser_tests$'`.
 Use `ctest --preset debug -L '^unit$'` to run the unit suites with AddressSanitizer.
-Each `CJSH_METRIC` line gives the function, workload, and nanoseconds per call.
+Each `CJSH_METRIC` line gives the function, workload, and CPU nanoseconds per call.
 The timer reports the lowest average across three batches of at least 10 ms each.
 The timer samples the clock after every 64 calls to reduce clock overhead.
 The measurement includes result destruction and loop overhead. Correctness checks run outside the timer.
@@ -164,15 +164,20 @@ large total nor a passing summary is a substitute for relevant regression covera
 
 ## Runtime line coverage
 
-CI measures executable lines under `cjsh-core/` and `cjsh-isocline/` with Apple Clang on macOS.
+CI measures executable lines under `cjsh-core/` and `cjsh-isocline/` with LLVM 23 on macOS.
 The check requires a positive line count and fails if any measured line has zero executions.
 The percentage describes the code compiled for this platform.
+The coverage preset uses LLVM single-byte coverage to record parent and child paths after `fork()`.
+LLVM 23 also records lines that execute after a successful assertion.
+LLVM 23 reports which lines and branches ran. It records hits without execution frequencies.
 
 To reproduce the check on macOS, prepare the pinned Oils and yash checkouts as described below.
 Run these commands from the repository root.
 
 ```sh
-cmake --preset coverage \
+brew install llvm@23
+export PATH="$(brew --prefix llvm@23)/bin:$PATH"
+cmake --fresh --preset coverage \
   -DCJSH_OILS_SPEC_DIR="$PWD/build/conformance/oils" \
   -DCJSH_YASH_SRC_DIR="$PWD/build/conformance/yash"
 cmake --build --preset coverage --parallel

@@ -1772,6 +1772,8 @@ def assert_menu_viewports(binary: str) -> None:
         check(kind, page_down + SHIFT_UP, 0, 50, 3)
 
     check("completion", PAGEDOWN + PAGEUP, 0, 50, 3)
+    check("custom", SHIFT_UP, 0, 8, 0, suffix="_limit")
+    check("custom", DOWN * 119 + SHIFT_DOWN, 112, 8, 119, suffix="_limit")
     check("custom", DOWN * 49, 0, 50, 49, suffix="_no_margin")
     check("custom", DOWN * 50, 1, 50, 50, suffix="_no_margin")
     preview = check("custom", b"", 0, 48, 0, suffix="_preview")
@@ -2156,6 +2158,15 @@ def assert_bound_editor_actions(binary: str) -> None:
     ):
         assert_case(binary, action, "key_action_" + action, before + F3 + after + b"\r", expected)
 
+    for action in ("delete-line-start", "delete-line-end"):
+        assert_case(
+            binary,
+            action + "_empty_line",
+            "key_action_empty_line_" + action,
+            CTRL_HOME + DOWN + F3 + b"\r",
+            "abc\ndef",
+        )
+
 
 def assert_contextual_completion_menu(binary: str) -> None:
     with patch.dict(os.environ, {"COLORTERM": "16color"}):
@@ -2166,6 +2177,28 @@ def assert_contextual_completion_menu(binary: str) -> None:
              ("send", DOWN + b"\r\r")],
             "say world suffix", initial_cols=100,
         )
+        style_result, style_output = run_case(
+            binary, "contextual_completion_menu",
+            HOME + RIGHT * 5 + b"\t" + DOWN * 2 + b"\r\r", capture_output=True,
+        )
+    if style_result != "say widen suffix":
+        raise AssertionError(f"styled completion changed input: {style_result!r}")
+    styled_runs = "\x1b[3mwide\x1b[4m\x1b[23mn [styled]"
+    if styled_runs not in style_output:
+        raise AssertionError(f"completion styles did not apply to expected text: {style_output!r}")
+
+
+def assert_current_loop_advance_prompt(binary: str) -> None:
+    result, output = run_case(
+        binary, "current_loop_advance_prompt", F3 + b"\r", capture_output=True
+    )
+    if result != "replacement":
+        raise AssertionError(f"prompt advance submitted {result!r}")
+    text = normalize_terminal_output(output)
+    preserved = text.find("saved> original")
+    editable = text.find("pty> replacement")
+    if preserved < 0 or editable <= preserved:
+        raise AssertionError(f"prompt advance did not preserve and restore prompts: {text!r}")
 
 
 def assert_help_lists_custom_binding(binary: str) -> None:
@@ -2224,6 +2257,7 @@ def main() -> int:
     assert_menu_dismissal(binary)
     assert_bound_editor_actions(binary)
     assert_contextual_completion_menu(binary)
+    assert_current_loop_advance_prompt(binary)
     assert_help_lists_custom_binding(binary)
     assert_public_readline_apis(binary)
     assert_resize_case(
@@ -2484,9 +2518,11 @@ def main() -> int:
     if undo_alias != "ab":
         raise AssertionError(f"undo_single_change ctrl+_ expected 'ab', got {undo_alias!r}")
 
-    undo_redo = run_case(binary, "undo_redo_roundtrip", b"c\x1a\x19\r")
-    if undo_redo != "abc":
-        raise AssertionError(f"undo_redo_roundtrip expected 'abc', got {undo_redo!r}")
+    undo_redo = run_case(
+        binary, "undo_redo_roundtrip", b"cd\x1a\x1a\x19\x19X\x1a\x19Y\r"
+    )
+    if undo_redo != "abcdXY":
+        raise AssertionError(f"undo_redo_roundtrip expected 'abcdXY', got {undo_redo!r}")
 
     undo_kill = run_case(binary, "undo_after_kill_to_end", b"\x02\x02\x0b\x1a\r")
     if undo_kill != "abcdef":
@@ -2670,6 +2706,13 @@ def main() -> int:
             "multiline_ctrl_e_stays_on_line expected 'abX\\ncd\\nef', got "
             f"{multiline_ctrl_e_stays_on_line!r}"
         )
+
+    multiline_line_navigation_cases = [
+        ("home_last_line", HOME + b"H\r", "ab\ncd\nHef"),
+        ("end_middle_line", CTRL_HOME + DOWN + END + b"E\r", "ab\ncdE\nef"),
+    ]
+    for label, keys, expected in multiline_line_navigation_cases:
+        assert_case(binary, label, "multiline_ctrl_a_stays_on_line", keys, expected)
 
     viewport_expected = (
         "viewport-line-01\nviewport-line-02\nviewport-line-03\n"
@@ -2959,6 +3002,27 @@ def main() -> int:
         raise AssertionError(
             "status_text expected submit with line 'ok', "
             f"got disposition={disposition!r}, line={line!r}"
+        )
+
+    whitespace_submit, whitespace_output = run_case(
+        binary, "status_visible_whitespace", b"\r", capture_output=True
+    )
+    disposition, line, _, _ = parse_readline_status_payload(whitespace_submit)
+    if disposition != "submit" or line != "a b\t界":
+        raise AssertionError(f"visible whitespace input changed: {whitespace_submit!r}")
+    whitespace_screen = normalize_terminal_output(whitespace_output)
+    if "a·b^I界" not in whitespace_screen:
+        raise AssertionError(f"visible whitespace and Unicode should render together: {whitespace_screen!r}")
+    unicode_marker_submit, unicode_marker_output = run_case(
+        binary, "status_visible_whitespace_unicode", b"\r", capture_output=True
+    )
+    disposition, line, _, _ = parse_readline_status_payload(unicode_marker_submit)
+    if disposition != "submit" or line != "a 界 b":
+        raise AssertionError(f"Unicode marker input changed: {unicode_marker_submit!r}")
+    unicode_marker_screen = normalize_terminal_output(unicode_marker_output)
+    if "a→界→b" not in unicode_marker_screen:
+        raise AssertionError(
+            f"multibyte whitespace markers should render beside Unicode text: {unicode_marker_screen!r}"
         )
     if not tty_active or tty_lost:
         raise AssertionError(
@@ -3423,6 +3487,25 @@ def main() -> int:
             f"history_search_footer expected 'history', got {hist_footer!r}"
         )
 
+    hist_page_down, hist_page_down_output = run_case(
+        binary,
+        "history_search_footer",
+        b"\x12" + SHIFT_DOWN + b"\r",
+        capture_output=True,
+        initial_rows=24,
+        initial_cols=80,
+    )
+    if hist_page_down != "history entry 12":
+        raise AssertionError(
+            "history search Shift+Down should select the next page, "
+            f"got {hist_page_down!r}"
+        )
+    if "→ history entry 12" not in normalize_terminal_output(hist_page_down_output):
+        raise AssertionError(
+            "history search should show the page selection before submit, got "
+            f"{normalize_terminal_output(hist_page_down_output)!r}"
+        )
+
     for scenario, open_keys, first_selected, second_selected, expected_result, footer, preview_chars in (
         (
             "history_search_footer_height",
@@ -3579,6 +3662,35 @@ def main() -> int:
     if hist_sort_alt_s != "apple":
         raise AssertionError(
             f"history_search_sort_alt_s expected 'apple', got {hist_sort_alt_s!r}"
+        )
+
+    hist_sort_alt_s_desc = run_case(
+        binary,
+        "history_search_sort_alt_s",
+        b"\x12" + ALT_S * 2 + b"\r",
+    )
+    if hist_sort_alt_s_desc != "carrot":
+        raise AssertionError(
+            "history_search_sort_alt_s_desc expected 'carrot', "
+            f"got {hist_sort_alt_s_desc!r}"
+        )
+
+    hist_case_toggle, hist_case_toggle_output = run_case(
+        binary,
+        "history_search_case_toggle",
+        b"\x12" + b"\x1bc\r",
+        capture_output=True,
+    )
+    if hist_case_toggle != "needle":
+        raise AssertionError(
+            f"history_search_case_toggle expected 'needle', got {hist_case_toggle!r}"
+        )
+    if "1 match found - case sensitive" not in normalize_terminal_output(
+        hist_case_toggle_output
+    ):
+        raise AssertionError(
+            "Alt+C should filter history with case sensitivity enabled, got "
+            f"{normalize_terminal_output(hist_case_toggle_output)!r}"
         )
 
     hist_timestamp_only, hist_timestamp_only_output = run_case(
@@ -3792,6 +3904,31 @@ def main() -> int:
                 "history search should mark a capped multiline preview as truncated, got "
                 f"output={tall_history_menu_render!r}"
             )
+
+    for columns, visible_tag in (
+        (32, "界" * 9 + "..."),
+        (40, "界" * 13 + "..."),
+        (48, "界" * 16),
+    ):
+        wide_tag_result, wide_tag_output = run_case(
+            binary,
+            "history_search_wide_tag",
+            b"\x12\r",
+            capture_output=True,
+            initial_cols=columns,
+        )
+        wide_tag_line = next(
+            (line for line in normalize_terminal_output(wide_tag_output).splitlines()
+             if "→" in line),
+            "",
+        )
+        if wide_tag_result != "wide command" or f"[{visible_tag}" not in wide_tag_line:
+            raise AssertionError(
+                f"wide metadata tag should clip on character boundaries at {columns} columns: "
+                f"result={wide_tag_result!r}, row={wide_tag_line!r}"
+            )
+        if "�" in wide_tag_line:
+            raise AssertionError(f"wide metadata tag split a UTF-8 character: {wide_tag_line!r}")
 
     hist_multiline_edit = run_case(
         binary,

@@ -1445,8 +1445,7 @@ bool ic_char_is_idletter(const char* s, long len);
 /// \t\r\n`@$><=;|&\{\}\(\)\[\]]").
 bool ic_char_is_filename_letter(const char* s, long len);
 
-/// Convenience: If this is a token start, return the length. Otherwise return
-/// 0.
+/// Return the token length in bytes. Return a nonpositive value if no token starts at pos.
 long ic_is_token(const char* s, long pos, ic_is_char_class_fun_t* is_token_char);
 
 /// Convenience: Does this match the specified token?

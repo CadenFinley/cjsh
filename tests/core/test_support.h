@@ -30,9 +30,9 @@
 #define CJSH_TESTS_CORE_TEST_SUPPORT_H
 
 #include <algorithm>
-#include <chrono>
 #include <cstddef>
 #include <cstdio>
+#include <ctime>
 #include <memory>
 #include <string>
 
@@ -44,13 +44,13 @@
 
 namespace test_support {
 
-// A time check compares inputs on the same machine, so a slow test machine does not change it.
-// Each batch runs for at least 10 ms, and the shortest of three batches counts.
+// CPU time excludes time that the process waits for other tests to run.
+// Each batch consumes at least 10 ms. Use the fastest of three batches.
 template <size_t calls_per_sample = 1, typename Function>
 double fastest_run(Function&& function) {
     double best = 0;
     for (int batch = 0; batch < 3; ++batch) {
-        const auto start = std::chrono::steady_clock::now();
+        const auto start = std::clock();
         size_t calls = 0;
         double seconds = 0;
         do {
@@ -58,8 +58,7 @@ double fastest_run(Function&& function) {
                 function();
             }
             calls += calls_per_sample;
-            seconds =
-                std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+            seconds = static_cast<double>(std::clock() - start) / CLOCKS_PER_SEC;
         } while (seconds < 0.01);
         const double per_call = seconds / static_cast<double>(calls);
         best = batch == 0 ? per_call : std::min(best, per_call);

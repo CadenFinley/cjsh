@@ -141,6 +141,7 @@ if(UNIX)
     add_executable(history_concurrency_driver "${CMAKE_CURRENT_SOURCE_DIR}/isocline/history_concurrency_driver.c")
     target_link_libraries(history_concurrency_driver PRIVATE cjsh_isocline)
     add_library(startup_policy_injector SHARED "${CMAKE_CURRENT_SOURCE_DIR}/core/startup_policy_injector.c")
+    target_link_libraries(startup_policy_injector PRIVATE ${CMAKE_DL_LIBS})
     set_target_properties(startup_policy_injector PROPERTIES PREFIX "")
     add_executable(lifecycle_probe "${CMAKE_CURRENT_SOURCE_DIR}/core/lifecycle_probe.c")
     add_executable(terminal_contract_driver "${CMAKE_CURRENT_SOURCE_DIR}/isocline/terminal_contract_driver.c")
@@ -208,6 +209,9 @@ target_link_libraries(arithmetic_expansion_tests PRIVATE cjsh_core)
 add_executable(builtin_option_tests core/test_builtin_options.cpp)
 target_link_libraries(builtin_option_tests PRIVATE cjsh_core)
 
+add_executable(executor_tests core/test_executor.cpp)
+target_link_libraries(executor_tests PRIVATE cjsh_core)
+
 add_executable(parameter_expansion_tests core/test_parameter_expansion.cpp)
 target_link_libraries(parameter_expansion_tests PRIVATE cjsh_core)
 
@@ -235,6 +239,7 @@ foreach(suite IN ITEMS
         pattern_endpoint_tests
         arithmetic_expansion_tests
         builtin_option_tests
+        executor_tests
         parameter_expansion_tests
         utility_function_tests)
     cjsh_add_test(NAME "${suite}" COMMAND "${suite}")
