@@ -270,7 +270,7 @@ The rebuild uses the shell suites, the Oils and yash pass lists, and
 `completion_round_trip_tests` as acceptance tests. The local gate also runs a
 78-script corpus.
 
-`cjsh-core/src/syntax/` holds the lexer, the syntax tree, and the parser.
+`cjsh-core/src/parsing/` holds the lexer, the syntax tree, and the parser.
 `cjsh -n` and command dispatch use this parser.
 `syntax_parser_tests` checks the tree, the word parts, here-documents, error
 messages, the dialect rules, and the interrupt check.

@@ -42,24 +42,26 @@ and the [test guide](../tests/README.md) for regression-test placement.
 | Path under `src/` | Responsibility |
 | --- | --- |
 | `cjsh.cpp` | Process entry point, startup orchestration, and invocation dispatch |
-| `core/` | Shell state, main loop, environment/startup files, signals, job control, prompts, hooks, browser, and agent mode |
-| `parser/` | Alias and history expansion, quote tracking, and filename matching |
-| `syntax/` | The lexer, syntax tree, parser, and dialect grammar rules for syntax checks and execution. |
-| `interpreter/` | Script/control-flow evaluation, functions, variable scopes, arithmetic, substitutions, and pattern matching |
-| `exec/` | Process launch, pipelines, redirections, waits, execution errors, and execution-side job handling |
-| `builtin/` | Builtin implementations and their option/help handling |
+| `shell/` | Shell lifecycle, invocation flags, environment, startup files, hooks, dialect selection, and error reporting |
+| `parsing/` | Converts shell source into a syntax tree. Contains the lexer, dialect grammar rules, and helpers for quotes and redirections. |
+| `expansion/` | Prepared commands, alias and word expansion, history expansion, and pattern matching |
+| `interpreter/` | Syntax tree execution, control flow, functions, variable scopes, arithmetic, and substitutions |
+| `execution/` | Process launch, pipelines, redirections, job control, signals, and exit status |
+| `builtin/` | Builtin dispatch, implementations, option parsing, and help |
+| `builtin/cjshopt/` | The `cjshopt` command, its subcommands, and their registry |
 | `validation/` | Syntax and semantic diagnostics, including interactive incomplete-input checks |
-| `completion/` | Completion context, providers, ranking, history, and suggestions |
-| `highlighter/` | Token classification and interactive syntax highlighting |
-| `utils/` | Shared command lookup, redirection, history-file, status, numeric, and string helpers |
+| `interactive/` | Input loop, prompt, status line, browser integration, and agent mode |
+| `interactive/completion/` | Completion context, providers, ranking, history, and suggestions |
+| `interactive/highlighting/` | Token classification and interactive syntax highlighting |
+| `utils/` | Shared command lookup, history files, file snapshots, and generic C++ helpers |
 
 ## Following a command
 
 Start with these entry points when tracing behavior:
 
-1. `src/cjsh.cpp` handles invocation/startup; `core/main_loop.cpp` handles interactive input.
-2. `Shell::execute()` and `Shell::execute_script_content()` in `core/shell.cpp` send input to `ShellScriptInterpreter::execute_source()`.
-3. `interpreter/tree_executor.cpp` runs complete commands from the syntax tree. It expands simple command words, scalar assignments, and loop lists from their word parts.
+1. `src/cjsh.cpp` starts the shell. `src/interactive/main_loop.cpp` handles interactive input.
+2. `Shell::execute()` and `Shell::execute_script_content()` in `src/shell/shell.cpp` send input to `ShellScriptInterpreter::execute_source()`.
+3. `src/interpreter/tree_executor.cpp` runs complete commands from the syntax tree. It expands simple command words, scalar assignments, and loop lists from their word parts.
 4. Simple prepared commands reach `Shell::execute_prepared_command()`, which dispatches
    builtins or the execution layer. Pipeline execution also enters `Exec` from the interpreter.
 5. The execution and job-control layers manage children, descriptors, wait statuses, and
