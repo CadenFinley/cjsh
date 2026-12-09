@@ -817,6 +817,10 @@ At the end of options, <code>getopts</code> returns status 1, sets the result to
 <p><code>test</code> and <code>[</code> compare file modification times in both dialects. Native <code>[[</code> uses the same rules.
 If only one path resolves to a file, <code>-nt</code> and <code>-ot</code> treat that file as newer.
 If neither path resolves, both comparisons return false.</p>
+<p>In POSIX mode, <code>cd</code> without an operand uses the current value of <code>HOME</code>, including after a shell assignment.
+In both dialects, <code>command exec &gt;file</code> redirects subsequent commands in the same shell.
+A command substitution in a downstream pipeline stage can read the output of the preceding stage.
+For example, <code>printf hello | printf '%s' "$(cat)"</code> prints <code>hello</code>.</p>
 <p>In both dialects, a pipeline stage that runs <code>exit N</code> supplies status N to the pipeline.
 For example, <code>true | exit 7</code> returns 7 and the surrounding shell can continue.
 In POSIX mode, <code>case</code> expands a leading unquoted tilde in the subject and each tested pattern.
