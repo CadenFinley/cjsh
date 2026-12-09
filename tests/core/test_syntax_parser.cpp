@@ -27,8 +27,10 @@
 */
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdio>
+#include <ctime>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -594,32 +596,35 @@ std::string verdicts(std::string_view source, const syntax::GrammarRules& rules)
     return result;
 }
 
-// The time to check a text after each line. The text has a first line, lines
-// copies of line, and a last line.
-double completeness_time(const std::string& first, const std::string& line, size_t lines,
-                         const std::string& last) {
-    std::string source = first;
-    for (size_t i = 0; i < lines; ++i) {
-        source += line;
+double completeness_growth(std::string_view small, std::string_view large) {
+    const auto rules = native();
+    bool complete_at_end = true;
+    const auto measure = [&](std::string_view source) {
+        const auto start = std::clock();
+        const std::string result = verdicts(source, rules);
+        const auto elapsed = std::clock() - start;
+        complete_at_end =
+            complete_at_end && !result.empty() && result.find('C') == result.size() - 1;
+        return elapsed;
+    };
+
+    // Alternate input sizes so both measurements sample similar runner conditions.
+    std::array<double, 5> ratios{};
+    for (double& ratio : ratios) {
+        std::clock_t small_ticks = 0;
+        std::clock_t large_ticks = 0;
+        do {
+            small_ticks += measure(small);
+            large_ticks += measure(large);
+        } while (small_ticks < CLOCKS_PER_SEC / 1000);
+        ratio = static_cast<double>(large_ticks) / static_cast<double>(small_ticks);
     }
-    source += last;
-    bool complete_once = true;
-    const double seconds = fastest_run([&] {
-        syntax::CompletenessCheck check;
-        size_t complete = 0;
-        for (size_t end = source.find('\n'); end != std::string::npos;
-             end = source.find('\n', end + 1)) {
-            complete +=
-                check.complete(std::string_view(source).substr(0, end + 1), native()) ? 1 : 0;
-        }
-        complete_once = complete_once && complete == 1;
-    });
-    expect(complete_once, "the text is complete only after its last line");
-    return seconds;
+    std::sort(ratios.begin(), ratios.end());
+    expect(complete_at_end, "the text is complete after the last line only");
+    return ratios[ratios.size() / 2];
 }
 
-// Measure the time to check each line while the here-documents wait for their bodies.
-double waiting_documents_time(size_t documents, bool continued) {
+std::string waiting_documents_source(size_t documents, bool continued) {
     std::string source = continued ? "cat \\\n" : "";
     for (size_t i = 0; i < documents; ++i) {
         source += continued ? "<<E \\\n" : ": <<E && ";
@@ -628,13 +633,7 @@ double waiting_documents_time(size_t documents, bool continued) {
     for (size_t i = 0; i < documents; ++i) {
         source += "b\nE\n";
     }
-    return fastest_run([&source] {
-        syntax::CompletenessCheck check;
-        for (size_t end = source.find('\n'); end != std::string::npos;
-             end = source.find('\n', end + 1)) {
-            (void)check.complete(std::string_view(source).substr(0, end + 1), native());
-        }
-    });
+    return source;
 }
 
 void test_completeness() {
@@ -727,23 +726,27 @@ void test_completeness() {
              Growth{"case items", "case x in\n", "a) :;;\n", "esac\n"},
              Growth{"an elif chain", "if false; then :\n", "elif false; then :\n", "fi\n"},
          }) {
-        const double small = completeness_time(growth.first, growth.line, 250, growth.last);
-        const double large = completeness_time(growth.first, growth.line, 2000, growth.last);
-        expect(large < small * 16, std::string("completeness checks of 2,000 lines of ") +
-                                       growth.name + " take " + std::to_string(large / small) +
-                                       " times as long as 250 lines (limit 16)");
+        const auto source = [&growth](size_t lines) {
+            std::string text = growth.first;
+            for (size_t i = 0; i < lines; ++i) {
+                text += growth.line;
+            }
+            text += growth.last;
+            return text;
+        };
+        const double ratio = completeness_growth(source(250), source(2000));
+        expect(ratio < 16, std::string("completeness checks of 2,000 lines of ") + growth.name +
+                               " take " + std::to_string(ratio) +
+                               " times as long as 250 lines (limit 16)");
     }
     // Each saved position shares the list of waiting here-documents.
     for (bool continued : {false, true}) {
         const size_t small = continued ? 1000 : 250;
-        // macOS CI measured almost 20 times the CPU time for the single-line case.
-        const int limit = continued ? 16 : 24;
-        const double few = waiting_documents_time(small, continued);
-        const double many = waiting_documents_time(8 * small, continued);
+        const double ratio = completeness_growth(waiting_documents_source(small, continued),
+                                                 waiting_documents_source(8 * small, continued));
         const std::string layout = continued ? "on continued lines" : "on one line";
-        expect(many < few * limit, "8 times as many waiting here-documents " + layout + " take " +
-                                       std::to_string(many / few) + " times as long (limit " +
-                                       std::to_string(limit) + ")");
+        expect(ratio < 16, "8 times as many waiting here-documents " + layout + " take " +
+                               std::to_string(ratio) + " times as long (limit 16)");
     }
 }
 
