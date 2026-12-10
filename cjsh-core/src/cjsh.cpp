@@ -379,6 +379,7 @@ int run_cjsh(int argc, char* argv[]) {
 }  // namespace
 
 int main(int argc, char* argv[]) {
+    // Measure stack use from main's frame so nesting checks include deeper calls.
     cjsh_env::record_stack_base(__builtin_frame_address(0));
     // keep the invocation's local state inside the runner so it unwinds before
     // normal cleanup. explicit exit() calls reach the registered callback instead.

@@ -1639,6 +1639,21 @@ int status_hints_command(const std::vector<std::string>& args) {
     return 0;
 }
 
+int title_line_command(const std::vector<std::string>& args) {
+    static const ToggleCommandConfig config{
+        "title-line",
+        {cjshopt_subcommand_usage("title-line")},
+        [] { return config::show_title_line; },
+        [](bool enable) { config::show_title_line = enable; },
+        "Startup title line",
+        false,
+        "Add `cjshopt {command} {state}` to your ~/.cjshrc to persist this change.\n",
+        {},
+        {}};
+
+    return handle_toggle_command(config, args);
+}
+
 int status_line_command(const std::vector<std::string>& args) {
     static const std::vector<std::string> usage_lines = {
         cjshopt_subcommand_usage("status-line"),

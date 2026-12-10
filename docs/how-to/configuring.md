@@ -79,6 +79,9 @@ Run `cjshopt --help` for the full list. The options used most often:
 | `style_def` | Syntax and prompt styles |
 | `dialect` | Language dialect at runtime (`cjsh` or `posix`) |
 
+Add `cjshopt title-line off` to `~/.cjshrc` to hide the startup title line.
+Use `cjshopt title-line status` to check the current setting.
+
 A few examples:
 
 ```bash

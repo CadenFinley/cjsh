@@ -1104,6 +1104,33 @@ printf '%s\\n' "$value"
         self.assertIn("echo script-history", result.stdout)
         self.assertNotIn("echo early-history", result.stdout)
 
+    def test_startup_title_line(self):
+        for setting, flags, visible in (
+            ("", (), True),
+            ("cjshopt title-line off", (), False),
+            ("cjshopt title-line off\ncjshopt title-line on", (), True),
+            ("", ("--no-titleline",), False),
+        ):
+            with self.subTest(setting=setting, flags=flags):
+                (self.home / ".cjshrc").write_text(setting + "\n")
+                with mock.patch.dict(os.environ, self.env, clear=True):
+                    session = IdleHookSession(
+                        self.binary, str(self.home),
+                        argv=[self.binary, "--no-prompt-vars", "--no-agent", *flags],
+                        terminal_size=(24, 120),
+                    )
+                try:
+                    session.wait_for_prompt(0)
+                    self.assertEqual(b" CJ's Shell " in session.output, visible)
+                    start = len(session.output)
+                    session.run_command(b"cjshopt title-line status")
+                    state = b"enabled" if visible else b"disabled"
+                    self.assertIn(b"Startup title line is currently " + state, session.output[start:])
+                    session.write(b"exit\r")
+                    self.assertEqual(session.wait_for_exit(), 0)
+                finally:
+                    session.close()
+
     def test_editor_and_builtins_use_final_startup_history_path(self):
         earlier = self.home / "earlier-history"
         earlier_content = 'echo earlier-selection > "$HOME/recalled"\n'
