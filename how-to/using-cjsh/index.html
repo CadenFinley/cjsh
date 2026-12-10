@@ -904,6 +904,7 @@ Use <code>off</code> to disable the preview. Use <code>status</code> to check th
 Wrapped lines count toward the limit. The terminal can limit either preview to fewer rows.
 The value <code>on</code> uses the available rows.</p>
 <p>Add any <code>cjshopt</code> line to <code>~/.cjshrc</code> to keep it between sessions.</p>
+<p>Tab can show candidates while cjsh reads a manual page. The active menu updates when the description or options arrive.</p>
 <h3 id="inline-hints">Inline hints</h3>
 <p>When exactly one completion is possible, cjsh shows the rest of the word as dimmed ghost text.
 Press <code>Right</code> (or <code>End</code>) to accept the hint. Hints appear immediately by default; adjust them with:</p>
@@ -915,7 +916,8 @@ Press <code>Right</code> (or <code>End</code>) to accept the hint. Hints appear 
 If the shell cannot allocate memory for a history update, it retains the previous file.
 If a saved command contains an invalid escape, cjsh skips that command and reads the next record.
 Set <code>HISTFILE</code> to select a file when <code>CJSH_HISTORY_FILE</code> is unset.
-Set <code>HISTSIZE</code> to limit the number of entries. A value of zero disables history storage.</p>
+Set <code>HISTSIZE</code> to limit the number of entries. A value of zero disables history storage.
+Cjsh caps <code>HISTSIZE</code> at 5,000 and applies the limit before it loads interactive history.</p>
 <p>The editor suppresses duplicate entries by default. Set <code>HISTCONTROL</code> to change which entries it records.
 <code>ignorespace</code> skips commands with a leading space. <code>ignoredups</code> suppresses duplicate entries.
 <code>ignoreboth</code> applies both rules. <code>HISTIGNORE</code> accepts a colon-separated list of shell patterns.</p>
@@ -1031,7 +1033,8 @@ next one. Typeahead is always enabled.</p>
 <p>For example, with the cursor on <code>ls</code>, the status row shows the path and a short description:
 <code>(/bin/ls) - list directory contents</code>. Builtins, aliases, abbreviations, functions, and keywords
 get the same treatment.</p>
-<p>On terminals that support color, diagnostic underline colors indicate severity.</p>
+<p>On terminals that support color, diagnostic underline colors indicate severity.
+Cjsh updates built-in diagnostics for long buffers after typing pauses.</p>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-9-1"><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a>cjshopt<span class="w"> </span>status-line<span class="w"> </span>on<span class="p">|</span>off<span class="p">|</span>status<span class="w">          </span><span class="c1"># hide or show the entire row</span>
 </span><span id="__span-9-2"><a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a>cjshopt<span class="w"> </span>status-line-under-menu<span class="w"> </span>on<span class="p">|</span>off<span class="p">|</span>status<span class="w">  </span><span class="c1"># show status below menus (default off)</span>
 </span><span id="__span-9-3"><a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a>cjshopt<span class="w"> </span>status-reporting<span class="w"> </span>on<span class="p">|</span>off<span class="p">|</span>status<span class="w">     </span><span class="c1"># keep the row but mute validation text</span>
