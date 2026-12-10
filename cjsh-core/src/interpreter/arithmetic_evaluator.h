@@ -65,6 +65,9 @@ class ArithmeticEvaluator {
     std::string_view peek_operator();
     bool accept(std::string_view op);
     void skip_spaces();
+    // Evaluate A, or A op B with op in + - *, where A and B are names or plain decimals.
+    // Returns false, having read nothing, for any other form.
+    bool evaluate_simple(long long& result);
     [[noreturn]] void fail(const std::string& message) const;
 
     long long read(const std::string& name);

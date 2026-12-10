@@ -30,6 +30,7 @@
 
 #include <array>
 #include <cctype>
+#include <charconv>
 #include <cstddef>
 #include <stdexcept>
 #include <string>
@@ -112,12 +113,104 @@ long long ArithmeticEvaluator::evaluate(const std::string& expr) {
     if (pos_ >= text_.size()) {
         return 0;
     }
+    if (long long simple = 0; evaluate_simple(simple)) {
+        return simple;
+    }
     const long long result = comma().number;
     skip_spaces();
     if (pos_ < text_.size()) {
         fail("syntax error in expression");
     }
     return result;
+}
+
+bool ArithmeticEvaluator::evaluate_simple(long long& result) {
+    struct Operand {
+        std::string_view text;
+        bool name = false;
+    };
+    size_t at = pos_;
+    const auto spaces = [&] {
+        while (at < text_.size() && std::isspace(static_cast<unsigned char>(text_[at])) != 0) {
+            ++at;
+        }
+    };
+    // A name not followed by [ or (, or 0, or a decimal without a leading zero.
+    const auto operand = [&](Operand& out) {
+        const size_t start = at;
+        if (at < text_.size() && is_name_start(text_[at])) {
+            while (at < text_.size() && is_name_char(text_[at])) {
+                ++at;
+            }
+            if (at < text_.size() && (text_[at] == '[' || text_[at] == '(')) {
+                return false;
+            }
+            out = {text_.substr(start, at - start), true};
+            return true;
+        }
+        while (at < text_.size() && std::isdigit(static_cast<unsigned char>(text_[at])) != 0) {
+            ++at;
+        }
+        if (at == start || (text_[start] == '0' && at - start > 1) ||
+            (at < text_.size() && (is_name_char(text_[at]) || text_[at] == '#'))) {
+            return false;
+        }
+        out = {text_.substr(start, at - start), false};
+        return true;
+    };
+    const auto value = [&](const Operand& item, long long& out) {
+        if (item.name) {
+            out = read(std::string(item.text));
+            return true;
+        }
+        const auto parsed = std::from_chars(item.text.data(), item.text.data() + item.text.size(), out);
+        return parsed.ec == std::errc{};
+    };
+
+    Operand left;
+    if (!operand(left)) {
+        return false;
+    }
+    spaces();
+    char op = '\0';
+    Operand right;
+    if (at < text_.size()) {
+        op = text_[at];
+        if ((op != '+' && op != '-' && op != '*') || at + 1 >= text_.size() ||
+            text_[at + 1] == op || text_[at + 1] == '=') {
+            return false;
+        }
+        ++at;
+        spaces();
+        if (!operand(right)) {
+            return false;
+        }
+        spaces();
+        if (at != text_.size()) {
+            return false;
+        }
+    }
+    // A literal that overflows is left to the full parser, which reports it.
+    long long a = 0;
+    if ((!left.name && !value(left, a)) || (op != '\0' && !right.name &&
+                                           std::from_chars(right.text.data(),
+                                                           right.text.data() + right.text.size(),
+                                                           result).ec != std::errc{})) {
+        return false;
+    }
+    if (left.name) {
+        (void)value(left, a);
+    }
+    if (op == '\0') {
+        result = a;
+        pos_ = at;
+        return true;
+    }
+    long long b = 0;
+    (void)value(right, b);
+    result = op == '+' ? wrap_add(a, b) : op == '-' ? wrap_sub(a, b) : wrap_mul(a, b);
+    pos_ = at;
+    return true;
 }
 
 void ArithmeticEvaluator::skip_spaces() {

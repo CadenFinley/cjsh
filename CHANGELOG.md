@@ -49,6 +49,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Start simple external commands in non-interactive Linux shells with `posix_spawn`, as on macOS, instead of `fork` and `exec`.
 - Link `libstdc++` and `libgcc` statically in Linux release builds. Startup takes about half the time.
 - Read and write shell variables with fewer lookups. The parser no longer keeps its own copy of every variable.
+- Evaluate `$((name + 1))` and other one-operator expressions of names and decimal numbers without the full arithmetic parser.
 
 ## [2.0.3] - 2026-12-09
 
