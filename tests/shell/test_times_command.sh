@@ -47,21 +47,6 @@ fail_test() {
     TESTS_FAILED=$((TESTS_FAILED + 1))
 }
 
-"$CJSH_PATH" -c "times" >/dev/null 2>&1
-if [ $? -eq 0 ]; then
-    pass_test "times command executes"
-else
-    fail_test "times command failed to execute"
-fi
-
-OUT=$("$CJSH_PATH" -c "times")
-LINE_COUNT=$(echo "$OUT" | wc -l | tr -d ' ')
-if [ "$LINE_COUNT" -ge 1 ]; then
-    pass_test "times produces output"
-else
-    fail_test "times should produce output"
-fi
-
 OUT=$("$CJSH_PATH" -c "times")
 if echo "$OUT" | grep -qE "[0-9]+m[0-9]+\.[0-9]+s|[0-9]+\.[0-9]+"; then
     pass_test "times output contains time values"

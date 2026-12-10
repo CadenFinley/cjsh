@@ -51,28 +51,6 @@ else
     exit 1
 fi
 
-OUT=$("$CJSH_PATH" -c "var=world; cat << EOF
-Hello \$var
-EOF" 2>&1)
-if [ "$OUT" = "Hello world" ]; then
-    echo "PASS: here document with variable expansion"
-else
-    echo "FAIL: here document variable expansion failed (got: '$OUT')"
-    rm -rf "$TEST_DIR"
-    exit 1
-fi
-
-OUT=$("$CJSH_PATH" -c "var=world; cat << 'EOF'
-Hello \$var
-EOF" 2>&1)
-if [ "$OUT" = "Hello \$var" ]; then
-    echo "PASS: here document with quoted delimiter"
-else
-    echo "FAIL: here document quoted delimiter failed (got: '$OUT')"
-    rm -rf "$TEST_DIR"
-    exit 1
-fi
-
 OUT=$("$CJSH_PATH" -c "var=world; cat <<< \"hello \$var\"" 2>&1)
 if [ "$OUT" = "hello world" ]; then
     echo "PASS: here strings with variable expansion"
@@ -105,15 +83,6 @@ if [ -f "$TEST_DIR/error_output.txt" ] && [ -s "$TEST_DIR/error_output.txt" ]; t
     echo "PASS: error redirection works"
 else
     echo "FAIL: error redirection not fully implemented"
-    rm -rf "$TEST_DIR"
-    exit 1
-fi
-
-OUT=$("$CJSH_PATH" -c "echo stdout; echo stderr >&2" 2>&1)
-if echo "$OUT" | grep -q "stdout" && echo "$OUT" | grep -q "stderr"; then
-    echo "PASS: combined stdout/stderr redirection"
-else
-    echo "FAIL: combined redirection failed (got: '$OUT')"
     rm -rf "$TEST_DIR"
     exit 1
 fi

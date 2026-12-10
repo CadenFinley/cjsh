@@ -170,14 +170,6 @@ else
     fail "Export builtin failed"
 fi
 
-log_test "false builtin"
-"$SHELL_TO_TEST" -c "false" 2>/dev/null
-if [ $? -ne 0 ]; then
-    pass
-else
-    fail "False builtin should return non-zero"
-fi
-
 log_test "getopts builtin"
 result=$("$SHELL_TO_TEST" -c "getopts ab: opt -a; echo \$opt" 2>/dev/null)
 if [ "$result" = "a" ]; then
@@ -286,14 +278,6 @@ else
     fail "Bracket test builtin failed"
 fi
 
-log_test "times builtin"
-result=$("$SHELL_TO_TEST" -c "times" 2>/dev/null)
-if [ -n "$result" ]; then
-    pass
-else
-    fail "times builtin not working"
-fi
-
 log_test "trap builtin"
 result=$("$SHELL_TO_TEST" -c "trap 'echo trapped' INT; trap" 2>/dev/null)
 if echo "$result" | grep -q "INT"; then
@@ -305,14 +289,6 @@ else
     else
         fail "trap builtin not working"
     fi
-fi
-
-log_test "umask builtin"
-result=$("$SHELL_TO_TEST" -c "umask" 2>/dev/null)
-if [ -n "$result" ]; then
-    pass
-else
-    fail "umask builtin not working"
 fi
 
 log_test "unalias builtin"
@@ -337,14 +313,6 @@ if [ $? -eq 0 ]; then
     pass
 else
     fail "wait builtin not working"
-fi
-
-log_test "false builtin exists"
-"$SHELL_TO_TEST" -c "false" >/dev/null 2>&1
-if [ $? -ne 0 ]; then
-    pass
-else
-    fail "false builtin should return non-zero exit code"
 fi
 
 log_test "pwd builtin consistency"

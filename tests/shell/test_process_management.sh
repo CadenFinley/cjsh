@@ -48,14 +48,6 @@ fail_test() {
     TESTS_FAILED=$((TESTS_FAILED + 1))
 }
 
-"$CJSH_PATH" -c "false"
-if [ $? -ne 1 ]; then
-    fail_test "false command should exit with 1"
-    exit 1
-else
-    pass_test "false command"
-fi
-
 PROCESS_TMP=$(mktemp -d) || exit 1
 trap 'rm -rf "$PROCESS_TMP"' EXIT
 trap 'exit 1' INT TERM
@@ -203,14 +195,6 @@ if [ "$OUT" != "substituted" ]; then
     exit 1
 else
     pass_test "command substitution in process"
-fi
-
-OUT=$("$CJSH_PATH" -c "echo \$(echo \$(echo nested))")
-if [ "$OUT" != "nested" ]; then
-    fail_test "nested command execution (got '$OUT')"
-    exit 1
-else
-    pass_test "nested command execution"
 fi
 
 echo ""

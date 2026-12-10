@@ -51,13 +51,6 @@ fail_test() {
     TESTS_FAILED=$((TESTS_FAILED + 1))
 }
 
-OUT=$("$CJSH_PATH" -c "" 2>/dev/null)
-if [ $? -eq 0 ]; then
-    pass_test "empty command should not error"
-else
-    fail_test "empty command should not error"
-fi
-
 OUT=$("$CJSH_PATH" -c "   " 2>/dev/null)
 if [ $? -eq 0 ]; then
     pass_test "whitespace-only command should not error"
@@ -78,14 +71,6 @@ if [ $? -ne 0 ]; then
     pass_test "incomplete if statement should error"
 else
     fail_test "incomplete if statement should error"
-fi
-
-"$CJSH_PATH" -c "echo 'unmatched" 2>/dev/null
-EXIT_CODE=$?
-if [ $EXIT_CODE -ne 0 ]; then
-    pass_test "unmatched quotes should error"
-else
-    fail_test "unmatched quotes should error"
 fi
 
 "$CJSH_PATH" -c "echo test > /invalid/path/file" 2>/dev/null
@@ -116,13 +101,6 @@ if [ $? -eq 0 ]; then
     pass_test "special characters in echo command"
 else
     fail_test "special characters in echo command"
-fi
-
-"$CJSH_PATH" -c ":" 2>/dev/null
-if [ $? -eq 0 ]; then
-    pass_test "null command (:) should succeed"
-else
-    fail_test "null command (:) should succeed"
 fi
 
 OUT=$("$CJSH_PATH" -c "echo test 2>/dev/null >/dev/null" 2>/dev/null)

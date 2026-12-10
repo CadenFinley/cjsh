@@ -319,16 +319,6 @@ fi
 
 rm -f "$source_script1" "$source_script2"
 
-# Test 19: Error message color coding (visual test)
-echo "Test error severity displays with color codes"
-output=$("$CJSH_PATH" -c 'command_does_not_exist_xyz' 2>&1)
-if [ -n "$output" ]; then
-    # Just verify we got error output, color codes are visual
-    pass_test "Error severity messages are displayed"
-else
-    fail_test "Error messages should be displayed"
-fi
-
 # Test 20: Verify all severity levels are valid
 echo "Test all valid severity levels"
 for level in info warning error critical; do

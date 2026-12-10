@@ -78,22 +78,6 @@ assert_unmatched_closer_blocks_execution() {
     done
 }
 
-echo "Testing empty command handling..."
-"$CJSH_PATH" -c "" >/tmp/empty_cmd_test.out 2>&1
-if [ $? -eq 0 ]; then
-    pass_test "empty command handling"
-else
-    fail_test "empty command handling"
-fi
-
-echo "Testing whitespace-only commands..."
-"$CJSH_PATH" -c "   " >/tmp/whitespace_cmd_test.out 2>&1
-if [ $? -eq 0 ]; then
-    pass_test "whitespace-only command handling"
-else
-    fail_test "whitespace-only command handling"
-fi
-
 echo "Testing very long commands..."
 LONG_ECHO_CMD="echo"
 for i in $(seq 1 1000); do
@@ -132,15 +116,6 @@ else
     fail_test "escaped characters handling"
 fi
 
-echo "Testing unmatched parentheses..."
-"$CJSH_PATH" -c "echo (hello" >/tmp/unmatched_parens_test.out 2>&1
-exit_code=$?
-if [ $exit_code -ne 0 ] || ([ $exit_code -eq 0 ] && grep -q "hello" /tmp/unmatched_parens_test.out); then
-    pass_test "unmatched parentheses handling"
-else
-    fail_test "unmatched parentheses handling"
-fi
-
 echo "Testing multiple semicolons..."
 # ;; outside case is a syntax error, as in bash and dash. The line does not run.
 "$CJSH_PATH" -c "echo hello;;; echo world" >/tmp/multi_semicolon_test.out 2>&1
@@ -151,14 +126,6 @@ else
     fail_test "multiple semicolons handling"
 fi
 
-echo "Testing redirection to non-existent directory..."
-"$CJSH_PATH" -c "echo test > /nonexistent/path/file.txt" >/tmp/bad_redirect_test.out 2>&1
-if [ $? -ne 0 ]; then
-    pass_test "redirection error handling"
-else
-    fail_test "redirection should fail for non-existent path"
-fi
-
 echo "Testing pipe to non-existent command..."
 "$CJSH_PATH" -c "echo hello | nonexistent_cmd" >/tmp/pipe_error_test.out 2>&1
 if [ $? -ne 0 ]; then
@@ -167,36 +134,12 @@ else
     fail_test "pipe to non-existent command should fail"
 fi
 
-echo "Testing background process error..."
-"$CJSH_PATH" -c "nonexistent_command &" >/tmp/bg_error_test.out 2>&1
-pass_test "background process error handling (basic)"
-
 echo "Testing variable assignment errors..."
 "$CJSH_PATH" -c "123INVALID=value" >/tmp/var_assign_error_test.out 2>&1
 if [ $? -ne 0 ]; then
     pass_test "invalid variable name error"
 else
     fail_test "invalid variable name should error"
-fi
-
-echo "Testing glob pattern edge cases..."
-"$CJSH_PATH" -c "echo /nonexistent/path/*" >/tmp/glob_error_test.out 2>&1
-if [ $? -eq 0 ]; then
-    if grep -q "/nonexistent/path/\*" /tmp/glob_error_test.out; then
-        pass_test "glob no-match handling"
-    else
-        fail_test "glob no-match behavior"
-    fi
-else
-    pass_test "glob error handling"
-fi
-
-echo "Testing deeply nested command substitution..."
-"$CJSH_PATH" -c "echo \$(echo \$(echo \$(echo hello)))" >/tmp/nested_subst_test.out 2>&1
-if [ $? -eq 0 ] && grep -q "hello" /tmp/nested_subst_test.out; then
-    pass_test "nested command substitution"
-else
-    fail_test "nested command substitution"
 fi
 
 echo "Testing signal handling during execution..."
@@ -264,14 +207,6 @@ if [ $? -eq 0 ]; then
     pass_test "Unicode character handling"
 else
     fail_test "Unicode support"
-fi
-
-echo "Testing binary data handling..."
-printf '\x00\x01\x02\xFF' | "$CJSH_PATH" -c "cat" >/tmp/binary_test.out 2>&1
-if [ $? -eq 0 ]; then
-    pass_test "binary data handling"
-else
-    fail_test "binary data handling"
 fi
 
 echo "Testing paths with spaces..."

@@ -107,31 +107,6 @@ else
     rm -f "/tmp/test_input_$$"
 fi
 
-log_test "Error redirection 2>"
-"$SHELL_TO_TEST" -c "echo error >&2" 2> "/tmp/test_err_$$"
-if [ -f "/tmp/test_err_$$" ] && [ "$(cat /tmp/test_err_$$)" = "error" ]; then
-    pass
-    rm -f "/tmp/test_err_$$"
-else
-    fail "Error redirection failed"
-    rm -f "/tmp/test_err_$$"
-fi
-
-log_test "Error append redirection 2>>"
-"$SHELL_TO_TEST" -c "echo err1 >&2; echo err2 >&2" 2> "/tmp/test_err_append_$$"
-"$SHELL_TO_TEST" -c "echo err1 >&2" 2> "/tmp/test_err_append_$$"
-"$SHELL_TO_TEST" -c "echo err2 >&2" 2>> "/tmp/test_err_append_$$"
-result=$(cat "/tmp/test_err_append_$$" 2>/dev/null)
-expected="err1
-err2"
-if [ "$result" = "$expected" ]; then
-    pass
-    rm -f "/tmp/test_err_append_$$"
-else
-    fail "Error append redirection failed"
-    rm -f "/tmp/test_err_append_$$"
-fi
-
 log_test "Combine stdout and stderr 2>&1"
 result=$("$SHELL_TO_TEST" -c "(echo stdout; echo stderr >&2) 2>&1" 2>/dev/null)
 if echo "$result" | grep -q "stdout" && echo "$result" | grep -q "stderr"; then

@@ -87,13 +87,6 @@ else
     fail_test "SHELL variable should be set"
 fi
 
-OUT=$("$CJSH_PATH" -c "echo \$PWD")
-if [ -n "$OUT" ]; then
-    pass_test "PWD variable should be set"
-else
-    fail_test "PWD variable should be set"
-fi
-
 OUT=$("$CJSH_PATH" -c "echo \$SHLVL")
 if [ -n "$OUT" ]; then
     pass_test "SHLVL variable should be set"

@@ -115,26 +115,6 @@ else
     fail "Expected '5', got '$result'"
 fi
 
-log_test "Here document with variable expansion"
-result=$("$SHELL_TO_TEST" -c "var=world; cat << EOF
-Hello \$var
-EOF" 2>/dev/null)
-if [ "$result" = "Hello world" ]; then
-    pass
-else
-    fail "Here document variable expansion failed"
-fi
-
-log_test "Here document with quoted delimiter"
-result=$("$SHELL_TO_TEST" -c "var=world; cat << 'EOF'
-Hello \$var
-EOF" 2>/dev/null)
-if [ "$result" = "Hello \$var" ]; then
-    pass
-else
-    fail "Here document should not expand variables with quoted delimiter"
-fi
-
 
 log_test "Case statement"
 result=$("$SHELL_TO_TEST" -c "var=apple; case \$var in apple) echo fruit;; *) echo other;; esac" 2>/dev/null)

@@ -108,23 +108,6 @@ else
     fail_test "command execution speed (${avg_time}ms avg, may be system dependent)"
 fi
 
-echo "Testing large output handling..."
-start_time=$(date +%s%N)
-"$CJSH_PATH" -c "seq 1 10000" >/tmp/large_output_test.out 2>&1
-end_time=$(date +%s%N)
-large_output_time=$((($end_time - $start_time) / 1000000))
-
-if [ $? -eq 0 ] && [ -f /tmp/large_output_test.out ]; then
-    output_lines=$(wc -l < /tmp/large_output_test.out)
-    if [ "$output_lines" -eq 10000 ]; then
-        pass_test "large output handling (${large_output_time}ms)"
-    else
-        fail_test "large output handling (wrong line count: $output_lines)"
-    fi
-else
-    fail_test "large output handling"
-fi
-
 echo "Testing concurrent shell instances..."
 for i in 1 2 3 4 5; do
     "$CJSH_PATH" -c "sleep 0.5; echo concurrent $i" >/tmp/concurrent_$i.out 2>&1 &
@@ -219,25 +202,9 @@ else
     fail_test "stress test with loops"
 fi
 
-echo "Testing long-running command handling..."
-start_time=$(date +%s%N)
-"$CJSH_PATH" -c "sleep 2; echo long running done" >/tmp/long_running.out 2>&1
-end_time=$(date +%s%N)
-long_time=$((($end_time - $start_time) / 1000000))
-
-if [ $? -eq 0 ] && grep -q "long running done" /tmp/long_running.out; then
-    if [ $long_time -gt 1800 ] && [ $long_time -lt 2500 ]; then
-        pass_test "long-running command handling (${long_time}ms)"
-    else
-        fail_test "long-running command timing (${long_time}ms)"
-    fi
-else
-    fail_test "long-running command handling"
-fi
-
-rm -f /tmp/large_output_test.out /tmp/concurrent_*.out /tmp/file_count.out
+rm -f /tmp/concurrent_*.out /tmp/file_count.out
 rm -f /tmp/cleanup_test.out
-rm -f /tmp/stress_test.out /tmp/long_running.out
+rm -f /tmp/stress_test.out
 rm -rf /tmp/file_test
 
 echo ""

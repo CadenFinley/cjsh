@@ -42,14 +42,6 @@ fail_test() {
     TESTS_FAILED=$((TESTS_FAILED + 1))
 }
 
-"$CJSH_PATH" -c "false"
-if [ $? -ne 1 ]; then
-  fail_test "false returned $?"
-  exit 1
-else
-  pass_test "false command"
-fi
-
 err=$("$CJSH_PATH" --no-config -c 'unset cjsh_missing; set -eu; echo "$cjsh_missing"' 2>&1 >/dev/null)
 status=$?
 if [ "$status" -ne 127 ] || ! printf '%s\n' "$err" | grep -q 'cjsh_missing: parameter not set'; then

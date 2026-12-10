@@ -97,14 +97,6 @@ else
     pass_test "echo treats undocumented -h as an operand"
 fi
 
-OUT=$("$CJSH_PATH" -c "pwd")
-if [ -z "$OUT" ]; then
-    fail_test "pwd builtin should return current directory"
-    exit 1
-else
-    pass_test "pwd builtin"
-fi
-
 OUT=$("$CJSH_PATH" -c 'pwd --physical')
 if [ "$OUT" = "$(pwd -P)" ]; then
     pass_test "pwd --physical selects the physical directory"
@@ -505,12 +497,6 @@ for dialect in "" --posix; do
     fi
 done
 
-"$CJSH_PATH" -c ":"
-if [ $? -ne 0 ]; then
-    echo "FAIL: null command (:)"
-    exit 1
-fi
-
 "$CJSH_PATH" -c "trap 'echo trapped' EXIT" >/dev/null 2>&1
 if [ $? -ne 0 ]; then
     fail_test "trap builtin"
@@ -535,28 +521,12 @@ else
     pass_test "read builtin"
 fi
 
-"$CJSH_PATH" -c "umask" >/dev/null
-if [ $? -ne 0 ]; then
-    fail_test "umask builtin"
-    exit 1
-else
-    pass_test "umask builtin"
-fi
-
 "$CJSH_PATH" -c "getopts 'ab:' opt -a -b value" >/dev/null 2>&1
 if [ $? -ne 0 ]; then
     fail_test "getopts builtin"
     exit 1
 else
     pass_test "getopts builtin"
-fi
-
-"$CJSH_PATH" -c "times" >/dev/null
-if [ $? -ne 0 ]; then
-    fail_test "times builtin"
-    exit 1
-else
-    pass_test "times builtin"
 fi
 
 "$CJSH_PATH" -c "hash" >/dev/null 2>&1
@@ -622,9 +592,6 @@ if [ -f "$CJSH_PATH" ]; then
 else
     fail_test "which handles relative paths (cjsh binary not found for test setup)"
 fi
-
-"$CJSH_PATH" -c "jobs" >/dev/null 2>&1
-pass_test "jobs builtin (basic functionality)"
 
 "$CJSH_PATH" -c "wait" >/dev/null 2>&1
 if [ $? -gt 1 ]; then

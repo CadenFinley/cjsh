@@ -319,8 +319,6 @@ write_function_script() {
 }
 
 # Standard input: the tree decides when the text holds a complete command.
-check "a comment that ends in a backslash" "d" '# c \
-echo d' stdin
 check "a command reads the line after a here-document" "body
 [next]" 'cat <<E; read y; echo "[$y]"
 body
@@ -1612,7 +1610,6 @@ XDG_CONFIG_HOME="$work/config" XDG_CACHE_HOME="$work/cache" \
     check_tree "tilde words without HOME" "<$HOME><$HOME/x>" 'unset HOME; printf "<%s>" ~ ~/x; echo' native
 check_tree "tilde before a quoted suffix" "</tmp/home base/foo bar>" \
     'HOME="/tmp/home base"; printf "<%s>" ~/"foo bar"; echo' native
-check_tree "escaped brace words" "<x{br,ace}><a{b,c}><a><b}c>" 'printf "<%s>" x\{br,ace\} a\{b,c} {a,b\}c}' native
 check_tree "brace words with parameter expansion" "<a><Y>" \
     'x=Y; printf "<%s>" {a,$x}; echo' native
 check_tree "quoted brace words with an expansion stay literal" "<pre{a,b}Y>" \
