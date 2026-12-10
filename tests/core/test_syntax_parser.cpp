@@ -862,9 +862,15 @@ void test_word_scanner() {
     expect(kinds("x=(1 2", native()) == "w" && kinds("x=(1 2", posix()) == "woww",
            "an array literal in native mode only");
 
-    expect(syntax::split_words("echo 'a b' c\\ d \"e\" ''", true) ==
-               std::vector<std::string>{"echo", "a b", "c d", "e", ""},
+    const auto split_quoted_words = [] {
+        return syntax::split_words("echo 'a b' c\\ d \"e\" ''", true);
+    };
+    expect(split_quoted_words() == std::vector<std::string>{"echo", "a b", "c d", "e", ""},
            "split words and remove quotes");
+    volatile size_t word_count = 0;
+    test_support::report_function_time("syntax::split_words", "quoted_and_escaped_words",
+                                       [&] { word_count = split_quoted_words().size(); });
+    (void)word_count;
     expect(syntax::split_words("echo 'a b'|x \"c", false) ==
                std::vector<std::string>{"echo", "'a b'|x", "\"c"},
            "split words and keep quotes");

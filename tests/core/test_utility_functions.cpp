@@ -55,6 +55,11 @@ int main() {
     const std::vector<std::string> parts = {"unused", "", "value", ""};
     expect(string_utils::join_strings(parts, ":", 1) == ":value:",
            "joining a suffix preserves its empty elements");
+    volatile size_t joined_size = 0;
+    test_support::report_function_time(
+        "string_utils::join_strings", "suffix_with_empty_elements",
+        [&] { joined_size = string_utils::join_strings(parts, ":", 1).size(); });
+    (void)joined_size;
     expect(string_utils::join_strings(parts, ":", parts.size()).empty() &&
                string_utils::join_strings({}, ":").empty(),
            "joining an empty range produces an empty string");

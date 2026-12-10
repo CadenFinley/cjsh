@@ -169,6 +169,12 @@ int run_test(test_support::Counts& counts) {
         result_size = endpoints ? endpoints->size() : 0;
     });
     (void)result_size;
+    counts.check(test_support::expect(matcher.matches_pattern(sample, glob),
+                                      "the glob matches the full sample"));
+    volatile bool matched = false;
+    test_support::report_function_time("PatternMatcher::matches_pattern", "full_glob_match",
+                                       [&] { matched = matcher.matches_pattern(sample, glob); });
+    (void)matched;
 
     // Compare every starting position against exhaustive full-pattern matching.
     // The reference exercises the existing general matcher, not the endpoint DP.

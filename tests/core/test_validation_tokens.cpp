@@ -208,6 +208,11 @@ bool test_variable_diagnostics() {
                     errors.front().message.find("__audit_missing") != std::string::npos,
                 "declarations and read operands retain undefined-variable diagnostics") &&
          ok;
+    volatile size_t error_count = 0;
+    test_support::report_function_time(
+        "ShellScriptInterpreter::validate_variable_usage", "undefined_variable",
+        [&] { error_count = interpreter->validate_variable_usage(lines).size(); });
+    (void)error_count;
     interpreter->get_variable_manager().set_environment_variable("__audit_missing", "defined");
     ok = expect(interpreter->validate_variable_usage(lines).empty(),
                 "a subsequent validation sees newly defined variables") &&

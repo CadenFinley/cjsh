@@ -2,10 +2,14 @@ function,workload,ns_per_call
 ArithmeticEvaluator::evaluate,precedence,500
 ParameterExpansionEvaluator::expand,unset_default,75
 PatternMatcher::match_end_positions,cached_glob,280
+PatternMatcher::matches_pattern,full_glob_match,65
+ShellScriptInterpreter::validate_variable_usage,undefined_variable,28000
 builtin_parse_short_options_ex,clustered_options,135
 edit_distance_utils::levenshtein_distance_with_limit,command_suggestion,800
 numeric_utils::parse_long_strict,signed_decimal,35
 redirection_utils::parse_operator_at,descriptor_dup,15
+string_utils::join_strings,suffix_with_empty_elements,50
 syntax::QuoteMap,mixed_quotes_and_comment,1300
 syntax::parse_program,quoted_pipeline,2200
 syntax::scan_words,quoted_pipeline,1100
+syntax::split_words,quoted_and_escaped_words,2000
