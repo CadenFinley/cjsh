@@ -47,9 +47,9 @@ class HistoryExpansion {
                                   const std::vector<std::string>& history_entries,
                                   bool history_includes_current_command = false);
     static std::vector<std::string> read_history_entries();
+    static bool contains_history_expansion(const std::string& command);
 
    private:
-    static bool contains_history_expansion(const std::string& command);
     static std::string get_history_file_path();
 
     static bool expand_double_bang(const std::string& command, size_t& pos,

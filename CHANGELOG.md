@@ -62,6 +62,12 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ### Fixed
 
+- Apply the capped `HISTSIZE` before loading history. Skip repeated history rewrites when the effective limit stays the same.
+- Trim imported history in one pass. Preserve clean history files at startup and reuse parsed records for saves and recall.
+- Read the history file for expansion only when the input contains history syntax.
+- Cache validated directory listings for Tab. Filter names during cold scans when a prefix is available.
+- Show available Tab candidates while cjsh reads a manual page. Update the active menu when the documentation arrives.
+- Delay built-in status analysis for long buffers until typing pauses. Keep custom status callbacks immediate.
 - Preserve a leading empty associative-array value when assigning `"${map[*]}"` to a variable.
 - Preserve wrapped manual page summaries and omit the separator from subcommand descriptions.
 - Preserve history commands and metadata when a read or write runs out of memory.

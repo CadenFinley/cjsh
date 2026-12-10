@@ -2636,11 +2636,11 @@ std::vector<std::string> environment_snapshot() {
     return result;
 }
 
-CommandOutput capture_spawned_output(const std::vector<std::string>& args,
-                                     const std::vector<std::string>& environment) {
-    CommandOutput result{{}, -1, false, {}};
+SpawnedOutput spawn_output_reader(const std::vector<std::string>& args,
+                                  const std::vector<std::string>& environment,
+                                  bool separate_process_group) {
     if (args.empty() || args.front().empty()) {
-        return result;
+        return {};
     }
     std::string program = args.front();
     if (program.find('/') == std::string::npos) {
@@ -2667,13 +2667,13 @@ CommandOutput capture_spawned_output(const std::vector<std::string>& args,
             start = end + 1;
         }
         if (program.empty()) {
-            return result;
+            return {};
         }
     }
 
     int pipefd[2];
     if (cjsh_filesystem::create_pipe_cloexec(pipefd).is_error()) {
-        return result;
+        return {};
     }
     std::vector<char*> argv;
     argv.reserve(args.size() + 1);
@@ -2702,7 +2702,12 @@ CommandOutput capture_spawned_output(const std::vector<std::string>& args,
     (void)sigfillset(&all_signals);
     (void)posix_spawnattr_setsigmask(&attributes, &no_signals);
     (void)posix_spawnattr_setsigdefault(&attributes, &all_signals);
-    (void)posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF);
+    const short flags = POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF;
+    if (separate_process_group) {
+        (void)posix_spawnattr_setpgroup(&attributes, 0);
+    }
+    (void)posix_spawnattr_setflags(&attributes,
+                                   separate_process_group ? flags | POSIX_SPAWN_SETPGROUP : flags);
     pid_t pid = -1;
     const int spawn_error =
         posix_spawn(&pid, program.c_str(), &actions, &attributes, argv.data(), envp.data());
@@ -2711,25 +2716,35 @@ CommandOutput capture_spawned_output(const std::vector<std::string>& args,
     cjsh_filesystem::safe_close(pipefd[1]);
     if (spawn_error != 0) {
         cjsh_filesystem::safe_close(pipefd[0]);
-        return result;
+        return {};
     }
 
+    return {pid, pipefd[0]};
+}
+
+CommandOutput capture_spawned_output(const std::vector<std::string>& args,
+                                     const std::vector<std::string>& environment) {
+    CommandOutput result{{}, -1, false, {}};
+    const auto child = spawn_output_reader(args, environment, false);
+    if (child.pid < 0) {
+        return result;
+    }
     char buffer[4096];
     for (;;) {
-        const ssize_t count = read(pipefd[0], buffer, sizeof(buffer));
+        const ssize_t count = read(child.fd, buffer, sizeof(buffer));
         if (count > 0) {
             result.output.append(buffer, static_cast<size_t>(count));
         } else if (count == 0 || errno != EINTR) {
             break;
         }
     }
-    cjsh_filesystem::safe_close(pipefd[0]);
+    cjsh_filesystem::safe_close(child.fd);
     int status = 0;
     pid_t waited = -1;
     do {
-        waited = waitpid(pid, &status, 0);
+        waited = waitpid(child.pid, &status, 0);
     } while (waited < 0 && errno == EINTR);
-    if (waited == pid) {
+    if (waited == child.pid) {
         result.exit_code = extract_exit_code(status);
         result.success = result.exit_code == 0;
     }

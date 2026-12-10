@@ -40,7 +40,10 @@ void handle_external_sub_completions(ic_completion_env_t* cenv,
                                      const completion_context::CommandLineContext& command_context);
 completion_specs::CommandDoc parse_man_page_completion_spec(const std::string& command,
                                                             const std::string& man_text);
-std::string get_command_summary(const std::string& command, bool allow_fetch = true);
+std::string get_command_summary(const std::string& command, bool allow_fetch = true,
+                                ic_completion_env_t* cenv = nullptr);
+void reap_cancelled_completion_reader();
+
 class ScopedCompletionDocumentationLookup {
    public:
     ScopedCompletionDocumentationLookup();

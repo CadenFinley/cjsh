@@ -29,9 +29,12 @@
 #include "cjsh_completions.h"
 #include <sys/stat.h>
 
+#include <dirent.h>
 #include <algorithm>
 #include <cctype>
+#include <cerrno>
 #include <charconv>
+#include <clocale>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -319,10 +322,11 @@ void process_command_candidates(
     }
 }
 
-// Names in recently listed directories. Hints run on each key, so they reuse a
-// listing until the directory changes. Tab always reads the directory again.
+// Names in recently listed directories. Reuse requires a valid snapshot and prefix.
 struct DirectoryListing {
     cjsh_filesystem::FileSnapshot snapshot;
+    std::string locale;
+    std::string scanned_prefix;
     std::vector<std::string> names;
     // Lowercase names with their positions, sorted, to find prefix matches quickly.
     std::vector<std::pair<std::string, size_t>> sorted_keys;
@@ -347,28 +351,42 @@ struct DirectoryListing {
     }
 };
 
-const DirectoryListing* list_directory(const std::filesystem::path& dir_path, bool reuse) {
-    namespace fs = std::filesystem;
+const DirectoryListing* list_directory(const std::filesystem::path& dir_path,
+                                       const std::string& match_prefix) {
     constexpr size_t max_listings = 8;
     static std::unordered_map<std::string, DirectoryListing> listings;
     const auto snapshot = cjsh_filesystem::FileSnapshot::read(dir_path);
     const auto found = listings.find(dir_path.string());
-    if (reuse && found != listings.end() &&
-        found->second.snapshot.can_reuse_cached_data(snapshot)) {
+    const std::string key = string_utils::to_lower_copy(match_prefix);
+    const char* locale = std::setlocale(LC_CTYPE, nullptr);
+    if (found != listings.end() && locale != nullptr && found->second.locale == locale &&
+        found->second.snapshot.error == 0 &&
+        found->second.snapshot.can_reuse_cached_data(snapshot) &&
+        key.compare(0, found->second.scanned_prefix.size(), found->second.scanned_prefix) == 0) {
         return &found->second;
     }
-    std::error_code ec;
-    fs::directory_iterator it(dir_path, fs::directory_options::skip_permission_denied, ec);
-    if (ec) {
+    std::unique_ptr<DIR, decltype(&closedir)> directory(opendir(dir_path.c_str()), &closedir);
+    if (!directory) {
         return nullptr;
     }
-    DirectoryListing listing{snapshot, {}};
-    for (; it != fs::directory_iterator(); (void)it.increment(ec)) {
-        if (ec) {
-            listing.snapshot.error = ec.value();  // never reuse a partial listing
+    DirectoryListing listing{snapshot, locale != nullptr ? locale : "", key, {}, {}};
+    const int directory_fd = dirfd(directory.get());
+    listing.snapshot.error =
+        directory_fd >= 0 && fstat(directory_fd, &listing.snapshot.info) == 0 ? 0 : errno;
+    for (;;) {
+        errno = 0;
+        const dirent* entry = readdir(directory.get());
+        if (entry == nullptr) {
+            if (errno != 0) {
+                listing.snapshot.error = errno;
+            }
             break;
         }
-        listing.names.push_back(it->path().filename().string());
+        const std::string_view name(entry->d_name);
+        if (name == "." || name == ".." || !string_utils::starts_with_case_insensitive(name, key)) {
+            continue;
+        }
+        listing.names.emplace_back(name);
         listing.sorted_keys.emplace_back(string_utils::to_lower_copy(listing.names.back()),
                                          listing.names.size() - 1);
     }
@@ -385,7 +403,7 @@ bool iterate_directory_entries(ic_completion_env_t* cenv, const std::filesystem:
                                bool restrict_to_executables = false,
                                bool prioritize_runnable_entries = false) {
     namespace fs = std::filesystem;
-    const auto* listing = list_directory(dir_path, ic_completion_is_hint(cenv));
+    const auto* listing = list_directory(dir_path, match_prefix);
     if (listing == nullptr) {
         return true;
     }
@@ -654,7 +672,7 @@ void add_command_name_completions(ic_completion_env_t* cenv,
             return {};
         }
         --summary_fetch_budget;
-        return get_command_summary(cmd, true);
+        return get_command_summary(cmd, true, cenv);
     };
 
     struct CandidateGroup {

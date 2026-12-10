@@ -28,17 +28,22 @@
 
 #include "external_sub_completions.h"
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
+#include <fcntl.h>
+#include <signal.h>
 #include <algorithm>
 #include <cctype>
 #include <cerrno>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <iterator>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -1035,11 +1040,11 @@ bool write_cache_entries(const std::filesystem::path& path, const std::string& d
 }
 
 struct ManLookupSettings {
-    std::string program;  // empty when an invalid CJSH_MAN_PATH turns lookups off
+    std::string program;
     std::vector<std::string> environment;
 };
 
-// read shell variables and the process environment, so call it on the main thread.
+// Read shell settings on the main thread.
 ManLookupSettings read_man_lookup_settings() {
     ManLookupSettings settings{"man", exec_utils::environment_snapshot()};
     if (cjsh_env::shell_variable_is_set("CJSH_MAN_PATH")) {
@@ -1053,8 +1058,16 @@ ManLookupSettings read_man_lookup_settings() {
     return settings;
 }
 
-// set before generate-completions starts its workers and cleared after they join.
+// Set before generate-completions starts its workers and cleared after they join.
 const ManLookupSettings* g_worker_man_settings = nullptr;
+
+std::vector<std::string> man_page_args(const std::string& man, const std::string& target) {
+    // Set the pager without a man option. Paths with '=' cannot pass through env.
+    if (man.find('=') == std::string::npos) {
+        return {"/usr/bin/env", "MANPAGER=cat", "PAGER=cat", man, target};
+    }
+    return {man, "-P", "cat", target};
+}
 
 std::string fetch_man_page_text(const std::string& target) {
     // a target with a leading '-' would reach man as an option.
@@ -1068,15 +1081,8 @@ std::string fetch_man_page_text(const std::string& target) {
         return {};
     }
 
-    // Run one reader for each lookup. A second run after a failure doubles the Tab delay.
-    // The pager variables replace "-P cat", which mandoc and BusyBox do not accept.
-    // env would read a path that contains '=' as an assignment, so run that path directly.
-    // posix_spawn never runs shell code in the child, so worker threads can use it.
-    auto output = exec_utils::capture_spawned_output(
-        man.find('=') == std::string::npos
-            ? std::vector<std::string>{"/usr/bin/env", "MANPAGER=cat", "PAGER=cat", man, target}
-            : std::vector<std::string>{man, "-P", "cat", target},
-        settings.environment);
+    auto output =
+        exec_utils::capture_spawned_output(man_page_args(man, target), settings.environment);
     if (output.success && !output.output.empty()) {
         return sanitize_man_output(output.output);
     }
@@ -1098,9 +1104,140 @@ CommandDoc fetch_command_doc(const std::string& target, bool attach_executable_p
     return doc;
 }
 
+using DocumentationClock = std::chrono::steady_clock;
+
+struct PendingManPage {
+    std::string target;
+    std::filesystem::path cache_path;
+    DocumentationClock::time_point deadline;
+    exec_utils::SpawnedOutput child;
+    std::string output;
+};
+
+pid_t cancelled_man_reader = -1;
+
+void cancel_man_reader(PendingManPage& reader) {
+    if (reader.child.fd >= 0) {
+        cjsh_filesystem::safe_close(reader.child.fd);
+    }
+    pid_t result = -1;
+    if (reader.child.pid > 0) {
+        do {
+            result = waitpid(reader.child.pid, nullptr, WNOHANG);
+        } while (result < 0 && errno == EINTR);
+    }
+    if (result == 0) {
+        (void)kill(-reader.child.pid, SIGKILL);
+        cancelled_man_reader = reader.child.pid;
+    }
+    reader.child = {};
+}
+
+bool poll_man_reader(PendingManPage& reader, bool cancel) {
+    if (cancel || reader.child.pid < 0 || DocumentationClock::now() >= reader.deadline) {
+        cancel_man_reader(reader);
+        return true;
+    }
+
+    if (reader.child.fd >= 0) {
+        constexpr size_t max_output = 4 * 1024 * 1024;
+        char chunk[4096];
+        for (size_t i = 0; i < 16; ++i) {
+            const ssize_t count = read(reader.child.fd, chunk, sizeof(chunk));
+            if (count > 0 && reader.output.size() <= max_output - static_cast<size_t>(count)) {
+                reader.output.append(chunk, static_cast<size_t>(count));
+            } else if (count < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)) {
+                return false;
+            } else if (count == 0) {
+                cjsh_filesystem::safe_close(reader.child.fd);
+                reader.child.fd = -1;
+                break;
+            } else {
+                cancel_man_reader(reader);
+                return true;
+            }
+        }
+        if (reader.child.fd >= 0) {
+            return false;
+        }
+    }
+
+    int status = 0;
+    const pid_t pid = waitpid(reader.child.pid, &status, WNOHANG);
+    if (pid == 0 || (pid < 0 && errno == EINTR)) {
+        return false;
+    }
+    reader.child.pid = -1;
+    if (pid < 0) {
+        return true;
+    }
+
+    CommandDoc doc;
+    doc.summary_present = true;
+    if (WIFEXITED(status) && WEXITSTATUS(status) == 0) {
+        doc = parse_man_page_completion_spec(reader.target, reader.output);
+    }
+    (void)attach_executable_path_if_missing(doc, reader.target);
+    (void)write_cache_entries(reader.cache_path, reader.target, doc);
+    const auto key = normalize_key(reader.target);
+    std::lock_guard<std::mutex> lock(g_cache_mutex);
+    (void)g_passive_cache_misses.erase(key);
+    if (doc.entries.empty() && doc.summary.empty()) {
+        (void)g_failed_targets.insert(key);
+    } else {
+        (void)g_failed_targets.erase(key);
+    }
+    g_summary_cache[key] = doc.summary.empty() ? doc.executable_path : doc.summary;
+    g_memory_cache[key] = std::move(doc);
+    return true;
+}
+
+bool update_man_reader(void* arg, bool cancel) noexcept {
+    auto reader = std::unique_ptr<PendingManPage>(static_cast<PendingManPage*>(arg));
+    try {
+        if (!poll_man_reader(*reader, cancel)) {
+            (void)reader.release();
+            return false;
+        }
+    } catch (...) {
+        cancel_man_reader(*reader);
+    }
+    return true;
+}
+
+void defer_man_reader(ic_completion_env_t* cenv, const std::string& target,
+                      const std::filesystem::path& cache_path, bool adds_candidates) {
+    if (config::secure_mode || target.empty() || target.front() == '-') {
+        return;
+    }
+    reap_cancelled_completion_reader();
+    if (cancelled_man_reader > 0) {
+        return;
+    }
+    const auto settings = read_man_lookup_settings();
+    if (settings.program.empty()) {
+        return;
+    }
+    auto reader = std::make_unique<PendingManPage>(PendingManPage{
+        target, cache_path, DocumentationClock::now() + std::chrono::seconds(3), {}, {}});
+    if (!ic_set_completion_poll(cenv, update_man_reader, reader.get(), adds_candidates)) {
+        return;
+    }
+    PendingManPage* pending = reader.release();
+    pending->child = exec_utils::spawn_output_reader(man_page_args(settings.program, target),
+                                                     settings.environment, true);
+    if (pending->child.fd >= 0) {
+        const int flags = fcntl(pending->child.fd, F_GETFL);
+        if (flags < 0 || fcntl(pending->child.fd, F_SETFL, flags | O_NONBLOCK) < 0) {
+            cancel_man_reader(*pending);
+        }
+    }
+}
+
 CommandDoc load_entries_for_target(const std::string& doc_target, bool allow_fetch,
                                    bool attach_executable_path = false,
-                                   bool update_memory_cache = true) {
+                                   bool update_memory_cache = true,
+                                   ic_completion_env_t* cenv = nullptr) {
     if (doc_target.empty()) {
         return {};
     }
@@ -1192,6 +1329,11 @@ CommandDoc load_entries_for_target(const std::string& doc_target, bool allow_fet
         return {};
     }
 
+    if (ic_completion_can_defer(cenv)) {
+        defer_man_reader(cenv, doc_target, cache_path, update_memory_cache);
+        g_documentation_fetch_refused = true;
+        return {};
+    }
     CommandDoc doc = fetch_command_doc(doc_target, attach_executable_path);
     (void)write_cache_entries(cache_path, doc_target, doc);
 
@@ -1234,7 +1376,8 @@ void remember_used_entry(ResolvedCompletionContext& context, const CompletionEnt
 
 ResolvedCompletionContext resolve_completion_context(const std::vector<std::string>& tokens,
                                                      std::size_t stable_count, bool allow_fetch,
-                                                     bool attach_executable_path) {
+                                                     bool attach_executable_path,
+                                                     ic_completion_env_t* cenv) {
     ResolvedCompletionContext context;
     if (tokens.empty()) {
         return context;
@@ -1242,7 +1385,7 @@ ResolvedCompletionContext resolve_completion_context(const std::vector<std::stri
 
     std::string current_doc = tokens[0];
     CommandDoc current_doc_data =
-        load_entries_for_target(current_doc, allow_fetch, attach_executable_path);
+        load_entries_for_target(current_doc, allow_fetch, attach_executable_path, true, cenv);
     context.entries = current_doc_data.entries;
     context.command_path.push_back(tokens[0]);
 
@@ -1297,7 +1440,8 @@ ResolvedCompletionContext resolve_completion_context(const std::vector<std::stri
             if (!subcommand->children.empty()) {
                 context.entries = subcommand->children;
             } else {
-                CommandDoc nested_doc = load_entries_for_target(current_doc, allow_fetch);
+                CommandDoc nested_doc =
+                    load_entries_for_target(current_doc, allow_fetch, false, true, cenv);
                 context.entries = std::move(nested_doc.entries);
             }
             context.pending_value.reset();
@@ -1404,6 +1548,15 @@ std::vector<completion_specs::DynamicCompletionCandidate> collect_value_candidat
 
 }  // namespace
 
+void reap_cancelled_completion_reader() {
+    if (cancelled_man_reader > 0) {
+        const pid_t pid = waitpid(cancelled_man_reader, nullptr, WNOHANG);
+        if (pid > 0 || (pid < 0 && errno == ECHILD)) {
+            cancelled_man_reader = -1;
+        }
+    }
+}
+
 ScopedManLookupSnapshot::ScopedManLookupSnapshot() {
     g_worker_man_settings = new ManLookupSettings(read_man_lookup_settings());
 }
@@ -1454,7 +1607,8 @@ completion_specs::CommandDoc parse_man_page_completion_spec(const std::string& c
     return doc;
 }
 
-std::string get_command_summary(const std::string& command, bool allow_fetch) {
+std::string get_command_summary(const std::string& command, bool allow_fetch,
+                                ic_completion_env_t* cenv) {
     if (command.empty()) {
         return {};
     }
@@ -1466,7 +1620,7 @@ std::string get_command_summary(const std::string& command, bool allow_fetch) {
     }
 
     g_documentation_fetch_refused = false;
-    CommandDoc doc = load_entries_for_target(command, allow_fetch, true, false);
+    CommandDoc doc = load_entries_for_target(command, allow_fetch, true, false, cenv);
     // A lookup that the reader budget refused can still fetch on a later Tab.
     const bool fetched = allow_fetch && !g_documentation_fetch_refused;
     std::string summary;
@@ -1572,7 +1726,7 @@ void handle_external_sub_completions(
     const bool allow_fetch = !is_hint && config::completion_learning_enabled &&
                              !cjsh_filesystem::find_executable_in_path(tokens.front()).empty();
 
-    auto context = resolve_completion_context(tokens, stable_count, allow_fetch, !is_hint);
+    auto context = resolve_completion_context(tokens, stable_count, allow_fetch, !is_hint, cenv);
     long delete_before = command_context.current_raw_prefix.empty()
                              ? 0
                              : static_cast<long>(command_context.current_raw_prefix.size());

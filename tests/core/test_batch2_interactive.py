@@ -263,6 +263,22 @@ class InteractiveTests(unittest.TestCase):
         for literal in (b"[4m", b"[58;5;214m", b"[0m"):
             self.assertNotIn(literal, visible)
 
+    def test_large_buffer_status_waits_for_idle_but_short_status_does_not(self):
+        session = self.session(terminal_size=(24, 160))
+        session.run_command(b"cjshopt status-reporting on")
+
+        start = len(session.output)
+        session.write(b"\x1b[200~cjsh_short_missing \x1b[201~")
+        session.wait_for_normalized(b"Unknown command: cjsh_short_missing", start)
+
+        session.write(b"\x15")
+        session.write(b"\x1b[200~" + (b" " * 300) + b"cjsh_debounce_missing \x1b[201~")
+        start = len(session.output)
+        session.pump(0.02)
+        early = normalize_terminal_output(bytes(session.output[start:]))
+        self.assertNotIn(b"Unknown command: cjsh_debounce_missing", early)
+        session.wait_for_normalized(b"Unknown command: cjsh_debounce_missing", start)
+
     def test_status_callback_limits_output_and_preserves_shell_state(self):
         session = self.session(terminal_size=(26, 150))
         session.run_command(b"CJSH_STATUS_INPUT=original-in; CJSH_STATUS_OUTPUT=original-out")

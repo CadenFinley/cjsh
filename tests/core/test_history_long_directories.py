@@ -128,6 +128,18 @@ class HistoryLongDirectoryTests(unittest.TestCase):
         self.assertEqual(len(self.headers_for("echo old-marker")), 1)
         self.assertIn(f"cwd={cwd}", self.headers_for("echo old-marker")[0])
 
+    def test_oversized_histsize_does_not_rewrite_ignored_commands(self) -> None:
+        session = IdleHookSession(self.binary, str(self.home), editor_args=EDITOR_ARGS)
+        try:
+            session.wait_for_prompt(0)
+            session.run_command(b"HISTSIZE=50000; HISTIGNORE='*'")
+            status = self.history_file.stat()
+            session.run_command(b": ignored")
+            self.assertEqual(self.history_file.stat().st_ino, status.st_ino)
+            self.assertEqual(self.history_file.stat().st_mtime_ns, status.st_mtime_ns)
+        finally:
+            session.close()
+
 
 if __name__ == "__main__":
     HistoryLongDirectoryTests.binary = os.path.abspath(sys.argv[1])

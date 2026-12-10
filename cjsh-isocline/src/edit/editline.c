@@ -155,20 +155,22 @@ typedef struct editor_s {
     ssize_t completion_auto_menu_rows;
     ssize_t view_menu_status_rows;
     bool clear_to_end_on_refresh;
-    bool history_prefix_active;         // whether prefix-prioritized history is active
-    bool request_submit;                // request submission of current line
-    bool force_linear_line_numbers;     // final render should drop relative numbering styling
-    int64_t last_activity_ms;           // last non-resize input, including input handled by menus
-    int64_t idle_deadline_ms;           // shared idle deadline for the editor and nested menus
-    int64_t refresh_deadline_ms;        // next prompt refresh tick
-    ssize_t history_idx;                // current index in the history
-    bool last_arg_yank_active;          // whether yank-last-arg is cycling through history
-    ssize_t last_arg_yank_history_idx;  // history index currently used for yank-last-arg
-    ssize_t last_arg_yank_start;        // insertion start for yank-last-arg replacement
-    ssize_t last_arg_yank_end;          // insertion end for yank-last-arg replacement
-    editstate_t* undo;                  // undo buffer
-    editstate_t* redo;                  // redo buffer
-    const char* prompt_text;            // text of the prompt before the prompt marker
+    bool history_prefix_active;      // whether prefix-prioritized history is active
+    bool request_submit;             // request submission of current line
+    bool force_linear_line_numbers;  // final render should drop relative numbering styling
+    bool status_message_refresh_pending;
+    int64_t last_activity_ms;            // last non-resize input, including input handled by menus
+    int64_t idle_deadline_ms;            // shared idle deadline for the editor and nested menus
+    int64_t refresh_deadline_ms;         // next prompt refresh tick
+    int64_t status_message_deadline_ms;  // next delayed status refresh
+    ssize_t history_idx;                 // current index in the history
+    bool last_arg_yank_active;           // whether yank-last-arg is cycling through history
+    ssize_t last_arg_yank_history_idx;   // history index currently used for yank-last-arg
+    ssize_t last_arg_yank_start;         // insertion start for yank-last-arg replacement
+    ssize_t last_arg_yank_end;           // insertion end for yank-last-arg replacement
+    editstate_t* undo;                   // undo buffer
+    editstate_t* redo;                   // redo buffer
+    const char* prompt_text;             // text of the prompt before the prompt marker
     char* prompt_prefix_text;     // cached multi-line prompt prefix (everything before last line)
     ssize_t prompt_prefix_lines;  // number of prefix lines emitted for prompt
     bool prompt_begins_with_newline;       // prompt started with a leading newline
@@ -554,6 +556,30 @@ static bool edit_prompt_refresh_enabled(const ic_env_t* env) {
     return env->prompt_refresh_interval > 0 && env->prompt_refresh_callback != NULL;
 }
 
+ic_public bool ic_schedule_status_message_refresh(void) {
+    ic_env_t* env = ic_get_env();
+    if (env == NULL || env->current_editor == NULL || env->status_message_debounce <= 0) {
+        return false;
+    }
+    editor_t* eb = env->current_editor;
+    eb->status_message_deadline_ms =
+        edit_deadline_after(edit_monotonic_time_ms(), env->status_message_debounce);
+    eb->status_message_refresh_pending = true;
+    return true;
+}
+
+ic_public bool ic_status_message_refresh_is_due(void) {
+    ic_env_t* env = ic_get_env();
+    return env != NULL && env->status_message_debounce_active;
+}
+
+ic_public void ic_cancel_status_message_refresh(void) {
+    ic_env_t* env = ic_get_env();
+    if (env != NULL && env->current_editor != NULL) {
+        env->current_editor->status_message_refresh_pending = false;
+    }
+}
+
 // Run a due prompt refresh tick. Return false while the tick is not due or must wait.
 static bool edit_run_prompt_refresh(ic_env_t* env, editor_t* eb) {
     if (edit_milliseconds_until(eb->refresh_deadline_ms) > 0) {
@@ -588,7 +614,13 @@ static bool edit_menu_read_key(ic_env_t* env, editor_t* eb, code_t* code) {
         if (idle_remaining == 0) {
             return false;
         }
-        if (tty_read_timeout(env->tty, idle_remaining, code)) {
+        const bool wait_for_completions = eb->completion_menu_active &&
+                                          !eb->mouse_terminal_selection_suspended &&
+                                          completions_has_pending(env->completions);
+        const long wait = wait_for_completions && (idle_remaining < 0 || idle_remaining > 20)
+                              ? 20
+                              : idle_remaining;
+        if (tty_read_timeout(env->tty, wait, code)) {
             if (*code == KEY_EVENT_READLINE) {
                 env->readline_event_pending = true;
                 edit_process_readline_event(env);
@@ -607,6 +639,10 @@ static bool edit_menu_read_key(ic_env_t* env, editor_t* eb, code_t* code) {
         }
         if (env->idle_timeout > 0 && edit_milliseconds_until(eb->idle_deadline_ms) == 0) {
             return false;
+        }
+        if (wait_for_completions && completions_poll(env->completions)) {
+            *code = IC_KEY_EVENT_COMPLETION_READY;
+            return true;
         }
     }
 }
@@ -4419,7 +4455,8 @@ edit_loop_entry:
                     eb.input_scrollbar_cursor_query_attempted = true;
                     (void)edit_query_screen_cursor_pos(env, &eb);
                 }
-                if (env->idle_timeout > 0 || edit_prompt_refresh_enabled(env)) {
+                if (env->idle_timeout > 0 || eb.status_message_refresh_pending ||
+                    edit_prompt_refresh_enabled(env)) {
                     while (true) {
                         // A negative wait blocks until input arrives.
                         long idle_remaining =
@@ -4432,6 +4469,14 @@ edit_loop_entry:
                         }
 
                         long wait_ms = idle_remaining;
+                        if (eb.status_message_refresh_pending &&
+                            env->status_message_callback != NULL) {
+                            long status_remaining =
+                                edit_milliseconds_until(eb.status_message_deadline_ms);
+                            if (wait_ms < 0 || status_remaining < wait_ms) {
+                                wait_ms = status_remaining;
+                            }
+                        }
                         bool waiting_for_hint =
                             (!hint_delay_satisfied && env->hint_delay > 0 && sbuf_len(eb.hint) > 0);
                         int64_t hint_deadline_ms = eb.last_activity_ms + (int64_t)env->hint_delay;
@@ -4474,6 +4519,17 @@ edit_loop_entry:
                             idle_timeout_received = true;
                             c = KEY_NONE;
                             break;
+                        }
+                        if (eb.status_message_refresh_pending &&
+                            env->status_message_callback != NULL &&
+                            edit_milliseconds_until(eb.status_message_deadline_ms) == 0) {
+                            eb.status_message_refresh_pending = false;
+                            env->status_message_debounce_active = true;
+                            if (edit_update_status_message(env, &eb)) {
+                                edit_refresh(env, &eb);
+                            }
+                            env->status_message_debounce_active = false;
+                            continue;
                         }
                         if (waiting_for_hint && edit_milliseconds_until(hint_deadline_ms) == 0) {
                             edit_refresh(env, &eb);

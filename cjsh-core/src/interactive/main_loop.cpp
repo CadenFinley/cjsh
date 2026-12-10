@@ -31,6 +31,7 @@
 
 #include <signal.h>
 #include <unistd.h>
+#include <algorithm>
 #include <cerrno>
 #include <chrono>
 #include <cstdint>
@@ -66,6 +67,7 @@
 #include "completion_history.h"
 #include "error_out.h"
 #include "exit_command.h"
+#include "external_sub_completions.h"
 #include "grammar_rules.h"
 #include "interpreter_utils.h"
 #include "job_control.h"
@@ -159,8 +161,9 @@ void apply_history_size() {
         return;
     }
     environment_limit_active = true;
-    if (limit != completion_history::get_history_max_entries()) {
-        (void)completion_history::set_history_max_entries(limit);
+    const long effective_limit = std::min(limit, static_cast<long>(IC_HISTORY_MAX_ENTRIES));
+    if (effective_limit != completion_history::get_history_max_entries()) {
+        (void)completion_history::set_history_max_entries(effective_limit);
     }
 }
 
@@ -299,6 +302,7 @@ void update_job_management(bool at_prompt = true) {
 // wake readline through editor events instead of running shutdown or interrupt
 // handling inside its polling callback. the outer loop dispatches pending signals.
 void handle_readline_event(void*) {
+    reap_cancelled_completion_reader();
     if (cjsh_env::exit_requested() || SignalHandler::has_pending_termination_signal()) {
         (void)ic_push_key_event(IC_KEY_EVENT_STOP);
         return;
@@ -767,6 +771,7 @@ void initialize_isocline() {
     (void)ic_bind_key(IC_KEY_EVENT_PROMPT_REFRESH, IC_KEY_ACTION_RUNOFF);
     agent_mode::apply_key_bindings();
     ic_set_status_message_callback(status_line::create_below_syntax_message, nullptr);
+    ic_set_status_message_debounce(IC_STATUS_MESSAGE_DEBOUNCE_MS);
     ic_set_check_for_continuation_or_return_callback(continuation_or_return_callback, nullptr);
     (void)ic_enable_terminal_region_marking(true);
     if (!config::status_line_enabled) {
@@ -837,6 +842,7 @@ void main_process_loop() {
 
 void start_interactive_process() {
     shell->begin_interactive_input();
+    apply_history_size();
     initialize_isocline();
     // sample startup cancellation before clearing startup state, which disables
     // the signal handler's startup-specific interruption query.
@@ -845,7 +851,6 @@ void start_interactive_process() {
         pipeline_status_utils::set_last_status_env(128 + SIGINT);
     }
     cjsh_env::set_startup_active(false);
-    apply_history_size();
     completion_history::apply_pending_history_limit();
     const bool first_boot = cjsh_filesystem::is_first_boot();
     const char* term = std::getenv("TERM");

@@ -116,6 +116,9 @@ Parser::HistoryExpansionResult Parser::perform_history_expansion(const std::stri
         return result;
     }
 
+    if (!HistoryExpansion::contains_history_expansion(command)) {
+        return result;
+    }
     auto history_entries = HistoryExpansion::read_history_entries();
     // the interactive loop records commands after execution; the current input is not staged.
     auto expansion = HistoryExpansion::expand(command, history_entries);

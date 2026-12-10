@@ -76,6 +76,22 @@ class HistoryConcurrencyTests(unittest.TestCase):
             self.assertIn("worker=" + command.split("-")[0], header)
         self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
 
+    def test_startup_preserves_clean_history_and_trims_import(self):
+        entries = [
+            f"# timestamp=1700000000 frequency=1\necho item-{i}\n"
+            for i in range(6000)
+        ]
+        self.path.write_text("".join(entries))
+        self.path.chmod(0o600)
+
+        self.assertEqual(self.start("trim", 0).wait(timeout=10), 0)
+        self.assertEqual(self.path.read_text(), "".join(entries[-5000:]))
+        status = self.path.stat()
+
+        self.assertEqual(self.start("load", 0).wait(timeout=10), 0)
+        self.assertEqual(self.path.stat().st_ino, status.st_ino)
+        self.assertEqual(self.path.stat().st_mtime_ns, status.st_mtime_ns)
+
     def test_symlink_aliases_share_the_transaction_lock(self):
         self.path.touch()
         alias = self.path.with_name("alias")

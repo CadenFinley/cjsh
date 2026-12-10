@@ -155,6 +155,16 @@ int exception_exit_status() noexcept;
 // The process environment as NAME=value strings. Take it on the main thread.
 std::vector<std::string> environment_snapshot();
 
+struct SpawnedOutput {
+    pid_t pid = -1;
+    int fd = -1;
+};
+
+// The caller owns the descriptor and must reap the child.
+SpawnedOutput spawn_output_reader(const std::vector<std::string>& args,
+                                  const std::vector<std::string>& environment,
+                                  bool separate_process_group);
+
 // Run a program with posix_spawn and capture its stdout. It uses no shell state, so a
 // worker thread can call it. A name without '/' is searched in the PATH of environment.
 // stdin and stderr are /dev/null.

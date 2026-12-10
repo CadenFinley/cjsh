@@ -164,6 +164,7 @@ struct ScopedBoolFlag {
 std::string g_user_status_callback_function;
 std::string g_transient_status_message;
 thread_local bool g_user_status_callback_active = false;
+thread_local bool g_editor_status_callback = false;
 
 std::string sanitize_for_status(const std::string& text) {
     if (text.empty()) {
@@ -851,13 +852,19 @@ std::string build_command_hint_message(Shell* shell, const StatusInputAnalysis& 
 
 std::string previous_passed_buffer;
 bool previous_passed_buffer_valid = false;
+std::string cached_reporting_message;
+bool reporting_pending = false;
 
 }  // namespace
 
 const char* create_below_syntax_message(const char* input_buffer, void*) {
     size_t cursor_pos = input_buffer != nullptr ? std::char_traits<char>::length(input_buffer) : 0;
     (void)ic_get_cursor_pos(&cursor_pos);
-    return create_below_syntax_message_at_cursor(input_buffer, cursor_pos);
+    const bool previous = g_editor_status_callback;
+    g_editor_status_callback = true;
+    const char* message = create_below_syntax_message_at_cursor(input_buffer, cursor_pos);
+    g_editor_status_callback = previous;
+    return message;
 }
 
 const char* create_below_syntax_message_at_cursor(const char* input_buffer, size_t cursor_pos) {
@@ -874,6 +881,8 @@ const char* create_below_syntax_message_at_cursor(const char* input_buffer, size
         previous_passed_buffer.clear();
         previous_passed_buffer_valid = false;
         cached_input_analysis.reset();
+        cached_reporting_message.clear();
+        reporting_pending = false;
         return nullptr;
     }
 
@@ -886,21 +895,39 @@ const char* create_below_syntax_message_at_cursor(const char* input_buffer, size
         previous_passed_buffer = current_input;
         previous_passed_buffer_valid = true;
         buffer_message = build_user_status_callback_message(shell.get(), current_input);
-    }
-
-    const auto* analysis = get_status_input_analysis(std::move(current_input));
-    if (input_changed && analysis != nullptr) {
-        const std::string reporting_message =
-            build_cjsh_status_reporting_message(shell.get(), *analysis);
-        if (!reporting_message.empty()) {
-            if (!buffer_message.empty()) {
-                buffer_message.push_back('\n');
-            }
-            (void)buffer_message.append(reporting_message);
+        cached_reporting_message.clear();
+        reporting_pending = config::status_reporting_enabled && shell != nullptr &&
+                            current_input.size() >= IC_STATUS_MESSAGE_DEBOUNCE_MIN_BYTES;
+        if (reporting_pending && g_editor_status_callback) {
+            reporting_pending = ic_schedule_status_message_refresh();
+        } else if (g_editor_status_callback) {
+            ic_cancel_status_message_refresh();
         }
     }
 
+    const bool should_defer_analysis =
+        reporting_pending && g_editor_status_callback && !ic_status_message_refresh_is_due();
+    const auto* analysis =
+        should_defer_analysis ? nullptr : get_status_input_analysis(std::move(current_input));
+    if (!config::status_reporting_enabled) {
+        cached_reporting_message.clear();
+        reporting_pending = false;
+        if (g_editor_status_callback) {
+            ic_cancel_status_message_refresh();
+        }
+    }
+    if (analysis != nullptr && (input_changed || reporting_pending)) {
+        cached_reporting_message = build_cjsh_status_reporting_message(shell.get(), *analysis);
+        reporting_pending = false;
+    }
+
     status_message = buffer_message;
+    if (!cached_reporting_message.empty()) {
+        if (!status_message.empty()) {
+            status_message.push_back('\n');
+        }
+        (void)status_message.append(cached_reporting_message);
+    }
     const std::string command_hint =
         analysis != nullptr ? build_command_hint_message(shell.get(), *analysis, cursor_pos) : "";
     if (!command_hint.empty()) {

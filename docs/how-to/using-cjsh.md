@@ -100,6 +100,8 @@ The value `on` uses the available rows.
 
 Add any `cjshopt` line to `~/.cjshrc` to keep it between sessions.
 
+Tab can show candidates while cjsh reads a manual page. The active menu updates when the description or options arrive.
+
 ### Inline hints
 
 When exactly one completion is possible, cjsh shows the rest of the word as dimmed ghost text.
@@ -117,6 +119,7 @@ If the shell cannot allocate memory for a history update, it retains the previou
 If a saved command contains an invalid escape, cjsh skips that command and reads the next record.
 Set `HISTFILE` to select a file when `CJSH_HISTORY_FILE` is unset.
 Set `HISTSIZE` to limit the number of entries. A value of zero disables history storage.
+Cjsh caps `HISTSIZE` at 5,000 and applies the limit before it loads interactive history.
 
 The editor suppresses duplicate entries by default. Set `HISTCONTROL` to change which entries it records.
 `ignorespace` skips commands with a leading space. `ignoredups` suppresses duplicate entries.
@@ -246,6 +249,7 @@ For example, with the cursor on `ls`, the status row shows the path and a short 
 get the same treatment.
 
 On terminals that support color, diagnostic underline colors indicate severity.
+Cjsh updates built-in diagnostics for long buffers after typing pauses.
 
 ```bash
 cjshopt status-line on|off|status          # hide or show the entire row

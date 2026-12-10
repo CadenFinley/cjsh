@@ -59,6 +59,15 @@
 
 #define IC_DEFAULT_HISTORY (200)
 
+typedef struct history_list_s {
+    history_entry_t* entries;
+    ssize_t count;
+    ssize_t capacity;
+    struct stat file_status;
+    bool has_file_status;
+    bool needs_rewrite;
+} history_list_t;
+
 struct history_s {
     const char* fname;
     alloc_t* mem;
@@ -75,13 +84,10 @@ struct history_s {
     ssize_t scratch_cap;
     char* pending;  // This session's unfinished readline entry; never persisted.
     bool persistence_failed;
+    history_list_t disk_entries;
+    ssize_t disk_max_entries;
+    bool disk_allow_duplicates;
 };
-
-typedef struct history_list_s {
-    history_entry_t* entries;
-    ssize_t count;
-    ssize_t capacity;
-} history_list_t;
 
 typedef struct history_query_filter_s {
     char* key;
@@ -289,9 +295,7 @@ static bool history_is_disabled(const history_t* h) {
 }
 
 static void history_list_init(history_list_t* list) {
-    list->entries = NULL;
-    list->count = 0;
-    list->capacity = 0;
+    *list = (history_list_t){0};
 }
 
 static void history_list_free(history_t* h, history_list_t* list) {
@@ -366,18 +370,17 @@ static bool history_close_stream(FILE* f) {
 }
 
 static void history_list_prune_to_max(history_t* h, history_list_t* list) {
-    if (h->max_entries < 0) {
+    if (h->max_entries < 0 || list->count <= h->max_entries) {
         return;
     }
-    if (h->max_entries == 0) {
-        while (list->count > 0) {
-            history_list_remove_at(h, list, 0);
-        }
-        return;
+    const ssize_t discard = list->count - h->max_entries;
+    for (ssize_t i = 0; i < discard; ++i) {
+        history_entry_clear(h, &list->entries[i]);
     }
-    while (list->count > h->max_entries) {
-        history_list_remove_at(h, list, 0);
-    }
+    memmove(list->entries, list->entries + discard,
+            (size_t)h->max_entries * sizeof(*list->entries));
+    list->count = h->max_entries;
+    list->needs_rewrite = true;
 }
 
 static const char* history_entry_directory(const history_entry_t* entry) {
@@ -441,14 +444,59 @@ static bool history_list_remove_duplicates(history_t* h, history_list_t* list) {
             kept++;
         }
     }
+    list->needs_rewrite = list->needs_rewrite || list->count != kept;
     list->count = kept;
     return true;
 }
 
 static void history_persistence_error(history_t* h);
-static bool history_collect_entries(history_t* h, history_list_t* list, bool dedup);
-static bool history_write_all(const history_t* h, const history_list_t* list);
-static bool history_collect_disk_entries(history_t* h, history_list_t* list, bool dedup);
+static bool history_collect_entries(history_t* h, history_list_t* list);
+static bool history_write_all(history_t* h, history_list_t* list, bool cache_result);
+static bool history_collect_disk_entries(history_t* h, history_list_t* list);
+
+static bool history_file_same(const struct stat* a, const struct stat* b, bool check_ctime) {
+    if (a->st_dev != b->st_dev || a->st_ino != b->st_ino || a->st_mode != b->st_mode ||
+        a->st_size != b->st_size || a->st_mtime != b->st_mtime ||
+        (check_ctime && a->st_ctime != b->st_ctime)) {
+        return false;
+    }
+#if defined(__APPLE__)
+    return a->st_mtimespec.tv_nsec == b->st_mtimespec.tv_nsec &&
+           (!check_ctime || a->st_ctimespec.tv_nsec == b->st_ctimespec.tv_nsec);
+#elif !defined(_WIN32)
+    return a->st_mtim.tv_nsec == b->st_mtim.tv_nsec &&
+           (!check_ctime || a->st_ctim.tv_nsec == b->st_ctim.tv_nsec);
+#else
+    return true;
+#endif
+}
+
+static void history_cache_disk_entries(history_t* h, history_list_t* list) {
+    history_list_free(h, &h->disk_entries);
+    h->disk_entries = *list;
+    history_list_init(list);
+    h->disk_max_entries = h->max_entries;
+    h->disk_allow_duplicates = h->allow_duplicates;
+}
+
+static bool history_refresh_disk_entries(history_t* h) {
+    struct stat current;
+    if (h->disk_entries.has_file_status && h->disk_max_entries == h->max_entries &&
+        h->disk_allow_duplicates == h->allow_duplicates && h->fname != NULL &&
+        stat(h->fname, &current) == 0 &&
+        history_file_same(&h->disk_entries.file_status, &current, true)) {
+        return true;
+    }
+
+    history_list_free(h, &h->disk_entries);
+    h->disk_max_entries = h->max_entries;
+    h->disk_allow_duplicates = h->allow_duplicates;
+    if (history_collect_disk_entries(h, &h->disk_entries)) {
+        return true;
+    }
+    history_list_free(h, &h->disk_entries);
+    return false;
+}
 
 static bool history_list_remove_value(history_t* h, history_list_t* list,
                                       const history_entry_t* value) {
@@ -505,7 +553,7 @@ ic_private bool history_snapshot_load(history_t* h, history_snapshot_t* snap, bo
 
     history_list_t list;
     history_list_init(&list);
-    if (!history_collect_entries(h, &list, dedup)) {
+    if (!history_collect_entries(h, &list)) {
         history_list_free(h, &list);
         return false;
     }
@@ -538,21 +586,7 @@ ic_private bool history_snapshot_is_current(const history_t* h, const history_sn
     if (!exists) {
         return !snap->has_file_status && (h->fname == NULL || errno == ENOENT);
     }
-    const struct stat* old = &snap->file_status;
-    if (!snap->has_file_status || current.st_dev != old->st_dev || current.st_ino != old->st_ino ||
-        current.st_size != old->st_size || current.st_mtime != old->st_mtime ||
-        current.st_ctime != old->st_ctime) {
-        return false;
-    }
-#if defined(__APPLE__)
-    return current.st_mtimespec.tv_nsec == old->st_mtimespec.tv_nsec &&
-           current.st_ctimespec.tv_nsec == old->st_ctimespec.tv_nsec;
-#elif !defined(_WIN32)
-    return current.st_mtim.tv_nsec == old->st_mtim.tv_nsec &&
-           current.st_ctim.tv_nsec == old->st_ctim.tv_nsec;
-#else
-    return true;
-#endif
+    return snap->has_file_status && history_file_same(&snap->file_status, &current, true);
 }
 
 ic_private bool history_snapshot_refresh(history_t* h, history_snapshot_t* snap, bool dedup) {
@@ -669,7 +703,7 @@ static char* history_entry_dup_trimmed(alloc_t* mem, const char* entry) {
 }
 
 static bool history_entry_normalize_metadata(history_t* h, history_entry_t* entry,
-                                             long long default_frequency) {
+                                             long long default_frequency, bool* changed) {
     if (h == NULL || entry == NULL) {
         return false;
     }
@@ -678,12 +712,15 @@ static bool history_entry_normalize_metadata(history_t* h, history_entry_t* entr
     const char* timestamp = history_entry_metadata_lookup(entry, k_history_timestamp_key, NULL);
     const char* frequency = history_entry_metadata_lookup(entry, k_history_frequency_key, NULL);
 
-    if ((use_defaults || (timestamp != NULL && strcmp(timestamp, "0") == 0)) &&
-        !history_entry_set_current_timestamp(h, entry)) {
+    const bool set_timestamp = use_defaults || (timestamp != NULL && strcmp(timestamp, "0") == 0);
+    const bool set_frequency = use_defaults || (frequency != NULL && strcmp(frequency, "0") == 0);
+    if (changed != NULL && (set_timestamp || set_frequency)) {
+        *changed = true;
+    }
+    if (set_timestamp && !history_entry_set_current_timestamp(h, entry)) {
         return false;
     }
-    if ((use_defaults || (frequency != NULL && strcmp(frequency, "0") == 0)) &&
-        !history_entry_set_frequency(h, entry, default_frequency)) {
+    if (set_frequency && !history_entry_set_frequency(h, entry, default_frequency)) {
         return false;
     }
     return true;
@@ -715,6 +752,7 @@ ic_private void history_free(history_t* h) {
     }
     mem_free(h->mem, h->pending);
     mem_free(h->mem, h->directory);
+    history_list_free(h, &h->disk_entries);
     mem_free(h->mem, h->fname);
     h->fname = NULL;
     mem_free(h->mem, h);
@@ -840,7 +878,7 @@ ic_private ssize_t history_count(const history_t* h) {
     history_list_t list;
     history_list_init(&list);
     history_t* mutable_h = (history_t*)h;
-    if (!history_collect_entries(mutable_h, &list, true)) {
+    if (!history_collect_entries(mutable_h, &list)) {
         history_list_free(mutable_h, &list);
         return 0;
     }
@@ -856,7 +894,7 @@ ic_private const char* history_get(const history_t* h, ssize_t n) {
     history_list_t list;
     history_list_init(&list);
     history_t* mutable_h = (history_t*)h;
-    if (!history_collect_entries(mutable_h, &list, true)) {
+    if (!history_collect_entries(mutable_h, &list)) {
         history_list_free(mutable_h, &list);
         return NULL;
     }
@@ -867,13 +905,6 @@ ic_private const char* history_get(const history_t* h, ssize_t n) {
     }
     history_list_free(mutable_h, &list);
     return result;
-}
-
-static bool history_update_file(history_t* h, history_list_t* list) {
-    if (!history_write_all(h, list)) {
-        return false;
-    }
-    return true;
 }
 
 static bool history_push_with_metadata_unlocked(history_t* h, const char* entry,
@@ -887,7 +918,7 @@ static bool history_update_unlocked(history_t* h, const char* entry) {
 
     history_list_t list;
     history_list_init(&list);
-    if (!history_collect_disk_entries(h, &list, false)) {
+    if (!history_collect_disk_entries(h, &list)) {
         history_list_free(h, &list);
         return false;
     }
@@ -909,7 +940,7 @@ static bool history_update_unlocked(history_t* h, const char* entry) {
 
     history_list_prune_to_max(h, &list);
 
-    bool ok = history_update_file(h, &list);
+    bool ok = history_write_all(h, &list, false);
     history_list_free(h, &list);
     return ok;
 }
@@ -930,13 +961,12 @@ static bool history_push_with_metadata_unlocked(history_t* h, const char* entry,
         return false;
     }
 
-    history_list_t list;
-    history_list_init(&list);
-    if (!history_collect_disk_entries(h, &list, false)) {
-        history_list_free(h, &list);
+    if (!history_refresh_disk_entries(h)) {
         mem_free(h->mem, normalized);
         return false;
     }
+    history_list_t list = h->disk_entries;
+    history_list_init(&h->disk_entries);
 
     history_entry_t new_entry = {
         .command = normalized,
@@ -965,7 +995,7 @@ static bool history_push_with_metadata_unlocked(history_t* h, const char* entry,
         }
         (void)history_list_remove_value(h, &list, &new_entry);
     }
-    if (!history_entry_normalize_metadata(h, &new_entry, next_frequency)) {
+    if (!history_entry_normalize_metadata(h, &new_entry, next_frequency, NULL)) {
         history_entry_clear(h, &new_entry);
         history_list_free(h, &list);
         return false;
@@ -977,7 +1007,7 @@ static bool history_push_with_metadata_unlocked(history_t* h, const char* entry,
     }
 
     history_list_prune_to_max(h, &list);
-    bool ok = history_update_file(h, &list);
+    bool ok = history_write_all(h, &list, true);
 
     history_list_free(h, &list);
     return ok;
@@ -993,7 +1023,7 @@ static void history_remove_last_unlocked(history_t* h) {
     h->allow_duplicates = true;
     // Keep earlier duplicates intact while removing the transient current-line entry;
     // collapsing first would discard the accumulated frequency of older commands.
-    const bool collected = history_collect_disk_entries(h, &list, false);
+    const bool collected = history_collect_disk_entries(h, &list);
     h->allow_duplicates = previous_allow_duplicates;
     if (!collected) {
         history_list_free(h, &list);
@@ -1001,7 +1031,7 @@ static void history_remove_last_unlocked(history_t* h) {
     }
     if (list.count > 0) {
         history_list_remove_at(h, &list, list.count - 1);
-        (void)history_update_file(h, &list);
+        (void)history_write_all(h, &list, false);
     }
     history_list_free(h, &list);
 }
@@ -1020,7 +1050,7 @@ static void history_clear_unlocked(history_t* h) {
     }
     history_list_t list;
     history_list_init(&list);
-    (void)history_write_all(h, &list);
+    (void)history_write_all(h, &list, false);
 }
 
 ic_private bool history_search(const history_t* h, ssize_t from, const char* search, bool backward,
@@ -1031,7 +1061,7 @@ ic_private bool history_search(const history_t* h, ssize_t from, const char* sea
     history_list_t list;
     history_list_init(&list);
     history_t* mutable_h = (history_t*)h;
-    if (!history_collect_entries(mutable_h, &list, true)) {
+    if (!history_collect_entries(mutable_h, &list)) {
         history_list_free(mutable_h, &list);
         return false;
     }
@@ -1094,7 +1124,7 @@ ic_private bool history_search_prefix(const history_t* h, ssize_t from, const ch
     history_list_t list;
     history_list_init(&list);
     history_t* mutable_h = (history_t*)h;
-    if (!history_collect_entries(mutable_h, &list, true)) {
+    if (!history_collect_entries(mutable_h, &list)) {
         history_list_free(mutable_h, &list);
         return false;
     }
@@ -1439,6 +1469,7 @@ ic_private void history_load_from(history_t* h, const char* fname, long max_entr
         return;
     }
 
+    history_list_free(h, &h->disk_entries);
     if (h->fname != NULL) {
         mem_free(h->mem, h->fname);
         h->fname = NULL;
@@ -1817,7 +1848,7 @@ static bool history_write_record(const history_entry_t* entry, FILE* f) {
     return true;
 }
 
-static bool history_collect_disk_entries(history_t* h, history_list_t* list, bool dedup) {
+static bool history_collect_disk_entries(history_t* h, history_list_t* list) {
     history_list_init(list);
     if (h == NULL) {
         return false;
@@ -1847,6 +1878,9 @@ static bool history_collect_disk_entries(history_t* h, history_list_t* list, boo
         (void)close(fd);
         return false;
     }
+#ifndef _WIN32
+    list->needs_rewrite = (st.st_mode & 07777) != 0600;
+#endif
 
     stringbuf_t* sbuf = sbuf_new(h->mem);
     if (sbuf == NULL) {
@@ -1878,6 +1912,7 @@ static bool history_collect_disk_entries(history_t* h, history_list_t* list, boo
             break;
         }
         if (c == '\n' || c == '\r') {
+            list->needs_rewrite = true;
             continue;
         }
 
@@ -1899,6 +1934,7 @@ static bool history_collect_disk_entries(history_t* h, history_list_t* list, boo
             }
 
             if (sbuf_len(header) == 0) {
+                list->needs_rewrite = true;
                 continue;
             }
             const history_header_t parsed =
@@ -1906,37 +1942,23 @@ static bool history_collect_disk_entries(history_t* h, history_list_t* list, boo
             if (parsed != HISTORY_HEADER_VALID) {
                 history_entry_clear(h, &entry);
                 success = (parsed != HISTORY_HEADER_ERROR);
+                list->needs_rewrite = true;
                 continue;
             }
             if (feof(f)) {  // a header at the end of the file has no command
                 history_entry_clear(h, &entry);
-                break;
-            }
-
-            // every exit below must free the metadata that the header added.
-            long pos_after_header = ftell(f);
-            if (pos_after_header < 0) {
-                history_entry_clear(h, &entry);
-                success = false;
+                list->needs_rewrite = true;
                 break;
             }
 
             int next_char = fgetc(f);
             if (next_char == EOF) {
                 history_entry_clear(h, &entry);
+                list->needs_rewrite = true;
                 if (ferror(f)) {
                     success = false;
                 }
                 break;
-            }
-            if (next_char == '#') {
-                history_entry_clear(h, &entry);
-                if (fseek(f, pos_after_header, SEEK_SET) != 0) {
-                    success = false;
-                    break;
-                }
-                clearerr(f);
-                continue;
             }
             if (ungetc(next_char, f) == EOF) {
                 history_entry_clear(h, &entry);
@@ -1944,7 +1966,13 @@ static bool history_collect_disk_entries(history_t* h, history_list_t* list, boo
                 success = false;
                 break;
             }
+            if (next_char == '#') {
+                history_entry_clear(h, &entry);
+                list->needs_rewrite = true;
+                continue;
+            }
         } else {
+            list->needs_rewrite = true;
             if (ungetc(c, f) == EOF) {
                 clearerr(f);
                 success = false;
@@ -1957,10 +1985,12 @@ static bool history_collect_disk_entries(history_t* h, history_list_t* list, boo
         success = history_read_entry(h, f, sbuf, &entry.command);
         if (!success || entry.command == NULL) {
             history_entry_clear(h, &entry);
+            list->needs_rewrite = true;
             continue;
         }
 
-        if (!history_entry_normalize_metadata(h, &entry, history_entry_frequency(&entry))) {
+        if (!history_entry_normalize_metadata(h, &entry, history_entry_frequency(&entry),
+                                              &list->needs_rewrite)) {
             history_entry_clear(h, &entry);
             history_list_free(h, list);
             sbuf_free(header);
@@ -1981,6 +2011,10 @@ static bool history_collect_disk_entries(history_t* h, history_list_t* list, boo
     sbuf_free(header);
 
     sbuf_free(sbuf);
+    struct stat final_status;
+    list->has_file_status =
+        fstat(fd, &final_status) == 0 && history_file_same(&st, &final_status, true);
+    list->file_status = st;
     bool close_ok = history_close_stream(f);
 
     if (!success) {
@@ -1989,7 +2023,7 @@ static bool history_collect_disk_entries(history_t* h, history_list_t* list, boo
     }
 
     history_list_prune_to_max(h, list);
-    if ((dedup || !h->allow_duplicates) && !history_list_remove_duplicates(h, list)) {
+    if (!history_list_remove_duplicates(h, list)) {
         history_list_free(h, list);
         return false;
     }
@@ -2023,25 +2057,36 @@ ic_private bool history_matches_directory(const history_t* h, const char* cwd) {
            (cwd_len == 1 || h->directory[cwd_len] == '/');
 }
 
-static bool history_collect_entries(history_t* h, history_list_t* list, bool dedup) {
-    if (!history_collect_disk_entries(h, list, dedup)) {
+static bool history_collect_entries(history_t* h, history_list_t* list) {
+    if (history_is_disabled(h)) {
+        return true;
+    }
+    if (!history_refresh_disk_entries(h)) {
         return false;
     }
-    // Filter only the read view. Persistence must retain entries from other directories.
-    ssize_t kept = 0;
-    for (ssize_t i = 0; i < list->count; i++) {
-        if (!history_matches_directory(h, history_entry_directory(&list->entries[i]))) {
-            history_entry_clear(h, &list->entries[i]);
-        } else {
-            if (kept != i) {
-                list->entries[kept] = list->entries[i];
-                list->entries[i] = (history_entry_t){0};
+    // Each editor snapshot owns its entries because a write can replace the disk cache.
+    for (ssize_t i = 0; i < h->disk_entries.count; ++i) {
+        const history_entry_t* source = &h->disk_entries.entries[i];
+        if (!history_matches_directory(h, history_entry_directory(source))) {
+            continue;
+        }
+        history_entry_t entry = {0};
+        entry.command = mem_strdup(h->mem, source->command);
+        if (entry.command == NULL) {
+            return false;
+        }
+        for (ssize_t j = 0; j < source->metadata_count; ++j) {
+            const history_metadata_t* metadata = &source->metadata[j];
+            if (!history_entry_set_metadata(h, &entry, metadata->key, metadata->value)) {
+                history_entry_clear(h, &entry);
+                return false;
             }
-            kept++;
+        }
+        if (!history_list_append(h, list, entry)) {
+            return false;
         }
     }
-    list->count = kept;
-    if (!history_is_disabled(h) && h->pending != NULL) {
+    if (h->pending != NULL) {
         history_entry_t entry = {0};
         entry.command = mem_strdup(h->mem, h->pending);
         if (entry.command == NULL || !history_list_append(h, list, entry)) {
@@ -2107,7 +2152,7 @@ static void history_unlock(int fd) {
 #endif
 }
 
-static bool history_write_all(const history_t* h, const history_list_t* list) {
+static bool history_write_all(history_t* h, history_list_t* list, bool cache_result) {
     if (h == NULL || h->fname == NULL) {
         return false;
     }
@@ -2135,7 +2180,12 @@ static bool history_write_all(const history_t* h, const history_list_t* list) {
 #endif
     bool ok = f != NULL;
     for (ssize_t i = 0; ok && i < list->count; i++) {
-        ok = history_write_record(&list->entries[i], f);
+        const history_entry_t* entry = &list->entries[i];
+        // The serializer removes carriage returns from commands.
+        if (cache_result && entry->command != NULL && strchr(entry->command, '\r') != NULL) {
+            cache_result = false;
+        }
+        ok = history_write_record(entry, f);
     }
     if (f != NULL) {
         if (fflush(f) != 0) {
@@ -2150,6 +2200,8 @@ static bool history_write_all(const history_t* h, const history_list_t* list) {
             ok = false;
         }
     }
+    struct stat written_status;
+    const bool can_cache = ok && cache_result && stat(temporary, &written_status) == 0;
     if (ok) {
 #ifndef _WIN32
         ok = rename(temporary, h->fname) == 0;
@@ -2160,7 +2212,16 @@ static bool history_write_all(const history_t* h, const history_list_t* list) {
     }
     if (!ok) {
         (void)remove(temporary);
-        history_persistence_error((history_t*)h);
+        history_persistence_error(h);
+    } else if (can_cache) {
+        // Rename can change ctime. The file must still have the identity of the temporary file.
+        struct stat current;
+        if (stat(h->fname, &current) == 0 && history_file_same(&written_status, &current, false)) {
+            list->file_status = current;
+            list->has_file_status = true;
+            list->needs_rewrite = false;
+            history_cache_disk_entries(h, list);
+        }
     }
     mem_free(h->mem, temporary);
     return ok;
@@ -2266,8 +2327,12 @@ static void history_load(history_t* h) {
     }
     history_list_t list;
     history_list_init(&list);
-    if (history_collect_disk_entries(h, &list, true)) {
-        (void)history_write_all(h, &list);
+    if (history_collect_disk_entries(h, &list)) {
+        if (!list.has_file_status || list.needs_rewrite) {
+            (void)history_write_all(h, &list, true);
+        } else {
+            history_cache_disk_entries(h, &list);
+        }
     } else {
         history_persistence_error(h);
     }

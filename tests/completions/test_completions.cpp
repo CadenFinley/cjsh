@@ -1108,6 +1108,42 @@ static bool test_empty_prefix_filename_candidates() {
     return true;
 }
 
+static bool test_directory_completion_refreshes_after_entry_creation() {
+    const char* test_name = "directory_completion_refreshes_after_entry_creation";
+    namespace fs = std::filesystem;
+    const auto suffix = std::chrono::steady_clock::now().time_since_epoch().count();
+    const fs::path root =
+        fs::temp_directory_path() / ("cjsh-completion-refresh-" + std::to_string(suffix));
+    std::error_code ec;
+    fs::create_directories(root, ec);
+    EXPECT_TRUE(!ec, test_name, "the completion fixture should be created");
+    std::ofstream(root / "fresh-one").put('x');
+    const auto original_directory = fs::current_path(ec);
+    EXPECT_TRUE(!ec, test_name, "the current directory should be readable");
+    fs::current_path(root, ec);
+    EXPECT_TRUE(!ec, test_name, "the completion fixture should be entered");
+
+    const bool previous_history = config::history_enabled;
+    const bool previous_learning = config::completion_learning_enabled;
+    config::history_enabled = false;
+    config::completion_learning_enabled = false;
+    (void)run_completion_generation("echo fresh-o", &cjsh_default_completer, 64);
+    clear_generated_completions();
+    std::ofstream(root / "fresh-other").put('x');
+    (void)run_completion_generation("echo fresh-o", &cjsh_default_completer, 64);
+    const bool found_new_entry = generated_completions_include_replacement("fresh-other ");
+    clear_generated_completions();
+    config::history_enabled = previous_history;
+    config::completion_learning_enabled = previous_learning;
+
+    fs::current_path(original_directory, ec);
+    EXPECT_TRUE(!ec, test_name, "the original current directory should be restored");
+    fs::remove_all(root, ec);
+    EXPECT_TRUE(found_new_entry, test_name,
+                "a repeated explicit completion should see a newly created matching entry");
+    return true;
+}
+
 static bool test_history_prefix_metadata_isolation() {
     const char* test_name = "history_prefix_metadata_isolation";
     EXPECT_TRUE(write_completion_history("# code=127\nunmatched command\n"
@@ -3771,6 +3807,8 @@ static const test_case_t kTests[] = {
     {"history_file_completion_priority_filters", test_history_file_completion_priority_filters},
     {"history_file_path_classification", test_history_file_path_classification},
     {"empty_prefix_filename_candidates", test_empty_prefix_filename_candidates},
+    {"directory_completion_refreshes_after_entry_creation",
+     test_directory_completion_refreshes_after_entry_creation},
     {"history_prefix_metadata_isolation", test_history_prefix_metadata_isolation},
     {"history_regular_completion_priority", test_history_regular_completion_priority},
     {"history_command_completion_priority", test_history_command_completion_priority},

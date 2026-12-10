@@ -47,6 +47,10 @@ extern "C" {
 #define IC_READLINE_TOKEN_CTRL_C "<CTRL+C>"
 /// Token returned from ic_readline* when Ctrl+D is pressed with an empty buffer (EOF).
 #define IC_READLINE_TOKEN_CTRL_D "<CTRL+D>"
+/// Delay for one deferred status callback, in milliseconds.
+#define IC_STATUS_MESSAGE_DEBOUNCE_MS 80
+/// Minimum buffer size for deferred status callbacks, in bytes.
+#define IC_STATUS_MESSAGE_DEBOUNCE_MIN_BYTES 256
 
 /// Structured disposition reported by ic_readline_with_status().
 typedef enum ic_readline_disposition_e {
@@ -1160,6 +1164,17 @@ long ic_get_hint_delay(void);
 /// Zero disables idle timeouts. Returns the previous timeout.
 long ic_set_idle_timeout(long timeout_ms);
 
+/// Set the delay before readline refreshes a status message after input.
+/// Zero disables the delayed refresh.
+void ic_set_status_message_debounce(long delay_ms);
+/// Schedule one delayed status callback for the active editor.
+/// Return false when the editor cannot schedule the callback.
+bool ic_schedule_status_message_refresh(void);
+/// Return true while the editor runs the delayed status callback.
+bool ic_status_message_refresh_is_due(void);
+/// Cancel the pending delayed status callback.
+void ic_cancel_status_message_refresh(void);
+
 typedef void(ic_prompt_refresh_fun_t)(void* arg);
 /// Call `callback` every `interval_ms` while the editor waits for a key.
 /// The callback runs on the readline thread. It can call `ic_current_loop_reset` to replace the
@@ -1356,6 +1371,17 @@ void* ic_completion_arg(const ic_completion_env_t* cenv);
 /// Is this an automatic suggestion (inline hint or passive completion menu)?
 /// Completers should avoid expensive work such as launching processes when this returns true.
 bool ic_completion_is_hint(const ic_completion_env_t* cenv);
+
+/// Check whether an explicit completion can defer work to the active editor.
+bool ic_completion_can_defer(const ic_completion_env_t* cenv);
+
+/// Return true when the editor can refresh the candidates. Release the argument when finished.
+/// Release the argument immediately when cancel is true.
+typedef bool(ic_completion_poll_fun_t)(void* arg, bool cancel);
+
+/// Ask the editor to poll pending work for this completion request.
+bool ic_set_completion_poll(ic_completion_env_t* cenv, ic_completion_poll_fun_t* poll, void* arg,
+                            bool adds_candidates);
 
 /// Do we have already some completions?
 bool ic_has_completions(const ic_completion_env_t* cenv);

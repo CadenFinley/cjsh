@@ -927,6 +927,13 @@ ic_public long ic_set_idle_timeout(long timeout_ms) {
     return prev;
 }
 
+ic_public void ic_set_status_message_debounce(long delay_ms) {
+    ic_env_t* env = ic_get_env();
+    if (env != NULL) {
+        env->status_message_debounce = (delay_ms < 0 ? 0 : delay_ms);
+    }
+}
+
 ic_public void ic_set_prompt_refresh(long interval_ms, ic_prompt_refresh_fun_t* callback,
                                      void* arg) {
     ic_env_t* env = ic_get_env();

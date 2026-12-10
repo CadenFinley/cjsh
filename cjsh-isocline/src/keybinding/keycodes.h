@@ -125,6 +125,7 @@ typedef uint32_t ic_keycode_t;
 #define IC_KEY_EVENT_FOCUS_OUT (IC_KEY_EVENT_BASE + 11)
 #define IC_KEY_EVENT_READLINE (IC_KEY_EVENT_BASE + 12)
 #define IC_KEY_EVENT_INTERRUPT (IC_KEY_EVENT_BASE + 13)
+#define IC_KEY_EVENT_COMPLETION_READY (IC_KEY_EVENT_BASE + 14)
 
 // Convenience macros (mirroring legacy names)
 #define IC_KEY_CTRL_UP (IC_KEY_WITH_CTRL(IC_KEY_UP))

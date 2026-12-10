@@ -595,7 +595,7 @@ static bool edit_recompute_completion_list(ic_env_t* env, editor_t* eb, ssize_t*
     }
     bool new_more_available = (new_count >= limit);
 
-    if (new_count <= 0) {
+    if (new_count <= 0 && !completions_awaits_candidates(env->completions)) {
         completions_clear(env->completions);
         sbuf_clear(eb->hint);
         sbuf_clear(eb->hint_help);
@@ -625,7 +625,7 @@ static bool edit_recompute_completion_list(ic_env_t* env, editor_t* eb, ssize_t*
 static void edit_completion_menu(ic_env_t* env, editor_t* eb, bool more_available,
                                  ssize_t selected) {
     ssize_t count = completions_count(env->completions);
-    if (count <= 0) {
+    if (count <= 0 && !completions_awaits_candidates(env->completions)) {
         sbuf_clear(eb->extra);
         sbuf_clear(eb->hint);
         sbuf_clear(eb->hint_help);
@@ -660,7 +660,7 @@ static void edit_completion_menu(ic_env_t* env, editor_t* eb, bool more_availabl
     sbuf_clear(eb->hint_help);
     edit_completion_menu_update_hint(env, eb, false);
     if (selected < 0 || selected >= count) {
-        selected = 0;
+        selected = (count > 0 ? 0 : -1);
     }
     ssize_t scroll_offset = 0;
     ssize_t last_rows_visible = 0;
@@ -680,6 +680,7 @@ again:
     last_header_rows = 1;
 
     if (count <= 0) {
+        (void)sbuf_append(eb->extra, "[ic-info]Loading completion options...[/]");
         edit_refresh(env, eb);
         goto read_key;
     }
@@ -814,6 +815,41 @@ read_key:
     if (!edit_menu_read_key(env, eb, &c)) {
         c = 0;
         goto cleanup;
+    }
+    if (c == IC_KEY_EVENT_COMPLETION_READY) {
+        c = 0;
+        char* old_selection =
+            mem_strdup(env->mem, completions_get_replacement(env->completions, selected));
+        const bool had_candidates = count > 0;
+        const ssize_t limit = IC_MAX_COMPLETIONS_TO_SHOW;
+        count =
+            completions_regenerate(env, env->completions, sbuf_string(eb->input), eb->pos, limit);
+        more_available = (count >= limit);
+        completions_sort(env->completions);
+        selected = (count > 0 ? 0 : -1);
+        if (old_selection != NULL) {
+            for (ssize_t i = 0; i < count; ++i) {
+                const char* candidate = completions_get_replacement(env->completions, i);
+                if (candidate != NULL && strcmp(candidate, old_selection) == 0) {
+                    selected = i;
+                    break;
+                }
+            }
+            mem_free(env->mem, old_selection);
+        }
+        if (count <= 0 || (!had_candidates && count == 1)) {
+            sbuf_clear(eb->extra);
+            if (count == 1) {
+                completion_accepted = true;
+                completion_applied = edit_complete(env, eb, 0);
+                if (completion_applied && env->complete_autotab) {
+                    tty_code_pushback(env->tty, KEY_EVENT_AUTOTAB);
+                }
+            }
+            edit_refresh(env, eb);
+            goto cleanup;
+        }
+        goto measure_candidates;
     }
     const bool resized = edit_resize(env, eb);
     if (resized || c == KEY_EVENT_RESIZE) {
@@ -1220,7 +1256,10 @@ static void edit_generate_completions(ic_env_t* env, editor_t* eb, bool autotab)
         }
         return;
     }
-    if (count <= 0) {
+    if (count != 1 && completions_awaits_candidates(env->completions)) {
+        completions_sort(env->completions);
+        edit_completion_menu(env, eb, more_available, 0);
+    } else if (count <= 0) {
         // no completions
         if ((!autotab) && (!edit_try_spell_correct(env, eb))) {
             term_beep(env->term);
@@ -1230,6 +1269,9 @@ static void edit_generate_completions(ic_env_t* env, editor_t* eb, bool autotab)
         // complete if only one match
         if (edit_complete(env, eb, 0 /*idx*/) && env->complete_autotab) {
             tty_code_pushback(env->tty, KEY_EVENT_AUTOTAB);
+        }
+        if (completions_has_pending(env->completions)) {
+            completions_clear(env->completions);
         }
     } else {
         // term_beep(env->term);

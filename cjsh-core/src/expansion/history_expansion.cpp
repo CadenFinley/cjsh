@@ -459,6 +459,9 @@ bool HistoryExpansion::contains_history_expansion(const std::string& command) {
         }
     }
 
+    if (command.find('!') == std::string::npos) {
+        return false;
+    }
     const syntax::QuoteMap quotes(command);
     for (size_t i = 0; i < command.length(); ++i) {
         if (i + 1 < command.length() && is_history_bang(command, quotes, i)) {

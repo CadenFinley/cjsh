@@ -150,6 +150,7 @@ struct ic_env_s {
     uint8_t terminal_region_state;                     // current OSC 133 lifecycle state
     bool multiline_expand_on_submit;
     bool history_tag_expansion;
+    bool status_message_debounce_active;
     size_t multiline_start_line_count;   // prefill multiline prompts with this many lines
     size_t multiline_max_line_count;     // maximum visible input rows in multiline mode
     size_t multiline_bottom_line_count;  // content-row margin around the cursor or menu selection
@@ -162,6 +163,7 @@ struct ic_env_s {
     long hint_delay;               // delay before displaying a hint in milliseconds
     long idle_timeout;             // inactivity timeout in milliseconds (0 disables)
     long prompt_refresh_interval;  // milliseconds between refreshes (0 disables)
+    long status_message_debounce;  // status refresh delay after input (0 disables)
     ic_prompt_refresh_fun_t* prompt_refresh_callback;  // repaints the prompt between keys
     void* prompt_refresh_arg;
 

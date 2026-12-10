@@ -55,6 +55,11 @@ ic_private bool completions_add(completions_t* cms, const char* replacement, con
                                 const char* help, const char* source, ssize_t delete_before,
                                 ssize_t delete_after);
 ic_private ssize_t completions_count(completions_t* cms);
+ic_private bool completions_has_pending(const completions_t* cms);
+ic_private bool completions_awaits_candidates(const completions_t* cms);
+ic_private bool completions_poll(completions_t* cms);
+ic_private ssize_t completions_regenerate(struct ic_env_s* env, completions_t* cms,
+                                          const char* input, ssize_t pos, ssize_t max);
 ic_private ssize_t completions_generate(struct ic_env_s* env, completions_t* cms, const char* input,
                                         ssize_t pos, ssize_t max);
 ic_private ssize_t completions_generate_hint(struct ic_env_s* env, completions_t* cms,

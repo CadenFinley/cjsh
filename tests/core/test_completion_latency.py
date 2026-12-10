@@ -28,10 +28,9 @@
 
 """Check that completion work does not delay the editor.
 
-One Tab starts at most one manual-page reader and shows its menu within
-250 ms when each reader takes 100 ms. The test first measures how long the
-reader script runs by itself and subtracts the part above 100 ms for each
-reader, so a slow runner or interpreter does not fail the check. In a directory with 50,000 entries,
+One Tab starts at most one manual-page reader. The menu can show candidates
+before the reader returns, then display the description in the same menu.
+In a directory with 50,000 entries,
 each key takes at most 20% longer than in an empty directory. The time of a
 key is the time from the key to the last screen update that it causes.
 Completion work costs about 2 ms for each key even in an empty directory, so
@@ -48,7 +47,6 @@ from pathlib import Path
 import select
 import shlex
 import statistics
-import subprocess
 import sys
 import tempfile
 import time
@@ -133,7 +131,7 @@ def wait_until_idle(session: IdleHookSession, needle: bytes, start: int,
 
 def documentation_lookup_trial(
     binary: str, root: Path, check_followups: bool
-) -> tuple[float, float, float]:
+) -> float:
     root.mkdir()
     home = root / "home-man"
     commands = root / "bin"
@@ -145,6 +143,7 @@ def documentation_lookup_trial(
     for name in ("zqdoc1", "zqdoc2"):
         executable(commands / name, "#!/bin/sh\nexit 0\n")
     calls = root / "man-calls"
+    release_reader = root / "release-reader"
     reader = root / "fake-man"
     executable(
         reader,
@@ -153,6 +152,8 @@ def documentation_lookup_trial(
         f"sleep {READER_S}\n"
         'for target do :; done\n'
         'case "$target" in\n'
+        f"    tool19_*) while [ ! -f {shlex.quote(str(release_reader))} ]; do sleep .01; done; "
+        "printf 'NAME\\n    %s - fixture summary\\n' \"$target\" ;;\n"
         "    subtool) printf 'NAME\\n    subtool - root\\n\\nCOMMANDS\\n"
         "    alpha  Alpha command\\n' ;;\n"
         "    subtool-alpha) printf 'NAME\\n    subtool-alpha - alpha\\n\\nOPTIONS\\n"
@@ -161,12 +162,6 @@ def documentation_lookup_trial(
         "    *) printf 'NAME\\n    tool - fixture command\\n' ;;\n"
         "esac\n",
     )
-    reader_s = READER_S
-    for _ in range(3):
-        started = time.monotonic()
-        subprocess.run([str(reader), "-P", "cat", "warmup"], stdout=subprocess.DEVNULL, check=True)
-        reader_s = min(reader_s if _ else float("inf"), time.monotonic() - started)
-    calls.unlink()
     session = start_session(binary, home)
     try:
         session.run_command(
@@ -184,30 +179,35 @@ def documentation_lookup_trial(
         session.write(b"\t")
         names = [f"tool19_{number}".encode() for number in range(1, 6)]
         elapsed = wait_for_all(session, names, start) - pressed
+        arrow = "→".encode()
+        selected = (arrow if arrow in session.output[start:] else b">") + b" tool19_2"
+        session.write(b"\x1b[B")
+        wait_for_all(session, [selected], start)
+        update_start = len(session.output)
+        release_reader.touch()
+        wait_for_all(session, [b"fixture summary", selected], update_start)
         session.pump(0.3)
         lines = calls.read_text().splitlines() if calls.exists() else []
         check(len(lines) <= 1, f"one Tab started {len(lines)} manual-page readers (limit 1)")
-        adjusted = elapsed - len(lines) * max(0.0, reader_s - READER_S)
         if check_followups:
             check_subcommand_lookup(session, calls)
             check_deferred_descriptions(session)
-        return adjusted, elapsed, reader_s
+        return elapsed
     finally:
         session.close()
 
 
 def check_documentation_lookup(binary: str, root: Path) -> None:
     for attempt in range(1, TIME_ATTEMPTS + 1):
-        adjusted, elapsed, reader_s = documentation_lookup_trial(
+        elapsed = documentation_lookup_trial(
             binary, root / f"documentation-{attempt}", check_followups=attempt == 1
         )
-        if SANITIZERS or adjusted <= MENU_LIMIT_S:
+        if SANITIZERS or elapsed <= MENU_LIMIT_S:
             break
     check_time(
-        adjusted <= MENU_LIMIT_S,
-        f"the menu appeared after {adjusted * 1000:.0f} ms with a 100 ms reader "
-        f"(limit 250 ms, measured {elapsed * 1000:.0f} ms, "
-        f"one reader run {reader_s * 1000:.0f} ms, attempt {attempt} of {TIME_ATTEMPTS})",
+        elapsed <= MENU_LIMIT_S,
+        f"the menu appeared after {elapsed * 1000:.0f} ms while the reader was waiting "
+        f"(limit 250 ms, attempt {attempt} of {TIME_ATTEMPTS})",
     )
 
 

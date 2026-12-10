@@ -67,6 +67,10 @@ struct completions_s {
     alloc_t* mem;
     char* input;
     ssize_t input_pos;
+    ic_completion_poll_fun_t* poll;
+    void* poll_arg;
+    bool adds_candidates;
+    bool regenerating;
 };
 
 static void default_filename_completer(ic_completion_env_t* cenv, const char* prefix);
@@ -136,6 +140,11 @@ ic_public char* ic_escape_bbcode(const char* text) {
 }
 
 ic_private void completions_clear(completions_t* cms) {
+    if (cms->poll != NULL) {
+        (void)cms->poll(cms->poll_arg, true);
+        cms->poll = NULL;
+        cms->poll_arg = NULL;
+    }
     if (cms->count > 0 && cms->replacement_index != NULL) {
         memset(cms->replacement_index, 0,
                cms->replacement_index_capacity * sizeof(*cms->replacement_index));
@@ -540,6 +549,42 @@ ic_public bool ic_completion_is_hint(const ic_completion_env_t* cenv) {
     return cenv != NULL && cenv->is_hint;
 }
 
+ic_public bool ic_completion_can_defer(const ic_completion_env_t* cenv) {
+    return cenv != NULL && !cenv->is_hint && cenv->env->current_editor != NULL;
+}
+
+ic_public bool ic_set_completion_poll(ic_completion_env_t* cenv, ic_completion_poll_fun_t* poll,
+                                      void* arg, bool adds_candidates) {
+    if (!ic_completion_can_defer(cenv) || poll == NULL) {
+        return false;
+    }
+    completions_t* cms = cenv->env->completions;
+    if (cms->regenerating || cms->poll != NULL) {
+        return false;
+    }
+    cms->poll = poll;
+    cms->poll_arg = arg;
+    cms->adds_candidates = adds_candidates;
+    return true;
+}
+
+ic_private bool completions_has_pending(const completions_t* cms) {
+    return cms->poll != NULL;
+}
+
+ic_private bool completions_awaits_candidates(const completions_t* cms) {
+    return completions_has_pending(cms) && cms->adds_candidates;
+}
+
+ic_private bool completions_poll(completions_t* cms) {
+    if (cms->poll == NULL || !cms->poll(cms->poll_arg, false)) {
+        return false;
+    }
+    cms->poll = NULL;
+    cms->poll_arg = NULL;
+    return true;
+}
+
 ic_public bool ic_has_completions(const ic_completion_env_t* cenv) {
     return (cenv == NULL ? false : cenv->env->completions->count > 0);
 }
@@ -841,6 +886,14 @@ static ssize_t completions_generate_internal(struct ic_env_s* env, completions_t
 ic_private ssize_t completions_generate(struct ic_env_s* env, completions_t* cms, const char* input,
                                         ssize_t pos, ssize_t max) {
     return completions_generate_internal(env, cms, input, pos, max, false);
+}
+
+ic_private ssize_t completions_regenerate(struct ic_env_s* env, completions_t* cms,
+                                          const char* input, ssize_t pos, ssize_t max) {
+    cms->regenerating = true;
+    const ssize_t count = completions_generate_internal(env, cms, input, pos, max, false);
+    cms->regenerating = false;
+    return count;
 }
 
 ic_private ssize_t completions_generate_hint(struct ic_env_s* env, completions_t* cms,
