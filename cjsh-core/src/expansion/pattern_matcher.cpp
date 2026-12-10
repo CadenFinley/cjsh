@@ -70,7 +70,9 @@ void append_unique(std::vector<size_t>& values, size_t value) {
 class GlobPatternParser {
    public:
     explicit GlobPatternParser(const std::string& pattern, bool top_level_alternatives)
-        : pattern_(pattern), top_level_alternatives_(top_level_alternatives) {
+        : pattern_(pattern),
+          top_level_alternatives_(top_level_alternatives),
+          unclosed_groups_(pattern.size(), false) {
     }
 
     std::vector<std::vector<PatternNode>> parse() {
@@ -81,6 +83,8 @@ class GlobPatternParser {
     const std::string& pattern_;
     bool top_level_alternatives_ = false;
     size_t position_ = 0;
+    // A group that has no closing ')' stays unclosed, so the parser does not parse it again.
+    std::vector<bool> unclosed_groups_;
 
     static bool is_extglob_operator(char ch) {
         return ch == '?' || ch == '*' || ch == '+' || ch == '@' || ch == '!';
@@ -108,7 +112,8 @@ class GlobPatternParser {
                 node.value = pattern_[position_ + 1];
                 position_ += 2;
             } else if (config::extglob_enabled && is_extglob_operator(ch) &&
-                       position_ + 1 < pattern_.size() && pattern_[position_ + 1] == '(') {
+                       position_ + 1 < pattern_.size() && pattern_[position_ + 1] == '(' &&
+                       !unclosed_groups_[position_]) {
                 const size_t group_start = position_;
                 node.kind = PatternNodeKind::ExtendedGroup;
                 node.value = ch;
@@ -117,6 +122,7 @@ class GlobPatternParser {
                 if (position_ < pattern_.size() && pattern_[position_] == ')') {
                     ++position_;
                 } else {
+                    unclosed_groups_[group_start] = true;
                     node.kind = PatternNodeKind::Literal;
                     node.value = ch;
                     node.alternatives.clear();
@@ -483,10 +489,10 @@ bool PatternMatcher::matches_pattern(const std::string& text, const std::string&
             [](const PatternNode& node) { return node.kind == PatternNodeKind::ExtendedGroup; });
         if (!has_extended_group) {
             const bool byte_match =
-                ascii_text && std::none_of(alternative.begin(), alternative.end(),
-                                           [](const PatternNode& node) {
-                                               return node.kind == PatternNodeKind::CharacterClass;
-                                           });
+                ascii_text &&
+                std::none_of(alternative.begin(), alternative.end(), [](const PatternNode& node) {
+                    return node.kind == PatternNodeKind::CharacterClass;
+                });
             if (multibyte && !byte_match) {
                 std::string locale_pattern;
                 for (const auto& node : alternative) {

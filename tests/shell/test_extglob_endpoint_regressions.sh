@@ -55,5 +55,6 @@ check 'anchored replacement' 'Xc|cX' 'v=abc; w=cab; printf "%s|%s" "${v/#@(a|ab)
 check 'repetition fallback' 'Xc' 'v=abbac; printf "%s" "${v/+(a|b)/X}"'
 check 'disabled extended globs stay literal' 'a|X' 'shopt -u extglob > /dev/null; v=a; w="@(a|b)"; printf "%s|%s" "${v//@(a|b)/X}" "${w//@(a|b)/X}"'
 check 'escaped apostrophe in expanded pattern' 'matched' 'pattern="\\'\''*"; case "'\''text" in $pattern) printf matched;; esac'
+check 'unclosed nested groups parse once' 'no' 'p=; i=0; while [ "$i" -lt 40 ]; do p="$p*("; i=$((i + 1)); done; case abc in $p) printf yes;; *) printf no;; esac'
 printf 'CJSH_TEST_COUNTS passed=%s failed=%s skipped=0\n' "$passed" "$failed"
 [ "$failed" -eq 0 ]
