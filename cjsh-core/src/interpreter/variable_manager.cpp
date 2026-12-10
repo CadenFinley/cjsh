@@ -169,12 +169,15 @@ void VariableManager::set_environment_variable(const std::string& name, const st
         env_vars[name] = value;
         cjsh_env::mirror_set_to_process_env(name, value);
 
-        (void)global_array_variables.erase(name);
-        (void)global_associative_array_variables.erase(name);
-        (void)global_nameref_variables.erase(name);
-
-        if (auto* parser = shell->get_parser()) {
-            parser->set_env_var(name, value);
+        // A scalar replaces any array or nameref of the same name. Most scripts have none.
+        if (!global_array_variables.empty()) {
+            (void)global_array_variables.erase(name);
+        }
+        if (!global_associative_array_variables.empty()) {
+            (void)global_associative_array_variables.erase(name);
+        }
+        if (!global_nameref_variables.empty()) {
+            (void)global_nameref_variables.erase(name);
         }
     }
 }
@@ -204,13 +207,9 @@ bool VariableManager::append_to_variable(const std::string& target, std::string_
         return assign_variable(target, std::string(suffix), true);
     }
     auto& value = cjsh_env::env_vars()[parsed.name];
-    const size_t old_size = value.size();
     value.append(suffix);
     cjsh_env::mirror_set_to_process_env(parsed.name, value);
     (void)global_nameref_variables.erase(parsed.name);
-    if (auto* parser = shell->get_parser()) {
-        parser->append_env_var(parsed.name, value, old_size, suffix);
-    }
     return true;
 }
 
@@ -779,6 +778,14 @@ std::string VariableManager::get_variable_value(const std::string& var_name) con
     return lookup_variable(var_name, true).value;
 }
 
+std::optional<std::string> VariableManager::get_variable_if_set(const std::string& var_name) const {
+    auto result = lookup_variable(var_name, true);
+    if (!result.is_set) {
+        return std::nullopt;
+    }
+    return std::move(result.value);
+}
+
 std::string VariableManager::get_indirect_value(const std::string& var_name) const {
     if (is_nameref(var_name)) {
         return get_nameref_target(var_name);
@@ -1238,10 +1245,6 @@ void VariableManager::remove_global_scalar_binding(const std::string& name) {
     if (shell) {
         auto& env_vars = cjsh_env::env_vars();
         (void)env_vars.erase(name);
-
-        if (auto* parser = shell->get_parser()) {
-            parser->unset_env_var(name);
-        }
     }
 
     cjsh_env::mirror_unset_from_process_env(name);
@@ -1275,10 +1278,17 @@ std::string VariableManager::normalize_associative_key(const std::string& key) c
 }
 
 std::string VariableManager::resolve_nameref_reference(const std::string& reference) const {
-    std::string current = trim_whitespace(reference);
-    if (global_nameref_variables.empty() &&
+    const bool no_namerefs =
+        global_nameref_variables.empty() &&
         std::all_of(local_nameref_stack.begin(), local_nameref_stack.end(),
-                    [](const auto& refs) { return refs.empty(); })) {
+                    [](const auto& refs) { return refs.empty(); });
+    if (no_namerefs && !reference.empty() &&
+        std::isspace(static_cast<unsigned char>(reference.front())) == 0 &&
+        std::isspace(static_cast<unsigned char>(reference.back())) == 0) {
+        return reference;
+    }
+    std::string current = trim_whitespace(reference);
+    if (no_namerefs) {
         return current;
     }
     std::unordered_set<std::string> visited;

@@ -742,7 +742,6 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
                 !pipeline.commands.front().assignments.empty()) {
                 if (const auto status = try_tree_assignments(pipeline.commands.front(), source)) {
                     cjsh_env::env_vars()["_"].clear();
-                    cjsh_env::sync_parser_env_var(shell.get(), "_");
                     last_code = *status;
                     if (last_code != 0 && !control_flow.pending()) {
                         shell_script_interpreter::detail::run_err_trap(last_code);
@@ -1126,7 +1125,6 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
 
     if (last_argument) {
         cjsh_env::env_vars().insert_or_assign("_", std::move(*last_argument));
-        cjsh_env::sync_parser_env_var(shell.get(), "_");
     }
     return status;
 }

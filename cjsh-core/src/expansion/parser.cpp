@@ -140,7 +140,7 @@ Parser::HistoryExpansionResult Parser::perform_history_expansion(const std::stri
 
 void Parser::ensure_parsers_initialized() {
     if (!variableExpander) {
-        variableExpander = std::make_unique<VariableExpander>(shell, env_vars);
+        variableExpander = std::make_unique<VariableExpander>(shell, cjsh_env::env_vars());
     }
 }
 
@@ -150,28 +150,6 @@ void Parser::set_aliases(const std::unordered_map<std::string, std::string>& new
 
 std::unordered_map<std::string, std::string>& Parser::get_aliases() {
     return aliases;
-}
-
-void Parser::set_env_vars(const std::unordered_map<std::string, std::string>& new_env_vars) {
-    env_vars = new_env_vars;
-}
-
-void Parser::set_env_var(const std::string& name, const std::string& value) {
-    env_vars[name] = value;
-}
-
-void Parser::append_env_var(const std::string& name, const std::string& value, size_t old_size,
-                            std::string_view suffix) {
-    auto& copy = env_vars[name];
-    if (copy.size() == old_size) {
-        copy.append(suffix);
-    } else {
-        copy = value;
-    }
-}
-
-void Parser::unset_env_var(const std::string& name) {
-    (void)env_vars.erase(name);
 }
 
 void Parser::set_shell(Shell* new_shell) {
@@ -367,7 +345,7 @@ std::string Parser::expand_aliases(const std::string& source) const {
 
 void Parser::expand_env_vars(std::string& arg, const PromptLiterals* literals) {
     if (!variableExpander) {
-        variableExpander = std::make_unique<VariableExpander>(shell, env_vars);
+        variableExpander = std::make_unique<VariableExpander>(shell, cjsh_env::env_vars());
     }
     variableExpander->expand_env_vars(arg, literals);
 }

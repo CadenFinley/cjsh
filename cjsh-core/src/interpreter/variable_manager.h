@@ -101,6 +101,8 @@ class VariableManager {
     bool in_function_scope() const;
 
     std::string get_variable_value(const std::string& var_name) const;
+    // The value, or nullopt when the variable is unset. One lookup does both checks.
+    std::optional<std::string> get_variable_if_set(const std::string& var_name) const;
     std::string get_indirect_value(const std::string& var_name) const;
     bool variable_is_set(const std::string& var_name) const;
     std::optional<size_t> get_array_length(const std::string& var_name) const;

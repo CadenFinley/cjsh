@@ -169,15 +169,6 @@ bool g_exit_flag = false;
 volatile sig_atomic_t g_startup_active = 1;
 std::uint64_t g_command_sequence = 0;
 
-void apply_env_vars_to_parser(Shell* shell) {
-    if (shell == nullptr) {
-        return;
-    }
-    if (auto* parser = shell->get_parser()) {
-        parser->set_env_vars(g_env_vars);
-    }
-}
-
 }  // namespace
 
 // establish process variables before cjsh.cpp imports them into the shell and
@@ -350,10 +341,6 @@ bool unset_shell_variable_value(const std::string& name) {
     }
     (void)env_vars().erase(name);
 
-    if (auto* parser = shell->get_parser()) {
-        parser->unset_env_var(name);
-    }
-
     mirror_unset_from_process_env(name);
     return true;
 }
@@ -422,7 +409,7 @@ void mirror_set_to_process_env(const std::string& name, const std::string& value
     if (is_valid_env_name(name) &&
         (exported_names.count(name) != 0 ||
          (shell && shell->get_shell_option(ShellOption::Allexport)) ||
-         (process_env_may_have(name) && getenv(name.c_str()) != nullptr))) {
+         (process_env_names().count(name) != 0 && getenv(name.c_str()) != nullptr))) {
         exported_names.insert(name);
         (void)cjsh_env::set_process_env(name.c_str(), value.c_str(), 1);
     } else if (!config::is_posix_mode() && is_process_mirrored_shell_var(name)) {
@@ -643,10 +630,15 @@ bool is_valid_env_name(const std::string& name) {
 // an explicitly empty IFS disables delimiter splitting; only an unset IFS uses
 // the shell's default whitespace delimiters.
 std::string get_ifs_delimiters() {
-    if (shell_variable_is_set("IFS")) {
-        return get_shell_variable_value("IFS");
+    static const std::string ifs_name = "IFS";
+    if (shell) {
+        if (auto* interpreter = shell->get_interpreter()) {
+            return interpreter->get_variable_manager().get_variable_if_set(ifs_name).value_or(
+                " \t\n");
+        }
     }
-    return " \t\n";
+    const char* value = getenv("IFS");
+    return value != nullptr ? value : " \t\n";
 }
 
 // collect only the contiguous assignment prefix. after the first command word,
@@ -765,23 +757,10 @@ void sync_env_vars_from_system(Shell& shell) {
                                      std::string(env_str.substr(eq_pos + 1)));
         }
     }
-
-    apply_env_vars_to_parser(&shell);
 }
 
 std::unordered_map<std::string, std::string>& env_vars() {
     return g_env_vars;
-}
-
-void sync_parser_env_var(Shell* shell, const std::string& name) {
-    if (auto* parser = shell ? shell->get_parser() : nullptr) {
-        const auto it = g_env_vars.find(name);
-        if (it == g_env_vars.end()) {
-            parser->unset_env_var(name);
-        } else {
-            parser->set_env_var(name, it->second);
-        }
-    }
 }
 
 // make assignment prefixes visible to a command in all three variable stores.
@@ -815,7 +794,6 @@ TemporaryEnvAssignmentScope::TemporaryEnvAssignmentScope(
     for (const auto& [name, value] : assignments) {
         g_env_vars[name] = value;
         (void)cjsh_env::set_process_env(name.c_str(), value.c_str(), 1);
-        sync_parser_env_var(shell_, name);
     }
 }
 
@@ -833,7 +811,6 @@ TemporaryEnvAssignmentScope::~TemporaryEnvAssignmentScope() {
         } else {
             (void)g_env_vars.erase(it->name);
         }
-        sync_parser_env_var(shell_, it->name);
     }
 }
 

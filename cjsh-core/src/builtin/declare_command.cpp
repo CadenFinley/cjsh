@@ -448,9 +448,6 @@ void apply_export_attribute(const std::string& name, AttributeAction action, boo
 
     env_map[name] = value;
     (void)cjsh_env::set_process_env(name.c_str(), value.c_str(), 1);
-    if (shell != nullptr) {
-        cjsh_env::sync_parser_env_var(shell, name);
-    }
 }
 
 enum class ArrayLiteralKind : std::uint8_t {

@@ -390,7 +390,6 @@ void apply_assignments_to_shell_env(
     for (const auto& env : assignments) {
         env_vars[env.first] = env.second;
         cjsh_env::mirror_set_to_process_env(env.first, env.second);
-        cjsh_env::sync_parser_env_var(shell.get(), env.first);
     }
 }
 

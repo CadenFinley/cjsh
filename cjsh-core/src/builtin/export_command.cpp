@@ -191,7 +191,6 @@ int export_command(const std::vector<std::string>& args, Shell* shell) {
             }
             (void)cjsh_env::set_process_env(name.c_str(), var_value.c_str(), 1);
         }
-        cjsh_env::sync_parser_env_var(shell, name);
     }
 
     return all_successful ? 0 : 1;
@@ -275,7 +274,6 @@ int unset_command(const std::vector<std::string>& args, Shell* shell) {
                          {}});
             success = false;
         }
-        cjsh_env::sync_parser_env_var(shell, base_name);
     }
 
     return success ? 0 : 1;
