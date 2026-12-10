@@ -2226,7 +2226,10 @@ int Exec::run_with_command_redirections(Command& cmd, const std::function<int()>
                     cjsh_filesystem::safe_close(saved.fd);
                 } else {
                     (void)cjsh_filesystem::safe_dup2(saved.backup, saved.fd);
-                    (void)fcntl(saved.fd, F_SETFD, saved.flags);
+                    // dup2 clears FD_CLOEXEC, so only a set flag needs restoring.
+                    if (saved.flags != 0) {
+                        (void)fcntl(saved.fd, F_SETFD, saved.flags);
+                    }
                 }
             }
         }

@@ -32,6 +32,7 @@
 
 #include <sys/stat.h>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -100,6 +101,11 @@ struct SpecialBuiltinScope {
 };
 
 bool is_posix_restricted_builtin(const std::string& name) {
+    // Every name below starts with one of these characters.
+    if (name.empty() ||
+        std::string_view("abpduhvrwjgfcsq[").find(name.front()) == std::string_view::npos) {
+        return false;
+    }
     return name == "abbr" || name == "abbreviate" || name == "approot" || name == "pushd" ||
            name == "popd" || name == "dirs" || name == "unabbr" || name == "unabbreviate" ||
            name == "help" || name == "version" || name == "history" || name == "restart" ||
@@ -132,6 +138,10 @@ int posix_special_builtin_error(int status) {
 }
 
 bool is_posix_special_builtin(const std::string& name) {
+    // Every name below starts with one of these characters.
+    if (name.empty() || std::string_view(".:bcerstu").find(name.front()) == std::string_view::npos) {
+        return false;
+    }
     return name == "." || name == ":" || name == "break" || name == "continue" || name == "eval" ||
            name == "exec" || name == "exit" || name == "export" || name == "readonly" ||
            name == "return" || name == "set" || name == "shift" || name == "times" ||
