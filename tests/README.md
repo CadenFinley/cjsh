@@ -205,8 +205,12 @@ Use these measurements to compare runs with the same coverage toolchain and simi
 - Use repeated measurements and allow for runner variation when you set a ceiling.
 - Lower the ceiling after you confirm a sustained improvement.
 
-CI fails if a workload exceeds its ceiling or if a measurement or ceiling is missing.
-CI also rejects increases to ceilings and removals of ceilings from the base commit.
+CI rejects increases to ceilings and removals of ceilings from the base commit.
+CI fails if a measurement or ceiling is missing.
+When a workload exceeds an existing ceiling, CI compares both commits on the same runner.
+CI takes the median of three timing ratios and fails if the current workload takes more than 1.25 times the base time.
+New workloads and workloads with tighter ceilings must meet their absolute ceilings.
+Add any new timing suite to `TIMING_SUITES` in [coverage.py](coverage.py) to enable the comparison.
 
 ## Conformance, corpus, and crash-matrix tests
 

@@ -33,8 +33,10 @@ import json
 import math
 import os
 from pathlib import Path
+from statistics import median
 import subprocess
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "build" / "coverage"
@@ -42,6 +44,16 @@ PROFILES = BUILD / "profiles"
 TIMING_LIMITS = Path("tests/coverage-timing-limits.csv")
 TIMING_HEADER = "function,workload,ns_per_call"
 METRIC_PREFIX = "CJSH_METRIC,"
+TIMING_SUITES = (
+    "arithmetic_expansion_tests",
+    "builtin_option_tests",
+    "parameter_expansion_tests",
+    "pattern_endpoint_tests",
+    "syntax_parser_tests",
+    "utility_function_tests",
+    "validation_token_tests",
+)
+MAX_RETRY_RATIO = 1.25
 
 
 def coverage_error(covered: int, count: int, floor: int) -> str:
@@ -82,6 +94,7 @@ def timing_errors(
     measured: dict[tuple[str, str], float],
     limits: dict[tuple[str, str], float],
     base_limits: dict[tuple[str, str], float],
+    retry_ratios: dict[tuple[str, str], float] | None = None,
 ) -> list[str]:
     errors = []
     for key, previous in sorted(base_limits.items()):
@@ -95,10 +108,73 @@ def timing_errors(
         if key not in measured:
             errors.append(f"{label} has no measurement.")
         elif measured[key] > limit:
-            errors.append(f"{label} took {measured[key]:g} ns (limit {limit:g} ns).")
+            ratio = (retry_ratios or {}).get(key)
+            if ratio is None:
+                errors.append(f"{label} took {measured[key]:g} ns (limit {limit:g} ns).")
+            elif ratio > MAX_RETRY_RATIO:
+                errors.append(f"{label} took {ratio:.3f} times the base time "
+                              f"(limit {MAX_RETRY_RATIO:g}).")
     for key in sorted(measured.keys() - limits.keys()):
         errors.append(f"{' / '.join(key)} needs a limit in {TIMING_LIMITS}.")
     return errors
+
+
+def retry_keys(measured, limits, base_limits):
+    return {
+        key for key, ns in measured.items()
+        if key in limits and limits[key] == base_limits.get(key) and ns > limits[key]
+    }
+
+
+def sample_timings(build: Path, env: dict[str, str]):
+    binaries = build / "tests"
+    rows = []
+    for suite in TIMING_SUITES:
+        run = subprocess.run(
+            [binaries / "cjsh_test_runner", binaries / suite],
+            cwd=build / "modules/tests", env=env, stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT, text=True, errors="replace", timeout=120,
+        )
+        if run.returncode:
+            print(run.stdout, file=sys.stderr)
+            run.check_returncode()
+        rows.extend(line.removeprefix(METRIC_PREFIX) for line in run.stdout.splitlines()
+                    if line.startswith(METRIC_PREFIX))
+    return parse_timings(rows)
+
+
+def paired_timing_ratios(base: str, keys: set[tuple[str, str]]):
+    print("Comparing timing overruns with the base commit on this runner.", flush=True)
+    with tempfile.TemporaryDirectory(prefix="cjsh-timing-") as scratch:
+        scratch_path = Path(scratch)
+        checkout = scratch_path / "base"
+        subprocess.run(["git", "worktree", "add", "--detach", checkout, base], cwd=ROOT, check=True)
+        try:
+            subprocess.run(
+                ["cmake", "--preset", "coverage", "-DCJSH_REQUIRE_CONFORMANCE=OFF"],
+                cwd=checkout, check=True,
+            )
+            subprocess.run(
+                ["cmake", "--build", "--preset", "coverage", "--parallel", "4",
+                 "--target", "cjsh_test_runner", *TIMING_SUITES],
+                cwd=checkout, check=True,
+            )
+            base_build = checkout / "build/coverage"
+            profiles = scratch_path / "profiles"
+            profiles.mkdir()
+            env = dict(os.environ, LLVM_PROFILE_FILE=str(profiles / "%m%c.profraw"),
+                       TERM="xterm-256color")
+            env.pop("NO_COLOR", None)
+            ratios = {key: [] for key in keys}
+            # Reverse the order in the second pair to reduce bias from runner load.
+            for order in ((base_build, BUILD), (BUILD, base_build), (base_build, BUILD)):
+                samples = {build: sample_timings(build, env) for build in order}
+                before, after = samples[base_build], samples[BUILD]
+                for key in keys & before.keys() & after.keys():
+                    ratios[key].append(after[key] / before[key])
+            return {key: median(values) for key, values in ratios.items() if len(values) == 3}
+        finally:
+            subprocess.run(["git", "worktree", "remove", "--force", checkout], cwd=ROOT, check=True)
 
 
 def check_timings() -> bool:
@@ -122,8 +198,14 @@ def check_timings() -> bool:
             )
             base_limits = parse_limits(contents)
 
-    errors = timing_errors(measured, limits, base_limits)
-    result = [f"Function timing workloads measured: {len(measured)}.", *errors]
+    keys = retry_keys(measured, limits, base_limits)
+    ratios = paired_timing_ratios(base, keys) if base and keys else {}
+    errors = timing_errors(measured, limits, base_limits, ratios)
+    result = [f"Function timing workloads measured: {len(measured)}."]
+    result.extend(f"{' / '.join(key)} took {ratio:.3f} times the base time "
+                  f"(limit {MAX_RETRY_RATIO:g})." for key, ratio in sorted(ratios.items())
+                  if ratio <= MAX_RETRY_RATIO)
+    result.extend(errors)
     print("\n".join(result), flush=True)
     if summary_path := os.getenv("GITHUB_STEP_SUMMARY"):
         with Path(summary_path).open("a", encoding="utf-8") as step_summary:
@@ -200,6 +282,14 @@ def main() -> int:
             "parse / short limit increased from 100 to 101 ns.",
             "scan / short lost its timing limit.",
         ]
+        key = ("parse", "short")
+        assert retry_keys(relaxed, limits, limits) == {key}
+        assert not retry_keys(relaxed, {key: 99}, limits)
+        assert not retry_keys(relaxed, relaxed, {})
+        assert not timing_errors(relaxed, {key: 100}, {key: 100}, {key: 1.25})
+        assert timing_errors(relaxed, {key: 100}, {key: 100}, {key: 1.26}) == [
+            "parse / short took 1.260 times the base time (limit 1.25)."
+        ]
         for rows in ([], ["parse,short,nan"], ["parse,short,1", "parse,short,2"]):
             try:
                 parse_timings(rows)
@@ -221,7 +311,7 @@ def main() -> int:
     coverage_passed = report()
     try:
         timings_passed = check_timings()
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
         print(f"Cannot check function timings. {error}", file=sys.stderr)
         timings_passed = False
     return tests.returncode or int(not (coverage_passed and timings_passed))
