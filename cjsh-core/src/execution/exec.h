@@ -132,6 +132,11 @@ struct CommandOutput {
     std::string error_output;
 };
 
+// Run one builtin in this process with stdout captured, instead of in a forked child.
+// The caller must know that the builtin writes only a small, bounded amount of output
+// and changes no shell state. Returns nullopt, with nothing run, when capture fails.
+std::optional<CommandOutput> run_builtin_with_stdout_capture(const std::vector<std::string>& args);
+
 CommandOutput execute_with_stdout_capture(const std::function<int()>& child_executor,
                                           bool suppress_stderr = true);
 

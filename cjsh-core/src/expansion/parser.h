@@ -89,6 +89,8 @@ struct Command {
     // Expand a downstream stage after its child connects the pipeline input.
     std::function<int(Command&)> prepare_in_child;
     bool subshell_job = false;
+    // The stage is a ( ... ) subshell: a forked stage child can run it without another fork.
+    bool subshell_stage = false;
     size_t source_line = 0;
     bool background = false;
     bool auto_background_on_stop = false;

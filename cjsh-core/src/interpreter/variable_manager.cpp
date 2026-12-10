@@ -81,7 +81,7 @@ void VariableManager::pop_scope() {
     if (!saved_env_stack.empty()) {
         for (const auto& [var_name, old_value] : saved_env_stack.back()) {
             if (old_value) {
-                (void)setenv(var_name.c_str(), old_value->c_str(), 1);
+                (void)cjsh_env::set_process_env(var_name.c_str(), old_value->c_str(), 1);
             } else {
                 (void)unsetenv(var_name.c_str());
             }
@@ -550,7 +550,7 @@ bool VariableManager::unset_local_variable(const std::string& name) {
                                       [&](const auto& entry) { return entry.first == name; });
     if (binding != saved.end()) {
         if (binding->second) {
-            (void)setenv(name.c_str(), binding->second->c_str(), 1);
+            (void)cjsh_env::set_process_env(name.c_str(), binding->second->c_str(), 1);
         } else {
             (void)unsetenv(name.c_str());
         }
@@ -1119,7 +1119,7 @@ bool VariableManager::assign_scalar_value(const std::string& name, const std::st
         assign_string_value(*scalar, value, append);
         const auto& exported = exported_locals_stack[frame];
         if (std::find(exported.begin(), exported.end(), name) != exported.end()) {
-            (void)setenv(name.c_str(), scalar->c_str(), 1);
+            (void)cjsh_env::set_process_env(name.c_str(), scalar->c_str(), 1);
         }
         return true;
     }
@@ -1221,7 +1221,8 @@ VariableManager::VariableLookup VariableManager::lookup_global_scalar(const std:
         }
     }
     // Raw getenv here: variable manager mirrors process env.
-    const char* value = getenv(name.c_str());
+    const char* value =
+        cjsh_env::process_env_may_have(name) ? getenv(name.c_str()) : nullptr;
     return {include_value && value != nullptr ? value : "", value != nullptr};
 }
 

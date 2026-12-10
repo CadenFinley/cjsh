@@ -172,7 +172,7 @@ int export_command(const std::vector<std::string>& args, Shell* shell) {
             const auto& value = operand.value;
             env_vars[name] = value;
 
-            (void)setenv(name.c_str(), value.c_str(), 1);
+            (void)cjsh_env::set_process_env(name.c_str(), value.c_str(), 1);
         } else {
             std::string var_value;
             bool is_local = false;
@@ -189,7 +189,7 @@ int export_command(const std::vector<std::string>& args, Shell* shell) {
             if (!is_local) {
                 env_vars[name] = var_value;
             }
-            (void)setenv(name.c_str(), var_value.c_str(), 1);
+            (void)cjsh_env::set_process_env(name.c_str(), var_value.c_str(), 1);
         }
         cjsh_env::sync_parser_env_var(shell, name);
     }

@@ -106,6 +106,11 @@ void sync_env_vars_from_system(Shell& shell);
 std::unordered_map<std::string, std::string>& env_vars();
 void sync_parser_env_var(Shell* shell, const std::string& name);
 void mirror_set_to_process_env(const std::string& name, const std::string& value);
+// Call this instead of setenv: it records the name for process_env_may_have.
+int set_process_env(const char* name, const char* value, int overwrite);
+// False when NAME was never in the process environment, so getenv(NAME) is null.
+// True means only that getenv may find it.
+bool process_env_may_have(const std::string& name);
 void mirror_unset_from_process_env(const std::string& name);
 void mark_exported(const std::string& name);
 std::vector<std::string> exported_variable_names();

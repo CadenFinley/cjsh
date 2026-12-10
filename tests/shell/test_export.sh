@@ -197,6 +197,15 @@ EOF
     fi
 done
 
+# An assignment updates a name that is in the process environment, whether it was
+# inherited or placed there by export or declare -x. Other names stay private.
+OUTPUT=$(CJSH_INHERITED=old "$CJSH_PATH" -c 'CJSH_INHERITED=new; CJSH_PRIVATE=1; export CJSH_LATE=a; CJSH_LATE=b; unset CJSH_LATE; CJSH_LATE=c; declare -x CJSH_DECL=d; CJSH_DECL=e; /bin/sh -c "printf %s:%s:%s:%s \"\$CJSH_INHERITED\" \"\${CJSH_PRIVATE-unset}\" \"\${CJSH_LATE-unset}\" \"\$CJSH_DECL\""' 2>&1)
+if [ "$OUTPUT" = "new:unset:unset:e" ]; then
+    pass_test "assignments update only names in the process environment"
+else
+    fail_test "process environment mirror (got '$OUTPUT')"
+fi
+
 echo ""
 echo "Export Tests Summary:"
 echo "Passed: $TESTS_PASSED"

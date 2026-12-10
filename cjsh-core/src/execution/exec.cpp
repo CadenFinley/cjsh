@@ -2007,6 +2007,9 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                         shell ? shell->get_interpreter() : nullptr;
 
                     if (cmd.tree_action) {
+                        if (cmd.subshell_stage && interpreter) {
+                            interpreter->run_next_subshell_in_place();
+                        }
                         finish_shell_child(cmd.tree_action());
                     }
                     if (interpreter && interpreter->has_function(cmd.args[0])) {
@@ -2604,6 +2607,58 @@ pid_t wait_for_child(pid_t pid, int* status) {
             return waited;
         }
     }
+}
+
+std::optional<CommandOutput> run_builtin_with_stdout_capture(const std::vector<std::string>& args) {
+    Built_ins* builtins = shell ? shell->get_builtins() : nullptr;
+    if (builtins == nullptr || args.empty()) {
+        return std::nullopt;
+    }
+    int pipefd[2];
+    if (cjsh_filesystem::create_pipe_cloexec(pipefd).is_error()) {
+        return std::nullopt;
+    }
+    const int saved_stdout = fcntl(STDOUT_FILENO, F_DUPFD_CLOEXEC, 10);
+    if (saved_stdout < 0) {
+        cjsh_filesystem::close_pipe(pipefd);
+        return std::nullopt;
+    }
+    flush_standard_streams_before_fork();
+    if (dup2(pipefd[1], STDOUT_FILENO) < 0) {
+        cjsh_filesystem::safe_close(saved_stdout);
+        cjsh_filesystem::close_pipe(pipefd);
+        return std::nullopt;
+    }
+    cjsh_filesystem::safe_close(pipefd[1]);
+
+    const auto restore_stdout = [&] {
+        flush_standard_streams_before_fork();
+        (void)dup2(saved_stdout, STDOUT_FILENO);
+        cjsh_filesystem::safe_close(saved_stdout);
+    };
+    int status = 1;
+    try {
+        status = builtins->builtin_command(args);
+    } catch (...) {
+        restore_stdout();
+        cjsh_filesystem::safe_close(pipefd[0]);
+        throw;
+    }
+    restore_stdout();
+
+    // every write end is closed now, so the read ends at end of file.
+    CommandOutput result{"", status, true, ""};
+    char buffer[4096];
+    for (;;) {
+        const ssize_t bytes_read = read(pipefd[0], buffer, sizeof(buffer));
+        if (bytes_read > 0) {
+            result.output.append(buffer, static_cast<size_t>(bytes_read));
+        } else if (bytes_read == 0 || errno != EINTR) {
+            break;
+        }
+    }
+    cjsh_filesystem::safe_close(pipefd[0]);
+    return result;
 }
 
 CommandOutput execute_with_stdout_capture(const std::function<int()>& child_executor,

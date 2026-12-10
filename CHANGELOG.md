@@ -39,6 +39,14 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ## [Unreleased]
 
+### Changed
+
+- Run small `$(echo ...)` and `$(printf ...)` substitutions in the shell process instead of a forked child. Backquote substitutions still fork.
+- Run a background or pipeline `( ... )` stage in its own forked child. It no longer forks a second time.
+- Load only the `LC_CTYPE`, `LC_COLLATE`, `LC_NUMERIC`, and `LC_TIME` locale categories at startup.
+- Match ASCII text against `case` and other patterns without `fnmatch` in a UTF-8 locale when the pattern has no bracket expression.
+- Skip the process environment scan on assignment to a name that was never in the environment.
+
 ## [2.0.3] - 2026-12-09
 
 ### Fixed

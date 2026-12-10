@@ -434,7 +434,7 @@ void apply_export_attribute(const std::string& name, AttributeAction action, boo
     if (local_scope && interpreter != nullptr) {
         value = interpreter->get_variable_value(name);
         interpreter->mark_local_as_exported(name);
-        (void)setenv(name.c_str(), value.c_str(), 1);
+        (void)cjsh_env::set_process_env(name.c_str(), value.c_str(), 1);
         return;
     }
 
@@ -447,7 +447,7 @@ void apply_export_attribute(const std::string& name, AttributeAction action, boo
     }
 
     env_map[name] = value;
-    (void)setenv(name.c_str(), value.c_str(), 1);
+    (void)cjsh_env::set_process_env(name.c_str(), value.c_str(), 1);
     if (shell != nullptr) {
         cjsh_env::sync_parser_env_var(shell, name);
     }

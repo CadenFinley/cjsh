@@ -97,7 +97,7 @@ void set_shell_dialect(ShellDialect dialect) {
                                                      *saved_posixly_correct_variable);
         }
         if (saved_posixly_correct) {
-            (void)setenv("POSIXLY_CORRECT", saved_posixly_correct->c_str(), 1);
+            (void)cjsh_env::set_process_env("POSIXLY_CORRECT", saved_posixly_correct->c_str(), 1);
         } else {
             (void)unsetenv("POSIXLY_CORRECT");
         }
@@ -113,7 +113,7 @@ void set_shell_dialect(ShellDialect dialect) {
             cjsh_env::shell_variable_is_set("POSIXLY_CORRECT")
                 ? std::optional<std::string>(cjsh_env::get_shell_variable_value("POSIXLY_CORRECT"))
                 : std::nullopt;
-        (void)setenv("POSIXLY_CORRECT", "1", 1);
+        (void)cjsh_env::set_process_env("POSIXLY_CORRECT", "1", 1);
         (void)cjsh_env::set_shell_variable_value("POSIXLY_CORRECT", "1");
     }
     current_dialect.store(dialect, std::memory_order_relaxed);

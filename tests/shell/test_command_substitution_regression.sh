@@ -546,4 +546,39 @@ else
   echo "PASS: command substitution child ends with its parent"
 fi
 
+# Small $(echo ...) and $(printf ...) bodies run without a fork. Backquotes keep
+# the forked path, so the two forms must give the same output and status.
+INLINE_SCRIPT='x="a  b"; n=5; set -- p1
+for body in "echo hi" "echo \"\$x\"" "echo -n \"\$x\"" "printf \"%s|\" \"\$x\" b" "printf \"%d\" zz" "printf" "echo \"\$1\"" "echo \"\$UNSET\""; do
+  eval "a=\$($body) 2>/dev/null; sa=\$?"
+  eval "b=\`$body\` 2>/dev/null; sb=\$?"
+  [ "$a/$sa" = "$b/$sb" ] || echo "mismatch: $body: [$a/$sa] [$b/$sb]"
+done
+echo done'
+INLINE_RESULT=$("$CJSH_PATH" -c "$INLINE_SCRIPT" 2>&1)
+if [ "$INLINE_RESULT" != "done" ]; then
+  echo "FAIL: in-process echo/printf substitution differs from forked path (got: $INLINE_RESULT)"
+  exit 1
+else
+  echo "PASS: in-process echo/printf substitution matches forked path"
+fi
+
+INLINE_STATE=$("$CJSH_PATH" -c 'v=0; x=$(printf -v v "%s" 9); y=$(echo "${z:=set}"); echo() { printf "F:%s" "$1"; }; w=$(echo q); printf "%s %s %s\n" "$v" "${z-unset}" "$w"' 2>&1)
+if [ "$INLINE_STATE" != "0 unset F:q" ]; then
+  echo "FAIL: command substitution changed parent state or skipped a function (got: $INLINE_STATE)"
+  exit 1
+else
+  echo "PASS: command substitution keeps parent state and honors functions"
+fi
+
+# A ( ... ) stage in a forked job or pipeline runs in that child without a second fork.
+SUBSHELL_STAGE=$("$CJSH_PATH" -c '(exit 3) & wait $!; s=$?; a=1; (a=2; echo "in:$a") | cat; echo "$s $a"' 2>&1)
+if [ "$SUBSHELL_STAGE" != "in:2
+3 1" ]; then
+  echo "FAIL: background or pipeline subshell stage (got: $SUBSHELL_STAGE)"
+  exit 1
+else
+  echo "PASS: background and pipeline subshell stages"
+fi
+
 exit 0

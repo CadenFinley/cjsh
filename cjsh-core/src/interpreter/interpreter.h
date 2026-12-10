@@ -50,6 +50,12 @@ class ShellScriptInterpreter {
    public:
     static constexpr int exit_command_not_found = 127;
 
+    // A forked stage child calls this just before it runs a ( ... ) stage, so the
+    // child itself becomes the subshell instead of forking again.
+    void run_next_subshell_in_place() {
+        run_next_subshell_in_place_ = true;
+    }
+
     ShellScriptInterpreter();
     ~ShellScriptInterpreter();
 
@@ -227,6 +233,11 @@ class ShellScriptInterpreter {
     int execute_conditional(const std::vector<syntax::Word>& words, std::string_view source);
     int execute_compound(const syntax::Command& command, std::string_view source, size_t line);
     int execute_subshell_body(cjsh::FunctionRef<int()> body, bool job_child);
+    // Run a tiny $(echo ...) or $(printf ...) in this process instead of a forked child.
+    // Returns false, having run nothing, unless the body is provably free of side effects.
+    bool try_inline_substitution(const syntax::List& body, std::string_view source,
+                                 std::string& output, int& status);
+    bool run_next_subshell_in_place_ = false;
     // Expand word parts after begin without field splitting or pathname expansion.
     // Return false when the tree does not support a part.
     std::string expand_match_word(const syntax::Word& word, std::string_view source, bool pattern,

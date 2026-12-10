@@ -978,6 +978,7 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                 prepared.original_text =
                     source.substr(stage.span.begin, stage.span.end - stage.span.begin);
                 prepared.subshell_job = shell->is_job_control_enabled();
+                prepared.subshell_stage = true;
                 prepared.tree_action = [this, &stage, source, stage_line,
                                         job = prepared.subshell_job] {
                     return execute_subshell_body(
@@ -2453,6 +2454,138 @@ std::string ShellScriptInterpreter::expand_parameter_operand(
     return result;
 }
 
+namespace {
+
+bool inline_safe_literal(std::string_view text) {
+    return !text.empty() && std::all_of(text.begin(), text.end(), [](char c) {
+               return std::isalnum(static_cast<unsigned char>(c)) != 0 ||
+                      std::string_view("_./:,@%+=-").find(c) != std::string_view::npos;
+           });
+}
+
+bool inline_safe_quoted_text(std::string_view text) {
+    return text.find_first_of("\\$`!\"") == std::string_view::npos;
+}
+
+bool inline_identifier(std::string_view name) {
+    return !name.empty() && (std::isalpha(static_cast<unsigned char>(name[0])) != 0 || name[0] == '_') &&
+           std::all_of(name.begin(), name.end(), [](char c) {
+               return std::isalnum(static_cast<unsigned char>(c)) != 0 || c == '_';
+           });
+}
+
+}  // namespace
+
+// shortcut: only literal words and quoted "$name" of a set variable, for echo and printf with
+// at most 200 bytes of arguments. Widen it only with a test that compares it to the forked path.
+bool ShellScriptInterpreter::try_inline_substitution(const syntax::List& body,
+                                                     std::string_view source, std::string& output,
+                                                     int& status) {
+    if (body.items.size() != 1 || shell->get_shell_option(ShellOption::Xtrace) ||
+        shell->get_shell_option(ShellOption::Noexec)) {
+        return false;
+    }
+    const auto& item = body.items.front();
+    if (item.background || item.and_or.pipelines.size() != 1) {
+        return false;
+    }
+    const auto& pipeline = item.and_or.pipelines.front();
+    if (pipeline.negated || pipeline.timed || pipeline.commands.size() != 1 ||
+        pipeline.auto_background != syntax::AutoBackground::None) {
+        return false;
+    }
+    const auto& command = pipeline.commands.front();
+    if (command.kind != syntax::CommandKind::Simple || !command.assignments.empty() ||
+        !command.redirections.empty() || command.words.empty() || command.words.size() > 8) {
+        return false;
+    }
+
+    std::vector<std::string> args;
+    size_t total = 0;
+    for (const auto& word : command.words) {
+        std::string text;
+        for (const auto& part : word.parts) {
+            const std::string_view raw = source.substr(part.span.begin, part.span.end - part.span.begin);
+            if (part.kind == syntax::WordPartKind::Literal) {
+                if (!inline_safe_literal(raw)) {
+                    return false;
+                }
+                text += raw;
+            } else if (part.kind == syntax::WordPartKind::SingleQuoted) {
+                if (raw.size() < 2 || raw.front() != '\'' || raw.back() != '\'') {
+                    return false;
+                }
+                text += raw.substr(1, raw.size() - 2);
+            } else if (part.kind == syntax::WordPartKind::DoubleQuoted) {
+                if (raw.size() < 2 || raw.front() != '"' || raw.back() != '"') {
+                    return false;
+                }
+                size_t pos = part.span.begin + 1;
+                const size_t end = part.span.end - 1;
+                for (const auto& child : part.parts()) {
+                    if (child.kind != syntax::WordPartKind::Parameter || !child.parts().empty() ||
+                        child.span.begin < pos || child.span.end > end) {
+                        return false;
+                    }
+                    const std::string_view gap = source.substr(pos, child.span.begin - pos);
+                    if (!inline_safe_quoted_text(gap)) {
+                        return false;
+                    }
+                    text += gap;
+                    std::string_view name =
+                        source.substr(child.span.begin, child.span.end - child.span.begin);
+                    if (name.size() > 3 && name[1] == '{' && name.back() == '}') {
+                        name = name.substr(2, name.size() - 3);
+                    } else if (name.size() > 1) {
+                        name.remove_prefix(1);
+                    }
+                    if (!inline_identifier(name) || name == "_" || is_bash_dynamic_variable(name) ||
+                        !variable_manager.variable_is_set(std::string(name))) {
+                        return false;
+                    }
+                    text += expand_parameter_expression(std::string(name));
+                    pos = child.span.end;
+                }
+                const std::string_view tail = source.substr(pos, end - pos);
+                if (!inline_safe_quoted_text(tail)) {
+                    return false;
+                }
+                text += tail;
+            } else {
+                return false;
+            }
+        }
+        total += text.size();
+        args.push_back(std::move(text));
+    }
+    if (total > 200) {
+        return false;
+    }
+    const std::string& name = args.front();
+    if ((name != "echo" && name != "printf") || has_function(name) ||
+        shell->get_aliases().count(name) != 0) {
+        return false;
+    }
+    if (name == "printf") {
+        // -v assigns a variable, and a width or digit in the format can grow the output.
+        for (size_t i = 1; i < args.size(); ++i) {
+            if (args[i] == "-v") {
+                return false;
+            }
+        }
+        if (args.size() > 1 && args[1].find_first_of("0123456789*") != std::string::npos) {
+            return false;
+        }
+    }
+    auto captured = exec_utils::run_builtin_with_stdout_capture(args);
+    if (!captured) {
+        return false;
+    }
+    output = std::move(captured->output);
+    status = captured->exit_code;
+    return true;
+}
+
 bool ShellScriptInterpreter::expand_value_part(const syntax::WordPart& part,
                                                std::string_view source, bool quoted,
                                                std::string& out) {
@@ -2593,7 +2726,12 @@ bool ShellScriptInterpreter::expand_value_part(const syntax::WordPart& part,
             const std::string_view body_source = backquote ? substitution->text : source;
             const size_t body_begin = backquote ? 0 : part.span.begin;
             const size_t active_line = ActiveLineScope::line_at(source, part.span.begin);
-            auto captured = exec_utils::execute_with_stdout_capture(
+            exec_utils::CommandOutput captured{"", -1, false, ""};
+            if (!backquote && try_inline_substitution(*substitution->body, source, captured.output,
+                                                      captured.exit_code)) {
+                captured.success = true;
+            } else {
+                captured = exec_utils::execute_with_stdout_capture(
                 [&] {
                     runtime_aliases = true;
                     shell->set_shell_option(ShellOption::Verbose, false);
@@ -2610,6 +2748,7 @@ bool ShellScriptInterpreter::expand_value_part(const syntax::WordPart& part,
                     return read_exit_code_or(status);
                 },
                 false);
+            }
             check_expansion_signals();
             const int status = captured.exit_code < 0 ? 1 : captured.exit_code;
             pending_assignment_exit_status = status;
@@ -2633,6 +2772,17 @@ bool ShellScriptInterpreter::expand_value_part(const syntax::WordPart& part,
 std::string ShellScriptInterpreter::expand_match_word(const syntax::Word& word,
                                                       std::string_view source, bool pattern,
                                                       bool expand_tilde) {
+    // A lone unquoted literal, such as a case pattern, expands to its own text.
+    if (word.parts.size() == 1 && word.parts.front().kind == syntax::WordPartKind::Literal &&
+        &word.parts.front() != skipped_part_) {
+        const auto& part = word.parts.front();
+        const std::string_view text =
+            source.substr(part.span.begin, part.span.end - part.span.begin);
+        if ((!expand_tilde || text.empty() || text.front() != '~') &&
+            text.find_first_of("'\"") == std::string_view::npos) {
+            return std::string(text);
+        }
+    }
     std::string result;
     const auto append = [&](const std::string& value, bool quoted) {
         bool escaped = false;

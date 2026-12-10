@@ -471,12 +471,23 @@ bool PatternMatcher::can_match_substitution(const std::string& pattern) {
 bool PatternMatcher::matches_pattern(const std::string& text, const std::string& pattern,
                                      bool top_level_alternatives) const {
     const auto& compiled = compiled_pattern_for(pattern, top_level_alternatives);
+    // In a multibyte locale, nonzero ASCII bytes are whole characters, so the byte
+    // matcher agrees with fnmatch when the pattern has no locale-sensitive bracket.
+    const bool multibyte = MB_CUR_MAX > 1;
+    const bool ascii_text = multibyte && std::all_of(text.begin(), text.end(), [](char ch) {
+                                return ch != '\0' && static_cast<unsigned char>(ch) < 128;
+                            });
     for (const auto& alternative : compiled.alternatives) {
         const bool has_extended_group = std::any_of(
             alternative.begin(), alternative.end(),
             [](const PatternNode& node) { return node.kind == PatternNodeKind::ExtendedGroup; });
         if (!has_extended_group) {
-            if (MB_CUR_MAX > 1) {
+            const bool byte_match =
+                ascii_text && std::none_of(alternative.begin(), alternative.end(),
+                                           [](const PatternNode& node) {
+                                               return node.kind == PatternNodeKind::CharacterClass;
+                                           });
+            if (multibyte && !byte_match) {
                 std::string locale_pattern;
                 for (const auto& node : alternative) {
                     switch (node.kind) {

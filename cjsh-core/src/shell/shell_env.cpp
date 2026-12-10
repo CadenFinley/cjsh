@@ -149,6 +149,20 @@ inline char** cjsh_environ() {
 }
 #endif
 
+// Every name that was in the process environment at startup or later passed to
+// set_process_env. It only grows, so a name outside it is not in the environment.
+std::unordered_set<std::string>& process_env_names() {
+    static std::unordered_set<std::string> names = [] {
+        std::unordered_set<std::string> initial;
+        for (char** env = cjsh_environ(); *env != nullptr; ++env) {
+            const std::string_view entry(*env);
+            (void)initial.emplace(entry.substr(0, entry.find('=')));
+        }
+        return initial;
+    }();
+    return names;
+}
+
 std::unordered_map<std::string, std::string> g_env_vars;
 bool g_exit_flag = false;
 // signal handling reads startup state, so keep it separate from ordinary shell flags.
@@ -234,18 +248,18 @@ void setup_environment_variables(const char* argv0) {
         shell_value = "cjsh";
     }
 
-    (void)setenv("SHELL", shell_value.c_str(), 1);
-    (void)setenv("_", shell_value.c_str(), 1);
+    (void)cjsh_env::set_process_env("SHELL", shell_value.c_str(), 1);
+    (void)cjsh_env::set_process_env("_", shell_value.c_str(), 1);
 
     const std::string parent_pid = std::to_string(getppid());
     if (getenv("PPID") != nullptr) {
-        (void)setenv("PPID", parent_pid.c_str(), 1);
+        (void)cjsh_env::set_process_env("PPID", parent_pid.c_str(), 1);
     } else {
         env_vars().insert_or_assign("PPID", parent_pid);
     }
     // POSIX: OPTIND is 1 when the shell starts, whatever the environment held.
     if (getenv("OPTIND") != nullptr) {
-        (void)setenv("OPTIND", "1", 1);
+        (void)cjsh_env::set_process_env("OPTIND", "1", 1);
     } else {
         env_vars().insert_or_assign("OPTIND", "1");
     }
@@ -262,7 +276,7 @@ void setup_environment_variables(const char* argv0) {
             pw, shell ? shell->get_builtins()->get_current_directory() : std::string{});
 
         for (const auto& [name, value] : env_vars) {
-            (void)setenv(name.c_str(), value.c_str(), 1);
+            (void)cjsh_env::set_process_env(name.c_str(), value.c_str(), 1);
         }
     }
 }
@@ -375,15 +389,44 @@ std::string quote_shell_value(const std::string& value) {
     return result + "'";
 }
 
+int set_process_env(const char* name, const char* value, int overwrite) {
+    (void)process_env_names().emplace(name);
+    return setenv(name, value, overwrite);
+}
+
+bool process_env_may_have(const std::string& name) {
+    auto& names = process_env_names();
+    if (names.count(name) != 0) {
+        return true;
+    }
+    // Code that calls setenv directly adds an entry, so a longer environment
+    // can hold a name that the set has not seen. Record the new names.
+    static size_t seen_length = 0;
+    size_t length = 0;
+    for (char** env = cjsh_environ(); *env != nullptr; ++env) {
+        ++length;
+    }
+    if (length == seen_length) {
+        return false;
+    }
+    seen_length = length;
+    for (char** env = cjsh_environ(); *env != nullptr; ++env) {
+        const std::string_view entry(*env);
+        (void)names.emplace(entry.substr(0, entry.find('=')));
+    }
+    return names.count(name) != 0;
+}
+
 // Preserve inherited and explicit exports. Allexport also exports new assignments.
 void mirror_set_to_process_env(const std::string& name, const std::string& value) {
     if (is_valid_env_name(name) &&
-        (getenv(name.c_str()) != nullptr || exported_names.count(name) != 0 ||
-         (shell && shell->get_shell_option(ShellOption::Allexport)))) {
+        (exported_names.count(name) != 0 ||
+         (shell && shell->get_shell_option(ShellOption::Allexport)) ||
+         (process_env_may_have(name) && getenv(name.c_str()) != nullptr))) {
         exported_names.insert(name);
-        (void)setenv(name.c_str(), value.c_str(), 1);
+        (void)cjsh_env::set_process_env(name.c_str(), value.c_str(), 1);
     } else if (!config::is_posix_mode() && is_process_mirrored_shell_var(name)) {
-        (void)setenv(name.c_str(), value.c_str(), 1);
+        (void)cjsh_env::set_process_env(name.c_str(), value.c_str(), 1);
     }
 }
 
@@ -491,7 +534,7 @@ void setup_path_variables(const std::string& paths_file, const std::string& path
     if (paths.empty()) {
         append_paths("/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin");
     }
-    (void)setenv("PATH", string_utils::join_strings(paths, ":").c_str(), 1);
+    (void)cjsh_env::set_process_env("PATH", string_utils::join_strings(paths, ":").c_str(), 1);
 }
 
 namespace {
@@ -518,7 +561,7 @@ std::vector<std::pair<std::string, std::string>> setup_user_system_vars(
         home_value = current_home;
     } else if (pw != nullptr) {
         home_value = std::string(pw->pw_dir);
-        (void)setenv("HOME", home_value.c_str(), 1);
+        (void)cjsh_env::set_process_env("HOME", home_value.c_str(), 1);
     }
     (void)env_vars.emplace_back("HOME", home_value);
 
@@ -542,7 +585,7 @@ std::vector<std::pair<std::string, std::string>> setup_user_system_vars(
         }
     }
 
-    (void)setenv("PWD", current_path.c_str(), 1);
+    (void)cjsh_env::set_process_env("PWD", current_path.c_str(), 1);
     if (getenv("IFS") != nullptr) {
         (void)env_vars.emplace_back("IFS", " \t\n");
     } else {
@@ -560,7 +603,7 @@ std::vector<std::pair<std::string, std::string>> setup_user_system_vars(
         }
     }
     std::string shlvl_str = std::to_string(shlvl);
-    (void)setenv("SHLVL", shlvl_str.c_str(), 1);
+    (void)cjsh_env::set_process_env("SHLVL", shlvl_str.c_str(), 1);
 
     pipeline_status_utils::set_last_status_env(0);
 
@@ -574,18 +617,18 @@ std::vector<std::pair<std::string, std::string>> setup_user_system_vars(
     constexpr const char* legacy_default_ps1 = "\\S  [color=#5fd7ff]\\W[/color] \\g";
     if (inherited_ps1 == nullptr || std::strcmp(inherited_ps1, legacy_default_ps1) == 0) {
         std::string default_ps1 = prompt::default_primary_prompt_template();
-        (void)setenv("PS1", default_ps1.c_str(), 1);
+        (void)cjsh_env::set_process_env("PS1", default_ps1.c_str(), 1);
     }
 
     // only absent secondary and trace prompts get defaults; explicit empty values
     // must remain empty, just as a custom primary prompt is preserved.
     if (getenv("PS2") == nullptr) {
         std::string default_ps2 = prompt::default_secondary_prompt_template();
-        (void)setenv("PS2", default_ps2.c_str(), 1);
+        (void)cjsh_env::set_process_env("PS2", default_ps2.c_str(), 1);
     }
 
     if (getenv("PS4") == nullptr) {
-        (void)setenv("PS4", "+ ", 1);
+        (void)cjsh_env::set_process_env("PS4", "+ ", 1);
     }
 
     return env_vars;
@@ -648,7 +691,7 @@ PreparedCommand prepare_command(std::vector<std::string> args) {
 void apply_env_assignments(
     const std::vector<std::pair<std::string, std::string>>& env_assignments) {
     for (const auto& env : env_assignments) {
-        (void)setenv(env.first.c_str(), env.second.c_str(), 1);
+        (void)cjsh_env::set_process_env(env.first.c_str(), env.second.c_str(), 1);
     }
 }
 
@@ -771,7 +814,7 @@ TemporaryEnvAssignmentScope::TemporaryEnvAssignmentScope(
     }
     for (const auto& [name, value] : assignments) {
         g_env_vars[name] = value;
-        (void)setenv(name.c_str(), value.c_str(), 1);
+        (void)cjsh_env::set_process_env(name.c_str(), value.c_str(), 1);
         sync_parser_env_var(shell_, name);
     }
 }
@@ -781,7 +824,7 @@ TemporaryEnvAssignmentScope::TemporaryEnvAssignmentScope(
 TemporaryEnvAssignmentScope::~TemporaryEnvAssignmentScope() {
     for (auto it = backups_.rbegin(); it != backups_.rend(); ++it) {
         if (it->process_value) {
-            (void)setenv(it->name.c_str(), it->process_value->c_str(), 1);
+            (void)cjsh_env::set_process_env(it->name.c_str(), it->process_value->c_str(), 1);
         } else {
             (void)unsetenv(it->name.c_str());
         }
@@ -868,14 +911,14 @@ ReplacementShellLevel::ReplacementShellLevel() {
         was_set = true;
         int level = 0;
         if (numeric_utils::parse_int_strict(previous, level) && level > 0) {
-            (void)setenv("SHLVL", std::to_string(level - 1).c_str(), 1);
+            (void)cjsh_env::set_process_env("SHLVL", std::to_string(level - 1).c_str(), 1);
         }
     }
 }
 
 ReplacementShellLevel::~ReplacementShellLevel() {
     if (was_set) {
-        (void)setenv("SHLVL", previous.c_str(), 1);
+        (void)cjsh_env::set_process_env("SHLVL", previous.c_str(), 1);
     } else {
         (void)unsetenv("SHLVL");
     }

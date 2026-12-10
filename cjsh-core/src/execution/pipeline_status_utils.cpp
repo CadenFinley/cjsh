@@ -76,8 +76,10 @@ void apply_execution_status_env(int status_code, Exec* executor) {
         return;
     }
 
-    static thread_local std::vector<int> cached_statuses;
-    static thread_local std::string pipe_status_str;
+    // Only the main thread runs commands, so plain statics are enough here.
+    static std::vector<int> cached_statuses;
+    static std::string pipe_status_str;
+    static const std::string pipestatus_name = "PIPESTATUS";
     if (cached_statuses != pipeline_statuses) {
         pipe_status_str = build_status_string(pipeline_statuses);
         cached_statuses = pipeline_statuses;
@@ -85,9 +87,9 @@ void apply_execution_status_env(int status_code, Exec* executor) {
     // Repeated publication is common at nested execution boundaries. Check the
     // live binding too: scripts can overwrite or unset PIPESTATUS between calls.
     const auto& variables = cjsh_env::env_vars();
-    const auto current = variables.find("PIPESTATUS");
+    const auto current = variables.find(pipestatus_name);
     if (current == variables.end() || current->second != pipe_status_str) {
-        (void)cjsh_env::set_shell_variable_value("PIPESTATUS", pipe_status_str);
+        (void)cjsh_env::set_shell_variable_value(pipestatus_name, pipe_status_str);
     }
 }
 

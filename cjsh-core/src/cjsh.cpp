@@ -354,7 +354,11 @@ int run_cjsh(int argc, char* argv[]) {
 
     // adopt the environment's locale before constructing the shell so startup files
     // and later commands use its character classification and formatting rules.
-    (void)std::setlocale(LC_ALL, "");
+    // each category costs file reads at startup. LC_MESSAGES and LC_MONETARY have no
+    // reader in the shell, so leave them in the C locale.
+    for (const int category : {LC_CTYPE, LC_COLLATE, LC_NUMERIC, LC_TIME}) {
+        (void)std::setlocale(category, "");
+    }
     initialize_shell(argc, argv, parse_result);
     process_startup_files();
 
