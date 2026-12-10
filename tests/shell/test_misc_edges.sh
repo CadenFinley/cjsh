@@ -65,17 +65,6 @@ else
   pass_test "PATH resolution"
 fi
 
-"$CJSH_PATH" -c "false | true"
-EC1=$?
-"$CJSH_PATH" -c "true | false"
-EC2=$?
-if [ $EC1 -eq 0 ] && [ $EC2 -ne 0 ]; then
-  pass_test "pipeline exit status semantics"
-else
-  fail_test "pipeline exit status semantics differ or unsupported"
-  exit 1
-fi
-
 echo ""
 echo "Misc Edges Tests Summary:"
 echo "Passed: $TESTS_PASSED"

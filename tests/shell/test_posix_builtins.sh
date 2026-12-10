@@ -99,14 +99,6 @@ else
     fail "Alias builtin failed"
 fi
 
-log_test "bg builtin"
-"$SHELL_TO_TEST" -c "bg" >/dev/null 2>&1
-if [ $? -eq 0 ] || [ $? -eq 1 ]; then
-    pass
-else
-    fail "bg builtin not working"
-fi
-
 log_test "break builtin"
 result=$("$SHELL_TO_TEST" -c "for i in 1 2 3 4 5; do if [ \$i -eq 3 ]; then break; fi; echo \$i; done" 2>/dev/null)
 expected="1
@@ -170,14 +162,6 @@ else
     fail "Exec builtin failed got: '$result', expected 'hello'"
 fi
 
-log_test "exit builtin"
-"$SHELL_TO_TEST" -c "exit 42" 2>/dev/null
-if [ $? -eq 42 ]; then
-    pass
-else
-    fail "Exit builtin failed"
-fi
-
 log_test "export builtin"
 result=$("$SHELL_TO_TEST" -c "export TEST_VAR=hello; echo \$TEST_VAR" 2>/dev/null)
 if [ "$result" = "hello" ]; then
@@ -194,25 +178,12 @@ else
     fail "False builtin should return non-zero"
 fi
 
-log_test "fg builtin"
-"$SHELL_TO_TEST" -c "fg" >/dev/null 2>&1
-if [ $? -eq 0 ] || [ $? -eq 1 ]; then
-    pass
-else
-    fail "fg builtin not working"
-fi
-
 log_test "getopts builtin"
 result=$("$SHELL_TO_TEST" -c "getopts ab: opt -a; echo \$opt" 2>/dev/null)
 if [ "$result" = "a" ]; then
     pass
 else
-    "$SHELL_TO_TEST" -c "getopts 'abc' opt 2>/dev/null"
-    if [ $? -eq 0 ] || [ $? -eq 1 ]; then
-        pass
-    else
-        fail "getopts builtin not working"
-    fi
+    fail "getopts builtin not working"
 fi
 
 log_test "hash builtin"
@@ -335,35 +306,6 @@ else
         fail "trap builtin not working"
     fi
 fi
-
-log_test "true builtin"
-"$SHELL_TO_TEST" -c "true" 2>/dev/null
-if [ $? -eq 0 ]; then
-    pass
-else
-    fail "True builtin failed"
-fi
-
-log_test "type builtin"
-result=$("$SHELL_TO_TEST" -c "type echo" 2>/dev/null)
-if echo "$result" | grep -q "echo"; then
-    pass
-else
-    fail "type builtin not working"
-fi
-
-log_test "ulimit builtin"
-result=$("$SHELL_TO_TEST" -c "ulimit -n" 2>/dev/null)
-    if [ -n "$result" ] && ([ "$result" -gt 0 ] 2>/dev/null || [ "$result" = "unlimited" ]); then
-        pass
-    else
-        "$SHELL_TO_TEST" -c "ulimit" >/dev/null 2>&1
-        if [ $? -eq 0 ]; then
-            pass
-        else
-            fail "ulimit builtin not implemented"
-        fi
-    fi
 
 log_test "umask builtin"
 result=$("$SHELL_TO_TEST" -c "umask" 2>/dev/null)

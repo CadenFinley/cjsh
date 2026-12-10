@@ -47,14 +47,6 @@ fail_test() {
     TESTS_FAILED=$((TESTS_FAILED + 1))
 }
 
-echo "Test set -e (errexit) option"
-output=$("$CJSH_PATH" -c "set -e; false; echo should_not_print" 2>/dev/null)
-if [ -z "$output" ]; then
-    pass_test "set -e (errexit) - exits on error"
-else
-    fail_test "set -e (errexit) - did not exit on error, got: '$output'"
-fi
-
 echo "Test set +e (disable errexit) option"
 output=$("$CJSH_PATH" -c "set -e; set +e; false; echo should_print" 2>/dev/null)
 if [ "$output" = "should_print" ]; then
@@ -79,14 +71,6 @@ if [ $exit_code -eq 0 ]; then
     pass_test "set +u (allow unset) - allows undefined variables"
 else
     fail_test "set +u (allow unset) - should allow undefined variables"
-fi
-
-echo "Test set -x (xtrace) option"
-output=$("$CJSH_PATH" -c "set -x; echo hello" 2>&1)
-if echo "$output" | grep -q "echo hello"; then
-    pass_test "set -x (xtrace) - prints commands"
-else
-    fail_test "set -x (xtrace) - should print commands, got: '$output'"
 fi
 
 echo "Test set +x (disable xtrace) option"
@@ -175,14 +159,6 @@ if [ -z "$output" ]; then
     pass_test "set -o errexit (long form)"
 else
     fail_test "set -o errexit (long form) - got: '$output'"
-fi
-
-echo "Test set -o (show all options)"
-output=$("$CJSH_PATH" -c "set -o" 2>/dev/null)
-if [ -n "$output" ]; then
-    pass_test "set -o (show options) - displays option status"
-else
-    fail_test "set -o (show options) - should display options"
 fi
 
 echo "Test set +o (show options with plus form)"

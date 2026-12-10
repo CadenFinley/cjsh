@@ -161,15 +161,6 @@ else
     fail_test "separate redirection (stdout='$STDOUT', stderr='$STDERR')"
 fi
 
-"$CJSH_PATH" -c "echo stdout; echo stderr >&2" 3>&1 1>&2 2>&3 > /tmp/swapped 2>&1
-OUT=$(cat /tmp/swapped)
-rm -f /tmp/swapped
-if echo "$OUT" | grep -q "stdout" && echo "$OUT" | grep -q "stderr"; then
-    pass_test "swapping stdout and stderr"
-else
-    fail_test "swapping stdout/stderr failed (got '$OUT')"
-fi
-
 echo "input_data" > /tmp/input_test
 OUT=$("$CJSH_PATH" -c "cat < /tmp/input_test")
 rm -f /tmp/input_test

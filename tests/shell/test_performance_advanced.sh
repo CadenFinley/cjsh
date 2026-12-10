@@ -183,30 +183,6 @@ else
     fail_test "process creation test"
 fi
 
-echo "Testing variable expansion performance..."
-start_time=$(date +%s%N)
-"$CJSH_PATH" -c "TEST=hello; for i in 1 2 3 4 5; do echo \$TEST\$i; done" >/tmp/var_expand.out 2>&1
-end_time=$(date +%s%N)
-var_time=$((($end_time - $start_time) / 1000000))
-
-if [ $? -eq 0 ]; then
-    pass_test "variable expansion performance (${var_time}ms)"
-else
-    fail_test "variable expansion test"
-fi
-
-echo "Testing pipeline performance..."
-start_time=$(date +%s%N)
-"$CJSH_PATH" -c "seq 1 1000 | grep 5 | wc -l" >/tmp/pipeline_test.out 2>&1
-end_time=$(date +%s%N)
-pipeline_time=$((($end_time - $start_time) / 1000000))
-
-if [ $? -eq 0 ]; then
-    pass_test "pipeline performance (${pipeline_time}ms)"
-else
-    fail_test "pipeline performance"
-fi
-
 echo "Testing resource cleanup..."
 "$CJSH_PATH" -c "
     for i in \$(seq 1 100); do
@@ -260,7 +236,7 @@ else
 fi
 
 rm -f /tmp/large_output_test.out /tmp/concurrent_*.out /tmp/file_count.out
-rm -f /tmp/var_expand.out /tmp/pipeline_test.out /tmp/cleanup_test.out
+rm -f /tmp/cleanup_test.out
 rm -f /tmp/stress_test.out /tmp/long_running.out
 rm -rf /tmp/file_test
 

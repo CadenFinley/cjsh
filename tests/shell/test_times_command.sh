@@ -91,13 +91,6 @@ else
     fail_test "times exit status should be 0 (got $EXIT_CODE)"
 fi
 
-"$CJSH_PATH" -c "times arg1 arg2" >/dev/null 2>&1
-if [ $? -eq 0 ] || [ $? -eq 1 ]; then
-    pass_test "times handles arguments gracefully"
-else
-    fail_test "times unexpected behavior with arguments"
-fi
-
 OUT=$("$CJSH_PATH" -c "(times)")
 if [ $? -eq 0 ]; then
     pass_test "times works in subshell"

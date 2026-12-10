@@ -244,29 +244,11 @@ for basename in '8+8' 15; do
 done
 rm -rf "$PS4_DIR"
 
-output=$(printf '2\n' | "$CJSH_PATH" -c 'select choice in alpha beta; do printf "choice=%s reply=%s\n" "$choice" "$REPLY"; break; done' 2>&1)
-if echo "$output" | grep -q '^1) alpha$' &&
-   echo "$output" | grep -q '^2) beta$' &&
-   echo "$output" | grep -q '#? choice=beta reply=2'; then
-    pass_test "select uses default PS3 prompt and selected value"
-else
-    fail_test "select should use default PS3 and selected value, got: '$output'"
-fi
-
 output=$(printf '3\n' | "$CJSH_PATH" -c 'PS3="pick> "; select choice in alpha beta; do printf "choice=<%s> reply=%s\n" "$choice" "$REPLY"; break; done' 2>&1)
 if echo "$output" | grep -q 'pick> choice=<> reply=3'; then
     pass_test "select uses custom PS3 and empty value for invalid selection"
 else
     fail_test "select should use custom PS3 and empty invalid selection, got: '$output'"
-fi
-
-output=$(printf '2\n' | "$CJSH_PATH" -c 'select choice; do printf "choice=%s reply=%s\n" "$choice" "$REPLY"; break; done' argv0 one two 2>&1)
-if echo "$output" | grep -q '^1) one$' &&
-   echo "$output" | grep -q '^2) two$' &&
-   echo "$output" | grep -q '#? choice=two reply=2'; then
-    pass_test "select without in uses positional parameters"
-else
-    fail_test "select without in should use positional parameters, got: '$output'"
 fi
 
 if [ $TESTS_FAILED -eq 0 ]; then

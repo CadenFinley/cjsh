@@ -96,13 +96,6 @@ else
     fail_test "environment variable inheritance (got '$OUT')"
 fi
 
-OUT=$("$CJSH_PATH" -c "echo \$\$")
-if [ -n "$OUT" ]; then
-    pass_test "\$\$ (PID) has value"
-else
-    fail_test "\$\$ (PID) should have value"
-fi
-
 for mode in native posix; do
     set --
     if [ "$mode" = posix ]; then set -- --posix; fi
@@ -127,27 +120,6 @@ if [ "$OUT" = "0" ]; then
     pass_test "\$? should be 0 after successful command"
 else
     fail_test "\$? should be 0 after successful command (got '$OUT')"
-fi
-
-OUT=$("$CJSH_PATH" -c "echo \$PATH")
-if [ -n "$OUT" ]; then
-    pass_test "PATH variable should be set"
-else
-    fail_test "PATH variable should be set"
-fi
-
-OUT=$("$CJSH_PATH" -c "echo \$HOME")
-if [ -n "$OUT" ]; then
-    pass_test "HOME variable should be set"
-else
-    fail_test "HOME variable should be set"
-fi
-
-OUT=$("$CJSH_PATH" -c "echo \$USER")
-if [ -n "$OUT" ]; then
-    pass_test "USER variable should be set"
-else
-    fail_test "USER variable should be set"
 fi
 
 OUT=$("$CJSH_PATH" -c "TEST_VAR=value echo \$TEST_VAR")

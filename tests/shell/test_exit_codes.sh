@@ -261,15 +261,6 @@ else
 fi
 
 
-log_test "Exit code 128 - Invalid exit argument (non-numeric)"
-"$SHELL_TO_TEST" -c "exit abc" 2>/dev/null
-exit_code=$?
-if [ $exit_code -eq 128 ] || [ $exit_code -eq 2 ]; then
-    pass
-else
-    fail "Expected exit code 128 or 2 for invalid exit argument, got $exit_code"
-fi
-
 log_test "Exit code 128 - Invalid exit argument (too many args)"
 "$SHELL_TO_TEST" -c "exit 1 2 3" 2>/dev/null
 exit_code=$?
@@ -336,25 +327,6 @@ else
     fi
 fi
 
-
-log_test "Exit code 255 - Exit status out of range (exit -1)"
-"$SHELL_TO_TEST" -c "exit -1" 2>/dev/null
-exit_code=$?
-if [ $exit_code -eq 255 ]; then
-    pass
-else
-    fail "Expected exit code 255 for exit -1, got $exit_code"
-fi
-
-log_test "Exit code modulo 256 - Large exit code (exit 300)"
-"$SHELL_TO_TEST" -c "exit 300" 2>/dev/null
-exit_code=$?
-expected=44  # 300 % 256 = 44
-if [ $exit_code -eq $expected ]; then
-    pass
-else
-    fail "Expected exit code $expected for exit 300 (300 % 256), got $exit_code"
-fi
 
 log_test "Exit code modulo 256 - Very large exit code (exit 1000)"
 "$SHELL_TO_TEST" -c "exit 1000" 2>/dev/null

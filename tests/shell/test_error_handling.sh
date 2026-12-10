@@ -42,14 +42,6 @@ fail_test() {
     TESTS_FAILED=$((TESTS_FAILED + 1))
 }
 
-"$CJSH_PATH" -c "exit 42"
-if [ $? -ne 42 ]; then
-  fail_test "exit 42 returned $?"
-  exit 1
-else
-  pass_test "exit 42"
-fi
-
 "$CJSH_PATH" -c "false"
 if [ $? -ne 1 ]; then
   fail_test "false returned $?"

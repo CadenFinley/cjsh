@@ -315,13 +315,6 @@ else
     pass_test "printf format reuse"
 fi
 
-OUT=$("$CJSH_PATH" -c "printf '%q\n' test" 2>&1)
-if [ $? -eq 0 ] || [ $? -eq 1 ]; then
-    pass_test "printf invalid format specifier handled"
-else
-    fail_test "printf invalid format specifier not handled"
-fi
-
 OUT=$("$CJSH_PATH" -c "printf ''")
 if [ "$OUT" != "" ]; then
     fail_test "printf empty format string (got '$OUT')"

@@ -95,13 +95,6 @@ else
     fail_test "invalid redirection should error"
 fi
 
-"$CJSH_PATH" -c "touch /root/test_file" 2>/dev/null
-if [ $? -ne 0 ]; then
-    pass_test "permission denied should error"
-else
-    fail_test "permission test may have succeeded unexpectedly"
-fi
-
 OUT1=$("$CJSH_PATH" -c "echo \$(echo test)" 2>/dev/null)
 OUT2=$("$CJSH_PATH" -c "echo \$(echo \$(echo test))" 2>/dev/null)
 if [ "$OUT1" = "test" ] && [ "$OUT2" = "test" ]; then

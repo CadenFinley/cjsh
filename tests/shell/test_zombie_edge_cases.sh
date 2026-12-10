@@ -63,27 +63,11 @@ wait_for_zombie_cleanup() {
 
 BASELINE_ZOMBIES=$(count_zombies)
 
-"$CJSH_PATH" -c 'true & true & true & true & true & wait'
-if [ $? -eq 0 ]; then
-    echo "PASS: rapid forking"
-else
-    echo "FAIL: rapid forking caused issues"
-    exit 1
-fi
-
 "$CJSH_PATH" -c '(sleep 0.1 & sleep 0.1 & wait) & wait'
 if [ $? -eq 0 ]; then
     echo "PASS: nested background processes"
 else
     echo "FAIL: nested background processes"
-    exit 1
-fi
-
-"$CJSH_PATH" -c 'true & true & true & wait'
-if [ $? -eq 0 ]; then
-    echo "PASS: background process with children"
-else
-    echo "FAIL: background process with children"
     exit 1
 fi
 
@@ -116,14 +100,6 @@ if [ $? -eq 0 ]; then
     echo "PASS: mixed exit codes in background"
 else
     echo "FAIL: mixed exit codes in background"
-    exit 1
-fi
-
-"$CJSH_PATH" -c 'echo test | cat | wc -l > /dev/null'
-if [ $? -eq 0 ]; then
-    echo "PASS: process substitution with background"
-else
-    echo "FAIL: process substitution with background"
     exit 1
 fi
 

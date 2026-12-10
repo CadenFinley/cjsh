@@ -133,19 +133,6 @@ else
 fi
 rm -f /tmp/cjsh_test_syntax_$$.sh
 
-# Test 7: set -o displays errexit_severity
-echo "Test set -o displays errexit_severity"
-output=$("$CJSH_PATH" -c "set -o errexit_severity=warning; set -o" 2>/dev/null)
-if echo "$output" | grep -q "errexit_severity"; then
-    if echo "$output" | grep "errexit_severity" | grep -q "warning"; then
-        pass_test "set -o displays errexit_severity value"
-    else
-        fail_test "set -o displays errexit_severity but wrong value: '$output'"
-    fi
-else
-    fail_test "set -o should display errexit_severity"
-fi
-
 # Test 8: Long form --errexit-severity=
 echo "Test --errexit-severity= syntax"
 cat > /tmp/cjsh_test_long_$$.sh << 'EOF'

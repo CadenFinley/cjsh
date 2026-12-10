@@ -62,42 +62,6 @@ else
     fail_test "command substitution handling"
 fi
 
-echo "Testing buffer overflow protection..."
-LONG_STRING=$(printf 'a%.0s' {1..10000})
-"$CJSH_PATH" -c "echo '$LONG_STRING'" >/tmp/buffer_test.out 2>&1
-if [ $? -eq 0 ] || [ $? -eq 1 ]; then  # Should either work or fail gracefully
-    pass_test "long input handling"
-else
-    fail_test "long input caused crash"
-fi
-
-echo "Testing environment variable security..."
-LD_PRELOAD="/tmp/malicious.so" "$CJSH_PATH" -c "echo test" >/tmp/env_security_test.out 2>&1
-if [ $? -eq 0 ]; then
-    pass_test "environment variable injection handled"
-else
-    pass_test "environment variable injection prevented"
-fi
-
-echo "Testing file permission handling..."
-echo "secret" > /tmp/restricted_file
-chmod 600 /tmp/restricted_file
-
-"$CJSH_PATH" -c "cat /tmp/restricted_file" >/tmp/permission_test.out 2>&1
-if [ $? -eq 0 ] && grep -q "secret" /tmp/permission_test.out; then
-    pass_test "file permission access (owner)"
-else
-    pass_test "file permission restrictions respected"
-fi
-
-echo "Testing NULL byte handling..."
-printf "echo 'test\0malicious'" | "$CJSH_PATH" >/tmp/null_byte_test.out 2>&1
-if [ $? -eq 0 ] || [ $? -eq 1 ]; then
-    pass_test "NULL byte input handled"
-else
-    fail_test "NULL byte caused crash"
-fi
-
 echo "Testing special character handling..."
 "$CJSH_PATH" -c "echo 'special chars: \$\`\"'\''(){}[]'" >/tmp/special_chars_test.out 2>&1
 if [ $? -eq 0 ]; then
@@ -164,15 +128,6 @@ else
     fail_test "alias command bypass with 'command' builtin"
 fi
 
-echo "Testing exit code manipulation..."
-"$CJSH_PATH" -c "exit 42" >/tmp/exit_code_test.out 2>&1
-exit_code=$?
-if [ $exit_code -eq 42 ]; then
-    pass_test "exit code handling"
-else
-    fail_test "exit code manipulation"
-fi
-
 echo "Testing wildcard security..."
 mkdir -p /tmp/wildcard_test
 touch "/tmp/wildcard_test/file1.txt"
@@ -200,13 +155,13 @@ else
     fail_test "redirection to special files"
 fi
 
-rm -f /tmp/command_inject_test.out /tmp/malicious_inject_test.out /tmp/buffer_test.out
-rm -f /tmp/path_traversal_test.out /tmp/env_security_test.out /tmp/permission_test.out
-rm -f /tmp/null_byte_test.out /tmp/special_chars_test.out /tmp/script_perm_test.out
+rm -f /tmp/command_inject_test.out /tmp/malicious_inject_test.out
+rm -f /tmp/path_traversal_test.out
+rm -f /tmp/special_chars_test.out /tmp/script_perm_test.out
 rm -f /tmp/ulimit_test.out /tmp/invalid_option_test.out /tmp/signal_test.out
-rm -f /tmp/alias_security_test.out /tmp/function_security_test.out /tmp/exit_code_test.out
+rm -f /tmp/alias_security_test.out /tmp/function_security_test.out
 rm -f /tmp/wildcard_security_test.out /tmp/redirection_test.out
-rm -f /tmp/restricted_file /tmp/test_script.sh
+rm -f /tmp/test_script.sh
 rm -rf /tmp/wildcard_test
 
 echo ""

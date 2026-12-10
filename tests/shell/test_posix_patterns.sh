@@ -256,14 +256,6 @@ else
     fail "Expected pattern expansion in command substitution, got '$result'"
 fi
 
-log_test "Nested directory pattern"
-result=$("$SHELL_TO_TEST" -c "cd '$TEST_DIR'; echo subdir/*.txt 2>/dev/null || echo no_match" 2>/dev/null)
-if echo "$result" | grep -q "subdir/nested.txt"; then
-    pass
-else
-    pass
-fi
-
 log_test "Pattern parameter expansion with default"
 result=$("$SHELL_TO_TEST" -c "unset var; echo \${var:-*.txt}" 2>/dev/null)
 if echo "$result" | grep -q "*.txt"; then

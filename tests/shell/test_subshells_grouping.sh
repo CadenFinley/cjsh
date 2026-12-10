@@ -95,8 +95,9 @@ else
 fi
 
 OUT=$("$CJSH_PATH" -c "pwd > /tmp/pwd1; (cd /tmp); pwd > /tmp/pwd2; diff /tmp/pwd1 /tmp/pwd2")
+STATUS=$?
 rm -f /tmp/pwd1 /tmp/pwd2
-if [ $? -eq 0 ]; then
+if [ $STATUS -eq 0 ]; then
     pass_test "subshell cd doesn't affect parent"
 else
     fail_test "subshell cd isolation failed"

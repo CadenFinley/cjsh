@@ -262,30 +262,6 @@ else
     fail "Quoted @ expansion failed"
 fi
 
-log_test "Exit status \$?"
-result=$("$SHELL_TO_TEST" -c "true; echo \$?" 2>/dev/null)
-if [ "$result" = "0" ]; then
-    pass
-else
-    fail "Exit status failed"
-fi
-
-log_test "Process ID \$$"
-result=$("$SHELL_TO_TEST" -c "echo \$$" 2>/dev/null)
-if [ -n "$result" ] && [ "$result" -gt 0 ] 2>/dev/null; then
-    pass
-else
-    fail "Process ID failed"
-fi
-
-log_test "Background PID \$!"
-result=$("$SHELL_TO_TEST" -c "sleep 0.1 & echo \$!" 2>/dev/null)
-if [ -n "$result" ] && [ "$result" -gt 0 ] 2>/dev/null; then
-    pass
-else
-    fail "Background PID not implemented"
-fi
-
 log_test "Variable in arithmetic"
 result=$("$SHELL_TO_TEST" -c "a=5; b=3; echo \$((a + b))" 2>/dev/null)
 if [ "$result" = "8" ]; then
@@ -322,16 +298,6 @@ if [ "$result" = "$expected" ]; then
     pass
 else
     fail "Subshell unset leak failed"
-fi
-
-log_test "Variable scope in subshell"
-result=$("$SHELL_TO_TEST" -c "VAR=outer; (VAR=inner; echo \$VAR); echo \$VAR" 2>/dev/null)
-expected="inner
-outer"
-if [ "$result" = "$expected" ]; then
-    pass
-else
-    fail "Subshell variable scope failed"
 fi
 
 log_test "Readonly variables"

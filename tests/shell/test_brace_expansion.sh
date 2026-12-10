@@ -201,13 +201,6 @@ else
     fail_test "quoted braces should not expand (got: '$OUT')"
 fi
 
-OUT=$("$CJSH_PATH" -c "echo '{1..3}'" 2>&1)
-if [ "$OUT" = "{1..3}" ]; then
-    pass_test "quoted braces do not expand (alternative test)"
-else
-    fail_test "quoted braces should not expand (got: '$OUT')"
-fi
-
 OUT=$("$CJSH_PATH" -c "var='{1..3}'; echo \$var" 2>&1)
 if [ "$OUT" = "{1..3}" ]; then
     pass_test "range in variable assignment stays literal"

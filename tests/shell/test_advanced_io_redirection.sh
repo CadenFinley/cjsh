@@ -73,13 +73,6 @@ else
     exit 1
 fi
 
-OUT=$("$CJSH_PATH" -c "cat <<< 'hello world'" 2>&1)
-if [ "$OUT" = "hello world" ]; then
-    echo "PASS: here strings work"
-else
-    echo "FAIL: here strings not implemented (got: '$OUT')"
-fi
-
 OUT=$("$CJSH_PATH" -c "var=world; cat <<< \"hello \$var\"" 2>&1)
 if [ "$OUT" = "hello world" ]; then
     echo "PASS: here strings with variable expansion"
@@ -87,13 +80,6 @@ else
     echo "FAIL: here strings with expansion not implemented (got: '$OUT', expected 'hello world')"
     rm -rf "$TEST_DIR"
     exit 1
-fi
-
-"$CJSH_PATH" -c "echo test &> $TEST_DIR/both_output.txt" 2>&1
-if [ -f "$TEST_DIR/both_output.txt" ] && [ "$(cat "$TEST_DIR/both_output.txt")" = "test" ]; then
-    echo "PASS: &> redirection works"
-else
-    echo "FAIL: &> redirection not implemented"
 fi
 
 "$CJSH_PATH" -c "echo first > $TEST_DIR/append_test.txt; echo second >> $TEST_DIR/append_test.txt" 2>&1

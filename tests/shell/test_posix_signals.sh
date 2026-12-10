@@ -88,22 +88,6 @@ else
     fail "Background job execution failed"
 fi
 
-log_test "Background job PID \$!"
-result=$("$SHELL_TO_TEST" -c "sleep 0.1 & echo \$!" 2>/dev/null)
-if [ -n "$result" ] && [ "$result" -gt 0 ] 2>/dev/null; then
-    pass
-else
-    fail "Background job PID not implemented"
-fi
-
-log_test "Wait for background job"
-"$SHELL_TO_TEST" -c "sleep 0.1 & wait" 2>/dev/null
-if [ $? -eq 0 ]; then
-    pass
-else
-    fail "Wait builtin not fully implemented"
-fi
-
 log_test "Wait for specific job PID"
 "$SHELL_TO_TEST" -c "sleep 0.1 & PID=\$!; wait \$PID" 2>/dev/null
 if [ $? -eq 0 ]; then

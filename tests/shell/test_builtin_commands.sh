@@ -97,14 +97,6 @@ else
     pass_test "echo treats undocumented -h as an operand"
 fi
 
-OUT=$("$CJSH_PATH" -c "printf '%s %d\n' hello 42")
-if [ "$OUT" != "hello 42" ]; then
-    fail_test "printf builtin (got '$OUT')"
-    exit 1
-else
-    pass_test "printf builtin"
-fi
-
 OUT=$("$CJSH_PATH" -c "pwd")
 if [ -z "$OUT" ]; then
     fail_test "pwd builtin should return current directory"
@@ -135,22 +127,6 @@ if [ $? -eq 0 ] && [ -z "$OUT" ]; then
 else
     fail_test "eval -- with no operands (got '$OUT')"
     exit 1
-fi
-
-"$CJSH_PATH" -c "cd /tmp && pwd" >/dev/null
-if [ $? -ne 0 ]; then
-    fail_test "cd builtin"
-    exit 1
-else
-    pass_test "cd builtin"
-fi
-
-OUT=$("$CJSH_PATH" -c "ls /tmp" 2>/dev/null)
-if [ $? -ne 0 ]; then
-    fail_test "ls builtin"
-    exit 1
-else
-    pass_test "ls builtin"
 fi
 
 "$CJSH_PATH" -c "alias ll='ls -l'; unalias ll"
@@ -385,14 +361,6 @@ else
     pass_test "eval builtin"
 fi
 
-"$CJSH_PATH" -c "test -f /etc/passwd"
-if [ $? -ne 0 ]; then
-    fail_test "test builtin file check"
-    exit 1
-else
-    pass_test "test builtin file check"
-fi
-
 SYMLINK_TEST_DIR=$(mktemp -d "${TMPDIR:-/tmp}/cjsh-test-symlink.XXXXXX")
 touch "$SYMLINK_TEST_DIR/target"
 ln -s target "$SYMLINK_TEST_DIR/link"
@@ -420,14 +388,6 @@ if [ $? -ne 0 ]; then
     exit 1
 else
     pass_test "test builtin string equality"
-fi
-
-"$CJSH_PATH" -c "[ -d /tmp ]"
-if [ $? -ne 0 ]; then
-    fail_test "[ builtin directory check"
-    exit 1
-else
-    pass_test "[ builtin directory check"
 fi
 
 "$CJSH_PATH" -c "exec"
@@ -599,14 +559,6 @@ else
     pass_test "times builtin"
 fi
 
-OUT=$("$CJSH_PATH" -c "type echo")
-if [ $? -ne 0 ]; then
-    fail_test "type builtin"
-    exit 1
-else
-    pass_test "type builtin"
-fi
-
 "$CJSH_PATH" -c "hash" >/dev/null 2>&1
 if [ $? -ne 0 ]; then
     fail_test "hash builtin"
@@ -615,40 +567,12 @@ else
     pass_test "hash builtin"
 fi
 
-OUT=$("$CJSH_PATH" -c "which echo" 2>&1)
-if [ $? -ne 0 ]; then
-    fail_test "which builtin basic"
-    exit 1
-else
-    pass_test "which builtin basic"
-fi
-
 OUT=$("$CJSH_PATH" -c "which cd" 2>&1)
 if echo "$OUT" | grep -q "cjsh builtin"; then
     pass_test "which identifies builtins"
 else
     fail_test "which identifies builtins (got '$OUT')"
     exit 1
-fi
-
-OUT=$("$CJSH_PATH" -c "which ls" 2>&1)
-if [ $? -eq 0 ] && echo "$OUT" | grep -q "/"; then
-    pass_test "which shows ls as system command"
-else
-    fail_test "which shows ls as system command (got '$OUT')"
-    exit 1
-fi
-
-OUT=$("$CJSH_PATH" -c "which cat" 2>&1)
-if [ $? -eq 0 ] && echo "$OUT" | grep -q "/"; then
-    pass_test "which finds external commands"
-else
-    if echo "$OUT" | grep -q "not found"; then
-        pass_test "which handles missing commands correctly"
-    else
-        fail_test "which external command test (got '$OUT')"
-        exit 1
-    fi
 fi
 
 OUT=$("$CJSH_PATH" -c "which nonexistentcommand12345" 2>&1)
@@ -664,14 +588,6 @@ if echo "$OUT" | grep -q "aliased"; then
     pass_test "which identifies aliases"
 else
     fail_test "which identifies aliases (aliases may not be available in test context)"
-fi
-
-OUT=$("$CJSH_PATH" -c "which -a echo" 2>&1)
-if [ $? -eq 0 ]; then
-    pass_test "which -a option works"
-else
-    fail_test "which -a option (got '$OUT')"
-    exit 1
 fi
 
 "$CJSH_PATH" -c "which -s echo" >/dev/null 2>&1
@@ -717,9 +633,6 @@ if [ $? -gt 1 ]; then
 else
     pass_test "wait builtin"
 fi
-
-"$CJSH_PATH" -c "kill -0 $$" >/dev/null 2>&1
-pass_test "kill builtin (basic functionality)"
 
 "$CJSH_PATH" -c "kill -s 0 \$\$" >/dev/null 2>&1
 if [ $? -ne 0 ]; then

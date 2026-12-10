@@ -39,6 +39,7 @@ if [ "$OUT" = "hi world hello" ]; then
     echo "PASS: single pattern substitution"
 else
     echo "FAIL: single pattern substitution not implemented (got: '$OUT')"
+    exit 1
 fi
 
 OUT=$("$CJSH_PATH" -c "var='hello world hello'; echo \${var//hello/hi}" 2>&1)
@@ -46,6 +47,7 @@ if [ "$OUT" = "hi world hi" ]; then
     echo "PASS: global pattern substitution"
 else
     echo "FAIL: global pattern substitution not implemented (got: '$OUT')"
+    exit 1
 fi
 
 OUT=$("$CJSH_PATH" -c 'HOME=/tmp/cjsh-pattern-home; path=~/git/oilshell; literal=\~/git/oilshell; tilde=\~; printf "%s\n" "${path//~/z}" "${path/~/z}" "${path//~\//z}" "${path/#~/z}" "${literal//\~/z}" "${literal//"~"/z}" "${literal//${tilde}/z}" "${path/%oilshell/z}"' 2>&1)
@@ -68,6 +70,7 @@ if [ "$OUT" = "Hello world" ]; then
     echo "PASS: uppercase first character"
 else
     echo "FAIL: uppercase first character not implemented (got: '$OUT')"
+    exit 1
 fi
 
 OUT=$("$CJSH_PATH" -c "var='hello world'; echo \${var^^}" 2>&1)
@@ -75,6 +78,7 @@ if [ "$OUT" = "HELLO WORLD" ]; then
     echo "PASS: uppercase all characters"
 else
     echo "FAIL: uppercase all characters not implemented (got: '$OUT')"
+    exit 1
 fi
 
 OUT=$("$CJSH_PATH" -c "var='HELLO WORLD'; echo \${var,}" 2>&1)
@@ -82,6 +86,7 @@ if [ "$OUT" = "hELLO WORLD" ]; then
     echo "PASS: lowercase first character"
 else
     echo "FAIL: lowercase first character not implemented (got: '$OUT')"
+    exit 1
 fi
 
 OUT=$("$CJSH_PATH" -c "var='HELLO WORLD'; echo \${var,,}" 2>&1)
@@ -89,6 +94,7 @@ if [ "$OUT" = "hello world" ]; then
     echo "PASS: lowercase all characters"
 else
     echo "FAIL: lowercase all characters not implemented (got: '$OUT')"
+    exit 1
 fi
 
 OUT=$("$CJSH_PATH" -c "var='hello'; echo \${var:-default}" 2>&1)
@@ -124,7 +130,7 @@ else
 fi
 
 OUT=$("$CJSH_PATH" -c "var='test'; other='\${var}'; echo \${other}" 2>&1)
-if [ "$OUT" = "test" ] || [ "$OUT" = "\${var}" ]; then
+if [ "$OUT" = "\${var}" ]; then
     echo "PASS: nested expansion handled"
 else
     echo "FAIL: nested expansion failed (got: '$OUT')"
@@ -136,6 +142,7 @@ if echo "$OUT" | grep -q "/"; then
     echo "PASS: indirect expansion works"
 else
     echo "FAIL: indirect expansion not implemented (got: '$OUT')"
+    exit 1
 fi
 
 OUT=$("$CJSH_PATH" -c "arr_0=first; arr_1=second; echo \${arr_0} \${arr_1}" 2>&1)

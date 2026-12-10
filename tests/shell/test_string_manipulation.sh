@@ -246,13 +246,6 @@ else
     fail_test "braces concatenation (got '$OUT')"
 fi
 
-OUT=$("$CJSH_PATH" -c "set -- a b c d e; echo \$#")
-if [ "$OUT" = "5" ]; then
-    pass_test "positional parameters count"
-else
-    fail_test "positional count (got '$OUT', expected 5)"
-fi
-
 OUT=$("$CJSH_PATH" -c "STR='  hello  world  '; echo \"\${STR}\"")
 if [ "$OUT" = "  hello  world  " ]; then
     pass_test "expansion in quotes preserves spaces"

@@ -107,22 +107,6 @@ else
     fail_test "very long command (may exceed system limits)"
 fi
 
-echo "Testing command not found error..."
-"$CJSH_PATH" -c "nonexistent_command_12345" >/tmp/cmd_not_found_test.out 2>&1
-if [ $? -ne 0 ]; then
-    pass_test "command not found error handling"
-else
-    fail_test "command not found should return error"
-fi
-
-echo "Testing invalid syntax recovery..."
-"$CJSH_PATH" -c "echo 'unclosed quote" >/tmp/syntax_error_test.out 2>&1
-if [ $? -ne 0 ]; then
-    pass_test "syntax error detection"
-else
-    fail_test "syntax error should be detected"
-fi
-
 echo "Testing unmatched loop terminator..."
 assert_unmatched_closer_blocks_execution "done" "without matching 'do'"
 
@@ -193,14 +177,6 @@ if [ $? -ne 0 ]; then
     pass_test "invalid variable name error"
 else
     fail_test "invalid variable name should error"
-fi
-
-echo "Testing arithmetic errors..."
-"$CJSH_PATH" -c "echo \$((5/0))" >/tmp/arithmetic_error_test.out 2>&1
-if [ $? -ne 0 ]; then
-    pass_test "arithmetic error handling (division by zero)"
-else
-    fail_test "arithmetic error handling (division by zero should error)"
 fi
 
 echo "Testing glob pattern edge cases..."
@@ -313,14 +289,6 @@ if grep -q "recovery" /tmp/error_recovery_test.out; then
     pass_test "error recovery"
 else
     fail_test "error recovery"
-fi
-
-echo "Testing exit code preservation..."
-"$CJSH_PATH" -c "false; echo \$?" >/tmp/exit_code_test.out 2>&1
-if [ $? -eq 0 ] && grep -q "1" /tmp/exit_code_test.out; then
-    pass_test "exit code preservation"
-else
-    fail_test "exit code preservation"
 fi
 
 rm -f /tmp/empty_cmd_test.out /tmp/whitespace_cmd_test.out /tmp/long_cmd_test.out

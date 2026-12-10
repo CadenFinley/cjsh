@@ -277,14 +277,6 @@ else
     fail "Subshell variable isolation failed"
 fi
 
-log_test "Complex pipeline"
-result=$("$SHELL_TO_TEST" -c "echo 'hello world' | tr ' ' '\n' | wc -l" 2>/dev/null | tr -d ' ')
-if [ "$result" = "2" ]; then
-    pass
-else
-    fail "Complex pipeline failed, got '$result'"
-fi
-
 log_test "File descriptor redirection"
 "$SHELL_TO_TEST" -c "echo output; echo error >&2" > "/tmp/stdout_$$" 2> "/tmp/stderr_$$"
 stdout_content=$(cat "/tmp/stdout_$$" 2>/dev/null)

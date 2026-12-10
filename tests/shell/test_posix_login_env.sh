@@ -154,14 +154,6 @@ else
 fi
 
 
-log_test "Non-login shell behavior"
-result=$("$SHELL_TO_TEST" -c "echo \$SHLVL" 2>/dev/null)
-if [ -n "$result" ]; then
-    pass
-else
-    fail "Non-login shell should still set basic variables"
-fi
-
 log_test "Interactive shell detection"
 result=$("$SHELL_TO_TEST" -c "echo non_interactive" 2>/dev/null)
 if [ "$result" = "non_interactive" ]; then
