@@ -50,6 +50,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Link `libstdc++` and `libgcc` statically in Linux release builds. Startup takes about half the time.
 - Read and write shell variables with fewer lookups. The parser no longer keeps its own copy of every variable.
 - Evaluate `$((name + 1))` and other one-operator expressions of names and decimal numbers without the full arithmetic parser.
+- Run a single `name=value` assignment, and expand a word that is only `$name` or `"$name"`, without the general expansion path.
 
 ## [2.0.3] - 2026-12-09
 

@@ -2951,6 +2951,63 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(const syntax::Co
             }
         }
     }
+    // One NAME=value whose name is plain literal text runs without the general setup.
+    // name="$name..." keeps the general path, which appends in place.
+    if (command.assignments.size() == 1) {
+        const syntax::Word& word = command.assignments.front();
+        const auto literal = source.substr(word.span.begin, word.span.end - word.span.begin);
+        const size_t equals = literal.find('=');
+        const syntax::WordPart* head = word.parts.empty() ? nullptr : &word.parts.front();
+        if (equals != std::string_view::npos && equals > 0 && head != nullptr &&
+            head->kind == syntax::WordPartKind::Literal && head->generated_text().empty() &&
+            head->span.begin == word.span.begin && head->span.end > word.span.begin + equals) {
+            const std::string name(literal.substr(0, equals));
+            const size_t value_begin = word.span.begin + equals + 1;
+            const syntax::WordPart* first = nullptr;
+            for (const auto& part : word.parts) {
+                if (part.span.end > value_begin) {
+                    first = &part;
+                    break;
+                }
+            }
+            if (first != nullptr && first->kind == syntax::WordPartKind::DoubleQuoted &&
+                !first->parts().empty()) {
+                first = &first->parts().front();
+            }
+            const auto names_target = [&](const syntax::WordPart* part) {
+                if (part == nullptr || part->kind != syntax::WordPartKind::Parameter) {
+                    return false;
+                }
+                std::string_view text =
+                    source.substr(part->span.begin, part->span.end - part->span.begin);
+                if (text.size() > 3 && text[1] == '{') {
+                    text = text.substr(2, text.size() - 3);
+                } else {
+                    text.remove_prefix(1);
+                }
+                return text == name;
+            };
+            if (is_valid_identifier(name) && !names_target(first)) {
+                pending_assignment_exit_status.reset();
+                std::string value;
+                if (!expand_word_value(word, source, value_begin, value) ||
+                    parameter_expansion_failed()) {
+                    return set_last_status(1);
+                }
+                if (auto signal =
+                        shell_script_interpreter::detail::collect_pending_signal_exit_code()) {
+                    return set_last_status(*signal);
+                }
+                const std::optional<int> substitution_status = pending_assignment_exit_status;
+                if (readonly_manager_is(name) ||
+                    readonly_manager_is(variable_manager.write_target_name(name)) ||
+                    !variable_manager.assign_variable(name, value, false)) {
+                    return set_last_status(handle_env_assignment({name + "=" + value}));
+                }
+                return set_last_status(substitution_status.value_or(0));
+            }
+        }
+    }
     std::vector<std::string> assignments;
     std::vector<size_t> value_offsets;
     std::vector<bool> append_targets;
@@ -3577,6 +3634,59 @@ void ShellScriptInterpreter::expand_word_fields(const syntax::Word& word, std::s
              text.find('\\') == std::string_view::npos)) {
             out.emplace_back(text.substr(1, text.size() - 2));
             return;
+        }
+        // "$name" is one field, with no splitting or pathname expansion.
+        if (part.kind == syntax::WordPartKind::DoubleQuoted && part.parts().size() == 1) {
+            const auto& inner = part.parts().front();
+            const auto inner_text =
+                source.substr(inner.span.begin, inner.span.end - inner.span.begin);
+            if (inner.kind == syntax::WordPartKind::Parameter && inner.parts().empty() &&
+                inner.span.begin == part.span.begin + 1 && inner.span.end + 1 == part.span.end &&
+                inner_text.size() > 1 && inner_text.front() == '$' &&
+                inner_text.find('\\') == std::string_view::npos &&
+                parameter_open_brace(inner_text) == std::string_view::npos) {
+                const std::string_view name = inner_text.substr(1);
+                if ((std::isalpha(static_cast<unsigned char>(name.front())) != 0 ||
+                     name.front() == '_') &&
+                    std::all_of(name.begin(), name.end(),
+                                [](char ch) {
+                                    return std::isalnum(static_cast<unsigned char>(ch)) != 0 ||
+                                           ch == '_';
+                                }) &&
+                    !is_bash_dynamic_variable(name)) {
+                    check_parameter_set(name);
+                    out.push_back(expand_parameter_expression(std::string(name)));
+                    return;
+                }
+            }
+        }
+        // An unquoted $name gives no field when empty, and one field when IFS
+        // splitting and pathname expansion cannot change its value.
+        if (part.kind == syntax::WordPartKind::Parameter && part.parts().empty() &&
+            text.size() > 1 && text.front() == '$' && text.find('\\') == std::string_view::npos &&
+            parameter_open_brace(text) == std::string_view::npos) {
+            const std::string_view name = text.substr(1);
+            if ((std::isalpha(static_cast<unsigned char>(name.front())) != 0 ||
+                 name.front() == '_') &&
+                std::all_of(name.begin(), name.end(),
+                            [](char ch) {
+                                return std::isalnum(static_cast<unsigned char>(ch)) != 0 ||
+                                       ch == '_';
+                            }) &&
+                !is_bash_dynamic_variable(name)) {
+                check_parameter_set(name);
+                std::string value = expand_parameter_expression(std::string(name));
+                if (value.empty()) {
+                    return;
+                }
+                const std::string ifs = cjsh_env::get_ifs_delimiters();
+                if (value.find_first_of(ifs) == std::string::npos &&
+                    value.find_first_of("*?[\\") == std::string::npos &&
+                    (!config::extglob_enabled || value.find('(') == std::string::npos)) {
+                    out.push_back(std::move(value));
+                    return;
+                }
+            }
         }
     }
     const auto choices = mixed_brace_choices(word, source);
