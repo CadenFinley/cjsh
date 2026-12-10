@@ -104,8 +104,8 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
                 expected += operand;
                 break;
             case 7:
-                script += std::string("if ") + test + "; then { false || " + add +
-                          "; }; else { true && " + add + "; }; fi\n";
+                script += std::string("if ") + test + "; then { false || " + add;
+                script += "; }; else { true && " + add + "; }; fi\n";
                 expected += operand;
                 break;
             case 8:

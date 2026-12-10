@@ -139,7 +139,8 @@ int posix_special_builtin_error(int status) {
 
 bool is_posix_special_builtin(const std::string& name) {
     // Every name below starts with one of these characters.
-    if (name.empty() || std::string_view(".:bcerstu").find(name.front()) == std::string_view::npos) {
+    if (name.empty() ||
+        std::string_view(".:bcerstu").find(name.front()) == std::string_view::npos) {
         return false;
     }
     return name == "." || name == ":" || name == "break" || name == "continue" || name == "eval" ||

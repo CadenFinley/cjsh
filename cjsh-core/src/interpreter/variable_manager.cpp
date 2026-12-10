@@ -1228,8 +1228,7 @@ VariableManager::VariableLookup VariableManager::lookup_global_scalar(const std:
         }
     }
     // Raw getenv here: variable manager mirrors process env.
-    const char* value =
-        cjsh_env::process_env_may_have(name) ? getenv(name.c_str()) : nullptr;
+    const char* value = cjsh_env::process_env_may_have(name) ? getenv(name.c_str()) : nullptr;
     return {include_value && value != nullptr ? value : "", value != nullptr};
 }
 
@@ -1278,10 +1277,9 @@ std::string VariableManager::normalize_associative_key(const std::string& key) c
 }
 
 std::string VariableManager::resolve_nameref_reference(const std::string& reference) const {
-    const bool no_namerefs =
-        global_nameref_variables.empty() &&
-        std::all_of(local_nameref_stack.begin(), local_nameref_stack.end(),
-                    [](const auto& refs) { return refs.empty(); });
+    const bool no_namerefs = global_nameref_variables.empty() &&
+                             std::all_of(local_nameref_stack.begin(), local_nameref_stack.end(),
+                                         [](const auto& refs) { return refs.empty(); });
     if (no_namerefs && !reference.empty() &&
         std::isspace(static_cast<unsigned char>(reference.front())) == 0 &&
         std::isspace(static_cast<unsigned char>(reference.back())) == 0) {

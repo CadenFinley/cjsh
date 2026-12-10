@@ -42,6 +42,7 @@
 #include "shell_dialect.h"
 #include "shell_env.h"
 #include "syntax_parser.h"
+#include "syntax_tree.h"
 #include "word_scanner.h"
 
 std::unique_ptr<Shell> shell;

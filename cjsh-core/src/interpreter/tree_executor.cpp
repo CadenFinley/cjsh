@@ -2459,9 +2459,9 @@ namespace {
 
 bool inline_safe_literal(std::string_view text) {
     return !text.empty() && std::all_of(text.begin(), text.end(), [](char c) {
-               return std::isalnum(static_cast<unsigned char>(c)) != 0 ||
-                      std::string_view("_./:,@%+=-").find(c) != std::string_view::npos;
-           });
+        return std::isalnum(static_cast<unsigned char>(c)) != 0 ||
+               std::string_view("_./:,@%+=-").find(c) != std::string_view::npos;
+    });
 }
 
 bool inline_safe_quoted_text(std::string_view text) {
@@ -2469,7 +2469,8 @@ bool inline_safe_quoted_text(std::string_view text) {
 }
 
 bool inline_identifier(std::string_view name) {
-    return !name.empty() && (std::isalpha(static_cast<unsigned char>(name[0])) != 0 || name[0] == '_') &&
+    return !name.empty() &&
+           (std::isalpha(static_cast<unsigned char>(name[0])) != 0 || name[0] == '_') &&
            std::all_of(name.begin(), name.end(), [](char c) {
                return std::isalnum(static_cast<unsigned char>(c)) != 0 || c == '_';
            });
@@ -2506,7 +2507,8 @@ bool ShellScriptInterpreter::try_inline_substitution(const syntax::List& body,
     for (const auto& word : command.words) {
         std::string text;
         for (const auto& part : word.parts) {
-            const std::string_view raw = source.substr(part.span.begin, part.span.end - part.span.begin);
+            const std::string_view raw =
+                source.substr(part.span.begin, part.span.end - part.span.begin);
             if (part.kind == syntax::WordPartKind::Literal) {
                 if (!inline_safe_literal(raw)) {
                     return false;
@@ -2733,22 +2735,22 @@ bool ShellScriptInterpreter::expand_value_part(const syntax::WordPart& part,
                 captured.success = true;
             } else {
                 captured = exec_utils::execute_with_stdout_capture(
-                [&] {
-                    runtime_aliases = true;
-                    shell->set_shell_option(ShellOption::Verbose, false);
-                    if (config::is_posix_mode()) {
-                        shell->set_shell_option(ShellOption::ExpandAliases, true);
-                    }
-                    const int status =
-                        execute_tree_list(*substitution->body, body_source, body_begin,
-                                          active_line ? active_line - 1 : 0, true);
-                    std::cout.flush();
-                    std::cerr.flush();
-                    std::clog.flush();
-                    (void)std::fflush(nullptr);
-                    return read_exit_code_or(status);
-                },
-                false);
+                    [&] {
+                        runtime_aliases = true;
+                        shell->set_shell_option(ShellOption::Verbose, false);
+                        if (config::is_posix_mode()) {
+                            shell->set_shell_option(ShellOption::ExpandAliases, true);
+                        }
+                        const int status =
+                            execute_tree_list(*substitution->body, body_source, body_begin,
+                                              active_line ? active_line - 1 : 0, true);
+                        std::cout.flush();
+                        std::cerr.flush();
+                        std::clog.flush();
+                        (void)std::fflush(nullptr);
+                        return read_exit_code_or(status);
+                    },
+                    false);
             }
             check_expansion_signals();
             const int status = captured.exit_code < 0 ? 1 : captured.exit_code;

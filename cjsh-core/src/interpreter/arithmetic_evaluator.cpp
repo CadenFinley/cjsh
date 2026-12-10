@@ -35,6 +35,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 
 namespace {
@@ -163,7 +164,8 @@ bool ArithmeticEvaluator::evaluate_simple(long long& result) {
             out = read(std::string(item.text));
             return true;
         }
-        const auto parsed = std::from_chars(item.text.data(), item.text.data() + item.text.size(), out);
+        const auto parsed =
+            std::from_chars(item.text.data(), item.text.data() + item.text.size(), out);
         return parsed.ec == std::errc{};
     };
 
@@ -192,10 +194,10 @@ bool ArithmeticEvaluator::evaluate_simple(long long& result) {
     }
     // A literal that overflows is left to the full parser, which reports it.
     long long a = 0;
-    if ((!left.name && !value(left, a)) || (op != '\0' && !right.name &&
-                                           std::from_chars(right.text.data(),
-                                                           right.text.data() + right.text.size(),
-                                                           result).ec != std::errc{})) {
+    if ((!left.name && !value(left, a)) ||
+        (op != '\0' && !right.name &&
+         std::from_chars(right.text.data(), right.text.data() + right.text.size(), result).ec !=
+             std::errc{})) {
         return false;
     }
     if (left.name) {
