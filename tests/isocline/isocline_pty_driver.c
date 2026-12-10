@@ -837,6 +837,7 @@ static int run_case(const char* scenario) {
         (strcmp(scenario, "region_marking") == 0 ||
          strcmp(scenario, "region_marking_multiline") == 0 ||
          strcmp(scenario, "region_marking_transient_prompt_components") == 0 ||
+         strcmp(scenario, "menu_viewport_completion_limit_passive_smart_regions") == 0 ||
          strcmp(scenario, "prompt_guard_region_marking_external_visible") == 0);
     bool multiline_mode =
         (strncmp(scenario, "typeahead_", 10) == 0 ||

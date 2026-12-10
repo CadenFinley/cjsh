@@ -74,6 +74,12 @@ ic_private void ic_term_mark_prompt_start(ic_env_t* env, bool continuation_line)
                           false);
 }
 
+ic_private void ic_term_mark_inline_prompt(ic_env_t* env, bool continuation_line) {
+    // OSC 133 P preserves the cursor position within the row.
+    terminal_region_write(
+        env, (continuation_line ? "\x1b]133;P;k=s\x1b\\" : "\x1b]133;P;k=i\x1b\\"), false);
+}
+
 ic_private void ic_term_mark_input_start(ic_env_t* env) {
     if (!terminal_region_marking_available(env)) {
         return;

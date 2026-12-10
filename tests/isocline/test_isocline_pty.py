@@ -268,7 +268,9 @@ def assert_footer_row_stable(
     return matches[0]
 
 
-def terminal_state(output: str, rows: int, cols: int) -> tuple[list[str], tuple[int, int]]:
+def terminal_state(
+    output: str, rows: int, cols: int, *, fresh_prompt_line: bool = False
+) -> tuple[list[str], tuple[int, int]]:
     """Replay the cursor/erase controls used by these single-column menu fixtures."""
     cells = [[" "] * cols for _ in range(rows)]
     row = col = 0
@@ -282,11 +284,16 @@ def terminal_state(output: str, rows: int, cols: int) -> tuple[list[str], tuple[
             cells.append([" "] * cols)
             row -= 1
 
-    output = ANSI_OSC_RE.sub("", output)
-    tokens = re.finditer(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b.|[^\x1b]", output, re.S)
+    tokens = re.finditer(
+        ANSI_OSC_RE.pattern + r"|\x1b\[[0-?]*[ -/]*[@-~]|\x1b.|[^\x1b]", output, re.S
+    )
     for match in tokens:
         token = match.group()
-        if token.startswith("\x1b["):
+        if token.startswith("\x1b]"):
+            if fresh_prompt_line and col > 0 and re.match(r"\x1b\]133;A[;\x07\x1b]", token):
+                col = 0
+                linefeed()
+        elif token.startswith("\x1b["):
             command = token[-1]
             params = token[2:-1]
             if command in "mn" or (params.startswith("?") and command in "hl"):
@@ -1182,8 +1189,9 @@ def assert_region_markers(output_text: str, expect_secondary_prompt: bool) -> No
         raise AssertionError(f"unexpected OSC 133 secondary-prompt marker: output={output_text!r}")
 
 
-def assert_text_is_prompt_marked(output_text: str, text: str) -> None:
-    prompt_start = "\x1b]133;A\x1b\\"
+def assert_text_is_prompt_marked(
+    output_text: str, text: str, *, prompt_start: str = "\x1b]133;A\x1b\\"
+) -> None:
     input_start = "\x1b]133;B\x1b\\"
     text_index = output_text.rfind(text)
     if text_index < 0:
@@ -1193,7 +1201,7 @@ def assert_text_is_prompt_marked(output_text: str, text: str) -> None:
     input_start_index = output_text.find(input_start, text_index + len(text))
     if prompt_start_index < 0 or input_start_index < 0:
         raise AssertionError(
-            f"prompt text {text!r} is missing an OSC 133 A/B boundary: "
+            f"prompt text {text!r} is missing an OSC 133 prompt boundary: "
             f"output={output_text!r}"
         )
     if output_text.find(input_start, prompt_start_index, text_index) >= 0:
@@ -1815,6 +1823,25 @@ def assert_menu_footer_toggle(binary: str) -> None:
         )
 
 
+def assert_wrapped_menu_with_region_marking(binary: str) -> None:
+    rows, cols = 24, 83
+    output = run_resize_case(
+        binary, "menu_viewport_completion_limit_passive_smart_regions",
+        [
+            ("send", b"entry"), ("wait", b"\x1b[10C"),
+            ("send", b"0"), ("wait", b"\x1b[11C"),
+            ("send", b"\x7f"), ("wait", b"\x1b[10C"),
+        ],
+        initial_rows=rows, initial_cols=cols, return_after_actions=True,
+    )
+    lines, cursor = terminal_state(output, rows, cols, fresh_prompt_line=True)
+    prompts = [line for line in lines if line.startswith("pty> ")]
+    assert prompts == ["pty> entry"] and cursor == (0, 10), (lines, cursor)
+    footer = [line for line in lines if line.startswith("(tab:")]
+    assert len(footer) == 1 and footer[0].endswith(("esc:hid←", "esc:hid↵")), lines
+    assert lines[lines.index(footer[0]) + 1] == "e)", lines
+
+
 def assert_menu_dismissal(binary: str) -> None:
     menus = {
         "completion": (
@@ -2289,6 +2316,7 @@ def main() -> int:
     assert_line_wrap_marker(binary)
     assert_menu_viewports(binary)
     assert_menu_footer_toggle(binary)
+    assert_wrapped_menu_with_region_marking(binary)
     assert_menu_dismissal(binary)
     assert_bound_editor_actions(binary)
     assert_contextual_completion_menu(binary)
@@ -2654,7 +2682,7 @@ def main() -> int:
         )
     assert_region_markers(transient_output, expect_secondary_prompt=False)
     assert_text_is_prompt_marked(transient_output, "final-prefix")
-    assert_text_is_prompt_marked(transient_output, "final-right")
+    assert_text_is_prompt_marked(transient_output, "final-right", prompt_start="\x1b]133;P;k=i\x1b\\")
 
     multiline_final_result, multiline_final_output = run_case(
         binary,

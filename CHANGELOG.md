@@ -39,6 +39,10 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ## [Unreleased]
 
+### Fixed
+
+- Fix duplicate prompts and stray text when Isocline redraws a wrapped menu in Ghostty.
+
 ## [2.0.2] - 2026-12-09
 
 ### Added

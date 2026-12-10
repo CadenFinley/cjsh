@@ -1819,7 +1819,7 @@ static void edit_render_inline_right_prompt(refresh_info_t* info, ssize_t row,
         spaces_needed = 1;
     }
 
-    ic_term_mark_prompt_start(info->env, row > 0);
+    ic_term_mark_inline_prompt(info->env, row > 0);
     term_write_repeat(info->env->term, " ", spaces_needed);
 
     const char* text_to_write = info->eb->inline_right_text;
@@ -1899,7 +1899,7 @@ static bool edit_refresh_rows_iter(const char* s, ssize_t row, ssize_t row_start
         }
 
         if (show_wrap_marker) {
-            ic_term_mark_prompt_start(info->env, true);
+            ic_term_mark_inline_prompt(info->env, true);
             bbcode_style_open(info->env->bbcode, "ic-diminish");
             term_write(term, info->env->line_wrap_marker);
             bbcode_style_close(info->env->bbcode, NULL);
@@ -1910,7 +1910,7 @@ static bool edit_refresh_rows_iter(const char* s, ssize_t row, ssize_t row_start
         if (show_scrollbar) {
             // Clear old text between this row's content and the track before jumping columns.
             term_clear_to_end_of_line(term);
-            ic_term_mark_prompt_start(info->env, true);
+            ic_term_mark_inline_prompt(info->env, true);
             term_start_of_line(term);
             term_right(term, bar->column);
             edit_scrollbar_write_cell(info->env, bar, row - info->first_row);
