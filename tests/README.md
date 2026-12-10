@@ -338,7 +338,8 @@ with both sanitizers and a bounded 120-second run. It exercises lexical splittin
 line preprocessing, and tokenization with arbitrary bytes, plus generated nested
 arithmetic that must preserve subsequent logical operators. It never executes
 commands or expands fuzzed words. `validation_fuzzer` runs the syntax validation that `cjsh -n`
-uses, in both dialects. Crashing inputs are retained as CI artifacts.
+uses, in both dialects. It also checks source offsets from the tolerant scanner and
+compares resumed and fresh checks on the full input. CI retains inputs that cause crashes.
 
 The seeds in `fuzz/corpus/` use the project’s MIT license. Each seed contains the
 exact bytes that the fuzzer reads. See [LICENSE](../LICENSE).

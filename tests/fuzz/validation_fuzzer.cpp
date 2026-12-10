@@ -32,6 +32,7 @@
 #include <memory>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -41,6 +42,7 @@
 #include "shell_dialect.h"
 #include "shell_env.h"
 #include "syntax_parser.h"
+#include "word_scanner.h"
 
 std::unique_ptr<Shell> shell;
 
@@ -74,11 +76,34 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
         for (std::string line; std::getline(source, line);) {
             lines.push_back(std::move(line));
         }
-        syntax::CompletenessCheck check;
-        (void)check.complete(input, syntax::current_grammar_rules());
+        const auto rules = syntax::current_grammar_rules();
+        const auto scan = syntax::scan_words(input, rules);
+        const auto check_span = [size](syntax::Span span) {
+            if (span.begin > span.end || span.end > size) {
+                std::abort();
+            }
+        };
+        for (const auto& token : scan.tokens) {
+            check_span(token.span);
+        }
+        for (const auto& region : scan.regions) {
+            check_span(region.span);
+        }
+
+        syntax::CompletenessCheck fresh;
+        const bool complete = fresh.complete(input, rules);
+        const auto newline = input.find('\n');
+        if (newline != std::string::npos && newline + 1 < size) {
+            syntax::CompletenessCheck incremental;
+            const auto prefix = std::string_view(input).substr(0, newline + 1);
+            if (!incremental.complete(prefix, rules) &&
+                incremental.complete(input, rules) != complete) {
+                std::abort();
+            }
+        }
         (void)interpreter->validate_comprehensive_syntax(lines);
         try {
-            (void)syntax::parse_program(input, syntax::current_grammar_rules());
+            (void)syntax::parse_program(input, rules);
         } catch (const syntax::SyntaxError&) {
         }
     }
