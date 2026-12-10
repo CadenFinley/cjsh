@@ -217,7 +217,7 @@ jobs:
       - name: Build fuzzers
         run: |
           cmake --build --preset ci-linux-clang-debug \
-            --target parser_fuzzer validation_fuzzer --parallel 4
+            --target parser_fuzzer validation_fuzzer exec_fuzzer pattern_fuzzer --parallel 4
 
       - name: Fuzz parser with seeded inputs
         run: |
@@ -233,6 +233,20 @@ jobs:
           cp tests/fuzz/corpus/* build/fuzz-corpus-validation/
           build/ci-linux-clang-debug/tests/validation_fuzzer \
             build/fuzz-corpus-validation -max_total_time=120 -timeout=5 -max_len=4096 \
+            -rss_limit_mb=2048 -artifact_prefix=build/fuzz-artifacts/
+
+      - name: Fuzz shell execution
+        run: |
+          mkdir -p build/fuzz-corpus-exec
+          build/ci-linux-clang-debug/tests/exec_fuzzer \
+            build/fuzz-corpus-exec -max_total_time=120 -timeout=5 -max_len=32 \
+            -rss_limit_mb=2048 -artifact_prefix=build/fuzz-artifacts/
+
+      - name: Fuzz pattern matching
+        run: |
+          mkdir -p build/fuzz-corpus-pattern
+          build/ci-linux-clang-debug/tests/pattern_fuzzer \
+            build/fuzz-corpus-pattern -max_total_time=120 -timeout=5 -max_len=64 \
             -rss_limit_mb=2048 -artifact_prefix=build/fuzz-artifacts/
 
       - name: Preserve fuzzing failures

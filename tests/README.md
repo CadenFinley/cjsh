@@ -45,7 +45,7 @@ repository root after configuring and building a preset. See
 | `build_system/` | CMake configuration, build metadata, and preset behavior |
 | `runner/` | Test process isolation and combined-result reporting |
 | `conformance/` | Oils and yash conformance ratchets, corpus check, crash matrix, and their pass lists |
-| `fuzz/` | Lexical parser and syntax-validation libFuzzer drivers and seed corpus; no command execution |
+| `fuzz/` | libFuzzer drivers for parsing, validation, execution, and pattern matching |
 | `tooling/` | Lint-driver behavior and release/archive/install license-notice checks |
 | `lint.py` | C/C++ formatting and static-analysis driver; its own behavior is tested in `tooling/` |
 | `coverage.py` | Line coverage and function timing checks for the `coverage` preset |
@@ -337,13 +337,20 @@ CTest marks sanitizer builds with `CJSH_TEST_SANITIZERS=1` for the resource-usag
 suite. That suite reports its release RSS budget as skipped under instrumentation;
 its other checks still run. The 50 MB limit remains enforced in release builds.
 
-The separate fuzzing job runs two targets, `parser_fuzzer` and `validation_fuzzer`. It uses [LLVM libFuzzer](https://llvm.org/docs/LibFuzzer.html)
-with both sanitizers and a bounded 120-second run. It exercises lexical splitting,
-line preprocessing, and tokenization with arbitrary bytes, plus generated nested
-arithmetic that must preserve subsequent logical operators. It never executes
-commands or expands fuzzed words. `validation_fuzzer` runs the syntax validation that `cjsh -n`
-uses, in both dialects. It also checks source offsets from the tolerant scanner and
-compares resumed and fresh checks on the full input. CI retains inputs that cause crashes.
+The fuzzing job runs each target for up to 120 seconds with
+[LLVM libFuzzer](https://llvm.org/docs/LibFuzzer.html), AddressSanitizer, and
+UndefinedBehaviorSanitizer. CI retains inputs that cause failures.
+
+- `parser_fuzzer` parses arbitrary bytes and checks generated nested arithmetic
+  followed by logical operators.
+- `validation_fuzzer` checks syntax, scanner offsets, and incremental input
+  in both dialects.
+- `exec_fuzzer` generates assignments, arithmetic, parameter expansion,
+  conditionals, and case statements. It also exercises loop control, function
+  returns, and status negation. It checks the final variable value and exit
+  status in both dialects. Each input supplies up to 32 operations.
+- `pattern_fuzzer` checks substring match offsets for arbitrary text and
+  patterns. It also compares generated portable globs with libc's `fnmatch`.
 
 The seeds in `fuzz/corpus/` use the project’s MIT license. Each seed contains the
 exact bytes that the fuzzer reads. See [LICENSE](../LICENSE).
@@ -352,7 +359,7 @@ To build and run it locally with Clang on Linux:
 
 ```sh
 cmake --preset ci-linux-clang-debug -DCJSH_BUILD_FUZZERS=ON
-cmake --build --preset ci-linux-clang-debug --target parser_fuzzer validation_fuzzer --parallel 4
+cmake --build --preset ci-linux-clang-debug --target parser_fuzzer validation_fuzzer exec_fuzzer pattern_fuzzer --parallel 4
 mkdir -p build/fuzz-corpus build/fuzz-artifacts
 cp tests/fuzz/corpus/* build/fuzz-corpus/
 build/ci-linux-clang-debug/tests/parser_fuzzer build/fuzz-corpus \
@@ -360,7 +367,9 @@ build/ci-linux-clang-debug/tests/parser_fuzzer build/fuzz-corpus \
   -rss_limit_mb=2048 -artifact_prefix=build/fuzz-artifacts/
 ```
 
-Run `validation_fuzzer` the same way, with its own corpus directory.
+Run `validation_fuzzer` with its own copy of the seed corpus. Start
+`exec_fuzzer` and `pattern_fuzzer` with separate empty corpus directories.
+Set `-max_len=32` for execution and `-max_len=64` for pattern matching.
 
 The drivers are compiled as objects in ordinary test builds so it remains covered
 by static analysis. The libFuzzer executable requires `CJSH_BUILD_FUZZERS=ON` and

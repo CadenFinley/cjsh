@@ -68,24 +68,16 @@ endfunction()
 
 # Compile the driver in normal builds too so formatting/static-analysis coverage
 # includes it. Only explicit fuzz builds link the libFuzzer runtime and main.
-add_library(parser_fuzz_driver OBJECT "${CMAKE_CURRENT_SOURCE_DIR}/fuzz/parser_fuzzer.cpp")
-target_link_libraries(parser_fuzz_driver PRIVATE cjsh_core)
-if(CJSH_BUILD_FUZZERS)
-    target_compile_options(parser_fuzz_driver PRIVATE -fsanitize=fuzzer-no-link)
-    add_executable(parser_fuzzer $<TARGET_OBJECTS:parser_fuzz_driver>)
-    target_link_libraries(parser_fuzzer PRIVATE cjsh_core)
-    target_link_options(parser_fuzzer PRIVATE -fsanitize=fuzzer)
-endif()
-
-# The validation fuzzer runs the `cjsh -n` parser and the legacy syntax validation.
-add_library(validation_fuzz_driver OBJECT "${CMAKE_CURRENT_SOURCE_DIR}/fuzz/validation_fuzzer.cpp")
-target_link_libraries(validation_fuzz_driver PRIVATE cjsh_core)
-if(CJSH_BUILD_FUZZERS)
-    target_compile_options(validation_fuzz_driver PRIVATE -fsanitize=fuzzer-no-link)
-    add_executable(validation_fuzzer $<TARGET_OBJECTS:validation_fuzz_driver>)
-    target_link_libraries(validation_fuzzer PRIVATE cjsh_core)
-    target_link_options(validation_fuzzer PRIVATE -fsanitize=fuzzer)
-endif()
+foreach(fuzzer IN ITEMS parser validation exec pattern)
+    add_library(${fuzzer}_fuzz_driver OBJECT "${CMAKE_CURRENT_SOURCE_DIR}/fuzz/${fuzzer}_fuzzer.cpp")
+    target_link_libraries(${fuzzer}_fuzz_driver PRIVATE cjsh_core)
+    if(CJSH_BUILD_FUZZERS)
+        target_compile_options(${fuzzer}_fuzz_driver PRIVATE -fsanitize=fuzzer-no-link)
+        add_executable(${fuzzer}_fuzzer $<TARGET_OBJECTS:${fuzzer}_fuzz_driver>)
+        target_link_libraries(${fuzzer}_fuzzer PRIVATE cjsh_core)
+        target_link_options(${fuzzer}_fuzzer PRIVATE -fsanitize=fuzzer)
+    endif()
+endforeach()
 
 # Register shell files individually so CTest can schedule them with --parallel.
 file(GLOB CJSH_SHELL_TEST_SCRIPTS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shell/test_*.sh")

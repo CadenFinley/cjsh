@@ -77,7 +77,7 @@ endif()
 
 option(CJSH_GENERATE_COMPILE_COMMANDS "Generate compile_commands.json" ON)
 option(CJSH_BUILD_TESTS "Build cjsh test binaries" ON)
-option(CJSH_BUILD_FUZZERS "Build the Clang libFuzzer parser target" OFF)
+option(CJSH_BUILD_FUZZERS "Build the Clang libFuzzer targets" OFF)
 option(CJSH_ENABLE_UBSAN "Enable undefined-behavior sanitizer instrumentation" OFF)
 option(CJSH_MINIMAL_BUILD "Enable the minimal size-oriented build profile" OFF)
 option(CJSH_STRIP_BINARY "Strip non-Debug binaries" ${_cjsh_strip_binary_default})
