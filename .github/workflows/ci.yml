@@ -100,7 +100,9 @@ jobs:
       - name: Build coverage binaries
         run: cmake --build --preset coverage --parallel 4
 
-      - name: Run tests and enforce runtime coverage
+      - name: Run tests and check coverage and function timings
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before || 'origin/master' }}
         run: python3 tests/coverage.py
 
       - name: Save coverage report
@@ -110,6 +112,7 @@ jobs:
           name: macos-line-coverage
           path: |
             build/coverage/coverage.json
+            build/coverage/function-timings.csv
             build/coverage/html/
 
   lint:

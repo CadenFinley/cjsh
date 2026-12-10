@@ -48,7 +48,7 @@ repository root after configuring and building a preset. See
 | `fuzz/` | Lexical parser and syntax-validation libFuzzer drivers and seed corpus; no command execution |
 | `tooling/` | Lint-driver behavior and release/archive/install license-notice checks |
 | `lint.py` | C/C++ formatting and static-analysis driver; its own behavior is tested in `tooling/` |
-| `coverage.py` | Runtime coverage measurement and floor enforcement for the `coverage` preset |
+| `coverage.py` | Line coverage and function timing checks for the `coverage` preset |
 | `test_history_expansion.cpp` | Focused history-expansion tests |
 
 The `time_startup_binaries.py` and `time_test_binaries.py` scripts are manual timing
@@ -192,6 +192,21 @@ Use the paths to your local checkouts in the configure command.
 The script starts with fresh profiles and runs CTest.
 Open `build/coverage/html/index.html` to find lines the tests missed.
 The CI job saves the same report in the `macos-line-coverage` artifact.
+
+### Function timing ratchet
+
+The coverage job checks every `CJSH_METRIC` workload against its ceiling in
+[coverage-timing-limits.csv](coverage-timing-limits.csv).
+Each ceiling gives CPU nanoseconds per call in the macOS coverage build.
+The job saves the measurements as `build/coverage/function-timings.csv` and includes them in the coverage artifact.
+Use these measurements to compare runs with the same coverage toolchain and similar hardware.
+
+- Add a ceiling when you add a timed workload.
+- Use repeated measurements and allow for runner variation when you set a ceiling.
+- Lower the ceiling after you confirm a sustained improvement.
+
+CI fails if a workload exceeds its ceiling or if a measurement or ceiling is missing.
+CI also rejects increases to ceilings and removals of ceilings from the base commit.
 
 ## Conformance, corpus, and crash-matrix tests
 

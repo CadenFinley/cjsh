@@ -26,9 +26,11 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-"""Measure executable lines in the macOS build of cjsh."""
+"""Check line coverage and function timings in the macOS build of cjsh."""
 
+from collections.abc import Iterable
 import json
+import math
 import os
 from pathlib import Path
 import subprocess
@@ -37,6 +39,9 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "build" / "coverage"
 PROFILES = BUILD / "profiles"
+TIMING_LIMITS = Path("tests/coverage-timing-limits.csv")
+TIMING_HEADER = "function,workload,ns_per_call"
+METRIC_PREFIX = "CJSH_METRIC,"
 
 
 def coverage_error(covered: int, count: int, floor: int) -> str:
@@ -50,6 +55,82 @@ def coverage_error(covered: int, count: int, floor: int) -> str:
     if measured > floor:
         return f"Raise tests/coverage-floor.txt to {measured}."
     return ""
+
+
+def parse_timings(rows: Iterable[str]) -> dict[tuple[str, str], float]:
+    timings = {}
+    for row in rows:
+        function, workload, value = row.split(",")
+        key = (function, workload)
+        ns = float(value)
+        if not function or not workload or key in timings or not math.isfinite(ns) or ns <= 0:
+            raise ValueError(f"Invalid or duplicate timing row ({row}).")
+        timings[key] = ns
+    if not timings:
+        raise ValueError("Expected at least one function timing.")
+    return timings
+
+
+def parse_limits(contents: str) -> dict[tuple[str, str], float]:
+    header, *rows = contents.splitlines()
+    if header != TIMING_HEADER:
+        raise ValueError(f"Invalid header in {TIMING_LIMITS}.")
+    return parse_timings(rows)
+
+
+def timing_errors(
+    measured: dict[tuple[str, str], float],
+    limits: dict[tuple[str, str], float],
+    base_limits: dict[tuple[str, str], float],
+) -> list[str]:
+    errors = []
+    for key, previous in sorted(base_limits.items()):
+        label = " / ".join(key)
+        if key not in limits:
+            errors.append(f"{label} lost its timing limit.")
+        elif limits[key] > previous:
+            errors.append(f"{label} limit increased from {previous:g} to {limits[key]:g} ns.")
+    for key, limit in sorted(limits.items()):
+        label = " / ".join(key)
+        if key not in measured:
+            errors.append(f"{label} has no measurement.")
+        elif measured[key] > limit:
+            errors.append(f"{label} took {measured[key]:g} ns (limit {limit:g} ns).")
+    for key in sorted(measured.keys() - limits.keys()):
+        errors.append(f"{' / '.join(key)} needs a limit in {TIMING_LIMITS}.")
+    return errors
+
+
+def check_timings() -> bool:
+    test_log = BUILD / "Testing/Temporary/LastTest.log"
+    with test_log.open(encoding="utf-8", errors="replace") as log:
+        rows = [
+            line.removeprefix(METRIC_PREFIX).rstrip("\n")
+            for line in log
+            if line.startswith(METRIC_PREFIX)
+        ]
+    (BUILD / "function-timings.csv").write_text("\n".join([TIMING_HEADER, *sorted(rows)]) + "\n")
+    measured = parse_timings(rows)
+    limits = parse_limits((ROOT / TIMING_LIMITS).read_text())
+    base_limits = {}
+    if base := os.getenv("BASE_SHA"):
+        if not base.strip("0"):
+            base = "origin/master"
+        if subprocess.check_output(["git", "ls-tree", base, "--", TIMING_LIMITS], cwd=ROOT):
+            contents = subprocess.check_output(
+                ["git", "show", f"{base}:{TIMING_LIMITS}"], cwd=ROOT, text=True
+            )
+            base_limits = parse_limits(contents)
+
+    errors = timing_errors(measured, limits, base_limits)
+    result = [f"Function timing workloads measured: {len(measured)}.", *errors]
+    print("\n".join(result), flush=True)
+    if summary_path := os.getenv("GITHUB_STEP_SUMMARY"):
+        with Path(summary_path).open("a", encoding="utf-8") as step_summary:
+            print("### Function timing ratchet\n", file=step_summary)
+            for line in result:
+                print(f"- {line}", file=step_summary)
+    return not errors
 
 
 def report() -> bool:
@@ -106,6 +187,25 @@ def main() -> int:
         assert coverage_error(91000, 100000, 90) == "Raise tests/coverage-floor.txt to 91."
         assert not coverage_error(91000, 100000, 91)
         assert not coverage_error(1, 1, 100)
+        limits = parse_limits(f"{TIMING_HEADER}\nparse,short,100\nscan,short,50\n")
+        assert not timing_errors(limits, limits, limits)
+        measured = parse_timings(["parse,short,101", "new,short,12"])
+        assert timing_errors(measured, limits, {}) == [
+            "parse / short took 101 ns (limit 100 ns).",
+            "scan / short has no measurement.",
+            f"new / short needs a limit in {TIMING_LIMITS}.",
+        ]
+        relaxed = parse_timings(["parse,short,101"])
+        assert timing_errors(relaxed, relaxed, limits) == [
+            "parse / short limit increased from 100 to 101 ns.",
+            "scan / short lost its timing limit.",
+        ]
+        for rows in ([], ["parse,short,nan"], ["parse,short,1", "parse,short,2"]):
+            try:
+                parse_timings(rows)
+            except ValueError:
+                continue
+            raise AssertionError(f"Accepted invalid timing rows ({rows}).")
         return 0
     if not (BUILD / "cjsh").is_file():
         sys.exit("Build the coverage preset before running this script.")
@@ -118,8 +218,14 @@ def main() -> int:
     tests = subprocess.run(["ctest", "--preset", "coverage", "--parallel", "4"], cwd=ROOT, env=env)
     if not any(PROFILES.glob("*.profraw")):
         sys.exit("CTest produced no profiles.")
-    passed = report()
-    return tests.returncode or int(not passed)
+    coverage_passed = report()
+    if tests.returncode:
+        return tests.returncode
+    try:
+        timings_passed = check_timings()
+    except (OSError, ValueError) as error:
+        sys.exit(f"Cannot check function timings. {error}")
+    return int(not (coverage_passed and timings_passed))
 
 
 if __name__ == "__main__":
