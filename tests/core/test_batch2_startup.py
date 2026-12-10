@@ -1270,6 +1270,20 @@ printf '%s\\n' "$value"
                 self.assertIn("off", result.stdout)
                 self.assertIn("disabled", result.stdout)
 
+    def test_startup_title_fits_terminal(self):
+        for columns, visible in ((80, True), (40, False)):
+            with self.subTest(columns=columns):
+                session = IdleHookSession(
+                    self.binary, str(self.home),
+                    argv=[self.binary, "--no-config", "--no-prompt-vars"],
+                    terminal_size=(24, columns),
+                )
+                try:
+                    session.wait_for_prompt(0)
+                    self.assertEqual(b" CJ's Shell " in session.output, visible)
+                finally:
+                    session.close()
+
     def test_new_cache_directory_is_owner_only(self):
         result = self.run_shell("-i", "-c", ":", input="")
         self.assertEqual(result.returncode, 0, result.stderr)

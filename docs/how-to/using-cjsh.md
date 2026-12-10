@@ -34,6 +34,8 @@ otherwise.
 
 ## The prompt
 
+cjsh skips the startup title if the terminal reports fewer columns than the title needs.
+
 The default `PS1` is:
 
 ```bash
