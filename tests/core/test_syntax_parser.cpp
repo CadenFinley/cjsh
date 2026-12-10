@@ -462,9 +462,25 @@ void test_dialect_rules() {
     expect(!error_of("echo @(a|b)", native()).empty(), "no extglob groups without the option");
 }
 
-// Each nested $(( that is not arithmetic is read again as a command
-// substitution. The parse must stay linear: 24 levels took about 20 seconds.
-// Each check compares two sizes on the same machine, so a slow runner passes.
+// Alternate input sizes so both measurements sample similar runner conditions.
+template <typename Measure>
+double paired_growth(std::string_view small, std::string_view large, Measure measure) {
+    std::array<double, 5> ratios{};
+    for (double& ratio : ratios) {
+        std::clock_t small_ticks = 0;
+        std::clock_t large_ticks = 0;
+        do {
+            small_ticks += measure(small);
+            large_ticks += measure(large);
+        } while (small_ticks < CLOCKS_PER_SEC / 1000);
+        ratio = static_cast<double>(large_ticks) / static_cast<double>(small_ticks);
+    }
+    std::sort(ratios.begin(), ratios.end());
+    return ratios[ratios.size() / 2];
+}
+
+// After an arithmetic parse fails, the parser reads the input as a command substitution.
+// Repeated retries once made 24 levels take about 20 seconds.
 void test_nested_arithmetic_retries() {
     const auto nested = [](int levels) {
         std::string source = "true";
@@ -478,11 +494,14 @@ void test_nested_arithmetic_retries() {
     const std::string shallow = nested(12);
     const std::string error = error_of(deep, native());
     expect(error.empty(), "nested $(( command substitutions parse (" + error + ")");
-    const double deep_seconds = fastest_run([&] { (void)error_of(deep, native()); });
-    const double shallow_seconds = fastest_run([&] { (void)error_of(shallow, native()); });
-    expect(deep_seconds < shallow_seconds * 8, "24 nested $(( retries take " +
-                                                   std::to_string(deep_seconds / shallow_seconds) +
-                                                   " times as long as 12 (limit 8)");
+    const auto rules = native();
+    const double ratio = paired_growth(shallow, deep, [&](std::string_view source) {
+        const auto start = std::clock();
+        (void)syntax::parse_program(source, rules);
+        return std::clock() - start;
+    });
+    expect(ratio < 8, "24 nested $(( retries take " + std::to_string(ratio) +
+                          " times as long as 12 (limit 8)");
 
     // Each attempt saves the size of the pending here-document list, not a copy.
     const auto documents = [](int count) {
@@ -608,20 +627,9 @@ double completeness_growth(std::string_view small, std::string_view large) {
         return elapsed;
     };
 
-    // Alternate input sizes so both measurements sample similar runner conditions.
-    std::array<double, 5> ratios{};
-    for (double& ratio : ratios) {
-        std::clock_t small_ticks = 0;
-        std::clock_t large_ticks = 0;
-        do {
-            small_ticks += measure(small);
-            large_ticks += measure(large);
-        } while (small_ticks < CLOCKS_PER_SEC / 1000);
-        ratio = static_cast<double>(large_ticks) / static_cast<double>(small_ticks);
-    }
-    std::sort(ratios.begin(), ratios.end());
+    const double ratio = paired_growth(small, large, measure);
     expect(complete_at_end, "the text is complete after the last line only");
-    return ratios[ratios.size() / 2];
+    return ratio;
 }
 
 std::string waiting_documents_source(size_t documents, bool continued) {

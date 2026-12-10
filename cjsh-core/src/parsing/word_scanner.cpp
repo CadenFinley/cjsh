@@ -127,9 +127,12 @@ void QuoteMap::paint(std::string_view text) {
 
 std::vector<std::string> split_words(std::string_view text, bool remove_quotes) {
     const QuoteMap map(text);
+    const auto& tokens = map.scan().tokens;
     std::vector<std::string> words;
+    // Adjacent tokens can share a word. Limit excess capacity for long inputs.
+    words.reserve(std::min<size_t>(tokens.size(), 16));
     size_t previous_end = std::string_view::npos;
-    for (const ScanToken& token : map.scan().tokens) {
+    for (const ScanToken& token : tokens) {
         if (token.kind == ScanTokenKind::Newline) {
             previous_end = std::string_view::npos;
             continue;

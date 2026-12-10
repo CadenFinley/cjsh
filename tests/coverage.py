@@ -219,13 +219,12 @@ def main() -> int:
     if not any(PROFILES.glob("*.profraw")):
         sys.exit("CTest produced no profiles.")
     coverage_passed = report()
-    if tests.returncode:
-        return tests.returncode
     try:
         timings_passed = check_timings()
     except (OSError, ValueError) as error:
-        sys.exit(f"Cannot check function timings. {error}")
-    return int(not (coverage_passed and timings_passed))
+        print(f"Cannot check function timings. {error}", file=sys.stderr)
+        timings_passed = False
+    return tests.returncode or int(not (coverage_passed and timings_passed))
 
 
 if __name__ == "__main__":
