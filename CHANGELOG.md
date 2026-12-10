@@ -39,6 +39,15 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ## [Unreleased]
 
+## [2.0.2] - 2026-12-09
+
+### Added
+
+- Use native `printf -v NAME` to assign formatted text and native `read -a NAME` to assign fields to an array.
+- Use `HISTFILE` and `HISTSIZE` to select and limit saved history. Use `HISTCONTROL` and `HISTIGNORE` to filter commands.
+- Honor `XDG_CONFIG_HOME` and `XDG_CACHE_HOME` for configuration and cache paths.
+- Use `cjshopt menu-controls` to configure whether menus show key controls. Press F1 to toggle the controls in an open menu.
+
 ### Security
 
 - Refuse set-user-ID and set-group-ID startup before cjsh reads flags or writes `CJSH_ERROR_LOG`. The error log does not follow symbolic links, and cjsh creates it with mode 0600.
@@ -55,6 +64,8 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ### Changed
 
+- Reduce overhead in shell expansion, command lookup, Git prompt checks, and terminal redraws.
+- Hide prompt shortcuts while a menu is open. Press F1 at the prompt to see the key bindings.
 - `local` cannot shadow a readonly variable, as in bash and dash. `local -r` lasts only until the function returns.
 - `--secure` also turns off completion learning and the cache. It takes priority over `-H` and `--script-extension-interpreter` in any order.
 - `history`, `fc`, and history expansion ignore the saved history when history is off.
@@ -62,6 +73,12 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ### Fixed
 
+- Interrupt `wait` when a trapped signal arrives. Return 128 plus the signal number.
+- Use the current values of `HOME` and `OLDPWD` for `cd` and `cd -`. Reject an empty directory operand.
+- Accept a single-byte delimiter in POSIX `read -d`. Preserve whitespace in implicit `REPLY` and check input readiness with native `read -t 0`.
+- Accept `--` before operands to `.`, `shift`, `return`, and `exit`. Native `source` also accepts it.
+- Preserve redirections from `command exec`. Allow command substitutions in a pipeline stage to read the preceding stage's output.
+- Preserve the bottom terminal row when the editor refreshes the prompt.
 - Apply the capped `HISTSIZE` before loading history. Skip repeated history rewrites when the effective limit stays the same.
 - Trim imported history in one pass. Preserve clean history files at startup and reuse parsed records for saves and recall.
 - Read the history file for expansion only when the input contains history syntax.
@@ -74,7 +91,6 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Preserve fuzzy history results while the user types a metadata filter such as `tag::`.
 - Skip an invalid history record without treating its remaining text as another command.
 - Preserve history expansion colors for substring searches and substitution modifiers in command arguments.
-
 - `ic_enable_beep()` now returns whether the terminal beep was enabled before the call.
 - Parse multi-parameter ANSI styles in terminal output and prompt markup. An empty ANSI style sequence resets the style.
 - Preserve terminal dimensions when `COLUMNS` or `LINES` contains trailing text.
@@ -1360,7 +1376,8 @@ The v1.5.11 release did not complete. This release includes all changes since v1
 - Included JSON prompt themes, a shared-library plugin engine, and an optional built-in AI assistant.
 - Included CMake builds, installation helpers, and shell compatibility tests.
 
-[Unreleased]: https://github.com/CadenFinley/cjsh/compare/v2.0.1...HEAD
+[Unreleased]: https://github.com/CadenFinley/cjsh/compare/v2.0.2...HEAD
+[2.0.2]: https://github.com/CadenFinley/cjsh/compare/v2.0.1...v2.0.2
 [2.0.1]: https://github.com/CadenFinley/cjsh/compare/v2.0.0...v2.0.1
 [2.0.0]: https://github.com/CadenFinley/cjsh/compare/v1.5.15...v2.0.0
 [1.5.15]: https://github.com/CadenFinley/cjsh/compare/v1.5.14...v1.5.15
