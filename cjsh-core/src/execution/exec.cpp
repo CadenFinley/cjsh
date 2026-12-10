@@ -164,7 +164,7 @@ pid_t fork_command_child(bool background = false) {
     return pid;
 }
 
-#if defined(__APPLE__)
+#if defined(__APPLE__) || defined(__linux__)
 pid_t spawn_external_command(const std::vector<std::string>& args, const std::string& path) {
     auto argv = cjsh_env::build_exec_argv(args);
     posix_spawnattr_t attributes;
@@ -175,7 +175,8 @@ pid_t spawn_external_command(const std::vector<std::string>& args, const std::st
     (void)sigemptyset(&mask);
     const auto defaults = SignalHandler::child_default_signals();
     pid_t pid = -1;
-    // macOS reports exec errors to the caller. Fork handles script fallback and diagnostics.
+    // macOS and glibc 2.24 or later report exec errors to the caller, and musl does too.
+    // On an error, the fork path handles script fallback and diagnostics.
     if (posix_spawnattr_setsigmask(&attributes, &mask) != 0 ||
         posix_spawnattr_setsigdefault(&attributes, &defaults) != 0 ||
         posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF) !=
@@ -1410,7 +1411,7 @@ int Exec::execute_prepared_command_sync(cjsh_env::PreparedCommand command) {
     auto launch_barrier = make_launch_barrier(monitor_mode && shell_is_interactive, shell_terminal);
 
     pid_t pid = -1;
-#if defined(__APPLE__)
+#if defined(__APPLE__) || defined(__linux__)
     // Substitutions use the fork path to manage process groups and relay signals.
     if (!monitor_mode && !shell_is_interactive && !is_builtin && env_assignments.empty() &&
         !cached_exec_path.empty() && !SignalHandler::in_substitution() &&

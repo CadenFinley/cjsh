@@ -272,7 +272,7 @@ bool SignalHandler::child_ignored(int signum) {
            (it != s_signal_states.end() && it->second.disposition == SignalDisposition::IGNORE);
 }
 
-#if defined(__APPLE__)
+#if defined(__APPLE__) || defined(__linux__)
 sigset_t SignalHandler::child_default_signals() {
     sigset_t defaults;
     (void)sigemptyset(&defaults);
