@@ -31,11 +31,13 @@
 import json
 import os
 from pathlib import Path
+import runpy
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 
 class CTestSummaryTests(unittest.TestCase):
@@ -192,6 +194,45 @@ class CTestSummaryTests(unittest.TestCase):
         self.assertIn("Suite conformance.oils.posix (CTest passed): passed=4 failed=2 skipped=1", output)
         self.assertIn("Conformance case failures (included above): 2", output)
         self.assertNotIn("Conformance regressions:", output)
+
+    def test_yash_retries_pass_list_failures_once(self):
+        driver = self.runner.parent / "conformance/run_conformance.py"
+        retry = runpy.run_path(str(driver))["rerun_yash_regressions"]
+        baseline = self.build / "baseline"
+        baseline.write_text(
+            "fixed-p.tst:1: signal case\nrepeat-p.tst:1: signal case\nshort-p.tst:1: signal case\n"
+        )
+        (self.build / "base").mkdir()
+        results = self.build / "cjsh"
+        results.mkdir()
+        for name in ("fixed", "repeat", "short", "untracked"):
+            case = f"{name}-p.tst:1: signal case\n"
+            report = f"%%% START: {case}%%% ERROR[FAILED]: {case}"
+            if name == "short":
+                report += "%%% OK[PASSED]: short-p.tst:2: another case\n"
+            (results / f"{name}-p.trs").write_text(report)
+
+        def run_case(command, *, cwd, env):
+            test = Path(command[-1])
+            case = f"{test.name}:1: signal case\n"
+            result = "ERROR[FAILED]" if test.name == "repeat-p.tst" else "OK[PASSED]"
+            (Path(cwd) / test.with_suffix(".trs")).write_text(f"%%% START: {case}%%% {result}: {case}")
+            return subprocess.CompletedProcess(command, 0)
+
+        runner = mock.Mock()
+        runner.run.side_effect = run_case
+        with mock.patch.dict(retry.__globals__, {
+            "subprocess": runner,
+            "kill_marked_processes": mock.Mock(),
+        }):
+            retry({"WORK": str(self.build), "CJSH_YASH_RUN_ID": "probe"}, "cjsh", "/cjsh", baseline)
+        self.assertEqual(
+            [call.args[0][-1] for call in runner.run.call_args_list],
+            ["fixed-p.tst", "repeat-p.tst", "short-p.tst"],
+        )
+        self.assertIn("%%% OK[PASSED]", (results / "fixed-p.trs").read_text())
+        self.assertIn("%%% ERROR[FAILED]", (results / "repeat-p.trs").read_text())
+        self.assertIn("%%% ERROR[FAILED]", (results / "short-p.trs").read_text())
 
     def test_ratchet_counts_raw_outcomes_independently_of_the_pass_list(self):
         baseline = self.build / "baseline"

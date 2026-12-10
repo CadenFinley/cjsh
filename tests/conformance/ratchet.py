@@ -50,27 +50,28 @@ def oils_results(results, label):
     return set(passes), len(passes), len(results) - len(passes), 0, 0
 
 
-def yash_results(results_dir):
+def yash_results(reports):
     ok = set()
     passed = failed = skipped = interrupted = 0
-    for f in glob.glob(os.path.join(results_dir, '*-p.trs')):
+    for report in reports:
         pending = False
-        for line in open(f, errors='replace'):
-            if line.startswith('%%% START:'):
-                interrupted += pending
-                pending = True
-            elif line.startswith('%%% ERROR['):
-                failed += 1
-                pending = False
-            elif line.startswith('%%% SKIPPED:'):
-                skipped += 1
-                pending = False
-            else:
-                m = re.match(r'%%% OK\[[^\]]*\]: (.*)$', line.rstrip('\n'))
-                if m:
-                    ok.add(m.group(1))
-                    passed += 1
+        with open(report, errors='replace') as stream:
+            for line in stream:
+                if line.startswith('%%% START:'):
+                    interrupted += pending
+                    pending = True
+                elif line.startswith('%%% ERROR['):
+                    failed += 1
                     pending = False
+                elif line.startswith('%%% SKIPPED:'):
+                    skipped += 1
+                    pending = False
+                else:
+                    m = re.match(r'%%% OK\[[^\]]*\]: (.*)$', line.rstrip('\n'))
+                    if m:
+                        ok.add(m.group(1))
+                        passed += 1
+                        pending = False
         interrupted += pending
     return ok, passed, failed + interrupted, skipped, interrupted
 
@@ -93,7 +94,8 @@ def main():
                              for case in cases.values())
     elif args[0] == 'yash':
         _, results, baseline = args
-        now, passed, failed, skipped, interrupted = yash_results(results)
+        now, passed, failed, skipped, interrupted = yash_results(
+            glob.glob(os.path.join(results, '*-p.trs')))
     else:
         sys.exit(__doc__)
     if baseline == '--report-only':

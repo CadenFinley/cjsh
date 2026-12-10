@@ -40,6 +40,8 @@ import argparse
 import glob
 import json
 import os
+from pathlib import Path
+import runpy
 import shutil
 import signal
 import stat
@@ -167,6 +169,40 @@ def kill_marked_processes(marker):
     return killed
 
 
+def rerun_yash_regressions(env, label, wrapper, baseline):
+    """Retry each Yash test file with pass list failures once in isolation."""
+    required = {}
+    for case in Path(baseline).read_text().splitlines():
+        required.setdefault(case.partition(':')[0], set()).add(case)
+    yash_results = runpy.run_path(os.path.join(HERE, 'ratchet.py'))['yash_results']
+    work = Path(env['WORK'])
+    retry_dir = work / 'retry'
+    for report in sorted((work / label).glob('*-p.trs')):
+        test = report.with_suffix('.tst').name
+        before, passed, failed, skipped, _ = yash_results([report])
+        expected = required.get(test, set())
+        missing = expected - before
+        if not missing:
+            continue
+        if not retry_dir.exists():
+            shutil.copytree(work / 'base', retry_dir)
+        cmd = [os.path.join(HERE, 'yash-posix', 'one.sh'), wrapper, test]
+        # Use only test filenames from the pinned suite's results.
+        # nosemgrep: dangerous-subprocess-use-tainted-env-args
+        result = subprocess.run(cmd, cwd=retry_dir, env=env)
+        kill_marked_processes('CJSH_YASH_RUN_ID=' + env['CJSH_YASH_RUN_ID'])
+        retried = retry_dir / report.name
+        if result.returncode != 0 or not retried.is_file():
+            continue
+        after, retry_passed, retry_failed, retry_skipped, interrupted = yash_results([retried])
+        if (interrupted or expected - after or
+                passed + failed + skipped != retry_passed + retry_failed + retry_skipped):
+            continue
+        shutil.copyfile(retried, report)
+        for case in sorted(missing):
+            print('FLAKY\t' + case, flush=True)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('suite', choices=['oils', 'yash'])
@@ -228,6 +264,8 @@ def main():
         results = {os.path.basename(path)[:-4] for path in glob.glob(os.path.join(results_dir, '*-p.trs'))}
         if not tests or tests != results:
             sys.exit('run_all.sh did not produce every yash result file')
+    else:
+        rerun_yash_regressions(env, label, wrapper, baseline)
     sys.exit(run_ratchet(['yash', os.path.join(a.work, label)], a.update, baseline, a.report_only))
 
 

@@ -52,32 +52,32 @@ inline int levenshtein_distance_with_limit(const std::string& source, const std:
         return max_distance + 1;
     }
 
-    std::vector<int> previous_row(target_length + 1);
-    std::vector<int> current_row(target_length + 1);
-
+    std::vector<int> row(target_length + 1);
     for (size_t j = 0; j <= target_length; ++j) {
-        previous_row[j] = static_cast<int>(j);
+        row[j] = static_cast<int>(j);
     }
 
     for (size_t i = 1; i <= source_length; ++i) {
-        current_row[0] = static_cast<int>(i);
-        int row_min = current_row[0];
+        int diagonal = row[0];
+        int left = static_cast<int>(i);
+        row[0] = left;
+        int row_min = left;
 
         for (size_t j = 1; j <= target_length; ++j) {
+            const int above = row[j];
             const int substitution_cost = (source[i - 1] == target[j - 1]) ? 0 : 1;
-            current_row[j] = std::min({previous_row[j] + 1, current_row[j - 1] + 1,
-                                       previous_row[j - 1] + substitution_cost});
-            row_min = std::min(row_min, current_row[j]);
+            left = std::min(std::min(above, left) + 1, diagonal + substitution_cost);
+            row[j] = left;
+            diagonal = above;
+            row_min = std::min(row_min, left);
         }
 
         if (row_min > max_distance) {
             return max_distance + 1;
         }
-
-        std::swap(previous_row, current_row);
     }
 
-    return previous_row[target_length];
+    return row[target_length];
 }
 
 inline int levenshtein_distance(const std::string& source, const std::string& target) {

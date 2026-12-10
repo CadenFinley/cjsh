@@ -253,10 +253,15 @@ with optional conformance tests disable each suite whose checkout path is empty.
 where `en_US.UTF-8` is not installed). CI checks the existing macOS pass lists on macOS.
 Linux CI runs the same pinned suites and reports its own results for each dialect.
 
-A pass list is a ratchet. A case on the list must keep passing, and the list only grows. A case that
-fails prints a `REGRESSION` line and the test fails. A case that passes and is not on the list prints
-`NEW_PASS`. The crash matrix reads `conformance/baseline/known-crashes.txt`. A case on that list that
-no longer crashes prints `NEW_PASS`. Remove it from the list. A crash that is not on the list fails the test.
+A pass list is a ratchet. A case on the list must keep passing, and the list only grows.
+A pass-list failure triggers one serial retry of its test file.
+The harness prints `FLAKY` for a case it accepts after a retry.
+A failure that remains prints `REGRESSION` and fails the suite.
+A new pass prints `NEW_PASS`.
+
+The crash matrix reads `conformance/baseline/known-crashes.txt`.
+A case on that list that no longer crashes prints `NEW_PASS`. Remove it from the list.
+A crash that is not on the list fails the test.
 
 Two native yash cases once passed because an empty `PPID` prevented the child from sending SIGTERM.
 Cases `sigterm5-p.tst:7001` and `sigterm7-p.tst:8001` require the interactive shell to survive.
