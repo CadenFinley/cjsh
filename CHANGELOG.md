@@ -47,6 +47,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Match ASCII text against `case` and other patterns without `fnmatch` in a UTF-8 locale when the pattern has no bracket expression.
 - Skip the process environment scan on assignment to a name that was never in the environment.
 - Start simple external commands in non-interactive Linux shells with `posix_spawn`, as on macOS, instead of `fork` and `exec`.
+- Link `libstdc++` and `libgcc` statically in Linux release builds. Startup takes about half the time.
 
 ## [2.0.3] - 2026-12-09
 

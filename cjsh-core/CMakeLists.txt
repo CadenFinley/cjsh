@@ -77,6 +77,10 @@ if(CJSH_STATIC_LINK)
         message(FATAL_ERROR "CJSH_STATIC_LINK requires a GNU-compatible linker")
     endif()
     target_link_options(cjsh PRIVATE -static)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang)$")
+    # A shared libstdc++ doubles startup time and routes each string call through the PLT.
+    # Sanitizer builds keep the shared runtime that their interceptors expect.
+    target_link_options(cjsh PRIVATE "$<$<NOT:$<CONFIG:Debug>>:-static-libstdc++;-static-libgcc>")
 endif()
 
 if(CJSH_STRIP_BINARY)
