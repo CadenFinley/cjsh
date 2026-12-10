@@ -131,10 +131,12 @@ def check_status_below_menu(binary: str, home: Path, commands: Path) -> None:
         fcntl.ioctl(session.fd, termios.TIOCSWINSZ, struct.pack("HHHH", 2, 120, 0, 0))
         os.kill(session.pid, signal.SIGWINCH)
         session.write(b"\x1b[B")
-        session.wait_for_normalized(b"\nMENU_STATUS_FIRST", start)
+        input_line = b"cjsh> automenu-"
+        session.wait_for_normalized(input_line + b"\nMENU_STATUS_FIRST", start)
         output = normalize_terminal_output(bytes(session.output[start:]))
-        if b"cjsh> automenu-" not in output or b"MENU_STATUS_SECOND" in output:
-            raise AssertionError(f"expected room for the input and one status row: {output!r}")
+        redraw = output.rsplit(input_line, 1)[1]
+        if b"MENU_STATUS_SECOND" in redraw:
+            raise AssertionError(f"expected room for the input and one status row: {redraw!r}")
     finally:
         session.close()
 
