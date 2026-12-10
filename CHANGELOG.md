@@ -39,9 +39,12 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ## [Unreleased]
 
+## [2.0.3] - 2026-12-09
+
 ### Fixed
 
 - Fix duplicate prompts and stray text when Isocline redraws a wrapped menu in Ghostty.
+- Skip the startup title when the terminal has fewer columns than the title needs.
 
 ## [2.0.2] - 2026-12-09
 
@@ -1380,7 +1383,8 @@ The v1.5.11 release did not complete. This release includes all changes since v1
 - Included JSON prompt themes, a shared-library plugin engine, and an optional built-in AI assistant.
 - Included CMake builds, installation helpers, and shell compatibility tests.
 
-[Unreleased]: https://github.com/CadenFinley/cjsh/compare/v2.0.2...HEAD
+[Unreleased]: https://github.com/CadenFinley/cjsh/compare/v2.0.3...HEAD
+[2.0.3]: https://github.com/CadenFinley/cjsh/compare/v2.0.2...v2.0.3
 [2.0.2]: https://github.com/CadenFinley/cjsh/compare/v2.0.1...v2.0.2
 [2.0.1]: https://github.com/CadenFinley/cjsh/compare/v2.0.0...v2.0.1
 [2.0.0]: https://github.com/CadenFinley/cjsh/compare/v1.5.15...v2.0.0
