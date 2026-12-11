@@ -38,7 +38,8 @@
 
 namespace completion_specs {
 
-inline constexpr unsigned int kCompletionSpecFormatVersion = 2;
+// Raise this when generated caches must be rebuilt. Older caches are read as missing.
+inline constexpr unsigned int kCompletionSpecFormatVersion = 3;
 
 enum class EntryKind : std::uint8_t {
     Option,

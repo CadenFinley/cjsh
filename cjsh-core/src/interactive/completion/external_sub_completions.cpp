@@ -1188,6 +1188,11 @@ bool write_cache_entries(const std::filesystem::path& path, const std::string& d
         // A simultaneous writer can install the first entry while generation runs.
         published = (replace_existing ? rename(temporary.c_str(), path.c_str())
                                       : link(temporary.c_str(), path.c_str())) == 0;
+        // Replace an old or malformed entry, but keep a valid entry from another writer.
+        if (!published && !replace_existing && errno == EEXIST &&
+            !read_cache_entries(path, doc_target).has_value()) {
+            published = rename(temporary.c_str(), path.c_str()) == 0;
+        }
     }
     (void)unlink(temporary.c_str());
     return published;

@@ -171,15 +171,16 @@ an external command's options, cjsh scrapes its manual page and caches the resul
 Use these commands to prepare the cache.
 
 ```bash
-generate-completions                 # fill missing caches for PATH
+generate-completions                 # fill missing or outdated caches for PATH
 generate-completions --force git     # regenerate one entry
 generate-completions --subcommands -j 8
 cjshopt completion-learning off      # stop on-demand scraping
 ```
 
 Use `--no-completion-learning` at startup to disable learning from the first prompt. If a cache file
-is wrong, delete it to force a rescrape on the next `Tab`. After you update cjsh, run
-`generate-completions --force` to rebuild caches that an older version made.
+is wrong, delete it to force a rescrape on the next `Tab`. When an update changes the cache format,
+cjsh reads older cache files as missing. It rescrapes each command on its next `Tab` and replaces
+the file. Run `generate-completions` to rebuild all outdated caches at once.
 
 ## Hints, help, and the status line
 

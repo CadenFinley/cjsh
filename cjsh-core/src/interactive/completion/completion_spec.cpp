@@ -455,7 +455,7 @@ std::optional<CommandDoc> parse_command_doc(const std::string& command,
     }
 
     CommandDoc doc;
-    unsigned int format_version = 1;
+    unsigned int format_version = 0;
     struct PendingEntry {
         std::vector<std::string> scope;
         CompletionEntry entry;
@@ -469,7 +469,7 @@ std::optional<CommandDoc> parse_command_doc(const std::string& command,
         if (line.rfind(kFormatPrefix, 0) == 0) {
             format_version = static_cast<unsigned int>(
                 parse_index(line.substr(std::char_traits<char>::length(kFormatPrefix))));
-            if (format_version == 0 || format_version > kCompletionSpecFormatVersion) {
+            if (format_version != kCompletionSpecFormatVersion) {
                 return std::nullopt;
             }
             continue;
@@ -477,9 +477,7 @@ std::optional<CommandDoc> parse_command_doc(const std::string& command,
         const bool is_summary = line.rfind(kSummaryPrefix, 0) == 0;
         if (is_summary || line.rfind(kPathPrefix, 0) == 0) {
             const std::string_view prefix = is_summary ? kSummaryPrefix : kPathPrefix;
-            std::string raw = line.substr(prefix.size());
-            auto value = format_version >= 2 ? decode_field(raw)
-                                             : std::optional<std::string>(std::move(raw));
+            auto value = decode_field(line.substr(prefix.size()));
             if (!value.has_value()) {
                 return std::nullopt;
             }
@@ -526,18 +524,10 @@ std::optional<CommandDoc> parse_command_doc(const std::string& command,
             entry.variadic = parse_bool(fields[16]);
             entry.value.separator = parse_separator(fields[17]);
             pending.push_back({std::move(*scope), std::move(entry)});
-            continue;
         }
-
-        // Version 1 compatibility: <O|S|P> TAB value TAB description.
-        if (fields.size() >= 3 && fields[0].size() == 1) {
-            CompletionEntry entry;
-            entry.kind = entry_kind_from_code(fields[0]);
-            entry.text = fields[1];
-            entry.description = fields[2];
-            entry.repeatable = true;  // The old format had no repeatability semantics.
-            pending.push_back({{}, std::move(entry)});
-        }
+    }
+    if (format_version != kCompletionSpecFormatVersion) {
+        return std::nullopt;
     }
 
     std::stable_sort(pending.begin(), pending.end(),

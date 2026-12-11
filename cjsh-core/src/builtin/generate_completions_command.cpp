@@ -496,7 +496,7 @@ int generate_completions_command(const std::vector<std::string>& args, Shell* sh
                  "Regenerate cached completion data for commands.",
                  "With no COMMAND, all executables in PATH are processed.",
                  "Options:", "  --quiet, -q       Suppress progress; report failures on stderr",
-                 "  --no-force        Preserve existing cache entries (default)",
+                 "  --no-force        Keep current cache entries, replace outdated ones (default)",
                  "  --force, -f       Replace cache entries after successful generation",
                  "  --subcommands, -s Also generate caches for discovered subcommands",
                  "  --jobs, -j <N>    Process up to N commands in parallel",
