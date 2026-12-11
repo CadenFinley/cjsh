@@ -433,6 +433,31 @@ static void contextual_menu_highlighter(ic_highlight_env_t* henv, const char* in
     }
 }
 
+static bool g_deferred_candidates_ready = false;
+static bool g_deferred_candidates_add = true;
+
+static bool deferred_candidates_poll(void* arg, bool cancel) {
+    (void)arg;
+    if (!cancel) {
+        g_deferred_candidates_ready = true;
+    }
+    return !cancel;
+}
+
+// Like a command whose documentation loads after Tab: one file matches now, a subcommand later.
+static void deferred_candidates_completer(ic_completion_env_t* cenv, const char* prefix) {
+    if (strcmp(prefix, "re") != 0) {
+        return;
+    }
+    if (g_deferred_candidates_ready && g_deferred_candidates_add) {
+        (void)ic_add_completion_prim(cenv, "rebase", NULL, NULL, 2, 0);
+    }
+    (void)ic_add_completion_prim(cenv, "README.md", NULL, NULL, 2, 0);
+    if (!g_deferred_candidates_ready) {
+        (void)ic_set_completion_poll(cenv, deferred_candidates_poll, NULL, true);
+    }
+}
+
 static void readline_override_completer(ic_completion_env_t* cenv, const char* prefix) {
     const char* candidate = ic_completion_arg(cenv);
     if (candidate != NULL && strncmp(candidate, prefix, strlen(prefix)) == 0) {
@@ -1176,6 +1201,10 @@ static int run_case(const char* scenario) {
         (void)ic_set_menu_highlight_mode(IC_MENU_HIGHLIGHT_ALL);
         ic_set_default_highlighter(contextual_menu_highlighter, NULL);
         ic_set_default_completer(contextual_menu_completer, NULL);
+    } else if (strcmp(scenario, "completion_deferred_candidates") == 0 ||
+               strcmp(scenario, "completion_deferred_no_candidates") == 0) {
+        g_deferred_candidates_add = (strcmp(scenario, "completion_deferred_candidates") == 0);
+        ic_set_default_completer(deferred_candidates_completer, NULL);
     } else if (strcmp(scenario, "chained_inline_hint") == 0) {
         (void)ic_enable_hint(true);
         (void)ic_set_hint_delay(0);

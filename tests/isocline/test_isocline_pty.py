@@ -4233,6 +4233,16 @@ def main() -> int:
             f"got {spell_mixed_tab!r}"
         )
 
+    # One candidate is not unique while a deferred request can still add more.
+    assert_timed_case(
+        binary, "completion_deferred_candidates", "completion_deferred_candidates",
+        [b"re\t", b"\x1b", b"\r"], "re", step_delay_s=0.25,
+    )
+    assert_timed_case(
+        binary, "completion_deferred_no_candidates", "completion_deferred_no_candidates",
+        [b"re\t", b"\r"], "README.md", step_delay_s=0.25,
+    )
+
     comp_common = run_case(binary, "completion_dual_common_prefix", b"pla\t\r\r")
     if comp_common != "planet":
         raise AssertionError(

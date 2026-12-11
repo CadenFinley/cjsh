@@ -820,7 +820,6 @@ read_key:
         c = 0;
         char* old_selection =
             mem_strdup(env->mem, completions_get_replacement(env->completions, selected));
-        const bool had_candidates = count > 0;
         const ssize_t limit = IC_MAX_COMPLETIONS_TO_SHOW;
         count =
             completions_regenerate(env, env->completions, sbuf_string(eb->input), eb->pos, limit);
@@ -837,7 +836,8 @@ read_key:
             }
             mem_free(env->mem, old_selection);
         }
-        if (count <= 0 || (!had_candidates && count == 1)) {
+        // A sole candidate completes as it would have without the wait.
+        if (count <= 1) {
             sbuf_clear(eb->extra);
             if (count == 1) {
                 completion_accepted = true;
@@ -1257,7 +1257,8 @@ static void edit_generate_completions(ic_env_t* env, editor_t* eb, bool autotab)
         }
         return;
     }
-    if (count != 1 && completions_awaits_candidates(env->completions)) {
+    // A pending request can add candidates, so even one candidate is not yet unique.
+    if (completions_awaits_candidates(env->completions)) {
         completions_sort(env->completions);
         edit_completion_menu(env, eb, more_available, 0);
     } else if (count <= 0) {
