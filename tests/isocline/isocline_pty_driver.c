@@ -530,9 +530,11 @@ static int run_readline_status_case(const char* scenario) {
     const bool visible_whitespace_unicode = (strcmp(scenario, "visible_whitespace_unicode") == 0);
     // Prompt refresh ticks must not count as input, so the idle timeout still fires.
     const bool idle_refresh = (strcmp(scenario, "idle_refresh") == 0);
+    // The test sends focus reports. An unfocused editor must not tick.
+    const bool focus_refresh = (strcmp(scenario, "idle_focus_refresh") == 0);
     const bool idle_case =
         (strcmp(scenario, "idle") == 0 || idle_completion_menu || idle_history_menu ||
-         idle_command_palette || idle_custom_menu || idle_refresh);
+         idle_command_palette || idle_custom_menu || idle_refresh || focus_refresh);
     if (strcmp(scenario, "stop_event") == 0) {
         if (!ic_push_key_event(IC_KEY_EVENT_STOP)) {
             emit_result("ERR:queue-stop-event");
@@ -549,6 +551,11 @@ static int run_readline_status_case(const char* scenario) {
             // Slow CI runners spend tens of milliseconds on each repaint. Leave room for ticks.
             (void)ic_set_idle_timeout(1000);
             ic_set_prompt_refresh(20, pty_prompt_refresh, NULL);
+        }
+        if (focus_refresh) {
+            // The focus report arrives long before the first tick is due.
+            (void)ic_set_idle_timeout(1000);
+            ic_set_prompt_refresh(300, pty_prompt_refresh, NULL);
         }
         if (idle_completion_menu) {
             g_completion_mode = COMPLETION_MODE_MANY;
@@ -604,9 +611,9 @@ static int run_readline_status_case(const char* scenario) {
         (void)snprintf(payload, sizeof(payload), "%s|%s|cursor=%zu|tty=%d|lost=%d%s",
                        ic_readline_disposition_name(result.disposition), line, result.cursor_pos,
                        (result.tty_active ? 1 : 0), (result.tty_lost ? 1 : 0),
-                       (!idle_refresh                 ? ""
-                        : g_prompt_refresh_ticks >= 1 ? "|ticks=ok"
-                                                      : "|ticks=few"));
+                       (!idle_refresh && !focus_refresh ? ""
+                        : g_prompt_refresh_ticks >= 1   ? "|ticks=ok"
+                                                        : "|ticks=none"));
     } else {
         (void)snprintf(payload, sizeof(payload), "%s|%s|tty=%d|lost=%d",
                        ic_readline_disposition_name(result.disposition), line,

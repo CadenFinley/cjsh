@@ -103,6 +103,10 @@ ic_private void tty_set_esc_delay(tty_t* tty, long initial_delay_ms, long follow
 ic_private void tty_set_last_mouse_event(tty_t* tty, const tty_mouse_event_t* event);
 ic_private void tty_clear_last_mouse_event(tty_t* tty);
 ic_private bool tty_get_last_mouse_event(const tty_t* tty, tty_mouse_event_t* event);
+// Focus state from CSI I and CSI O reports. A terminal without reports stays focused.
+// A key read also sets the state to focused.
+ic_private void tty_set_focus_lost(tty_t* tty, bool lost);
+ic_private bool tty_focus_lost(const tty_t* tty);
 
 // shared between tty.c and tty_esc.c: low level character push
 ic_private void tty_cpush_char(tty_t* tty, uint8_t c);

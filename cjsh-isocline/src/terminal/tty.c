@@ -126,6 +126,7 @@ struct tty_s {
     // mirror the first fields of this struct.
     volatile sig_atomic_t redraw_request;
     bool paste_cr_pending;
+    bool focus_lost;  // the last focus report was focus-out
 };
 
 #if !defined(_WIN32)
@@ -267,6 +268,16 @@ ic_private bool tty_get_last_mouse_event(const tty_t* tty, tty_mouse_event_t* ev
     return (tty->last_mouse_event.action != TTY_MOUSE_ACTION_NONE);
 }
 
+ic_private void tty_set_focus_lost(tty_t* tty, bool lost) {
+    if (tty != NULL) {
+        tty->focus_lost = lost;
+    }
+}
+
+ic_private bool tty_focus_lost(const tty_t* tty) {
+    return (tty != NULL && tty->focus_lost);
+}
+
 static code_t tty_read_utf8(tty_t* tty, uint8_t c0) {
     uint8_t buf[5];
     memset(buf, 0, 5);
@@ -308,6 +319,12 @@ ic_private bool tty_read_timeout(tty_t* tty, long timeout_ms, code_t* code) {
     const bool read = tty_read_timeout_code(tty, timeout_ms, code);
     if (read) {
         tty->key_serial++;
+        // A key proves focus even when the terminal lost a focus-in report. Mouse events do
+        // not, because some terminals report the wheel over an unfocused window.
+        const code_t base = KEY_NO_MODS(*code);
+        if (base != KEY_NONE && base < KEY_EVENT_BASE) {
+            tty->focus_lost = false;
+        }
     }
     return read;
 }

@@ -577,8 +577,10 @@ static void edit_note_input_activity(ic_env_t* env, editor_t* eb) {
     eb->idle_deadline_ms = edit_deadline_after(eb->last_activity_ms, env->idle_timeout);
 }
 
+// An unfocused editor skips refresh ticks. The overdue tick runs when focus returns.
 static bool edit_prompt_refresh_enabled(const ic_env_t* env) {
-    return env->prompt_refresh_interval > 0 && env->prompt_refresh_callback != NULL;
+    return env->prompt_refresh_interval > 0 && env->prompt_refresh_callback != NULL &&
+           !tty_focus_lost(env->tty);
 }
 
 ic_public bool ic_schedule_status_message_refresh(void) {
@@ -3559,6 +3561,10 @@ static void edit_set_mouse_focus_reporting(ic_env_t* env, editor_t* eb, bool ena
     term_write(env->term, (enabled ? "\x1b[?1004h" : "\x1b[?1004l"));
     term_flush(env->term);
     eb->mouse_focus_reporting_enabled = enabled;
+    // Focus can change while reports are off. Assume focus until the next report.
+    if (enabled) {
+        tty_set_focus_lost(env->tty, false);
+    }
 }
 
 static bool edit_enable_mouse_tracking(ic_env_t* env, editor_t* eb) {
@@ -4038,7 +4044,10 @@ static void edit_reset_mouse_reporting_session(ic_env_t* env, editor_t* eb, bool
     eb->mouse_reporting_auto_suspended = false;
     eb->mouse_terminal_selection_suspended = false;
     edit_apply_mouse_reporting_policy(env, eb);
-    edit_set_mouse_focus_reporting(env, eb, (eb->mouse_reporting_mode == IC_MOUSE_CLICKING_SMART));
+    // Prompt refresh pauses in an unfocused pane, so it needs focus reports too.
+    edit_set_mouse_focus_reporting(env, eb,
+                                   (eb->mouse_reporting_mode == IC_MOUSE_CLICKING_SMART ||
+                                    (env != NULL && env->prompt_refresh_interval > 0)));
 }
 
 static bool edit_enable_menu_mouse_scroll(ic_env_t* env) {

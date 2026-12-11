@@ -3180,6 +3180,20 @@ def main() -> int:
             f"Prompt refresh changed the viewport: before={initial_screen!r}, after={refreshed_screen!r}"
         )
 
+    # An unfocused editor skips refresh ticks. Focus-in or a key resumes them.
+    for focus_bytes, expected_cursor, expected_ticks in (
+        (b"\x1b[O", 1, "none"),
+        (b"\x1b[O\x1b[I", 1, "ok"),
+        (b"\x1b[O\x1b[C", 2, "ok"),
+    ):
+        focus_refresh = run_case(binary, "status_idle_focus_refresh", focus_bytes)
+        expected = f"idle|abc\n|cursor={expected_cursor}|tty=1|lost=0|ticks={expected_ticks}"
+        if focus_refresh != expected:
+            raise AssertionError(
+                f"status_idle_focus_refresh with {focus_bytes!r} should report "
+                f"{expected!r}, got {focus_refresh!r}"
+            )
+
     idle_menu_cases = [
         (
             "status_idle_completion_menu",

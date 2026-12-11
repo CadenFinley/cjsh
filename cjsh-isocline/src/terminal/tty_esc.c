@@ -434,7 +434,13 @@ static code_t tty_read_csi(tty_t* tty, uint8_t c1, uint8_t peek, code_t mods0, l
     if (c1 == '[' && peek != 0 && strchr("[Oo", (char)peek) != NULL) {
         uint8_t cx = peek;
         if (tty_readc_noblock(tty, &peek, esc_timeout)) {
-            c1 = cx;
+            if (cx != '[' && peek == KEY_ESC) {
+                // ESC [ O is a focus-out report. A new escape after it starts the next key.
+                tty_cpush_char(tty, peek);
+                peek = cx;
+            } else {
+                c1 = cx;
+            }
         }
     }
 
@@ -566,8 +572,10 @@ static code_t tty_read_csi(tty_t* tty, uint8_t c1, uint8_t peek, code_t mods0, l
         code = esc_decode_mouse_event(tty, num1, num2, num3, final == 'm', &modifiers);
     } else if (c1 == '[' && special == 0 && final == 'I') {
         code = KEY_EVENT_FOCUS_IN;
+        tty_set_focus_lost(tty, false);
     } else if (c1 == '[' && special == 0 && final == 'O') {
         code = KEY_EVENT_FOCUS_OUT;
+        tty_set_focus_lost(tty, true);
     } else if (final == '~') {
         // vt codes
         code = esc_decode_vt(num1);

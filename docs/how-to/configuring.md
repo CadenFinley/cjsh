@@ -200,6 +200,8 @@ cjshopt prompt-refresh <seconds|off|status>      # redraw the prompt while editi
 ```
 
 A refresh keeps the prompt in place at the bottom of the terminal when its height stays the same.
+Refreshes pause while the terminal reports that cjsh does not have focus, and resume when focus returns.
+In tmux, add `set -g focus-events on` to `~/.tmux.conf` so that only the active pane refreshes.
 
 The default `PS1` is `\S  [color=#5fd7ff]\p[/color] \g`. With `--minimal` or `--secure`, the default
 becomes `cjsh> `.
