@@ -87,8 +87,6 @@ Prompts use the standard `PS1` and `RPS1` variables with BBCode-style color mark
 
 <p align="center"><img src="docs/demos/prompt.svg" alt="Terminal recording of a two-line PS1 with colors and git status, a right prompt with the time, and the status arrow changing color"></p>
 
-To record these demos again, run `.github/scripts/demos/record.py` after a release build.
-
 ## Install
 
 Detailed install and onboarding guides are available in the [documentation site](https://cadenfinley.github.io/cjsh/how-to/install/).
