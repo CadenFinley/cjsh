@@ -883,8 +883,9 @@ prompt row instead of above it, which is handy when your prompt renders a banner
 </span><span id="__span-2-4"><a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a>cjshopt<span class="w"> </span>style_def<span class="w"> </span>ic-whitespace-char<span class="w"> </span><span class="s2">"&lt;style&gt;"</span><span class="w">        </span><span class="c1"># style the whitespace marker</span>
 </span></code></pre></div>
 <p>Matching parentheses, brackets, and braces are highlighted while you edit. Typing an opening
-delimiter inserts the closing one automatically (<code>()</code>, <code>[]</code>, <code>{}</code>, <code>""</code>, <code>''</code>). These behaviors
-come from the editor defaults and do not have <code>cjshopt</code> toggles.</p>
+delimiter inserts the closing one automatically (<code>()</code>, <code>[]</code>, <code>{}</code>, <code>""</code>, <code>''</code>). Press <code>Enter</code>
+between <code>()</code>, <code>[]</code>, or <code>{}</code> to start an indented line with the closing delimiter on the line after
+it. These behaviors come from the editor defaults and do not have <code>cjshopt</code> toggles.</p>
 <h2 id="syntax-highlighting">Syntax highlighting</h2>
 <p>Highlighting runs as you type and distinguishes commands, keywords, strings, variables, operators,
 comments, paths, heredoc delimiters, and syntax errors.
@@ -948,7 +949,8 @@ Use these commands to prepare the cache.</p>
 </span><span id="__span-8-4"><a id="__codelineno-8-4" name="__codelineno-8-4" href="#__codelineno-8-4"></a>cjshopt<span class="w"> </span>completion-learning<span class="w"> </span>off<span class="w">      </span><span class="c1"># stop on-demand scraping</span>
 </span></code></pre></div>
 <p>Use <code>--no-completion-learning</code> at startup to disable learning from the first prompt. If a cache file
-is wrong, delete it to force a rescrape on the next <code>Tab</code>.</p>
+is wrong, delete it to force a rescrape on the next <code>Tab</code>. After you update cjsh, run
+<code>generate-completions --force</code> to rebuild caches that an older version made.</p>
 <h2 id="hints-help-and-the-status-line">Hints, help, and the status line</h2>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-9-1"><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a>cjshopt<span class="w"> </span>hint<span class="w"> </span>on<span class="p">|</span>off<span class="p">|</span>status<span class="w">                       </span><span class="c1"># inline ghost-text hints (default on)</span>
 </span><span id="__span-9-2"><a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a>cjshopt<span class="w"> </span>hint-delay<span class="w"> </span>&lt;milliseconds<span class="p">|</span>status&gt;<span class="w">         </span><span class="c1"># default 0</span>
