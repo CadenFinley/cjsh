@@ -135,14 +135,30 @@ static bool test_cd_suggestion_path_contexts() {
                 test_name, "absolute nested path should suggest its sibling directory");
     EXPECT_TRUE(
         std::find(nested.begin(), nested.end(),
-                  "Check if '" + (root / "projects").string() + "' exists first.") != nested.end(),
-        test_name, "nested path should name its parent diagnostic");
+                  "Check if '" + (root / "projects").string() + "' exists first.") == nested.end(),
+        test_name, "nested path should omit the parent diagnostic when the parent exists");
+
+    const std::string missing_parent = (root / "projectz" / "alpha").string();
+    const auto orphan = suggestion_utils::generate_cd_suggestions(missing_parent, root.string());
+    EXPECT_TRUE(
+        std::find(orphan.begin(), orphan.end(),
+                  "Check if '" + (root / "projectz").string() + "' exists first.") != orphan.end(),
+        test_name, "nested path should name its parent diagnostic when the parent is missing");
+
+    const auto relative_orphan =
+        suggestion_utils::generate_cd_suggestions("projectz/alpha", root.string());
+    EXPECT_TRUE(std::find(relative_orphan.begin(), relative_orphan.end(),
+                          "Check if 'projectz' exists first.") != relative_orphan.end(),
+                test_name, "relative path should name its missing parent");
 
     const auto relative_nested =
         suggestion_utils::generate_cd_suggestions("projects/alpa", root.string());
     EXPECT_TRUE(std::find(relative_nested.begin(), relative_nested.end(),
                           "Did you mean 'cd projects/alpha'?") != relative_nested.end(),
                 test_name, "relative nested path should preserve a relative suggestion");
+    EXPECT_TRUE(std::find(relative_nested.begin(), relative_nested.end(),
+                          "Check if 'projects' exists first.") == relative_nested.end(),
+                test_name, "relative path should omit the diagnostic for an existing parent");
 
     const auto file = suggestion_utils::generate_cd_suggestions("report", root.string());
     EXPECT_TRUE(std::find(file.begin(), file.end(), "Did you mean 'cd report'?") == file.end(),

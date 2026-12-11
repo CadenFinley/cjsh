@@ -55,6 +55,8 @@ date where available and the tag date otherwise, in the tag's local time zone.
 ### Fixed
 
 - Show the full branch name in the Git prompt segment. A branch such as `feature/demo` showed as `demo`.
+- Show the smart `cd` hint "Check if '<dir>' exists first." only when that parent directory does not exist.
+- Remove the unsupported `[dim]`, `[strike]`, `[blink]`, and `[hidden]` prompt tags from the configuration guide.
 
 ## [2.0.3] - 2026-12-09
 

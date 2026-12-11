@@ -261,7 +261,8 @@ std::vector<std::string> generate_cd_suggestions(const std::string& target_dir,
         }
     } else {
         std::string parent_path = target_dir.substr(0, target_dir.find_last_of('/'));
-        if (!parent_path.empty() && parent_path != target_dir) {
+        if (!parent_path.empty() && parent_path != target_dir &&
+            !std::filesystem::is_directory(context.current_path / parent_path, ec)) {
             suggestions.push_back("Check if '" + parent_path + "' exists first.");
         }
     }
