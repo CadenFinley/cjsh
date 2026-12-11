@@ -3059,9 +3059,25 @@ static bool edit_line_opens_indented_block(const char* input, ssize_t line_start
            (word_len == 2 && strncmp(input + word_start, "in", 2) == 0);
 }
 
+// Is the cursor between an auto-inserted pair such as `{}`? Quote pairs are excluded.
+static bool edit_pos_is_inside_auto_pair(ic_env_t* env, editor_t* eb) {
+    if (env->no_autobrace || eb->pos <= 0 || editor_pos_is_at_end(eb)) {
+        return false;
+    }
+    const char open = sbuf_char_at(eb->input, eb->pos - 1);
+    const char close = sbuf_char_at(eb->input, eb->pos);
+    for (const char* b = ic_env_get_auto_braces(env); b[0] != 0 && b[1] != 0; b += 2) {
+        if (b[0] != b[1] && b[0] == open && b[1] == close) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static void edit_insert_auto_indented_linefeed(ic_env_t* env, editor_t* eb) {
     assert(env != NULL && eb != NULL);
 
+    const bool split_pair = edit_pos_is_inside_auto_pair(env, eb);
     const ssize_t line_end = eb->pos;
     const char* input = sbuf_string(eb->input);
     ssize_t line_start = line_end;
@@ -3098,6 +3114,13 @@ static void edit_insert_auto_indented_linefeed(ic_env_t* env, editor_t* eb) {
             if (nextpos >= 0) {
                 eb->pos = nextpos;
             }
+        }
+    }
+    if (split_pair) {
+        // Move the closer to its own line at the opener's indent, as code editors do.
+        ssize_t at = sbuf_insert_char_at(eb->input, '\n', eb->pos);
+        for (ssize_t i = 0; at >= 0 && !env->no_multiline_indent && i < inherited_indent; ++i) {
+            at = sbuf_insert_char_at(eb->input, sbuf_char_at(eb->input, line_start + i), at);
         }
     }
     edit_refresh(env, eb);
@@ -4866,6 +4889,10 @@ edit_loop_entry:
                     // A continuation on an earlier line is already followed by content, so Enter
                     // there submits the complete buffer instead of adding another continuation.
                     edit_multiline_eol(env, &eb);
+                } else if (!env->singleline_only && edit_pos_is_inside_auto_pair(env, &eb)) {
+                    // Enter inside `{}`, `()`, or `[]` opens an indented block instead of
+                    // submitting.
+                    edit_insert_auto_indented_linefeed(env, &eb);
                 } else {
                     // otherwise done
                     if (edit_expand_abbreviation_if_needed(env, &eb, false)) {

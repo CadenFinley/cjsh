@@ -2735,6 +2735,19 @@ def main() -> int:
             f"{multiline_auto_indent!r}"
         )
 
+    # Enter between an auto-inserted pair opens an indented block. Enter at the end submits.
+    for keys, expected in [
+        (b"  greet() {\rx\r", "  greet() {\n    x\n  }"),
+        (b"f(\rx\r", "f(\n  x\n)"),
+        (b"a[\rx\r", "a[\n  x\n]"),
+        (b"echo {}\r", "echo {}"),
+        (b'echo "\r', 'echo ""'),
+    ]:
+        assert_case(
+            binary, f"Enter in auto pair {keys!r}", "multiline_ctrl_j_insert_newline", keys,
+            expected,
+        )
+
     multiline_auto_indent_disabled = run_case(
         binary, "multiline_auto_continuation_indent_disabled", b"if true; then\recho ok\r"
     )
