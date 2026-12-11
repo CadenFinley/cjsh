@@ -39,6 +39,7 @@
 #include <utility>
 #include <vector>
 
+#include "agent_mode.h"
 #include "builtin.h"
 #include "builtins_completions_handler.h"
 #include "cjsh_filesystem.h"
@@ -82,7 +83,9 @@ void forget_input_analysis() {
 }
 
 const StatusInputAnalysis* get_status_input_analysis(std::string&& input) {
-    if (!config::status_reporting_enabled || shell == nullptr || input.empty()) {
+    // An agent request is not shell input, so the highlighter skips it too.
+    if (!config::status_reporting_enabled || shell == nullptr || input.empty() ||
+        agent_mode::matching_trigger_prefix_length(input).has_value()) {
         forget_input_analysis();
         return nullptr;
     }

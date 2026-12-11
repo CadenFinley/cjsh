@@ -41,6 +41,7 @@
 #include <string_view>
 #include <vector>
 
+#include "agent_mode.h"
 #include "cjsh_filesystem.h"
 #include "command_command.h"
 #include "completion_spec.h"
@@ -592,6 +593,31 @@ bool test_cursor_shell_command_hints() {
     status_line::clear_transient_status_message();
     return ok;
 }
+bool test_agent_request_status() {
+    auto status_for = [](const std::string& input) {
+        status_line::clear_transient_status_message();
+        const char* message =
+            status_line::create_below_syntax_message_at_cursor(input.c_str(), input.size());
+        return message == nullptr ? std::string() : std::string(message);
+    };
+    const std::string request = "@@ find the 5 largest files";
+    bool ok = expect(agent_mode::command({"agent-mode", "set", "--trigger-prefix", "@@ ",
+                                          "--command", "true"}) == 0,
+                     "configure an agent trigger prefix");
+    ok = expect(status_for(request).find("Unknown command") == std::string::npos,
+                "an agent request is not reported as an unknown command") &&
+         ok;
+    ok = expect(status_for("cjsh_agent_missing ").find("Unknown command: cjsh_agent_missing") !=
+                    std::string::npos,
+                "a command without the trigger prefix is still reported") &&
+         ok;
+    ok = expect(agent_mode::command({"agent-mode", "off"}) == 0, "disable agent mode") && ok;
+    ok = expect(status_for(request).find("Unknown command: @@") != std::string::npos,
+                "disabled agent mode reports the prefix as an unknown command") &&
+         ok;
+    ok = expect(agent_mode::command({"agent-mode", "reset"}) == 0, "reset agent mode") && ok;
+    return ok;
+}
 }  // namespace
 
 int main() {
@@ -623,12 +649,13 @@ int main() {
     const bool heredoc_status = test_heredoc_status();
     const bool cursor_path = test_cursor_command_path(root);
     const bool shell_hints = test_cursor_shell_command_hints();
+    const bool agent_status = test_agent_request_status();
     shell.reset();
     fs::remove_all(root);
     if (!(suggestions && builtins && default_path && status && case_status && function_status &&
-          cursor_path && shell_hints && invocation && heredoc_status)) {
+          cursor_path && shell_hints && invocation && heredoc_status && agent_status)) {
         return 1;
     }
-    (void)std::printf("All 10 command lookup tests passed\n");
+    (void)std::printf("All 11 command lookup tests passed\n");
     return 0;
 }
