@@ -31,7 +31,6 @@
 
 #include <cstddef>
 #include <string>
-#include <vector>
 
 #include "isocline.h"
 #include "word_scanner.h"
@@ -46,12 +45,6 @@ void highlight_variable_assignment(ic_highlight_env_t* henv, const syntax::Quote
                                    size_t& next_region);
 void highlight_history_expansions(ic_highlight_env_t* henv, const char* input,
                                   const syntax::QuoteMap& quotes, size_t len);
-struct HeredocRange {
-    size_t start;
-    size_t end;
-    bool is_delimiter;
-};
-std::vector<HeredocRange> find_heredoc_ranges(const syntax::QuoteMap& quotes);
 void highlight_compound_redirections(ic_highlight_env_t* henv, const char* input,
                                      const syntax::QuoteMap& quotes, size_t start, size_t length);
 

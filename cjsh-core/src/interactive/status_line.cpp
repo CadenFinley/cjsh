@@ -30,9 +30,9 @@
 
 #include <algorithm>
 #include <cctype>
-#include <clocale>
 #include <cstddef>
 #include <exception>
+#include <memory>
 #include <optional>
 #include <string>
 #include <unordered_set>
@@ -46,13 +46,12 @@
 #include "error_out.h"
 #include "external_sub_completions.h"
 #include "function_evaluator.h"
-#include "grammar_rules.h"
+#include "input_analysis.h"
 #include "interpreter.h"
 #include "isocline.h"
 #include "pipeline_status_utils.h"
 #include "prompt.h"
 #include "shell.h"
-#include "shell_dialect.h"
 #include "shell_env.h"
 #include "suggestion_utils.h"
 #include "validation/command_analysis.h"
@@ -71,42 +70,24 @@ struct AutoCdInfo {
     std::string target;
 };
 
-struct StatusInputAnalysis {
-    StatusInputAnalysis(std::string source, const char* ctype_locale,
-                        config::ShellDialect shell_dialect, bool extended_glob)
-        : input(std::move(source)),
-          locale(ctype_locale != nullptr ? ctype_locale : ""),
-          dialect(shell_dialect),
-          extglob(extended_glob),
-          quotes(input, syntax::grammar_rules(dialect, extglob)),
-          sanitized(command_analysis::sanitize_input_for_analysis(input, quotes)) {
-    }
+// The highlighter reads the same analysis, so both see the same commands.
+using StatusInputAnalysis = input_analysis::InputAnalysis;
 
-    std::string input;
-    std::string locale;
-    config::ShellDialect dialect;
-    bool extglob;
-    syntax::QuoteMap quotes;
-    std::string sanitized;
-};
+// Keeps the current analysis alive while the status line reads it.
+thread_local std::shared_ptr<const StatusInputAnalysis> cached_input_analysis;
 
-thread_local std::optional<StatusInputAnalysis> cached_input_analysis;
+void forget_input_analysis() {
+    cached_input_analysis.reset();
+    input_analysis::forget_editor_input();
+}
 
 const StatusInputAnalysis* get_status_input_analysis(std::string&& input) {
     if (!config::status_reporting_enabled || shell == nullptr || input.empty()) {
-        cached_input_analysis.reset();
+        forget_input_analysis();
         return nullptr;
     }
-
-    const char* locale = std::setlocale(LC_CTYPE, nullptr);
-    const auto dialect = config::shell_dialect();
-    const bool extglob = config::extglob_enabled;
-    if (!cached_input_analysis || cached_input_analysis->input != input || locale == nullptr ||
-        cached_input_analysis->locale != locale || cached_input_analysis->dialect != dialect ||
-        cached_input_analysis->extglob != extglob) {
-        cached_input_analysis.emplace(std::move(input), locale, dialect, extglob);
-    }
-    return &*cached_input_analysis;
+    cached_input_analysis = input_analysis::analyze(input, input_analysis::Slot::Editor);
+    return cached_input_analysis.get();
 }
 
 constexpr const char* kStatusCallbackInputVar = "CJSH_STATUS_INPUT";
@@ -880,7 +861,7 @@ const char* create_below_syntax_message_at_cursor(const char* input_buffer, size
         status_message.clear();
         previous_passed_buffer.clear();
         previous_passed_buffer_valid = false;
-        cached_input_analysis.reset();
+        forget_input_analysis();
         cached_reporting_message.clear();
         reporting_pending = false;
         return nullptr;

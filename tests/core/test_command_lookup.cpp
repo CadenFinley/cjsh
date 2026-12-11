@@ -340,6 +340,31 @@ bool test_case_pattern_status() {
     return ok;
 }
 
+// The status line and the highlighter share one input analysis. Neither reads
+// here-document text as commands, and both still read the commands after it.
+bool test_heredoc_status() {
+    auto status_for = [](const std::string& input) {
+        status_line::clear_transient_status_message();
+        const char* message =
+            status_line::create_below_syntax_message_at_cursor(input.c_str(), input.size());
+        return message == nullptr ? std::string() : std::string(message);
+    };
+    // `:` is a builtin, so the status reaches the words after it.
+    const std::string body_word = "cjsh_heredoc_body_word";
+    bool ok = expect(
+        status_for(": <<EOF\n" + body_word + " text\nEOF\n").find(body_word) == std::string::npos,
+        "status does not read a here-document body as a command");
+    ok = expect(status_for(": <<'EOF'\n" + body_word + "\n").find(body_word) == std::string::npos,
+                "status does not read an unfinished here-document body as a command") &&
+         ok;
+    const std::string after = "cjsh_after_heredoc_missing_command";
+    ok = expect(status_for(": <<EOF\n" + body_word + "\nEOF\n" + after + " ")
+                        .find("Unknown command: " + after) != std::string::npos,
+                "status still reports an unknown command after a here-document") &&
+         ok;
+    return ok;
+}
+
 bool test_buffer_function_status() {
     const std::string script = ": first\ncjsh_buffer_function() { :; }\ncjsh_buffer_function\n";
     const char* message =
@@ -595,14 +620,15 @@ int main() {
     const bool status = test_status_lookup_scope(root);
     const bool case_status = test_case_pattern_status();
     const bool function_status = test_buffer_function_status();
+    const bool heredoc_status = test_heredoc_status();
     const bool cursor_path = test_cursor_command_path(root);
     const bool shell_hints = test_cursor_shell_command_hints();
     shell.reset();
     fs::remove_all(root);
     if (!(suggestions && builtins && default_path && status && case_status && function_status &&
-          cursor_path && shell_hints && invocation)) {
+          cursor_path && shell_hints && invocation && heredoc_status)) {
         return 1;
     }
-    (void)std::printf("All 9 command lookup tests passed\n");
+    (void)std::printf("All 10 command lookup tests passed\n");
     return 0;
 }

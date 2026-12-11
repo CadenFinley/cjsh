@@ -33,7 +33,6 @@
 #include <cstddef>
 #include <string>
 #include <string_view>
-#include <vector>
 
 #include "isocline.h"
 #include "syntax_tree.h"
@@ -285,18 +284,6 @@ void highlight_compound_redirections(ic_highlight_env_t* henv, const char* input
             i = pos - 1;
         }
     }
-}
-
-std::vector<HeredocRange> find_heredoc_ranges(const syntax::QuoteMap& quotes) {
-    std::vector<HeredocRange> ranges;
-    for (const syntax::Region& region : quotes.scan().regions) {
-        const bool delimiter = region.kind == syntax::RegionKind::HereDocumentDelimiter;
-        if ((delimiter || region.kind == syntax::RegionKind::HereDocumentBody) &&
-            region.span.end > region.span.begin) {
-            ranges.push_back({region.span.begin, region.span.end, delimiter});
-        }
-    }
-    return ranges;
 }
 
 void highlight_history_expansions(ic_highlight_env_t* henv, const char* input,
