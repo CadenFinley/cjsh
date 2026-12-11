@@ -1221,6 +1221,7 @@ static void edit_generate_completions(ic_env_t* env, editor_t* eb, bool autotab)
     if (eb->pos < 0) {
         return;
     }
+    edit_highlight_cache_clear(eb);  // a new completion request sees the current files
     if (!autotab) {
         eb->completion_auto_menu_dismissed = false;
     }

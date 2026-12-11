@@ -1427,8 +1427,10 @@ struct HistoryCache {
 };
 
 const HistoryCache* cached_history_records(bool ranked) {
-    constexpr size_t max_bytes = 8 * 1024 * 1024;
-    constexpr size_t max_records = 10000;
+    // Past these limits each hint reads the whole file again, so keep them above normal
+    // history sizes. The editor already holds the complete history in memory.
+    constexpr size_t max_bytes = 64 * 1024 * 1024;
+    constexpr size_t max_records = 500000;
     static HistoryCache cache;
     const auto& path = cjsh_filesystem::g_cjsh_history_path();
     const auto snapshot = cjsh_filesystem::FileSnapshot::read(path);

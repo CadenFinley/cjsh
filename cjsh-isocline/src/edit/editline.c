@@ -118,6 +118,17 @@ static void edit_scrollbar_write_cell(ic_env_t* env, const edit_scrollbar_t* bar
     bbcode_style_close(env->bbcode, NULL);
 }
 
+// Menus redraw the same rows on each key. Keep their highlight attributes for the session.
+typedef struct edit_highlight_cache_entry_s {
+    char* text;     // the highlighted text
+    ssize_t len;    // its length in bytes
+    ssize_t start;  // visible range passed to the highlighter
+    ssize_t end;
+    attr_t* attrs;  // one attribute per byte of text
+} edit_highlight_cache_entry_t;
+
+#define EDIT_HIGHLIGHT_CACHE_MAX (128)
+
 typedef struct editor_s {
     stringbuf_t* input;                   // current user input
     stringbuf_t* extra;                   // extra displayed info (for completion menu etc)
@@ -140,12 +151,16 @@ typedef struct editor_s {
     ssize_t inputw;  // input layout width, reserving space for a visible scrollbar
     ssize_t termh;
     edit_scrollbar_t input_scrollbar;
-    bool modified;                      // has a modification happened? (used for history navigation
-                                        // for example)
-    bool disable_undo;                  // temporarily disable auto undo (for history search)
-    bool refresh_suppressed;            // batch screen updates during high-volume input
-    bool refresh_pending;               // remember to refresh when suppression lifts
-    bool completion_auto_menu_visible;  // passive list owned by the main editor
+    bool modified;               // has a modification happened? (used for history navigation
+                                 // for example)
+    bool disable_undo;           // temporarily disable auto undo (for history search)
+    bool refresh_suppressed;     // batch screen updates during high-volume input
+    bool refresh_pending;        // remember to refresh when suppression lifts
+    ssize_t paste_known_prefix;  // during a paste, input bytes unchanged since the last undo state
+    bool main_key_dispatch;      // the main loop handles a key and no nested menu has read one
+    bool burst_key;              // the key only edits text, so its redraw can wait for typeahead
+    bool refresh_deferred;       // typeahead postponed a hint and redraw until the input is idle
+    bool completion_auto_menu_visible;         // passive list owned by the main editor
     bool completion_auto_menu_dismissed;       // Escape suppresses passive menus until explicit
                                                // completion
     bool completion_menu_maximized;            // reset when the active/passive menu closes
@@ -201,7 +216,17 @@ typedef struct editor_s {
     // caches
     attrbuf_t* attrs;  // reuse attribute buffers
     attrbuf_t* attrs_extra;
+    edit_highlight_cache_entry_t* highlight_cache;  // EDIT_HIGHLIGHT_CACHE_MAX entries
+    ssize_t highlight_cache_count;
 } editor_t;
+
+static void edit_highlight_cache_clear(editor_t* eb) {
+    for (ssize_t i = 0; i < eb->highlight_cache_count; i++) {
+        mem_free(eb->mem, eb->highlight_cache[i].text);
+        mem_free(eb->mem, eb->highlight_cache[i].attrs);
+    }
+    eb->highlight_cache_count = 0;
+}
 
 static ssize_t count_logical_lines(stringbuf_t* sbuf);
 
@@ -608,6 +633,8 @@ static bool edit_menu_read_key(ic_env_t* env, editor_t* eb, code_t* code) {
     if (env == NULL || eb == NULL || code == NULL || env->tty == NULL) {
         return false;
     }
+    // A nested menu owns its redraws. The main loop rules for deferral and status stop here.
+    eb->main_key_dispatch = false;
     while (true) {
         long idle_remaining =
             (env->idle_timeout > 0 ? edit_milliseconds_until(eb->idle_deadline_ms) : -1);
@@ -686,7 +713,17 @@ static bool editor_capture(editor_t* eb, editstate_t** es) {
 }
 
 static void editor_undo_capture(editor_t* eb) {
-    editor_capture(eb, &eb->undo);
+    if (!eb->refresh_suppressed) {
+        editor_capture(eb, &eb->undo);
+        return;
+    }
+    // A paste only inserts at the cursor between two undo states. The bytes before the
+    // previous insert position are unchanged, so each state costs O(1) instead of O(n).
+    if (!eb->disable_undo &&
+        editstate_capture_known_prefix(eb->mem, &eb->undo, sbuf_string(eb->input),
+                                       sbuf_len(eb->input), eb->pos, eb->paste_known_prefix)) {
+        eb->paste_known_prefix = eb->pos;
+    }
 }
 
 static void editor_undo_forget(editor_t* eb) {
@@ -2532,6 +2569,15 @@ static void editor_append_hint_help(editor_t* eb, const char* help) {
 }
 
 // refresh with possible hint
+// The final redraw of a main-loop edit. The status update comes first, after the hint
+// completions exist, so one redraw shows both instead of a second redraw for the status.
+static void edit_refresh_with_status(ic_env_t* env, editor_t* eb) {
+    if (eb->main_key_dispatch) {
+        (void)edit_update_status_message(env, eb);
+    }
+    edit_refresh(env, eb);
+}
+
 static void edit_refresh_hint(ic_env_t* env, editor_t* eb) {
     if (eb->refresh_suppressed) {
         eb->refresh_pending = true;
@@ -2539,6 +2585,19 @@ static void edit_refresh_hint(ic_env_t* env, editor_t* eb) {
     }
 
     eb->refresh_pending = false;
+
+    if (eb->main_key_dispatch) {
+        if (eb->burst_key && tty_input_pending(env->tty)) {
+            // More keys wait. Skip the hint, status, and redraw for this state: the main loop
+            // does them once the input is idle or before a key that needs them.
+            sbuf_clear(eb->hint);
+            sbuf_clear(eb->hint_help);
+            completions_clear(env->completions);
+            eb->refresh_deferred = true;
+            return;
+        }
+        eb->refresh_deferred = false;
+    }
 
     // Hints are recomputed on every edit; clear any previous inline state first
     // so stale suggestions are never redrawn when the new buffer has no hint.
@@ -2562,7 +2621,7 @@ static void edit_refresh_hint(ic_env_t* env, editor_t* eb) {
     }
 
     if (env->no_hint || edit_current_line_is_empty(eb)) {
-        edit_refresh(env, eb);
+        edit_refresh_with_status(env, eb);
         return;
     }
 
@@ -2614,7 +2673,7 @@ static void edit_refresh_hint(ic_env_t* env, editor_t* eb) {
 
     if (env->hint_delay <= 0 || has_spell_completion) {
         // refresh with hint directly
-        edit_refresh(env, eb);
+        edit_refresh_with_status(env, eb);
     }
 }
 
@@ -4093,7 +4152,8 @@ static bool edit_update_status_message(ic_env_t* env, editor_t* eb) {
     // A bracketed paste already batches redraws. Batch status callbacks too:
     // they may parse the input or search the filesystem for every character.
     // The next loop iteration after the paste ends updates the complete input.
-    if (eb->refresh_suppressed) {
+    // Typed-ahead keys also wait: the deferred redraw updates the status once.
+    if (eb->refresh_suppressed || eb->refresh_deferred) {
         return false;
     }
 
@@ -4183,6 +4243,28 @@ static bool edit_update_status_message(ic_env_t* env, editor_t* eb) {
     return changed;
 }
 
+// Text keys and backspace only edit the buffer. A burst of them can share one redraw.
+static bool edit_key_is_burst_edit(code_t c) {
+    unicode_t u = 0;
+    return c == KEY_BACKSP || (code_is_unicode(c, &u) && ((u >= ' ' && u < 0x7F) || u >= 0xA0));
+}
+
+// Do the hint, status, and redraw that typed-ahead keys postponed.
+static void edit_flush_deferred_refresh(ic_env_t* env, editor_t* eb) {
+    if (!eb->refresh_deferred) {
+        return;
+    }
+    eb->main_key_dispatch = true;
+    eb->burst_key = false;
+    edit_refresh_hint(env, eb);
+    eb->refresh_deferred = false;
+    eb->main_key_dispatch = false;
+    // As the loop top does after an edit: a delayed hint redraw has not shown the status.
+    if (edit_update_status_message(env, eb)) {
+        edit_refresh(env, eb);
+    }
+}
+
 static bool edit_should_submit_current_buffer(ic_env_t* env, editor_t* eb) {
     if (env == NULL || eb == NULL) {
         return true;
@@ -4222,6 +4304,8 @@ static void edit_release_editor(ic_env_t* env, editor_t* eb) {
     editstate_done(env->mem, &eb->redo);
     attrbuf_free(eb->attrs);
     attrbuf_free(eb->attrs_extra);
+    edit_highlight_cache_clear(eb);
+    mem_free(env->mem, eb->highlight_cache);
     sbuf_free(eb->input);
     sbuf_free(eb->extra);
     sbuf_free(eb->status);
@@ -4418,7 +4502,12 @@ static char* edit_line(ic_env_t* env, const char* prompt_text, const char* inlin
 edit_loop_entry:
     if (!initial_requests_submit) {
         while (true) {
+            eb.main_key_dispatch = false;
             edit_process_readline_event(env);
+            if (eb.refresh_deferred && !eb.refresh_suppressed &&
+                (eb.request_submit || !tty_input_pending(env->tty))) {
+                edit_flush_deferred_refresh(env, &eb);
+            }
             if (edit_update_status_message(env, &eb)) {
                 if (eb.refresh_suppressed) {
                     eb.refresh_pending = true;
@@ -4574,7 +4663,8 @@ edit_loop_entry:
 
             // update terminal in case of a resize (also detect polling changes)
             bool should_resize = c == KEY_EVENT_RESIZE || tty_term_resize_event(env->tty);
-            if (!should_resize && term_update_dim(env->term)) {
+            // Pasted bytes skip the size poll: SIGWINCH still reports a resize during a paste.
+            if (!should_resize && !eb.refresh_suppressed && term_update_dim(env->term)) {
                 should_resize = true;
             }
             if (should_resize) {
@@ -4587,6 +4677,16 @@ edit_loop_entry:
             if (c == KEY_EVENT_READLINE) {
                 env->readline_event_pending = true;
                 continue;
+            }
+
+            if (!eb.refresh_suppressed) {
+                const bool burst_key = edit_key_is_burst_edit(c);
+                if (eb.refresh_deferred && !burst_key) {
+                    // Other keys may read the hint, menus, or screen layout: draw first.
+                    edit_flush_deferred_refresh(env, &eb);
+                }
+                eb.burst_key = burst_key;
+                eb.main_key_dispatch = true;
             }
 
             if (eb.refresh_suppressed && c != IC_KEY_PASTE_END && c != KEY_EVENT_STOP &&
@@ -4811,9 +4911,11 @@ edit_loop_entry:
                     case IC_KEY_PASTE_START:  // bracketed paste start marker
                         eb.refresh_suppressed = true;
                         eb.refresh_pending = false;
+                        eb.paste_known_prefix = 0;
                         break;
                     case IC_KEY_PASTE_END:  // bracketed paste end marker
                         eb.refresh_suppressed = false;
+                        eb.paste_known_prefix = 0;
                         if (eb.refresh_pending) {
                             eb.refresh_pending = false;
                             if (env->completion_auto_menu) {

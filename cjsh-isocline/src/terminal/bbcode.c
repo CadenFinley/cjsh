@@ -85,6 +85,9 @@ static void tag_init(tag_t* tag) {
     memset(tag, 0, sizeof(*tag));
 }
 
+#define BBCODE_WIDTH_CACHE (8)
+#define BBCODE_STYLE_CACHE (64)  // a power of two
+
 struct bbcode_s {
     tag_t* tags;  // stack of tags; one entry for each open tag
     ssize_t tags_capacity;
@@ -98,6 +101,17 @@ struct bbcode_s {
     stringbuf_t* out;  // print buffer
     attrbuf_t* out_attrs;
     stringbuf_t* vout;  // vprintf buffer
+    // Redraws measure the same prompt strings and look up the same styles many times.
+    struct {
+        char* text;
+        ssize_t term_width;  // a width tag is clipped to the terminal width
+        ssize_t width;
+    } width_cache[BBCODE_WIDTH_CACHE];
+    ssize_t width_cache_next;
+    struct {
+        char* name;
+        attr_t attr;
+    } style_cache[BBCODE_STYLE_CACHE];
 };
 
 //-------------------------------------------------------------
@@ -123,13 +137,34 @@ ic_private void bbcode_free(bbcode_t* bb) {
     }
     mem_free(bb->mem, bb->tags);
     mem_free(bb->mem, bb->styles);
+    for (ssize_t i = 0; i < BBCODE_WIDTH_CACHE; i++) {
+        mem_free(bb->mem, bb->width_cache[i].text);
+    }
+    for (ssize_t i = 0; i < BBCODE_STYLE_CACHE; i++) {
+        mem_free(bb->mem, bb->style_cache[i].name);
+    }
     sbuf_free(bb->vout);
     sbuf_free(bb->out);
     attrbuf_free(bb->out_attrs);
     mem_free(bb->mem, bb);
 }
 
+static void bbcode_style_cache_clear(bbcode_t* bb) {
+    for (ssize_t i = 0; i < BBCODE_STYLE_CACHE; i++) {
+        mem_free(bb->mem, bb->style_cache[i].name);
+        bb->style_cache[i].name = NULL;
+    }
+}
+
 static void bbcode_style_add(bbcode_t* bb, const char* style_name, attr_t attr) {
+    bbcode_style_cache_clear(bb);
+    // Redefine in place. Theme reloads otherwise grow the list that every lookup scans.
+    for (ssize_t i = 0; i < bb->styles_count; i++) {
+        if (strcmp(bb->styles[i].name, style_name) == 0) {
+            bb->styles[i].attr = attr;
+            return;
+        }
+    }
     if (bb->styles_count >= bb->styles_capacity) {
         ssize_t newlen = bb->styles_capacity + 32;
         style_t* p = mem_realloc_tp(bb->mem, style_t, bb->styles, newlen);
@@ -555,9 +590,23 @@ static bool attr_update_with_styles(tag_t* tag, const char* attr_name, const cha
 }
 
 ic_private attr_t bbcode_style(bbcode_t* bb, const char* style_name) {
+    uint32_t hash = 2166136261u;
+    for (const unsigned char* p = (const unsigned char*)style_name; *p != 0; p++) {
+        hash = (hash ^ *p) * 16777619u;
+    }
+    const size_t slot = hash & (BBCODE_STYLE_CACHE - 1);
+    if (bb->style_cache[slot].name != NULL && strcmp(bb->style_cache[slot].name, style_name) == 0) {
+        return bb->style_cache[slot].attr;
+    }
     tag_t tag;
     tag_init(&tag);
     (void)attr_update_with_styles(&tag, style_name, NULL, false, bb->styles, bb->styles_count);
+    char* name = mem_strdup(bb->mem, style_name);
+    if (name != NULL) {
+        mem_free(bb->mem, bb->style_cache[slot].name);
+        bb->style_cache[slot].name = name;
+        bb->style_cache[slot].attr = tag.attr;
+    }
     return tag.attr;
 }
 
@@ -992,9 +1041,25 @@ ic_private ssize_t bbcode_column_width(bbcode_t* bb, const char* s) {
     if (bb->vout == NULL) {
         return str_column_width(s);
     }
+    const ssize_t term_width = (bb->term != NULL ? term_get_width(bb->term) : 0);
+    for (ssize_t i = 0; i < BBCODE_WIDTH_CACHE; i++) {
+        if (bb->width_cache[i].text != NULL && bb->width_cache[i].term_width == term_width &&
+            strcmp(bb->width_cache[i].text, s) == 0) {
+            return bb->width_cache[i].width;
+        }
+    }
     assert(sbuf_len(bb->vout) == 0);
     bbcode_append(bb, s, bb->vout, NULL);
     const ssize_t w = str_column_width(sbuf_string(bb->vout));
     sbuf_clear(bb->vout);
+    char* text = mem_strdup(bb->mem, s);
+    if (text != NULL) {
+        const ssize_t i = bb->width_cache_next;
+        bb->width_cache_next = (i + 1) % BBCODE_WIDTH_CACHE;
+        mem_free(bb->mem, bb->width_cache[i].text);
+        bb->width_cache[i].text = text;
+        bb->width_cache[i].term_width = term_width;
+        bb->width_cache[i].width = w;
+    }
     return w;
 }

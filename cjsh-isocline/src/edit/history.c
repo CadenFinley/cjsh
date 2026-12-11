@@ -1198,6 +1198,32 @@ static int compare_matches(const void* a, const void* b) {
     return (int)(mb->hidx - ma->hidx);
 }
 
+// The heap root is the match to drop first: the lowest score, and then the oldest entry.
+static bool history_match_is_worse(const history_match_t* a, const history_match_t* b) {
+    return a->score < b->score || (a->score == b->score && a->hidx > b->hidx);
+}
+
+static void history_match_heap_sift_down(history_match_t* heap, ssize_t count, ssize_t i) {
+    while (true) {
+        ssize_t worst = i;
+        const ssize_t left = 2 * i + 1;
+        const ssize_t right = left + 1;
+        if (left < count && history_match_is_worse(&heap[left], &heap[worst])) {
+            worst = left;
+        }
+        if (right < count && history_match_is_worse(&heap[right], &heap[worst])) {
+            worst = right;
+        }
+        if (worst == i) {
+            return;
+        }
+        const history_match_t tmp = heap[i];
+        heap[i] = heap[worst];
+        heap[worst] = tmp;
+        i = worst;
+    }
+}
+
 static void history_query_filters_free(history_t* h, history_query_filter_t* filters,
                                        size_t filter_count) {
     if (h == NULL || filters == NULL) {
@@ -1397,28 +1423,20 @@ ic_private bool history_snapshot_fuzzy_search(const history_t* h, const history_
             if (score >= 0) {
                 score += (int)(offset / 10);
 
+                const history_match_t match = {
+                    .hidx = offset, .score = score, .match_pos = mpos, .match_len = mlen};
                 if (count < max_matches) {
-                    matches[count].hidx = offset;
-                    matches[count].score = score;
-                    matches[count].match_pos = mpos;
-                    matches[count].match_len = mlen;
-                    count++;
-                } else {
-                    ssize_t worst_idx = 0;
-                    int worst_score = matches[0].score;
-                    for (ssize_t j = 1; j < max_matches; j++) {
-                        if (matches[j].score < worst_score) {
-                            worst_score = matches[j].score;
-                            worst_idx = j;
+                    matches[count++] = match;
+                    if (count == max_matches) {
+                        // Full: keep the worst match at the root of a min-heap. Each later
+                        // match then costs O(log k) instead of a scan of all k matches.
+                        for (ssize_t j = count / 2; j-- > 0;) {
+                            history_match_heap_sift_down(matches, count, j);
                         }
                     }
-
-                    if (score > worst_score) {
-                        matches[worst_idx].hidx = offset;
-                        matches[worst_idx].score = score;
-                        matches[worst_idx].match_pos = mpos;
-                        matches[worst_idx].match_len = mlen;
-                    }
+                } else if (score > matches[0].score) {
+                    matches[0] = match;
+                    history_match_heap_sift_down(matches, count, 0);
                 }
             }
         }

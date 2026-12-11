@@ -42,6 +42,7 @@
 #include "completions.h"
 #include "env.h"
 #include "env_internal.h"
+#include "fuzzy_match.h"
 #include "history.h"
 #include "isocline.h"
 #include "keybindings.h"
@@ -915,6 +916,66 @@ static bool test_history_cache_reuse(void) {
     return true;
 }
 
+// Reference order for kept matches: higher score first, then the newer entry (lower hidx).
+static int reference_match_order(const void* a, const void* b) {
+    const history_match_t* ma = (const history_match_t*)a;
+    const history_match_t* mb = (const history_match_t*)b;
+    if (ma->score != mb->score) {
+        return mb->score - ma->score;
+    }
+    return (ma->hidx > mb->hidx) - (ma->hidx < mb->hidx);
+}
+
+static bool test_history_fuzzy_top_matches(void) {
+    const char* filename = "./isocline_optimization_fuzzy.log";
+    FILE* file = fopen(filename, "w");
+    CHECK(file != NULL);
+    // Varied lengths and separators give many distinct and many equal scores.
+    for (int i = 0; i < 400; ++i) {
+        CHECK(fprintf(file, "%s %0*d run-%d\n", (i % 3 == 0 ? "git" : "grep -r it"), (i % 7) + 1, i,
+                      i % 11) > 0);
+    }
+    CHECK(fclose(file) == 0);
+    history_t* history = history_new(&allocator);
+    CHECK(history != NULL);
+    history_load_from(history, filename, 400);
+    history_snapshot_t snap = {0};
+    CHECK(history_snapshot_refresh(history, &snap, true));
+    const ssize_t count = history_snapshot_count(&snap);
+    CHECK(count == 400);
+
+    history_match_t all[400];
+    ssize_t all_count = 0;
+    for (ssize_t offset = 0; offset < count; ++offset) {
+        const history_entry_t* entry = history_snapshot_get(&snap, offset);
+        ssize_t pos = 0;
+        ssize_t len = 0;
+        int score = ic_fuzzy_match_score(entry->command, "gt", &pos, &len, true);
+        if (score >= 0) {
+            all[all_count++] = (history_match_t){offset, score + (int)(offset / 10), pos, len};
+        }
+    }
+    CHECK(all_count > 50);
+    qsort(all, (size_t)all_count, sizeof(all[0]), reference_match_order);
+
+    for (ssize_t keep = 1; keep <= 40; keep += 13) {
+        history_match_t matches[40];
+        ssize_t match_count = 0;
+        CHECK(history_snapshot_fuzzy_search(history, &snap, "gt", matches, keep, &match_count, NULL,
+                                            true));
+        CHECK(match_count == keep);
+        // The kept set is the best `keep` references; equal scores keep the newer entries.
+        qsort(matches, (size_t)match_count, sizeof(matches[0]), reference_match_order);
+        for (ssize_t i = 0; i < keep; ++i) {
+            CHECK(matches[i].hidx == all[i].hidx && matches[i].score == all[i].score);
+        }
+    }
+    history_snapshot_free(history, &snap);
+    history_free(history);
+    CHECK(remove(filename) == 0);
+    return true;
+}
+
 static bool test_history_snapshot_allocation_failures(void) {
     const char* filename = "./isocline_optimization_history_failures.log";
     (void)remove(filename);
@@ -1210,6 +1271,7 @@ int main(void) {
         {"ascii_and_unicode_widths", test_ascii_and_unicode_widths},
         {"wrapped_ascii_layout", test_wrapped_ascii_layout},
         {"history_cache_reuse", test_history_cache_reuse},
+        {"history_fuzzy_top_matches", test_history_fuzzy_top_matches},
         {"history_snapshot_allocation_failures", test_history_snapshot_allocation_failures},
         {"history_write_allocation_failures", test_history_write_allocation_failures},
         {"history_update_allocation_failures", test_history_update_allocation_failures},

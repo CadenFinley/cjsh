@@ -68,6 +68,12 @@ ic_private void editstate_done(alloc_t* mem, editstate_t** es) {
 
 ic_private bool editstate_capture(alloc_t* mem, editstate_t** es, const char* input, ssize_t len,
                                   ssize_t pos) {
+    return editstate_capture_known_prefix(mem, es, input, len, pos, 0);
+}
+
+// `known_prefix` bytes are equal to the previous state, so the compare can skip them.
+ic_private bool editstate_capture_known_prefix(alloc_t* mem, editstate_t** es, const char* input,
+                                               ssize_t len, ssize_t pos, ssize_t known_prefix) {
     const ssize_t maxsize = (ssize_t)(SIZE_MAX / 2);
     // The buffer needs one additional byte for its terminator.
     if (len < 0 || len == maxsize || (input == NULL && len != 0)) {
@@ -81,9 +87,10 @@ ic_private bool editstate_capture(alloc_t* mem, editstate_t** es, const char* in
     ssize_t suffix = 0;
     if (previous != NULL) {
         const ssize_t common = (previous->input_len < len ? previous->input_len : len);
+        prefix = (known_prefix < 0 ? 0 : (known_prefix > common ? common : known_prefix));
         // Appending/deleting at the end is the usual case. Let libc compare the
         // shared prefix in bulk instead of scanning it byte by byte.
-        if (memcmp(previous->input, input, (size_t)common) == 0) {
+        if (memcmp(previous->input + prefix, input + prefix, (size_t)(common - prefix)) == 0) {
             prefix = common;
         } else {
             while (prefix < common && previous->input[prefix] == input[prefix]) {

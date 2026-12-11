@@ -476,6 +476,59 @@ static bool edit_menu_is_line_break_at(const char* text, ssize_t len, ssize_t po
     return false;
 }
 
+// Highlight `text` (len bytes, zero-terminated) with the visible range [start, end), and
+// remember the result for the menu session. Returns NULL when no editor or memory exists.
+static const attr_t* edit_menu_cached_highlight(ic_env_t* env, const char* text, ssize_t len,
+                                                ssize_t start, ssize_t end) {
+    editor_t* eb = env->current_editor;
+    // Long texts bypass the cache: 128 copies of a large input would use too much memory.
+    if (eb == NULL || text == NULL || len <= 0 || len > 4096) {
+        return NULL;
+    }
+    for (ssize_t i = 0; i < eb->highlight_cache_count; i++) {
+        const edit_highlight_cache_entry_t* entry = &eb->highlight_cache[i];
+        if (entry->len == len && entry->start == start && entry->end == end &&
+            memcmp(entry->text, text, (size_t)len) == 0) {
+            return entry->attrs;
+        }
+    }
+    if (eb->highlight_cache == NULL) {
+        eb->highlight_cache =
+            mem_zalloc_tp_n(eb->mem, edit_highlight_cache_entry_t, EDIT_HIGHLIGHT_CACHE_MAX);
+        if (eb->highlight_cache == NULL) {
+            return NULL;
+        }
+    }
+    if (eb->highlight_cache_count >= EDIT_HIGHLIGHT_CACHE_MAX) {
+        edit_highlight_cache_clear(eb);
+    }
+    attrbuf_t* attrs = attrbuf_new(env->mem);
+    char* copy = mem_strndup(eb->mem, text, len);
+    attr_t* stored = mem_malloc_tp_n(eb->mem, attr_t, len);
+    const attr_t* attr_data = NULL;
+    if (attrs != NULL && copy != NULL && stored != NULL) {
+        highlight(env->mem, env->bbcode, text, attrs, env->highlighter, env->highlighter_arg, start,
+                  end);
+        attr_data = attrbuf_attrs(attrs, len);
+    }
+    if (attr_data == NULL) {
+        attrbuf_free(attrs);
+        mem_free(eb->mem, copy);
+        mem_free(eb->mem, stored);
+        return NULL;
+    }
+    // attr_data points into attrs: copy before the buffer is freed.
+    memcpy(stored, attr_data, (size_t)len * sizeof(attr_t));
+    attrbuf_free(attrs);
+    edit_highlight_cache_entry_t* entry = &eb->highlight_cache[eb->highlight_cache_count++];
+    entry->text = copy;
+    entry->len = len;
+    entry->start = start;
+    entry->end = end;
+    entry->attrs = stored;
+    return stored;
+}
+
 static void edit_menu_append_syntax_highlighted_plain(ic_env_t* env, stringbuf_t* sb,
                                                       const char* text, ssize_t len,
                                                       ssize_t match_pos, ssize_t match_len,
@@ -485,6 +538,12 @@ static void edit_menu_append_syntax_highlighted_plain(ic_env_t* env, stringbuf_t
         return;
     }
 
+    const attr_t* cached = edit_menu_cached_highlight(env, text, len, 0, -1);
+    if (cached != NULL) {
+        edit_menu_append_attr_slice(sb, text, len, cached, 0, len, match_pos, match_len, selected,
+                                    highlight_match, newline_indent);
+        return;
+    }
     attrbuf_t* attrs = attrbuf_new(env->mem);
     if (attrs == NULL) {
         edit_menu_append_escaped_n(sb, text, len);
@@ -590,9 +649,13 @@ static bool edit_menu_append_completion_syntax_highlighted_text(
 
     const ssize_t accepted_len = sbuf_len(accepted);
     const char* accepted_text = sbuf_string(accepted);
-    highlight(env->mem, env->bbcode, accepted_text, attrs, env->highlighter, env->highlighter_arg,
-              attr_start, attr_start + plain_len);
-    const attr_t* attr_data = attrbuf_attrs(attrs, accepted_len);
+    const attr_t* attr_data = edit_menu_cached_highlight(env, accepted_text, accepted_len,
+                                                         attr_start, attr_start + plain_len);
+    if (attr_data == NULL) {
+        highlight(env->mem, env->bbcode, accepted_text, attrs, env->highlighter,
+                  env->highlighter_arg, attr_start, attr_start + plain_len);
+        attr_data = attrbuf_attrs(attrs, accepted_len);
+    }
     if (attr_data != NULL) {
         edit_menu_append_attr_slice(sb, plain, plain_len, attr_data, attr_start, accepted_len,
                                     match_pos, match_len, selected, highlight_match,
@@ -617,6 +680,8 @@ static edit_menu_session_t edit_menu_begin(ic_env_t* env, editor_t* eb, const ch
 
     editor_undo_capture(eb);
     eb->disable_undo = true;
+    eb->main_key_dispatch = false;  // the menu owns its redraws
+    edit_highlight_cache_clear(eb);
     session.old_hint = ic_enable_hint(false);
     session.old_highlight = ic_enable_highlight(true);
     (void)ic_enable_highlight(session.old_highlight);
@@ -665,6 +730,7 @@ static void edit_menu_finish(ic_env_t* env, editor_t* eb, edit_menu_session_t* s
 
     edit_scrollbar_release(env, eb, &session->scrollbar);
     sbuf_clear(eb->extra);
+    edit_highlight_cache_clear(eb);
     eb->disable_undo = false;
     if (restore_undo) {
         editor_undo_restore(eb, false);
