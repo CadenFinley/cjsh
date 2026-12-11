@@ -113,7 +113,7 @@ A useful starting point:
 
 ```bash
 export PS1='[b hotpink]\u[/b] in [color=#87ceeb]\w[/color]\n$ '
-export RPS1='[dim]\A[/dim]'
+export RPS1='[color=gray]\A[/color]'
 export PROMPT_COMMAND='__update_git_info'
 export PROMPT_EOL_MARK='[b reverse][color=ansi-yellow]![/color][/b]'
 ```
@@ -150,7 +150,6 @@ Escapes are expanded before markup is parsed.
 Prompt text accepts BBCode-style tags. Tags can be nested, and `[/]` closes the most recent one.
 
 - `[b]…[/b]`, `[i]…[/i]`, `[u]…[/u]`, `[r]…[/r]`
-- `[dim]`, `[strike]`, `[blink]`, `[hidden]`
 - `[color=<name|#RRGGBB>]…[/color]`
 - `[bgcolor=<name|#RRGGBB>]…[/bgcolor]`
 - `[ansi-sgr=<sequence>]…[/]` for raw SGR codes
@@ -305,7 +304,7 @@ See [Editing](editing.md#command-driven-bindings) for the full widget and key-bi
 
 # Prompt
 export PS1='[b color=#5fd7ff]\u[/] [color=#87ceeb]\p[/color] \g\n$ '
-export RPS1='[dim]\A[/dim]'
+export RPS1='[color=gray]\A[/color]'
 export PROMPT_EOL_MARK='[b reverse]%[/]'
 
 # Editing
