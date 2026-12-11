@@ -840,7 +840,8 @@ static bool test_redraw_lookup_cache_refresh() {
     fs::create_directories(root);
     const fs::path target = root / "target";
     const std::string token = target.string();
-    const std::string input = token + "; echo " + token + " " + token + "; " + token;
+    // cd needs an existing path, so a missing argument keeps the error style.
+    const std::string input = token + "; cd " + token + " " + token + "; " + token;
     ic_env_t* env = ensure_env(test_name);
     bool ok = env != nullptr;
     // Reuse tokens within a redraw, but observe creation, type changes and deletion
@@ -877,6 +878,69 @@ static bool test_redraw_lookup_cache_refresh() {
             attrbuf_free(attrs);
         }
     }
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    return ok;
+}
+
+static bool test_missing_path_style_only_where_required() {
+    const char* test_name = "missing_path_style_only_where_required";
+    namespace fs = std::filesystem;
+    const auto suffix = std::chrono::steady_clock::now().time_since_epoch().count();
+    const fs::path root =
+        fs::temp_directory_path() / ("cjsh_missing_path_" + std::to_string(suffix));
+    fs::create_directories(root / "docs");
+    std::ofstream(root / "docs" / "guide.md") << "guide\n";
+    const fs::path original_cwd = fs::current_path();
+    fs::current_path(root);
+
+    struct Case {
+        std::string input;
+        std::string token;
+        const char* style;
+        bool styled;
+    };
+    // Words with a slash are often not paths, and output files do not exist yet.
+    const std::vector<Case> cases = {
+        {"git checkout -b feature/new-ui", "feature/new-ui", "cjsh-path-not-exists", false},
+        {"git log origin/main", "origin/main", "cjsh-path-not-exists", false},
+        {"curl https://example.com/x", "https://example.com/x", "cjsh-path-not-exists", false},
+        {"sed 's/a/b/' file", "'s/a/b/'", "cjsh-path-not-exists", false},
+        {"cc -o build/out main.c", "build/out", "cjsh-path-not-exists", false},
+        {"tar -czf out/src.tar.gz src", "out/src.tar.gz", "cjsh-path-not-exists", false},
+        {"./configure --prefix=/opt/x", "--prefix=/opt/x", "cjsh-path-not-exists", false},
+        {"cat docs/g", "docs/g", "cjsh-path-not-exists", false},
+        {"cat docs/guide.md", "docs/guide.md", "cjsh-file-argument", true},
+        {"cat docs", "docs", "cjsh-path-exists", true},
+        {"cd missing/dir", "missing/dir", "cjsh-path-not-exists", true},
+        {"pushd missing/dir", "missing/dir", "cjsh-path-not-exists", true},
+        {"source missing.sh", "missing.sh", "cjsh-path-not-exists", true},
+        {". missing.sh", "missing.sh", "cjsh-path-not-exists", true},
+        {"cat < missing.txt", "missing.txt", "cjsh-path-not-exists", true},
+        {"cat <missing.txt; ls", "missing.txt", "cjsh-path-not-exists", true},
+        {"cat < docs/guide.md", "docs/guide.md", "cjsh-file-argument", true},
+        {"cat < \"$f/x\"", "$f/x", "cjsh-path-not-exists", false},
+        {"cat <<< x/y", "x/y", "cjsh-path-not-exists", false},
+        {"cat > missing.txt", "missing.txt", "cjsh-path-not-exists", false},
+        {"./missing-script arg", "./missing-script", "cjsh-unknown-command", true},
+    };
+    bool ok = true;
+    for (const auto& test_case : cases) {
+        HighlightedInput highlighted(test_case.input, test_name);
+        if (!highlighted) {
+            ok = false;
+            break;
+        }
+        const size_t pos = test_case.input.find(test_case.token);
+        ok &= test_case.styled
+                  ? expect_style_range(highlighted.attrs(), highlighted.bbcode(), pos,
+                                       test_case.token.size(), test_case.style, test_name,
+                                       test_case.input.c_str())
+                  : expect_not_style_range(highlighted.attrs(), highlighted.bbcode(), pos,
+                                           test_case.token.size(), test_case.style, test_name,
+                                           test_case.input.c_str());
+    }
+    fs::current_path(original_cwd);
     std::error_code ec;
     fs::remove_all(root, ec);
     return ok;
@@ -1959,6 +2023,7 @@ static const test_case_t kTests[] = {
      test_split_command_path_changes_between_highlights},
     {"quoted_command_paths", test_quoted_command_paths},
     {"redraw_lookup_cache_refresh", test_redraw_lookup_cache_refresh},
+    {"missing_path_style_only_where_required", test_missing_path_style_only_where_required},
     {"split_unknown_command_fragment_highlighting_with_known_second_token",
      test_split_unknown_command_fragment_highlighting_with_known_second_token},
     {"unknown_command_argument_not_marked_as_unknown_command",

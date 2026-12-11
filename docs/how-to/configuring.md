@@ -181,6 +181,9 @@ ic-source  ic-diminish  ic-bracematch  ic-whitespace-char
 ic-linenumbers  ic-linenumber-current
 ```
 
+`path-not-exists` marks a missing path only where a command needs an existing path. See
+[Syntax highlighting](editing.md#syntax-highlighting).
+
 Use them directly, or redefine them:
 
 ```bash

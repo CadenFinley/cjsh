@@ -55,6 +55,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ### Fixed
 
+- Stop marking every word with a `/` as a missing path. Branch names, URLs, `sed` expressions, output files, and partly typed paths now keep the default style. The `path-not-exists` style now applies only to the arguments of `cd`, `pushd`, `source`, and `.`, and to the target of a `<` redirection.
 - Show the full branch name in the Git prompt segment. A branch such as `feature/demo` showed as `demo`.
 - Show the smart `cd` hint "Check if '<dir>' exists first." only when that parent directory does not exist.
 - Remove the unsupported `[dim]`, `[strike]`, `[blink]`, and `[hidden]` prompt tags from the configuration guide.

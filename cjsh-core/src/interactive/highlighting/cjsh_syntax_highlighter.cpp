@@ -439,6 +439,11 @@ void highlight_command_range(ic_highlight_env_t* henv, const syntax::QuoteMap& q
     }
 
     bool is_cd_command = (token == "cd");
+    // A missing path is an error only where the shell must open it. Other words
+    // with a slash (branches, URLs, output files) can be valid without a file.
+    // highlight_input_redirection_target handles the `<` operand.
+    const bool requires_existing_path =
+        is_cd_command || token == "pushd" || token == "source" || token == ".";
     for (size_t token_index = 1; token_index < tokens.size(); ++token_index) {
         const size_t arg_start = tokens[token_index].first;
         const size_t arg_end = tokens[token_index].second;
@@ -543,7 +548,7 @@ void highlight_command_range(ic_highlight_env_t* henv, const syntax::QuoteMap& q
                 } else if (path_type == ExistingPathType::Other) {
                     ic_highlight(henv, static_cast<long>(absolute_arg_start),
                                  static_cast<long>(arg_length), "cjsh-path-exists");
-                } else if (is_cd_command || command_analysis::token_has_explicit_path_hint(arg)) {
+                } else if (requires_existing_path) {
                     ic_highlight(henv, static_cast<long>(absolute_arg_start),
                                  static_cast<long>(arg_length), "cjsh-path-not-exists");
                 }
@@ -555,6 +560,33 @@ void highlight_command_range(ic_highlight_env_t* henv, const syntax::QuoteMap& q
             highlight_quotes_and_variables(henv, quotes, absolute_arg_start, arg_length);
         }
     }
+}
+
+// `<` is a command separator, so its operand is not in a command range.
+void highlight_input_redirection_target(ic_highlight_env_t* henv, const syntax::QuoteMap& quotes,
+                                        const std::string& analysis, size_t start,
+                                        HighlightPathContext& paths) {
+    const size_t len = analysis.size();
+    while (start < len && std::isspace(static_cast<unsigned char>(analysis[start])) != 0) {
+        ++start;
+    }
+    size_t end = start;
+    while (end < len &&
+           (!quotes.plain(end) || (std::isspace(static_cast<unsigned char>(analysis[end])) == 0 &&
+                                   std::strchr(";&|<>()", analysis[end]) == nullptr))) {
+        ++end;
+    }
+    const std::string word = analysis.substr(start, end - start);
+    // Leave expansions and quoted words alone: the raw text is not the path.
+    if (word.empty() || word.find_first_of("$`'\"\\*?[") != std::string::npos ||
+        !ic_highlight_is_visible(henv, static_cast<long>(start), static_cast<long>(end))) {
+        return;
+    }
+    const ExistingPathType path_type = classify_existing_path_argument(word, paths);
+    ic_highlight(henv, static_cast<long>(start), static_cast<long>(word.size()),
+                 path_type == ExistingPathType::RegularFile ? "cjsh-file-argument"
+                 : path_type == ExistingPathType::Other     ? "cjsh-path-exists"
+                                                            : "cjsh-path-not-exists");
 }
 
 }  // namespace
@@ -677,6 +709,12 @@ void SyntaxHighlighter::highlight(ic_highlight_env_t* henv, const char* input, v
             if ((separator.length > 0) && separator.is_operator) {
                 ic_highlight(henv, static_cast<long>(separator_start),
                              static_cast<long>(separator.length), "cjsh-operator");
+                // The scanner splits `<<<` into `<<` and `<`.
+                if (separator.length == 1 && sanitized_input[separator_start] == '<' &&
+                    (separator_start == 0 || sanitized_input[separator_start - 1] != '<')) {
+                    highlight_input_redirection_target(henv, quotes, sanitized_input,
+                                                       separator_start + 1, paths);
+                }
             }
         },
         &quotes);

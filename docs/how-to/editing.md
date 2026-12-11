@@ -98,6 +98,13 @@ Highlighting runs as you type and distinguishes commands, keywords, strings, var
 comments, paths, heredoc delimiters, and syntax errors.
 Bracket highlighting treats brackets inside single quotes and `$'…'` strings as literal text.
 History references such as `!?status?` use the `history-expansion` style in command arguments.
+An argument that names an existing file or directory uses the `file-argument` or `path-exists` style.
+A missing path uses the `path-not-exists` style only where the command needs an existing path:
+
+- the argument of `cd`, `pushd`, `source`, and `.`
+- the target of a `<` redirection
+
+Other words that contain `/`, such as branch names, URLs, and output files, keep the default style.
 
 ```bash
 cjsh --no-syntax-highlighting          # disable at startup
