@@ -60,6 +60,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Remove the unsupported `[dim]`, `[strike]`, `[blink]`, and `[hidden]` prompt tags from the configuration guide.
 - Keep Tab from inserting the only matching file while cjsh reads a manual page. `git re` and Tab completed to `README.md` before the subcommands arrived. The menu now opens and adds them.
 - Read manual pages by indentation. Wrapped prose, list bullets, diagrams, and examples no longer become subcommands or options, such as `sufficient` for `git`. Each description starts at the entry's own text, and an entry with no description has none. cjsh ignores caches from older versions and rebuilds each one on that command's next `Tab`. Run `generate-completions` to rebuild them all at once.
+- Keep the real description when a manual page lists a subcommand twice. An entry whose description has no letters or digits, such as `read-tree  (.)`, takes the description of a later entry for the same subcommand.
 - Start an indented block when Enter is pressed between an auto-inserted pair, such as `{}` in `greet() {}`. The closing delimiter moves to the next line. Enter at the end of the buffer still runs the line.
 - Stop the status line from reporting an agent request as an unknown command. With the `@@ ` trigger prefix, `@@ find the 5 largest files` showed "Unknown command: @@".
 

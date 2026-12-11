@@ -901,9 +901,22 @@ void flush_command_state(CommandState& state, std::vector<CompletionEntry>& entr
 
     std::string description = sanitize_description(state.description);
 
+    // A description such as "." is not real. A later entry with a real one replaces it.
+    auto has_real_description = [](const std::string& text) {
+        return std::any_of(text.begin(), text.end(),
+                           [](unsigned char ch) { return std::isalnum(ch) != 0; });
+    };
     std::string key = "S|" + state.name;
     if (seen.insert(key).second) {
         entries.push_back({state.name, description, EntryKind::Subcommand});
+    } else if (has_real_description(description)) {
+        auto existing =
+            std::find_if(entries.begin(), entries.end(), [&](const CompletionEntry& entry) {
+                return entry.kind == EntryKind::Subcommand && entry.text == state.name;
+            });
+        if (existing != entries.end() && !has_real_description(existing->description)) {
+            existing->description = std::move(description);
+        }
     }
 
     state = CommandState{};

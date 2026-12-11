@@ -2849,6 +2849,49 @@ static bool test_man_page_prose_is_not_an_entry() {
     return true;
 }
 
+// The layout of git(1): a paragraph names commands, and the command list comes later.
+static bool test_man_page_prose_mention_keeps_real_entry() {
+    const char* test_name = "man_page_prose_mention_keeps_real_entry";
+    using namespace completion_specs;
+    const auto doc = parse_man_page_completion_spec(
+        "sample",
+        "LOW-LEVEL COMMANDS (PLUMBING)\n"
+        "     Although sample includes its own porcelain layer, its low-level commands are\n"
+        "     sufficient to support development of alternative porcelains. Developers\n"
+        "     of such porcelains might start by reading about sample-update-index(1) and\n"
+        "     sample-read-tree(1).\n\n"
+        "     sample-read-tree(1)\n"
+        "         Read a tree into the index.\n\n"
+        "     sample-update-index(1)\n"
+        "         Register file contents in the index.\n\n"
+        "     sample-add(1).\n\n"
+        "     sample-add(1)\n"
+        "         Add files to the index.\n\n"
+        "     sample-rm(1)\n"
+        "         Remove files from the index.\n\n"
+        "     sample-rm(1) --\n");
+    std::vector<std::string> names;
+    names.reserve(doc.entries.size());
+    for (const auto& entry : doc.entries) {
+        names.push_back(entry.text);
+    }
+    EXPECT_TRUE(names == std::vector<std::string>({"read-tree", "update-index", "add", "rm"}),
+                test_name, "a reference in prose should not become a subcommand first");
+    const auto* read_tree = find_spec_entry(doc.entries, "read-tree", EntryKind::Subcommand);
+    EXPECT_TRUE(read_tree && read_tree->description == "Read a tree into the index.", test_name,
+                "a reference that ends a paragraph should not supply the description");
+    const auto* update_index = find_spec_entry(doc.entries, "update-index", EntryKind::Subcommand);
+    EXPECT_TRUE(update_index && update_index->description == "Register file contents in the index.",
+                test_name, "a reference inside a paragraph should not supply the description");
+    const auto* add = find_spec_entry(doc.entries, "add", EntryKind::Subcommand);
+    EXPECT_TRUE(add && add->description == "Add files to the index.", test_name,
+                "a real description should replace one with no letters or digits");
+    const auto* rm = find_spec_entry(doc.entries, "rm", EntryKind::Subcommand);
+    EXPECT_TRUE(rm && rm->description == "Remove files from the index.", test_name,
+                "a description with no letters or digits should not replace a real one");
+    return true;
+}
+
 // Descriptions start at the entry's own description, in mandoc and groff layouts.
 static bool test_man_page_option_descriptions() {
     const char* test_name = "man_page_option_descriptions";
@@ -4115,6 +4158,7 @@ static const test_case_t kTests[] = {
     {"man_page_option_and_command_layouts", test_man_page_option_and_command_layouts},
     {"man_page_command_references", test_man_page_command_references},
     {"man_page_prose_is_not_an_entry", test_man_page_prose_is_not_an_entry},
+    {"man_page_prose_mention_keeps_real_entry", test_man_page_prose_mention_keeps_real_entry},
     {"man_page_option_descriptions", test_man_page_option_descriptions},
     {"rich_completion_runtime", test_rich_completion_runtime},
     {"hints_defer_documentation_fetch", test_hints_defer_documentation_fetch},
