@@ -971,7 +971,7 @@ Use <code>cjshopt title-line status</code> to check the current setting.</p>
 </ul>
 <p>A useful starting point:</p>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="nb">export</span><span class="w"> </span><span class="nv">PS1</span><span class="o">=</span><span class="s1">'[b hotpink]\u[/b] in [color=#87ceeb]\w[/color]\n$ '</span>
-</span><span id="__span-2-2"><a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="nb">export</span><span class="w"> </span><span class="nv">RPS1</span><span class="o">=</span><span class="s1">'[dim]\A[/dim]'</span>
+</span><span id="__span-2-2"><a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="nb">export</span><span class="w"> </span><span class="nv">RPS1</span><span class="o">=</span><span class="s1">'[color=gray]\A[/color]'</span>
 </span><span id="__span-2-3"><a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="nb">export</span><span class="w"> </span><span class="nv">PROMPT_COMMAND</span><span class="o">=</span><span class="s1">'__update_git_info'</span>
 </span><span id="__span-2-4"><a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="nb">export</span><span class="w"> </span><span class="nv">PROMPT_EOL_MARK</span><span class="o">=</span><span class="s1">'[b reverse][color=ansi-yellow]![/color][/b]'</span>
 </span></code></pre></div>
@@ -1071,7 +1071,6 @@ Use <code>cjshopt title-line status</code> to check the current setting.</p>
 <p>Prompt text accepts BBCode-style tags. Tags can be nested, and <code>[/]</code> closes the most recent one.</p>
 <ul>
 <li><code>[b]…[/b]</code>, <code>[i]…[/i]</code>, <code>[u]…[/u]</code>, <code>[r]…[/r]</code></li>
-<li><code>[dim]</code>, <code>[strike]</code>, <code>[blink]</code>, <code>[hidden]</code></li>
 <li><code>[color=&lt;name|#RRGGBB&gt;]…[/color]</code></li>
 <li><code>[bgcolor=&lt;name|#RRGGBB&gt;]…[/bgcolor]</code></li>
 <li><code>[ansi-sgr=&lt;sequence&gt;]…[/]</code> for raw SGR codes</li>
@@ -1199,7 +1198,7 @@ Both are ignored under <code>--minimal</code>, <code>--secure</code>, and <code>
 </span><span id="__span-13-2"><a id="__codelineno-13-2" name="__codelineno-13-2" href="#__codelineno-13-2"></a>
 </span><span id="__span-13-3"><a id="__codelineno-13-3" name="__codelineno-13-3" href="#__codelineno-13-3"></a><span class="c1"># Prompt</span>
 </span><span id="__span-13-4"><a id="__codelineno-13-4" name="__codelineno-13-4" href="#__codelineno-13-4"></a><span class="nb">export</span><span class="w"> </span><span class="nv">PS1</span><span class="o">=</span><span class="s1">'[b color=#5fd7ff]\u[/] [color=#87ceeb]\p[/color] \g\n$ '</span>
-</span><span id="__span-13-5"><a id="__codelineno-13-5" name="__codelineno-13-5" href="#__codelineno-13-5"></a><span class="nb">export</span><span class="w"> </span><span class="nv">RPS1</span><span class="o">=</span><span class="s1">'[dim]\A[/dim]'</span>
+</span><span id="__span-13-5"><a id="__codelineno-13-5" name="__codelineno-13-5" href="#__codelineno-13-5"></a><span class="nb">export</span><span class="w"> </span><span class="nv">RPS1</span><span class="o">=</span><span class="s1">'[color=gray]\A[/color]'</span>
 </span><span id="__span-13-6"><a id="__codelineno-13-6" name="__codelineno-13-6" href="#__codelineno-13-6"></a><span class="nb">export</span><span class="w"> </span><span class="nv">PROMPT_EOL_MARK</span><span class="o">=</span><span class="s1">'[b reverse]%[/]'</span>
 </span><span id="__span-13-7"><a id="__codelineno-13-7" name="__codelineno-13-7" href="#__codelineno-13-7"></a>
 </span><span id="__span-13-8"><a id="__codelineno-13-8" name="__codelineno-13-8" href="#__codelineno-13-8"></a><span class="c1"># Editing</span>
