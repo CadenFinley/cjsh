@@ -3181,13 +3181,17 @@ def main() -> int:
         )
 
     # An unfocused editor skips refresh ticks. Focus-in or a key resumes them.
-    for focus_bytes, expected_cursor, expected_ticks in (
-        (b"\x1b[O", 1, "none"),
-        (b"\x1b[O\x1b[I", 1, "ok"),
-        (b"\x1b[O\x1b[C", 2, "ok"),
+    for focus_bytes, expected_line, expected_cursor, expected_ticks in (
+        (b"\x1b[O", "abc\n", 1, "none"),
+        (b"\x1b[O\x1b[I", "abc\n", 1, "ok"),
+        (b"\x1b[O\x1b[C", "abc\n", 2, "ok"),
+        # A plain key right after the report must not join the escape sequence.
+        (b"\x1b[Ox", "axbc\n", 2, "ok"),
     ):
         focus_refresh = run_case(binary, "status_idle_focus_refresh", focus_bytes)
-        expected = f"idle|abc\n|cursor={expected_cursor}|tty=1|lost=0|ticks={expected_ticks}"
+        expected = (
+            f"idle|{expected_line}|cursor={expected_cursor}|tty=1|lost=0|ticks={expected_ticks}"
+        )
         if focus_refresh != expected:
             raise AssertionError(
                 f"status_idle_focus_refresh with {focus_bytes!r} should report "

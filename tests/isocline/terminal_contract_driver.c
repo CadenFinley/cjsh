@@ -217,7 +217,6 @@ static int check_terminal_keys(void) {
         {"Ow", KEY_HOME},
         {"Ox", KEY_UP},
         {"Oy", KEY_PAGEUP},
-        {"[OQ", KEY_F2},
         {"[[P", KEY_F4},
         {"oC", KEY_RIGHT | KEY_MOD_CTRL},
         {"?P", KEY_F1},

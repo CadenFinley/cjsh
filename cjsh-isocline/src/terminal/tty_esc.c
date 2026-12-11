@@ -429,18 +429,12 @@ static code_t tty_read_csi(tty_t* tty, uint8_t c1, uint8_t peek, code_t mods0, l
     // /* = SS3 */
 
     // check for extra starter '[' (Linux sends ESC [ [ 15 ~  for F5 for
-    // example)
-    // strchr also finds the terminating zero, so a zero byte must not match.
-    if (c1 == '[' && peek != 0 && strchr("[Oo", (char)peek) != NULL) {
+    // example). ESC [ O is a complete focus-out report, so 'O' is not a starter:
+    // reading past it would consume the next key.
+    if (c1 == '[' && peek == '[') {
         uint8_t cx = peek;
         if (tty_readc_noblock(tty, &peek, esc_timeout)) {
-            if (cx != '[' && peek == KEY_ESC) {
-                // ESC [ O is a focus-out report. A new escape after it starts the next key.
-                tty_cpush_char(tty, peek);
-                peek = cx;
-            } else {
-                c1 = cx;
-            }
+            c1 = cx;
         }
     }
 
