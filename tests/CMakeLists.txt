@@ -107,6 +107,8 @@ endforeach()
 
 # Regressions exercise loop termination as well as status propagation.
 set_tests_properties(shell.test_control_flow_status PROPERTIES TIMEOUT 120)
+# Normally about 35 seconds; each cjsh in it also has a 120-second watchdog.
+set_tests_properties(shell.test_tree_execution PROPERTIES TIMEOUT 600)
 
 # Sanitizer runtimes add memory overhead unrelated to the release RSS budget.
 set_property(

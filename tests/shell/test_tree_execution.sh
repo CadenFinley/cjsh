@@ -31,6 +31,32 @@ if [ -n "$CJSH" ]; then CJSH_PATH="$CJSH"; else CJSH_PATH="$(cd "$(dirname "$0")
 work=$(mktemp -d "${TMPDIR:-/tmp}/cjsh-tree-execution.XXXXXX") || exit 1
 trap 'rm -rf "$work"' EXIT
 export HOME="$work" CJSH_HISTORY_FILE="$work/history"
+
+# Run every cjsh in its own process group under a watchdog. A command that hangs
+# (once for 53 minutes on a macOS runner) then fails its own check, naming the
+# script, instead of stalling the suite until the CI job is cancelled. Killing
+# the group also ends children that would hold a command substitution open.
+CJSH_BIN=$CJSH_PATH
+cat > "$work/cjsh-watchdog" <<'EOF'
+#!/usr/bin/env perl
+my $limit = $ENV{CJSH_TEST_COMMAND_TIMEOUT} || 120;
+my $pid = fork();
+die "fork: $!" unless defined $pid;
+if ($pid == 0) { setpgrp(0, 0); exec { $ARGV[0] } @ARGV; exit 127; }
+$SIG{ALRM} = sub {
+    kill 'KILL', -$pid;
+    print STDERR "watchdog: cjsh ran longer than ${limit}s: @ARGV[1..$#ARGV]\n";
+    waitpid($pid, 0);
+    exit 124;
+};
+alarm $limit;
+waitpid($pid, 0);
+exit(($? & 127) ? 128 + ($? & 127) : $? >> 8);
+EOF
+printf '#!/bin/sh\nexec perl "%s" "%s" "$@"\n' "$work/cjsh-watchdog" "$CJSH_BIN" > "$work/cjsh"
+chmod +x "$work/cjsh"
+CJSH_PATH="$work/cjsh"
+
 PASSED=0
 FAILED=0
 
@@ -1769,7 +1795,7 @@ def run(count):
             sys.exit("wrong length " + out)
         best = elapsed if best is None else min(best, elapsed)
     return best
-print("%.2f" % (run(40000) / run(20000)))' "$CJSH_PATH")
+print("%.2f" % (run(40000) / run(20000)))' "$CJSH_BIN")
 if python3 -c 'import sys; sys.exit(0 if float(sys.argv[1]) <= 2.5 else 1)' "$ratio"; then
     PASSED=$((PASSED + 1))
 else
