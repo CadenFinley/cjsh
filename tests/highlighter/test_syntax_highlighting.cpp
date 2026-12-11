@@ -56,6 +56,7 @@ extern "C" {
 #include "cjsh_filesystem.h"
 #include "cjsh_syntax_highlighter.h"
 #include "command_analysis.h"
+#include "input_analysis.h"
 #include "shell.h"
 #include "shell_env.h"
 #include "token_classifier.h"
@@ -1891,10 +1892,46 @@ static bool test_many_variable_arguments() {
     return true;
 }
 
+// The highlighter and the status line share one analysis cache. Neither keeps a
+// second copy of a large editor input, and menu rows stay cached.
+static bool test_input_analysis_keeps_one_large_copy() {
+    const char* test_name = "input_analysis_keeps_one_large_copy";
+    using input_analysis::analyze;
+    using input_analysis::Slot;
+    const std::string first = "echo " + std::string(8192, 'a');
+    const std::string second = first + "b";
+    const std::string third = second + "c";
+    const std::string row = "ls -la";
+
+    // The status line analyzes an input. With a hint delay, the highlighter sees the
+    // next input first and the status line then reads the same analysis.
+    std::weak_ptr<const input_analysis::InputAnalysis> previous = analyze(first, Slot::Editor);
+    auto highlighted = analyze(second, Slot::Other);
+    auto status = analyze(second, Slot::Editor);
+    EXPECT_TRUE(status == highlighted, test_name, "the status line reuses the highlighter scan");
+    highlighted.reset();
+    status.reset();
+    EXPECT_TRUE(previous.expired(), test_name, "the previous editor input is freed");
+
+    // A large Other entry is freed when the Editor entry changes.
+    std::weak_ptr<const input_analysis::InputAnalysis> large_other = analyze(third, Slot::Other);
+    (void)analyze(first, Slot::Editor);
+    EXPECT_TRUE(large_other.expired(), test_name, "a new editor input frees a large Other entry");
+
+    // A menu row stays cached across an editor update.
+    const auto row_analysis = analyze(row, Slot::Other);
+    (void)analyze(second, Slot::Editor);
+    EXPECT_TRUE(analyze(row, Slot::Other) == row_analysis, test_name,
+                "a menu row stays cached when the editor input changes");
+    input_analysis::forget_editor_input();
+    return true;
+}
+
 static const test_case_t kTests[] = {
     {"many_file_arguments_between_redraws", test_many_file_arguments_between_redraws},
     {"lexer_quotes_and_substitutions", test_lexer_quotes_and_substitutions},
     {"many_variable_arguments", test_many_variable_arguments},
+    {"input_analysis_keeps_one_large_copy", test_input_analysis_keeps_one_large_copy},
     {"command_membership_changes_between_redraws", test_command_membership_changes_between_redraws},
     {"variable_assignment_highlighting", test_variable_assignment_highlighting},
     {"token_classifier_numbers_and_fd_redirections",

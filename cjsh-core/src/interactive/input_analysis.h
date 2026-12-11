@@ -76,7 +76,9 @@ enum class Slot : std::uint8_t {
 
 // The analysis of `input` with the current locale, dialect, and extglob setting. The
 // highlighter highlights menu rows too. Those fill the Other entry, so the Editor entry
-// keeps the editor input across a menu redraw.
+// keeps the editor input across a menu redraw. An Editor lookup that finds the input in
+// the Other entry moves it, and a new Editor entry frees a large Other entry. So at most
+// one large analysis stays in memory.
 std::shared_ptr<const InputAnalysis> analyze(std::string_view input, Slot slot);
 
 // Drop the Editor entry. The status line calls this when it is turned off.

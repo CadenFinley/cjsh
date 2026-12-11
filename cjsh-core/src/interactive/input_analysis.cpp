@@ -66,6 +66,9 @@ struct Cache {
 
 thread_local Cache cache;
 
+// Menu rows are short. An Other entry above this size holds an editor input.
+constexpr size_t kMaxSmallOtherBytes = 4096;
+
 bool matches(const std::shared_ptr<const InputAnalysis>& entry, std::string_view input,
              const char* locale, config::ShellDialect dialect, bool extglob) {
     return entry && entry->input == input && entry->locale == locale && entry->dialect == dialect &&
@@ -95,6 +98,13 @@ std::shared_ptr<const InputAnalysis> analyze(std::string_view input, Slot slot) 
             return cache.editor;
         }
         if (matches(cache.other, input, locale, dialect, extglob)) {
+            if (slot == Slot::Editor) {
+                // The highlighter saw the editor input first. Move it, so the previous
+                // editor input is freed and the text is kept only once.
+                cache.editor = std::move(cache.other);
+                cache.other.reset();
+                return cache.editor;
+            }
             return cache.other;
         }
     }
@@ -103,8 +113,16 @@ std::shared_ptr<const InputAnalysis> analyze(std::string_view input, Slot slot) 
     if (locale == nullptr) {
         return analysis;  // no key to compare later
     }
-    // Every size is kept. A lookup reads both entries, so one input is never kept twice.
-    (slot == Slot::Editor ? cache.editor : cache.other) = analysis;
+    if (slot == Slot::Editor) {
+        cache.editor = analysis;
+        // A large Other entry is an earlier editor input, not a menu row. Free it, so
+        // at most one large analysis stays in memory.
+        if (cache.other && cache.other->input.size() > kMaxSmallOtherBytes) {
+            cache.other.reset();
+        }
+    } else {
+        cache.other = analysis;
+    }
     return analysis;
 }
 
