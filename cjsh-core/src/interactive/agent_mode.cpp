@@ -149,8 +149,7 @@ class JsonCursor {
 
         while (position_ < input_.size()) {
             Suggestion suggestion;
-            if (!parse_suggestion_object(&suggestion) ||
-                !add_suggestion(std::move(suggestion), suggestions)) {
+            if (!parse_suggestion_object(&suggestion) || !add_suggestion(suggestion, suggestions)) {
                 return false;
             }
 
@@ -226,7 +225,7 @@ class JsonCursor {
                     return (have_message && !have_description) ||
                            fail("response must contain a text, error, or command field");
                 }
-                if (!add_suggestion(std::move(single), &response->suggestions)) {
+                if (!add_suggestion(single, &response->suggestions)) {
                     return false;
                 }
                 response->type = ResponseType::Suggestions;
@@ -245,7 +244,7 @@ class JsonCursor {
     }
 
    private:
-    bool add_suggestion(Suggestion suggestion, std::vector<Suggestion>* suggestions) {
+    bool add_suggestion(Suggestion& suggestion, std::vector<Suggestion>* suggestions) {
         if (has_unsafe_control(suggestion.command)) {
             return fail("a command contains a control character");
         }
