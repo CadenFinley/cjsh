@@ -885,7 +885,8 @@ prompt row instead of above it, which is handy when your prompt renders a banner
 <p>Matching parentheses, brackets, and braces are highlighted while you edit. Typing an opening
 delimiter inserts the closing one automatically (<code>()</code>, <code>[]</code>, <code>{}</code>, <code>""</code>, <code>''</code>). Press <code>Enter</code>
 between <code>()</code>, <code>[]</code>, or <code>{}</code> to start an indented line with the closing delimiter on the line after
-it. These behaviors come from the editor defaults and do not have <code>cjshopt</code> toggles.</p>
+it. Inside that block, <code>Enter</code> adds a line until the whole command is complete, and then runs it.
+These behaviors come from the editor defaults and do not have <code>cjshopt</code> toggles.</p>
 <h2 id="syntax-highlighting">Syntax highlighting</h2>
 <p>Highlighting runs as you type and distinguishes commands, keywords, strings, variables, operators,
 comments, paths, heredoc delimiters, and syntax errors.
@@ -943,14 +944,15 @@ it, and <code>Esc</code> dismisses it until you press <code>Tab</code> again.</p
 an external command's options, cjsh scrapes its manual page and caches the result under
 <code>~/.cache/cjsh/generated_completions/</code>. Command summaries include wrapped lines from the manual page's <code>NAME</code> section.
 Use these commands to prepare the cache.</p>
-<div class="language-bash highlight"><pre><span></span><code><span id="__span-8-1"><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a>generate-completions<span class="w">                 </span><span class="c1"># fill missing caches for PATH</span>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-8-1"><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a>generate-completions<span class="w">                 </span><span class="c1"># fill missing or outdated caches for PATH</span>
 </span><span id="__span-8-2"><a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a>generate-completions<span class="w"> </span>--force<span class="w"> </span>git<span class="w">     </span><span class="c1"># regenerate one entry</span>
 </span><span id="__span-8-3"><a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a>generate-completions<span class="w"> </span>--subcommands<span class="w"> </span>-j<span class="w"> </span><span class="m">8</span>
 </span><span id="__span-8-4"><a id="__codelineno-8-4" name="__codelineno-8-4" href="#__codelineno-8-4"></a>cjshopt<span class="w"> </span>completion-learning<span class="w"> </span>off<span class="w">      </span><span class="c1"># stop on-demand scraping</span>
 </span></code></pre></div>
 <p>Use <code>--no-completion-learning</code> at startup to disable learning from the first prompt. If a cache file
-is wrong, delete it to force a rescrape on the next <code>Tab</code>. After you update cjsh, run
-<code>generate-completions --force</code> to rebuild caches that an older version made.</p>
+is wrong, delete it to force a rescrape on the next <code>Tab</code>. When an update changes the cache format,
+cjsh reads older cache files as missing. It rescrapes each command on its next <code>Tab</code> and replaces
+the file. Run <code>generate-completions</code> to rebuild all outdated caches at once.</p>
 <h2 id="hints-help-and-the-status-line">Hints, help, and the status line</h2>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-9-1"><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a>cjshopt<span class="w"> </span>hint<span class="w"> </span>on<span class="p">|</span>off<span class="p">|</span>status<span class="w">                       </span><span class="c1"># inline ghost-text hints (default on)</span>
 </span><span id="__span-9-2"><a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a>cjshopt<span class="w"> </span>hint-delay<span class="w"> </span>&lt;milliseconds<span class="p">|</span>status&gt;<span class="w">         </span><span class="c1"># default 0</span>
