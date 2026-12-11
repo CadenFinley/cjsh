@@ -105,7 +105,8 @@ def run_rows(binary: str, root: Path, dialect: list[str]) -> list[str]:
     failures: list[str] = []
     session = IdleHookSession(
         binary, str(home),
-        editor_args=["--no-syntax-highlighting", "--no-history", *dialect],
+        # cjshopt is not available in POSIX mode, so a flag must turn learning off.
+        editor_args=["--no-syntax-highlighting", "--no-history", "--no-completion-learning", *dialect],
         terminal_size=(24, 160),
     )
     try:
