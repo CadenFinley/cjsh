@@ -34,7 +34,7 @@ import sys
 import tempfile
 import unittest
 
-from test_idle_hook_interactive import IdleHookSession
+from test_idle_hook_interactive import COMMAND_OUTPUT_END, IdleHookSession
 
 
 class ControlFlowInteractiveTests(unittest.TestCase):
@@ -99,6 +99,52 @@ class ControlFlowInteractiveTests(unittest.TestCase):
         self.assertNotIn(b"NOT-REACHED", output[output.index(b"\x1b]133;C"):])
         start = session.run_command(b"f() { return 130; }; f; echo after-$?")
         self.assertIn(b"after-130", self.output_since(session, start))
+
+    def type_line(self, session: IdleHookSession, keys: bytes, runs: bool) -> int:
+        # Type the keys one at a time so auto-pairing sees each one, then press Enter.
+        start = len(session.output)
+        for key in keys:
+            session.write(bytes([key]))
+        session.write(b"\r")
+        if runs:
+            session.wait_for_prompt(start, command_completed=True)
+        else:
+            session.pump(0.3)
+            self.assertNotIn(COMMAND_OUTPUT_END, self.output_since(session, start))
+        return start
+
+    def test_enter_before_auto_inserted_closer_continues_an_unfinished_block(self) -> None:
+        session = self.session()
+        # Typing "{" inserts "}" after the cursor. Enter between them opens a block.
+        start = self.type_line(session, b"greet() {", runs=False)
+        self.type_line(session, b'for name in "$@"; do', runs=False)
+        self.type_line(session, b"printf 'hello, %s\\n' \"$name\"", runs=False)
+        self.type_line(session, b"done", runs=True)
+        self.assertNotIn(b"syntax error", self.output_since(session, start))
+        start = self.type_line(session, b"greet a b", runs=True)
+        self.assertIn(b"hello, a\r\nhello, b", self.output_since(session, start))
+
+    def test_enter_keeps_submitting_complete_and_invalid_buffers(self) -> None:
+        session = self.session()
+        left = b"\x1b[D"
+        # A complete buffer runs with the cursor before an auto-inserted closer.
+        self.type_line(session, b"body() {", runs=False)
+        self.type_line(session, b"echo in-body", runs=True)
+        start = self.type_line(session, b"body", runs=True)
+        self.assertIn(b"in-body", self.output_since(session, start))
+        # A complete buffer runs with the cursor inside a line.
+        start = self.type_line(session, b"echo mid-line" + left * 4, runs=True)
+        self.assertIn(b"mid-line", self.output_since(session, start))
+        # A syntax error runs and reports the error, at the end and inside a line.
+        for keys in (b"done", b"if then fi", b"if then fi" + left * 7):
+            with self.subTest(keys=keys):
+                start = self.type_line(session, keys, runs=True)
+                self.assertIn(b"syntax error", self.output_since(session, start))
+        # Enter at the end of an unfinished buffer continues on a new line.
+        self.type_line(session, b"if true; then", runs=False)
+        self.type_line(session, b"echo then-branch", runs=False)
+        start = self.type_line(session, b"fi", runs=True)
+        self.assertIn(b"then-branch", self.output_since(session, start))
 
 
 if __name__ == "__main__":

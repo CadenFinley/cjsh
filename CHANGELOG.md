@@ -63,6 +63,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Keep the real description when a manual page lists a subcommand twice. An entry whose description has no letters or digits, such as `read-tree  (.)`, takes the description of a later entry for the same subcommand.
 - Start an indented block when Enter is pressed between an auto-inserted pair, such as `{}` in `greet() {}`. The closing delimiter moves to the next line. Enter at the end of the buffer still runs the line.
 - Stop the status line from reporting an agent request as an unknown command. With the `@@ ` trigger prefix, `@@ find the 5 largest files` showed "Unknown command: @@".
+- Continue an unfinished block when Enter is pressed before an auto-inserted closing delimiter. Enter after `for name in "$@"; do` inside `greet() {` ran the buffer and reported an unexpected `}`. It now adds a line. A complete buffer still runs at any cursor position.
 
 ## [2.0.3] - 2026-12-09
 

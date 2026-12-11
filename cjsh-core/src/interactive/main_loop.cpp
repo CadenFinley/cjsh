@@ -733,6 +733,25 @@ bool buffer_requires_additional_input(const std::string& buffer) {
     return !check.complete(buffer + "\n", syntax::current_grammar_rules());
 }
 
+// auto-inserted closers after the cursor, as in "f() {\n  for x; do|\n}", make the
+// buffer a syntax error. continue the line when the text before the cursor is
+// unfinished and only blanks and closers follow it. a complete buffer still runs.
+bool cursor_is_before_open_closers(const std::string& buffer) {
+    size_t cursor = 0;
+    if (!ic_get_cursor_pos(&cursor) || cursor >= buffer.size() ||
+        buffer.find_first_not_of(" \t\n)]}", cursor) != std::string::npos ||
+        !buffer_requires_additional_input(buffer.substr(0, cursor))) {
+        return false;
+    }
+    try {
+        (void)syntax::parse_program(
+            buffer + "\n", syntax::with_runtime_extensions(syntax::current_grammar_rules()));
+    } catch (const syntax::SyntaxError&) {
+        return true;
+    }
+    return false;
+}
+
 bool continuation_or_return_callback(const char* input_buffer, void*) {
     // the editor expects true for submission and false for another input line.
     // replace the displayed prompt only when this buffer is ready to submit.
@@ -741,7 +760,8 @@ bool continuation_or_return_callback(const char* input_buffer, void*) {
     }
 
     std::string buffer(input_buffer);
-    bool should_submit = !buffer_requires_additional_input(buffer);
+    bool should_submit =
+        !buffer_requires_additional_input(buffer) && !cursor_is_before_open_closers(buffer);
     if (should_submit) {
         (void)prompt::apply_transient_final_prompt_if_configured();
     }

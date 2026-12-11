@@ -89,7 +89,8 @@ cjshopt style_def ic-whitespace-char "<style>"        # style the whitespace mar
 Matching parentheses, brackets, and braces are highlighted while you edit. Typing an opening
 delimiter inserts the closing one automatically (`()`, `[]`, `{}`, `""`, `''`). Press `Enter`
 between `()`, `[]`, or `{}` to start an indented line with the closing delimiter on the line after
-it. These behaviors come from the editor defaults and do not have `cjshopt` toggles.
+it. Inside that block, `Enter` adds a line until the whole command is complete, and then runs it.
+These behaviors come from the editor defaults and do not have `cjshopt` toggles.
 
 ## Syntax highlighting
 
