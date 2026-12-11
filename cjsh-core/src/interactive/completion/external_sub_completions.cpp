@@ -1863,7 +1863,8 @@ CompletionCacheTargetResult regenerate_external_completion_cache_target(const st
             return result;
         }
     } else {
-        doc = load_entries_for_target(target, true, true);
+        // the disk cache holds the result, so do not keep every target in memory.
+        doc = load_entries_for_target(target, true, true, false);
     }
     result.generated = !doc.entries.empty() || !doc.summary.empty();
 
