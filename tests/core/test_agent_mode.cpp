@@ -226,6 +226,17 @@ bool test_response_types() {
                 "wrapped suggestions should match bare-array suggestions")) {
         return false;
     }
+    if (!expect(agent_mode::parse_response(
+                    R"({"description":"Count files \u001b","command":" find . | wc -l "})",
+                    &response, &error),
+                "a single suggestion object without an array should parse") ||
+        !expect(response.type == agent_mode::ResponseType::Suggestions &&
+                    response.suggestions.size() == 1 &&
+                    response.suggestions.front().command == "find . | wc -l" &&
+                    response.suggestions.front().description == "Count files ^[",
+                "a single suggestion should get the same cleanup as an array element")) {
+        return false;
+    }
     return expect(agent_mode::parse_response(
                       R"([{},{"command":"pwd","description":"Location\b\f","metadata":[{},[]]}])",
                       &response, &error),
@@ -263,6 +274,14 @@ bool test_rejects_invalid_responses() {
         R"({"command":[{"command":"pwd"}],"command":[{"command":"ls"}]})",
         R"({"command":[{"command":"echo \u001b[2J"}]})",
         R"({"command":[{"command":"pwd"}])",
+        R"({"command":[{"command":"pwd"}],"description":"x"})",
+        R"({"description":"no command"})",
+        R"({"command":"pwd","text":"answer"})",
+        R"({"description":"x","error":"failure"})",
+        R"({"command":"pwd","command":"ls"})",
+        R"({"command":" \t "})",
+        R"({"command":42})",
+        R"({"command":"echo \u001b[2J"})",
         R"({"text":"answer",})",
         R"({"text":"answer",)",
         R"({"text" "answer"})",

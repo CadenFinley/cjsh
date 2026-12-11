@@ -149,17 +149,9 @@ class JsonCursor {
 
         while (position_ < input_.size()) {
             Suggestion suggestion;
-            if (!parse_suggestion_object(&suggestion)) {
+            if (!parse_suggestion_object(&suggestion) ||
+                !add_suggestion(std::move(suggestion), suggestions)) {
                 return false;
-            }
-            if (has_unsafe_control(suggestion.command)) {
-                return fail("a command contains a control character");
-            }
-            suggestion.description = prompt::caret_notation(suggestion.description, true);
-            if (!trim_copy(suggestion.command).empty() && suggestions->size() < kMaxSuggestions) {
-                suggestion.command = trim_copy(std::move(suggestion.command));
-                suggestion.description = trim_copy(std::move(suggestion.description));
-                suggestions->push_back(std::move(suggestion));
             }
 
             skip_whitespace();
@@ -183,14 +175,18 @@ class JsonCursor {
             return fail("expected a JSON object");
         }
         bool have_message = false;
+        // Some models return one suggestion object without the array.
+        Suggestion single;
+        bool have_command = false;
+        bool have_description = false;
         while (!consume('}')) {
             std::string key;
             if (!parse_string(&key) || !consume(':')) {
                 return fail("expected a response field and ':'");
             }
             if (key == "text" || key == "error") {
-                if (have_message) {
-                    return fail("response must contain exactly one text or error field");
+                if (have_message || have_command || have_description) {
+                    return fail("response must contain exactly one text, error, or command field");
                 }
                 if (!parse_string(&response->message)) {
                     return fail("text and error values must be JSON strings");
@@ -202,7 +198,7 @@ class JsonCursor {
                 have_message = true;
             } else if (key == "command" && peek('[')) {
                 // Some models wrap the suggestion array as {"command":[...]}.
-                if (have_message) {
+                if (have_message || have_command || have_description) {
                     return fail("response must contain exactly one text, error, or command field");
                 }
                 if (!parse_suggestion_array(&response->suggestions)) {
@@ -214,12 +210,28 @@ class JsonCursor {
                 response->type = ResponseType::Suggestions;
                 have_message = true;
             } else if (key == "command" || key == "description") {
-                return fail("command suggestions must be returned as a JSON array");
+                bool& seen = key == "command" ? have_command : have_description;
+                if (have_message || seen) {
+                    return fail("response must contain exactly one text, error, or command field");
+                }
+                if (!parse_string(key == "command" ? &single.command : &single.description)) {
+                    return fail("command and description values must be JSON strings");
+                }
+                seen = true;
             } else if (!skip_value(0)) {
                 return false;
             }
             if (consume('}')) {
-                return have_message || fail("response must contain a text or error field");
+                if (!have_command) {
+                    return (have_message && !have_description) ||
+                           fail("response must contain a text, error, or command field");
+                }
+                if (!add_suggestion(std::move(single), &response->suggestions)) {
+                    return false;
+                }
+                response->type = ResponseType::Suggestions;
+                return !response->suggestions.empty() ||
+                       fail("executor JSON contained no non-empty commands");
             }
             if (!consume(',')) {
                 return fail("expected ',' or '}' after a response field");
@@ -233,6 +245,19 @@ class JsonCursor {
     }
 
    private:
+    bool add_suggestion(Suggestion suggestion, std::vector<Suggestion>* suggestions) {
+        if (has_unsafe_control(suggestion.command)) {
+            return fail("a command contains a control character");
+        }
+        suggestion.description = prompt::caret_notation(suggestion.description, true);
+        if (!trim_copy(suggestion.command).empty() && suggestions->size() < kMaxSuggestions) {
+            suggestion.command = trim_copy(std::move(suggestion.command));
+            suggestion.description = trim_copy(std::move(suggestion.description));
+            suggestions->push_back(std::move(suggestion));
+        }
+        return true;
+    }
+
     bool parse_suggestion_object(Suggestion* suggestion) {
         if (suggestion == nullptr || !consume('{')) {
             return fail("each suggestion must be a JSON object");
