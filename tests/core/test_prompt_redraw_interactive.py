@@ -292,8 +292,8 @@ class PromptRedrawTests(unittest.TestCase):
         session.wait_for_normalized(b"LIVE> echo retained")
 
         start = len(session.output)
-        head.write_text("ref: refs/heads/renamed-worktree\n")
-        session.wait_for_normalized(b"right:git:(renamed-worktree)", start=start)
+        head.write_text("ref: refs/heads/user/fix/renamed-worktree\n")
+        session.wait_for_normalized(b"right:git:(user/fix/renamed-worktree)", start=start)
         self.assertEqual(ticks.read_text(), "tick\n")
 
         start = len(session.output)

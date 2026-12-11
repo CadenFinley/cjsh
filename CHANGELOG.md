@@ -52,6 +52,10 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Evaluate `$((name + 1))` and other one-operator expressions of names and decimal numbers without the full arithmetic parser.
 - Run a single `name=value` assignment, and expand a word that is only `$name` or `"$name"`, without the general expansion path.
 
+### Fixed
+
+- Show the full branch name in the Git prompt segment. A branch such as `feature/demo` showed as `demo`.
+
 ## [2.0.3] - 2026-12-09
 
 ### Fixed

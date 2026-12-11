@@ -516,6 +516,10 @@ std::string read_git_head(const std::filesystem::path& git_dir) {
     constexpr std::string_view kRefPrefix = "ref:";
     if (line.rfind(kRefPrefix, 0) == 0) {
         std::string ref = string_utils::trim_ascii_whitespace_copy(line.substr(kRefPrefix.size()));
+        constexpr std::string_view kBranchPrefix = "refs/heads/";
+        if (ref.rfind(kBranchPrefix, 0) == 0) {
+            return ref.substr(kBranchPrefix.size());
+        }
         auto slash = ref.find_last_of('/');
         if (slash != std::string::npos) {
             return ref.substr(slash + 1);

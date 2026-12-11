@@ -103,6 +103,10 @@ check_git_trace() {
 printf 'gitdir: %s\n' "$PS4_DIR/git-data" > "$gitfile"
 printf 'ref: refs/heads/topic\n' > "$PS4_DIR/git-data/HEAD"
 check_git_trace 'git:(topic) ' 'PS4 reads an absolute worktree reference'
+printf 'ref: refs/heads/feature/demo\n' > "$PS4_DIR/git-data/HEAD"
+check_git_trace 'git:(feature/demo) ' 'PS4 keeps a slash in a branch name'
+printf 'ref: refs/heads/user/fix/x\n' > "$PS4_DIR/git-data/HEAD"
+check_git_trace 'git:(user/fix/x) ' 'PS4 keeps two slashes in a branch name'
 printf 'gitdir: ../../git-data\n' > "$gitfile"
 printf 'fedcba9876543210\n' > "$PS4_DIR/git-data/HEAD"
 check_git_trace 'git:(fedcba9) ' 'PS4 abbreviates a detached HEAD through a relative worktree reference'
