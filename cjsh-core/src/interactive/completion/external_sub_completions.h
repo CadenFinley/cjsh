@@ -36,8 +36,15 @@
 #include "completion_spec.h"
 #include "isocline.h"
 
-void handle_external_sub_completions(ic_completion_env_t* cenv,
-                                     const completion_context::CommandLineContext& command_context);
+// The file candidates that the slot under the cursor accepts.
+enum class ArgumentFileCompletion : unsigned char {
+    Files,
+    Directories,
+    None
+};
+
+ArgumentFileCompletion handle_external_sub_completions(
+    ic_completion_env_t* cenv, const completion_context::CommandLineContext& command_context);
 completion_specs::CommandDoc parse_man_page_completion_spec(const std::string& command,
                                                             const std::string& man_text);
 std::string get_command_summary(const std::string& command, bool allow_fetch = true,

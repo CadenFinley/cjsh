@@ -1436,6 +1436,7 @@ CommandDoc load_entries_for_target(const std::string& doc_target, bool allow_fet
         registered_doc.has_value()) {
         CommandDoc doc = std::move(*registered_doc);
         doc.summary_present = !doc.summary.empty();
+        doc.authored = true;
         update_cache_maps(doc, false);
         return doc;
     }
@@ -1460,6 +1461,7 @@ CommandDoc load_entries_for_target(const std::string& doc_target, bool allow_fet
     if (const auto* builtin_doc = builtin_completions::lookup_builtin_command_doc(doc_target)) {
         CommandDoc doc = *builtin_doc;
         doc.summary_present = !doc.summary.empty();
+        doc.authored = true;
         update_cache_maps(doc, update_memory_cache);
         return doc;
     }
@@ -1521,6 +1523,7 @@ struct ResolvedCompletionContext {
     std::vector<std::string> command_path;
     std::size_t positional_count{0};
     bool options_enabled{true};
+    bool authored{false};
 };
 
 const CompletionEntry* find_entry(const std::vector<CompletionEntry>& entries, EntryKind kind,
@@ -1559,6 +1562,7 @@ ResolvedCompletionContext resolve_completion_context(const std::vector<std::stri
     CommandDoc current_doc_data =
         load_entries_for_target(current_doc, allow_fetch, attach_executable_path, true, cenv);
     context.entries = current_doc_data.entries;
+    context.authored = current_doc_data.authored;
     context.command_path.push_back(tokens[0]);
 
     std::size_t max_depth = std::min(stable_count, tokens.size());
@@ -1615,6 +1619,7 @@ ResolvedCompletionContext resolve_completion_context(const std::vector<std::stri
                 CommandDoc nested_doc =
                     load_entries_for_target(current_doc, allow_fetch, false, true, cenv);
                 context.entries = std::move(nested_doc.entries);
+                context.authored = nested_doc.authored;
             }
             context.pending_value.reset();
             context.positional_count = 0;
@@ -1716,6 +1721,23 @@ std::vector<completion_specs::DynamicCompletionCandidate> collect_value_candidat
     candidates.insert(candidates.end(), std::make_move_iterator(dynamic.begin()),
                       std::make_move_iterator(dynamic.end()));
     return candidates;
+}
+
+ArgumentFileCompletion file_completion_for_slot(const CompletionEntry& entry, bool authored,
+                                                bool added_values) {
+    switch (entry.value.type) {
+        case ValueType::Directory:
+            return ArgumentFileCompletion::Directories;
+        case ValueType::Branch:
+        case ValueType::Enum:
+        case ValueType::Command:
+        case ValueType::Process:
+            // A man page can give a wrong type. Show files instead of an empty menu.
+            return authored || added_values ? ArgumentFileCompletion::None
+                                            : ArgumentFileCompletion::Files;
+        default:
+            return ArgumentFileCompletion::Files;
+    }
 }
 
 }  // namespace
@@ -1865,18 +1887,18 @@ CompletionCacheTargetResult regenerate_external_completion_cache_target(const st
     return result;
 }
 
-void handle_external_sub_completions(
+ArgumentFileCompletion handle_external_sub_completions(
     ic_completion_env_t* cenv, const completion_context::CommandLineContext& command_context) {
     if (cenv == nullptr) {
-        return;
+        return ArgumentFileCompletion::Files;
     }
     if (ic_stop_completing(cenv)) {
-        return;
+        return ArgumentFileCompletion::Files;
     }
 
     const std::vector<std::string>& tokens = command_context.effective_tokens;
     if (tokens.empty()) {
-        return;
+        return ArgumentFileCompletion::Files;
     }
 
     bool ends_with_space = command_context.at_word_boundary;
@@ -1906,6 +1928,7 @@ void handle_external_sub_completions(
 
     auto add_value_completions = [&](const CompletionEntry& entry, const std::string& value_prefix,
                                      const std::string& replacement_base) {
+        const std::size_t added_before = added;
         std::unordered_set<std::string> seen_values;
         auto values = collect_value_candidates(entry, tokens, context, value_prefix, !is_hint);
         std::stable_partition(values.begin(), values.end(), [&](const auto& candidate) {
@@ -1940,6 +1963,7 @@ void handle_external_sub_completions(
             }
             ++added;
         }
+        return file_completion_for_slot(entry, context.authored, added > added_before);
     };
 
     std::optional<CompletionEntry> value_entry = context.pending_value;
@@ -1962,15 +1986,15 @@ void handle_external_sub_completions(
     }
 
     if (value_entry.has_value()) {
-        add_value_completions(*value_entry, value_prefix, replacement_base);
-        return;
+        return add_value_completions(*value_entry, value_prefix, replacement_base);
     }
 
+    ArgumentFileCompletion file_completion = ArgumentFileCompletion::Files;
     const CompletionEntry* positional =
         positional_entry_for_index(context.entries, context.positional_count + 1);
     if (positional != nullptr &&
         (!context.options_enabled || current_prefix.empty() || current_prefix.front() != '-')) {
-        add_value_completions(*positional, current_prefix, {});
+        file_completion = add_value_completions(*positional, current_prefix, {});
     }
 
     struct Candidate {
@@ -2035,8 +2059,9 @@ void handle_external_sub_completions(
         if (!completion_tracker::safe_add_completion_prim_with_source(
                 cenv, candidate.insert_text.c_str(), nullptr, nullptr, source.c_str(),
                 delete_before, 0)) {
-            return;
+            return file_completion;
         }
         ++added;
     }
+    return file_completion;
 }

@@ -1849,7 +1849,8 @@ void add_history_file_completions(ic_completion_env_t* cenv, const HistoryComple
     }
 }
 
-void cjsh_filename_completer(ic_completion_env_t* cenv, const char* prefix) {
+void cjsh_filename_completer(ic_completion_env_t* cenv, const char* prefix,
+                             bool directory_slot = false) {
     if (ic_stop_completing(cenv)) {
         return;
     }
@@ -1859,7 +1860,7 @@ void cjsh_filename_completer(ic_completion_env_t* cenv, const char* prefix) {
     }
 
     std::string prefix_str(prefix);
-    bool directories_only = should_complete_directories_only(prefix_str);
+    bool directories_only = directory_slot || should_complete_directories_only(prefix_str);
 
     size_t last_space = completion_utils::find_last_unquoted_space(prefix_str);
 
@@ -2211,8 +2212,9 @@ void cjsh_default_completer(ic_completion_env_t* cenv, const char* prefix) {
 
             (void)add_builtin_argument_completions(cenv, tokens, ends_with_space);
 
+            ArgumentFileCompletion file_completion = ArgumentFileCompletion::Files;
             if (!tokens.empty()) {
-                handle_external_sub_completions(cenv, command_context);
+                file_completion = handle_external_sub_completions(cenv, command_context);
             }
 
             (void)add_split_unknown_command_completions(cenv, tokens, ends_with_space, prefix_str);
@@ -2226,7 +2228,10 @@ void cjsh_default_completer(ic_completion_env_t* cenv, const char* prefix) {
                     return;
                 }
             }
-            cjsh_filename_completer(cenv, current_line_prefix);
+            if (file_completion != ArgumentFileCompletion::None) {
+                cjsh_filename_completer(cenv, current_line_prefix,
+                                        file_completion == ArgumentFileCompletion::Directories);
+            }
             if (ic_stop_completing(cenv)) {
                 return;
             }

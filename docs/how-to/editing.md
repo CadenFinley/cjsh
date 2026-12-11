@@ -176,6 +176,11 @@ cjshopt set-completion-max <number|default|status>
 Completion data comes from builtins, `PATH`, your history, and man pages. The first time you ask for
 an external command's options, cjsh scrapes its manual page and caches the result under
 `~/.cache/cjsh/generated_completions/`. Command summaries include wrapped lines from the manual page's `NAME` section.
+When a command's spec gives the type of the value under the cursor, the type controls the file
+candidates. A file slot shows files. A directory slot shows only directories. A branch, choice,
+command, or process slot shows no files, even when the word contains `/`. A slot from a man page
+can have the wrong type. When such a slot has no candidates, cjsh shows files.
+
 Use these commands to prepare the cache.
 
 ```bash

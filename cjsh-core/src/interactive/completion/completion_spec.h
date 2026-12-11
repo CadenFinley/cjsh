@@ -106,6 +106,8 @@ struct CommandDoc {
     std::string summary;
     std::string executable_path;
     bool summary_present{false};
+    // True for registered and builtin specs. Man-page specs can have wrong value types.
+    bool authored{false};
 };
 
 struct DynamicCompletionRequest {

@@ -36,7 +36,9 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <initializer_list>
 #include <ios>
+#include <iostream>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -3135,6 +3137,87 @@ static bool test_rich_completion_runtime() {
     return true;
 }
 
+static bool test_slot_type_controls_file_completion() {
+    const char* test_name = "slot_type_controls_file_completion";
+    namespace fs = std::filesystem;
+    using namespace completion_specs;
+    const fs::path root = cjsh_filesystem::g_user_home_path() / "slot-type";
+    fs::create_directories(root / "origin");
+    fs::create_directories(root / "slotdir");
+    std::ofstream(root / "origin" / "mainfile") << "file\n";
+    std::ofstream(root / "slotfile") << "file\n";
+    const fs::path original_directory = fs::current_path();
+    fs::current_path(root);
+    const bool previous_history = config::history_enabled;
+    config::history_enabled = false;
+
+    auto positional = [](ValueType type) {
+        CompletionEntry entry{"VALUE", "slot value", EntryKind::Positional};
+        entry.value.requirement = ValueRequirement::Required;
+        entry.value.type = type;
+        return entry;
+    };
+    CommandDoc branch_doc;
+    branch_doc.entries = {positional(ValueType::Branch)};
+    branch_doc.entries[0].value.dynamic_provider = "slot-type-branches";
+    CommandDoc directory_doc;
+    directory_doc.entries = {positional(ValueType::Directory)};
+    EXPECT_TRUE(register_command_doc("slotbranch-test", branch_doc), test_name,
+                "branch spec should register");
+    EXPECT_TRUE(register_command_doc("slotdir-test", directory_doc), test_name,
+                "directory spec should register");
+    EXPECT_TRUE(register_dynamic_completion_provider(
+                    "slot-type-branches",
+                    [](const DynamicCompletionRequest&) {
+                        return std::vector<DynamicCompletionCandidate>{{"origin/main", "remote"}};
+                    }),
+                test_name, "branch provider should register");
+    // A man-page cache: its Branch slot has no provider, so it gets no values.
+    const auto& cache_dir = cjsh_filesystem::g_cjsh_generated_completions_path();
+    fs::create_directories(cache_dir);
+    CommandDoc man_doc;
+    man_doc.summary = "man page fixture";
+    man_doc.entries = {positional(ValueType::Branch)};
+    std::ofstream(cache_dir / "slotman-test.txt") << serialize_command_doc("slotman-test", man_doc);
+
+    auto completes = [&](const char* input, std::initializer_list<const char*> present,
+                         std::initializer_list<const char*> absent) {
+        (void)run_completion_generation(input, &cjsh_default_completer, 256);
+        bool ok = true;
+        for (const char* replacement : present) {
+            ok &= generated_completions_include_replacement(replacement);
+        }
+        for (const char* replacement : absent) {
+            ok &= !generated_completions_include_replacement(replacement);
+        }
+        if (!ok) {
+            for (const auto& replacement : generated_completion_replacements()) {
+                std::cerr << "  candidate: '" << replacement << "'\n";
+            }
+        }
+        clear_generated_completions();
+        return ok;
+    };
+
+    EXPECT_TRUE(completes("slotbranch-test origin/ma", {"origin/main "}, {"origin/mainfile "}),
+                test_name, "a Branch slot must not add files, even after a slash");
+    EXPECT_TRUE(completes("slotbranch-test slot", {}, {"slotfile ", "slotdir/"}), test_name,
+                "an authored Branch slot must not fall back to files");
+    EXPECT_TRUE(completes("slotdir-test slot", {"slotdir/"}, {"slotfile "}), test_name,
+                "a Directory slot must add only directories");
+    EXPECT_TRUE(completes("slotnone-test slot", {"slotdir/", "slotfile "}, {}), test_name,
+                "a command without a spec must add files");
+    EXPECT_TRUE(completes("slotman-test slot", {"slotdir/", "slotfile "}, {}), test_name,
+                "an empty man-page Branch slot must fall back to files");
+
+    (void)unregister_dynamic_completion_provider("slot-type-branches");
+    (void)unregister_command_doc("slotbranch-test");
+    (void)unregister_command_doc("slotdir-test");
+    config::history_enabled = previous_history;
+    fs::current_path(original_directory);
+    return true;
+}
+
 static bool test_hints_defer_documentation_fetch() {
     const char* test_name = "hints_defer_documentation_fetch";
     namespace fs = std::filesystem;
@@ -4161,6 +4244,7 @@ static const test_case_t kTests[] = {
     {"man_page_prose_mention_keeps_real_entry", test_man_page_prose_mention_keeps_real_entry},
     {"man_page_option_descriptions", test_man_page_option_descriptions},
     {"rich_completion_runtime", test_rich_completion_runtime},
+    {"slot_type_controls_file_completion", test_slot_type_controls_file_completion},
     {"hints_defer_documentation_fetch", test_hints_defer_documentation_fetch},
     {"refused_documentation_fetch_is_not_cached", test_refused_documentation_fetch_is_not_cached},
     {"old_cache_is_regenerated", test_old_cache_is_regenerated},
