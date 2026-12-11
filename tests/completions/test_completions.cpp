@@ -2666,6 +2666,49 @@ static bool test_man_page_value_metadata() {
     return true;
 }
 
+static bool test_man_page_wrapped_option_text() {
+    const char* test_name = "man_page_wrapped_option_text";
+    using namespace completion_specs;
+    // The layout of git-commit(1): headings at column 5, descriptions at a tab.
+    const auto doc =
+        parse_man_page_completion_spec("sample",
+                                       "OPTIONS\n"
+                                       "     -a, --all\n"
+                                       "\t Stage all files. The --amend option can follow, or\n"
+                                       "\t --dry-run option on the command line.\n"
+                                       "\n"
+                                       "\t A second paragraph names\n"
+                                       "\t --allow-empty-message is specified.\n"
+                                       "\n"
+                                       "     -C <commit>, --reuse-message=<commit>\n"
+                                       "\t Reuse a message.\n"
+                                       "\n"
+                                       "     -DF\n"
+                                       "\t Archive differences.\n"
+                                       "\n"
+                                       "     --allow-empty-message\n"
+                                       "\t Allow an empty message.\n");
+
+    const auto* all = find_spec_entry(doc.entries, "-a", EntryKind::Option);
+    EXPECT_TRUE(all != nullptr && all->text == "--all" &&
+                    all->description ==
+                        "Stage all files. The --amend option can follow, or --dry-run option "
+                        "on the command line.",
+                test_name, "a wrapped line that starts with '-' continues the description");
+    EXPECT_TRUE(find_spec_entry(doc.entries, "--dry-run", EntryKind::Option) == nullptr, test_name,
+                "a wrapped line must not become an option");
+    const auto* reuse = find_spec_entry(doc.entries, "-C", EntryKind::Option);
+    EXPECT_TRUE(reuse != nullptr && reuse->text == "--reuse-message" &&
+                    reuse->description == "Reuse a message.",
+                test_name, "a value placeholder must not split the option names");
+    EXPECT_TRUE(find_spec_entry(doc.entries, "-DF", EntryKind::Option) != nullptr, test_name,
+                "an all-caps option is not a section heading");
+    const auto* empty = find_spec_entry(doc.entries, "--allow-empty-message", EntryKind::Option);
+    EXPECT_TRUE(empty != nullptr && empty->description == "Allow an empty message.", test_name,
+                "a later paragraph must not take the option name first");
+    return true;
+}
+
 static bool test_man_page_option_and_command_layouts() {
     const char* test_name = "man_page_option_and_command_layouts";
     using namespace completion_specs;
@@ -2712,8 +2755,8 @@ static bool test_man_page_option_and_command_layouts() {
         EXPECT_TRUE(entry != nullptr && entry->value.type == type, test_name, name);
     }
     const auto* flag = find_spec_entry(doc.entries, "--flag", EntryKind::Option);
-    EXPECT_TRUE(flag != nullptr && flag->description == "option", test_name,
-                "an option without a description should use the default");
+    EXPECT_TRUE(flag != nullptr && flag->description.empty(), test_name,
+                "an option without a description should have an empty description");
     const auto* quiet = find_spec_entry(doc.entries, "--quiet", EntryKind::Option);
     EXPECT_TRUE(quiet && quiet->text == "--silent" && quiet->aliases.size() == 2 &&
                     quiet == find_spec_entry(doc.entries, "-q", EntryKind::Option),
@@ -2726,7 +2769,7 @@ static bool test_man_page_option_and_command_layouts() {
         {"show", "Show project details"},
         {"fetch", "Fetch a project"},
         {"list", "List projects"},
-        {"prune", "subcommand"},
+        {"prune", ""},
         {"search", "Find a project (The search includes hidden projects.)"},
     };
     return std::all_of(std::begin(commands), std::end(commands), [&](const auto& command) {
@@ -2735,6 +2778,134 @@ static bool test_man_page_option_and_command_layouts() {
         EXPECT_TRUE(entry != nullptr && entry->description == description, test_name, name);
         return true;
     });
+}
+
+// Prose in a rendered man page must not become an entry or a description fragment.
+static bool test_man_page_prose_is_not_an_entry() {
+    const char* test_name = "man_page_prose_is_not_an_entry";
+    using namespace completion_specs;
+    const auto doc = parse_man_page_completion_spec(
+        "sample",
+        "NAME\n"
+        "     sample - exercise prose detection\n\n"
+        "COMMANDS\n"
+        "   Main commands\n"
+        "     sample-add(1)\n"
+        "         Add files to the index.\n\n"
+        "   Low-level commands\n"
+        "     The low-level commands are stable, and they are also\n"
+        "     sufficient to support other front ends. Developers can use\n"
+        "     sample-read-tree(1).\n\n"
+        "     sample-read-tree(1)\n"
+        "         Read a tree into the index.\n\n"
+        "     o   sample-revert(1) makes a new commit that reverts a change.\n\n"
+        "     \u2022   sample-restore(1) changes files in the working tree.\n\n"
+        "     push [-p | --patch] [-q |\n"
+        "     --quiet] [<message>]\n"
+        "         Save local changes.\n\n"
+        "         A second paragraph that starts with\n"
+        "         --quiet is not part of the summary.\n\n"
+        "RESPONSES TO COMMANDS\n"
+        "     Connect the programs through a pipe:\n\n"
+        "         mkfifo output-pipe\n");
+    std::vector<std::string> names;
+    names.reserve(doc.entries.size());
+    for (const auto& entry : doc.entries) {
+        names.push_back(entry.text);
+    }
+    EXPECT_TRUE(names == std::vector<std::string>({"add", "read-tree", "push"}), test_name,
+                "only the listed commands should become subcommands");
+    const auto* read_tree = find_spec_entry(doc.entries, "read-tree", EntryKind::Subcommand);
+    EXPECT_TRUE(read_tree && read_tree->description == "Read a tree into the index.", test_name,
+                "a reference in prose should not supply the description");
+    const auto* push = find_spec_entry(doc.entries, "push", EntryKind::Subcommand);
+    EXPECT_TRUE(push && push->description == "Save local changes.", test_name,
+                "a wrapped synopsis should not become the description");
+    return true;
+}
+
+// Descriptions start at the entry's own description, in mandoc and groff layouts.
+static bool test_man_page_option_descriptions() {
+    const char* test_name = "man_page_option_descriptions";
+    using namespace completion_specs;
+    const auto doc = parse_man_page_completion_spec(
+        "sample",
+        "NAME\n"
+        "     sample - exercise option descriptions\n\n"
+        "DESCRIPTION\n"
+        "     Name the files to use (without\n"
+        "         --interactive or --patch switch), in which case the\n"
+        "         index is ignored.\n\n"
+        "     -   A list item that is not an option.\n\n"
+        "     ---o---A\n\n"
+        "     --exclude-dir pattern\n"
+        "             Skip matching directories.  Note that --exclude-dir and\n"
+        "             --include-dir patterns are used in order.  If a\n"
+        "             name matches more than one, the last one wins.\n\n"
+        "     --include-dir pattern\n"
+        "             Search only matching directories.\n\n"
+        "     --label\n"
+        "             Label to use for standard input.\n\n"
+        "     -A      Include entries that start with a dot,\n"
+        "             except for . and ...\n\n"
+        "OPTIONS\n"
+        "     -v, --version\n"
+        "         Print the version.\n\n"
+        "     -C <path>\n"
+        "         Run in <path>. More than one -C option is\n"
+        "         relative to the one before it.\n\n"
+        "     --allow-empty\n"
+        "         Allow an empty commit. The message can be empty when\n"
+        "         --allow-empty-message is specified.\n\n"
+        "     --allow-empty-message\n"
+        "         Allow an empty message.\n\n"
+        "     --output-new=<char>, --output-old=<char>,\n"
+        "     --output-context=<char>\n"
+        "         Set the marker characters.\n");
+    // groff, as on Linux, indents tags by 7 and descriptions by 14.
+    const auto groff =
+        parse_man_page_completion_spec("sample",
+                                       "OPTIONS\n"
+                                       "       -a, --all\n"
+                                       "              do not ignore entries starting with .\n\n"
+                                       "       -w COL set output width to COL\n"
+                                       "              instead of the terminal width\n");
+    EXPECT_TRUE(find_spec_entry(doc.entries, "--interactive", EntryKind::Option) == nullptr &&
+                    find_spec_entry(doc.entries, "-", EntryKind::Option) == nullptr &&
+                    find_spec_entry(doc.entries, "---o---A", EntryKind::Option) == nullptr,
+                test_name, "prose, a bullet, or a diagram should not become an option");
+    const struct {
+        const std::vector<CompletionEntry>& entries;
+        const char* name;
+        const char* description;
+    } descriptions[] = {
+        {doc.entries, "--exclude-dir",
+         "Skip matching directories. Note that --exclude-dir and --include-dir patterns are "
+         "used in order. If a name matches more than one, the last one wins."},
+        {doc.entries, "--include-dir", "Search only matching directories."},
+        {doc.entries, "--label", "Label to use for standard input."},
+        {doc.entries, "-A", "Include entries that start with a dot, except for . and ..."},
+        {doc.entries, "-v", "Print the version."},
+        {doc.entries, "-C",
+         "Run in <path>. More than one -C option is relative to the one before it."},
+        {doc.entries, "--allow-empty-message", "Allow an empty message."},
+        {doc.entries, "--output-new", "Set the marker characters."},
+        {doc.entries, "--output-context", "Set the marker characters."},
+        {groff.entries, "--all", "do not ignore entries starting with ."},
+        {groff.entries, "-w", "set output width to COL instead of the terminal width"},
+    };
+    for (const auto& expected : descriptions) {
+        const auto* entry = find_spec_entry(expected.entries, expected.name, EntryKind::Option);
+        EXPECT_TRUE(entry != nullptr && entry->description == expected.description, test_name,
+                    expected.name);
+    }
+    const auto* version = find_spec_entry(doc.entries, "--version", EntryKind::Option);
+    EXPECT_TRUE(version && version == find_spec_entry(doc.entries, "-v", EntryKind::Option),
+                test_name, "\"-v, --version\" should be one entry");
+    const auto* width = find_spec_entry(groff.entries, "-w", EntryKind::Option);
+    EXPECT_TRUE(width && width->value.name == "COL", test_name,
+                "an inline description after one space should not change the value");
+    return true;
 }
 
 static bool test_man_page_command_references() {
@@ -2764,8 +2935,8 @@ static bool test_man_page_command_references() {
         find_spec_entry(doc.entries, "list", completion_specs::EntryKind::Subcommand);
     const auto* show =
         find_spec_entry(doc.entries, "show", completion_specs::EntryKind::Subcommand);
-    EXPECT_TRUE(list && list->description == "subcommand", test_name,
-                "a bare manual reference should use the default description");
+    EXPECT_TRUE(list && list->description.empty(), test_name,
+                "a bare manual reference should have an empty description");
     EXPECT_TRUE(show && show->description == "Show project details", test_name,
                 "a reference with a section suffix should keep its description");
     return true;
@@ -3915,8 +4086,11 @@ static const test_case_t kTests[] = {
     {"completion_spec_rejects_invalid_cache_fields",
      test_completion_spec_rejects_invalid_cache_fields},
     {"man_page_value_metadata", test_man_page_value_metadata},
+    {"man_page_wrapped_option_text", test_man_page_wrapped_option_text},
     {"man_page_option_and_command_layouts", test_man_page_option_and_command_layouts},
     {"man_page_command_references", test_man_page_command_references},
+    {"man_page_prose_is_not_an_entry", test_man_page_prose_is_not_an_entry},
+    {"man_page_option_descriptions", test_man_page_option_descriptions},
     {"rich_completion_runtime", test_rich_completion_runtime},
     {"hints_defer_documentation_fetch", test_hints_defer_documentation_fetch},
     {"refused_documentation_fetch_is_not_cached", test_refused_documentation_fetch_is_not_cached},

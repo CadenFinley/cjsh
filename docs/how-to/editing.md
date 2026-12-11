@@ -177,7 +177,8 @@ cjshopt completion-learning off      # stop on-demand scraping
 ```
 
 Use `--no-completion-learning` at startup to disable learning from the first prompt. If a cache file
-is wrong, delete it to force a rescrape on the next `Tab`.
+is wrong, delete it to force a rescrape on the next `Tab`. After you update cjsh, run
+`generate-completions --force` to rebuild caches that an older version made.
 
 ## Hints, help, and the status line
 

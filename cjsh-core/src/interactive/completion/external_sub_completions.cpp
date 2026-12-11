@@ -47,6 +47,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <unordered_map>
 #include <unordered_set>
@@ -212,7 +213,8 @@ std::string normalize_subcommand_token(const std::string& token) {
 }
 
 bool is_section_heading(const std::string& trimmed_line) {
-    if (trimmed_line.empty()) {
+    // An all-caps option such as "-DF" is not a heading.
+    if (trimmed_line.empty() || trimmed_line[0] == '-') {
         return false;
     }
 
@@ -280,13 +282,6 @@ std::pair<std::string, std::string> split_option_line(const std::string& line) {
         split_pos = tab_pos;
     }
     if (split_pos == std::string::npos) {
-        std::size_t first_space = line.find(' ');
-        if (first_space != std::string::npos) {
-            split_pos = line.find_first_not_of(' ', first_space);
-        }
-    }
-
-    if (split_pos == std::string::npos) {
         return {string_utils::trim_right_ascii_whitespace_copy(line), std::string{}};
     }
 
@@ -294,6 +289,119 @@ std::pair<std::string, std::string> split_option_line(const std::string& line) {
         string_utils::trim_right_ascii_whitespace_copy(line.substr(0, split_pos));
     std::string desc_part = string_utils::trim_ascii_whitespace_copy(line.substr(split_pos));
     return {name_part, desc_part};
+}
+
+std::size_t line_indent(const std::string& line) {
+    std::size_t column = 0;
+    for (char ch : line) {
+        if (ch == ' ') {
+            ++column;
+        } else if (ch == '\t') {
+            column = (column / 8 + 1) * 8;
+        } else {
+            break;
+        }
+    }
+    return column;
+}
+
+std::size_t count_words(const std::string& text) {
+    std::size_t words = 0;
+    bool in_word = false;
+    for (char ch : text) {
+        const bool space = ch == ' ' || ch == '\t';
+        words += (!space && !in_word) ? 1 : 0;
+        in_word = !space;
+    }
+    return words;
+}
+
+// Split at spaces outside brackets, so "[-a | --all]" stays one token.
+std::vector<std::string> split_spec_tokens(const std::string& text) {
+    std::vector<std::string> tokens;
+    std::string current;
+    int depth = 0;
+    for (char ch : text) {
+        if (ch == '[' || ch == '<' || ch == '{' || ch == '(') {
+            ++depth;
+        } else if ((ch == ']' || ch == '>' || ch == '}' || ch == ')') && depth > 0) {
+            --depth;
+        }
+        if ((ch == ' ' || ch == '\t') && depth == 0) {
+            if (!current.empty()) {
+                tokens.push_back(std::move(current));
+                current.clear();
+            }
+        } else {
+            current.push_back(ch);
+        }
+    }
+    if (!current.empty()) {
+        tokens.push_back(std::move(current));
+    }
+    return tokens;
+}
+
+// An option, a placeholder such as "<file>" or "FILE", or a separator such as "|".
+bool is_usage_token(const std::string& token) {
+    if (token.empty()) {
+        return false;
+    }
+    if (token == "|" || token == "..." ||
+        std::string_view("-[<({").find(token.front()) != std::string_view::npos ||
+        std::string_view("]>)}").find(token.back()) != std::string_view::npos) {
+        return true;
+    }
+    return !has_lowercase(token) && std::any_of(token.begin(), token.end(), [](unsigned char ch) {
+        return std::isalpha(ch) != 0;
+    });
+}
+
+bool is_usage_text(const std::string& text) {
+    const auto tokens = split_spec_tokens(text);
+    return !tokens.empty() && std::all_of(tokens.begin(), tokens.end(), is_usage_token);
+}
+
+// Option names with placeholders, such as "-e pattern, --regexp=pattern". Prose that starts
+// with an option, such as "--all is specified.", has two plain words in a row.
+bool is_clean_option_spec(const std::string& spec) {
+    const auto tokens = split_spec_tokens(spec);
+    if (tokens.empty() || tokens.front().front() != '-') {
+        return false;
+    }
+    bool value_allowed = false;
+    for (const auto& token : tokens) {
+        if (token.front() == '-') {
+            value_allowed = true;
+        } else if (is_usage_token(token)) {
+            value_allowed = false;
+        } else if (value_allowed) {
+            value_allowed = false;
+        } else {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Split an option tag line into its names and an inline description. mandoc and groff start
+// an inline description at the column of the lines below it, sometimes after one space.
+std::pair<std::string, std::string> split_option_tag(const std::string& line,
+                                                     std::optional<std::size_t> body_column) {
+    auto split = split_option_line(string_utils::trim_left_ascii_whitespace_copy(line));
+    if (!split.second.empty() || !body_column || line.find('\t') != std::string::npos) {
+        return split;
+    }
+    const std::size_t column = *body_column;
+    if (column >= line.size() || line[column - 1] != ' ' || line[column] == ' ' ||
+        std::string_view("<[{(|=").find(line[column]) != std::string_view::npos) {
+        return split;
+    }
+    std::string spec = string_utils::trim_ascii_whitespace_copy(line.substr(0, column));
+    if (spec.empty() || spec.back() == ',' || !is_clean_option_spec(spec)) {
+        return split;
+    }
+    return {spec, string_utils::trim_ascii_whitespace_copy(line.substr(column))};
 }
 
 struct ParsedOptionSpec {
@@ -379,6 +487,11 @@ void merge_value_spec(CompletionValueSpec& destination, const CompletionValueSpe
     }
 }
 
+// A lone "-" is a list bullet, and "---o---A" is a diagram.
+bool is_option_name(const std::string& name) {
+    return name.size() >= 2 && name[0] == '-' && name.rfind("---", 0) != 0;
+}
+
 ParsedOptionSpec parse_option_spec(const std::string& spec) {
     std::vector<std::string> variants;
     std::string current;
@@ -419,7 +532,7 @@ ParsedOptionSpec parse_option_spec(const std::string& spec) {
         while (!name.empty() && (name.back() == ',' || name.back() == ';' || name.back() == '.')) {
             name.pop_back();
         }
-        if (name.empty() || name[0] != '-') {
+        if (!is_option_name(name)) {
             continue;
         }
         if (std::find(result.names.begin(), result.names.end(), name) == result.names.end()) {
@@ -485,7 +598,7 @@ ParsedOptionSpec parse_option_spec(const std::string& spec) {
                (fallback.back() == ',' || fallback.back() == ';' || fallback.back() == '.')) {
             fallback.pop_back();
         }
-        if (!fallback.empty() && fallback[0] == '-') {
+        if (is_option_name(fallback)) {
             result.names.push_back(fallback);
         }
     }
@@ -717,7 +830,10 @@ std::optional<std::pair<std::string, std::string>> parse_command_line(
         return std::nullopt;
     }
 
-    if (!std::isalpha(static_cast<unsigned char>(name_part[0])) && name_part[0] != '_') {
+    // Bullets such as "•" and groff's "o" are not names, even in a locale that classifies the
+    // bytes of "•" as letters.
+    const auto first = static_cast<unsigned char>(name_part[0]);
+    if (name_part.size() < 2 || ((first >= 0x80 || std::isalpha(first) == 0) && first != '_')) {
         return std::nullopt;
     }
 
@@ -737,9 +853,6 @@ void flush_option_state(OptionState& state, std::vector<CompletionEntry>& entrie
     }
 
     std::string description = sanitize_description(state.description);
-    if (description.empty()) {
-        description = "option";
-    }
 
     std::vector<std::string> unique_names;
     unique_names.reserve(state.names.size());
@@ -787,9 +900,6 @@ void flush_command_state(CommandState& state, std::vector<CompletionEntry>& entr
     }
 
     std::string description = sanitize_description(state.description);
-    if (description.empty()) {
-        description = "subcommand";
-    }
 
     std::string key = "S|" + state.name;
     if (seen.insert(key).second) {
@@ -809,76 +919,120 @@ std::vector<CompletionEntry> parse_man_text(const std::string& doc_target,
     CommandState command_state;
     Section section = Section::None;
 
-    std::vector<std::string> prefixes = build_prefixes(doc_target);
+    const std::vector<std::string> prefixes = build_prefixes(doc_target);
+    const std::vector<std::string> lines = split_lines(man_text);
 
-    for (const std::string& raw_line : split_lines(man_text)) {
-        std::string trimmed_line = string_utils::trim_ascii_whitespace_copy(raw_line);
+    // Lines indented deeper than an entry's tag are its description. Keep the first paragraph.
+    std::optional<std::size_t> entry_indent;
+    bool description_open = false;
+    // The indent of the previous line when it is wrapped prose.
+    std::optional<std::size_t> prose_indent;
+    // The indent of the section's first line of text.
+    std::optional<std::size_t> section_indent;
 
+    auto is_blank = [&](std::size_t index) {
+        return string_utils::trim_ascii_whitespace_copy(lines[index]).empty();
+    };
+
+    for (std::size_t index = 0; index < lines.size(); ++index) {
+        const std::string& raw_line = lines[index];
+        const std::string trimmed_line = string_utils::trim_ascii_whitespace_copy(raw_line);
         if (trimmed_line.empty()) {
-            flush_option_state(option_state, entries, seen);
-            flush_command_state(command_state, entries, seen);
+            description_open = false;
+            prose_indent.reset();
             continue;
         }
+
+        const std::size_t indent = line_indent(raw_line);
+        if (entry_indent && indent > *entry_indent) {
+            if (description_open) {
+                (void)append_description_continuation(
+                    option_state.active ? option_state.description : command_state.description,
+                    trimmed_line);
+            }
+            continue;
+        }
+
+        flush_option_state(option_state, entries, seen);
+        flush_command_state(command_state, entries, seen);
+        entry_indent.reset();
 
         if (is_section_heading(trimmed_line)) {
-            flush_option_state(option_state, entries, seen);
-            flush_command_state(command_state, entries, seen);
             section = section_from_heading(trimmed_line);
+            prose_indent.reset();
+            section_indent.reset();
             continue;
         }
+        // Indent 3 is where man renders subsection titles, such as "Main porcelain commands".
+        if (!section_indent && indent > 3) {
+            section_indent = indent;
+        }
 
-        std::string left_trimmed = string_utils::trim_left_ascii_whitespace_copy(raw_line);
+        // A line that continues a wrapped sentence is not an entry, even if it starts like one.
+        const bool continues_prose = prose_indent && indent >= *prose_indent;
+        std::optional<std::size_t> body_column;
+        if (index + 1 < lines.size() && !is_blank(index + 1) &&
+            line_indent(lines[index + 1]) > indent) {
+            body_column = line_indent(lines[index + 1]);
+        }
+        // "-x" names an option. "- item" is a bullet, which a command list can use.
+        const bool starts_with_dash = trimmed_line[0] == '-';
+        const bool names_option =
+            starts_with_dash && trimmed_line.size() > 1 && trimmed_line[1] != ' ';
 
-        if (section == Section::Options ||
-            (!left_trimmed.empty() && left_trimmed[0] == '-' && section == Section::None)) {
-            if (!left_trimmed.empty() && left_trimmed[0] == '-') {
-                flush_option_state(option_state, entries, seen);
-
-                auto split = split_option_line(left_trimmed);
-                auto parsed = parse_option_spec(split.first);
-                if (!parsed.names.empty()) {
-                    option_state.names = std::move(parsed.names);
-                    option_state.value = std::move(parsed.value);
-                    option_state.description = split.second;
-                    option_state.active = true;
-                    continue;
-                }
-            } else if (option_state.active) {
-                (void)append_description_continuation(option_state.description, left_trimmed);
+        if (!continues_prose && starts_with_dash && section != Section::Commands) {
+            std::string tag_line = raw_line;
+            // "-a, --all,\n-b" lists more names on the next line at the same indent.
+            while (string_utils::trim_right_ascii_whitespace_copy(tag_line).back() == ',' &&
+                   index + 1 < lines.size() && !is_blank(index + 1) &&
+                   line_indent(lines[index + 1]) == indent) {
+                tag_line = string_utils::trim_right_ascii_whitespace_copy(tag_line) + ' ' +
+                           string_utils::trim_ascii_whitespace_copy(lines[++index]);
+                body_column.reset();  // columns of the joined line no longer match
+            }
+            auto split = split_option_tag(tag_line, body_column);
+            auto parsed = parse_option_spec(split.first);
+            if (is_clean_option_spec(split.first) && !parsed.names.empty()) {
+                option_state.names = std::move(parsed.names);
+                option_state.value = std::move(parsed.value);
+                option_state.description = split.second;
+                option_state.active = true;
+                entry_indent = indent;
+                description_open = true;
+                prose_indent.reset();
                 continue;
             }
         }
 
-        if ((section == Section::Options && option_state.active) &&
-            append_description_continuation(option_state.description, left_trimmed)) {
-            continue;
-        }
-
-        if (section == Section::Commands) {
-            auto parsed = parse_command_line(prefixes, left_trimmed);
+        // A command list sits at the section indent. Deeper lines are examples. Options can nest.
+        if (!continues_prose && !names_option && section == Section::Commands &&
+            indent <= section_indent.value_or(indent)) {
+            auto parsed = parse_command_line(prefixes, trimmed_line);
             if (parsed.has_value()) {
-                flush_command_state(command_state, entries, seen);
                 command_state.name = parsed->first;
                 command_state.description = parsed->second;
                 command_state.active = true;
-                continue;
-            } else if (command_state.active) {
-                std::string extra = string_utils::trim_ascii_whitespace_copy(left_trimmed);
-                if (!extra.empty()) {
-                    if (!command_state.description.empty()) {
-                        command_state.description += ' ';
+                if (is_usage_text(command_state.description)) {
+                    // "push [-p | --patch] [-q |" is a synopsis that can wrap at the same indent.
+                    command_state.description.clear();
+                    while (
+                        index + 1 < lines.size() && !is_blank(index + 1) &&
+                        line_indent(lines[index + 1]) == indent &&
+                        is_usage_text(string_utils::trim_ascii_whitespace_copy(lines[index + 1]))) {
+                        ++index;
                     }
-                    command_state.description += extra;
                 }
+                entry_indent = indent;
+                description_open = true;
+                prose_indent.reset();
                 continue;
             }
         }
 
-        if (option_state.active) {
-            flush_option_state(option_state, entries, seen);
-        }
-        if (command_state.active) {
-            flush_command_state(command_state, entries, seen);
+        if (indent > 3 && count_words(trimmed_line) >= 3) {
+            prose_indent = indent;
+        } else {
+            prose_indent.reset();
         }
     }
 

@@ -58,6 +58,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Show the smart `cd` hint "Check if '<dir>' exists first." only when that parent directory does not exist.
 - Remove the unsupported `[dim]`, `[strike]`, `[blink]`, and `[hidden]` prompt tags from the configuration guide.
 - Keep Tab from inserting the only matching file while cjsh reads a manual page. `git re` and Tab completed to `README.md` before the subcommands arrived. The menu now opens and adds them.
+- Read manual pages by indentation. Wrapped prose, list bullets, diagrams, and examples no longer become subcommands or options, such as `sufficient` for `git`. Each description starts at the entry's own text, and an entry with no description has none. Run `generate-completions --force` to rebuild existing caches.
 
 ## [2.0.3] - 2026-12-09
 
