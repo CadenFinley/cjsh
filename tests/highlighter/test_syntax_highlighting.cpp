@@ -1853,6 +1853,8 @@ static bool test_lexer_quotes_and_substitutions() {
 static double fastest_highlight(const std::string& input, const char* test_name) {
     double best = 0;
     for (int run = 0; run < 3; ++run) {
+        // Evict the cached analysis, so each run scans the input again.
+        (void)input_analysis::analyze("", input_analysis::Slot::Other);
         // Measure CPU work so other processes do not distort the scaling ratio.
         const std::clock_t start = std::clock();
         attrbuf_t* attrs = highlight_input(input, test_name);

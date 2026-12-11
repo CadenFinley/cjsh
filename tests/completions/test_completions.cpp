@@ -1515,7 +1515,8 @@ static bool test_history_file_refresh() {
     EXPECT_TRUE(write_completion_history("echo again\n"), test_name, "recreate history");
     EXPECT_TRUE(expect_history({"echo again"}), test_name, "see recreated history");
     std::string oversized;
-    for (int i = 0; i < 10000; ++i) {
+    // cached_history_records() keeps at most 500,000 records.
+    for (int i = 0; i < 500000; ++i) {
         oversized += "echo repeated\n";
     }
     oversized += "echo newest";
