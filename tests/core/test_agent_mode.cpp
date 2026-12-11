@@ -216,6 +216,16 @@ bool test_response_types() {
                 "agent errors should retain their message and type")) {
         return false;
     }
+    if (!expect(agent_mode::parse_response(
+                    R"({"command":[{"command":" pwd ","description":"Location"}],"model":"x"})",
+                    &response, &error),
+                "a suggestion array wrapped in a command field should parse") ||
+        !expect(response.type == agent_mode::ResponseType::Suggestions &&
+                    response.suggestions.size() == 1 &&
+                    response.suggestions.front().command == "pwd" && response.message.empty(),
+                "wrapped suggestions should match bare-array suggestions")) {
+        return false;
+    }
     return expect(agent_mode::parse_response(
                       R"([{},{"command":"pwd","description":"Location\b\f","metadata":[{},[]]}])",
                       &response, &error),
@@ -246,6 +256,13 @@ bool test_rejects_invalid_responses() {
         R"({"text":"answer","error":"failure"})",
         R"({"text":"first","text":"second"})",
         R"({"text":"answer","command":"pwd"})",
+        R"({"command":[]})",
+        R"({"command":[{"description":"no command"}]})",
+        R"({"text":"answer","command":[{"command":"pwd"}]})",
+        R"({"command":[{"command":"pwd"}],"error":"failure"})",
+        R"({"command":[{"command":"pwd"}],"command":[{"command":"ls"}]})",
+        R"({"command":[{"command":"echo \u001b[2J"}]})",
+        R"({"command":[{"command":"pwd"}])",
         R"({"text":"answer",})",
         R"({"text":"answer",)",
         R"({"text" "answer"})",

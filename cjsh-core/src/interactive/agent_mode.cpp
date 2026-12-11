@@ -200,6 +200,19 @@ class JsonCursor {
                 }
                 response->type = key == "text" ? ResponseType::Text : ResponseType::Error;
                 have_message = true;
+            } else if (key == "command" && peek('[')) {
+                // Some models wrap the suggestion array as {"command":[...]}.
+                if (have_message) {
+                    return fail("response must contain exactly one text, error, or command field");
+                }
+                if (!parse_suggestion_array(&response->suggestions)) {
+                    return false;
+                }
+                if (response->suggestions.empty()) {
+                    return fail("executor JSON contained no non-empty commands");
+                }
+                response->type = ResponseType::Suggestions;
+                have_message = true;
             } else if (key == "command" || key == "description") {
                 return fail("command suggestions must be returned as a JSON array");
             } else if (!skip_value(0)) {
@@ -470,6 +483,11 @@ class JsonCursor {
                std::isspace(static_cast<unsigned char>(input_[position_])) != 0) {
             ++position_;
         }
+    }
+
+    bool peek(char expected) {
+        skip_whitespace();
+        return position_ < input_.size() && input_[position_] == expected;
     }
 
     bool consume(char expected) {
