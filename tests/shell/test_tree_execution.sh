@@ -1568,6 +1568,8 @@ x="a b"; printf "<%s>" "$x" $x"$x" x$x; echo
 IFS=:; x="a::b:"; printf "<%s>" $x; echo
 IFS=" ,"; x="a, ,b ,c"; printf "<%s>" $x; echo
 IFS=; x="a b"; printf "<%s>" $x; echo'
+check_tree "IFS splits arithmetic results only at delimiters" '<[><-12><1><3><><12><1>' \
+    'i=0; printf "<%s>" [ $((-12)); IFS=2; printf "<%s>" $((123)); IFS=-; printf "<%s>" $((-(i+=12))) $((i/12))'
 check_tree "literal arguments beside split and empty expansions" \
     '<a:b><a><b><><a:b><*><end>' \
     'IFS=:; x=a:b; set --; printf "<%s>" a:b $x "" "$@" "a:b" "*" end'
@@ -1578,6 +1580,8 @@ check_tree "positional parameters in fields" "<a b><c><>
 <><>x" 'set -- "a b" c ""; printf "<%s>" "$@"; echo; printf "<%s>" $@; echo; printf "<%s>" "$*"; echo
 set -- p q; printf "<%s>" "p$@"; echo
 set --; printf "<%s>" "$@"; printf "<>"; printf "%s\n" x"$@"'
+check_tree "functions preserve quoted parameters across shift and return" '<a b><><*><><*><outer>' \
+    'set -- outer; f() { printf "<%s>" "$1" "$2" "$3"; shift; printf "<%s>" "$@"; }; f "a b" "" "*"; printf "<%s>" "$1"'
 check_tree "literal words, quotes, and globs" "<a b><cde><\$x><\\><it's>
 <*.nomatch><*.nomatch>
 <3x><9>

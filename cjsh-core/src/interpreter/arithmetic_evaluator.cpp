@@ -127,8 +127,8 @@ long long ArithmeticEvaluator::evaluate(const std::string& expr) {
 
 bool ArithmeticEvaluator::evaluate_simple(long long& result) {
     struct Operand {
-        std::string_view text;
-        bool name = false;
+        std::string_view name;
+        long long number = 0;
     };
     size_t at = pos_;
     const auto spaces = [&] {
@@ -136,37 +136,29 @@ bool ArithmeticEvaluator::evaluate_simple(long long& result) {
             ++at;
         }
     };
-    // A name not followed by [ or (, or 0, or a decimal without a leading zero.
+    // Delay variable reads until the entire expression matches.
     const auto operand = [&](Operand& out) {
         const size_t start = at;
         if (at < text_.size() && is_name_start(text_[at])) {
             while (at < text_.size() && is_name_char(text_[at])) {
                 ++at;
             }
-            if (at < text_.size() && (text_[at] == '[' || text_[at] == '(')) {
-                return false;
-            }
-            out = {text_.substr(start, at - start), true};
+            out.name = text_.substr(start, at - start);
             return true;
         }
-        while (at < text_.size() && std::isdigit(static_cast<unsigned char>(text_[at])) != 0) {
-            ++at;
-        }
-        if (at == start || (text_[start] == '0' && at - start > 1) ||
-            (at < text_.size() && (is_name_char(text_[at]) || text_[at] == '#'))) {
+        if (at == text_.size() || text_[at] < '0' || text_[at] > '9') {
             return false;
         }
-        out = {text_.substr(start, at - start), false};
-        return true;
-    };
-    const auto value = [&](const Operand& item, long long& out) {
-        if (item.name) {
-            out = read(std::string(item.text));
-            return true;
-        }
         const auto parsed =
-            std::from_chars(item.text.data(), item.text.data() + item.text.size(), out);
-        return parsed.ec == std::errc{};
+            std::from_chars(text_.data() + at, text_.data() + text_.size(), out.number);
+        if (parsed.ec != std::errc{}) {
+            return false;
+        }
+        at = static_cast<size_t>(parsed.ptr - text_.data());
+        return text_[start] != '0' || at - start == 1;
+    };
+    const auto value = [&](const Operand& item) {
+        return item.name.empty() ? item.number : read(std::string(item.name));
     };
 
     Operand left;
@@ -174,12 +166,11 @@ bool ArithmeticEvaluator::evaluate_simple(long long& result) {
         return false;
     }
     spaces();
-    char op = '\0';
+    std::string_view op;
     Operand right;
     if (at < text_.size()) {
-        op = text_[at];
-        if ((op != '+' && op != '-' && op != '*') || at + 1 >= text_.size() ||
-            text_[at + 1] == op || text_[at + 1] == '=') {
+        op = text_.substr(at, 1);
+        if (op != "+" && op != "-" && op != "*" && op != "/" && op != "%") {
             return false;
         }
         ++at;
@@ -192,25 +183,8 @@ bool ArithmeticEvaluator::evaluate_simple(long long& result) {
             return false;
         }
     }
-    // A literal that overflows is left to the full parser, which reports it.
-    long long a = 0;
-    if ((!left.name && !value(left, a)) ||
-        (op != '\0' && !right.name &&
-         std::from_chars(right.text.data(), right.text.data() + right.text.size(), result).ec !=
-             std::errc{})) {
-        return false;
-    }
-    if (left.name) {
-        (void)value(left, a);
-    }
-    if (op == '\0') {
-        result = a;
-        pos_ = at;
-        return true;
-    }
-    long long b = 0;
-    (void)value(right, b);
-    result = op == '+' ? wrap_add(a, b) : op == '-' ? wrap_sub(a, b) : wrap_mul(a, b);
+    const long long a = value(left);
+    result = op.empty() ? a : apply(op, a, value(right));
     pos_ = at;
     return true;
 }

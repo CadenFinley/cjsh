@@ -294,6 +294,7 @@ class Parser {
     bool in_double_bracket_ = false;
     bool compact_function_brace_body_ = false;
     bool function_body_group_ = false;
+    bool open_group_ = false;
     bool too_deep_ = false;            // the input passed the nesting limit
     bool open_here_document_ = false;  // a here-document body ended at the end of the source
     InterruptCheck interrupted_;

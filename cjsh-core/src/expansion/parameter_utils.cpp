@@ -80,7 +80,7 @@ bool is_special_parameter_reference(const std::string& name) {
 namespace {
 
 std::string join_positional_parameters() {
-    const auto params = flags::get_positional_parameters();
+    const auto& params = flags::get_positional_parameters();
     if (params.empty()) {
         return "";
     }

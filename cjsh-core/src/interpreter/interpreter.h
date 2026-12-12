@@ -187,7 +187,9 @@ class ShellScriptInterpreter {
     int set_last_status(int code);
     int run_pipeline(const std::vector<Command>& cmds);
 
-    int execute_function_call(const std::vector<std::string>& expanded_args);
+    function_evaluator::FunctionMap::const_iterator resolve_function(const std::string& name) const;
+    int execute_function_call(function_evaluator::FunctionMap::const_iterator function,
+                              std::vector<std::string> parameters);
     int assign_array_values(const std::string& name, const std::vector<std::string>& elements,
                             bool append);
     int handle_env_assignment(const std::vector<std::string>& expanded_args);

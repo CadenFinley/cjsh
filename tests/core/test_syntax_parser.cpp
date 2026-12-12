@@ -653,6 +653,8 @@ void test_completeness() {
              Row{"echo a\n", "C"},
              Row{"if true\nthen echo a\nfi\n", "..C"},
              Row{"f() {\n  echo a\n\n  echo b\n}\n", "....C"},
+             Row{"f() {\n  { echo a\n  }\n  echo b\n}\n", "....C"},
+             Row{"{ echo a\nfi\n", ".C"},
              Row{"while :\ndo\n  if x; then\n    y\n  fi\ndone\n", ".....C"},
              Row{"cat <<E\nbody\nE\n", "..C"},
              Row{"cat <<E; cat <<F\nx\nE\ny\nF\n", "....C"},

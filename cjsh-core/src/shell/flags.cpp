@@ -582,7 +582,7 @@ int shift_positional_parameters(int count) {
     return 0;
 }
 
-std::vector<std::string> get_positional_parameters() {
+const std::vector<std::string>& get_positional_parameters() {
     return positional_parameters;
 }
 

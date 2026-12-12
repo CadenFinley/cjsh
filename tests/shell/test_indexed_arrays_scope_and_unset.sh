@@ -97,6 +97,13 @@ expect_script_output() {
     fi
 }
 
+expect_output "a nested function writes to the enclosing array and its nameref" \
+    'x=outer; write() { x=new; r=viaref; }
+     f() { local -a x=(a b); local -n r=x[1]; write; echo "${x[0]}:${x[1]}"; }
+     f; echo "$x"' \
+    "new:viaref
+outer"
+
 expect_output "unset removes single indexed element" \
     'arr=(a b c); unset arr[1]; echo "${#arr[@]}|${!arr[@]}|${arr[@]}"' \
     "2|0 2|a c"

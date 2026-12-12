@@ -151,6 +151,13 @@ std::string here_document_body(std::string_view source, const syntax::HereDocume
 }
 
 std::string arithmetic_text(std::string_view source, size_t begin, size_t end) {
+    if (begin >= end) {
+        return {};
+    }
+    const auto text = source.substr(begin, end - begin);
+    if (text.find('\\') == std::string_view::npos) {
+        return std::string(text);
+    }
     std::string result;
     for (size_t i = begin; i < end; ++i) {
         if (source[i] == '\\' && i + 1 < end) {
@@ -3005,7 +3012,8 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(const syntax::Co
                 }
                 const std::optional<int> substitution_status = pending_assignment_exit_status;
                 if (readonly_manager_is(name) ||
-                    readonly_manager_is(variable_manager.write_target_name(name)) ||
+                    (variable_manager.is_nameref(name) &&
+                     readonly_manager_is(variable_manager.write_target_name(name))) ||
                     !variable_manager.assign_variable(name, value, false)) {
                     return set_last_status(handle_env_assignment({name + "=" + value}));
                 }
@@ -3630,7 +3638,7 @@ void ShellScriptInterpreter::expand_word_fields(const syntax::Word& word, std::s
         const auto text = source.substr(part.span.begin, part.span.end - part.span.begin);
         if (part.kind == syntax::WordPartKind::Literal && part.generated_text().empty() &&
             !text.empty() && text.front() != '~' &&
-            text.find_first_of("{*?[") == std::string_view::npos) {
+            (text == "[" || text.find_first_of("{*?[") == std::string_view::npos)) {
             out.emplace_back(text);
             return;
         }
@@ -3651,6 +3659,16 @@ void ShellScriptInterpreter::expand_word_fields(const syntax::Word& word, std::s
                 inner_text.find('\\') == std::string_view::npos &&
                 parameter_open_brace(inner_text) == std::string_view::npos) {
                 const std::string_view name = inner_text.substr(1);
+                if (name == "@") {
+                    const auto& params = flags::get_positional_parameters();
+                    out.insert(out.end(), params.begin(), params.end());
+                    return;
+                }
+                if (name.size() == 1 && name.front() >= '1' && name.front() <= '9') {
+                    check_parameter_set(name);
+                    out.push_back(flags::get_positional_parameter(name.front() - '1'));
+                    return;
+                }
                 if ((std::isalpha(static_cast<unsigned char>(name.front())) != 0 ||
                      name.front() == '_') &&
                     std::all_of(name.begin(), name.end(),
@@ -3727,6 +3745,14 @@ void ShellScriptInterpreter::expand_word_fields(const syntax::Word& word, std::s
         return;
     }
     const std::string ifs = cjsh_env::get_ifs_delimiters();
+    if (word.parts.size() == 1 && word.parts.front().kind == syntax::WordPartKind::Arithmetic &&
+        ifs.find_first_of("-0123456789") == std::string::npos) {
+        std::string value;
+        if (expand_value_part(word.parts.front(), source, false, value)) {
+            out.push_back(std::move(value));
+        }
+        return;
+    }
     FieldBuilder fields(ifs);
     const auto joined = [&](const std::vector<std::string>& values) {
         const auto separator = string_utils::first_character(ifs);
