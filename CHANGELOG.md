@@ -55,6 +55,9 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ### Fixed
 
+- Use the parser's reserved words for `type`, `command -V`, highlighting, and alias expansion. `type :` reports a builtin, not a keyword. In POSIX mode, `type select` reports that `select` is not found. Native mode does not expand an alias named `function`, `select`, or `[[`.
+- Accept only ASCII letters, digits, and underscores in a variable name. In a UTF-8 locale, `export` accepted a name that contains a byte such as `\351`, but an assignment rejected it.
+- Reject a number that has trailing text in `SHLVL`, `OPTIND`, `CJSH_POINT`, and the `cjsh-widget` cursor position. A value such as `5x` was read as `5`.
 - Stop marking every word with a `/` as a missing path. Branch names, URLs, `sed` expressions, output files, and partly typed paths now keep the default style. The `path-not-exists` style now applies only to the arguments of `cd`, `pushd`, `source`, and `.`, and to the target of a `<` redirection.
 - Use the value type from a command's spec to choose file candidates. Branch, choice, command, and process slots no longer show files, and directory slots show only directories.
 - Show the full branch name in the Git prompt segment. A branch such as `feature/demo` showed as `demo`.

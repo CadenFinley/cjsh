@@ -40,6 +40,7 @@
 #include "error_out.h"
 #include "isocline.h"
 #include "keybindings.h"
+#include "numeric_utils.h"
 
 namespace {
 
@@ -164,10 +165,8 @@ int widget_builtin(const std::vector<std::string>& args) {
             return 1;
         }
 
-        errno = 0;
-        char* endptr;
-        long pos = strtol(args[2].c_str(), &endptr, 10);
-        if (errno == ERANGE || *endptr != '\0' || pos < 0) {
+        long pos = 0;
+        if (!numeric_utils::parse_long_strict(args[2], pos) || pos < 0) {
             print_error({ErrorType::INVALID_ARGUMENT,
                          "cjsh-widget",
                          "invalid position: " + args[2],

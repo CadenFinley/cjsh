@@ -28,6 +28,8 @@
 
 #include "grammar_rules.h"
 
+#include <string_view>
+
 #include "shell_dialect.h"
 #include "shell_env.h"
 
@@ -81,6 +83,25 @@ GrammarRules with_runtime_extensions(GrammarRules rules) {
 
 GrammarRules current_grammar_rules() {
     return grammar_rules(config::shell_dialect(), config::extglob_enabled);
+}
+
+bool is_reserved_word(std::string_view word, const GrammarRules& rules) {
+    static constexpr std::string_view kPosixReservedWords[] = {
+        "!",    "{",  "}",   "case", "do", "done", "elif",  "else",
+        "esac", "fi", "for", "if",   "in", "then", "until", "while"};
+    for (std::string_view reserved : kPosixReservedWords) {
+        if (word == reserved) {
+            return true;
+        }
+    }
+    return (rules.double_bracket_test && (word == "[[" || word == "]]")) ||
+           (rules.function_keyword && word == "function") ||
+           (rules.select_loop && word == "select");
+}
+
+bool is_keyword(std::string_view word, const GrammarRules& rules) {
+    // Execution reads time in both dialects. See with_runtime_extensions.
+    return is_reserved_word(word, rules) || word == "time" || (rules.coprocess && word == "coproc");
 }
 
 }  // namespace syntax

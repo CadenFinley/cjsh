@@ -38,6 +38,8 @@
 #include <system_error>
 #include <utility>
 
+#include "parser_utils.h"
+
 namespace {
 
 // Group operators by their first character and put longer matches first.
@@ -72,14 +74,6 @@ long long wrap_sub(long long a, long long b) {
 long long wrap_mul(long long a, long long b) {
     return static_cast<long long>(static_cast<unsigned long long>(a) *
                                   static_cast<unsigned long long>(b));
-}
-
-bool is_name_start(char c) {
-    return std::isalpha(static_cast<unsigned char>(c)) != 0 || c == '_';
-}
-
-bool is_name_char(char c) {
-    return std::isalnum(static_cast<unsigned char>(c)) != 0 || c == '_';
 }
 
 // The value of a digit in base, or -1. Bases above 36 use a-z, A-Z, @, and _ in order.
@@ -139,8 +133,8 @@ bool ArithmeticEvaluator::evaluate_simple(long long& result) {
     // A name not followed by [ or (, or 0, or a decimal without a leading zero.
     const auto operand = [&](Operand& out) {
         const size_t start = at;
-        if (at < text_.size() && is_name_start(text_[at])) {
-            while (at < text_.size() && is_name_char(text_[at])) {
+        if (at < text_.size() && is_valid_identifier_start(text_[at])) {
+            while (at < text_.size() && is_valid_identifier_char(text_[at])) {
                 ++at;
             }
             if (at < text_.size() && (text_[at] == '[' || text_[at] == '(')) {
@@ -153,7 +147,7 @@ bool ArithmeticEvaluator::evaluate_simple(long long& result) {
             ++at;
         }
         if (at == start || (text_[start] == '0' && at - start > 1) ||
-            (at < text_.size() && (is_name_char(text_[at]) || text_[at] == '#'))) {
+            (at < text_.size() && (is_valid_identifier_char(text_[at]) || text_[at] == '#'))) {
             return false;
         }
         out = {text_.substr(start, at - start), false};
@@ -504,7 +498,7 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::unary() {
         skip_spaces();
         // ++ and -- before a variable change it. Before anything else, bash reads
         // them as two signs, so ++5 is 5.
-        if (pos_ < text_.size() && is_name_start(text_[pos_])) {
+        if (pos_ < text_.size() && is_valid_identifier_start(text_[pos_])) {
             const Value target = primary();
             const long long result =
                 op == "++" ? wrap_add(target.number, 1) : wrap_sub(target.number, 1);
@@ -583,7 +577,7 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::primary() {
         const bool braced = text_[pos_ + 1] == '{';
         const size_t name_start = pos_ + (braced ? 2 : 1);
         size_t name_end = name_start;
-        while (name_end < text_.size() && is_name_char(text_[name_end])) {
+        while (name_end < text_.size() && is_valid_identifier_char(text_[name_end])) {
             ++name_end;
         }
         if (name_end > name_start &&
@@ -592,11 +586,11 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::primary() {
             return {read(std::string(text_.substr(name_start, name_end - name_start))), {}};
         }
     }
-    if (!is_name_start(c)) {
+    if (!is_valid_identifier_start(c)) {
         fail("syntax error: operand expected");
     }
     const size_t start = pos_;
-    while (pos_ < text_.size() && is_name_char(text_[pos_])) {
+    while (pos_ < text_.size() && is_valid_identifier_char(text_[pos_])) {
         ++pos_;
     }
     // a[expr] names an element. The variable code evaluates or looks up the subscript.
@@ -623,7 +617,7 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::primary() {
 long long ArithmeticEvaluator::number_literal() {
     const size_t start = pos_;
     while (pos_ < text_.size() &&
-           (is_name_char(text_[pos_]) || text_[pos_] == '#' || text_[pos_] == '@')) {
+           (is_valid_identifier_char(text_[pos_]) || text_[pos_] == '#' || text_[pos_] == '@')) {
         ++pos_;
     }
     const std::string_view literal = text_.substr(start, pos_ - start);

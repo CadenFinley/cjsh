@@ -219,6 +219,25 @@ else
     fail_test "builtin null command dispatch (status=$STATUS)"
 fi
 
+# type reads the parser's reserved words: ':' is a builtin, and POSIX mode reserves no select.
+OUT=$("$CJSH_PATH" -c 'type :; type time' 2>&1)
+STATUS=$?
+EXPECTED=': is a shell builtin
+time is a shell keyword'
+if [ $STATUS -eq 0 ] && [ "$OUT" = "$EXPECTED" ]; then
+    pass_test "type reports keywords from the grammar"
+else
+    fail_test "type keyword report (status=$STATUS, out='$OUT')"
+fi
+
+OUT=$("$CJSH_PATH" --posix -c 'type select' 2>&1)
+STATUS=$?
+if [ $STATUS -ne 0 ] && echo "$OUT" | grep -q "select: not found"; then
+    pass_test "type follows the POSIX reserved words"
+else
+    fail_test "type POSIX reserved words (status=$STATUS, out='$OUT')"
+fi
+
 echo ""
 echo "Builtin Dispatch Edge Case Tests Summary:"
 echo "Passed: $TESTS_PASSED"

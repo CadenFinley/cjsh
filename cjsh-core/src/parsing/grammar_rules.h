@@ -29,6 +29,8 @@
 #ifndef CJSH_CORE_SRC_PARSING_GRAMMAR_RULES_H
 #define CJSH_CORE_SRC_PARSING_GRAMMAR_RULES_H
 
+#include <string_view>
+
 #include "shell_dialect.h"
 
 namespace syntax {
@@ -81,6 +83,12 @@ GrammarRules with_runtime_extensions(GrammarRules rules);
 
 // The rules for the current dialect and extglob option.
 GrammarRules current_grammar_rules();
+
+// The reserved words of the grammar. Use this list for parsing, alias expansion, and type.
+bool is_reserved_word(std::string_view word, const GrammarRules& rules);
+
+// A reserved word, or a keyword that starts a pipeline: time, and coproc in native mode.
+bool is_keyword(std::string_view word, const GrammarRules& rules);
 
 }  // namespace syntax
 

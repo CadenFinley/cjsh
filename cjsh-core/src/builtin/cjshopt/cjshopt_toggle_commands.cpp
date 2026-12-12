@@ -123,16 +123,12 @@ bool handle_status_query(const std::string& option, PrintStatus print_status) {
 }
 
 std::optional<size_t> parse_line_count(const std::string& option) {
-    if (option.empty() || !std::all_of(option.begin(), option.end(),
-                                       [](unsigned char c) { return std::isdigit(c) != 0; })) {
+    long parsed = 0;
+    if (option.empty() || !std::isdigit(static_cast<unsigned char>(option.front())) ||
+        !numeric_utils::parse_long_strict(option, parsed)) {
         return std::nullopt;
     }
-
-    try {
-        return static_cast<size_t>(std::stoul(option));
-    } catch (...) {
-        return std::nullopt;
-    }
+    return static_cast<size_t>(parsed);
 }
 
 int preview_lines_command(const std::vector<std::string>& args, const std::string& command,

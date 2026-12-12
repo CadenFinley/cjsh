@@ -645,28 +645,6 @@ std::string trim_whitespace(const std::string& s) {
     return string_utils::trim_ascii_whitespace_copy(s);
 }
 
-bool is_valid_identifier_start(char c) {
-    unsigned char uc = static_cast<unsigned char>(c);
-    return (std::isalpha(uc) != 0) || c == '_';
-}
-
-bool is_valid_identifier_char(char c) {
-    unsigned char uc = static_cast<unsigned char>(c);
-    return (std::isalnum(uc) != 0) || c == '_';
-}
-
-bool is_valid_identifier(const std::string& name) {
-    if (name.empty() || !is_valid_identifier_start(name[0])) {
-        return false;
-    }
-    for (size_t i = 1; i < name.length(); ++i) {
-        if (!is_valid_identifier_char(name[i])) {
-            return false;
-        }
-    }
-    return true;
-}
-
 NamedLoopHeader parse_named_loop_header(std::string header, std::string_view keyword,
                                         bool posix_mode) {
     NamedLoopHeader result;

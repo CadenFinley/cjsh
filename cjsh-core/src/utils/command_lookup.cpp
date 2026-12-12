@@ -32,6 +32,7 @@
 
 #include "builtin.h"
 #include "cjsh_filesystem.h"
+#include "grammar_rules.h"
 #include "interpreter.h"
 #include "shell.h"
 #include "token_constants.h"
@@ -43,12 +44,7 @@ const std::vector<std::string>& shell_control_structure_keywords() {
 }
 
 bool is_shell_keyword(const std::string& token) {
-    if (token_constants::shell_keywords().count(token) > 0) {
-        return true;
-    }
-
-    return token == "{" || token == "}" || token == "(" || token == ")" || token == "[[" ||
-           token == "]]" || token == "!";
+    return syntax::is_keyword(token, syntax::current_grammar_rules());
 }
 
 bool is_shell_builtin(const std::string& token, Shell* shell) {

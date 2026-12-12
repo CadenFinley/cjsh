@@ -34,6 +34,7 @@
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <climits>
 #include <csignal>
 #include <cstddef>
 #include <cstdint>
@@ -582,12 +583,12 @@ std::vector<std::pair<std::string, std::string>> setup_user_system_vars(
     int shlvl = 1;
     // raw getenv here: each new shell increments the inherited nesting level;
     // a missing or unparsable value starts at one.
-    if (const char* current_shlvl = getenv("SHLVL")) {
-        try {
-            shlvl = std::stoi(current_shlvl) + 1;
-        } catch (...) {
-            shlvl = 1;
-        }
+    if (const char* current_shlvl = getenv("SHLVL");
+        current_shlvl != nullptr && numeric_utils::parse_int_strict(current_shlvl, shlvl) &&
+        shlvl < INT_MAX) {
+        ++shlvl;
+    } else {
+        shlvl = 1;
     }
     std::string shlvl_str = std::to_string(shlvl);
     (void)cjsh_env::set_process_env("SHLVL", shlvl_str.c_str(), 1);

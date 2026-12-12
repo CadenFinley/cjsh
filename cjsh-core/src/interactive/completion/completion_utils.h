@@ -55,7 +55,6 @@ std::vector<std::string> tokenize_command_line(const std::string& line);
 size_t find_last_unquoted_space(const std::string& str);
 std::string normalize_for_comparison(const std::string& value);
 
-bool starts_with_case_insensitive(const std::string& str, const std::string& prefix);
 bool starts_with_case_sensitive(const std::string& str, const std::string& prefix);
 bool matches_completion_prefix(const std::string& str, const std::string& prefix);
 bool equals_completion_token(const std::string& value, const std::string& target);

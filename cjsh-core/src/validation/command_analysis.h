@@ -65,7 +65,6 @@ std::vector<std::pair<size_t, size_t>> split_tokens(const std::string& cmd,
 bool extract_next_token(const std::string& cmd, size_t& cursor, size_t& token_start,
                         size_t& token_end);
 
-bool token_has_explicit_path_hint(const std::string& token);
 bool token_is_history_expansion(const std::string& token, size_t absolute_cmd_start);
 
 enum class CommandTokenKind : std::uint8_t {

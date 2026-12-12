@@ -282,7 +282,6 @@ class Parser {
     size_t expect_operator(std::string_view op);
     bool at_list_end();
     bool at_redirection();
-    bool is_reserved(std::string_view word) const;
     [[noreturn]] void unexpected(const Token& token, const std::string& expected = {});
     [[noreturn]] void fail(const std::string& message, size_t offset) const;
     [[noreturn]] void not_available(const std::string& what, size_t offset) const;

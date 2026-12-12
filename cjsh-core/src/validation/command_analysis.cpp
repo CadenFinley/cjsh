@@ -99,10 +99,6 @@ bool extract_next_token(const std::string& cmd, size_t& cursor, size_t& token_st
     return false;
 }
 
-bool token_has_explicit_path_hint(const std::string& token) {
-    return cjsh_filesystem::token_has_explicit_path_hint(token);
-}
-
 namespace {
 
 std::string resolve_token_path(const std::string& token, const Shell* shell) {
@@ -165,7 +161,7 @@ CommandTokenClassification classify_command_token(
     if (token_is_history_expansion(token, absolute_cmd_start)) {
         return {Kind::HistoryExpansion, true};
     }
-    if (token_has_explicit_path_hint(token)) {
+    if (cjsh_filesystem::token_has_explicit_path_hint(token)) {
         std::error_code ec;
         return {Kind::ExplicitPath, std::filesystem::exists(resolve_token_path(token, shell), ec)};
     }
@@ -173,7 +169,7 @@ CommandTokenClassification classify_command_token(
         shell->get_abbreviations().count(token) != 0) {
         return {Kind::Abbreviation, true};
     }
-    if (command_lookup::is_shell_keyword(token)) {
+    if (token == "(" || token == ")" || command_lookup::is_shell_keyword(token)) {
         return {Kind::Keyword, true};
     }
     if (command_lookup::is_shell_builtin(token, shell)) {

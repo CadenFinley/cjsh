@@ -42,6 +42,7 @@
 #include <vector>
 
 #include "grammar_rules.h"
+#include "parser_utils.h"
 #include "syntax_tree.h"
 
 namespace syntax {
@@ -77,19 +78,6 @@ bool is_word_special(char ch) {
 
 bool is_digit(char ch) {
     return ch >= '0' && ch <= '9';
-}
-
-bool is_name_start(char ch) {
-    return ch == '_' || (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z');
-}
-
-bool is_name_char(char ch) {
-    return is_name_start(ch) || is_digit(ch);
-}
-
-bool is_name(std::string_view text) {
-    return !text.empty() && is_name_start(text.front()) &&
-           std::all_of(text.begin(), text.end(), is_name_char);
 }
 
 bool is_digits(std::string_view text) {
@@ -140,7 +128,7 @@ std::optional<size_t> assignment_equals(std::string_view text, bool allow_append
     if (allow_append && bracket != std::string_view::npos && name.back() == ']') {
         name = name.substr(0, bracket);
     }
-    if (!is_name(name)) {
+    if (!is_valid_identifier(name)) {
         return std::nullopt;
     }
     return equals;
@@ -251,8 +239,8 @@ void Parser::check_posix_parameter(size_t begin, size_t body) const {
     if (at("#") && pos + 1 < source_.size() && source_[pos + 1] != '}') {
         ++pos;
     }
-    if (pos < source_.size() && is_name_start(source_[pos])) {
-        while (pos < source_.size() && is_name_char(source_[pos])) {
+    if (pos < source_.size() && is_valid_identifier_start(source_[pos])) {
+        while (pos < source_.size() && is_valid_identifier_char(source_[pos])) {
             ++pos;
         }
     } else {
@@ -787,9 +775,9 @@ std::optional<WordPart> Parser::scan_dollar(bool in_double_quotes) {
         pos_ = after;
         return scan_single_quoted(begin, WordPartKind::DollarSingleQuoted);
     }
-    if (is_name_start(ch)) {
+    if (is_valid_identifier_start(ch)) {
         pos_ = after + 1;
-        while (pos_ < source_.size() && is_name_char(source_[pos_])) {
+        while (pos_ < source_.size() && is_valid_identifier_char(source_[pos_])) {
             ++pos_;
         }
     } else if (is_digit(ch) || std::string_view("@*#?-$!").find(ch) != std::string_view::npos) {
@@ -832,8 +820,8 @@ WordPart Parser::scan_braced_parameter(size_t begin, size_t body, bool in_double
     part.kind = WordPartKind::Parameter;
     pos_ = body;
     size_t op = skip_continuations(body);
-    if (op < source_.size() && is_name_char(source_[op])) {
-        const auto name_char = is_digit(source_[op]) ? is_digit : is_name_char;
+    if (op < source_.size() && is_valid_identifier_char(source_[op])) {
+        const auto name_char = is_digit(source_[op]) ? is_digit : is_valid_identifier_char;
         while (op < source_.size() && name_char(source_[op])) {
             op = skip_continuations(op + 1);
         }
@@ -1435,16 +1423,9 @@ bool Parser::at_redirection() {
         return false;
     }
     const std::string_view text = token.text;
-    return is_digits(text) || (rules_.named_descriptor && text.size() > 2 && text.front() == '{' &&
-                               text.back() == '}' && is_name(text.substr(1, text.size() - 2)));
-}
-
-bool Parser::is_reserved(std::string_view word) const {
-    return is_one_of(word, {"!", "{", "}", "case", "do", "done", "elif", "else", "esac", "fi",
-                            "for", "if", "in", "then", "until", "while"}) ||
-           (rules_.double_bracket_test && (word == "[[" || word == "]]")) ||
-           (rules_.function_keyword && word == "function") ||
-           (rules_.select_loop && word == "select");
+    return is_digits(text) ||
+           (rules_.named_descriptor && text.size() > 2 && text.front() == '{' &&
+            text.back() == '}' && is_valid_identifier(text.substr(1, text.size() - 2)));
 }
 
 void Parser::unexpected(const Token& token, const std::string& expected) {
@@ -1722,7 +1703,7 @@ Command Parser::parse_coprocess() {
     command.kind = CommandKind::Coprocess;
     command.name = "COPROC";
     Pipeline pipeline;
-    if (peek().kind == TokenKind::Word && peek().literal && is_name(peek().text) &&
+    if (peek().kind == TokenKind::Word && peek().literal && is_valid_identifier(peek().text) &&
         !at_compound_command() && !peek_keyword("time") && !peek_keyword("coproc")) {
         Token first = next();
         if (at_compound_command()) {
@@ -1892,8 +1873,8 @@ Command Parser::parse_function(size_t begin, const Token& name, bool keyword) {
         expect_operator(")");
     }
     const std::string text(source_.substr(name.span.begin, name.span.end - name.span.begin));
-    if (!name.literal || is_reserved(name.text) ||
-        (!rules_.any_function_name && !is_name(name.text)) ||
+    if (!name.literal || is_reserved_word(name.text, rules_) ||
+        (!rules_.any_function_name && !is_valid_identifier(name.text)) ||
         (rules_.reject_special_builtin_function && is_special_builtin(name.text))) {
         // Native mode accepts any other name, also a special builtin.
         fail("invalid function name '" + text + "'", name.span.begin);
@@ -2107,7 +2088,7 @@ Command Parser::parse_for(CommandKind kind) {
     if (rules_.reject_in_loop_variable && name.literal && name.text == "in") {
         fail("unexpected 'in' where a loop variable was expected", name.span.begin);
     }
-    if (!name.literal || !is_name(name.text)) {
+    if (!name.literal || !is_valid_identifier(name.text)) {
         fail("invalid loop variable '" +
                  std::string(source_.substr(name.span.begin, name.span.end - name.span.begin)) +
                  "'",

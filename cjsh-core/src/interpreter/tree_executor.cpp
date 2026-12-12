@@ -107,15 +107,12 @@ std::optional<size_t> parse_select_choice(std::string_view reply, size_t item_co
         })) {
         return std::nullopt;
     }
-    try {
-        const size_t parsed = std::stoull(std::string(reply));
-        if (parsed == 0 || parsed > item_count) {
-            return std::nullopt;
-        }
-        return parsed - 1;
-    } catch (const std::exception&) {
+    long parsed = 0;
+    if (!numeric_utils::parse_long_strict(reply, parsed) || parsed <= 0 ||
+        static_cast<unsigned long>(parsed) > item_count) {
         return std::nullopt;
     }
+    return static_cast<size_t>(parsed) - 1;
 }
 
 // Remove leading tabs for <<- and join continued lines in unquoted bodies.
@@ -1829,7 +1826,7 @@ bool is_plain_parameter(std::string_view name) {
     if (name == "?" || name == "#" || scalar_special_parameter(name)) {
         return true;
     }
-    return is_valid_identifier(std::string(name));
+    return is_valid_identifier(name);
 }
 
 size_t parameter_open_brace(std::string_view text) {
@@ -2120,7 +2117,7 @@ std::optional<syntax::Span> parameter_subscript(const syntax::WordPart& part,
         expr.remove_prefix(1);
     }
     const size_t open = expr.find('[');
-    if (open == std::string_view::npos || !is_valid_identifier(std::string(expr.substr(0, open)))) {
+    if (open == std::string_view::npos || !is_valid_identifier(expr.substr(0, open))) {
         return std::nullopt;
     }
     const size_t begin = static_cast<size_t>(expr.data() - source.data()) + open + 1;
@@ -2468,14 +2465,6 @@ bool inline_safe_quoted_text(std::string_view text) {
     return text.find_first_of("\\$`!\"") == std::string_view::npos;
 }
 
-bool inline_identifier(std::string_view name) {
-    return !name.empty() &&
-           (std::isalpha(static_cast<unsigned char>(name[0])) != 0 || name[0] == '_') &&
-           std::all_of(name.begin(), name.end(), [](char c) {
-               return std::isalnum(static_cast<unsigned char>(c)) != 0 || c == '_';
-           });
-}
-
 }  // namespace
 
 // shortcut: only literal words and quoted "$name" of a set variable, for echo and printf with
@@ -2542,7 +2531,8 @@ bool ShellScriptInterpreter::try_inline_substitution(const syntax::List& body,
                     } else if (name.size() > 1) {
                         name.remove_prefix(1);
                     }
-                    if (!inline_identifier(name) || name == "_" || is_bash_dynamic_variable(name) ||
+                    if (!is_valid_identifier(name) || name == "_" ||
+                        is_bash_dynamic_variable(name) ||
                         !variable_manager.variable_is_set(std::string(name))) {
                         return false;
                     }
@@ -3543,8 +3533,7 @@ size_t assignment_prefix(const syntax::Word& word, std::string_view source) {
     const auto first = word.parts.front().span;
     const auto literal = source.substr(first.begin, first.end - first.begin);
     const size_t equals = literal.find('=');
-    if (equals == std::string_view::npos ||
-        !is_valid_identifier(std::string(literal.substr(0, equals)))) {
+    if (equals == std::string_view::npos || !is_valid_identifier(literal.substr(0, equals))) {
         return 0;
     }
     return equals + 1;

@@ -44,21 +44,9 @@ namespace completion_context {
 namespace {
 
 bool is_assignment(const std::string& word) {
-    std::size_t equals = word.find('=');
-    if (equals == std::string::npos || equals == 0) {
-        return false;
-    }
-
-    if (std::isalpha(static_cast<unsigned char>(word[0])) == 0 && word[0] != '_') {
-        return false;
-    }
-    for (std::size_t index = 1; index < equals; ++index) {
-        unsigned char ch = static_cast<unsigned char>(word[index]);
-        if (std::isalnum(ch) == 0 && word[index] != '_') {
-            return false;
-        }
-    }
-    return true;
+    const std::size_t equals = word.find('=');
+    return equals != std::string::npos &&
+           is_valid_identifier(std::string_view(word).substr(0, equals));
 }
 
 bool is_control_operator(char ch) {

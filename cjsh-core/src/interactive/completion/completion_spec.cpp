@@ -27,6 +27,7 @@
 */
 
 #include "completion_spec.h"
+#include "numeric_utils.h"
 
 #include <algorithm>
 #include <cctype>
@@ -293,19 +294,11 @@ bool parse_bool(const std::string& value) {
 }
 
 std::size_t parse_index(const std::string& value) {
-    if (value.empty()) {
+    long parsed = 0;
+    if (!numeric_utils::parse_long_strict(value, parsed) || parsed < 0) {
         return 0;
     }
-    try {
-        std::size_t consumed = 0;
-        unsigned long parsed = std::stoul(value, &consumed, 10);
-        if (consumed != value.size()) {
-            return 0;
-        }
-        return static_cast<std::size_t>(parsed);
-    } catch (...) {
-        return 0;
-    }
+    return static_cast<std::size_t>(parsed);
 }
 
 CompletionEntry* find_subcommand(std::vector<CompletionEntry>& entries, const std::string& name) {

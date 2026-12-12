@@ -1251,16 +1251,7 @@ bool resolves_to_executable(const std::string& name, const std::string& cwd) {
 }
 
 bool token_has_explicit_path_hint(const std::string& value) {
-    if (value.empty()) {
-        return false;
-    }
-
-    if (value[0] == '/') {
-        return true;
-    }
-
-    return value.rfind("./", 0) == 0 || value.rfind("../", 0) == 0 || value.rfind("~/", 0) == 0 ||
-           value.rfind("-/", 0) == 0 || value.find('/') != std::string::npos;
+    return value.find('/') != std::string::npos;
 }
 
 // resolve directory shortcuts without evaluating shell code: ~ uses captured

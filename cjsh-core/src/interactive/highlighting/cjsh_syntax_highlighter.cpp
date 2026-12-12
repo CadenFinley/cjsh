@@ -482,7 +482,7 @@ void highlight_command_range(ic_highlight_env_t* henv, const syntax::QuoteMap& q
                          "cjsh-arithmetic");
         }
 
-        else if (is_shell_keyword(arg)) {
+        else if (command_lookup::is_shell_keyword(arg)) {
             ic_highlight(henv, static_cast<long>(absolute_arg_start), static_cast<long>(arg_length),
                          "cjsh-keyword");
         }
@@ -522,7 +522,7 @@ void highlight_command_range(ic_highlight_env_t* henv, const syntax::QuoteMap& q
 
                         if (is_abbreviation || (shell && shell->get_aliases().count(arg) != 0) ||
                             command_lookup::has_shell_function(arg, shell.get()) ||
-                            is_shell_builtin(arg)) {
+                            command_lookup::is_shell_builtin(arg, shell.get())) {
                             ic_highlight(henv, static_cast<long>(absolute_arg_start),
                                          static_cast<long>(arg_length), "cjsh-builtin");
                         } else if (is_external_command(arg)) {

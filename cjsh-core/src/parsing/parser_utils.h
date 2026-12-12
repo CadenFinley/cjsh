@@ -29,6 +29,7 @@
 #ifndef CJSH_CORE_SRC_PARSING_PARSER_UTILS_H
 #define CJSH_CORE_SRC_PARSING_PARSER_UTILS_H
 
+#include <algorithm>
 #include <cstddef>
 #include <string>
 #include <string_view>
@@ -43,9 +44,17 @@ size_t posix_parameter_name_end(std::string_view expression);
 bool parser_find_matching_parameter_expansion_end(std::string_view text, size_t opening,
                                                   size_t& end_out);
 std::string trim_whitespace(const std::string& s);
-bool is_valid_identifier_start(char c);
-bool is_valid_identifier_char(char c);
-bool is_valid_identifier(const std::string& name);
+// A shell name: [A-Za-z_][A-Za-z0-9_]*. Use only ASCII, so the locale cannot change the result.
+inline bool is_valid_identifier_start(char c) {
+    return c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+}
+inline bool is_valid_identifier_char(char c) {
+    return is_valid_identifier_start(c) || (c >= '0' && c <= '9');
+}
+inline bool is_valid_identifier(std::string_view name) {
+    return !name.empty() && is_valid_identifier_start(name.front()) &&
+           std::all_of(name.begin(), name.end(), is_valid_identifier_char);
+}
 
 struct NamedLoopHeader {
     std::string variable;

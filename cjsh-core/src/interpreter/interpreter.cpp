@@ -38,7 +38,6 @@
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>
-#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -62,6 +61,7 @@
 #include "function_evaluator.h"
 #include "function_ref.h"
 #include "interpreter_utils.h"
+#include "numeric_utils.h"
 #include "parameter_expansion_evaluator.h"
 #include "parameter_utils.h"
 #include "parser.h"
@@ -104,16 +104,11 @@ std::optional<int> parse_signal_exit_exception(std::string_view message) {
         return std::nullopt;
     }
 
-    std::string code_text(message.substr(kSignalExitExceptionPrefix.size()));
-    if (code_text.empty()) {
+    int code = 0;
+    if (!numeric_utils::parse_int_strict(message.substr(kSignalExitExceptionPrefix.size()), code)) {
         return std::nullopt;
     }
-
-    try {
-        return std::stoi(code_text);
-    } catch (const std::exception&) {
-        return std::nullopt;
-    }
+    return code;
 }
 
 struct ParsedAssignmentToken {

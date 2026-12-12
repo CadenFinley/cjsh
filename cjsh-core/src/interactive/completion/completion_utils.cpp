@@ -366,10 +366,6 @@ std::string normalize_for_comparison(const std::string& value) {
     return string_utils::to_lower_copy(value);
 }
 
-bool starts_with_case_insensitive(const std::string& str, const std::string& prefix) {
-    return string_utils::starts_with_case_insensitive(str, prefix);
-}
-
 bool starts_with_case_sensitive(const std::string& str, const std::string& prefix) {
     if (prefix.length() > str.length()) {
         return false;
@@ -383,7 +379,7 @@ bool matches_completion_prefix(const std::string& str, const std::string& prefix
         return starts_with_case_sensitive(str, prefix);
     }
 
-    return starts_with_case_insensitive(str, prefix);
+    return string_utils::starts_with_case_insensitive(str, prefix);
 }
 
 bool equals_completion_token(const std::string& value, const std::string& target) {

@@ -42,6 +42,7 @@
 #include <utility>
 #include <vector>
 
+#include "grammar_rules.h"
 #include "history_expansion.h"
 #include "parser_utils.h"
 #include "shell.h"
@@ -166,6 +167,7 @@ std::string Parser::expand_aliases(const std::string& source) const {
     bool next_alias = false;
     bool redirection_operand = false;
     std::vector<int> cases;
+    const syntax::GrammarRules rules = syntax::current_grammar_rules();
     std::function<std::string(const std::string&)> expand = [&](const std::string& input) {
         std::vector<syntax::Span> documents;
         if (input.find('<') != std::string::npos) {
@@ -295,11 +297,7 @@ std::string Parser::expand_aliases(const std::string& source) const {
                 }
             }
             const bool pattern = !cases.empty() && cases.back() == 1;
-            const bool reserved =
-                !quoted && (word == "if" || word == "then" || word == "elif" || word == "else" ||
-                            word == "fi" || word == "for" || word == "while" || word == "until" ||
-                            word == "do" || word == "done" || word == "case" || word == "esac" ||
-                            word == "in" || word == "!");
+            const bool reserved = !quoted && syntax::is_reserved_word(word, rules);
             auto alias = aliases.find(word);
             const bool eligible = !quoted && !redirection_operand && !pattern && !reserved &&
                                   (command_start || next_alias) && alias != aliases.end() &&

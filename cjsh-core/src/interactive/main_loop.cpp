@@ -49,6 +49,7 @@
 #include <vector>
 #include "isocline/isocline.h"
 #include "keybindings.h"
+#include "numeric_utils.h"
 #include "shell_dialect.h"
 #include "signal_handler.h"
 
@@ -155,10 +156,8 @@ void apply_history_size() {
     if (value.empty()) {
         return;
     }
-    char* end = nullptr;
-    errno = 0;
-    const long limit = std::strtol(value.c_str(), &end, 10);
-    if (errno != 0 || end == value.c_str() || *end != '\0' || limit < 0) {
+    long limit = 0;
+    if (!numeric_utils::parse_long_strict(value, limit) || limit < 0) {
         return;
     }
     environment_limit_active = true;
@@ -530,11 +529,10 @@ bool execute_custom_editor_command(const std::string& command) {
     }
 
     if (cjsh_env::shell_variable_is_set("CJSH_POINT")) {
-        std::string new_point_env = cjsh_env::get_shell_variable_value("CJSH_POINT");
-        char* endptr;
-        long new_pos = strtol(new_point_env.c_str(), &endptr, 10);
-        if (endptr != new_point_env.c_str() && new_pos >= 0 &&
-            static_cast<size_t>(new_pos) != cursor_pos) {
+        long new_pos = 0;
+        if (numeric_utils::parse_long_strict(cjsh_env::get_shell_variable_value("CJSH_POINT"),
+                                             new_pos) &&
+            new_pos >= 0 && static_cast<size_t>(new_pos) != cursor_pos) {
             (void)ic_set_cursor_pos((size_t)new_pos);
         }
     }

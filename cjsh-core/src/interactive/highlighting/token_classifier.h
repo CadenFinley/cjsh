@@ -35,8 +35,6 @@
 namespace token_classifier {
 
 bool is_external_command(const std::string& token);
-bool is_shell_keyword(const std::string& token);
-bool is_shell_builtin(const std::string& token);
 bool is_variable_reference(const std::string& token);
 bool is_quoted_string(const std::string& token, char& quote_type);
 bool is_redirection_operator(const std::string& token);

@@ -206,6 +206,16 @@ else
     fail_test "process environment mirror (got '$OUTPUT')"
 fi
 
+# A name is ASCII only, so a UTF-8 locale must not make a Latin-1 byte a letter.
+OUTPUT=$(LC_ALL=en_US.UTF-8 "$CJSH_PATH" -c "$(printf 'export \351=1')" 2>&1)
+STATUS=$?
+case "$OUTPUT" in *"invalid identifier"*) MATCHED=1 ;; *) MATCHED=0 ;; esac
+if [ "$STATUS" -ne 0 ] && [ "$MATCHED" -eq 1 ]; then
+    pass_test "export rejects a non-ASCII name in a UTF-8 locale"
+else
+    fail_test "export accepted a non-ASCII name (got '$OUTPUT')"
+fi
+
 echo ""
 echo "Export Tests Summary:"
 echo "Passed: $TESTS_PASSED"

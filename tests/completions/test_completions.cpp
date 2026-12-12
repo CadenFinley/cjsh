@@ -66,6 +66,7 @@
 #include "job_control.h"
 #include "shell.h"
 #include "shell_env.h"
+#include "string_utils.h"
 #include "suggestion_utils.h"
 extern "C" {
 #include "common.h"
@@ -2048,11 +2049,11 @@ static bool test_normalize_for_comparison() {
 
 static bool test_starts_with_helpers() {
     const char* test_name = "starts_with_helpers";
-    EXPECT_TRUE(completion_utils::starts_with_case_insensitive("Hello", "he"), test_name,
+    EXPECT_TRUE(string_utils::starts_with_case_insensitive("Hello", "he"), test_name,
                 "case-insensitive helper should match");
-    EXPECT_TRUE(completion_utils::starts_with_case_insensitive("Hello", "HE"), test_name,
+    EXPECT_TRUE(string_utils::starts_with_case_insensitive("Hello", "HE"), test_name,
                 "case-insensitive helper should match uppercase prefix");
-    EXPECT_FALSE(completion_utils::starts_with_case_insensitive("Hello", "hi"), test_name,
+    EXPECT_FALSE(string_utils::starts_with_case_insensitive("Hello", "hi"), test_name,
                  "case-insensitive helper should reject mismatched prefix");
 
     EXPECT_TRUE(completion_utils::starts_with_case_sensitive("Hello", "He"), test_name,

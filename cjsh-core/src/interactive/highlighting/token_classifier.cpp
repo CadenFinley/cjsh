@@ -33,24 +33,14 @@
 #include <string>
 
 #include "cjsh_filesystem.h"
-#include "command_lookup.h"
 #include "parser_utils.h"
 #include "redirection_utils.h"
-#include "shell.h"
 #include "token_constants.h"
 
 namespace token_classifier {
 
 bool is_external_command(const std::string& token) {
     return !cjsh_filesystem::find_executable_in_path(token).empty();
-}
-
-bool is_shell_keyword(const std::string& token) {
-    return command_lookup::is_shell_keyword(token);
-}
-
-bool is_shell_builtin(const std::string& token) {
-    return command_lookup::is_shell_builtin(token, shell.get());
 }
 
 bool is_variable_reference(const std::string& token) {

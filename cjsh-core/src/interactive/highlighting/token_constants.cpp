@@ -44,13 +44,6 @@ const std::unordered_set<std::string>& comparison_operators() {
     return kComparisonOperators;
 }
 
-const std::unordered_set<std::string>& shell_keywords() {
-    static const std::unordered_set<std::string> kShellKeywords = {
-        "if",    "then", "else", "elif", "fi",       "case",   "in",   "esac",   "while",
-        "until", "for",  "do",   "done", "function", "select", "time", "coproc", ":"};
-    return kShellKeywords;
-}
-
 const std::vector<std::string>& shell_control_structure_keywords() {
     static const std::vector<std::string> kControlStructureKeywords = {
         "if",  "then",   "elif",  "else",  "fi", "case", "esac",

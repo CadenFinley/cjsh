@@ -37,6 +37,7 @@
 #include "error_out.h"
 #include "flags.h"
 #include "interpreter.h"
+#include "numeric_utils.h"
 #include "parser_utils.h"
 #include "readonly_command.h"
 #include "shell.h"
@@ -127,12 +128,8 @@ int getopts_parse(const std::vector<std::string>& args, Shell* shell) {
     if (optind_source.empty() && cjsh_env::shell_variable_is_set("OPTIND")) {
         optind_source = cjsh_env::get_shell_variable_value("OPTIND");
     }
-    if (!optind_source.empty()) {
-        try {
-            optind = std::stoi(optind_source);
-        } catch (...) {
-            optind = 1;
-        }
+    if (!numeric_utils::parse_int_strict(optind_source, optind)) {
+        optind = 1;
     }
 
     if (optind <= 0) {
@@ -151,10 +148,8 @@ int getopts_parse(const std::vector<std::string>& args, Shell* shell) {
 
     int char_index = 1;
     if (cjsh_env::shell_variable_is_set("GETOPTS_POS")) {
-        std::string optarg_env = cjsh_env::get_shell_variable_value("GETOPTS_POS");
-        try {
-            char_index = std::stoi(optarg_env);
-        } catch (...) {
+        if (!numeric_utils::parse_int_strict(cjsh_env::get_shell_variable_value("GETOPTS_POS"),
+                                             char_index)) {
             char_index = 1;
         }
     }
