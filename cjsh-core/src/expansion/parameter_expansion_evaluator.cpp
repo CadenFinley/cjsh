@@ -248,7 +248,7 @@ std::string ParameterExpansionEvaluator::expand(const std::string& param_expr, s
     std::string var_name = param_expr.substr(0, op_pos);
     std::string var_value = read_variable(var_name);
 
-    if (op_pos == std::string::npos) {
+    if (op.empty() || op.front() == '#' || op.front() == '%') {
         const bool array_join =
             var_name.size() >= 3 && (var_name.compare(var_name.size() - 3, 3, "[@]") == 0 ||
                                      var_name.compare(var_name.size() - 3, 3, "[*]") == 0);
@@ -257,7 +257,9 @@ std::string ParameterExpansionEvaluator::expand(const std::string& param_expr, s
             throw std::runtime_error("parameter expansion error: " + var_name +
                                      ": parameter not set");
         }
-        return var_value;
+        if (op.empty()) {
+            return var_value;
+        }
     }
 
     const bool needs_presence = op.find_first_of("-=+?") != std::string::npos;

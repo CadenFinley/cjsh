@@ -237,6 +237,17 @@ echo NO' 1 ''
     check "$dialect" 'set -u stops the script for a braced parameter' \
         'set -u; echo before; echo ${x}; echo after' "$unset_status" before 'x: parameter not set' '' \
         "$unset_c_status"
+    for expansion in '${x#y}' '${x##y}' '${x%y}' '${x%%y}' '$((x))' '$((x += 1))'; do
+        check "$dialect" "set -u rejects an unset variable in $expansion" \
+            "unset x; set -u; echo \"$expansion\"; echo after" "$unset_status" '' \
+            'x: parameter not set' '' "$unset_c_status"
+    done
+    check "$dialect" 'set -u accepts empty values in patterns and arithmetic' \
+        'set -u; x=; echo "<${x#y}><${x%%y}>:$((x))"' 0 '<><>:0'
+    check "$dialect" 'set -u permits arithmetic assignment and ignores unused operands' \
+        'unset x; set -u; echo "$((1 || x)):$((x = 3)):$x"' 0 '1:3:3'
+    check "$dialect" 'plain arithmetic assignment skips the previous expression' \
+        'x="y++"; y=0; echo "$((x = 4)):$y"' 0 '4:0'
     check "$dialect" 'set -u accepts empty and special parameters' \
         'set -u; x=; : "${x}" "${@}" "${*}" "${-}"; echo reached' 0 reached
     check "$dialect" 'set -u stops the script from a function' \

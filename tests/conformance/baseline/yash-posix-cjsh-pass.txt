@@ -710,6 +710,11 @@ option-p.tst:295: nounset on: unset variable ${foo=bar}
 option-p.tst:303: nounset on: unset variable ${foo:=bar}
 option-p.tst:311: nounset on: unset variable ${foo?bar}
 option-p.tst:315: nounset on: unset variable ${foo:?bar}
+option-p.tst:323: nounset on: unset variable ${foo#bar}
+option-p.tst:327: nounset on: unset variable ${foo##bar}
+option-p.tst:331: nounset on: unset variable ${foo%bar}
+option-p.tst:335: nounset on: unset variable ${foo%%bar}
+option-p.tst:339: nounset on: unset variable $((foo))
 option-p.tst:345: verbose (short) on: $-
 option-p.tst:349: verbose (long) on: $-
 option-p.tst:353: verbose (short) off: $-

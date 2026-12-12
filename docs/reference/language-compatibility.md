@@ -75,6 +75,8 @@ In UTF-8 locales, both dialects split fields on whole `IFS` characters.
 Quoted `"$*"` joins positional parameters with the first `IFS` character.
 In prefix and suffix removal, ANSI-C quotes preserve literal pattern characters.
 For example, `"${value%$'b'*}"` removes the shortest suffix that starts with `b`.
+With `set -u`, both dialects report an error when prefix or suffix removal reads an unset variable.
+Arithmetic expansion follows the same rule. A plain assignment such as `$((x = 3))` skips the previous value and can initialize an unset variable.
 In a native string comparison, `[[ $name == "a*" ]]` compares against the two literal characters.
 An unquoted `a*` matches a shell pattern.
 

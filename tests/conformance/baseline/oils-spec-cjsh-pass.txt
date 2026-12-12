@@ -30,6 +30,7 @@ arith#184	Ternary operator
 arith#190	Preincrement
 arith#204	Postincrement
 arith#215	Increment undefined variables
+arith#234	Increment undefined variables with nounset
 arith#247	Comma operator (borrowed from C)
 arith#25	Add one to var
 arith#255	Augmented assignment
@@ -45,6 +46,7 @@ arith#381	Dynamic octal constant
 arith#387	Dynamic hex constants
 arith#392	Hex constant with capital X
 arith#396	Dynamic var names - result of runtime parse/eval
+arith#412	nounset with arithmetic
 arith#421	64-bit integer doesn't overflow
 arith#44	Arith word part
 arith#453	More 64-bit ops
@@ -66,6 +68,7 @@ arith#783	nested ternary (bug fix)
 arith#835	Negative numbers with integer division /
 arith#872	Negative numbers with %
 arith#932	undef[0]
+arith#958	undef[0] with nounset
 arith-context#133	Empty expression (( ))  $(( ))
 arith-context#147	Empty expression for (( ))
 arith-context#26	Slicing of string with constants

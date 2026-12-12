@@ -615,7 +615,8 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::primary() {
         pos_ = close + 1;
     }
     std::string name(text_.substr(start, pos_ - start));
-    const long long value = read(name);
+    // A plain assignment does not read the previous value.
+    const long long value = peek_operator() == "=" ? 0 : read(name);
     return {value, std::move(name)};
 }
 

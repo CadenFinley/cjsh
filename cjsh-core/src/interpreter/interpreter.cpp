@@ -566,6 +566,10 @@ long long ShellScriptInterpreter::evaluate_arithmetic_expression(const std::stri
     // a variable's value is itself an expression, as in bash: x=1+2; $((x*2)) is 6.
     auto var_reader = [this](const std::string& name) -> long long {
         const std::string var_value = variable_manager.get_variable_value(name);
+        if (var_value.empty() && shell && shell->get_shell_option(ShellOption::Nounset) &&
+            !variable_manager.variable_is_set(name)) {
+            throw std::runtime_error(name + ": parameter not set");
+        }
         if (var_value.find_first_not_of(" \t\n") == std::string::npos) {
             return 0;
         }
