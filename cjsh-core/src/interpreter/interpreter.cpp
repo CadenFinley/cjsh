@@ -54,6 +54,7 @@
 #include <vector>
 
 #include "arithmetic_evaluator.h"
+#include "builtin.h"
 #include "cjsh_filesystem.h"
 #include "error_out.h"
 #include "exec.h"
@@ -472,7 +473,7 @@ int ShellScriptInterpreter::dispatch_arguments(Command command) {
             }
             return set_last_status(shell->execute_command(std::move(args)));
         }
-        if (functions.count(program) != 0U) {
+        if (resolves_to_function(program)) {
             if (first != 0) {
                 return run_pipeline({std::move(command)});
             }
@@ -742,6 +743,10 @@ bool ShellScriptInterpreter::variable_is_set(const std::string& var_name) {
 
 bool ShellScriptInterpreter::has_function(const std::string& name) const {
     return function_evaluator::has_function(functions, name);
+}
+
+bool ShellScriptInterpreter::resolves_to_function(const std::string& name) const {
+    return has_function(name) && !(config::is_posix_mode() && is_posix_special_builtin(name));
 }
 
 bool ShellScriptInterpreter::unset_function(const std::string& name) {

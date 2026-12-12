@@ -79,6 +79,12 @@ expect_output "assignment-only command preserves substitution status" \
     'x=$(exit 7); printf "%s" "$?"' \
     '7'
 
+expect_output "the dialect selects the function or the special builtin" \
+    'eval() { echo function; }; eval "echo builtin"; cjshopt dialect posix; eval "echo builtin"; cjshopt dialect cjsh; eval "echo builtin"' \
+    'function
+builtin
+function'
+
 expect_output "assignment before a special builtin persists" \
     'x=old; x=new export y=z; printf "%s" "$x"' \
     'new'

@@ -90,7 +90,7 @@ bool has_shell_function(const std::string& token, Shell* shell) {
     }
 
     const auto* interpreter = shell->get_interpreter();
-    return interpreter != nullptr && interpreter->has_function(token);
+    return interpreter != nullptr && interpreter->resolves_to_function(token);
 }
 
 bool should_auto_cd_token(const std::string& token, Shell* shell, bool* directory_result) {

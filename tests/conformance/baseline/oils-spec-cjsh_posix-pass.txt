@@ -339,6 +339,8 @@ builtin-set#38	set -u -- x y z
 builtin-set#384	set -o allexport (long form)
 builtin-set#395	variables set before set -a are not exported
 builtin-set#99	set -u error can break out of nested evals
+builtin-special#106	Which shells allow special builtins to be redefined?
+builtin-special#130	Special builtins can't be redefined as shell functions (set -o posix)
 builtin-special#160	Non-special builtins CAN be redefined as functions
 builtin-special#30	Prefix assignments persist after special builtins, like : (set -o posix)
 builtin-trap#100	trap without args prints traps

@@ -332,6 +332,11 @@ BUILTINS = [
     Case("dot return", '. ./return-fixture; echo "$?"', "7\n"),
     Case("type", 'type printf >/dev/null; echo "$?"', "0\n"),
     Case("command v", 'command -v printf', "printf\n"),
+    Case("special builtin precedence",
+         'eval() { echo function; }; command -V eval; eval "echo direct"; '
+         'eval "echo redirected" </dev/null; eval "echo pipeline" | cat',
+         "eval is a shell builtin\ndirect\nredirected\npipeline\n"),
+    Case("function before regular builtin", 'true() { echo function; }; true', "function\n"),
     Case("option restoration", 'set -fu; saved=$(set +o); set +fu; eval "$saved"; case $- in *f*u*|*u*f*) echo restored;; esac', "restored\n"),
     Case("hashall option", 'set -h; case $- in *h*) echo yes;; esac', "yes\n"),
     Case("notify option", 'set -b; case $- in *b*) echo yes;; esac', "yes\n"),

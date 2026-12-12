@@ -1602,7 +1602,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
         }
 
         ShellScriptInterpreter* interpreter = shell ? shell->get_interpreter() : nullptr;
-        if (interpreter && !cmd.args.empty() && interpreter->has_function(cmd.args[0])) {
+        if (interpreter && !cmd.args.empty() && interpreter->resolves_to_function(cmd.args[0])) {
             auto invoke_function = [&] { return interpreter->invoke_function(cmd.args); };
             int function_exit = 0;
             if (requires_fork(cmd)) {
@@ -2012,7 +2012,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                         }
                         finish_shell_child(cmd.tree_action());
                     }
-                    if (interpreter && interpreter->has_function(cmd.args[0])) {
+                    if (interpreter && interpreter->resolves_to_function(cmd.args[0])) {
                         finish_shell_child(interpreter->invoke_function(cmd.args));
                     }
                     const auto plan = resolve_command_exec_plan(cmd.args);

@@ -121,7 +121,22 @@ break-p.tst:91: breaking one while loop, nested in while loop
 builtins-p.tst:102: assignment on special built-in times is persistent
 builtins-p.tst:110: assignment on special built-in trap is persistent
 builtins-p.tst:118: assignment on special built-in unset is persistent
+builtins-p.tst:126: function cannot override special built-in colon
+builtins-p.tst:131: function cannot override special built-in dot
+builtins-p.tst:136: function cannot override special built-in break
+builtins-p.tst:143: function cannot override special built-in continue
+builtins-p.tst:150: function cannot override special built-in eval
+builtins-p.tst:155: function cannot override special built-in exec
 builtins-p.tst:15: assignment on special built-in dot is persistent
+builtins-p.tst:160: function cannot override special built-in exit
+builtins-p.tst:165: function cannot override special built-in export
+builtins-p.tst:170: function cannot override special built-in readonly
+builtins-p.tst:175: function cannot override special built-in return
+builtins-p.tst:181: function cannot override special built-in set
+builtins-p.tst:186: function cannot override special built-in shift
+builtins-p.tst:191: function cannot override special built-in times
+builtins-p.tst:196: function cannot override special built-in trap
+builtins-p.tst:201: function cannot override special built-in unset
 builtins-p.tst:218: function overrides non-special command alias
 builtins-p.tst:219: function overrides non-special command bg
 builtins-p.tst:220: function overrides non-special command cd

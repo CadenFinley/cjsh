@@ -173,6 +173,9 @@ interpreter, directly or through `env`.
 `-c` and `--command` forms remain available in non-interactive shells.
 A negative history number counts back from the current entry. Use `fc -e -` to replay without an editor.
 `command -v` reports functions, aliases, builtins, keywords, and executable paths.
+In POSIX mode, special builtins such as `eval` take precedence over functions with the same name.
+In native mode, the function takes precedence. Both modes prefer functions over regular builtins.
+`cjsh --posix -n` rejects function definitions that use a special builtin name.
 `getopts` sets the result to `?` for an invalid option and allows the option loop to continue.
 At the end of options, `getopts` returns status 1, sets the result to `?`, and unsets `OPTARG`.
 
