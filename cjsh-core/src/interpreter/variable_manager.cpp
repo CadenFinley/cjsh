@@ -184,6 +184,9 @@ void VariableManager::set_environment_variable(const std::string& name, const st
 
 bool VariableManager::assign_variable(const std::string& target, const std::string& value,
                                       bool append) {
+    if (is_valid_identifier(target) && !is_nameref(target)) {
+        return assign_scalar_value(target, value, append, is_local_variable(target));
+    }
     std::string resolved_target = resolve_nameref_reference(target);
     ParsedArrayReference parsed;
     if (!parse_array_reference(resolved_target, parsed)) {
@@ -667,6 +670,11 @@ VariableManager::VariableLookup VariableManager::lookup_variable(const std::stri
         return {include_value ? std::to_string(ActiveLineScope::current_line()) : std::string{},
                 true};
     }
+    if (local_variable_stack.empty() && global_nameref_variables.empty() &&
+        global_array_variables.empty() && global_associative_array_variables.empty() &&
+        is_valid_identifier(name)) {
+        return lookup_global_scalar(name, include_value);
+    }
     const std::string var_name = resolve_nameref_reference(name);
     ParsedArrayReference parsed;
     const bool indexed = var_name.find('[') != std::string::npos &&
@@ -1107,13 +1115,13 @@ bool VariableManager::assign_scalar_value(const std::string& name, const std::st
             return false;
         }
 
-        AssociativeArray* local_associative = get_local_associative_array(name);
+        auto* local_associative = find_array_binding(local_associative_array_stack[frame], name);
         if (local_associative != nullptr) {
             assign_string_value((*local_associative)["0"], value, append);
             return true;
         }
 
-        IndexedArray* local_array = get_local_array(name);
+        auto* local_array = find_array_binding(local_array_stack[frame], name);
         if (local_array != nullptr) {
             assign_string_value((*local_array)[0], value, append);
             return true;

@@ -30,6 +30,7 @@
 #define CJSH_CORE_SRC_BUILTIN_BUILTIN_H
 
 #include <functional>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -64,11 +65,13 @@ class Built_ins {
     int builtin_command(const std::vector<std::string>& args);
     int is_builtin_command(const std::string& cmd) const;
     int builtin_or_runtime_command(const std::vector<std::string>& args);
+    std::optional<int> try_builtin_or_runtime_command(const std::vector<std::string>& args);
     int is_builtin_or_runtime_command(const std::string& cmd) const;
 
     std::vector<std::string> get_builtin_commands() const;
 
    private:
+    std::optional<int> try_builtin_command(const std::vector<std::string>& args);
     std::string current_directory;
     std::string previous_directory;
     std::unordered_map<std::string, std::function<int(const std::vector<std::string>&)>> builtins;

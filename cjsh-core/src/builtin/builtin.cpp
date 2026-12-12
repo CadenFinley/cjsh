@@ -31,6 +31,7 @@
 #include "builtin_help.h"
 
 #include <sys/stat.h>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -394,18 +395,16 @@ std::vector<std::string> Built_ins::get_builtin_commands() const {
     return names;
 }
 
-int Built_ins::builtin_command(const std::vector<std::string>& args) {
+std::optional<int> Built_ins::try_builtin_command(const std::vector<std::string>& args) {
     if (args.empty()) {
-        return 1;
+        return std::nullopt;
     }
 
     auto it = builtins.find(args[0]);
     if (it != builtins.end()) {
-        if (config::is_posix_mode() && args[0] == "cjshopt" &&
-            (args.size() < 2 || args[1] != "dialect")) {
-            return reject_posix_restricted_builtin(args[0]);
-        }
-        if (config::is_posix_mode() && is_posix_restricted_builtin(args[0])) {
+        if (config::is_posix_mode() &&
+            ((args[0] == "cjshopt" && (args.size() < 2 || args[1] != "dialect")) ||
+             is_posix_restricted_builtin(args[0]))) {
             return reject_posix_restricted_builtin(args[0]);
         }
         const bool special = is_posix_special_builtin(args[0]) && regular_builtin != args[0];
@@ -425,12 +424,21 @@ int Built_ins::builtin_command(const std::vector<std::string>& args) {
         }
         return status;
     }
-    std::vector<std::string> suggestions;
-    suggestions = suggestion_utils::generate_command_suggestions_if_enabled(args[0]);
+    return std::nullopt;
+}
 
-    ErrorInfo error = {ErrorType::COMMAND_NOT_FOUND, args[0], "", suggestions};
-    print_error(error);
+static int report_missing_builtin(const std::vector<std::string>& args) {
+    if (args.empty()) {
+        return 1;
+    }
+    print_error({ErrorType::COMMAND_NOT_FOUND, args[0], "",
+                 suggestion_utils::generate_command_suggestions_if_enabled(args[0])});
     return 127;
+}
+
+int Built_ins::builtin_command(const std::vector<std::string>& args) {
+    const auto status = try_builtin_command(args);
+    return status ? *status : report_missing_builtin(args);
 }
 
 int Built_ins::is_builtin_command(const std::string& cmd) const {
@@ -441,12 +449,16 @@ int Built_ins::is_builtin_command(const std::string& cmd) const {
     return builtins.find(cmd) != builtins.end();
 }
 
-int Built_ins::builtin_or_runtime_command(const std::vector<std::string>& args) {
+std::optional<int> Built_ins::try_builtin_or_runtime_command(const std::vector<std::string>& args) {
     if (!args.empty() && runtime_commands::is_runtime_command_name(args[0])) {
         return runtime_commands::execute_runtime_command(args, shell);
     }
+    return try_builtin_command(args);
+}
 
-    return builtin_command(args);
+int Built_ins::builtin_or_runtime_command(const std::vector<std::string>& args) {
+    const auto status = try_builtin_or_runtime_command(args);
+    return status ? *status : report_missing_builtin(args);
 }
 
 int Built_ins::is_builtin_or_runtime_command(const std::string& cmd) const {

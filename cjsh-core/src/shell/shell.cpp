@@ -424,21 +424,17 @@ int Shell::execute_prepared_command(cjsh_env::PreparedCommand command) {
     // builtins retain those assignments; other direct commands restore them on return.
     const auto& env_assignments = command.assignments;
     const auto& command_args = command.args;
-    const bool has_temporary_env = !env_assignments.empty() && !command_args.empty();
-    const bool assignments_persist = has_temporary_env && is_posix_special_builtin(command_args[0]);
-
-    const bool is_direct_command =
-        !command_args.empty() && (builtins->is_builtin_or_runtime_command(command_args[0]) != 0);
-
-    command.is_builtin = is_direct_command;
-
-    // builtins and runtime commands execute in the current process context, which
-    // may itself be a subshell. scope their environment changes around dispatch.
-    if (is_direct_command) {
+    if (env_assignments.empty()) {
+        if (auto status = builtins->try_builtin_or_runtime_command(command_args)) {
+            return *status;
+        }
+    } else if (!command_args.empty() && builtins->is_builtin_or_runtime_command(command_args[0])) {
+        const bool assignments_persist = is_posix_special_builtin(command_args[0]);
         cjsh_env::TemporaryEnvAssignmentScope assignments(this, env_assignments,
                                                           assignments_persist);
         return builtins->builtin_or_runtime_command(command_args);
     }
+    command.is_builtin = false;
 
     // implicit cd is only considered for a lone foreground interactive token
     // after builtin lookup; the lookup helper enforces autocd and dialect policy.
@@ -961,9 +957,9 @@ bool Shell::get_shell_option(ShellOption option) const {
     if (option == ShellOption::HistExpand) {
         return config::history_expansion_enabled;
     }
-    if (config::is_posix_mode() &&
-        (option == ShellOption::Globstar || option == ShellOption::BraceExpand ||
-         option == ShellOption::Autocd)) {
+    if ((option == ShellOption::Globstar || option == ShellOption::BraceExpand ||
+         option == ShellOption::Autocd) &&
+        config::is_posix_mode()) {
         return false;
     }
     if (!explicit_shell_options[to_index(option)]) {

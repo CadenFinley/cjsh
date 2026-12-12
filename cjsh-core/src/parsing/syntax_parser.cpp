@@ -1941,6 +1941,12 @@ Command Parser::parse_group() {
     command.kind = CommandKind::Group;
     command.span.begin = next().span.begin;
     command.lists.push_back(parse_compound_list("}"));
+    // A completeness check can wait for } without throwing on every line of a function.
+    if (resume_ != nullptr && peek().kind == TokenKind::End) {
+        open_group_ = true;
+        command.span.end = pos_;
+        return command;
+    }
     command.span.end = expect_keyword("}");
     return command;
 }
@@ -2328,6 +2334,9 @@ bool CompletenessCheck::complete(std::string_view text, const GrammarRules& rule
             return result;
         }
         return stays;
+    }
+    if (parser.open_group_) {
+        return false;
     }
     if (parser.open_here_document_) {
         if (!parser.open_bodies_.empty() && !text.empty() && text.back() == '\n') {

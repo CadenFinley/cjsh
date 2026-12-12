@@ -315,30 +315,21 @@ int ShellScriptInterpreter::execute_subshell_body(cjsh::FunctionRef<int()> body,
 // invoke already expanded arguments with temporary positional parameters and a
 // function-local variable scope. return is consumed here rather than escaping as
 // an unwind request to the function's caller.
-int ShellScriptInterpreter::execute_function_call(const std::vector<std::string>& expanded_args) {
-    if (expanded_args.empty()) {
-        return set_last_status(0);
-    }
-
-    auto function_it = functions.find(expanded_args[0]);
-    if (function_it == functions.end()) {
-        return set_last_status(127);
-    }
-
+int ShellScriptInterpreter::execute_function_call(
+    function_evaluator::FunctionMap::const_iterator function, std::vector<std::string> parameters) {
     // stop runaway recursion before it overflows the stack, as zsh's FUNCNEST does.
     if (cjsh_env::stack_nearly_exhausted()) {
-        throw std::runtime_error(expanded_args[0] + ": maximum nesting depth exceeded");
+        throw std::runtime_error(function->first + ": maximum nesting depth exceeded");
     }
 
     // keep the active definition alive if the body unsets or redefines itself.
-    const auto function_definition = function_it->second;
+    const auto function_definition = function->second;
 
     variable_manager.push_scope();
 
     int exit_code;
     {
-        flags::ScopedPositionalParameters positional_params(
-            {expanded_args.begin() + 1, expanded_args.end()});
+        flags::ScopedPositionalParameters positional_params(std::move(parameters));
         exit_code =
             execute_tree_list(*function_definition->tree_list, *function_definition->tree_source, 0,
                               function_definition->tree_line);
@@ -363,7 +354,7 @@ int ShellScriptInterpreter::invoke_function(const std::vector<std::string>& args
         return set_last_status(127);
     }
 
-    return execute_function_call(args);
+    return execute_function_call(it, {args.begin() + 1, args.end()});
 }
 
 int ShellScriptInterpreter::assign_array_values(const std::string& name,
@@ -468,11 +459,12 @@ int ShellScriptInterpreter::dispatch_arguments(Command command) {
             }
             return set_last_status(shell->execute_command(std::move(args)));
         }
-        if (resolves_to_function(program)) {
+        if (const auto function = resolve_function(program); function != functions.end()) {
             if (first != 0) {
                 return run_pipeline({std::move(command)});
             }
-            return execute_function_call(args);
+            args.erase(args.begin());
+            return execute_function_call(function, std::move(args));
         }
     }
 
@@ -744,8 +736,17 @@ bool ShellScriptInterpreter::has_function(const std::string& name) const {
     return function_evaluator::has_function(functions, name);
 }
 
+function_evaluator::FunctionMap::const_iterator ShellScriptInterpreter::resolve_function(
+    const std::string& name) const {
+    const auto it = functions.find(name);
+    if (it != functions.end() && config::is_posix_mode() && is_posix_special_builtin(name)) {
+        return functions.end();
+    }
+    return it;
+}
+
 bool ShellScriptInterpreter::resolves_to_function(const std::string& name) const {
-    return has_function(name) && !(config::is_posix_mode() && is_posix_special_builtin(name));
+    return resolve_function(name) != functions.end();
 }
 
 bool ShellScriptInterpreter::unset_function(const std::string& name) {
