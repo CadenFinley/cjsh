@@ -207,14 +207,33 @@ void determine_directory_target(const std::string& path, bool treat_as_directory
 }
 
 bool has_shebang_line(const std::filesystem::path& path) {
-    std::ifstream file(path, std::ios::in | std::ios::binary);
-    if (!file.is_open()) {
+    // A directory snapshot cannot detect an edit to an existing script.
+    struct CachedShebang {
+        cjsh_filesystem::FileSnapshot snapshot;
+        bool script;
+    };
+    static std::unordered_map<ino_t, CachedShebang> cache;
+    const auto snapshot = cjsh_filesystem::FileSnapshot::read(path);
+    if (snapshot.error != 0 || !S_ISREG(snapshot.info.st_mode) || snapshot.info.st_size < 2) {
         return false;
     }
+    const auto inode = snapshot.info.st_ino;
+    const auto found = cache.find(inode);
+    if (found != cache.end() && found->second.snapshot.can_reuse_cached_data(snapshot)) {
+        return found->second.script;
+    }
+
+    std::ifstream file(path, std::ios::in | std::ios::binary);
     char prefix[2];
-    (void)file.read(prefix, sizeof(prefix));
-    return file.gcount() == static_cast<std::streamsize>(sizeof(prefix)) && prefix[0] == '#' &&
-           prefix[1] == '!';
+    if (!file.read(prefix, sizeof(prefix))) {
+        return false;
+    }
+    const bool script = prefix[0] == '#' && prefix[1] == '!';
+    if (cache.size() >= 8192 && found == cache.end()) {
+        cache.erase(cache.begin());
+    }
+    cache[inode] = {snapshot, script};
+    return script;
 }
 
 struct CompletionEntry {

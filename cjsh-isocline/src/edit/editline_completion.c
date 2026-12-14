@@ -970,9 +970,6 @@ read_key:
             if (applied_here) {
                 completion_applied = true;
             }
-            if (!env->completion_auto_menu) {
-                edit_refresh_hint(env, eb);
-            }
             if (applied_here && env->complete_autotab) {
                 tty_code_pushback(env->tty, KEY_EVENT_AUTOTAB);
             }
@@ -1033,9 +1030,6 @@ read_key:
         bool applied_here = edit_complete(env, eb, selected);
         if (applied_here) {
             completion_applied = true;
-        }
-        if (!env->completion_auto_menu) {
-            edit_refresh_hint(env, eb);
         }
         if (applied_here && env->complete_autotab) {
             tty_code_pushback(env->tty, KEY_EVENT_AUTOTAB);
@@ -1109,6 +1103,10 @@ cleanup:
     edit_scrollbar_release(env, eb, &scrollbar);
     edit_menu_mouse_finish(env, eb, true, &menu_mouse_scroll_enabled, &menu_mouse_suspended,
                            &menu_mouse_focus_reporting_added);
+    eb->completion_menu_active = false;
+    if (completion_accepted && !env->completion_auto_menu) {
+        edit_refresh_hint(env, eb);
+    }
     completions_clear(env->completions);
     if (!completion_applied && hints_enabled) {
         bool input_changed = true;
@@ -1146,7 +1144,6 @@ cleanup:
         mem_free(eb->mem, saved_input);
     }
 
-    eb->completion_menu_active = false;
     eb->completion_menu_maximized = false;
     if (env->completion_auto_menu) {
         sbuf_clear(eb->extra);

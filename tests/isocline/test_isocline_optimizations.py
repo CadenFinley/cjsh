@@ -72,13 +72,16 @@ def main(binary: str) -> None:
         "external update",
     )
 
-    pty_tests.run_resize_case(
+    output = pty_tests.run_resize_case(
         binary, "completion_menu_width",
         [("send", b"x\t"), ("wait", "xb"),
          ("send", b"y"), ("wait", "xy-long-candidate"),
          ("resize", 80), ("wait", "xy-long-candidate-with-a-visible-ending")],
         initial_cols=32, return_after_actions=True,
     )
+    redraw = pty_tests.normalize_terminal_output(output).split("xy-long-candidate", 1)[0]
+    if redraw.count("pty> xy") != 1:
+        raise AssertionError(f"The editor must draw the filtered menu once. Output was {redraw!r}")
 
     timed_history_cases = [
         (

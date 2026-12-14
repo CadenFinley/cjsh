@@ -821,14 +821,17 @@ static void edit_refresh_hint(ic_env_t* env, editor_t* eb) {
     sbuf_clear(eb->hint_help);
     completions_clear(env->completions);
 
+    // The active menu regenerates candidates and redraws after each edit.
+    if (eb->completion_menu_active) {
+        return;
+    }
     if (eb->completion_auto_menu_visible) {
         sbuf_clear(eb->extra);
         eb->completion_auto_menu_visible = false;
     }
     if (env->completion_auto_menu) {
         // Shared search/palette menus temporarily disable undo while editing their query.
-        // Neither they nor an active completion menu should spawn a passive menu.
-        if (!eb->completion_menu_active && !eb->disable_undo) {
+        if (!eb->disable_undo) {
             edit_refresh_completion_auto_menu(env, eb, true);
         } else {
             edit_refresh(env, eb);

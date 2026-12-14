@@ -1148,9 +1148,14 @@ static bool test_directory_completion_refreshes_after_entry_creation() {
     config::completion_learning_enabled = false;
     (void)run_completion_generation("echo fresh-o", &cjsh_default_completer, 64);
     clear_generated_completions();
-    std::ofstream(root / "fresh-other").put('x');
+    std::ofstream(root / "fresh-other") << "#!/bin/sh\n";
     (void)run_completion_generation("echo fresh-o", &cjsh_default_completer, 64);
     const bool found_new_entry = generated_completions_include_replacement("fresh-other ");
+    (void)run_hint_generation("./fresh-o");
+    const bool found_script = generated_completions_include_replacement("fresh-other ");
+    std::ofstream(root / "fresh-other") << "xx/bin/sh\n";
+    (void)run_completion_generation("./fresh-o", &cjsh_default_completer, 64);
+    const bool kept_script = generated_completions_include_replacement("fresh-other ");
     clear_generated_completions();
     config::history_enabled = previous_history;
     config::completion_learning_enabled = previous_learning;
@@ -1160,6 +1165,8 @@ static bool test_directory_completion_refreshes_after_entry_creation() {
     fs::remove_all(root, ec);
     EXPECT_TRUE(found_new_entry, test_name,
                 "a repeated explicit completion should see a newly created matching entry");
+    EXPECT_TRUE(found_script && !kept_script, test_name,
+                "Tab must detect a change to the shebang of a file with the same size");
     return true;
 }
 
