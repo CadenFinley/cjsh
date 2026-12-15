@@ -70,8 +70,10 @@ List presets with `cmake --list-presets`.
 
 ## Local Verification
 
-Run `bash scripts/ci.sh` from the repository root to build and test the release preset, test the tooling, and run lint.
-Put LLVM 23's `clang-format` and `clang-tidy` on `PATH` before you run the script.
+Run `bash scripts/ci.sh` from the repository root for the release build, tooling tests, lint, and CTest.
+Use LLVM 23 on `PATH`. If `clang-tidy` is missing, the script checks Homebrew for `llvm@23`.
+For a new build, the script uses the pinned checkouts in the main worktree under `build/conformance/{oils,yash}` when both exist.
+Explicit conformance paths take precedence.
 
 Use CTest for all automated tests. Before opening a pull request, run the checks that match the scope of your change.
 For the full release tests, configure the pinned checkouts first. [Conformance test setup](tests/README.md#conformance-corpus-and-crash-matrix-tests)

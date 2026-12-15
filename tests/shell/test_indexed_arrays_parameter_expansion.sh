@@ -193,7 +193,8 @@ expect_output "negative index counts from the last occupied index" \
     'arr=([1]=one [5]=five); printf "%s:" "${arr[-1]}"; arr[-1]=last; printf "%s" "${arr[5]}"' \
     'five:last'
 
-expect_output "substring counts characters and supports a negative length" \
+utf8_locale=$(locale -a | awk 'tolower($0) ~ /^(en_us|c)\.utf-?8$/ { print; exit }')
+LC_ALL="${utf8_locale:-C.UTF-8}" expect_output "substring counts characters and supports a negative length" \
     'x=αβγδε; n=1; printf "%s|%s" "${x:n:2}" "${x:1:-1}"' \
     'βγ|βγδ'
 
