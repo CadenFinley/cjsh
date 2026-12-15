@@ -500,6 +500,64 @@ class BuildSystemConfigurationTests(unittest.TestCase):
                 f"Metadata key did not propagate to test target: {key}",
             )
 
+    @unittest.skipUnless(shutil.which("bash") and shutil.which("git"), "Local CI needs Bash and Git.")
+    def test_local_ci_finds_llvm_and_preserves_conformance_paths(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="cjsh ci ") as directory:
+            root = Path(directory).resolve()
+            main = root / "main"
+            work = root / "work"
+            main.mkdir()
+            subprocess.run(["git", "init", "-q", "--separate-git-dir", main / ".git", work],
+                           check=True)
+            (work / "scripts").mkdir()
+            shutil.copy(self.source_dir / "scripts/ci.sh", work / "scripts")
+            tools = root / "tools"
+            tools.mkdir()
+            for tool in ("dirname", "git", "grep"):
+                (tools / tool).symlink_to(shutil.which(tool))
+
+            def executable(path: Path, command: str) -> None:
+                path.write_text("#!/bin/sh\nset -eu\n" + command + "\n", encoding="utf-8")
+                path.chmod(0o755)
+
+            llvm = root / "llvm/bin"
+            llvm.mkdir(parents=True)
+            executable(tools / "brew", 'test "$*" = "--prefix llvm@23"\necho "$PWD/../llvm"')
+            for tool in ("clang-format", "clang-tidy"):
+                executable(llvm / tool, 'echo "LLVM version 23.0"')
+            (tools / "clang-format").symlink_to(llvm / "clang-format")
+
+            # Use the real release preset, then stop before the recursive build.
+            executable(tools / "cmake", 'test "$1" != --build || exit 42\n'
+                       'clang-tidy --version | grep -q "version 23[.]"\n'
+                       'PATH="$ORIGINAL_PATH" exec cmake -S "$SOURCE" -B build/release "$@"')
+            env = dict(os.environ, ORIGINAL_PATH=os.environ["PATH"], PATH=str(tools),
+                       SOURCE=str(self.source_dir.resolve()))
+            env.pop("CJSH_OILS_SPEC_DIR", None)
+            env.pop("CJSH_YASH_SRC_DIR", None)
+
+            def configure() -> dict[str, str]:
+                result = subprocess.run([shutil.which("bash"), "scripts/ci.sh"], cwd=work,
+                                        env=env, text=True, capture_output=True)
+                self.assertEqual(result.returncode, 42, result.stdout + result.stderr)
+                return parse_cmake_cache(work / "build/release/CMakeCache.txt")
+
+            oils = main / "build/conformance/oils"
+            oils.mkdir(parents=True)
+            cache = configure()
+            self.assertEqual(cache["CJSH_OILS_SPEC_DIR"], str(oils))
+            self.assertEqual(cache["CJSH_YASH_SRC_DIR"], "")
+
+            yash = oils.parent / "yash"
+            yash.mkdir()
+            executable(tools / "clang-tidy", 'echo "LLVM version 22.0"')
+            env["CJSH_OILS_SPEC_DIR"] = str(root / "custom oils")
+            cache = configure()
+            self.assertEqual(cache["CJSH_OILS_SPEC_DIR"], env["CJSH_OILS_SPEC_DIR"])
+            self.assertEqual(cache["CJSH_YASH_SRC_DIR"], str(yash))
+            del env["CJSH_OILS_SPEC_DIR"]
+            self.assertEqual(configure()["CJSH_OILS_SPEC_DIR"], str(root / "custom oils"))
+
     @unittest.skipUnless(os.name == "posix", "The external suites require POSIX.")
     def test_release_tests_fail_when_conformance_checkouts_are_missing(self) -> None:
         build_dir = self.configure_project(
