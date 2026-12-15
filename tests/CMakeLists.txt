@@ -412,6 +412,14 @@ if(Python3_Interpreter_FOUND)
                 $<TARGET_FILE:cjsh>
     )
 
+    # These suites require the control sequences that TERM=dumb disables.
+    set_tests_properties(
+        isocline_pty_integration_tests isocline_optimization_pty_tests
+        isocline_menu_scrollbar_tests isocline_input_scrollbar_tests
+        interactive_shutdown_hangup_tests
+        PROPERTIES ENVIRONMENT "TERM=xterm-256color"
+    )
+
     cjsh_add_test(
         NAME agent_mode_interactive_tests
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/core/test_agent_mode_interactive.py"
@@ -507,6 +515,9 @@ if(Python3_Interpreter_FOUND)
                 "${Python3_EXECUTABLE}"
                 "${CMAKE_CURRENT_SOURCE_DIR}/core/test_function_pipeline_job_control.py"
                 $<TARGET_FILE:cjsh> $<TARGET_FILE:fg_terminal_race_injector>
+        )
+        set_tests_properties(function_pipeline_job_control_tests PROPERTIES
+            ENVIRONMENT "TERM=xterm-256color"
         )
     endif()
 
