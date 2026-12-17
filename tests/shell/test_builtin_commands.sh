@@ -699,12 +699,16 @@ for setting in hint title-line auto-tab history-search-case history-tag-expansio
     multiline multiline-expand-on-submit inline-help menu-controls status-line status-line-under-menu \
     status-reporting mouse-clicking-status-line prompt-newline right-prompt-follow-cursor; do
     OUT=$("$CJSH_PATH" --no-config -c "
-        cjshopt $setting off >/dev/null && cjshopt $setting status &&
+        cjshopt $setting off >/dev/null &&
+        ! cjshopt $setting on extra 2>/dev/null &&
+        cjshopt $setting --help && cjshopt $setting status &&
         cjshopt $setting on >/dev/null && cjshopt $setting status
     ") || { fail_test "cjshopt $setting returned an error"; continue; }
     case "$OUT" in
-        *"currently disabled."'
-'*"currently enabled.") pass_test "cjshopt $setting reports both states" ;;
+        "Usage: $setting <on|off|status>
+"*"Current: disabled
+"*"currently disabled.
+"*"currently enabled.") pass_test "cjshopt $setting shows usage and reports both states" ;;
         *) fail_test "cjshopt $setting reported '$OUT'" ;;
     esac
 done
@@ -729,6 +733,22 @@ Completion case sensitivity disabled.' ]; then
     pass_test "cjshopt prints persistence hints only for applicable changes"
 else
     fail_test "cjshopt printed unexpected toggle output '$OUT'"
+fi
+
+if OUT=$("$CJSH_PATH" --no-config -c '
+    cjshopt inline-help off &&
+    cjshopt menu-controls status &&
+    cjshopt menu-controls on &&
+    cjshopt inline-help status
+' 2>&1) && [ "$OUT" = 'Inline help messages disabled.
+Add `cjshopt inline-help off` to your ~/.cjshrc to persist this change.
+Menu controls are currently disabled.
+Menu controls enabled.
+Add `cjshopt menu-controls on` to your ~/.cjshrc to persist this change.
+Inline help messages are currently enabled.' ]; then
+    pass_test "cjshopt menu aliases share state and keep their names in persistence hints"
+else
+    fail_test "cjshopt menu aliases reported '$OUT'"
 fi
 
 while IFS='|' read -r args diagnostic; do
