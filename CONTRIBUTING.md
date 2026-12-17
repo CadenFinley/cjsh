@@ -70,7 +70,7 @@ List presets with `cmake --list-presets`.
 
 ## Local Verification
 
-Run `bash scripts/ci.sh` from the repository root for the release build, tooling tests, lint, and CTest.
+Run `bash tests/ci.sh` from the repository root for the release build, tooling tests, lint, and CTest.
 The script checks `PATH` for `clang-format` and `clang-tidy` from LLVM 23. If necessary, it checks Homebrew for `llvm@23`.
 Set `CJSH_OILS_SPEC_DIR` or `CJSH_YASH_SRC_DIR` to override the corresponding CMake cache entry.
 For each remaining empty path, the script checks the main worktree for the pinned checkout under `build/conformance/{oils,yash}`.

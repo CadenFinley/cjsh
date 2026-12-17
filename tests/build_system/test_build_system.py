@@ -509,8 +509,8 @@ class BuildSystemConfigurationTests(unittest.TestCase):
             main.mkdir()
             subprocess.run(["git", "init", "-q", "--separate-git-dir", main / ".git", work],
                            check=True)
-            (work / "scripts").mkdir()
-            shutil.copy(self.source_dir / "scripts/ci.sh", work / "scripts")
+            (work / "tests").mkdir()
+            shutil.copy(self.source_dir / "tests/ci.sh", work / "tests")
             tools = root / "tools"
             tools.mkdir()
             for tool in ("dirname", "git", "grep"):
@@ -537,7 +537,7 @@ class BuildSystemConfigurationTests(unittest.TestCase):
             env.pop("CJSH_YASH_SRC_DIR", None)
 
             def configure() -> dict[str, str]:
-                result = subprocess.run([shutil.which("bash"), "scripts/ci.sh"], cwd=work,
+                result = subprocess.run([shutil.which("bash"), "tests/ci.sh"], cwd=work,
                                         env=env, text=True, capture_output=True)
                 self.assertEqual(result.returncode, 42, result.stdout + result.stderr)
                 return parse_cmake_cache(work / "build/release/CMakeCache.txt")
