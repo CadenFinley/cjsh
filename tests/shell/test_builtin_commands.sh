@@ -691,7 +691,7 @@ style_def builtin|expected 2 arguments
 style_def bogus red|unknown token type: bogus
 EOF
 
-for setting in history-search-case history-tag-expansion history-directory \
+for setting in hint title-line auto-tab history-search-case history-tag-expansion history-directory \
     history-directory-subdirs history-directory-parents completion-case completion-spell \
     completion-spell-enter completion-learning completion-auto-menu completion-click-accept \
     smart-cd script-extension-interpreter scrollbars line-numbers-continuation \
@@ -699,15 +699,57 @@ for setting in history-search-case history-tag-expansion history-directory \
     multiline multiline-expand-on-submit inline-help menu-controls status-line status-line-under-menu \
     status-reporting mouse-clicking-status-line prompt-newline right-prompt-follow-cursor; do
     OUT=$("$CJSH_PATH" --no-config -c "
-        cjshopt $setting off >/dev/null && cjshopt $setting status &&
+        cjshopt $setting off >/dev/null &&
+        ! cjshopt $setting on extra 2>/dev/null &&
+        cjshopt $setting --help && cjshopt $setting status &&
         cjshopt $setting on >/dev/null && cjshopt $setting status
     ") || { fail_test "cjshopt $setting returned an error"; continue; }
     case "$OUT" in
-        *"currently disabled."'
-'*"currently enabled.") pass_test "cjshopt $setting reports both states" ;;
+        "Usage: $setting <on|off|status>
+"*"Current: disabled
+"*"currently disabled.
+"*"currently enabled.") pass_test "cjshopt $setting shows usage and reports both states" ;;
         *) fail_test "cjshopt $setting reported '$OUT'" ;;
     esac
 done
+
+if OUT=$("$CJSH_PATH" --no-config -c '
+    cjshopt hint status &&
+    cjshopt hint --disable &&
+    cjshopt hint 0 &&
+    cjshopt hint --status &&
+    cjshopt hint TRUE &&
+    cjshopt hint 1 &&
+    cjshopt completion-case --case-sensitive &&
+    cjshopt completion-case --case-insensitive
+' 2>&1) && [ "$OUT" = 'Inline hints are currently enabled.
+Inline hints disabled.
+Add `cjshopt hint off` to your ~/.cjshrc to persist this change.
+Inline hints are currently disabled.
+Inline hints enabled.
+Add `cjshopt hint on` to your ~/.cjshrc to persist this change.
+Completion case sensitivity enabled.
+Completion case sensitivity disabled.' ]; then
+    pass_test "cjshopt prints persistence hints only for applicable changes"
+else
+    fail_test "cjshopt printed unexpected toggle output '$OUT'"
+fi
+
+if OUT=$("$CJSH_PATH" --no-config -c '
+    cjshopt inline-help off &&
+    cjshopt menu-controls status &&
+    cjshopt menu-controls on &&
+    cjshopt inline-help status
+' 2>&1) && [ "$OUT" = 'Inline help messages disabled.
+Add `cjshopt inline-help off` to your ~/.cjshrc to persist this change.
+Menu controls are currently disabled.
+Menu controls enabled.
+Add `cjshopt menu-controls on` to your ~/.cjshrc to persist this change.
+Inline help messages are currently enabled.' ]; then
+    pass_test "cjshopt menu aliases share state and keep their names in persistence hints"
+else
+    fail_test "cjshopt menu aliases reported '$OUT'"
+fi
 
 while IFS='|' read -r args diagnostic; do
     if OUT=$("$CJSH_PATH" --no-config -c "cjsh-widget $args" 2>&1); then
@@ -758,6 +800,9 @@ history-preview|off|history-preview is set to off.
 completion-preview|2|completion-preview is set to 2.
 completion-case|case-sensitive|Completion case sensitivity is currently enabled.
 completion-case|case-insensitive|Completion case sensitivity is currently disabled.
+history-search-case|--case-insensitive|History search case sensitivity is currently disabled.
+history-search-case|case-sensitive|History search case sensitivity is currently enabled.
+completion-spell|--spell|Completion spell correction is currently enabled.
 line-numbers|relative|enabled (relative numbering).
 line-numbers|absolute|enabled (absolute numbering).
 line-numbers|off|Line numbers are currently disabled.
@@ -827,7 +872,10 @@ multiline-start-lines|Missing line count
 multiline-bottom-lines -1|expected a non-negative integer
 multiline-bottom-lines|Missing line count
 exit-confirmation invalid|Unknown option
+auto-tab|Missing option argument
 auto-tab on extra|Too many arguments provided
+auto-tab --spell|Unknown option '--spell'
+completion-spell invalid|Usage: completion-spell <on|off|status>
 idle-timeout -1|Timeout must be a positive whole number
 idle-timeout|Missing timeout value
 prompt-refresh -1|Interval must be a positive whole number
