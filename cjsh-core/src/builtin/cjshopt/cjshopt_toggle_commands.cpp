@@ -43,9 +43,9 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
-#include "cjsh_completions.h"
 #include "error_out.h"
 #include "interpreter.h"
 #include "isocline/isocline.h"
@@ -64,17 +64,9 @@ enum class ToggleRequest : std::uint8_t {
     Status
 };
 
-struct ToggleCommandConfig {
-    std::string command_name;
-    std::vector<std::string> usage_lines;
-    std::function<bool()> get_current;
-    std::function<void(bool)> set_state;
-    std::string status_label;
-    bool status_label_is_plural = false;
-    std::optional<std::string> persist_template;
-    std::vector<std::string> true_synonyms;
-    std::vector<std::string> false_synonyms;
-};
+constexpr const char* kOn = "on";
+constexpr const char* kOff = "off";
+constexpr const char* kStatus = "status";
 
 std::optional<int> handle_option_help_or_invalid_args(
     const std::vector<std::string>& args, std::string_view command, const char* missing_message,
@@ -108,7 +100,7 @@ bool matches_token(const std::string& value, std::initializer_list<const char*> 
 }
 
 bool is_status_query(const std::string& option) {
-    return option == "status" || option == "--status";
+    return option == kStatus || option == "--status";
 }
 
 template <typename PrintStatus>
@@ -183,45 +175,25 @@ std::optional<ToggleRequest> parse_toggle_request(const ToggleCommandConfig& con
     if (is_status_query(normalized)) {
         return ToggleRequest::Status;
     }
-    if (matches_token(normalized, {"on", "enable", "enabled", "true", "1", "--enable"})) {
+    if (matches_token(normalized, {kOn, "enable", "enabled", "true", "1", "--enable"})) {
         return ToggleRequest::Enable;
     }
-    if (matches_token(normalized, {"off", "disable", "disabled", "false", "0", "--disable"})) {
+    if (matches_token(normalized, {kOff, "disable", "disabled", "false", "0", "--disable"})) {
         return ToggleRequest::Disable;
     }
 
-    if (std::any_of(config.true_synonyms.begin(), config.true_synonyms.end(),
-                    [&](const std::string& token) { return normalized == token; })) {
+    std::string_view alias = normalized;
+    if (alias.substr(0, 2) == "--") {
+        alias.remove_prefix(2);
+    }
+    if (config.on_alias && alias == config.on_alias) {
         return ToggleRequest::Enable;
     }
-    if (std::any_of(config.false_synonyms.begin(), config.false_synonyms.end(),
-                    [&](const std::string& token) { return normalized == token; })) {
+    if (config.off_alias && alias == config.off_alias) {
         return ToggleRequest::Disable;
     }
 
     return std::nullopt;
-}
-
-std::string format_persist_message(const ToggleCommandConfig& config, bool enable) {
-    if (!config.persist_template) {
-        return {};
-    }
-
-    std::string result = *config.persist_template;
-    const std::string state_word = enable ? "on" : "off";
-
-    auto replace_all = [](std::string* target, const std::string& from, const std::string& to) {
-        size_t position = 0;
-        while ((position = target->find(from, position)) != std::string::npos) {
-            (void)target->replace(position, from.size(), to);
-            position += to.size();
-        }
-    };
-
-    replace_all(&result, "{command}", config.command_name);
-    replace_all(&result, "{state}", state_word);
-
-    return result;
 }
 
 std::string describe_status_hint_mode(ic_status_hint_mode_t mode) {
@@ -319,9 +291,12 @@ void apply_effective_status_hint_mode() {
     }
 }
 
-int handle_toggle_command(const ToggleCommandConfig& config, const std::vector<std::string>& args) {
+int handle_toggle_command(const ToggleCommandConfig& config,
+                          const std::vector<std::string>& usage_lines,
+                          const std::vector<std::string>& args) {
+    const std::string& command = args.front();
     if (auto result = handle_option_help_or_invalid_args(
-            args, config.command_name, "Missing option argument", config.usage_lines, [&config] {
+            args, command, "Missing option argument", usage_lines, [&config] {
                 std::cout << "Current: " << (config.get_current() ? "enabled" : "disabled") << '\n';
             })) {
         return *result;
@@ -332,8 +307,8 @@ int handle_toggle_command(const ToggleCommandConfig& config, const std::vector<s
 
     auto request = parse_toggle_request(config, normalized);
     if (!request.has_value()) {
-        print_error({ErrorType::INVALID_ARGUMENT, config.command_name,
-                     "Unknown option '" + option + "'", config.usage_lines});
+        print_error(
+            {ErrorType::INVALID_ARGUMENT, command, "Unknown option '" + option + "'", usage_lines});
         return 1;
     }
 
@@ -357,9 +332,9 @@ int handle_toggle_command(const ToggleCommandConfig& config, const std::vector<s
 
     if (!cjsh_env::startup_active()) {
         std::cout << config.status_label << ' ' << (enable ? "enabled" : "disabled") << ".\n";
-        const std::string extra = format_persist_message(config, enable);
-        if (!extra.empty()) {
-            std::cout << extra;
+        if (config.persist) {
+            std::cout << "Add `cjshopt " << command << ' ' << (enable ? kOn : kOff)
+                      << "` to your ~/.cjshrc to persist this change.\n";
         }
     }
 
@@ -367,198 +342,44 @@ int handle_toggle_command(const ToggleCommandConfig& config, const std::vector<s
 }
 }  // namespace
 
-int current_line_number_highlight_command(const std::vector<std::string>& args) {
-    static const std::vector<std::string> usage_lines = {
-        cjshopt_subcommand_usage("current-line-number-highlight"), "Examples:",
-        "  current-line-number-highlight on      Enable highlighting of the current line number",
-        "  current-line-number-highlight off     Disable highlighting of the current line number",
-        "  current-line-number-highlight status  Show the current setting"};
-
-    static const ToggleCommandConfig config{
-        "current-line-number-highlight",
-        usage_lines,
-        [] { return ic_current_line_number_highlight_is_enabled(); },
-        [](bool enable) { (void)ic_enable_current_line_number_highlight(enable); },
-        "Current line number highlighting",
-        false,
-        "Add `cjshopt {command} {state}` to your ~/.cjshrc to persist this change.\n",
-        {},
-        {}};
-
-    return handle_toggle_command(config, args);
+void set_status_line_enabled(bool enable) {
+    config::status_line_enabled = enable;
+    apply_effective_status_hint_mode();
 }
 
-int completion_case_command(const std::vector<std::string>& args) {
-    static const std::vector<std::string> usage_lines = {
-        cjshopt_subcommand_usage("completion-case"),
-        "Examples:", "  completion-case on       Enable case sensitive completions",
-        "  completion-case off      Use case insensitive completions",
-        "  completion-case status   Show the current setting"};
+CjshoptSubcommandDescriptor cjshopt_toggle(const char* name, const char* section, size_t help_order,
+                                           ToggleHelp help, ToggleCommandConfig config,
+                                           std::optional<ToggleExamples> examples,
+                                           std::vector<std::string> details) {
+    static const std::string arguments = std::string("<") + kOn + "|" + kOff + "|" + kStatus + ">";
+    details.insert(details.begin(), "Usage: " + std::string(name) + " " + arguments);
+    if (examples) {
+        details.emplace_back("Examples:");
+        auto add_example = [&](std::string option, const char* text) {
+            option.resize(examples->width, ' ');
+            details.push_back("  " + std::string(name) + " " + option + text);
+        };
+        add_example(kOn, examples->on ? examples->on : help.on);
+        add_example(kOff, examples->off ? examples->off : help.off);
+        add_example(kStatus, "Show the current setting");
+    }
 
-    static const ToggleCommandConfig config{
-        "completion-case",
-        usage_lines,
-        [] { return is_completion_case_sensitive(); },
-        [](bool enable) { set_completion_case_sensitive(enable); },
-        "Completion case sensitivity",
-        false,
-        std::nullopt,
-        {"case-sensitive", "--case-sensitive"},
-        {"case-insensitive", "--case-insensitive"}};
-
-    return handle_toggle_command(config, args);
-}
-
-int history_search_case_command(const std::vector<std::string>& args) {
-    static const std::vector<std::string> usage_lines = {
-        cjshopt_subcommand_usage("history-search-case"), "Examples:",
-        "  history-search-case on       Require exact case matches in fuzzy history search",
-        "  history-search-case off      Match history entries case insensitively",
-        "  history-search-case status   Show the current setting"};
-
-    static const ToggleCommandConfig config{
-        "history-search-case",
-        usage_lines,
-        [] { return ic_history_fuzzy_search_is_case_sensitive(); },
-        [](bool enable) { (void)ic_enable_history_fuzzy_case_sensitive(enable); },
-        "History search case sensitivity",
-        false,
-        "Add `cjshopt {command} {state}` to your ~/.cjshrc to persist this change.\n",
-        {"case-sensitive", "--case-sensitive"},
-        {"case-insensitive", "--case-insensitive"}};
-
-    return handle_toggle_command(config, args);
+    return {name,
+            [config = std::move(config),
+             usage = std::move(details)](const std::vector<std::string>& args) {
+                return handle_toggle_command(config, usage, args);
+            },
+            section,
+            help_order,
+            {{arguments.c_str(), {help.description}}},
+            help.summary,
+            help.value_summary,
+            {{kOn, help.on}, {kOff, help.off}, {kStatus, "Show current setting"}}};
 }
 
 int history_preview_command(const std::vector<std::string>& args) {
     return preview_lines_command(args, "history-preview", ic_get_history_preview_lines,
                                  ic_set_history_preview_lines);
-}
-
-int history_tag_expansion_command(const std::vector<std::string>& args) {
-    static const ToggleCommandConfig config{
-        "history-tag-expansion",
-        {cjshopt_subcommand_usage("history-tag-expansion")},
-        ic_history_tag_expansion_is_enabled,
-        [](bool enable) { (void)ic_enable_history_tag_expansion(enable); },
-        "History tag expansion",
-        false,
-        "Add `cjshopt {command} {state}` to your ~/.cjshrc to persist this change.\n",
-        {},
-        {}};
-    return handle_toggle_command(config, args);
-}
-
-int history_directory_command(const std::vector<std::string>& args) {
-    static const ToggleCommandConfig config{
-        "history-directory",
-        {cjshopt_subcommand_usage("history-directory"),
-         "Scope interactive history recall to the current directory.",
-         "Default: off. Add cjshopt history-directory on to ~/.cjshrc to persist."},
-        [] { return ic_history_directory_is_enabled(); },
-        [](bool enable) { (void)ic_enable_history_directory(enable); },
-        "Directory-aware history",
-        false,
-        "Add `cjshopt {command} {state}` to your ~/.cjshrc to persist this change.\n",
-        {},
-        {}};
-    return handle_toggle_command(config, args);
-}
-
-int history_directory_subdirs_command(const std::vector<std::string>& args) {
-    static const ToggleCommandConfig config{
-        "history-directory-subdirs",
-        {cjshopt_subcommand_usage("history-directory-subdirs"),
-         "Include commands from nested directories when directory-aware history is enabled.",
-         "Default: off. Add cjshopt history-directory-subdirs on to ~/.cjshrc to persist."},
-        [] { return ic_history_directory_subdirs_is_enabled(); },
-        [](bool enable) { (void)ic_enable_history_directory_subdirs(enable); },
-        "History nested directories",
-        false,
-        "Add `cjshopt {command} {state}` to your ~/.cjshrc to persist this change.\n",
-        {},
-        {}};
-    return handle_toggle_command(config, args);
-}
-
-int history_directory_parents_command(const std::vector<std::string>& args) {
-    static const ToggleCommandConfig config{
-        "history-directory-parents",
-        {cjshopt_subcommand_usage("history-directory-parents"),
-         "Include commands from all ancestor directories up to / when directory-aware history is "
-         "enabled.",
-         "Default: off. Add cjshopt history-directory-parents on to ~/.cjshrc to persist."},
-        [] { return ic_history_directory_parents_is_enabled(); },
-        [](bool enable) { (void)ic_enable_history_directory_parents(enable); },
-        "History parent directories",
-        false,
-        "Add `cjshopt {command} {state}` to your ~/.cjshrc to persist this change.\n",
-        {},
-        {}};
-    return handle_toggle_command(config, args);
-}
-
-int completion_spell_command(const std::vector<std::string>& args) {
-    static const std::vector<std::string> usage_lines = {
-        cjshopt_subcommand_usage("completion-spell"),
-        "Examples:", "  completion-spell on      Enable spell correction in completions",
-        "  completion-spell off     Disable spell correction in completions",
-        "  completion-spell status  Show the current setting"};
-
-    static const ToggleCommandConfig config{
-        "completion-spell",
-        usage_lines,
-        [] { return is_completion_spell_correction_enabled(); },
-        [](bool enable) { set_completion_spell_correction_enabled(enable); },
-        "Completion spell correction",
-        false,
-        "Add `cjshopt {command} {state}` to your ~/.cjshrc to persist this change.\n",
-        {"spell", "--spell"},
-        {}};
-
-    return handle_toggle_command(config, args);
-}
-
-int completion_spell_enter_command(const std::vector<std::string>& args) {
-    static const std::vector<std::string> usage_lines = {
-        cjshopt_subcommand_usage("completion-spell-enter"), "Examples:",
-        "  completion-spell-enter on      Auto-apply a single spell correction when pressing Enter",
-        "  completion-spell-enter off     Submit input as typed when pressing Enter",
-        "  completion-spell-enter status  Show the current setting"};
-
-    static const ToggleCommandConfig config{
-        "completion-spell-enter",
-        usage_lines,
-        [] { return is_completion_spell_correction_on_enter_enabled(); },
-        [](bool enable) { set_completion_spell_correction_on_enter_enabled(enable); },
-        "Enter spell correction",
-        false,
-        "Add `cjshopt {command} {state}` to your ~/.cjshrc to persist this change.\n",
-        {},
-        {}};
-
-    return handle_toggle_command(config, args);
-}
-
-int completion_learning_command(const std::vector<std::string>& args) {
-    static const std::vector<std::string> usage_lines = {
-        cjshopt_subcommand_usage("completion-learning"), "Examples:",
-        "  completion-learning on      Allow cjsh to learn completions as you use commands",
-        "  completion-learning off     Only use cached completions (run generate-completions)",
-        "  completion-learning status  Show the current setting"};
-
-    static const ToggleCommandConfig config{
-        "completion-learning",
-        usage_lines,
-        [] { return config::completion_learning_enabled; },
-        [](bool enable) { config::completion_learning_enabled = enable; },
-        "Completion learning",
-        false,
-        "Add `cjshopt {command} {state}` to your ~/.cjshrc to persist this change.\n",
-        {},
-        {}};
-
-    return handle_toggle_command(config, args);
 }
 
 int exit_confirmation_command(const std::vector<std::string>& args) {
@@ -649,27 +470,6 @@ int exit_confirmation_command(const std::vector<std::string>& args) {
     return 0;
 }
 
-int smart_cd_command(const std::vector<std::string>& args) {
-    static const std::vector<std::string> usage_lines = {
-        cjshopt_subcommand_usage("smart-cd"),
-        "Examples:", "  smart-cd on      Enable interactive cd suggestions",
-        "  smart-cd off     Disable interactive cd suggestions",
-        "  smart-cd status  Show the current setting"};
-
-    static const ToggleCommandConfig config{
-        "smart-cd",
-        usage_lines,
-        [] { return config::smart_cd_enabled; },
-        [](bool enable) { config::smart_cd_enabled = enable; },
-        "Smart cd",
-        false,
-        "Add `cjshopt {command} {state}` to your ~/.cjshrc to persist this change.\n",
-        {},
-        {}};
-
-    return handle_toggle_command(config, args);
-}
-
 int dialect_command(const std::vector<std::string>& args) {
     if (args.size() == 1 || (args.size() == 2 && (args[1] == "status" || args[1] == "--status"))) {
         std::cout << config::shell_dialect_name() << '\n';
@@ -686,27 +486,6 @@ int dialect_command(const std::vector<std::string>& args) {
                  "invalid dialect",
                  {"Usage: cjshopt dialect <cjsh|posix|status>"}});
     return 2;
-}
-
-int script_extension_interpreter_command(const std::vector<std::string>& args) {
-    static const std::vector<std::string> usage_lines = {
-        cjshopt_subcommand_usage("script-extension-interpreter"),
-        "Examples:", "  script-extension-interpreter on      Enable extension-based script runners",
-        "  script-extension-interpreter off     Disable extension-based script runners",
-        "  script-extension-interpreter status  Show the current setting"};
-
-    static const ToggleCommandConfig config{
-        "script-extension-interpreter",
-        usage_lines,
-        [] { return config::script_extension_interpreter_enabled; },
-        [](bool enable) { config::script_extension_interpreter_enabled = enable; },
-        "Script extension interpreter",
-        false,
-        "Add `cjshopt {command} {state}` to your ~/.cjshrc to persist this change.\n",
-        {},
-        {}};
-
-    return handle_toggle_command(config, args);
 }
 
 int line_numbers_command(const std::vector<std::string>& args) {
@@ -811,49 +590,6 @@ int line_numbers_command(const std::vector<std::string>& args) {
     }
 
     return 0;
-}
-
-int line_numbers_continuation_command(const std::vector<std::string>& args) {
-    static const std::vector<std::string> usage_lines = {
-        cjshopt_subcommand_usage("line-numbers-continuation"), "Examples:",
-        "  line-numbers-continuation on       Keep line numbers when a continuation prompt is set",
-        "  line-numbers-continuation off      Hide line numbers whenever a continuation prompt is "
-        "set",
-        "  line-numbers-continuation status   Show the current setting"};
-
-    static const ToggleCommandConfig config{
-        "line-numbers-continuation",
-        usage_lines,
-        [] { return ic_line_numbers_with_continuation_prompt_are_enabled(); },
-        [](bool enable) { (void)ic_enable_line_numbers_with_continuation_prompt(enable); },
-        "Line numbers with continuation prompts",
-        false,
-        "Add `cjshopt {command} {state}` to your ~/.cjshrc to persist this change.\n",
-        {},
-        {}};
-
-    return handle_toggle_command(config, args);
-}
-
-int line_numbers_replace_prompt_command(const std::vector<std::string>& args) {
-    static const std::vector<std::string> usage_lines = {
-        cjshopt_subcommand_usage("line-numbers-replace-prompt"), "Examples:",
-        "  line-numbers-replace-prompt on      Replace the final prompt line with line numbers",
-        "  line-numbers-replace-prompt off     Keep the final prompt line visible",
-        "  line-numbers-replace-prompt status  Show the current setting"};
-
-    static const ToggleCommandConfig config{
-        "line-numbers-replace-prompt",
-        usage_lines,
-        [] { return ic_line_number_prompt_replacement_is_enabled(); },
-        [](bool enable) { (void)ic_enable_line_number_prompt_replacement(enable); },
-        "Line number prompt replacement",
-        false,
-        "Add `cjshopt {command} {state}` to your ~/.cjshrc to persist this change.\n",
-        {},
-        {}};
-
-    return handle_toggle_command(config, args);
 }
 
 int hint_delay_command(const std::vector<std::string>& args) {
@@ -1137,20 +873,6 @@ int multiline_max_lines_command(const std::vector<std::string>& args) {
                              usage_lines);
 }
 
-int multiline_expand_on_submit_command(const std::vector<std::string>& args) {
-    static const ToggleCommandConfig config{
-        "multiline-expand-on-submit",
-        {cjshopt_subcommand_usage("multiline-expand-on-submit")},
-        ic_multiline_expand_on_submit_is_enabled,
-        [](bool enable) { (void)ic_enable_multiline_expand_on_submit(enable); },
-        "Full command display on submission",
-        false,
-        "Add `cjshopt {command} {state}` to your ~/.cjshrc to persist this change.\n",
-        {},
-        {}};
-    return handle_toggle_command(config, args);
-}
-
 int completion_menu_max_lines_command(const std::vector<std::string>& args) {
     static const std::vector<std::string> usage_lines = {
         cjshopt_subcommand_usage("completion-menu-max-lines"),
@@ -1253,48 +975,6 @@ int completion_preview_command(const std::vector<std::string>& args) {
                                  ic_set_completion_preview_lines);
 }
 
-int completion_auto_menu_command(const std::vector<std::string>& args) {
-    static const std::vector<std::string> usage_lines = {
-        cjshopt_subcommand_usage("completion-auto-menu"),
-        "Examples:", "  completion-auto-menu on      Show completions while typing; Tab activates",
-        "  completion-auto-menu off     Open completions only on request (default)",
-        "  completion-auto-menu status  Show the current setting"};
-
-    static const ToggleCommandConfig config{
-        "completion-auto-menu",
-        usage_lines,
-        [] { return ic_completion_auto_menu_is_enabled(); },
-        [](bool enable) { (void)ic_enable_completion_auto_menu(enable); },
-        "Automatic completion menu",
-        false,
-        "Add `cjshopt {command} {state}` to your ~/.cjshrc to persist this change.\n",
-        {},
-        {}};
-
-    return handle_toggle_command(config, args);
-}
-
-int completion_click_accept_command(const std::vector<std::string>& args) {
-    static const std::vector<std::string> usage_lines = {
-        cjshopt_subcommand_usage("completion-click-accept"),
-        "Examples:", "  completion-click-accept on       Always accept completions when clicked",
-        "  completion-click-accept off      Click selects completions without accepting",
-        "  completion-click-accept status   Show the current setting"};
-
-    static const ToggleCommandConfig config{
-        "completion-click-accept",
-        usage_lines,
-        [] { return ic_completion_click_accept_is_enabled(); },
-        [](bool enable) { (void)ic_enable_completion_click_accept(enable); },
-        "Completion click-to-accept",
-        false,
-        "Add `cjshopt {command} {state}` to your ~/.cjshrc to persist this change.\n",
-        {},
-        {}};
-
-    return handle_toggle_command(config, args);
-}
-
 int menu_highlighting_command(const std::vector<std::string>& args) {
     static const std::vector<std::string> usage_lines = {
         cjshopt_subcommand_usage("menu-highlighting"),
@@ -1346,44 +1026,6 @@ int menu_highlighting_command(const std::vector<std::string>& args) {
     return 0;
 }
 
-int scrollbars_command(const std::vector<std::string>& args) {
-    static const ToggleCommandConfig config{
-        "scrollbars",
-        {cjshopt_subcommand_usage("scrollbars"),
-         "Examples:", "  scrollbars on      Show input and menu scrollbars",
-         "  scrollbars off     Hide input and menu scrollbars",
-         "  scrollbars status  Show the current setting"},
-        [] { return ic_scrollbars_are_enabled(); },
-        [](bool enable) { (void)ic_enable_scrollbars(enable); },
-        "Scrollbars",
-        true,
-        "Add `cjshopt {command} {state}` to your ~/.cjshrc to persist this change.\n",
-        {},
-        {}};
-    return handle_toggle_command(config, args);
-}
-
-int visible_whitespace_command(const std::vector<std::string>& args) {
-    static const std::vector<std::string> usage_lines = {
-        cjshopt_subcommand_usage("visible-whitespace"),
-        "Examples:", "  visible-whitespace on      Show whitespace characters while editing",
-        "  visible-whitespace off     Hide whitespace characters while editing",
-        "  visible-whitespace status  Show the current setting"};
-
-    static const ToggleCommandConfig config{
-        "visible-whitespace",
-        usage_lines,
-        [] { return ic_visible_whitespace_is_enabled(); },
-        [](bool enable) { (void)ic_enable_visible_whitespace(enable); },
-        "Visible whitespace characters",
-        true,
-        "Add `cjshopt {command} {state}` to your ~/.cjshrc to persist this change.\n",
-        {},
-        {}};
-
-    return handle_toggle_command(config, args);
-}
-
 int line_wrap_marker_command(const std::vector<std::string>& args) {
     static const std::vector<std::string> usage_lines = {
         cjshopt_subcommand_usage("line-wrap-marker"),
@@ -1419,103 +1061,6 @@ int line_wrap_marker_command(const std::vector<std::string>& args) {
         }
     }
     return 0;
-}
-
-int hint_command(const std::vector<std::string>& args) {
-    static const std::vector<std::string> usage_lines = {
-        cjshopt_subcommand_usage("hint"), "Examples:", "  hint on      Enable inline hints",
-        "  hint off     Disable inline hints", "  hint status  Show the current setting"};
-
-    static const ToggleCommandConfig config{
-        "hint",
-        usage_lines,
-        [] { return ic_hint_is_enabled(); },
-        [](bool enable) { (void)ic_enable_hint(enable); },
-        "Inline hints",
-        true,
-        "Add `cjshopt {command} {state}` to your ~/.cjshrc to persist this change.\n",
-        {},
-        {}};
-
-    return handle_toggle_command(config, args);
-}
-
-int multiline_indent_command(const std::vector<std::string>& args) {
-    static const std::vector<std::string> usage_lines = {
-        cjshopt_subcommand_usage("multiline-indent"),
-        "Examples:", "  multiline-indent on      Enable automatic indentation in multiline",
-        "  multiline-indent off     Disable automatic indentation in multiline",
-        "  multiline-indent status  Show the current setting"};
-
-    static const ToggleCommandConfig config{
-        "multiline-indent",
-        usage_lines,
-        [] { return ic_multiline_indent_is_enabled(); },
-        [](bool enable) { (void)ic_enable_multiline_indent(enable); },
-        "Multiline auto-indent",
-        false,
-        "Add `cjshopt {command} {state}` to your ~/.cjshrc to persist this change.\n",
-        {},
-        {}};
-
-    return handle_toggle_command(config, args);
-}
-
-int multiline_command(const std::vector<std::string>& args) {
-    static const std::vector<std::string> usage_lines = {
-        cjshopt_subcommand_usage("multiline"),
-        "Examples:", "  multiline on      Enable multiline input",
-        "  multiline off     Disable multiline input",
-        "  multiline status  Show the current setting"};
-
-    static const ToggleCommandConfig config{
-        "multiline",
-        usage_lines,
-        [] { return ic_multiline_is_enabled(); },
-        [](bool enable) { (void)ic_enable_multiline(enable); },
-        "Multiline input",
-        false,
-        "Add `cjshopt {command} {state}` to your ~/.cjshrc to persist this change.\n",
-        {},
-        {}};
-
-    return handle_toggle_command(config, args);
-}
-
-int inline_help_command(const std::vector<std::string>& args) {
-    static const std::vector<std::string> usage_lines = {
-        cjshopt_subcommand_usage("inline-help"),
-        "Examples:", "  inline-help on      Enable inline help messages",
-        "  inline-help off     Disable inline help messages",
-        "  inline-help status  Show the current setting"};
-
-    static const ToggleCommandConfig config{
-        "inline-help",
-        usage_lines,
-        [] { return ic_inline_help_is_enabled(); },
-        [](bool enable) { (void)ic_enable_inline_help(enable); },
-        "Inline help messages",
-        true,
-        "Add `cjshopt {command} {state}` to your ~/.cjshrc to persist this change.\n",
-        {},
-        {}};
-
-    return handle_toggle_command(config, args);
-}
-
-int menu_controls_command(const std::vector<std::string>& args) {
-    static const ToggleCommandConfig config{
-        "menu-controls",
-        {cjshopt_subcommand_usage("menu-controls")},
-        ic_menu_controls_are_enabled,
-        [](bool enable) { (void)ic_enable_menu_controls(enable); },
-        "Menu controls",
-        true,
-        "Add `cjshopt {command} {state}` to your ~/.cjshrc to persist this change.\n",
-        {},
-        {}};
-
-    return handle_toggle_command(config, args);
 }
 
 int status_hints_command(const std::vector<std::string>& args) {
@@ -1633,81 +1178,6 @@ int status_hints_command(const std::vector<std::string>& args) {
     }
 
     return 0;
-}
-
-int title_line_command(const std::vector<std::string>& args) {
-    static const ToggleCommandConfig config{
-        "title-line",
-        {cjshopt_subcommand_usage("title-line")},
-        [] { return config::show_title_line; },
-        [](bool enable) { config::show_title_line = enable; },
-        "Startup title line",
-        false,
-        "Add `cjshopt {command} {state}` to your ~/.cjshrc to persist this change.\n",
-        {},
-        {}};
-
-    return handle_toggle_command(config, args);
-}
-
-int status_line_command(const std::vector<std::string>& args) {
-    static const std::vector<std::string> usage_lines = {
-        cjshopt_subcommand_usage("status-line"),
-        "Examples:", "  status-line on      Show the status area below the prompt",
-        "  status-line off     Hide the status area entirely",
-        "  status-line status  Show the current setting"};
-
-    static const ToggleCommandConfig config{
-        "status-line",
-        usage_lines,
-        [] { return config::status_line_enabled; },
-        [](bool enable) {
-            config::status_line_enabled = enable;
-            apply_effective_status_hint_mode();
-        },
-        "Status line",
-        false,
-        "Add `cjshopt {command} {state}` to your ~/.cjshrc to persist this change.\n",
-        {},
-        {}};
-
-    return handle_toggle_command(config, args);
-}
-
-int status_line_under_menu_command(const std::vector<std::string>& args) {
-    static const ToggleCommandConfig config{
-        "status-line-under-menu",
-        {cjshopt_subcommand_usage("status-line-under-menu")},
-        [] { return ic_status_line_under_menu_is_enabled(); },
-        [](bool enable) { (void)ic_enable_status_line_under_menu(enable); },
-        "Status line below menus",
-        false,
-        "Add `cjshopt {command} {state}` to your ~/.cjshrc to persist this change.\n",
-        {},
-        {}};
-
-    return handle_toggle_command(config, args);
-}
-
-int status_reporting_command(const std::vector<std::string>& args) {
-    static const std::vector<std::string> usage_lines = {
-        cjshopt_subcommand_usage("status-reporting"),
-        "Examples:", "  status-reporting on      Show cjsh validation output in the status row",
-        "  status-reporting off     Hide validation and error reporting",
-        "  status-reporting status  Show the current setting"};
-
-    static const ToggleCommandConfig command_config{
-        "status-reporting",
-        usage_lines,
-        [] { return config::status_reporting_enabled; },
-        [](bool enable) { config::status_reporting_enabled = enable; },
-        "Status reporting",
-        false,
-        "Add `cjshopt {command} {state}` to your ~/.cjshrc to persist this change.\n",
-        {},
-        {}};
-
-    return handle_toggle_command(command_config, args);
 }
 
 int status_line_callback_command(const std::vector<std::string>& args) {
@@ -1901,88 +1371,4 @@ int mouse_clicking_command(const std::vector<std::string>& args) {
     }
 
     return 0;
-}
-
-int mouse_clicking_status_line_command(const std::vector<std::string>& args) {
-    static const std::vector<std::string> usage_lines = {
-        cjshopt_subcommand_usage("mouse-clicking-status-line"), "Examples:",
-        "  mouse-clicking-status-line on      Show the mouse-clicking status indicator",
-        "  mouse-clicking-status-line off     Hide the mouse-clicking status indicator",
-        "  mouse-clicking-status-line status  Show the current setting"};
-
-    static const ToggleCommandConfig config{
-        "mouse-clicking-status-line",
-        usage_lines,
-        [] { return ic_mouse_reporting_status_line_is_enabled(); },
-        [](bool enable) { (void)ic_enable_mouse_reporting_status_line(enable); },
-        "Mouse clicking status indicator",
-        false,
-        "Add `cjshopt {command} {state}` to your ~/.cjshrc to persist this change.\n",
-        {},
-        {}};
-
-    return handle_toggle_command(config, args);
-}
-
-int auto_tab_command(const std::vector<std::string>& args) {
-    static const std::vector<std::string> usage_lines = {
-        cjshopt_subcommand_usage("auto-tab"),
-        "Examples:", "  auto-tab on      Enable automatic tab completion",
-        "  auto-tab off     Disable automatic tab completion",
-        "  auto-tab status  Show the current setting"};
-
-    static const ToggleCommandConfig config{
-        "auto-tab",
-        usage_lines,
-        [] { return ic_auto_tab_is_enabled(); },
-        [](bool enable) { (void)ic_enable_auto_tab(enable); },
-        "Automatic tab completion",
-        false,
-        "Add `cjshopt {command} {state}` to your ~/.cjshrc to persist this change.\n",
-        {},
-        {}};
-
-    return handle_toggle_command(config, args);
-}
-
-int prompt_newline_command(const std::vector<std::string>& args) {
-    static const std::vector<std::string> usage_lines = {
-        cjshopt_subcommand_usage("prompt-newline"),
-        "Examples:", "  prompt-newline on      Add a newline after each command",
-        "  prompt-newline off     Disable newlines after commands",
-        "  prompt-newline status  Show the current setting"};
-
-    static const ToggleCommandConfig config{
-        "prompt-newline",
-        usage_lines,
-        [] { return config::newline_after_execution; },
-        [](bool enable) { config::newline_after_execution = enable; },
-        "Post-execution newline",
-        false,
-        "Add `cjshopt {command} {state}` to your ~/.cjshrc to persist this change.\n",
-        {},
-        {}};
-
-    return handle_toggle_command(config, args);
-}
-
-int right_prompt_follow_cursor_command(const std::vector<std::string>& args) {
-    static const std::vector<std::string> usage_lines = {
-        cjshopt_subcommand_usage("right-prompt-follow-cursor"), "Examples:",
-        "  right-prompt-follow-cursor on      Move the inline right prompt with the cursor",
-        "  right-prompt-follow-cursor off     Pin the inline right prompt to the first row",
-        "  right-prompt-follow-cursor status  Show the current setting"};
-
-    static const ToggleCommandConfig config{
-        "right-prompt-follow-cursor",
-        usage_lines,
-        [] { return ic_inline_right_prompt_follows_cursor(); },
-        [](bool enable) { (void)ic_enable_inline_right_prompt_cursor_follow(enable); },
-        "Right prompt cursor tracking",
-        false,
-        "Add `cjshopt {command} {state}` to your ~/.cjshrc to persist this change.\n",
-        {},
-        {}};
-
-    return handle_toggle_command(config, args);
 }

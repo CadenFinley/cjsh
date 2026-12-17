@@ -30,6 +30,8 @@
 #define CJSH_CORE_SRC_BUILTIN_CJSHOPT_CJSHOPT_REGISTRY_H
 
 #include <cstddef>
+#include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -47,7 +49,7 @@ struct CjshoptUsage {
 
 struct CjshoptSubcommandDescriptor {
     const char* name;
-    int (*handler)(const std::vector<std::string>&);
+    std::function<int(const std::vector<std::string>&)> handler;
     const char* section;
     size_t help_order;
     std::vector<CjshoptUsage> usage;
@@ -56,6 +58,34 @@ struct CjshoptSubcommandDescriptor {
     std::vector<CjshoptCompletionValue> values;
 };
 
+struct ToggleCommandConfig {
+    bool (*get_current)();
+    std::function<void(bool)> set_state;
+    const char* status_label;
+    bool status_label_is_plural = false;
+    bool persist = true;
+    const char* on_alias = nullptr;
+    const char* off_alias = nullptr;
+};
+
+struct ToggleHelp {
+    const char* description;
+    const char* summary;
+    const char* on;
+    const char* off;
+    const char* value_summary = "";
+};
+
+struct ToggleExamples {
+    const char* on = nullptr;
+    const char* off = nullptr;
+    size_t width = 8;
+};
+
+CjshoptSubcommandDescriptor cjshopt_toggle(
+    const char* name, const char* section, size_t help_order, ToggleHelp help,
+    ToggleCommandConfig config, std::optional<ToggleExamples> examples = ToggleExamples{},
+    std::vector<std::string> details = {});
 const std::vector<CjshoptSubcommandDescriptor>& cjshopt_subcommands();
 const CjshoptSubcommandDescriptor* find_cjshopt_subcommand(std::string_view name);
 std::string cjshopt_subcommand_usage(std::string_view name);

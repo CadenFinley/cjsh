@@ -43,6 +43,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <unordered_map>
 #include <utility>
@@ -4069,29 +4070,23 @@ static bool test_builtin_docs() {
     EXPECT_TRUE(completion_menu_expanded_doc == nullptr, test_name,
                 "removed completion-menu-expanded setting should not have completion docs");
 
-    const auto* completion_auto_menu_doc =
-        builtin_completions::lookup_builtin_command_doc("cjshopt-completion-auto-menu");
-    EXPECT_TRUE(completion_auto_menu_doc != nullptr, test_name,
-                "cjshopt-completion-auto-menu doc should exist");
-    for (const char* option : {"on", "off", "status"}) {
+    for (const char* name : {"completion-auto-menu", "completion-click-accept"}) {
         EXPECT_TRUE(
-            has_entry(completion_auto_menu_doc, option, builtin_completions::EntryKind::Subcommand),
-            test_name, "completion-auto-menu should include on/off/status");
+            cjshopt_subcommand_usage(name) == "Usage: " + std::string(name) + " <on|off|status>",
+            test_name, name);
     }
-
-    const auto* completion_click_accept_doc =
-        builtin_completions::lookup_builtin_command_doc("cjshopt-completion-click-accept");
-    EXPECT_TRUE(completion_click_accept_doc != nullptr, test_name,
-                "cjshopt-completion-click-accept doc should exist");
-    EXPECT_TRUE(
-        has_entry(completion_click_accept_doc, "on", builtin_completions::EntryKind::Subcommand),
-        test_name, "completion-click-accept should include on subcommand");
-    EXPECT_TRUE(
-        has_entry(completion_click_accept_doc, "off", builtin_completions::EntryKind::Subcommand),
-        test_name, "completion-click-accept should include off subcommand");
-    EXPECT_TRUE(has_entry(completion_click_accept_doc, "status",
-                          builtin_completions::EntryKind::Subcommand),
-                test_name, "completion-click-accept should include status subcommand");
+    for (const auto& command : cjshopt_subcommands()) {
+        if (std::string_view(command.usage.front().arguments) != "<on|off|status>") {
+            continue;
+        }
+        const auto* doc =
+            builtin_completions::lookup_builtin_command_doc("cjshopt-" + std::string(command.name));
+        EXPECT_TRUE(doc != nullptr && doc->entries.size() == 3, test_name, command.name);
+        for (const char* option : {"on", "off", "status"}) {
+            EXPECT_TRUE(has_entry(doc, option, builtin_completions::EntryKind::Subcommand),
+                        test_name, command.name);
+        }
+    }
 
     const auto* menu_highlighting_doc =
         builtin_completions::lookup_builtin_command_doc("cjshopt-menu-highlighting");
