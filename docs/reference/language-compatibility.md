@@ -137,6 +137,9 @@ to `-c` strings, script files, and scripts on standard input.
 | `break` or `continue` with a count that is not a number | 2 | 1 |
 | `break` or `continue` with a count less than 1 | The loops end with status 1. The script continues. | 2 |
 
+If `x` is unset, `${x?boom:137}` reports `x: boom:137` in both dialects.
+The colon and digits belong to the error message.
+
 If a redirection on a foreground brace group fails, the shell skips the group and returns status 1.
 During interactive startup, Ctrl-C in a command substitution also cancels the enclosing command and its redirections.
 When SIGINT interrupts a command under `cjsh -i` with redirected standard input,

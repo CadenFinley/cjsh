@@ -258,6 +258,9 @@ echo NO' 1 ''
         'y: parameter not set'
     check "$dialect" '${name?word} stops the script' \
         'echo before; echo ${x?boom}; echo after' "$unset_status" before 'boom' '' "$unset_c_status"
+    check "$dialect" '${name?word} preserves a numeric suffix in the error message' \
+        'unset x; echo "${x?boom:137}"; echo after' "$unset_status" '' 'x: boom:137' '' \
+        "$unset_c_status"
     check "$dialect" '${name:?word} stops the script for an empty value' \
         'x=; echo before; echo ${x:?boom}; echo after' "$unset_status" before 'boom' '' \
         "$unset_c_status"

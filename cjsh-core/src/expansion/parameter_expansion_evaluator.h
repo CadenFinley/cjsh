@@ -80,7 +80,7 @@ class ParameterExpansionEvaluator {
                                    bool global);
     std::string case_convert(const std::string& value, const std::string& pattern, bool uppercase,
                              bool all_chars);
-    bool try_evaluate_substring(const std::string& param_expr, size_t name_end,
+    bool try_evaluate_substring(const std::string& param_expr, size_t colon_pos,
                                 std::string& result);
 };
 

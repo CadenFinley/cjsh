@@ -144,11 +144,6 @@ std::string ParameterExpansionEvaluator::expand(const std::string& param_expr, s
         return std::to_string(string_utils::character_offsets(value).size() - 1);
     }
 
-    std::string substring_result;
-    if (try_evaluate_substring(param_expr, name_end, substring_result)) {
-        return substring_result;
-    }
-
     size_t op_pos = std::string::npos;
     std::string op;
 
@@ -185,6 +180,11 @@ std::string ParameterExpansionEvaluator::expand(const std::string& param_expr, s
                     char next = param_expr[op_pos + 1];
                     if (next == '-' || next == '=' || next == '?' || next == '+') {
                         op = param_expr.substr(op_pos, 2);
+                        break;
+                    }
+                    std::string substring_result;
+                    if (try_evaluate_substring(param_expr, op_pos, substring_result)) {
+                        return substring_result;
                     }
                 }
                 break;
@@ -651,20 +651,7 @@ std::string ParameterExpansionEvaluator::pattern_substitute(const std::string& v
 }
 
 bool ParameterExpansionEvaluator::try_evaluate_substring(const std::string& param_expr,
-                                                         size_t name_end, std::string& result) {
-    size_t colon_pos = param_expr.find(':', name_end);
-    if (colon_pos == std::string::npos || colon_pos + 1 >= param_expr.length()) {
-        return false;
-    }
-
-    if (colon_pos + 2 <= param_expr.length()) {
-        std::string possible_op = param_expr.substr(colon_pos, 2);
-        if (possible_op == ":-" || possible_op == ":=" || possible_op == ":?" ||
-            possible_op == ":+") {
-            return false;
-        }
-    }
-
+                                                         size_t colon_pos, std::string& result) {
     auto is_digit = [](char c) { return std::isdigit(static_cast<unsigned char>(c)) != 0; };
 
     size_t pos = colon_pos + 1;
