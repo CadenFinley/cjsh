@@ -37,13 +37,10 @@
 
 #include "common.h"
 
-//-------------------------------------------------------------
 // string buffer
 // in-place modified buffer with edit operations
 // that grows on demand.
-//-------------------------------------------------------------
 
-// abstract string buffer
 struct stringbuf_s;
 typedef struct stringbuf_s stringbuf_t;
 

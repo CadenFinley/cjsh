@@ -55,11 +55,6 @@
 #include "isocline.h"
 #include "stringbuf.h"
 
-//-------------------------------------------------------------
-// Word completion
-//-------------------------------------------------------------
-
-// free variables for word completion
 typedef struct word_closure_s {
     long delete_before_adjust;
     void* prev_env;
@@ -67,13 +62,11 @@ typedef struct word_closure_s {
     ic_completion_fun_t* prev_complete;
 } word_closure_t;
 
-// word completion callback
 static bool token_add_completion_ex(ic_env_t* env, void* closure, const char* replacement,
                                     const char* display, const char* help, long delete_before,
                                     long delete_after) {
     word_closure_t* wenv = (word_closure_t*)closure;
     const long delete_after_adjust = (long)ic_count_end_overlap(replacement, wenv->postfix);
-    // call the previous completer with an adjusted delete-before
     return (*wenv->prev_complete)(env, wenv->prev_env, replacement, display, help,
                                   wenv->delete_before_adjust + delete_before,
                                   delete_after_adjust + delete_after);
@@ -88,7 +81,6 @@ ic_public void ic_complete_word(ic_completion_env_t* cenv, const char* prefix,
     ssize_t len = ic_strlen(prefix);
     ssize_t pos = len;  // will be start of the 'word' (excluding a potential start quote)
     while (pos > 0) {
-        // go back one code point
         ssize_t ofs = str_prev_ofs(prefix, pos, NULL);
         if (ofs <= 0) {
             break;
@@ -102,10 +94,6 @@ ic_public void ic_complete_word(ic_completion_env_t* cenv, const char* prefix,
         pos = 0;
     }
 
-    // stop if empty word
-    // if (len == pos) return;
-
-    // set up the closure
     word_closure_t wenv;
     wenv.delete_before_adjust = (long)(len - pos);
     wenv.prev_complete = cenv->complete;
@@ -114,19 +102,12 @@ ic_public void ic_complete_word(ic_completion_env_t* cenv, const char* prefix,
     cenv->complete = &token_add_completion_ex;
     cenv->closure = &wenv;
 
-    // and call the user completion routine
     (*fun)(cenv, prefix + pos);
 
-    // restore the original environment
     cenv->complete = wenv.prev_complete;
     cenv->closure = wenv.prev_env;
 }
 
-//-------------------------------------------------------------
-// Quoted word completion (with escape characters)
-//-------------------------------------------------------------
-
-// free variables for word completion
 typedef struct qword_closure_s {
     char escape_char;
     char quote;
@@ -138,23 +119,18 @@ typedef struct qword_closure_s {
     ic_completion_fun_t* prev_complete;
 } qword_closure_t;
 
-// word completion callback
 static bool qword_add_completion_ex(ic_env_t* env, void* closure, const char* replacement,
                                     const char* display, const char* help, long delete_before,
                                     long delete_after) {
     qword_closure_t* wenv = (qword_closure_t*)closure;
     sbuf_replace(wenv->sbuf, replacement);
     if (wenv->quote != 0) {
-        // add end quote
         (void)sbuf_append_char(wenv->sbuf, wenv->quote);
     } else {
-        // escape non-word characters if it was not quoted
         ssize_t pos = 0;
         ssize_t next;
         while ((next = sbuf_next_ofs(wenv->sbuf, pos, NULL)) > 0) {
-            if (!(*wenv->is_word_char)(sbuf_string(wenv->sbuf) + pos,
-                                       (long)next)) {  // strchr(wenv->non_word_char, sbuf_char_at(
-                                                       // wenv->sbuf, pos )) != NULL) {
+            if (!(*wenv->is_word_char)(sbuf_string(wenv->sbuf) + pos, (long)next)) {
                 (void)sbuf_insert_char_at(wenv->sbuf, wenv->escape_char, pos);
                 pos++;
             }
@@ -163,7 +139,6 @@ static bool qword_add_completion_ex(ic_env_t* env, void* closure, const char* re
     }
     const long delete_after_adjust =
         (long)ic_count_end_overlap(sbuf_string(wenv->sbuf), wenv->postfix);
-    // and call the previous completion function
     return (*wenv->prev_complete)(env, wenv->prev_env, sbuf_string(wenv->sbuf), display, help,
                                   wenv->delete_before_adjust + delete_before,
                                   delete_after_adjust + delete_after);
@@ -199,22 +174,16 @@ ic_public void ic_complete_qword_ex(ic_completion_env_t* cenv, const char* prefi
         pos = 0;
         while (pos < len) {
             if (prefix[pos] == escape_char && prefix[pos + 1] != 0 &&
-                !(*is_word_char)(prefix + pos + 1,
-                                 1))  // strchr(non_word_char, prefix[pos+1]) != NULL
-            {
+                !(*is_word_char)(prefix + pos + 1, 1)) {
                 pos++;  // skip escape and next char
             } else if (qcount % 2 == 0 && strchr(quote_chars, prefix[pos]) != NULL) {
-                // open quote
                 qpos_open = pos;
                 quote = prefix[pos];
                 qcount++;
             } else if (qcount % 2 == 1 && prefix[pos] == quote) {
-                // close quote
                 qpos_close = pos;
                 qcount++;
-            } else if (!(*is_word_char)(prefix + pos,
-                                        1)) {  //  strchr(non_word_char,
-                                               //  prefix[pos]) != NULL) {
+            } else if (!(*is_word_char)(prefix + pos, 1)) {
                 qpos_close = -1;
             }
             ssize_t ofs = str_next_ofs(prefix, len, pos, NULL);
@@ -238,36 +207,27 @@ ic_public void ic_complete_qword_ex(ic_completion_env_t* cenv, const char* prefi
     if (quote == 0) {
         pos = len;
         while (pos > 0) {
-            // go back one code point
             ssize_t ofs = str_prev_ofs(prefix, pos, NULL);
             if (ofs <= 0) {
                 break;
             }
-            if (!(*is_word_char)(prefix + (pos - ofs),
-                                 (long)ofs)) {  // strchr(non_word_char,
-                                                // prefix[pos - ofs]) != NULL) {
+            if (!(*is_word_char)(prefix + (pos - ofs), (long)ofs)) {
                 // non word char, break if it is not escaped
                 if (pos <= ofs || prefix[pos - ofs - 1] != escape_char) {
                     break;
                 }
-                // otherwise go on
                 pos--;  // skip escaped char
             }
             pos -= ofs;
         }
     }
 
-    // stop if empty word
-    // if (len == pos) return;
-
-    // allocate new unescaped word prefix
     char* word = mem_strndup(cenv->env->mem, prefix + pos, (quote == 0 ? len - pos : quote_len));
     if (word == NULL) {
         return;
     }
 
     if (quote == 0) {
-        // unescape prefix
         ssize_t wlen = len - pos;
         ssize_t wpos = 0;
         while (wpos < wlen) {
@@ -276,9 +236,7 @@ ic_public void ic_complete_qword_ex(ic_completion_env_t* cenv, const char* prefi
                 break;
             }
             if (word[wpos] == escape_char && word[wpos + 1] != 0 &&
-                !(*is_word_char)(word + wpos + 1,
-                                 (long)ofs))  // strchr(non_word_char, word[wpos+1]) != NULL) {
-            {
+                !(*is_word_char)(word + wpos + 1, (long)ofs)) {
                 ic_memmove(word + wpos, word + wpos + 1, wlen - wpos /* including 0 */);
             }
             wpos += ofs;
@@ -303,7 +261,6 @@ ic_public void ic_complete_qword_ex(ic_completion_env_t* cenv, const char* prefi
     }
 #endif
 
-    // set up the closure
     qword_closure_t wenv;
     wenv.quote = quote;
     wenv.is_word_char = is_word_char;
@@ -320,10 +277,8 @@ ic_public void ic_complete_qword_ex(ic_completion_env_t* cenv, const char* prefi
     cenv->complete = &qword_add_completion_ex;
     cenv->closure = &wenv;
 
-    // and call the user completion routine
     (*fun)(cenv, word);
 
-    // restore the original environment
     cenv->complete = wenv.prev_complete;
     cenv->closure = wenv.prev_env;
 
@@ -331,10 +286,6 @@ ic_public void ic_complete_qword_ex(ic_completion_env_t* cenv, const char* prefi
     mem_free(cenv->env->mem, word);
 }
 
-//-------------------------------------------------------------
-// Complete file names
-// Listing files
-//-------------------------------------------------------------
 #include <stdlib.h>
 
 #if defined(_WIN32)
@@ -434,10 +385,6 @@ static char ic_dirsep(void) {
 }
 #endif
 
-//-------------------------------------------------------------
-// File completion
-//-------------------------------------------------------------
-
 static bool ends_with_n(const char* name, ssize_t name_len, const char* ending, ssize_t len) {
     if (name_len < len) {
         return false;
@@ -471,7 +418,6 @@ static bool match_extension(const char* name, const char* extensions) {
     ssize_t name_len = ic_strlen(name);
     ssize_t len = ic_strlen(extensions);
     ssize_t cur = 0;
-    // debug_msg("match extensions: %s ~ %s", name, extensions);
     for (ssize_t end = 0; end <= len; end++) {
         if (extensions[end] == ';' || extensions[end] == 0) {
             if (ends_with_n(name, name_len, extensions + cur, (end - cur))) {
@@ -495,7 +441,6 @@ static bool filename_complete_indir(ic_completion_env_t* cenv, stringbuf_t* dir,
             const char* name = os_direntry_name(&entry);
             if (name != NULL && strcmp(name, ".") != 0 && strcmp(name, "..") != 0 &&
                 ic_istarts_with(name, base_prefix)) {
-                // possible match, first check if it is a directory
                 bool isdir;
                 const ssize_t plen = sbuf_len(dir_prefix);
                 (void)sbuf_append(dir_prefix, name);
@@ -511,7 +456,6 @@ static bool filename_complete_indir(ic_completion_env_t* cenv, stringbuf_t* dir,
                     sbuf_delete_from(dir, dlen);  // restore dir
                 }
                 if (isdir || match_extension(name, extensions)) {
-                    // add completion
                     sbuf_clear(display);
                     (void)sbuf_append(display, name);
                     if (isdir && dir_sep != 0) {
@@ -545,7 +489,6 @@ static void filename_completer(ic_completion_env_t* cenv, const char* prefix) {
     stringbuf_t* dir_prefix = sbuf_new(cenv->env->mem);
     stringbuf_t* display = sbuf_new(cenv->env->mem);
     if (root_dir != NULL && dir_prefix != NULL && display != NULL) {
-        // split prefix in dir_prefix / base.
         const char* base = strrchr(prefix, '/');
 #ifdef _WIN32
         const char* base2 = strrchr(prefix, '\\');
@@ -559,7 +502,6 @@ static void filename_completer(ic_completion_env_t* cenv, const char* prefix) {
                                 base - prefix);  // includes dir separator
         }
 
-        // absolute path
         if (os_path_is_absolute(prefix)) {
             // do not use roots but try to complete directly
             if (base != NULL) {
@@ -574,7 +516,6 @@ static void filename_completer(ic_completion_env_t* cenv, const char* prefix) {
             const char* next;
             const char* root = fclosure->roots;
             while (root != NULL) {
-                // create full root in `root_dir`
                 sbuf_clear(root_dir);
                 next = strchr(root, ';');
                 if (next == NULL) {
@@ -586,12 +527,10 @@ static void filename_completer(ic_completion_env_t* cenv, const char* prefix) {
                 }
                 (void)sbuf_append_char(root_dir, ic_dirsep());
 
-                // add the dir_prefix to the root
                 if (base != NULL) {
                     (void)sbuf_append_n(root_dir, prefix, (base - prefix) - 1);
                 }
 
-                // and complete in this directory
                 (void)filename_complete_indir(cenv, root_dir, dir_prefix, display,
                                               (base != NULL ? base : prefix), fclosure->dir_sep,
                                               fclosure->extensions);

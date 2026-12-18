@@ -50,10 +50,6 @@
 #include "tty.h"
 #include "unicode.h"
 
-//-------------------------------------------------------------
-// Prompt helpers shared with other modules
-//-------------------------------------------------------------
-
 static const char* ic_default_history_search_prompt = "history search: ";
 static const char* ic_default_command_palette_prompt = "command palette: ";
 
@@ -150,10 +146,6 @@ ic_private void ic_emit_continuation_indent(ic_env_t* env, const char* prompt_te
     }
 }
 
-//-------------------------------------------------------------
-// Environment allocation & teardown
-//-------------------------------------------------------------
-
 static ic_env_t* ic_env_create(void) {
     const alloc_t allocator = ic_default_allocator();
     alloc_t* mem = allocator.malloc(sizeof(*mem));
@@ -178,7 +170,6 @@ static ic_env_t* ic_env_create(void) {
     env->typeahead_input_buffer = sbuf_new(env->mem);
     env->typeahead_pending_raw_bytes = sbuf_new(env->mem);
 
-    // Set default enabled features
     env->hint_delay = 0;                        // hint delay (0)
     env->idle_timeout = 0;                      // idle timeout disabled
     env->spell_correct = true;                  // completion spell fixing
@@ -318,10 +309,6 @@ static void ic_env_free(ic_env_t* env) {
     mem_free(mem, env);
     mem_free(mem, mem);
 }
-
-//-------------------------------------------------------------
-// Global environment accessors
-//-------------------------------------------------------------
 
 static ic_env_t* rpenv = NULL;
 static bool ic_default_abbreviations_initialized = false;

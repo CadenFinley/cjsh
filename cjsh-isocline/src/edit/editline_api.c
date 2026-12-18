@@ -39,19 +39,16 @@ ic_public bool ic_set_buffer(const char* buffer) {
 
     editor_t* eb = env->current_editor;
 
-    // Clear or set the buffer
     if (buffer == NULL) {
         sbuf_clear(eb->input);
         eb->pos = 0;
     } else {
         sbuf_replace(eb->input, buffer);
-        eb->pos = sbuf_len(eb->input);  // Move cursor to end
+        eb->pos = sbuf_len(eb->input);
     }
 
-    // Mark as modified
     eb->modified = true;
 
-    // Refresh the display
     if (!env->readline_terminal_suspended) {
         edit_refresh(env, eb);
     }
@@ -338,23 +335,18 @@ ic_public bool ic_current_loop_reset(const char* new_buffer, const char* new_pro
     term_begin_update(env->term);
     edit_clear_for_redraw(env, eb, old_prompt_prefix_lines);
 
-    // Update buffer if provided
     if (new_buffer != NULL) {
         sbuf_replace(eb->input, new_buffer);
-        eb->pos = sbuf_len(eb->input);  // Move cursor to end
+        eb->pos = sbuf_len(eb->input);
         eb->modified = true;
     }
 
-    // Update prompt if provided
     if (new_prompt != NULL) {
-        // Free the old prompt text
         mem_free(env->mem, (void*)eb->prompt_text);
 
-        // Extract and set the new prompt (handle multi-line prompts)
         char* last_line_prompt = extract_last_prompt_line(env->mem, new_prompt);
         eb->prompt_text = last_line_prompt;
 
-        // Print prefix lines if any
         eb->prompt_prefix_lines = print_prompt_prefix_lines(env, eb, new_prompt);
         eb->prompt_begins_with_newline = (new_prompt[0] == '\n');
         eb->replace_prompt_line_with_number = prompt_line_should_use_line_numbers(env, eb);
@@ -363,20 +355,17 @@ ic_public bool ic_current_loop_reset(const char* new_buffer, const char* new_pro
         redraw_prompt_prefix_lines(env, eb);
     }
 
-    // Update inline right text if provided
     if (new_inline_right != NULL) {
         eb->inline_right_text = new_inline_right;
         eb->inline_right_width = 0;  // Will be recalculated
     }
 
-    // Rewrite the prompt
     edit_write_prompt(env, eb, 0, false, 0, 0, 0, false);
 
     if (edit_update_status_message(env, eb) && eb->refresh_suppressed) {
         eb->refresh_pending = true;
     }
 
-    // Refresh the entire display
     edit_refresh(env, eb);
     term_end_update(env->term);
 

@@ -45,20 +45,12 @@
 #include "common.h"
 #include "stringbuf.h"
 
-//-------------------------------------------------------------
-// In place growable utf-8 strings
-//-------------------------------------------------------------
-
 struct stringbuf_s {
     char* buf;
     ssize_t buflen;
     ssize_t count;
     alloc_t* mem;
 };
-
-//-------------------------------------------------------------
-// String column width
-//-------------------------------------------------------------
 
 // column width of a utf8 single character sequence using internal Unicode data.
 static ssize_t utf8_char_width(const char* s, ssize_t n) {
@@ -257,10 +249,6 @@ ic_private ssize_t str_take_while_fit(const char* s, ssize_t max_width) {
     return pos;
 }
 
-//-------------------------------------------------------------
-// String navigation
-//-------------------------------------------------------------
-
 // get offset of the previous codepoint. does not skip back over CSI sequences.
 ic_private ssize_t str_prev_ofs(const char* s, ssize_t pos, ssize_t* width) {
     ssize_t ofs = 0;
@@ -393,10 +381,6 @@ static ssize_t str_limit_to_length(const char* s, ssize_t n) {
     return i;
 }
 
-//-------------------------------------------------------------
-// String searching prev/next word, line, ws_word
-//-------------------------------------------------------------
-
 static ssize_t str_find_backward(const char* s, ssize_t len, ssize_t pos,
                                  ic_is_char_class_fun_t* match, bool skip_immediate_matches) {
     if (pos > len) {
@@ -421,7 +405,6 @@ static ssize_t str_find_backward(const char* s, ssize_t len, ssize_t pos,
             i -= prev;
         } while (i > 0);
     }
-    // find match
     do {
         ssize_t prev = str_prev_ofs(s, i, NULL);
         if (prev <= 0) {
@@ -463,7 +446,6 @@ static ssize_t str_find_forward(const char* s, ssize_t len, ssize_t pos,
             i += next;
         } while (i < len);
     }
-    // and then look
     do {
         next = str_next_ofs(s, len, i, NULL);
         if (next <= 0) {
@@ -516,10 +498,6 @@ static ssize_t str_find_ws_word_end(const char* s, ssize_t len, ssize_t pos) {
         str_find_forward(s, len, pos, &ic_char_is_white, true /* skip immediate matches */);
     return (end < 0 ? len : end);
 }
-
-//-------------------------------------------------------------
-// String row/column iteration
-//-------------------------------------------------------------
 
 // invoke a function for each terminal row; returns total row count.
 static ssize_t str_for_each_row(const char* s, ssize_t len, ssize_t termw, ssize_t promptw,
@@ -592,10 +570,6 @@ static ssize_t str_for_each_row(const char* s, ssize_t len, ssize_t termw, ssize
     return rcount + 1;
 }
 
-//-------------------------------------------------------------
-// String: get row/column position
-//-------------------------------------------------------------
-
 static bool str_get_current_pos_iter(const char* s, ssize_t row, ssize_t row_start, ssize_t row_len,
                                      ssize_t startw, bool is_wrap, const void* arg, void* res) {
     ic_unused(is_wrap);
@@ -618,8 +592,6 @@ static bool str_get_current_pos_iter(const char* s, ssize_t row, ssize_t row_sta
             // normal last position is right after the last character
             rc->last_on_row = (pos >= row_start + row_len);
         }
-        // debug_msg("edit; pos iter: pos: %zd (%c), row_start: %zd, rowlen:
-        // %zd\n", pos, s[pos], row_start, row_len);
     }
     return false;  // always continue to count all rows
 }
@@ -630,15 +602,11 @@ static ssize_t str_get_rc_at_pos(const char* s, ssize_t len, ssize_t termw, ssiz
     memset(rc, 0, sizeof(*rc));
     ssize_t rows = str_for_each_row(s, len, termw, promptw, cpromptw, wrap_marker_width,
                                     &str_get_current_pos_iter, &pos, rc);
-    // debug_msg("edit: current pos: (%d, %d) %s %s\n", rc->row, rc->col,
-    // rc->first_on_row ? "first" : "", rc->last_on_row ? "last" : "");
     return rows;
 }
 
-//-------------------------------------------------------------
 // String: get row/column position for a resized terminal
 // with potentially "hard-wrapped" rows
-//-------------------------------------------------------------
 typedef struct wrapped_arg_s {
     ssize_t pos;
     ssize_t newtermw;
@@ -657,7 +625,7 @@ static bool str_get_current_wrapped_pos_iter(const char* s, ssize_t row, ssize_t
     wrowcol_t* wrc = (wrowcol_t*)res;
     const wrapped_arg_t* warg = (const wrapped_arg_t*)arg;
 
-    // iterate through the row and record the postion and hard-wraps
+    // iterate through the row and record the position and hard-wraps
     ssize_t hwidth = startw;
     ssize_t i = 0;
     while (i <= row_len) {  // include rowlen as the cursor position can be just
@@ -686,7 +654,6 @@ static bool str_get_current_wrapped_pos_iter(const char* s, ssize_t row, ssize_t
             next++;  // ensure we terminate (as we go up to rowlen)
         }
 
-        // did we find our position?
         if (is_cursor) {
             debug_msg("str: found position: row: %zd, hrows: %zd\n", row, wrc->hrows);
             wrc->rc.row_start = row_start;
@@ -697,7 +664,6 @@ static bool str_get_current_wrapped_pos_iter(const char* s, ssize_t row, ssize_t
             wrc->rc.last_on_row = (i + next >= row_len - (is_wrap ? 1 : 0));
         }
 
-        // advance
         hwidth += cw;
         i += next;
     }
@@ -722,10 +688,6 @@ static ssize_t str_get_wrapped_rc_at_pos(const char* s, ssize_t len, ssize_t ter
     return (rows + wrc.hrows);
 }
 
-//-------------------------------------------------------------
-// Set position
-//-------------------------------------------------------------
-
 static bool str_set_pos_iter(const char* s, ssize_t row, ssize_t row_start, ssize_t row_len,
                              ssize_t startw, bool is_wrap, const void* arg, void* res) {
     ic_unused(arg);
@@ -735,7 +697,6 @@ static bool str_set_pos_iter(const char* s, ssize_t row, ssize_t row_start, ssiz
     if (rc->row != row) {
         return false;  // keep searching
     }
-    // we found our row
     ssize_t col = 0;
     ssize_t i = row_start;
     ssize_t end = row_start + row_len;
@@ -765,9 +726,6 @@ static ssize_t str_get_pos_at_rc(const char* s, ssize_t len, ssize_t termw, ssiz
     return pos;
 }
 
-//-------------------------------------------------------------
-// String buffer
-//-------------------------------------------------------------
 static bool sbuf_ensure_extra(stringbuf_t* s, ssize_t extra) {
     const ssize_t maxlen = (ssize_t)(SIZE_MAX / 2) - 1;  // reserve the terminating zero
     if (extra < 0 || s->count > maxlen - extra) {
@@ -1177,10 +1135,6 @@ ic_private char* sbuf_strdup_from_utf8(stringbuf_t* sbuf) {
     s[dest] = 0;
     return s;
 }
-
-//-------------------------------------------------------------
-// String helpers
-//-------------------------------------------------------------
 
 ic_public long ic_prev_char(const char* s, long pos) {
     ssize_t len = ic_strlen(s);

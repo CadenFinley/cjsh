@@ -310,8 +310,6 @@ bool is_builtin_or_special_command(const std::vector<std::string>& cmd_args) {
     return builtins != nullptr && (builtins->is_builtin_or_runtime_command(cmd_args[0]) != 0);
 }
 
-// decide builtin versus external lookup before launch and retain the resolved
-// path. a known classification avoids repeating dispatch work already done by Shell.
 CommandExecutionPlan resolve_command_exec_plan(const std::vector<std::string>& cmd_args,
                                                std::optional<bool> known_builtin = std::nullopt) {
     CommandExecutionPlan plan;
@@ -1219,8 +1217,6 @@ Exec::Exec()
     }
 }
 
-// finish bounded nonblocking zombie cleanup and release our terminal descriptor.
-// the Shell shutdown path handles signaling or abandoning managed jobs beforehand.
 Exec::~Exec() {
     int attempts = 0;
     const int max_cleanup_iterations = 50;
@@ -1388,9 +1384,6 @@ void Exec::set_last_pipeline_statuses(std::vector<int> statuses) {
     last_pipeline_statuses = std::move(statuses);
 }
 
-// launch a simple foreground command whose assignments and argv are separated.
-// prepare helpers before fork, register both job views, then let the foreground
-// path perform terminal handoff, barrier release, and waiting.
 int Exec::execute_prepared_command_sync(cjsh_env::PreparedCommand command) {
     const auto& args = command.original_args();
     if (shell) {
@@ -1550,8 +1543,6 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
         return finalize_exit(0);
     }
 
-    // preserve parent-shell effects for assignment-only commands and eligible
-    // builtins/functions before choosing the external-child path.
     if (commands.size() == 1 && !commands[0].subshell_job &&
         !is_background_command_job(commands[0])) {
         Command cmd = commands[0];
@@ -1830,7 +1821,6 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
     // allocate the whole pipe topology before forking stages. every child inherits
     // these endpoints and must close all originals once its stdin/stdout are wired.
     std::vector<std::array<int, 2>> pipes(commands.size() - 1, {-1, -1});
-    // The FIFOs and children of process substitutions in the stages.
     std::vector<ProcessSubstitutionResources> stage_substitutions;
     auto cleanup_stage_substitutions = [&](bool terminate_children) {
         for (auto& substitutions : stage_substitutions) {

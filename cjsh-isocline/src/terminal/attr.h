@@ -34,10 +34,6 @@
 #include "common.h"
 #include "stringbuf.h"
 
-//-------------------------------------------------------------
-// text attributes
-//-------------------------------------------------------------
-
 #define IC_ON (1)
 #define IC_OFF (-1)
 #define IC_NONE (0)
@@ -66,10 +62,6 @@ ic_private attr_t attr_update_with(attr_t attr, attr_t newattr);
 
 ic_private attr_t attr_from_sgr(const char* s, ssize_t len);
 ic_private attr_t attr_from_esc_sgr(const char* s, ssize_t len);
-
-//-------------------------------------------------------------
-// attribute buffer used for rich rendering
-//-------------------------------------------------------------
 
 struct attrbuf_s;
 typedef struct attrbuf_s attrbuf_t;

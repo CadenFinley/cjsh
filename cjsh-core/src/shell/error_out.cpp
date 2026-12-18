@@ -361,7 +361,6 @@ void print_error(const ErrorInfo& error) {
     }
 
     if (ErrorType::FATAL_ERROR == error.type) {
-        // fatal errors exit
         _exit(EXIT_FAILURE);
     }
 }
@@ -400,7 +399,6 @@ void print_error_errno(const ErrorInfo& error) {
     }
 
     if (ErrorType::FATAL_ERROR == error.type) {
-        // fatal errors exit
         _exit(EXIT_FAILURE);
     }
 }

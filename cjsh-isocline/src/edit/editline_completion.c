@@ -28,10 +28,7 @@
   SOFTWARE.
 */
 
-//-------------------------------------------------------------
-
 // Completion menu: this file is included in editline.c
-//-------------------------------------------------------------
 
 #define IC_LARGE_MENU_SOURCE_LIMIT 70
 
@@ -199,7 +196,6 @@ static void editor_append_completion(ic_env_t* env, editor_t* eb, ssize_t idx, s
         mem_free(env->mem, single_line_alloc);
     }
 
-    // Add source information if available
     const char* source_display = source;
     char* source_alloc = NULL;
     if (source != NULL) {
@@ -242,7 +238,6 @@ static ssize_t edit_completions_max_width(ic_env_t* env, ssize_t count, ssize_t 
             completion_single_line_view(env->mem, display, &display_alloc);
         ssize_t w = bbcode_column_width(env->bbcode, single_line_display);
 
-        // Add space for source information if available
         if (source != NULL) {
             char* source_alloc = NULL;
             const char* limited_source =
@@ -1259,13 +1254,11 @@ static void edit_generate_completions(ic_env_t* env, editor_t* eb, bool autotab)
         completions_sort(env->completions);
         edit_completion_menu(env, eb, more_available, 0);
     } else if (count <= 0) {
-        // no completions
         if ((!autotab) && (!edit_try_spell_correct(env, eb))) {
             term_beep(env->term);
         }
 
     } else if (count == 1) {
-        // complete if only one match
         if (edit_complete(env, eb, 0 /*idx*/) && env->complete_autotab) {
             tty_code_pushback(env->tty, KEY_EVENT_AUTOTAB);
         }
@@ -1273,7 +1266,6 @@ static void edit_generate_completions(ic_env_t* env, editor_t* eb, bool autotab)
             completions_clear(env->completions);
         }
     } else {
-        // term_beep(env->term);
         if (!more_available) {
             edit_complete_longest_prefix(env, eb);
         }

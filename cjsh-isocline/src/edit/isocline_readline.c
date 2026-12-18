@@ -46,10 +46,6 @@
 #include "term.h"
 #include "tty.h"
 
-//-------------------------------------------------------------
-// Fallback getline implementation
-//-------------------------------------------------------------
-
 static char* ic_getline(alloc_t* mem) {
     stringbuf_t* sb = sbuf_new(mem);
     int c;
@@ -158,10 +154,6 @@ static ic_readline_result_t ic_readline_with_status_impl(const char* prompt_text
     result.tty_lost = (env->tty != NULL && tty_lost_terminal(env->tty));
     return result;
 }
-
-//-------------------------------------------------------------
-// Public API
-//-------------------------------------------------------------
 
 ic_public const char* ic_readline_disposition_name(ic_readline_disposition_t disposition) {
     switch (disposition) {

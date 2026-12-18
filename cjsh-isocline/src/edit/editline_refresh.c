@@ -102,7 +102,6 @@ static bool edit_refresh_rows_iter(const char* s, ssize_t row, ssize_t row_start
     refresh_info_t* info = (refresh_info_t*)arg;
     term_t* term = info->env->term;
 
-    // debug_msg("edit: line refresh: row %zd, len: %zd\n", row, row_len);
     if (row > info->last_row) {
         return true;  // should not occur
     }
@@ -113,11 +112,9 @@ static bool edit_refresh_rows_iter(const char* s, ssize_t row, ssize_t row_start
     const ssize_t cursor_line = info->cursor_logical_line;
 
     if (should_render) {
-        // term_clear_line(term);
         edit_write_prompt(info->env, info->eb, row, info->in_extra, info->cursor_row, logical_line,
                           cursor_line, row_is_continuation);
 
-        //' write output
         const bool use_attrs =
             !(info->env->no_highlight && info->env->no_bracematch) && info->attrs != NULL;
         const attr_t* row_attrs = NULL;
@@ -296,7 +293,6 @@ static void edit_refresh_impl(ic_env_t* env, editor_t* eb, bool full_input) {
     }
     eb->replace_prompt_line_with_number = prompt_line_should_use_line_numbers(env, eb);
     edit_set_rendered_hint_snapshot(eb, (sbuf_len(eb->hint) > 0 ? sbuf_string(eb->hint) : NULL));
-    // calculate the new cursor row and total rows needed
     ssize_t promptw, cpromptw;
     edit_get_prompt_width(env, eb, false, &promptw, &cpromptw);
 
@@ -501,7 +497,6 @@ static void edit_refresh_impl(ic_env_t* env, editor_t* eb, bool full_input) {
                           -1);
     }
 
-    // overwrite trailing rows we do not use anymore
     ssize_t rrows = view_rows;
     if (!eb->clear_to_end_on_refresh && rrows < visible_termh && view_rows < eb->view_rows) {
         ssize_t clear = eb->view_rows - view_rows;
@@ -513,11 +508,9 @@ static void edit_refresh_impl(ic_env_t* env, editor_t* eb, bool full_input) {
         }
     }
 
-    // move cursor back to edit position
     term_start_of_line(env->term);
     term_up(env->term, rrows - 1 - visible_cursor_row);
 
-    // Calculate the actual prompt width for the current row
     ssize_t actual_prompt_width;
     if (rc.row == 0) {
         actual_prompt_width = promptw;
@@ -547,10 +540,8 @@ static void edit_refresh_impl(ic_env_t* env, editor_t* eb, bool full_input) {
 
     term_right(env->term, rc.col + actual_prompt_width);
 
-    // and refresh
     term_flush(env->term);
 
-    // stop buffering
     (void)term_set_buffer_mode(env->term, bmode);
 
     // restore input by removing the hint
@@ -560,7 +551,6 @@ static void edit_refresh_impl(ic_env_t* env, editor_t* eb, bool full_input) {
     attrbuf_clear(eb->attrs_extra);
     sbuf_free(extra);
 
-    // update previous
     if (eb->last_screen_cursor_known) {
         const ssize_t screen_last_row = screen_first_row + rrows - 1;
         if (screen_last_row > eb->termh) {
@@ -586,20 +576,17 @@ static void edit_refresh(ic_env_t* env, editor_t* eb) {
     edit_refresh_impl(env, eb, false);
 }
 
-// clear current output
 static void edit_clear(ic_env_t* env, editor_t* eb) {
     const ssize_t clear_rows = (eb->view_rows > 0 ? eb->view_rows : 1);
     const ssize_t visible_cursor_row = edit_view_cursor_row(eb);
     term_attr_reset(env->term);
     term_up(env->term, visible_cursor_row);
 
-    // overwrite all rows
     for (ssize_t i = 0; i < clear_rows; i++) {
         term_clear_line(env->term);
         term_writeln(env->term, "");
     }
 
-    // move cursor back
     term_up(env->term, clear_rows - visible_cursor_row);
 }
 
@@ -672,7 +659,6 @@ static void edit_process_readline_event(ic_env_t* env) {
     }
 }
 
-// clear screen and refresh
 static void edit_clear_screen(ic_env_t* env, editor_t* eb) {
     const ssize_t view_rows = eb->view_rows;
     eb->view_rows = term_get_height(env->term) - 1;
@@ -686,7 +672,6 @@ static void edit_clear_screen(ic_env_t* env, editor_t* eb) {
 
 // Update the layout after a terminal resize. The active completion menu redraws its own content.
 static bool edit_resize(ic_env_t* env, editor_t* eb) {
-    // update dimensions
     (void)term_update_dim(env->term);
     const ssize_t newtermw = term_get_width(env->term);
     const ssize_t newtermh = term_get_height(env->term);
@@ -784,7 +769,6 @@ static void editor_append_hint_help(editor_t* eb, const char* help) {
     }
 }
 
-// refresh with possible hint
 // The final redraw of a main-loop edit. The status update comes first, after the hint
 // completions exist, so one redraw shows both instead of a second redraw for the status.
 static void edit_refresh_with_status(ic_env_t* env, editor_t* eb) {
@@ -860,7 +844,6 @@ static void edit_refresh_hint(ic_env_t* env, editor_t* eb) {
         if (hint != NULL && *hint != '\0') {
             sbuf_replace(eb->hint, hint);
             editor_append_hint_help(eb, help);
-            // do auto-tabbing?
             if (env->complete_autotab) {
                 stringbuf_t* sb = sbuf_new(env->mem);  // temporary buffer for completion
                 if (sb != NULL) {
@@ -891,7 +874,6 @@ static void edit_refresh_hint(ic_env_t* env, editor_t* eb) {
     }
 
     if (env->hint_delay <= 0 || has_spell_completion) {
-        // refresh with hint directly
         edit_refresh_with_status(env, eb);
     }
 }

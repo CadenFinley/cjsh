@@ -199,7 +199,6 @@ int exit_command(const std::vector<std::string>& args) {
 
     cjsh_env::request_exit();
 
-    // set the exit code that the shell will actually exit with
     (void)cjsh_env::set_shell_variable_value("EXIT_CODE", std::to_string(exit_code));
 
     // the exit command itself will return 0 on a successful exit request and exit code set. this is

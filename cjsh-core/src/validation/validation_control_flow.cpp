@@ -216,7 +216,6 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
 
 std::vector<ShellScriptInterpreter::SyntaxError>
 ShellScriptInterpreter::validate_conditional_syntax(const std::vector<std::string>& lines) {
-    // conditional validator feeds both syntax reporting and interactive continuation checks
     auto validate_header = [](TokenizedLineContext& ctx) {
         const auto report = [&](const char* code, const char* message, const char* suggestion) {
             ctx.line_errors.emplace_back(ErrorPosition{ctx.display_line, 0, 0},
@@ -224,7 +223,6 @@ ShellScriptInterpreter::validate_conditional_syntax(const std::vector<std::strin
         };
 
         if (ctx.first_token == "if") {
-            // validate if headers so incomplete if statements are detected before execution
             auto if_check = analyze_if_syntax(ctx.tokens, ctx.trimmed_line);
             const bool missing_then = if_check.missing_then_keyword;
             const bool missing_condition = if_check.missing_condition;

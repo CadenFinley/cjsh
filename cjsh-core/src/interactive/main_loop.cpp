@@ -197,8 +197,6 @@ bool ignore_history_command(std::string_view submitted, const std::string& expan
     return false;
 }
 
-// evaluate one submitted buffer, including multiline input, and attach history
-// metadata to the expanded command rather than to its history shorthand.
 CommandProcessResult process_command_line(const std::string& command) {
     // an empty submission should not run hooks or advance exit-warning tracking.
     if (command.empty()) {
@@ -233,8 +231,6 @@ CommandProcessResult process_command_line(const std::string& command) {
         }
     }
 
-    // native preexec hooks receive the expanded text as an argument. the DEBUG
-    // trap follows them and is dispatched independently of native hook support.
     if (!config::is_posix_mode()) {
         shell->execute_hooks(HookType::Preexec, {expanded_command});
     }
@@ -253,8 +249,6 @@ CommandProcessResult process_command_line(const std::string& command) {
 
     recover_prompt_terminal();
 
-    // publish the result before the next prompt can inspect status or duration.
-    // pipeline status comes from the execution layer rather than the scalar result.
     Exec* executor = (shell && shell->executor) ? shell->executor.get() : nullptr;
     pipeline_status_utils::apply_execution_status_env(exit_code, executor);
     (void)cjsh_env::set_shell_variable_value("CJSH_COMMAND_DURATION_MS",
@@ -378,7 +372,6 @@ std::optional<std::string> get_next_command() {
     ReadlinePromptState prompt_state = prepare_readline_prompt();
 
     while (true) {
-        // prompt expansion and idle hooks may also execute external programs.
         recover_prompt_terminal();
         const char* inline_right_ptr = prompt_state.inline_right_text.empty()
                                            ? nullptr
@@ -497,8 +490,6 @@ std::optional<std::string> get_next_command() {
     }
 }
 
-// expose the active buffer and cursor through temporary widget variables. run
-// the binding with readline suspended, then apply edits before resuming input.
 bool execute_custom_editor_command(const std::string& command) {
     if (command.empty() || shell == nullptr) {
         return false;
@@ -716,8 +707,6 @@ bool should_show_creator_line() {
     return value == "1" || value == "true" || value == "yes" || value == "on";
 }
 
-// distinguish incomplete shell syntax from a complete command without executing
-// the buffer. a trailing continuation escape needs another line immediately.
 bool buffer_requires_additional_input(const std::string& buffer) {
     if (buffer.empty()) {
         return false;
@@ -799,7 +788,6 @@ void initialize_isocline() {
 }
 
 void main_process_loop() {
-    // enable isocline-owned typeahead capture for this interactive loop
     (void)ic_enable_typeahead(true);
 
     std::string command_to_run;
@@ -812,13 +800,11 @@ void main_process_loop() {
             break;
         }
 
-        // if our parent is gone, exit cleanly
         if (!parent_process_alive()) {
             cjsh_env::request_exit();
             break;
         }
 
-        // report completed jobs at a prompt boundary before rendering new input.
         update_job_management();
 
         std::optional<std::string> next_command = get_next_command();
@@ -833,7 +819,6 @@ void main_process_loop() {
 
         command_to_run = std::move(*next_command);
 
-        // bracket execution with terminal command markers for supported terminals.
         ic_mark_command_start();
         CommandProcessResult command_result = process_command_line(command_to_run);
 
@@ -884,7 +869,6 @@ void start_interactive_process() {
             startup_end_time - startup_begin_time());
     }
 
-    // display title line and creator line if configured
     if (config::show_title_line) {
         const bool show_creator_line = should_show_creator_line();
         const std::string title = " CJ's Shell " + get_version(true) + " - Caden J Finley (c) 2026";
@@ -908,7 +892,6 @@ void start_interactive_process() {
         }
     }
 
-    // display first boot message if this is the first time cjsh has been run
     if (show_first_boot_banner) {
         std::cout << " Be sure to give us a star on GitHub!" << '\n';
         std::cout << " Type 'help' to see available commands and options." << '\n';
@@ -930,7 +913,6 @@ void start_interactive_process() {
         std::cout << "\n";
     }
 
-    // scale the startup duration for readability without losing subsecond detail.
     if (config::show_startup_time || show_first_boot_banner) {
         long long microseconds = startup_duration.count();
         std::string startup_time_str;
@@ -951,6 +933,5 @@ void start_interactive_process() {
         std::cout << "\n";
     }
 
-    // returning from the loop leaves exit hooks and destruction to cjsh.cpp.
     main_process_loop();
 }

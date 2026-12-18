@@ -28,9 +28,7 @@
   SOFTWARE.
 */
 
-//-------------------------------------------------------------
 // Command palette: this file is included in editline.c
-//-------------------------------------------------------------
 
 #define MAX_COMMAND_PALETTE_RESULTS 128
 

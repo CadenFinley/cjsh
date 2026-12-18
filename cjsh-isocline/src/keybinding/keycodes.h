@@ -33,7 +33,6 @@
 
 #include <stdint.h>
 
-// Key code
 typedef uint32_t ic_keycode_t;
 
 // Modifier masks

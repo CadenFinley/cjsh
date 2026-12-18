@@ -28,11 +28,8 @@
   SOFTWARE.
 */
 
-//-------------------------------------------------------------
 // History search: this file is included in editline.c
-//-------------------------------------------------------------
 
-// Helper function to clear history preview
 static void edit_clear_history_preview(editor_t* eb) {
     if (eb == NULL) {
         return;

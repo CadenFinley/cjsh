@@ -31,10 +31,6 @@
 #ifndef IC_COMMON_H
 #define IC_COMMON_H
 
-//-------------------------------------------------------------
-// Headers and defines
-//-------------------------------------------------------------
-
 #include <assert.h>
 #include <limits.h>
 #include <stdbool.h>
@@ -69,10 +65,6 @@
 #define ic_maybe_unused
 #endif
 
-//-------------------------------------------------------------
-// ssize_t
-//-------------------------------------------------------------
-
 #if defined(_MSC_VER)
 typedef intptr_t ssize_t;
 #endif
@@ -100,9 +92,6 @@ ic_private void ic_str_tolower(char* s);
 ic_private int ic_stricmp(const char* s1, const char* s2);
 ic_private int ic_strnicmp(const char* s1, const char* s2, ssize_t n);
 
-//---------------------------------------------------------------------
-// Unicode
-//
 // We use "qutf-8" (quite like utf-8) encoding and decoding.
 // Internally we always use valid utf-8. If we encounter invalid
 // utf-8 bytes (or bytes >= 0x80 from any other encoding) we encode
@@ -110,7 +99,6 @@ ic_private int ic_strnicmp(const char* s1, const char* s2, ssize_t n);
 // When decoding we are then able to restore such raw bytes as-is.
 // See
 // <https://github.com/koka-lang/koka/blob/master/kklib/include/kklib/string.h>
-//---------------------------------------------------------------------
 
 typedef uint32_t unicode_t;
 
@@ -122,10 +110,6 @@ ic_private unicode_t unicode_from_raw(uint8_t c);
 ic_private bool unicode_is_raw(unicode_t u, uint8_t* c);
 
 ic_private bool utf8_is_cont(uint8_t c);
-
-//-------------------------------------------------------------
-// Colors
-//-------------------------------------------------------------
 
 // A color is either RGB or an ANSI code.
 // (RGB colors have bit 24 set to distinguish them from the ANSI color palette
@@ -172,25 +156,14 @@ ic_private ic_color_t ic_rgbx(ssize_t r, ssize_t g, ssize_t b);
 #define IC_ANSI_MAGENTA IC_ANSI_FUCHSIA
 #define IC_ANSI_CYAN IC_ANSI_AQUA
 
-//-------------------------------------------------------------
-// Debug
-//-------------------------------------------------------------
-
 #if defined(IC_NO_DEBUG_MSG)
 #define debug_msg(...) (void)(0)
 #else
 ic_private void debug_msg(const char* fmt, ...);
 #endif
 
-//-------------------------------------------------------------
-// Abstract environment
-//-------------------------------------------------------------
 struct ic_env_s;
 typedef struct ic_env_s ic_env_t;
-
-//-------------------------------------------------------------
-// Allocation
-//-------------------------------------------------------------
 
 typedef struct alloc_s {
     ic_malloc_fun_t* malloc;

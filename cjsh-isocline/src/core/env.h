@@ -47,10 +47,6 @@
 struct ic_keybinding_profile_s;
 struct editor_s;
 
-//-------------------------------------------------------------
-// Environment
-//-------------------------------------------------------------
-
 typedef struct ic_abbreviation_entry_s {
     char* trigger;
     char* expansion;

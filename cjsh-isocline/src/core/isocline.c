@@ -28,9 +28,7 @@
   SOFTWARE.
 */
 
-//-------------------------------------------------------------
 // Single-translation-unit aggregation helper
-//-------------------------------------------------------------
 #if !defined(IC_SEPARATE_OBJS)
 #ifndef _CRT_NONSTDC_NO_WARNINGS
 #define _CRT_NONSTDC_NO_WARNINGS  // for msvc

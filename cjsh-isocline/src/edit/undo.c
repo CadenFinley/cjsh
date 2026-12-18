@@ -37,9 +37,6 @@
 
 #include "common.h"
 
-//-------------------------------------------------------------
-// edit state
-//-------------------------------------------------------------
 struct editstate_s {
     struct editstate_s* next;
     char* input;

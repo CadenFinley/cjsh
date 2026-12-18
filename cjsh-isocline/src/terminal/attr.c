@@ -38,10 +38,6 @@
 #include "stringbuf.h"
 #include "term.h"
 
-//-------------------------------------------------------------
-// Attributes
-//-------------------------------------------------------------
-
 ic_private attr_t attr_none(void) {
     attr_t attr;
     memset(&attr, 0, sizeof(attr));
@@ -251,9 +247,6 @@ ic_private attr_t attr_from_esc_sgr(const char* s, ssize_t len) {
     return len == 3 ? attr_default() : attr_from_sgr(s + 2, len - 3);
 }
 
-//-------------------------------------------------------------
-// Attribute buffer
-//-------------------------------------------------------------
 struct attrbuf_s {
     attr_t* attrs;
     ssize_t capacity;
@@ -316,7 +309,6 @@ ic_private ssize_t attrbuf_len(attrbuf_t* ab) {
 
 ic_private const attr_t* attrbuf_attrs(attrbuf_t* ab, ssize_t expected_len) {
     assert(expected_len <= ab->count);
-    // expand if needed
     if (ab->count < expected_len) {
         if (!attrbuf_ensure_capacity(ab, expected_len)) {
             return NULL;
@@ -344,7 +336,6 @@ static void attrbuf_update_set_at(attrbuf_t* ab, ssize_t pos, ssize_t count, att
         }
         ab->count = end;
     }
-    // fill pos to end with attr
     for (i = pos; i < end; i++) {
         ab->attrs[i] = (update ? attr_update_with(ab->attrs[i], attr) : attr);
     }

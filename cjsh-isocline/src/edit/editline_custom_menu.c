@@ -26,9 +26,7 @@
   SOFTWARE.
 */
 
-//-------------------------------------------------------------
 // Application-provided menu: this file is included in editline.c
-//-------------------------------------------------------------
 
 static const char* const k_custom_menu_footer =
     "[ic-diminish](↑↓/wheel:navigate shift+↑/↓:page enter/tab:select "

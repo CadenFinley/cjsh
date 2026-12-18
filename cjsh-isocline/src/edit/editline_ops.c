@@ -296,7 +296,6 @@ static void edit_delete_to_end_of_line(ic_env_t* env, editor_t* eb) {
         return;
     }
     editor_start_modify(eb);
-    // if on an empty line, remove it completely
     if (start == end && sbuf_char_at(eb->input, end) == '\n') {
         end++;
     } else if (start == end && sbuf_char_at(eb->input, start - 1) == '\n') {
@@ -313,10 +312,8 @@ static void edit_delete_to_start_of_line(ic_env_t* env, editor_t* eb) {
         return;
     }
     editor_start_modify(eb);
-    // delete start newline if it was an empty line
     bool goright = false;
     if (start > 0 && sbuf_char_at(eb->input, start - 1) == '\n' && start == end) {
-        // if it is an empty line remove it
         start--;
         // afterwards, move to start of next line if it exists (so the cursor
         // stays on the same row)
@@ -367,7 +364,6 @@ static void edit_multiline_eol(ic_env_t* env, editor_t* eb) {
         edit_refresh(env, eb);
         return;
     }
-    // replace line continuation with a real newline
     sbuf_delete_at(eb->input, eb->pos - 1, 1);
     (void)sbuf_insert_at(eb->input, "\n", eb->pos - 1);
     edit_refresh(env, eb);

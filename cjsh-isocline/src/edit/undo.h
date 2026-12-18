@@ -33,9 +33,6 @@
 
 #include "common.h"
 
-//-------------------------------------------------------------
-// Edit state
-//-------------------------------------------------------------
 struct editstate_s;
 typedef struct editstate_s editstate_t;
 

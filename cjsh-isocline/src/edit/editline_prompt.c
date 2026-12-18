@@ -31,24 +31,19 @@
 /* Prompt, line number, and extra block rendering.
    This file is included in editline.c. */
 
-// Helper function to extract the last line from a multi-line prompt
 static char* extract_last_prompt_line(alloc_t* mem, const char* prompt_text) {
     if (prompt_text == NULL) {
         return mem_strdup(mem, "");
     }
 
-    // Find the last newline in the prompt
     const char* last_newline = strrchr(prompt_text, '\n');
     if (last_newline == NULL) {
-        // No newlines, return the whole prompt
         return mem_strdup(mem, prompt_text);
     }
 
-    // Return everything after the last newline
     return mem_strdup(mem, last_newline + 1);
 }
 
-// Helper function to print all but the last line of a multi-line prompt
 static ssize_t print_prompt_prefix_lines(ic_env_t* env, editor_t* eb, const char* prompt_text) {
     if (env == NULL || eb == NULL) {
         return 0;
@@ -65,7 +60,6 @@ static ssize_t print_prompt_prefix_lines(ic_env_t* env, editor_t* eb, const char
 
     const char* last_newline = strrchr(prompt_text, '\n');
     if (last_newline == NULL) {
-        // No newlines, nothing to print
         return 0;
     }
 
@@ -81,12 +75,10 @@ static ssize_t print_prompt_prefix_lines(ic_env_t* env, editor_t* eb, const char
 
     eb->prompt_prefix_text = prefix;
 
-    // Print the prefix lines directly to the terminal
     ic_term_mark_prompt_start(env, false);
     bbcode_print(env->bbcode, prefix);
     ic_term_mark_input_start(env);
 
-    // Count how many lines we emitted (number of newline characters)
     ssize_t lines = 0;
     for (ssize_t i = 0; i < prefix_length; ++i) {
         if (prefix[i] == '\n') {
@@ -122,7 +114,6 @@ static void format_line_number_prompt(char* buffer, size_t buffer_size, ssize_t 
         }
         ssize_t diff = (row >= cursor_row ? row - cursor_row : cursor_row - row);
         if (diff == 0) {
-            // current line number
             (void)snprintf(buffer, buffer_size, "%zd| ", row + 1);
         } else {
             (void)snprintf(buffer, buffer_size, "%zd| ", diff);
@@ -146,7 +137,6 @@ static void edit_write_prompt(ic_env_t* env, editor_t* eb, ssize_t row, bool in_
 
     bbcode_style_open(env->bbcode, "ic-prompt");
     if (row_uses_prompt_text) {
-        // regular prompt text
         bbcode_print(env->bbcode, eb->prompt_text);
     } else if (row_uses_line_numbers) {
         // show line numbers for multiline input (row 0 or continuation rows)

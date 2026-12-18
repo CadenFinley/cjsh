@@ -96,15 +96,11 @@ void cleanup_resources() {
         SignalHandler::begin_shutdown();
     }
 
-    // exit handlers receive the terminating signal's conventional status when
-    // present; otherwise use the last command status, with zero as the fallback.
     const int termination_signal = SignalHandler::termination_signal();
     const int status = termination_signal != 0 ? 128 + termination_signal
                                                : numeric_utils::parse_exit_status_or(
                                                      cjsh_env::get_shell_variable_value("?"), 0);
 
-    // the shell coordinates its exit function, exit trap, and login logout file.
-    // capture any explicit exit status they leave before destroying shell state.
     shell->run_exit_handlers(status);
     cleanup_exit_status = read_exit_code_or(status);
 
@@ -118,8 +114,6 @@ void cleanup_resources() {
     SignalHandler::finish_shutdown();
 }
 
-// establish the options, arguments, environment, and descriptor policy before
-// executing any startup files or user commands.
 void initialize_shell(int argc, char* argv[], const flags::ParseResult& parse_result) {
     // register before construction so explicit exit() calls during initialization
     // reach cleanup. failure is reported, but ordinary returns still clean up in main.
@@ -130,14 +124,10 @@ void initialize_shell(int argc, char* argv[], const flags::ParseResult& parse_re
                      {"resource cleanup may not occur properly"}});
     }
 
-    // construct the execution subsystems, then apply invocation options before
-    // queries or startup files inspect them. interactivity also affects defaults.
     shell = std::make_unique<Shell>();
     shell->apply_startup_options(parse_result.shell_options);
     shell->set_interactive_mode(config::interactive_mode);
 
-    // reuse the set and shopt builtins to display requested option listings. the
-    // reusable form prints commands that can restore the current option settings.
     for (const auto& [shopt, reusable] : parse_result.option_queries) {
         std::vector<std::string> query{shopt ? "shopt" : "set"};
         if (!shopt) {
@@ -148,8 +138,6 @@ void initialize_shell(int argc, char* argv[], const flags::ParseResult& parse_re
         (void)shell->get_builtins()->builtin_command(query);
     }
 
-    // install interactive signal dispositions before startup files run, including
-    // terminal resize handling and protection from terminal quit and stop signals.
     if (config::interactive_mode) {
         shell->setup_interactive_handlers();
     }
@@ -159,9 +147,6 @@ void initialize_shell(int argc, char* argv[], const flags::ParseResult& parse_re
         flags::set_positional_parameters(parse_result.script_args);
     }
 
-    // bootstrap process variables from the invocation and account information,
-    // retain the original argument vector for restart helpers, then import the
-    // resulting environment into the shell and parser.
     cjsh_env::setup_environment_variables(argv[0]);
     flags::save_startup_arguments(argc, argv);
     cjsh_env::sync_env_vars_from_system(*shell);
@@ -187,8 +172,6 @@ void initialize_shell(int argc, char* argv[], const flags::ParseResult& parse_re
         (void)cjsh_env::set_shell_variable_value("0", parse_result.script_file);
     }
 
-    // descriptor inheritance is restricted here only for interactive login shells.
-    // other invocation modes keep the descriptor flags supplied by their caller.
     if (!config::login_mode || !config::interactive_mode) {
         return;
     }
@@ -209,8 +192,6 @@ void process_startup_files() {
     // environment setup comes first so later profiles can use the variables it sets.
     cjsh_filesystem::process_env_files();
 
-    // login profiles run for login invocations regardless of whether input will
-    // eventually come from a prompt, a command string, or a script.
     if (config::login_mode && !cjsh_env::exit_requested()) {
         cjsh_filesystem::process_profile_files();
     }
@@ -234,8 +215,6 @@ int run_command_or_script(const std::string& script_file, bool startup_interrupt
         return read_exit_code_or(0);
     }
 
-    // an interrupted interactive startup returns the conventional interrupt status
-    // without starting the requested body.
     if (startup_interrupted) {
         return 128 + SIGINT;
     }
@@ -244,33 +223,24 @@ int run_command_or_script(const std::string& script_file, bool startup_interrupt
     // limits deferred by startup code here after its path and settings are settled.
     completion_history::apply_pending_history_limit();
 
-    // command strings use the interpreter directly. an explicit exit requested by
-    // the command overrides its ordinary execution result when one is available.
     if (config::execute_command) {
         return read_exit_code_or(shell->execute_commands(config::cmd_to_execute));
     }
 
-    // the shared reader loads a named script or reads standard input when no file
-    // was supplied; it also owns input errors and the resulting execution status.
     return handle_non_interactive_mode(script_file);
 }
 
 // perform interactive setup even when -i accompanies a command string, script, or
 // redirected input. entering the prompt loop is a separate decision made afterward.
 int run_interactive_session(const std::string& script_file) {
-    // limit the sh compatibility warning to invocations using interactive behavior.
     flags::warn_if_invoked_via_sh();
 
-    // prepare persistence and terminal presentation before the interactive startup
-    // file runs. directory setup can disable unavailable persistence and still continue.
     shell->set_interactive_mode(true);
     (void)cjsh_filesystem::initialize_cjsh_directories();
 
     prompt::initialize_colors();
     (void)cjsh_env::update_terminal_dimensions();
 
-    // interactive configuration follows the common environment and profile stages.
-    // its helper skips cjsh-specific source files when the selected dialect requires it.
     cjsh_filesystem::process_source_files();
 
     // wait until interactive configuration has chosen the history path and enabled
@@ -293,13 +263,10 @@ int run_interactive_session(const std::string& script_file) {
         return run_command_or_script(script_file, SignalHandler::startup_interrupted());
     }
 
-    // when no command or script was supplied and input is a terminal, the main loop
-    // initializes the line editor, ends startup, and reads until exit or end of input.
     if (!cjsh_env::exit_requested() && (config::interactive_mode || config::force_interactive)) {
         start_interactive_process();
     }
 
-    // preserve an explicit exit from startup or the prompt loop, defaulting to success.
     return read_exit_code_or(0);
 }
 
@@ -336,14 +303,11 @@ int run_cjsh(int argc, char* argv[]) {
     startup_begin_time() = std::chrono::steady_clock::now();
     cjsh_env::reset_shell_state();
 
-    // parsing selects the dialect and execution mode as well as the script and
-    // arguments. errors return immediately without allocating shell subsystems.
     const flags::ParseResult parse_result = flags::parse_arguments(argc, argv);
     if (parse_result.should_exit) {
         return parse_result.exit_code;
     }
 
-    // informational requests need neither a live shell nor user startup files.
     if (config::show_version) {
         return version_command({});
     }
@@ -362,14 +326,10 @@ int run_cjsh(int argc, char* argv[]) {
     initialize_shell(argc, argv, parse_result);
     process_startup_files();
 
-    // common startup files may terminate the invocation before interactive setup
-    // or the requested body. propagate that status to the shared cleanup path.
     if (cjsh_env::exit_requested()) {
         return read_exit_code_or(0);
     }
 
-    // interactive mode controls additional startup work, even if its eventual
-    // execution path is a command string, script, or redirected standard input.
     if (config::interactive_mode) {
         return run_interactive_session(parse_result.script_file);
     }
@@ -385,8 +345,6 @@ int run_cjsh(int argc, char* argv[]) {
 int main(int argc, char* argv[]) {
     // Measure stack use from main's frame so nesting checks include deeper calls.
     cjsh_env::record_stack_base(__builtin_frame_address(0));
-    // keep the invocation's local state inside the runner so it unwinds before
-    // normal cleanup. explicit exit() calls reach the registered callback instead.
     const int exit_code = run_cjsh(argc, argv);
 
     // publish the result as $? before exit hooks inspect it. cleanup may supply a

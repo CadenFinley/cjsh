@@ -41,10 +41,6 @@
 #include "isocline.h"
 #include "stringbuf.h"
 
-//-------------------------------------------------------------
-// Completions
-//-------------------------------------------------------------
-
 typedef struct completion_s {
     const char* replacement;
     const char* display;
@@ -97,7 +93,7 @@ ic_private void completions_free(completions_t* cms) {
         cms->count = 0;
         cms->len = 0;
     }
-    mem_free(cms->mem, cms);  // free ourselves
+    mem_free(cms->mem, cms);
 }
 
 // Escape bbcode markup and replace C0, DEL, and UTF-8 C1 controls so outside text
@@ -781,10 +777,6 @@ ic_private ssize_t completions_apply_longest_prefix(completions_t* cms, stringbu
     return newpos;
 }
 
-//-------------------------------------------------------------
-// Completer functions
-//-------------------------------------------------------------
-
 ic_public bool ic_add_completions(ic_completion_env_t* cenv, const char* prefix,
                                   const char** completions) {
     for (const char** pc = completions; *pc != NULL; pc++) {
@@ -852,7 +844,6 @@ static ssize_t completions_generate_internal(struct ic_env_s* env, completions_t
         return 0;
     }
 
-    // set up env
     ic_completion_env_t cenv;
     cenv.env = env;
     cenv.is_hint = is_hint;
@@ -873,10 +864,8 @@ static ssize_t completions_generate_internal(struct ic_env_s* env, completions_t
     cms->input = mem_strdup(cms->mem, input);
     cms->input_pos = pos;
 
-    // and complete
     cms->completer(&cenv, prefix);
 
-    // restore
     if (prefix_alloc != NULL) {
         mem_free(cms->mem, prefix_alloc);
     }
@@ -901,7 +890,7 @@ ic_private ssize_t completions_generate_hint(struct ic_env_s* env, completions_t
     return completions_generate_internal(env, cms, input, pos, max, true);
 }
 
-// The default completer is no completion is set
+// The default completer when no completer is set
 static void default_filename_completer(ic_completion_env_t* cenv, const char* prefix) {
 #ifdef _WIN32
     const char sep = '\\';

@@ -79,11 +79,8 @@ static void edit_get_prompt_width(ic_env_t* env, editor_t* eb, bool in_extra, ss
         *promptw = (eb->replace_prompt_line_with_number ? line_prefix_width : base_promptw);
         *cpromptw = line_prefix_width;
 
-        // Update cached inline right text width
-
         if (eb->inline_right_text != NULL) {
             eb->inline_right_width = bbcode_column_width(env->bbcode, eb->inline_right_text);
-            // Try direct string length as backup
             ssize_t str_len = strlen(eb->inline_right_text);
 
             // TEMPORARY FIX: If bbcode_column_width returns 0, use estimated

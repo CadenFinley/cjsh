@@ -46,10 +46,6 @@
 #include "keybindings.h"
 #include "keycodes.h"
 
-//-------------------------------------------------------------
-// Key binding helpers
-//-------------------------------------------------------------
-
 typedef struct key_action_name_entry_s {
     const char* name;
     ic_key_action_t action;
@@ -458,17 +454,9 @@ static bool append_token(bool* first, char* buffer, size_t buflen, size_t* len, 
     return true;
 }
 
-//-------------------------------------------------------------
-// Internal helpers exposed to other modules
-//-------------------------------------------------------------
-
 ic_private const struct ic_keybinding_profile_s* ic_keybinding_profile_default_ptr(void) {
     return &keybinding_profile_default;
 }
-
-//-------------------------------------------------------------
-// Public API
-//-------------------------------------------------------------
 
 ic_public bool ic_parse_key_spec(const char* spec, ic_keycode_t* out_key) {
     if (spec == NULL || out_key == NULL) {

@@ -233,7 +233,6 @@ void Exec::put_job_in_foreground(int job_id) {
     }
 }
 
-// Disable output forwarding for a background job.
 void Exec::put_job_in_background(int job_id) {
     std::lock_guard<std::mutex> lock(jobs_mutex);
 

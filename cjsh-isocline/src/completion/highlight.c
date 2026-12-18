@@ -36,10 +36,6 @@
 #include "isocline.h"
 #include "stringbuf.h"
 
-//-------------------------------------------------------------
-// Syntax highlighting
-//-------------------------------------------------------------
-
 struct ic_highlight_env_s {
     attrbuf_t* attrs;
     const char* input;
@@ -74,10 +70,6 @@ ic_private void highlight(alloc_t* mem, bbcode_t* bb, const char* s, attrbuf_t* 
         (*highlighter)(&henv, s, arg);
     }
 }
-
-//-------------------------------------------------------------
-// Client interface
-//-------------------------------------------------------------
 
 static void pos_adjust(ic_highlight_env_t* henv, ssize_t* ppos, ssize_t* plen) {
     ssize_t pos = *ppos;
@@ -129,7 +121,6 @@ static void pos_adjust(ic_highlight_env_t* henv, ssize_t* ppos, ssize_t* plen) {
             clen += next;
         }
         *plen = clen;
-        // and update cache if possible
         if (henv->cached_cpos == pos) {
             henv->cached_upos += ucount;
             henv->cached_cpos += clen;
@@ -190,9 +181,6 @@ ic_public void ic_highlight_formatted(ic_highlight_env_t* henv, const char* s, c
     attrbuf_free(attrs);
 }
 
-//-------------------------------------------------------------
-// Brace matching
-//-------------------------------------------------------------
 #define MAX_NESTING (64)
 
 typedef struct brace_s {
@@ -212,11 +200,9 @@ ic_private void highlight_match_braces(const char* s, attrbuf_t* attrs, ssize_t 
             continue;
         }
         const char c = s[i];
-        // push open brace
         bool found_open = false;
         for (ssize_t b = 0; b < brace_len; b += 2) {
             if (c == braces[b]) {
-                // open brace
                 if (nesting >= MAX_NESTING) {
                     return;  // give up
                 }
@@ -232,12 +218,9 @@ ic_private void highlight_match_braces(const char* s, attrbuf_t* attrs, ssize_t 
             continue;
         }
 
-        // pop to closing brace and potentially highlight
         for (ssize_t b = 1; b < brace_len; b += 2) {
             if (c == braces[b]) {
-                // close brace
                 if (nesting <= 0) {
-                    // unmatched close brace
                     attrbuf_update_at(attrs, i, 1, error_attr);
                 } else {
                     // can we fix an unmatched brace where we can match by
@@ -249,14 +232,11 @@ ic_private void highlight_match_braces(const char* s, attrbuf_t* attrs, ssize_t 
                         nesting--;
                     }
                     if (open[nesting - 1].close != c) {
-                        // unmatched open brace
                         attrbuf_update_at(attrs, i, 1, error_attr);
                     } else {
-                        // matching brace
                         nesting--;
                         if (i == cursor_pos - 1 ||
                             (open[nesting].at_cursor && open[nesting].pos != i - 1)) {
-                            // highlight matching brace
                             attrbuf_update_at(attrs, open[nesting].pos, 1, match_attr);
                             attrbuf_update_at(attrs, i, 1, match_attr);
                         }
@@ -282,11 +262,9 @@ ic_private ssize_t find_matching_brace(const char* s, ssize_t cursor_pos, const 
     const ssize_t len = ic_strlen(s);
     for (ssize_t i = 0; i < len; i++) {
         const char c = s[i];
-        // push open brace
         bool found_open = false;
         for (ssize_t b = 0; b < brace_len; b += 2) {
             if (c == braces[b]) {
-                // open brace
                 if (nesting >= MAX_NESTING) {
                     return -1;  // give up
                 }
@@ -302,25 +280,18 @@ ic_private ssize_t find_matching_brace(const char* s, ssize_t cursor_pos, const 
             continue;
         }
 
-        // pop to closing brace
         for (ssize_t b = 1; b < brace_len; b += 2) {
             if (c == braces[b]) {
-                // close brace
                 if (nesting <= 0) {
-                    // unmatched close brace
                     balanced = false;
                 } else {
                     if (open[nesting - 1].close != c) {
-                        // unmatched open brace
                         balanced = false;
                     } else {
-                        // matching brace
                         nesting--;
                         if (i == cursor_pos - 1) {
-                            // found matching open brace
                             match = open[nesting].pos + 1;
                         } else if (open[nesting].at_cursor) {
-                            // found matching close brace
                             match = i + 1;
                         }
                     }

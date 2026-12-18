@@ -203,10 +203,6 @@ static void tty_wakeup(tty_t* tty) {
 }
 #endif
 
-//-------------------------------------------------------------
-// Key code helpers
-//-------------------------------------------------------------
-
 ic_private bool code_is_ascii_char(code_t c, char* chr) {
     if (c >= ' ' && c <= 0x7F) {
         if (chr != NULL) {
@@ -514,10 +510,6 @@ ic_private code_t tty_read(tty_t* tty) {
     return code;
 }
 
-//-------------------------------------------------------------
-// Read back an ANSI query response
-//-------------------------------------------------------------
-
 ic_private bool tty_read_esc_response_with_timeout(tty_t* tty, char esc_start, bool final_st,
                                                    char* buf, ssize_t buflen,
                                                    tty_response_fun_t* matches, void* arg,
@@ -596,10 +588,6 @@ rejected:
     return false;
 }
 
-//-------------------------------------------------------------
-// High level code pushback
-//-------------------------------------------------------------
-
 static bool tty_code_pending(const tty_t* tty) {
     tty_push_lock();
     const bool pending = tty->push_count > 0;
@@ -630,10 +618,6 @@ ic_private void tty_code_pushback(tty_t* tty, code_t c) {
         tty_wakeup(tty);
     }
 }
-
-//-------------------------------------------------------------
-// low-level character pushback (for escape sequences and windows)
-//-------------------------------------------------------------
 
 ic_private bool tty_cpop(tty_t* tty, uint8_t* c) {
     if (tty->cpush_count <= 0) {
@@ -740,10 +724,6 @@ ic_private void tty_cpush_char(tty_t* tty, uint8_t c) {
     tty_cpush(tty, (const char*)buf);
 }
 
-//-------------------------------------------------------------
-// Push escape codes (used on Windows to insert keys)
-//-------------------------------------------------------------
-
 #if defined(_WIN32)
 static unsigned csi_mods(code_t mods) {
     unsigned m = 1;
@@ -778,10 +758,6 @@ static void tty_cpush_csi_unicode(tty_t* tty, code_t mods, uint32_t unicode) {
     }
 }
 #endif
-
-//-------------------------------------------------------------
-// Init
-//-------------------------------------------------------------
 
 static bool tty_init_raw(tty_t* tty);
 static void tty_done_raw(tty_t* tty);
@@ -1002,9 +978,6 @@ ic_private void tty_set_esc_delay(tty_t* tty, long initial_delay_ms, long follow
         (followup_delay_ms < 0 ? 0 : (followup_delay_ms > 1000 ? 1000 : followup_delay_ms));
 }
 
-//-------------------------------------------------------------
-// Unix
-//-------------------------------------------------------------
 #if !defined(_WIN32)
 
 static bool tty_read_from_fd(tty_t* tty, uint8_t* c) {
@@ -1493,11 +1466,8 @@ static void tty_done_raw(tty_t* tty) {
 
 #else
 
-//-------------------------------------------------------------
-// Windows
 // For best portability we push CSI escape sequences directly
 // to the character stream (instead of returning key codes).
-//-------------------------------------------------------------
 
 ic_private void tty_adopt_external_modes(tty_t* tty) {
     ic_unused(tty);

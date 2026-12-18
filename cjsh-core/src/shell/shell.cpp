@@ -190,8 +190,6 @@ Shell::Shell() : shell_pid(getpid()) {
     builtins = std::make_unique<Built_ins>();
     interpreter = std::make_unique<ShellScriptInterpreter>();
 
-    // let parsing, evaluation, and builtins share this shell's state rather than
-    // creating independent variable, option, or directory contexts.
     if (interpreter && parser) {
         interpreter->set_parser(parser.get());
         parser->set_shell(this);
@@ -383,8 +381,6 @@ int Shell::check_syntax(const std::string& script) {
     return 0;
 }
 
-// separate leading assignments once, then share dispatch with callers that
-// already prepared the command during interpretation.
 int Shell::execute_command(std::vector<std::string> args) {
     return execute_prepared_command(cjsh_env::prepare_command(std::move(args)));
 }
@@ -400,7 +396,6 @@ int Shell::execute_prepared_command(cjsh_env::PreparedCommand command) {
             return cjsh_env::posix_error_exit(1);
         }
     }
-    // dispatch requires both the builtin and external execution paths to be wired.
     if (!executor || !builtins) {
         print_error({ErrorType::FATAL_ERROR, "", "shell not initialized properly", {}});
     }
@@ -448,8 +443,6 @@ int Shell::execute_prepared_command(cjsh_env::PreparedCommand command) {
         }
     }
 
-    // let the execution layer own foreground waiting and stopped-job handling,
-    // then report any launch error associated with its result.
     int exit_code = executor->execute_prepared_command_sync(std::move(command));
     executor->print_error_if_needed(exit_code);
     return exit_code;

@@ -30,10 +30,6 @@
 
 // This file is included in "term.c"
 
-//-------------------------------------------------------------
-// Standard ANSI palette for 256 colors
-//-------------------------------------------------------------
-
 static uint32_t ansi256[256] = {
     // not const as on some platforms (e.g. Windows, xterm) we update the first
     // 16 entries with the actual used colors.
@@ -77,28 +73,18 @@ static uint32_t ansi256[256] = {
     0x626262, 0x6c6c6c, 0x767676, 0x808080, 0x8a8a8a, 0x949494, 0x9e9e9e, 0xa8a8a8, 0xb2b2b2,
     0xbcbcbc, 0xc6c6c6, 0xd0d0d0, 0xdadada, 0xe4e4e4, 0xeeeeee};
 
-//-------------------------------------------------------------
-// Create colors
-//-------------------------------------------------------------
-
 // Create a color from a 24-bit color value.
 ic_private ic_color_t ic_rgb(uint32_t hex) {
     return (ic_color_t)(0x1000000 | (hex & 0xFFFFFF));
 }
 
-// Limit an int to values between 0 and 255.
 static uint32_t ic_cap8(ssize_t i) {
     return (i < 0 ? 0 : (i > 255 ? 255 : (uint32_t)i));
 }
 
-// Create a color from a 24-bit color value.
 ic_private ic_color_t ic_rgbx(ssize_t r, ssize_t g, ssize_t b) {
     return ic_rgb((ic_cap8(r) << 16) | (ic_cap8(g) << 8) | ic_cap8(b));
 }
-
-//-------------------------------------------------------------
-// Match an rgb color to a ansi8, ansi16, or ansi256
-//-------------------------------------------------------------
 
 static bool color_is_rgb(ic_color_t color) {
     return (color >= IC_RGB(0));  // bit 24 is set for rgb colors
@@ -196,12 +182,10 @@ static int rgb_lookup(const rgb_cache_t* cache, ic_color_t color) {
 // return the index of the closest matching color
 static int rgb_match(uint32_t* palette, int start, int len, rgb_cache_t* cache, ic_color_t color) {
     assert(color_is_rgb(color));
-    // in cache?
     int min = rgb_lookup(cache, color);
     if (min >= 0) {
         return min;
     }
-    // otherwise find closest color match in the palette
     int r, g, b;
     color_to_rgb(color, &r, &g, &b);
     min = start;
@@ -231,7 +215,6 @@ static int rgb_to_ansi256(ic_color_t color) {
     static rgb_cache_t ansi256_cache;
     int c = rgb_match(ansi256, 16, 256, &ansi256_cache,
                       color);  // not the first 16 ANSI colors as those may be different
-    // debug_msg("term: rgb %x -> ansi 256: %d\n", color, c );
     return c;
 }
 
@@ -252,7 +235,6 @@ static int color_to_ansi16(ic_color_t color) {
     } else {
         static rgb_cache_t ansi16_cache;
         int c = rgb_match(ansi256, 0, 16, &ansi16_cache, color);
-        // debug_msg("term: rgb %x -> ansi 16: %d\n", color, c );
         return (c < 8 ? 30 + c : 90 + c - 8);
     }
 }
@@ -272,14 +254,9 @@ static int color_to_ansi8(ic_color_t color) {
         if (r >= 196 || g >= 196 || b >= 196) {
             c += 60;
         }
-        // debug_msg("term: rgb %x -> ansi 8: %d\n", color, c );
         return c;
     }
 }
-
-//-------------------------------------------------------------
-// Emit color escape codes based on the terminal capability
-//-------------------------------------------------------------
 
 static void fmt_color_ansi8(char* buf, ssize_t len, ic_color_t color, bool bg) {
     int c = color_to_ansi8(color) + (bg ? 10 : 0);
@@ -336,10 +313,6 @@ static void term_color_ex(term_t* term, ic_color_t color, bool bg) {
     fmt_color_ex(buf, 128, term->palette, color, bg);
     term_write(term, buf);
 }
-
-//-------------------------------------------------------------
-// Main API functions
-//-------------------------------------------------------------
 
 ic_private void term_color(term_t* term, ic_color_t color) {
     term_color_ex(term, color, false);

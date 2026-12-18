@@ -36,10 +36,6 @@
 #include "common.h"
 #include "isocline.h"
 
-//-------------------------------------------------------------
-// Syntax highlighting
-//-------------------------------------------------------------
-
 // A negative visible_end includes the rest of the input.
 ic_private void highlight(alloc_t* mem, bbcode_t* bb, const char* s, attrbuf_t* attrs,
                           ic_highlight_fun_t* highlighter, void* arg, ssize_t visible_start,

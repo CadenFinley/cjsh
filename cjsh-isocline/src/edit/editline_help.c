@@ -28,9 +28,7 @@
   SOFTWARE.
 */
 
-//-------------------------------------------------------------
 // Help: this is included into editline.c
-//-------------------------------------------------------------
 
 #include <string.h>
 
@@ -162,7 +160,6 @@ static const char* help_initial =
     "\n[ansi-lightgray]"
     "       home,ctrl-a      cursor     end,ctrl-e\n"
     "         ┌────────────────┼───────────────┐    (navigate)\n"
-//"       │                │               │\n"
 #ifndef __APPLE__
     "         │    ctrl-left   │  ctrl-right   │\n"
 #else
@@ -176,7 +173,6 @@ static const char* help_initial =
     "done\n"
     "         │        └──────────────┘        │    ctrl-z   : undo\n"
     "         │   alt-backsp        alt-d      │\n"
-    //"       │                │               │\n"
     "         └────────────────────────────────┘    (delete)\n"
     "       ctrl-u                          ctrl-k\n"
     "[/ansi-lightgray][/ic-info]\n";
@@ -346,7 +342,6 @@ static void format_binding_keys(ic_env_t* env, ic_key_action_t action, const cha
                     char token[64];
                     memcpy(token, spec + start, tok_len);
                     token[tok_len] = '\0';
-                    // trim spaces
                     size_t left = 0;
                     while (token[left] == ' ') {
                         left++;

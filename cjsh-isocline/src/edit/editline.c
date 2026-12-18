@@ -67,11 +67,6 @@
 #include "tty.h"
 #include "undo.h"
 
-//-------------------------------------------------------------
-// The editor state
-//-------------------------------------------------------------
-
-// editor state
 typedef struct edit_scrollbar_s {
     ssize_t first_row;  // relative to the input or extra content
     ssize_t column;
@@ -212,8 +207,7 @@ typedef struct editor_s {
     bool input_scrollbar_suppressed;          // omit the scrollbar from submitted output
     ssize_t mouse_left_press_column;
     ssize_t mouse_left_press_row;
-    alloc_t* mem;  // allocator
-    // caches
+    alloc_t* mem;      // allocator
     attrbuf_t* attrs;  // reuse attribute buffers
     attrbuf_t* attrs_extra;
     edit_highlight_cache_entry_t* highlight_cache;  // EDIT_HIGHLIGHT_CACHE_MAX entries
@@ -499,7 +493,6 @@ static bool key_binding_execute(ic_env_t* env, editor_t* eb, code_t key) {
             return true;
         }
         if (action == IC_KEY_ACTION_RUNOFF) {
-            // Call the unhandled key handler directly
             if (env->unhandled_key_handler != NULL) {
                 return env->unhandled_key_handler(key, env->unhandled_key_arg);
             }
@@ -510,9 +503,6 @@ static bool key_binding_execute(ic_env_t* env, editor_t* eb, code_t key) {
     return false;
 }
 
-//-------------------------------------------------------------
-// Main edit line
-//-------------------------------------------------------------
 static bool insert_initial_input(const char* initial_input, editor_t* eb, size_t cursor_pos,
                                  bool cursor_pos_set);  // defined below
 
@@ -702,11 +692,6 @@ ic_private char* ic_editline(ic_env_t* env, const char* prompt_text,
     return line;
 }
 
-//-------------------------------------------------------------
-// Undo/Redo
-//-------------------------------------------------------------
-
-// capture the current edit state
 static bool editor_capture(editor_t* eb, editstate_t** es) {
     if (!eb->disable_undo) {
         return editstate_capture(eb->mem, es, sbuf_string(eb->input), sbuf_len(eb->input), eb->pos);
@@ -787,86 +772,30 @@ static bool editor_pos_is_at_end(editor_t* eb) {
     return (eb->pos == sbuf_len(eb->input));
 }
 
-//-------------------------------------------------------------
-// Row/Column width and positioning
-//-------------------------------------------------------------
-
 #include "editline_layout.c"
-
-//-------------------------------------------------------------
-// Spelling correction
-//-------------------------------------------------------------
 
 #include "editline_spell.c"
 
-//-------------------------------------------------------------
-// Prompt rendering
-//-------------------------------------------------------------
-
 #include "editline_prompt.c"
-
-//-------------------------------------------------------------
-// Refresh
-//-------------------------------------------------------------
 
 #include "editline_refresh.c"
 
-//-------------------------------------------------------------
-// Edit operations
-//-------------------------------------------------------------
-
 #include "editline_ops.c"
-
-//-------------------------------------------------------------
-// Help
-//-------------------------------------------------------------
 
 #include "editline_help.c"
 
-//-------------------------------------------------------------
-// Status hints and mouse reporting
-//-------------------------------------------------------------
-
 #include "editline_mouse.c"
-
-//-------------------------------------------------------------
-// Menu helpers
-//-------------------------------------------------------------
 
 #include "editline_menu.c"
 
-//-------------------------------------------------------------
-// History
-//-------------------------------------------------------------
-
 #include "editline_history.c"
-
-//-------------------------------------------------------------
-// Command palette
-//-------------------------------------------------------------
 
 #include "editline_command_palette.c"
 
-//-------------------------------------------------------------
-// Application-provided menus
-//-------------------------------------------------------------
-
 #include "editline_custom_menu.c"
-
-//-------------------------------------------------------------
-// Completion
-//-------------------------------------------------------------
 
 #include "editline_completion.c"
 
-//-------------------------------------------------------------
-// Edit line: main edit loop
-//-------------------------------------------------------------
-
 #include "editline_loop.c"
-
-//-------------------------------------------------------------
-// Public API for buffer control during readline
-//-------------------------------------------------------------
 
 #include "editline_api.c"

@@ -277,7 +277,6 @@ static void edit_release_editor(ic_env_t* env, editor_t* eb) {
 static char* edit_line(ic_env_t* env, const char* prompt_text, const char* inline_right_text) {
     env->last_readline_disposition = IC_READLINE_DISPOSITION_ERROR;
 
-    // set up an edit buffer
     editor_t eb;
     memset(&eb, 0, sizeof(eb));
     eb.mem = env->mem;
@@ -383,13 +382,11 @@ static char* edit_line(ic_env_t* env, const char* prompt_text, const char* inlin
     editstate_init(&eb.undo);
     editstate_init(&eb.redo);
 
-    // Set this editor as the current active editor
     env->current_editor = &eb;
     // Catch events that arrived before this readline installed its wakeup channel.
     env->readline_event_pending = (env->readline_event_callback != NULL);
     edit_reset_mouse_reporting_session(env, &eb, true);
 
-    // Insert initial input if present
     bool seeded_multiline_lines = false;
     bool initial_requests_submit = false;
 
@@ -413,13 +410,11 @@ static char* edit_line(ic_env_t* env, const char* prompt_text, const char* inlin
         return NULL;
     }
 
-    // caching
     if (!(env->no_highlight && env->no_bracematch)) {
         eb.attrs = attrbuf_new(env->mem);
         eb.attrs_extra = attrbuf_new(env->mem);
     }
 
-    // show prompt
     edit_write_prompt(env, &eb, 0, false, 0, 0, 0, false);
 
     // Force refresh if initial input was provided to display it immediately
@@ -440,7 +435,6 @@ static char* edit_line(ic_env_t* env, const char* prompt_text, const char* inlin
         }
     }
 
-    // process keys
     code_t c = KEY_NONE;  // current key code
     bool has_pending_key = false;
     code_t pending_key = KEY_NONE;
@@ -472,7 +466,6 @@ edit_loop_entry:
             edit_flush_notifications(env, &eb);
 
             if (eb.request_submit) {
-                // Clear history preview when submitting
                 edit_clear_history_preview(&eb);
                 if (edit_expand_abbreviation_if_needed(env, &eb, false)) {
                     edit_refresh(env, &eb);
@@ -488,7 +481,6 @@ edit_loop_entry:
                 c = pending_key;
                 has_pending_key = false;
             } else {
-                // read a character
                 term_flush(env->term);
                 // Wheel bursts prevent a synchronous position query once input is queued.
                 // Locate a scrollable editor while idle, then maintain the cache on redraw.
@@ -591,14 +583,10 @@ edit_loop_entry:
                         break;
                     }
                 } else if (env->hint_delay <= 0 || sbuf_len(eb.hint) == 0) {
-                    // blocking read
                     c = tty_read(env->tty);
                 } else {
-                    // timeout to display hint
                     if (!tty_read_timeout(env->tty, env->hint_delay, &c)) {
-                        // timed-out
                         if (sbuf_len(eb.hint) > 0) {
-                            // display hint
                             edit_refresh(env, &eb);
                         }
                         c = tty_read(env->tty);
@@ -809,9 +797,7 @@ edit_loop_entry:
                 pending_hint = NULL;
             }
 
-            // Operations that may return
             if (c == KEY_ENTER) {
-                // Clear history preview when submitting
                 edit_clear_history_preview(&eb);
                 if (!env->singleline_only && editor_pos_is_at_end(&eb) && eb.pos > 0 &&
                     sbuf_string(eb.input)[eb.pos - 1] == env->multiline_eol &&
@@ -825,7 +811,6 @@ edit_loop_entry:
                     // submitting.
                     edit_insert_auto_indented_linefeed(env, &eb);
                 } else {
-                    // otherwise done
                     if (edit_expand_abbreviation_if_needed(env, &eb, false)) {
                         edit_refresh(env, &eb);
                     }
@@ -838,7 +823,6 @@ edit_loop_entry:
                 }
                 edit_delete_char(env, &eb);  // otherwise it is like delete
             } else if (c == KEY_CTRL_C || c == KEY_EVENT_STOP || c == KEY_EVENT_INTERRUPT) {
-                // Clear history preview when cancelling
                 edit_clear_history_preview(&eb);
                 if (c == KEY_EVENT_STOP) {
                     stop_event_received = true;
@@ -846,14 +830,12 @@ edit_loop_entry:
                 ctrl_c_pressed = true;
                 break;  // ctrl+C or STOP event quits with CTRL+C token
             } else if (c == KEY_ESC) {
-                // Clear history preview on ESC
                 edit_clear_history_preview(&eb);
                 if (eb.pos == 0 && editor_pos_is_at_end(&eb)) {
                     // Keep the prompt in place when ESC is pressed on an empty buffer.
                     continue;
                 }
                 edit_delete_all(env, &eb);  // otherwise delete the current input
-                // edit_delete_line(env,&eb);  // otherwise delete the current line
             } else if (c == KEY_BELL /* ^G */) {
                 edit_delete_all(env, &eb);
                 break;  // ctrl+G cancels (and returns empty input)
@@ -1029,16 +1011,6 @@ edit_loop_entry:
                             edit_insert_char(env, &eb, chr);
                         } else if (code_is_unicode(c, &uchr)) {
                             edit_insert_unicode(env, &eb, uchr);
-                        } else {
-                            // Try the unhandled key callback before ignoring
-                            // bool handled = false;
-                            // if (env->unhandled_key_handler != NULL) {
-                            //     handled = env->unhandled_key_handler(c, env->unhandled_key_arg);
-                            // }
-                            // if (!handled) {
-                            //     debug_msg("edit: ignore code: 0x%04x\n", c);
-                            // }
-                            // debug_msg("edit: ignore code: 0x%04x\n", c);
                         }
                         break;
                     }
@@ -1062,8 +1034,6 @@ edit_loop_entry:
         (void)edit_expand_abbreviation_if_needed(env, &eb, false);
         c = KEY_ENTER;
     }
-
-    // goto end
 
     edit_scrollbar_release(env, &eb, &eb.input_scrollbar);
     eb.input_scrollbar_suppressed = true;
@@ -1108,7 +1078,6 @@ edit_loop_entry:
         }
     }
 
-    // save result
     char* res;
     if (idle_timeout_received) {
         res = sbuf_strdup(eb.input);
@@ -1149,7 +1118,6 @@ edit_loop_entry:
 
     edit_reset_mouse_reporting_session(env, &eb, false);
 
-    // Clear the current editor pointer
     env->current_editor = NULL;
 
     edit_release_editor(env, &eb);

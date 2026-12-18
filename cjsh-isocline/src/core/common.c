@@ -38,10 +38,6 @@
 #include <string.h>
 #include <sys/types.h>
 
-//-------------------------------------------------------------
-// String wrappers for ssize_t
-//-------------------------------------------------------------
-
 ic_private ssize_t ic_strlen(const char* s) {
     if (s == NULL) {
         return 0;
@@ -96,10 +92,6 @@ ic_private bool ic_strncpy(char* dest, ssize_t dest_size /* including 0 */, cons
     }
     return true;
 }
-
-//-------------------------------------------------------------
-// String matching
-//-------------------------------------------------------------
 
 ic_public bool ic_starts_with(const char* s, const char* prefix) {
     if (s == prefix) {
@@ -214,12 +206,9 @@ ic_private bool ic_icontains(const char* big, const char* s) {
     return false;
 }
 
-//-------------------------------------------------------------
-// Unicode
 // QUTF-8: See
 // <https://github.com/koka-lang/koka/blob/master/kklib/include/kklib/string.h>
 // Raw bytes are code points 0xEE000 - 0xEE0FF
-//-------------------------------------------------------------
 #define IC_UNICODE_RAW ((unicode_t)(0xEE000U))
 
 ic_private unicode_t unicode_from_raw(uint8_t c) {
@@ -258,7 +247,6 @@ ic_private void unicode_to_qutf8(unicode_t u, uint8_t buf[5]) {
     }
 }
 
-// is this a utf8 continuation byte?
 ic_private bool utf8_is_cont(uint8_t c) {
     return ((c & 0xC0) == 0x80);
 }
@@ -319,10 +307,6 @@ fail:
     return unicode_from_raw(fallback);
 }
 
-//-------------------------------------------------------------
-// Debug
-//-------------------------------------------------------------
-
 #if defined(IC_NO_DEBUG_MSG)
 // nothing
 #elif !defined(IC_DEBUG_TO_FILE)
@@ -338,7 +322,6 @@ ic_private void debug_msg(const char* fmt, ...) {
 ic_private void debug_msg(const char* fmt, ...) {
     static int debug_init;
     static const char* debug_fname = "isocline.debug.txt";
-    // initialize?
     if (debug_init == 0) {
         debug_init = -1;
         const char* rdebug = getenv("ISOCLINE_DEBUG");
@@ -354,7 +337,6 @@ ic_private void debug_msg(const char* fmt, ...) {
         return;
     }
 
-    // write debug messages
     FILE* fdbg = fopen(debug_fname, "a");
     if (fdbg == NULL) {
         return;
@@ -366,10 +348,6 @@ ic_private void debug_msg(const char* fmt, ...) {
     va_end(args);
 }
 #endif
-
-//-------------------------------------------------------------
-// Allocation
-//-------------------------------------------------------------
 
 ic_private void* mem_malloc(alloc_t* mem, ssize_t sz) {
     return mem->malloc(to_size_t(sz));

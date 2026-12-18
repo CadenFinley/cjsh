@@ -37,10 +37,6 @@
 #include "common.h"
 #include "isocline.h"
 
-//-------------------------------------------------------------
-// History
-//-------------------------------------------------------------
-
 struct history_s;
 typedef struct history_s history_t;
 
