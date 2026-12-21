@@ -2745,6 +2745,64 @@ static bool test_man_page_wrapped_option_text() {
     return true;
 }
 
+static bool test_man_page_hyphen_wraps_and_compound_value_delimiters() {
+    const char* test_name = "man_page_hyphen_wraps_and_compound_value_delimiters";
+    using namespace completion_specs;
+    const auto doc = parse_man_page_completion_spec(
+        "sample",
+        "OPTIONS\n"
+        "     -s, --short\n"
+        "         Give the output in the short-format. See git-\n"
+        "         status(1) for details.\n"
+        "\n"
+        "     --full-index\n"
+        "         Show the full pre-\n"
+        "         and post-image blob names and read-\n"
+        "         or write-only state.\n"
+        "\n"
+        "     -c <name>=<value>\n"
+        "         Pass a configuration parameter to the command.\n"
+        "\n"
+        "     --config-env=<name>=<envvar>\n"
+        "         Read a configuration value from an environment variable.\n"
+        "\n"
+        "     -B[<n>][/<m>], --break-rewrites[=[<n>][/<m>]]\n"
+        "         Break complete rewrite changes into pairs.\n"
+        "\n"
+        "     -C <commit>, --reuse-message=<commit>\n"
+        "         Reuse a message.\n");
+
+    const auto* short_opt = find_spec_entry(doc.entries, "--short", EntryKind::Option);
+    EXPECT_TRUE(short_opt != nullptr &&
+                    short_opt->description ==
+                        "Give the output in the short-format. See git-status(1) for details.",
+                test_name, "hyphen-wrapped command names should rejoin without an inserted space");
+
+    const auto* full_index = find_spec_entry(doc.entries, "--full-index", EntryKind::Option);
+    EXPECT_TRUE(full_index != nullptr &&
+                    full_index->description ==
+                        "Show the full pre- and post-image blob names and read- or write-only "
+                        "state.",
+                test_name, "suspended hyphens before conjunctions should keep their space");
+
+    const auto* cfg = find_spec_entry(doc.entries, "-c", EntryKind::Option);
+    EXPECT_TRUE(cfg != nullptr && cfg->value.name == "<name>=<value>", test_name,
+                "compound angle-bracket placeholders should not lose outer delimiters");
+
+    const auto* cfg_env = find_spec_entry(doc.entries, "--config-env", EntryKind::Option);
+    EXPECT_TRUE(cfg_env != nullptr && cfg_env->value.name == "<name>=<envvar>", test_name,
+                "equals-separated compound placeholders should remain balanced");
+
+    const auto* rewrites = find_spec_entry(doc.entries, "--break-rewrites", EntryKind::Option);
+    EXPECT_TRUE(rewrites != nullptr && rewrites->value.name == "[<n>][/<m>]", test_name,
+                "adjacent bracketed placeholders should remain balanced");
+
+    const auto* reuse = find_spec_entry(doc.entries, "--reuse-message", EntryKind::Option);
+    EXPECT_TRUE(reuse != nullptr && reuse->value.name == "commit", test_name,
+                "single wrapped angle-bracket placeholder should still strip its outer brackets");
+    return true;
+}
+
 static bool test_man_page_option_and_command_layouts() {
     const char* test_name = "man_page_option_and_command_layouts";
     using namespace completion_specs;
@@ -4241,6 +4299,8 @@ static const test_case_t kTests[] = {
      test_completion_spec_rejects_invalid_cache_fields},
     {"man_page_value_metadata", test_man_page_value_metadata},
     {"man_page_wrapped_option_text", test_man_page_wrapped_option_text},
+    {"man_page_hyphen_wraps_and_compound_value_delimiters",
+     test_man_page_hyphen_wraps_and_compound_value_delimiters},
     {"man_page_option_and_command_layouts", test_man_page_option_and_command_layouts},
     {"man_page_command_references", test_man_page_command_references},
     {"man_page_prose_is_not_an_entry", test_man_page_prose_is_not_an_entry},

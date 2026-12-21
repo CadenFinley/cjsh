@@ -68,13 +68,35 @@ struct CommandState {
     bool active{false};
 };
 
+bool is_suspended_hyphen_continuation(std::string_view next_line) {
+    // Keep spaces for coordinated prefixes such as "pre- and post-image" or "read- or write-only".
+    std::size_t word_end = 0;
+    while (word_end < next_line.size() &&
+           std::isalpha(static_cast<unsigned char>(next_line[word_end])) != 0) {
+        ++word_end;
+    }
+    if (word_end == 0) {
+        return true;
+    }
+    const std::string_view first_word = next_line.substr(0, word_end);
+    return first_word == "and" || first_word == "or" || first_word == "to" || first_word == "nor" ||
+           first_word == "not";
+}
+
 bool append_description_continuation(std::string& description, const std::string& line) {
     std::string extra = string_utils::trim_ascii_whitespace_copy(line);
     if (extra.empty()) {
         return false;
     }
     if (!description.empty()) {
-        description += ' ';
+        const bool ends_with_word_hyphen =
+            description.size() >= 2 && description.back() == '-' &&
+            std::isalnum(static_cast<unsigned char>(description[description.size() - 2])) != 0;
+        const bool next_starts_word = std::isalnum(static_cast<unsigned char>(extra.front())) != 0;
+        if (!ends_with_word_hyphen || !next_starts_word ||
+            is_suspended_hyphen_continuation(extra)) {
+            description += ' ';
+        }
     }
     description += extra;
     return true;
@@ -426,6 +448,27 @@ void merge_value_spec(CompletionValueSpec& destination, const CompletionValueSpe
     }
 }
 
+bool has_matching_outer_delimiters(std::string_view text, char open, char close) {
+    if (text.size() < 2 || text.front() != open || text.back() != close) {
+        return false;
+    }
+    int depth = 0;
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        if (text[i] == open) {
+            ++depth;
+        } else if (text[i] == close) {
+            --depth;
+            if (depth == 0) {
+                return i + 1 == text.size();
+            }
+            if (depth < 0) {
+                return false;
+            }
+        }
+    }
+    return false;
+}
+
 // A lone "-" is a list bullet, and "---o---A" is a diagram.
 bool is_option_name(const std::string& name) {
     return name.size() >= 2 && name[0] == '-' && name.rfind("---", 0) != 0;
@@ -492,7 +535,7 @@ ParsedOptionSpec parse_option_spec(const std::string& spec) {
         value.requirement = ValueRequirement::Required;
         value.separator = ValueSeparator::Space;
 
-        if (value_expression.front() == '[' && value_expression.back() == ']') {
+        if (has_matching_outer_delimiters(value_expression, '[', ']')) {
             value.requirement = ValueRequirement::Optional;
             value_expression = value_expression.substr(1, value_expression.size() - 2);
         }
@@ -512,10 +555,9 @@ ParsedOptionSpec parse_option_spec(const std::string& spec) {
             value.name = "VALUE";
         } else {
             value.name = value_expression;
-            if (value.name.size() >= 2 &&
-                ((value.name.front() == '<' && value.name.back() == '>') ||
-                 (value.name.front() == '{' && value.name.back() == '}') ||
-                 (value.name.front() == '(' && value.name.back() == ')'))) {
+            if (has_matching_outer_delimiters(value.name, '<', '>') ||
+                has_matching_outer_delimiters(value.name, '{', '}') ||
+                has_matching_outer_delimiters(value.name, '(', ')')) {
                 value.name = value.name.substr(1, value.name.size() - 2);
             }
         }
