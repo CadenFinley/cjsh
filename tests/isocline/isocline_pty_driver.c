@@ -1689,6 +1689,15 @@ static int run_case(const char* scenario) {
         ic_history_clear();
         ic_history_add("cp alpha.txt beta.txt");
         ic_history_add("mv gamma.txt \"delta dir\"");
+    } else if (strcmp(scenario, "history_sort_and_yank_edges") == 0) {
+        initial_input = "echo ";
+        ic_history_clear();
+        ic_history_add("Alpha");
+        ic_history_add("alpha");
+        ic_history_add("alpha2");
+        ic_history_add("ALPHA");
+        ic_history_add("cmd | sub & (x); echo \"a\\\"b\" > tail\\ arg");
+        (void)ic_set_history_search_sort(IC_HISTORY_SEARCH_SORT_COMMAND_ASC, NULL);
     } else if (strcmp(scenario, "insert_backspace") == 0 || strcmp(scenario, "ctrl_c") == 0 ||
                strcmp(scenario, "ctrl_d_empty") == 0 || strcmp(scenario, "region_marking") == 0 ||
                strcmp(scenario, "region_marking_multiline") == 0 ||

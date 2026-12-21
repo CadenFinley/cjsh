@@ -2669,6 +2669,26 @@ def assert_vi_modal_cases(binary: str) -> None:
         initial_cols=100,
     )
 
+    # Exercise case/prefix tie-breaking in COMMAND_ASC sort and yank-last-arg shell separators.
+    assert_resize_case(
+        binary,
+        "history_sort_command_asc_and_yank_separators",
+        "history_sort_and_yank_edges",
+        [
+            ("send", b"\x1b."),
+            ("wait", "tail\\ arg"),
+            ("send", b"\x12"),
+            ("wait", "history search:"),
+            ("send", b"\x15"),
+            ("wait", "ALPHA"),
+            ("send", b"\x03"),
+            ("wait", "echo tail\\ arg"),
+            ("send", b"\r"),
+        ],
+        "echo tail\\ arg",
+        initial_cols=100,
+    )
+
     # Non-regression: existing `vim` profile remains non-modal (Alt+H moves left, plain `h` inserts).
     assert_case(
         binary,

@@ -6258,6 +6258,27 @@ static bool test_history_visitor_and_edge_cases(void) {
     EXPECT_TRUE(history_get(env->history, 999) == NULL,
                 "out-of-range unfiltered history_get should return NULL");
 
+    // Exercise pending entry with history_get (n == 0 and n == 1) and history_remove_last.
+    history_begin_edit(env->history);
+    EXPECT_TRUE(history_update(env->history, "pending draft"),
+                "history_update should update pending entry");
+    EXPECT_STREQ(history_get(env->history, 0), "pending draft",
+                 "history_get(0) should return pending entry");
+    EXPECT_TRUE(history_get(env->history, 1) != NULL,
+                "history_get(1) should fall through to committed history");
+    history_remove_last(env->history);
+    EXPECT_TRUE(history_get(env->history, 0) != NULL &&
+                    strcmp(history_get(env->history, 0), "pending draft") != 0,
+                "history_remove_last should clear pending entry without deleting committed ones");
+
+    // Push a >4096-byte entry to exercise the full rewrite fallback past the O_APPEND cap.
+    char large_cmd[4200];
+    memset(large_cmd, 'a', sizeof(large_cmd) - 1);
+    large_cmd[sizeof(large_cmd) - 1] = '\0';
+    ic_history_add(large_cmd);
+    EXPECT_STREQ(history_get(env->history, 0), large_cmd,
+                 "large history entry should persist and reload cleanly");
+
     ic_set_history(NULL, 0);
     EXPECT_FALSE(ic_history_visit_entries(history_visitor_collect_cb, &count_newest, true),
                  "visitor API should return false when history is disabled");

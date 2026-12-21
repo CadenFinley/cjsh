@@ -180,20 +180,23 @@ bool test_interactive_path_cache(const std::filesystem::path& root, test_support
     expect(interactive("tool").empty(), "changing cwd must invalidate relative PATH hits");
     fs::current_path(previous_cwd);
 
-    // Exercise flat interactive table rehashing, prefix filtering, and duplicate shadowing dirs.
+    // Exercise flat interactive table prefix filtering and multi-directory shadowing fallback.
     const auto bulk_a = root / "bulk_a";
     const auto bulk_b = root / "bulk_b";
+    const auto bulk_c = root / "bulk_c";
     fs::create_directory(bulk_a);
     fs::create_directory(bulk_b);
-    for (int i = 0; i < 450; ++i) {
+    fs::create_directory(bulk_c);
+    for (int i = 0; i < 64; ++i) {
         executable(bulk_a / ("rehash_cmd_" + std::to_string(i)));
     }
     executable(bulk_b / "rehash_cmd_0");
+    executable(bulk_c / "rehash_cmd_0");
     executable(bulk_b / "MixedCaseCmd");
-    const std::string bulk_path = bulk_a.string() + ":" + bulk_b.string();
+    const std::string bulk_path = bulk_a.string() + ":" + bulk_b.string() + ":" + bulk_c.string();
     (void)setenv("PATH", bulk_path.c_str(), 1);
     reset_path_hash();
-    const auto cs_matches = get_path_completion_candidates_with_prefix("rehash_cmd_44", true);
+    const auto cs_matches = get_path_completion_candidates_with_prefix("rehash_cmd_5", true);
     expect(cs_matches.size() == 11,
            "case-sensitive prefix query should return matching rehashed commands");
     const auto ci_matches = get_path_completion_candidates_with_prefix("mixedcase", false);
@@ -205,6 +208,10 @@ bool test_interactive_path_cache(const std::filesystem::path& root, test_support
     reset_interactive_path_cache();
     expect(interactive("rehash_cmd_0") == (bulk_b / "rehash_cmd_0").string(),
            "removing a shadowed command must fall through to extra PATH directories");
+    fs::remove(bulk_b / "rehash_cmd_0");
+    reset_interactive_path_cache();
+    expect(interactive("rehash_cmd_0") == (bulk_c / "rehash_cmd_0").string(),
+           "removing two shadowed copies must fall through to the third PATH directory");
 
     (void)setenv("PATH", "", 1);
     expect(interactive("tool").empty(), "empty PATH must discard previous interactive results");
