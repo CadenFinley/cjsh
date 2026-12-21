@@ -1146,6 +1146,31 @@ static bool test_history_write_allocation_failures(void) {
         CHECK(memcmp(contents, original, strlen(original)) == 0);
         CHECK(strcmp(contents + strlen(original), pushed ? appended : "") == 0);
     }
+
+    // Also inject allocation failures when cloning a shared store (refcount > 1) and rewriting.
+    size_t clone_attempts = 0;
+    for (size_t fail = 0; fail <= clone_attempts; ++fail) {
+        FILE* file = fopen(filename, "w");
+        CHECK(file != NULL && fputs(original, file) >= 0);
+        CHECK(fclose(file) == 0);
+        history_t* history = history_new(&allocator);
+        CHECK(history != NULL);
+        history_load_from(history, filename, 16);
+        history_snapshot_t retained = {0};
+        CHECK(history_snapshot_load(history, &retained, true));
+
+        reset_measurements();
+        allocation.fail_at = fail;
+        const bool pushed = history_push_with_metadata(history, "first command", metadata, 1);
+        allocation.fail_at = 0;
+        if (fail == 0) {
+            clone_attempts = allocation.attempts;
+            CHECK(clone_attempts > 0);
+        }
+        history_snapshot_free(history, &retained);
+        history_free(history);
+        CHECK(pushed == (fail == 0) && allocation.live_blocks == 0);
+    }
     CHECK(remove(filename) == 0);
     CHECK(remove("./isocline_optimization_history_write_failures.log.lock") == 0);
     return true;

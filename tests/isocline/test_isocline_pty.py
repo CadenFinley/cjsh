@@ -2652,12 +2652,17 @@ def assert_vi_modal_cases(binary: str) -> None:
             ("send", b"gg3w2b2e"),
             # 2yy yanks two lines, Gp pastes them below, 2dd deletes two lines.
             ("send", b"gg2yyGpgg2dd"),
-            # Open a whitespace-only line, jump with ^, delete back with db/dh/d0/d^/dgg.
+            # Open a whitespace-only line and empty line, jump with ^ and w across newline,
+            # then delete empty line with dd and backward-delete with db/dh/d0/d^/dgg.
             ("send", b"ggO   "),
             ("wait", "   "),
             ("send", b"\x1b"),
             ("idle", 0.06),
-            ("send", b"^G$dbdh"),
+            ("send", b"^O"),
+            ("wait", "[INSERT]"),
+            ("send", b"\x1b"),
+            ("idle", 0.06),
+            ("send", b"wggddG$dbdh"),
             ("send", b"d0d^dgg\r"),
         ],
         "e",

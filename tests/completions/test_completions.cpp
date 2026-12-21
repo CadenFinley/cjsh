@@ -58,6 +58,7 @@
 #include "cjshopt_registry.h"
 #include "command_line_utils.h"
 #include "completion_context.h"
+#include "completion_history.h"
 #include "completion_spec.h"
 #include "completion_spell.h"
 #include "completion_tracker.h"
@@ -1204,11 +1205,12 @@ static bool test_history_prefix_metadata_isolation() {
 static bool test_history_completion_isocline_cache_paths() {
     const char* test_name = "history_completion_isocline_cache_paths";
     const bool previous_history = config::history_enabled;
+    const bool previous_persistence = config::history_persistence_enabled;
     const bool previous_case = is_completion_case_sensitive();
     const bool previous_dir = ic_history_directory_is_enabled();
     config::history_enabled = true;
+    config::history_persistence_enabled = true;
 
-    const std::string history_path = cjsh_filesystem::g_cjsh_history_path().string();
     const std::string cwd = std::filesystem::current_path().string();
     const std::string content = "# timestamp=100 frequency=1 code=0 cwd=" + cwd +
                                 "\n"
@@ -1233,9 +1235,10 @@ static bool test_history_completion_isocline_cache_paths() {
                                 "   \n";
     EXPECT_TRUE(write_completion_history(content), test_name, "history fixture should be written");
 
-    ic_set_history(history_path.c_str(), 5000);
-    EXPECT_TRUE(ic_history_get_filename() != nullptr, test_name,
-                "isocline history filename should be populated");
+    completion_history::enforce_history_limit();
+    EXPECT_TRUE(
+        completion_history::is_editor_history_loaded_for(cjsh_filesystem::g_cjsh_history_path()),
+        test_name, "editor history should be marked loaded for the active history path");
 
     // 1. Case-insensitive usage-ranked empty prompt (exercises rank_by_usage + stable_sort +
     // dedup).
@@ -1268,8 +1271,10 @@ static bool test_history_completion_isocline_cache_paths() {
 
     (void)ic_enable_history_directory(previous_dir);
     set_completion_case_sensitive(previous_case);
+    config::history_enabled = false;
+    completion_history::enforce_history_limit();
     config::history_enabled = previous_history;
-    ic_set_history(nullptr, 0);
+    config::history_persistence_enabled = previous_persistence;
     clear_generated_completions();
     return true;
 }

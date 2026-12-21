@@ -185,7 +185,7 @@ bool test_interactive_path_cache(const std::filesystem::path& root, test_support
     const auto bulk_b = root / "bulk_b";
     fs::create_directory(bulk_a);
     fs::create_directory(bulk_b);
-    for (int i = 0; i < 200; ++i) {
+    for (int i = 0; i < 450; ++i) {
         executable(bulk_a / ("rehash_cmd_" + std::to_string(i)));
     }
     executable(bulk_b / "rehash_cmd_0");
@@ -193,7 +193,7 @@ bool test_interactive_path_cache(const std::filesystem::path& root, test_support
     const std::string bulk_path = bulk_a.string() + ":" + bulk_b.string();
     (void)setenv("PATH", bulk_path.c_str(), 1);
     reset_path_hash();
-    const auto cs_matches = get_path_completion_candidates_with_prefix("rehash_cmd_19", true);
+    const auto cs_matches = get_path_completion_candidates_with_prefix("rehash_cmd_44", true);
     expect(cs_matches.size() == 11,
            "case-sensitive prefix query should return matching rehashed commands");
     const auto ci_matches = get_path_completion_candidates_with_prefix("mixedcase", false);
