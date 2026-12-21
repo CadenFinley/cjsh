@@ -1085,6 +1085,53 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
         }
         return 0;
     };
+    auto word_is_side_effect_free_literal = [&](const syntax::Word& word) -> bool {
+        if (word.parts.empty()) {
+            return false;
+        }
+        for (size_t part_idx = 0; part_idx < word.parts.size(); ++part_idx) {
+            const auto& part = word.parts[part_idx];
+            switch (part.kind) {
+                case syntax::WordPartKind::Literal: {
+                    const std::string_view text = std::string_view(source).substr(
+                        part.span.begin, part.span.end - part.span.begin);
+                    if (part_idx == 0 && !text.empty() && text.front() == '~') {
+                        return false;
+                    }
+                    if (text.find_first_of("*?[{}") != std::string_view::npos) {
+                        return false;
+                    }
+                    break;
+                }
+                case syntax::WordPartKind::Escape:
+                case syntax::WordPartKind::SingleQuoted:
+                    break;
+                case syntax::WordPartKind::DoubleQuoted: {
+                    for (const auto& sub : part.parts()) {
+                        if (sub.kind != syntax::WordPartKind::Literal &&
+                            sub.kind != syntax::WordPartKind::Escape) {
+                            return false;
+                        }
+                    }
+                    break;
+                }
+                default:
+                    return false;
+            }
+        }
+        return true;
+    };
+    auto stage_can_prepare_in_parent = [&](const syntax::Command& stage) -> bool {
+        if (stage.kind != syntax::CommandKind::Simple || !stage.assignments.empty() ||
+            !stage.redirections.empty() || stage.words.empty()) {
+            return false;
+        }
+        if (shell && shell->get_shell_option(ShellOption::Xtrace)) {
+            return false;
+        }
+        return std::all_of(stage.words.begin(), stage.words.end(),
+                           word_is_side_effect_free_literal);
+    };
     size_t stage_counted = pipeline.span.begin;
     size_t stage_line = pipeline_line;
     for (size_t i = 0; i < stage_count; ++i) {
@@ -1094,7 +1141,7 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                        source.begin() + static_cast<std::ptrdiff_t>(stage.span.begin), '\n'));
         stage_counted = stage.span.begin;
         stages[i].source_line = stage_line + 1;
-        if (i > 0) {
+        if (i > 0 && !stage_can_prepare_in_parent(stage)) {
             stages[i].original_text =
                 source.substr(stage.span.begin, stage.span.end - stage.span.begin);
             stages[i].prepare_in_child = [&, i, stage_line](Command& prepared) {

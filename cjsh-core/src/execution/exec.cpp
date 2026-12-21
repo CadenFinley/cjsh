@@ -157,27 +157,55 @@ pid_t fork_command_child(bool background = false) {
 }
 
 #if defined(__APPLE__) || defined(__linux__)
-pid_t spawn_external_command(const std::vector<std::string>& args, const std::string& path) {
+pid_t spawn_external_command_with_fds(const std::vector<std::string>& args, const std::string& path,
+                                      int stdin_fd, int stdout_fd) {
     auto argv = cjsh_env::build_exec_argv(args);
     posix_spawnattr_t attributes;
     if (posix_spawnattr_init(&attributes) != 0) {
         return -1;
     }
+    posix_spawn_file_actions_t file_actions;
+    const bool use_file_actions = (stdin_fd >= 0 || stdout_fd >= 0);
+    if (use_file_actions && posix_spawn_file_actions_init(&file_actions) != 0) {
+        (void)posix_spawnattr_destroy(&attributes);
+        return -1;
+    }
+
+    bool actions_ok = true;
+    if (use_file_actions) {
+        if (stdin_fd >= 0 &&
+            posix_spawn_file_actions_adddup2(&file_actions, stdin_fd, STDIN_FILENO) != 0) {
+            actions_ok = false;
+        }
+        if (actions_ok && stdout_fd >= 0 &&
+            posix_spawn_file_actions_adddup2(&file_actions, stdout_fd, STDOUT_FILENO) != 0) {
+            actions_ok = false;
+        }
+    }
+
     sigset_t mask;
     (void)sigemptyset(&mask);
     const auto defaults = SignalHandler::child_default_signals();
     pid_t pid = -1;
     // macOS and glibc 2.24 or later report exec errors to the caller, and musl does too.
     // On an error, the fork path handles script fallback and diagnostics.
-    if (posix_spawnattr_setsigmask(&attributes, &mask) != 0 ||
+    if (!actions_ok || posix_spawnattr_setsigmask(&attributes, &mask) != 0 ||
         posix_spawnattr_setsigdefault(&attributes, &defaults) != 0 ||
         posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF) !=
             0 ||
-        posix_spawn(&pid, path.c_str(), nullptr, &attributes, argv.data(), environ) != 0) {
+        posix_spawn(&pid, path.c_str(), use_file_actions ? &file_actions : nullptr, &attributes,
+                    argv.data(), environ) != 0) {
         pid = -1;
+    }
+    if (use_file_actions) {
+        (void)posix_spawn_file_actions_destroy(&file_actions);
     }
     (void)posix_spawnattr_destroy(&attributes);
     return pid;
+}
+
+pid_t spawn_external_command(const std::vector<std::string>& args, const std::string& path) {
+    return spawn_external_command_with_fds(args, path, -1, -1);
 }
 #endif
 
@@ -420,6 +448,7 @@ bool open_pipeline_pipe(std::array<int, 2>& ends) {
         return false;
     }
     // Closing the original pipe ends must leave the stage's standard descriptors intact.
+    // Mark pipe ends close-on-exec so posix_spawn stages inherit only dup2 targets.
     for (int& fd : ends) {
         if (fd <= STDERR_FILENO) {
             const int moved = fcntl(fd, F_DUPFD_CLOEXEC, STDERR_FILENO + 1);
@@ -427,6 +456,8 @@ bool open_pipeline_pipe(std::array<int, 2>& ends) {
                 return false;
             }
             cjsh_filesystem::safe_close(std::exchange(fd, moved));
+        } else if (cjsh_filesystem::set_close_on_exec(fd).is_error()) {
+            return false;
         }
     }
     return true;
@@ -1662,7 +1693,20 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
         auto launch_barrier =
             make_launch_barrier(monitor_mode && shell_is_interactive, shell_terminal);
 
-        pid_t pid = fork_command_child(commands.back().background);
+        pid_t pid = -1;
+#if defined(__APPLE__) || defined(__linux__)
+        if (!monitor_mode && !shell_is_interactive && !commands.back().background &&
+            !has_temporary_env && cmd.redirection_order.empty() &&
+            cmd.process_substitutions.empty() && !output_pty.has_value() &&
+            !cached_exec_path.empty() && !SignalHandler::in_substitution() &&
+            !script_dispatch::build_extension_interpreter_args(cmd.args, cached_exec_path.c_str())
+                 .has_value()) {
+            pid = spawn_external_command(cmd.args, cached_exec_path);
+        }
+#endif
+        if (pid < 0) {
+            pid = fork_command_child(commands.back().background);
+        }
 
         if (pid == -1) {
             cleanup_process_substitutions(proc_resources, true);
@@ -1884,7 +1928,33 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                     setup_process_substitutions(cmd, &pipeline_descriptors));
                 cmd.process_substitutions.clear();
             }
-            pid_t pid = fork_command_child(commands.back().background);
+
+            pid_t pid = -1;
+#if defined(__APPLE__) || defined(__linux__)
+            if (!monitor_mode && !shell_is_interactive && !commands.back().background &&
+                !output_pty.has_value() && !cmd.prepare_in_child && !cmd.tree_action &&
+                cmd.redirection_order.empty() && !cmd.args.empty() &&
+                cmd.assignment_word_count == 0 && !SignalHandler::in_substitution()) {
+                ShellScriptInterpreter* interpreter = shell ? shell->get_interpreter() : nullptr;
+                const bool is_function =
+                    interpreter != nullptr && interpreter->resolves_to_function(cmd.args[0]);
+                if (!is_function) {
+                    const auto plan = resolve_command_exec_plan(cmd.args);
+                    if (!plan.is_builtin && !plan.cached_exec_path.empty() &&
+                        !script_dispatch::build_extension_interpreter_args(
+                             cmd.args, plan.cached_exec_path.c_str())
+                             .has_value()) {
+                        const int stage_stdin = (i > 0) ? pipes[i - 1][0] : -1;
+                        const int stage_stdout = (i + 1 < commands.size()) ? pipes[i][1] : -1;
+                        pid = spawn_external_command_with_fds(cmd.args, plan.cached_exec_path,
+                                                              stage_stdin, stage_stdout);
+                    }
+                }
+            }
+#endif
+            if (pid < 0) {
+                pid = fork_command_child(commands.back().background);
+            }
 
             if (pid == -1) {
                 std::string cmd_name = cmd.args.empty() ? "unknown" : cmd.args[0];
