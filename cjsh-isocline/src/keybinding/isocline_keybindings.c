@@ -233,9 +233,15 @@ static const keybinding_profile_t keybinding_profile_vim = {
     sizeof(keybinding_profile_vim_bindings) / sizeof(keybinding_profile_vim_bindings[0]),
 };
 
+static const keybinding_profile_t keybinding_profile_vi = {
+    "vi", "Modal Vi editing (insert and normal modes)", &keybinding_profile_default, NULL, 0, NULL,
+    0,
+};
+
 static const keybinding_profile_t* const keybinding_profiles[] = {
     &keybinding_profile_default,
     &keybinding_profile_vim,
+    &keybinding_profile_vi,
 };
 
 static size_t keybinding_profile_count(void) {
@@ -824,7 +830,11 @@ ic_public bool ic_set_key_binding_profile(const char* name) {
     }
     if (env->key_binding_profile == profile) {
         key_binding_clear_all(env);
-        return ic_keybinding_apply_profile(env, profile);
+        if (!ic_keybinding_apply_profile(env, profile)) {
+            return false;
+        }
+        env->vi_mode_enabled = (profile == &keybinding_profile_vi);
+        return true;
     }
     const keybinding_profile_t* previous =
         (env->key_binding_profile != NULL ? env->key_binding_profile : &keybinding_profile_default);
@@ -836,6 +846,7 @@ ic_public bool ic_set_key_binding_profile(const char* name) {
         (void)ic_keybinding_apply_profile(env, env->key_binding_profile);
         return false;
     }
+    env->vi_mode_enabled = (profile == &keybinding_profile_vi);
     return true;
 }
 

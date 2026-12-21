@@ -31,6 +31,14 @@
 /* Public API for buffer control during readline.
    This file is included in editline.c. */
 
+ic_public ic_vi_mode_t ic_get_vi_mode(void) {
+    const ic_env_t* env = ic_get_env();
+    if (env == NULL || !env->vi_mode_enabled || env->current_editor == NULL) {
+        return IC_VI_MODE_INSERT;
+    }
+    return env->current_editor->vi_mode;
+}
+
 ic_public bool ic_set_buffer(const char* buffer) {
     ic_env_t* env = ic_get_env();
     if (env == NULL || env->current_editor == NULL) {

@@ -293,11 +293,12 @@ These are the defaults from the Emacs-inspired profile.
 | `Alt+P` | Command palette |
 | `Esc` | Close a menu, or clear non-empty input |
 
-Switch to the `vim` profile if you want `Alt+H/J/K/L/W` navigation. It adds bindings on top of the
-Emacs profile; it is not a modal Vi mode.
+Switch to the `vim` profile for `Alt+H/J/K/L/W` navigation on top of Emacs bindings.
+Switch to the `vi` profile for opt-in modal Vi editing with insert and normal modes.
 
 ```bash
 cjshopt keybind profile set vim
+cjshopt keybind profile set vi
 ```
 
 [Editing](editing.md) covers custom bindings, mouse modes, and the rest of the editor.

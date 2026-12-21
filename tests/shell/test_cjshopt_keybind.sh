@@ -105,6 +105,8 @@ expect_line() {
     cjshopt keybind --help > "$HOME/help" &&
     cjshopt keybind profile set vim &&
     cjshopt keybind profile list > "$HOME/vim" &&
+    cjshopt keybind profile set vi &&
+    cjshopt keybind profile list > "$HOME/vi" &&
     cjshopt keybind profile set emacs &&
     cjshopt keybind profile list > "$HOME/emacs" &&
     cjshopt keybind set cursor-left "F12 | F11 | F12" > "$HOME/set-list" &&
@@ -116,6 +118,7 @@ expect_line() {
 
 grep -Eq '^Available actions: .*cursor-left' "$TEST_HOME/help" || exit 1
 grep -Eq '^  \* vim( |$)' "$TEST_HOME/vim" || exit 1
+grep -Eq '^  \* vi( |$)' "$TEST_HOME/vi" || exit 1
 grep -Eq '^  \* emacs( |$)' "$TEST_HOME/emacs" || exit 1
 expect_line set-list 'Set cursor-left -> F12, F11'
 expect_line clear-keys 'Cleared key binding(s) for: F12'
@@ -176,7 +179,7 @@ clear-action|clear-action requires an action name
 profile|profile requires a subcommand
 profile list extra|profile list does not accept additional arguments
 profile set|profile set requires a profile name
-profile set bogus|Available profiles: emacs, vim
+profile set bogus|Available profiles: emacs, vim, vi
 profile bogus|Unknown profile subcommand 'bogus'
 ext|Missing subcommand
 ext bogus|Unknown subcommand 'bogus'

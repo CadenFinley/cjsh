@@ -454,6 +454,21 @@ ic_public void ic_history_clear(void) {
     history_clear(env->history);
 }
 
+ic_public bool ic_enable_vi_mode(bool enable) {
+    ic_env_t* env = ic_get_env();
+    if (env == NULL) {
+        return false;
+    }
+    const bool prev = env->vi_mode_enabled;
+    env->vi_mode_enabled = enable;
+    return prev;
+}
+
+ic_public bool ic_vi_mode_is_enabled(void) {
+    const ic_env_t* env = ic_get_env();
+    return env != NULL && env->vi_mode_enabled;
+}
+
 ic_public bool ic_enable_auto_tab(bool enable) {
     ic_env_t* env = ic_get_env();
     if (env == NULL) {

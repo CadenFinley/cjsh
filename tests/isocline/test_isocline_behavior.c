@@ -3903,12 +3903,13 @@ static bool test_key_binding_crud_and_profiles(void) {
                 "alt+_ should resolve to the yank-last-arg action");
 
     size_t profile_count = ic_list_key_binding_profiles(NULL, 0);
-    EXPECT_TRUE(profile_count >= 2, "at least emacs and vim profiles should be registered");
+    EXPECT_TRUE(profile_count >= 3, "emacs, vim, and vi profiles should be registered");
 
     ic_key_binding_profile_info_t profiles[8];
     size_t profile_written = ic_list_key_binding_profiles(profiles, 8);
     bool saw_emacs = false;
     bool saw_vim = false;
+    bool saw_vi = false;
     for (size_t i = 0; i < profile_written; ++i) {
         if (profiles[i].name == NULL) {
             continue;
@@ -3919,10 +3920,27 @@ static bool test_key_binding_crud_and_profiles(void) {
         if (strcmp(profiles[i].name, "vim") == 0) {
             saw_vim = true;
         }
+        if (strcmp(profiles[i].name, "vi") == 0) {
+            saw_vi = true;
+        }
     }
-    EXPECT_TRUE(saw_emacs && saw_vim, "profile listing should expose both emacs and vim profiles");
+    EXPECT_TRUE(saw_emacs && saw_vim && saw_vi,
+                "profile listing should expose emacs, vim, and vi profiles");
+
+    EXPECT_FALSE(ic_vi_mode_is_enabled(), "emacs profile should keep modal Vi mode disabled");
+    EXPECT_TRUE(ic_set_key_binding_profile("vi"), "switching to vi profile should succeed");
+    EXPECT_STREQ(ic_get_key_binding_profile(), "vi",
+                 "getter should report vi profile after activation");
+    EXPECT_TRUE(ic_vi_mode_is_enabled(), "vi profile should enable modal Vi editing");
+    EXPECT_TRUE(ic_get_vi_mode() == IC_VI_MODE_INSERT,
+                "modal Vi mode should report insert mode outside active normal state");
+    EXPECT_TRUE(ic_enable_vi_mode(false), "disabling Vi mode should report prior enabled state");
+    EXPECT_FALSE(ic_vi_mode_is_enabled(), "Vi mode getter should reflect disabled state");
+    EXPECT_FALSE(ic_enable_vi_mode(true), "enabling Vi mode should report prior disabled state");
+    EXPECT_TRUE(ic_vi_mode_is_enabled(), "Vi mode getter should reflect re-enabled state");
 
     EXPECT_TRUE(ic_set_key_binding_profile("vim"), "switching to vim profile should succeed");
+    EXPECT_FALSE(ic_vi_mode_is_enabled(), "vim profile should disable modal Vi editing");
     EXPECT_STREQ(ic_get_key_binding_profile(), "vim",
                  "getter should report newly selected profile");
 
@@ -4118,7 +4136,7 @@ static bool expect_explicit_profile_binding(const explicit_profile_binding_t* bi
 
 static bool test_key_binding_profile_specs_register_all_bindings(void) {
     const char* original_profile = ic_get_key_binding_profile();
-    static const char* const profiles[] = {"emacs", "vim"};
+    static const char* const profiles[] = {"emacs", "vim", "vi"};
     static const explicit_profile_binding_t explicit_bindings[] = {
         {"vim", "alt+h", IC_KEY_ACTION_CURSOR_LEFT},
         {"vim", "alt+j", IC_KEY_ACTION_CURSOR_DOWN},

@@ -46,6 +46,7 @@
 #include "fuzzy_match.h"  // IWYU pragma: keep
 #include "keybindings.h"
 #include "keycodes.h"
+#include "unicode.h"  // IWYU pragma: keep
 
 #if defined(_WIN32)
 #include <windows.h>
@@ -202,9 +203,9 @@ typedef struct editor_s {
     bool mouse_terminal_selection_extra;      // rendered extra rows should select in the terminal
     bool mouse_terminal_selection_suspended;  // pause repainting until selection is acted on
     bool mouse_focus_reporting_enabled;       // focus-in/focus-out reporting (CSI I/O) enabled
-    ssize_t mouse_capture_depth;              // nested mouse tracking enablement depth
     bool mouse_left_button_down;              // track click origins for terminals without motion
     bool input_scrollbar_suppressed;          // omit the scrollbar from submitted output
+    ssize_t mouse_capture_depth;              // nested mouse tracking enablement depth
     ssize_t mouse_left_press_column;
     ssize_t mouse_left_press_row;
     alloc_t* mem;      // allocator
@@ -212,6 +213,15 @@ typedef struct editor_s {
     attrbuf_t* attrs_extra;
     edit_highlight_cache_entry_t* highlight_cache;  // EDIT_HIGHLIGHT_CACHE_MAX entries
     ssize_t highlight_cache_count;
+    ic_vi_mode_t vi_mode;  // active submode when env->vi_mode_enabled is true
+    int vi_count;          // pending numeric motion count in Vi normal mode
+    int vi_op_count;       // numeric count before an operator (e.g. 2d2w)
+    unicode_t vi_last_find_char;
+    char vi_pending_op;       // pending operator: 0, 'd', 'c', or 'y'
+    char vi_pending_find;     // pending char find: 0, 'f', 'F', 't', or 'T'
+    char vi_last_find_op;     // last char find for ';' and ','
+    bool vi_waiting_replace;  // 'r' waiting for replacement character
+    bool vi_waiting_g;        // 'g' prefix waiting for second key
 } editor_t;
 
 static void edit_highlight_cache_clear(editor_t* eb) {
@@ -795,6 +805,8 @@ static bool editor_pos_is_at_end(editor_t* eb) {
 #include "editline_custom_menu.c"
 
 #include "editline_completion.c"
+
+#include "editline_vi.c"
 
 #include "editline_loop.c"
 

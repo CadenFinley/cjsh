@@ -238,16 +238,47 @@ Menus ignore wheel events that would move the selection past either end of the l
 
 ## Key bindings
 
-Two profiles ship:
+Three profiles ship:
 
-- `emacs` — the default, Emacs-inspired bindings.
+- `emacs` — the default Emacs-inspired bindings.
 - `vim` — inherits `emacs` and adds `Alt+H/J/K/L/W` navigation. It is not a modal Vi mode.
+- `vi` — opt-in modal Vi editing with insert and normal modes.
 
 ```bash
 cjshopt keybind profile list
-cjshopt keybind profile set emacs|vim
+cjshopt keybind profile set emacs|vim|vi
 cjshopt keybind list
 ```
+
+### Modal Vi editing
+
+Enable modal Vi editing with `cjshopt keybind profile set vi`.
+Add the same command to `~/.cjshrc` to keep it across sessions.
+Each prompt starts in insert mode and shows `[INSERT]` on the status line.
+Press `Esc` in insert mode to enter normal mode and show `[NORMAL]` on the status line.
+Bracketed paste in normal mode switches to insert mode and inserts literal text.
+
+Supported normal-mode bindings:
+
+| Group | Bindings |
+| --- | --- |
+| Enter insert mode | `i`, `I`, `a`, `A`, `o`, `O` |
+| Motions | `h`, `l`, `0`, `^`, `$`, `w`, `W`, `b`, `B`, `e`, `E`, `f`, `F`, `t`, `T`, `;`, `,`, `%`, `gg`, `G`, arrow keys, `Home`, `End` |
+| Counts | Numeric prefixes before motions, operators, paste, and undo (such as `3h`, `2dw`, `2x`, `3p`, `2u`) |
+| Delete and change | `x`, `X`, `s`, `S`, `r<ch>`, `~`, `d<motion>`, `D`, `dd`, `c<motion>`, `C`, `cc` |
+| Yank and paste | `y<motion>`, `Y`, `yy`, `p`, `P` (single internal yank buffer) |
+| Undo and redo | `u`, `Ctrl+Y` |
+| History and completion | `k`, `j`, `Up`, `Down`, `Ctrl+P`, `Ctrl+N`, `Ctrl+R`, `/`, `?`, `Tab` |
+| Prompt control | `Enter`, `Ctrl+C`, `Ctrl+D`, `Ctrl+L`, `Ctrl+O` |
+
+This profile implements a focused Vi subset and does not aim for full Vim compatibility.
+The following Vim operations are not supported:
+
+- Visual selection modes (`v`, `V`, `Ctrl+V`)
+- Text objects (such as `iw`, `aw`, `i"`, `a(`)
+- Dot repeat (`.`), macros (`q`, `@`), marks (`m`, `'`), and named registers (`"a`)
+- Ex commands (`:w`, `:q`, `:s/...`)
+- Custom normal-mode keymaps
 
 Customize individual actions:
 

@@ -1646,6 +1646,39 @@ static int run_case(const char* scenario) {
                strcmp(scenario, "history_prev_edit") == 0) {
         ic_history_clear();
         history_interactive_triplet = true;
+    } else if (strcmp(scenario, "vi_basic") == 0 || strcmp(scenario, "vi_initial") == 0 ||
+               strcmp(scenario, "vi_braces") == 0 || strcmp(scenario, "vi_multiline") == 0 ||
+               strcmp(scenario, "vi_history") == 0 || strcmp(scenario, "vi_completion") == 0 ||
+               strcmp(scenario, "vi_singleline") == 0) {
+        if (!ic_set_key_binding_profile("vi")) {
+            return 5;
+        }
+        ic_set_tty_esc_delay(20, 10);
+        if (strcmp(scenario, "vi_initial") == 0) {
+            initial_input = "alpha beta gamma";
+        } else if (strcmp(scenario, "vi_braces") == 0) {
+            initial_input = "echo (one [two])";
+        } else if (strcmp(scenario, "vi_multiline") == 0) {
+            (void)ic_enable_multiline(true);
+            initial_input = "first line\nsecond line\nthird line";
+        } else if (strcmp(scenario, "vi_singleline") == 0) {
+            (void)ic_enable_multiline(false);
+            initial_input = "   foo-bar baz.qux";
+        } else if (strcmp(scenario, "vi_history") == 0) {
+            ic_history_clear();
+            ic_history_add("first cmd");
+            ic_history_add("second cmd");
+            ic_history_add("third target");
+        } else if (strcmp(scenario, "vi_completion") == 0) {
+            g_completion_mode = COMPLETION_MODE_SINGLE;
+            ic_set_default_completer(pty_completion_dispatcher, NULL);
+        }
+    } else if (strcmp(scenario, "profile_vim_nonmodal") == 0) {
+        if (!ic_set_key_binding_profile("vim")) {
+            return 5;
+        }
+        ic_set_tty_esc_delay(20, 10);
+        initial_input = "abcd";
     } else if (strcmp(scenario, "yank_last_arg_meta_dot") == 0 ||
                strcmp(scenario, "yank_last_arg_meta_underscore") == 0) {
         initial_input = "mv ";

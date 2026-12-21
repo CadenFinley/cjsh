@@ -302,6 +302,7 @@ static void ic_env_free(ic_env_t* env) {
     mem_free(env->mem, env->auto_braces);
     mem_free(env->mem, (void*)env->initial_input);
     mem_free(env->mem, env->key_bindings);
+    mem_free(env->mem, env->vi_yank_buffer);
     mem_free(env->mem, env->whitespace_marker);
     env->prompt_marker = NULL;
 

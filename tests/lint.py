@@ -61,6 +61,7 @@ INCLUDED_SOURCES = {
     "cjsh-isocline/src/edit/editline_prompt.c": "cjsh-isocline/src/edit/editline.c",
     "cjsh-isocline/src/edit/editline_refresh.c": "cjsh-isocline/src/edit/editline.c",
     "cjsh-isocline/src/edit/editline_ops.c": "cjsh-isocline/src/edit/editline.c",
+    "cjsh-isocline/src/edit/editline_vi.c": "cjsh-isocline/src/edit/editline.c",
     "cjsh-isocline/src/edit/editline_mouse.c": "cjsh-isocline/src/edit/editline.c",
     "cjsh-isocline/src/edit/editline_loop.c": "cjsh-isocline/src/edit/editline.c",
     "cjsh-isocline/src/edit/editline_api.c": "cjsh-isocline/src/edit/editline.c",

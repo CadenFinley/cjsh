@@ -147,6 +147,8 @@ struct ic_env_s {
     bool multiline_expand_on_submit;
     bool history_tag_expansion;
     bool status_message_debounce_active;
+    bool vi_mode_enabled;                // opt-in modal Vi editing (insert and normal modes)
+    bool vi_yank_linewise;               // whether vi_yank_buffer holds full lines
     size_t multiline_start_line_count;   // prefill multiline prompts with this many lines
     size_t multiline_max_line_count;     // maximum visible input rows in multiline mode
     size_t multiline_bottom_line_count;  // content-row margin around the cursor or menu selection
@@ -167,6 +169,7 @@ struct ic_env_s {
     ssize_t key_binding_count;
     ssize_t key_binding_capacity;
     const struct ic_keybinding_profile_s* key_binding_profile;
+    char* vi_yank_buffer;  // last yanked or deleted text in modal Vi mode
 
     ic_abbreviation_entry_t* abbreviations;
     ssize_t abbreviation_count;

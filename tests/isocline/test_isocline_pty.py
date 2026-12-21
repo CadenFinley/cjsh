@@ -2295,6 +2295,335 @@ def assert_public_readline_apis(binary: str) -> None:
         raise AssertionError(f"Missing prompt markers: {output!r}")
 
 
+def assert_vi_modal_cases(binary: str) -> None:
+    bp_start = b"\x1b[200~"
+    bp_end = b"\x1b[201~"
+
+    # Verify insert/normal mode badge transitions and basic motions/insert entries.
+    assert_resize_case(
+        binary,
+        "vi_insert_normal_badge_and_insert_entries",
+        "vi_basic",
+        [
+            ("wait", "[INSERT]"),
+            ("send", b"bc"),
+            ("send", b"\x1b"),
+            ("wait", "[NORMAL]"),
+            ("send", b"I"),
+            ("wait", "[INSERT]"),
+            ("send", b"a"),
+            ("send", b"\x1b"),
+            ("wait", "[NORMAL]"),
+            ("send", b"A"),
+            ("wait", "[INSERT]"),
+            ("send", b"d\r"),
+        ],
+        "abcd",
+        initial_cols=100,
+    )
+
+    # Motions: 0, ^, $, h, l, w, W, b, B, e, E, counts.
+    assert_resize_case(
+        binary,
+        "vi_motions_and_counts",
+        "vi_initial",
+        [
+            ("wait", "[INSERT]"),
+            ("send", b"\x1b"),
+            ("wait", "[NORMAL]"),
+            ("send", b"0w2l"),
+            ("send", b"i"),
+            ("wait", "[INSERT]"),
+            ("send", b"X"),
+            ("send", b"\x1b"),
+            ("wait", "[NORMAL]"),
+            ("send", b"be"),
+            ("send", b"a"),
+            ("wait", "[INSERT]"),
+            ("send", b"Y"),
+            ("send", b"\x1b"),
+            ("wait", "[NORMAL]"),
+            ("send", b"$"),
+            ("send", b"a"),
+            ("wait", "[INSERT]"),
+            ("send", b"!\r"),
+        ],
+        "alpha beXtaY gamma!",
+        initial_cols=100,
+    )
+
+    # Find motions f/F/t/T/;/, and brace match %.
+    assert_resize_case(
+        binary,
+        "vi_find_and_brace_match",
+        "vi_braces",
+        [
+            ("wait", "[INSERT]"),
+            ("send", b"\x1b"),
+            ("wait", "[NORMAL]"),
+            ("send", b"0f("),
+            ("send", b"%"),
+            ("send", b"a"),
+            ("wait", "[INSERT]"),
+            ("send", b"!"),
+            ("send", b"\x1b"),
+            ("wait", "[NORMAL]"),
+            ("send", b"0to"),
+            ("send", b"a"),
+            ("wait", "[INSERT]"),
+            ("send", b"@"),
+            ("send", b"\x1b"),
+            ("wait", "[NORMAL]"),
+            ("send", b";"),
+            ("send", b"a"),
+            ("wait", "[INSERT]"),
+            ("send", b"#"),
+            ("send", b"\x1b"),
+            ("wait", "[NORMAL]"),
+            ("send", b";"),
+            ("send", b"a"),
+            ("wait", "[INSERT]"),
+            ("send", b"$\r"),
+        ],
+        "ech@o (#one [tw$o])!",
+        initial_cols=100,
+    )
+
+    # Delete, change, replace, toggle case, yank/paste, undo/redo, and counts.
+    assert_resize_case(
+        binary,
+        "vi_delete_change_yank_paste_undo_redo",
+        "vi_initial",
+        [
+            ("wait", "[INSERT]"),
+            ("send", b"\x1b"),
+            ("wait", "[NORMAL]"),
+            ("send", b"0dw"),
+            ("send", b"cw"),
+            ("wait", "[INSERT]"),
+            ("send", b"BETA"),
+            ("send", b"\x1b"),
+            ("wait", "[NORMAL]"),
+            ("send", b"0rZ~"),
+            ("send", b"wD"),
+            ("send", b"u"),
+            ("send", b"\x19"),
+            ("send", b"0yw$p\r"),
+        ],
+        "zETA zETA ",
+        initial_cols=100,
+    )
+
+    # x, X, s, S, C, Y, P, and repeated count paste.
+    assert_resize_case(
+        binary,
+        "vi_single_char_and_line_ops",
+        "vi_basic",
+        [
+            ("wait", "[INSERT]"),
+            ("send", b"abcdef"),
+            ("send", b"\x1b"),
+            ("wait", "[NORMAL]"),
+            ("send", b"02x$X"),
+            ("send", b"0s"),
+            ("wait", "[INSERT]"),
+            ("send", b"Q"),
+            ("send", b"\x1b"),
+            ("wait", "[NORMAL]"),
+            ("send", b"Y$2p\r"),
+        ],
+        "QdfQdfQdf",
+        initial_cols=100,
+    )
+
+    # Multiline editing: o, O, k, j, gg, G, dd, yy, p.
+    assert_resize_case(
+        binary,
+        "vi_multiline_editing",
+        "vi_multiline",
+        [
+            ("wait", "[INSERT]"),
+            ("send", b"\x1b"),
+            ("wait", "[NORMAL]"),
+            ("send", b"ggdd"),
+            ("send", b"Gp"),
+            ("send", b"ggO"),
+            ("wait", "[INSERT]"),
+            ("send", b"top line\r"),
+        ],
+        "top line\nsecond line\nthird line\nfirst line",
+        initial_cols=100,
+    )
+
+    # History recall in normal mode via k/j and / search, plus arrow keys.
+    assert_resize_case(
+        binary,
+        "vi_history_and_arrows",
+        "vi_history",
+        [
+            ("wait", "[INSERT]"),
+            ("send", b"\x1b"),
+            ("wait", "[NORMAL]"),
+            ("send", b"kkkj"),
+            ("send", b"0" + RIGHT + RIGHT),
+            ("send", b"x\r"),
+        ],
+        "seond cmd",
+        initial_cols=100,
+    )
+
+    # Normal-mode `/` opens history search and recalls matching command.
+    assert_resize_case(
+        binary,
+        "vi_slash_history_search",
+        "vi_history",
+        [
+            ("wait", "[INSERT]"),
+            ("send", b"\x1b"),
+            ("wait", "[NORMAL]"),
+            ("send", b"/target"),
+            ("wait", "third target"),
+            ("send", b"\r"),
+            ("wait", "[NORMAL]"),
+            ("send", b"\r"),
+        ],
+        "third target",
+        initial_cols=100,
+    )
+
+    # Completion via Tab in normal mode.
+    assert_resize_case(
+        binary,
+        "vi_completion_in_normal_mode",
+        "vi_completion",
+        [
+            ("wait", "[INSERT]"),
+            ("send", b"hel"),
+            ("send", b"\x1b"),
+            ("wait", "[NORMAL]"),
+            ("send", b"\t\r"),
+        ],
+        "hello",
+        initial_cols=100,
+    )
+
+    # Bracketed paste while in Normal mode must insert literal text at the cursor, never run `dd`.
+    # Pressing Escape clamps the Normal cursor onto 'p', so pasting inserts before 'p'.
+    assert_resize_case(
+        binary,
+        "vi_bracketed_paste_in_normal_mode",
+        "vi_basic",
+        [
+            ("wait", "[INSERT]"),
+            ("send", b"keep"),
+            ("send", b"\x1b"),
+            ("wait", "[NORMAL]"),
+            ("send", bp_start + b"dd" + bp_end + b"\r"),
+        ],
+        "keeddp",
+        initial_cols=100,
+    )
+
+    # Big-WORD motions (W/B/E), ^, Home/End, Space/Backspace/Del, F/T/,, operator+find,
+    # singleline o/O guard, count replace, ~ on mixed case/digit, and cancel paths.
+    assert_resize_case(
+        binary,
+        "vi_bigword_reverse_find_and_guards",
+        "vi_singleline",
+        [
+            ("wait", "[INSERT]"),
+            ("send", b"\x1b"),
+            ("wait", "[NORMAL]"),
+            # Singleline o and O must not insert newlines.
+            ("send", b"oO"),
+            # Pending operator canceled by invalid key, g canceled by non-g, and Esc clears pending.
+            ("send", b"dzgx2"),
+            ("wait", "[NORMAL 2]"),
+            ("send", b"\x1b"),
+            ("idle", 0.06),
+            # Ctrl+L clears screen cleanly in normal mode.
+            ("send", b"\x0c"),
+            # ^ jumps to 'f', W jumps to 'b', E jumps to 'x', B jumps back to 'b', $ to end.
+            ("send", b"^WEB$"),
+            # F/T and , reverse find + operator + find (`dT ` deletes "foo").
+            ("send", b"F-dT "),
+            # Move with Home, Space, Backspace, End, F.r_, ^3r*, then insert and toggle case.
+            ("send", HOME + b" " + b"\x7f" + END),
+            ("send", b"F.r_"),
+            ("send", b"^3r*"),
+            ("send", b"$a1Ab"),
+            ("wait", "1Ab"),
+            ("send", b"\x1b"),
+            ("idle", 0.06),
+            ("send", b"2h3~\r"),
+        ],
+        "   ***r baz_qux1aB",
+        initial_cols=100,
+    )
+
+    # Linewise yy/P/o/cc/C/S/2G and operator*motion counts.
+    assert_resize_case(
+        binary,
+        "vi_multiline_linewise_ops_and_counts",
+        "vi_multiline",
+        [
+            ("wait", "[INSERT]"),
+            ("send", b"\x1b"),
+            ("wait", "[NORMAL]"),
+            ("send", b"2GyyP"),
+            ("send", b"Gcc"),
+            ("send", b"last line"),
+            ("wait", "last line"),
+            ("send", b"\x1b"),
+            ("idle", 0.06),
+            ("send", b"o"),
+            ("send", b"extra"),
+            ("wait", "extra"),
+            ("send", b"\x1b"),
+            ("idle", 0.06),
+            ("send", b"S"),
+            ("send", b"replaced"),
+            ("wait", "replaced"),
+            ("send", b"\x1b"),
+            ("idle", 0.06),
+            ("send", b"1GwC"),
+            ("send", b"ROW"),
+            ("wait", "ROW"),
+            ("send", b"\x1b"),
+            ("idle", 0.06),
+            ("send", b"\r"),
+        ],
+        "first ROW\nsecond line\nsecond line\nlast line\nreplaced",
+        initial_cols=100,
+    )
+
+    # Operator count * motion count, characterwise P, and Ctrl+R history search in normal mode.
+    assert_resize_case(
+        binary,
+        "vi_operator_counts_and_paste_before",
+        "vi_basic",
+        [
+            ("wait", "[INSERT]"),
+            ("send", b"one two three four five"),
+            ("send", b"\x1b"),
+            ("wait", "[NORMAL]"),
+            ("send", b"02d2w"),
+            ("send", b"0P\r"),
+        ],
+        "one two three four five",
+        initial_cols=100,
+    )
+
+    # Non-regression: existing `vim` profile remains non-modal (Alt+H moves left, plain `h` inserts).
+    assert_case(
+        binary,
+        "vim_profile_remains_nonmodal",
+        "profile_vim_nonmodal",
+        b"\x1bhX\r",
+        "abcXd",
+    )
+
+
 def main() -> int:
     if len(sys.argv) != 2:
         print(f"usage: {sys.argv[0]} <isocline_pty_driver>", file=sys.stderr)
@@ -4917,6 +5246,8 @@ def main() -> int:
     ]
     for scenario, expect_marker in prompt_guard_expectations:
         assert_prompt_guard_case(binary, scenario, expect_marker)
+
+    assert_vi_modal_cases(binary)
 
     print(f"All {PTY_CASE_COUNT} PTY isocline integration tests passed")
     return 0

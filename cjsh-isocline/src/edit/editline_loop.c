@@ -171,8 +171,21 @@ static bool edit_update_status_message(ic_env_t* env, editor_t* eb) {
     }
 
     char shortcuts[EDIT_STATUS_HINT_BUFFER_LEN] = "";
+    char vi_badge[96] = "";
+    const bool show_vi_badge = (mode != IC_STATUS_HINT_OFF &&
+                                edit_vi_format_status_badge(env, eb, vi_badge, sizeof(vi_badge)));
     if (request_default) {
-        (void)edit_format_default_status_hints(env, shortcuts, sizeof(shortcuts));
+        char default_hints[EDIT_STATUS_HINT_BUFFER_LEN] = "";
+        (void)edit_format_default_status_hints(env, default_hints, sizeof(default_hints));
+        if (show_vi_badge) {
+            (void)snprintf(shortcuts, sizeof(shortcuts), "%s  %s", vi_badge, default_hints);
+        } else {
+            (void)ic_strncpy(shortcuts, (ssize_t)sizeof(shortcuts), default_hints,
+                             (ssize_t)sizeof(shortcuts) - 1);
+        }
+    } else if (show_vi_badge) {
+        (void)ic_strncpy(shortcuts, (ssize_t)sizeof(shortcuts), vi_badge,
+                         (ssize_t)sizeof(shortcuts) - 1);
     }
 
     const char* mouse_status = "";
@@ -622,7 +635,8 @@ edit_loop_entry:
             }
 
             if (!eb.refresh_suppressed) {
-                const bool burst_key = edit_key_is_burst_edit(c);
+                const bool vi_normal = (env->vi_mode_enabled && eb.vi_mode == IC_VI_MODE_NORMAL);
+                const bool burst_key = !vi_normal && edit_key_is_burst_edit(c);
                 if (eb.refresh_deferred && !burst_key) {
                     // Other keys may read the hint, menus, or screen layout: draw first.
                     edit_flush_deferred_refresh(env, &eb);
@@ -717,9 +731,20 @@ edit_loop_entry:
                 if (c == KEY_ESC) {
                     eb.completion_auto_menu_dismissed = true;
                     mem_free(eb.mem, pending_hint);
+                    if (env->vi_mode_enabled && eb.vi_mode == IC_VI_MODE_INSERT) {
+                        edit_vi_enter_normal(env, &eb);
+                    }
                     continue;  // preserve input and wait for explicit completion to resume
                                // suggestions
                 }
+            }
+
+            if (env->vi_mode_enabled && edit_vi_handle_key(env, &eb, c)) {
+                if (pending_hint != NULL) {
+                    mem_free(eb.mem, pending_hint);
+                    pending_hint = NULL;
+                }
+                continue;
             }
 
             bool request_submit = false;

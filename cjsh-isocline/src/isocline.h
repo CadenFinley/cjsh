@@ -400,6 +400,22 @@ void ic_typeahead_clear(void);
 /// Discard queued typeahead. Return true if this function discards typeahead.
 bool ic_typeahead_discard(void);
 
+/// Modal Vi editing submodes.
+typedef enum ic_vi_mode_e {
+    IC_VI_MODE_INSERT = 0,
+    IC_VI_MODE_NORMAL = 1,
+} ic_vi_mode_t;
+
+/// Enable or disable opt-in modal Vi editing (disabled by default).
+/// Returns the previous enabled state.
+bool ic_enable_vi_mode(bool enable);
+
+/// Return whether modal Vi editing is enabled.
+bool ic_vi_mode_is_enabled(void);
+
+/// Return the active Vi submode during readline, or IC_VI_MODE_INSERT otherwise.
+ic_vi_mode_t ic_get_vi_mode(void);
+
 /// Set the current input buffer to the specified string.
 /// This function can only be called while a readline operation is active.
 /// @param buffer The string to set as the current input buffer. If NULL, clears the buffer.
