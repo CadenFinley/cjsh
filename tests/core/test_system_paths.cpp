@@ -180,6 +180,32 @@ bool test_interactive_path_cache(const std::filesystem::path& root, test_support
     expect(interactive("tool").empty(), "changing cwd must invalidate relative PATH hits");
     fs::current_path(previous_cwd);
 
+    // Exercise flat interactive table rehashing, prefix filtering, and duplicate shadowing dirs.
+    const auto bulk_a = root / "bulk_a";
+    const auto bulk_b = root / "bulk_b";
+    fs::create_directory(bulk_a);
+    fs::create_directory(bulk_b);
+    for (int i = 0; i < 200; ++i) {
+        executable(bulk_a / ("rehash_cmd_" + std::to_string(i)));
+    }
+    executable(bulk_b / "rehash_cmd_0");
+    executable(bulk_b / "MixedCaseCmd");
+    const std::string bulk_path = bulk_a.string() + ":" + bulk_b.string();
+    (void)setenv("PATH", bulk_path.c_str(), 1);
+    reset_path_hash();
+    const auto cs_matches = get_path_completion_candidates_with_prefix("rehash_cmd_19", true);
+    expect(cs_matches.size() == 11,
+           "case-sensitive prefix query should return matching rehashed commands");
+    const auto ci_matches = get_path_completion_candidates_with_prefix("mixedcase", false);
+    expect(ci_matches == std::vector<std::string>({"MixedCaseCmd"}),
+           "case-insensitive prefix query should match mixed-case command names");
+    expect(interactive("rehash_cmd_0") == (bulk_a / "rehash_cmd_0").string(),
+           "rehashed interactive lookup must keep first PATH directory precedence");
+    fs::remove(bulk_a / "rehash_cmd_0");
+    reset_interactive_path_cache();
+    expect(interactive("rehash_cmd_0") == (bulk_b / "rehash_cmd_0").string(),
+           "removing a shadowed command must fall through to extra PATH directories");
+
     (void)setenv("PATH", "", 1);
     expect(interactive("tool").empty(), "empty PATH must discard previous interactive results");
     reset_path_hash();

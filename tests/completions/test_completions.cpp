@@ -1201,6 +1201,79 @@ static bool test_history_prefix_metadata_isolation() {
     return true;
 }
 
+static bool test_history_completion_isocline_cache_paths() {
+    const char* test_name = "history_completion_isocline_cache_paths";
+    const bool previous_history = config::history_enabled;
+    const bool previous_case = is_completion_case_sensitive();
+    const bool previous_dir = ic_history_directory_is_enabled();
+    config::history_enabled = true;
+
+    const std::string history_path = cjsh_filesystem::g_cjsh_history_path().string();
+    const std::string cwd = std::filesystem::current_path().string();
+    const std::string content = "# timestamp=100 frequency=1 code=0 cwd=" + cwd +
+                                "\n"
+                                "EchoCache OlderCmd\n"
+                                "# timestamp=200 frequency=3 code=0 cwd=" +
+                                cwd +
+                                "\n"
+                                "EchoCache NewerCmd\n"
+                                "# timestamp=200 frequency=2 code=0 cwd=" +
+                                cwd +
+                                "\n"
+                                "EchoCache NewerCmd   \n"
+                                "# timestamp=300 frequency=5 code=127 cwd=" +
+                                cwd +
+                                "\n"
+                                "EchoCache HiddenCmd\n"
+                                "# timestamp=250 frequency=1 code=0 cwd=/other/dir\n"
+                                "EchoCache OtherDirCmd\n"
+                                "# timestamp=260 frequency=1 code=0 cwd=" +
+                                cwd +
+                                "\n"
+                                "   \n";
+    EXPECT_TRUE(write_completion_history(content), test_name, "history fixture should be written");
+
+    ic_set_history(history_path.c_str(), 5000);
+    EXPECT_TRUE(ic_history_get_filename() != nullptr, test_name,
+                "isocline history filename should be populated");
+
+    // 1. Case-insensitive usage-ranked empty prompt (exercises rank_by_usage + stable_sort +
+    // dedup).
+    set_completion_case_sensitive(false);
+    (void)ic_enable_history_directory(false);
+    (void)run_completion_generation("", &cjsh_default_completer, 64);
+    EXPECT_TRUE(generated_completions_include_replacement("EchoCache NewerCmd"), test_name,
+                "usage-ranked cache scan should include newer matching history entry");
+    EXPECT_FALSE(generated_completions_include_replacement("EchoCache HiddenCmd"), test_name,
+                 "exit code 127 history entry should be hidden");
+
+    // 2. Case-sensitive prefix match + directory-aware filter via isocline cache.
+    set_completion_case_sensitive(true);
+    (void)ic_enable_history_directory(true);
+    (void)ic_set_history_directory(cwd.c_str());
+    (void)run_completion_generation("EchoCache", &cjsh_default_completer, 64);
+    EXPECT_TRUE(generated_completions_include_replacement("EchoCache NewerCmd"), test_name,
+                "case-sensitive directory-aware cache scan should include local match");
+    EXPECT_FALSE(generated_completions_include_replacement("EchoCache OtherDirCmd"), test_name,
+                 "directory-aware cache scan should exclude other-directory entries");
+    (void)run_completion_generation("echocache", &cjsh_default_completer, 64);
+    EXPECT_FALSE(generated_completions_include_replacement("EchoCache NewerCmd"), test_name,
+                 "case-sensitive cache scan should reject wrong-case prefix");
+
+    // 3. Case-insensitive prefix match via isocline cache.
+    set_completion_case_sensitive(false);
+    (void)run_completion_generation("echocache", &cjsh_default_completer, 64);
+    EXPECT_TRUE(generated_completions_include_replacement("EchoCache NewerCmd"), test_name,
+                "case-insensitive cache scan should match mixed-case history entry");
+
+    (void)ic_enable_history_directory(previous_dir);
+    set_completion_case_sensitive(previous_case);
+    config::history_enabled = previous_history;
+    ic_set_history(nullptr, 0);
+    clear_generated_completions();
+    return true;
+}
+
 static bool test_history_regular_completion_priority() {
     const char* test_name = "history_regular_completion_priority";
     using namespace completion_specs;
@@ -4210,6 +4283,7 @@ static const test_case_t kTests[] = {
     {"directory_completion_refreshes_after_entry_creation",
      test_directory_completion_refreshes_after_entry_creation},
     {"history_prefix_metadata_isolation", test_history_prefix_metadata_isolation},
+    {"history_completion_isocline_cache_paths", test_history_completion_isocline_cache_paths},
     {"history_regular_completion_priority", test_history_regular_completion_priority},
     {"history_command_completion_priority", test_history_command_completion_priority},
     {"successful_history_prefers_executable_completion",

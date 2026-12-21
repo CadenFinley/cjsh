@@ -6193,6 +6193,78 @@ typedef struct test_case_s {
     test_fn_t fn;
 } test_case_t;
 
+static bool history_visitor_collect_cb(const ic_history_record_view_t* record, void* arg) {
+    int* count = (int*)arg;
+    if (record == NULL || record->command == NULL) {
+        return true;
+    }
+    (*count)++;
+    return (*count) < 2;
+}
+
+static bool test_history_visitor_and_edge_cases(void) {
+    ic_env_t* env = ensure_env();
+    if (env == NULL) {
+        return false;
+    }
+
+    const char* path = "isocline_history_visitor_edges.log";
+    (void)remove(path);
+
+    // Seed with CRLF line endings, legacy unannotated line, and malformed header to trigger
+    // rewrite.
+    FILE* f = fopen(path, "wb");
+    EXPECT_TRUE(f != NULL, "history edge fixture should open");
+    (void)fputs("legacy command\r\n# timestamp=100 frequency=1 cwd=/alpha\r\nalpha cmd\r\n", f);
+    (void)fclose(f);
+
+    ic_set_history(path, 50);
+    const char* resolved_name = ic_history_get_filename();
+    EXPECT_TRUE(resolved_name != NULL && strstr(resolved_name, path) != NULL,
+                "history filename getter should report resolved path");
+
+    // Push an entry with >8 metadata keys to exercise metadata capacity growth and O_APPEND path.
+    const ic_history_metadata_t many_meta[] = {
+        {"k1", "v1"}, {"k2", "v2"}, {"k3", "v3"}, {"k4", "v4"},     {"k5", "v5"},  {"k6", "v6"},
+        {"k7", "v7"}, {"k8", "v8"}, {"k9", "v9"}, {"cwd", "/beta"}, {"code", "0"}, {"ms", "12"},
+    };
+    ic_history_add_with_metadata("beta cmd", many_meta, sizeof(many_meta) / sizeof(many_meta[0]));
+    ic_history_add("gamma cmd");
+
+    int count_newest = 0;
+    EXPECT_TRUE(ic_history_visit_entries(history_visitor_collect_cb, &count_newest, true),
+                "newest-first history visitor should succeed");
+    EXPECT_TRUE(count_newest == 2, "visitor returning false should stop early");
+
+    int count_oldest = 0;
+    EXPECT_TRUE(ic_history_visit_entries(history_visitor_collect_cb, &count_oldest, false),
+                "oldest-first history visitor should succeed");
+    EXPECT_TRUE(count_oldest == 2, "oldest-first visitor returning false should stop early");
+
+    EXPECT_FALSE(ic_history_visit_entries(NULL, NULL, true),
+                 "visitor API should reject NULL callback");
+
+    // Exercise history_get with directory filter enabled, pending entry, and out-of-range index.
+    const bool prev_dir = ic_history_directory_is_enabled();
+    (void)ic_set_history_directory("/beta");
+    (void)ic_enable_history_directory(true);
+    const char* beta = history_get(env->history, 0);
+    EXPECT_STREQ(beta, "beta cmd", "directory-filtered history_get should return matching entry");
+    EXPECT_TRUE(history_get(env->history, 5) == NULL,
+                "out-of-range directory-filtered history_get should return NULL");
+    EXPECT_TRUE(history_get(env->history, -1) == NULL,
+                "negative index history_get should return NULL");
+    (void)ic_enable_history_directory(prev_dir);
+    EXPECT_TRUE(history_get(env->history, 999) == NULL,
+                "out-of-range unfiltered history_get should return NULL");
+
+    ic_set_history(NULL, 0);
+    EXPECT_FALSE(ic_history_visit_entries(history_visitor_collect_cb, &count_newest, true),
+                 "visitor API should return false when history is disabled");
+    (void)remove(path);
+    return true;
+}
+
 static const test_case_t kTests[] = {
     {"history_entry_decoder", test_history_entry_decoder},
     {"mouse_reporting_defaults", test_mouse_reporting_defaults},
@@ -6221,6 +6293,7 @@ static const test_case_t kTests[] = {
     {"continuation_callback_registration", test_continuation_callback_registration},
     {"completion_generation_and_apply", test_completion_generation_and_apply},
     {"history_dedup_snapshot", test_history_dedup_snapshot},
+    {"history_visitor_and_edge_cases", test_history_visitor_and_edge_cases},
     {"history_leading_hash_entry_persistence", test_history_leading_hash_entry_persistence},
     {"history_metadata_header_recovery", test_history_metadata_header_recovery},
     {"history_snapshot_search_consistency", test_history_snapshot_search_consistency},

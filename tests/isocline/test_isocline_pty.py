@@ -2614,6 +2614,56 @@ def assert_vi_modal_cases(binary: str) -> None:
         initial_cols=100,
     )
 
+    # Reverse repeat (,) for f/F/t/T, T adjacent skip, % scan forward and backward, and d%.
+    assert_resize_case(
+        binary,
+        "vi_reverse_repeat_and_brace_operator",
+        "vi_braces",
+        [
+            ("wait", "[INSERT]"),
+            ("send", b"\x1b"),
+            ("wait", "[NORMAL]"),
+            # % from index 0 scans forward to '(' and jumps to ')'; % from ')' jumps back to '('.
+            ("send", b"0%%"),
+            # d% from '(' deletes "(one [two])".
+            ("send", b"d%"),
+            # Restore with u, then exercise f/F/t/T with ',' reverse repeat and operator d,.
+            ("send", b"u"),
+            ("send", b"0fo;,"),
+            ("send", b"$Fo;,"),
+            ("send", b"0to;,"),
+            ("send", b"$To;,"),
+            ("send", b"$d%\r"),
+        ],
+        "echo ",
+        initial_cols=100,
+    )
+
+    # Word motions crossing newlines, ^ on whitespace-only line, 2dd/2yy, and backward operators.
+    assert_resize_case(
+        binary,
+        "vi_multiline_word_cross_and_backward_ops",
+        "vi_multiline",
+        [
+            ("wait", "[INSERT]"),
+            ("send", b"\x1b"),
+            ("wait", "[NORMAL]"),
+            # Cross newlines forward with w/e and backward with b.
+            ("send", b"gg3w2b2e"),
+            # 2yy yanks two lines, Gp pastes them below, 2dd deletes two lines.
+            ("send", b"gg2yyGpgg2dd"),
+            # Open a whitespace-only line, jump with ^, delete back with db/dh/d0/d^/dgg.
+            ("send", b"ggO   "),
+            ("wait", "   "),
+            ("send", b"\x1b"),
+            ("idle", 0.06),
+            ("send", b"^G$dbdh"),
+            ("send", b"d0d^dgg\r"),
+        ],
+        "e",
+        initial_cols=100,
+    )
+
     # Non-regression: existing `vim` profile remains non-modal (Alt+H moves left, plain `h` inserts).
     assert_case(
         binary,
