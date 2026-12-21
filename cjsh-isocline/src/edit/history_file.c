@@ -39,6 +39,8 @@ ic_private void history_load_from(history_t* h, const char* fname, long max_entr
 
     history_store_release(h->disk_store);
     h->disk_store = NULL;
+    h->disk_lock_gen = 0;
+    h->has_disk_lock_gen = false;
     if (h->fname != NULL) {
         mem_free(h->mem, h->fname);
         h->fname = NULL;
@@ -311,13 +313,11 @@ static bool history_append_record_to_buf(history_bytebuf_t* buf, const history_e
     if (!history_bytebuf_append_char(buf, '#')) {
         return false;
     }
-    bool wrote_metadata = false;
     for (ssize_t i = 0; i < entry->metadata_count; ++i) {
         const char* key = entry->metadata[i].key;
         if (!history_metadata_key_valid(key)) {
             continue;
         }
-        wrote_metadata = true;
         const size_t key_len = strlen(key);
         if (!history_bytebuf_reserve(buf, key_len + 2)) {
             return false;
@@ -327,15 +327,6 @@ static bool history_append_record_to_buf(history_bytebuf_t* buf, const history_e
         buf->len += key_len;
         buf->data[buf->len++] = '=';
         if (!history_append_escaped_metadata_value(buf, entry->metadata[i].value)) {
-            return false;
-        }
-    }
-    if (!wrote_metadata) {
-        char fallback[64];
-        const int n = snprintf(fallback, sizeof(fallback), " %s=1 %s=%lld", k_history_frequency_key,
-                               k_history_timestamp_key, (long long)time(NULL));
-        if (n <= 0 || n >= (int)sizeof(fallback) ||
-            !history_bytebuf_append_n(buf, fallback, (size_t)n)) {
             return false;
         }
     }
@@ -884,6 +875,31 @@ static void history_unlock(int fd) {
     }
 #else
     ic_unused(fd);
+#endif
+}
+
+static uint64_t history_lock_read_gen(int lock_fd) {
+#ifndef _WIN32
+    uint64_t gen = 0;
+    if (lock_fd >= 0 && pread(lock_fd, &gen, sizeof(gen), 0) == (ssize_t)sizeof(gen)) {
+        return gen;
+    }
+#else
+    ic_unused(lock_fd);
+#endif
+    return 0;
+}
+
+static uint64_t history_lock_bump_gen(int lock_fd) {
+#ifndef _WIN32
+    uint64_t gen = history_lock_read_gen(lock_fd) + 1;
+    if (lock_fd >= 0) {
+        (void)pwrite(lock_fd, &gen, sizeof(gen), 0);
+    }
+    return gen;
+#else
+    ic_unused(lock_fd);
+    return 0;
 #endif
 }
 

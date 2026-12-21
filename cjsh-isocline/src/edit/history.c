@@ -110,7 +110,9 @@ struct history_s {
     bool persistence_failed;
     history_store_t* disk_store;
     ssize_t disk_max_entries;
+    uint64_t disk_lock_gen;
     bool disk_allow_duplicates;
+    bool has_disk_lock_gen;
 };
 
 typedef struct history_query_filter_s {
@@ -1515,8 +1517,16 @@ ic_private bool history_update(history_t* h, const char* entry) {
     if (fd < 0) {
         return false;
     }
+    const uint64_t lock_gen = history_lock_read_gen(fd);
+    if (!h->has_disk_lock_gen || lock_gen != h->disk_lock_gen) {
+        history_store_release(h->disk_store);
+        h->disk_store = NULL;
+    }
     bool ok = history_update_unlocked(h, entry);
-    if (!ok) {
+    if (ok) {
+        h->disk_lock_gen = history_lock_bump_gen(fd);
+        h->has_disk_lock_gen = true;
+    } else {
         history_persistence_error(h);
     }
     history_unlock(fd);
@@ -1533,8 +1543,18 @@ ic_private bool history_push_with_metadata(history_t* h, const char* entry,
     if (fd < 0) {
         return false;
     }
+    // Revalidate against the lock-file generation counter so same-tick, same-size,
+    // inode-reusing replacements by concurrent writers never reuse a stale cache.
+    const uint64_t lock_gen = history_lock_read_gen(fd);
+    if (!h->has_disk_lock_gen || lock_gen != h->disk_lock_gen) {
+        history_store_release(h->disk_store);
+        h->disk_store = NULL;
+    }
     bool ok = history_push_with_metadata_unlocked(h, entry, metadata, metadata_count);
-    if (!ok) {
+    if (ok) {
+        h->disk_lock_gen = history_lock_bump_gen(fd);
+        h->has_disk_lock_gen = true;
+    } else {
         history_persistence_error(h);
     }
     history_unlock(fd);
@@ -1555,6 +1575,8 @@ ic_private void history_remove_last(history_t* h) {
         return;
     }
     history_remove_last_unlocked(h);
+    h->disk_lock_gen = history_lock_bump_gen(fd);
+    h->has_disk_lock_gen = true;
     history_unlock(fd);
 }
 
@@ -1569,6 +1591,8 @@ ic_private void history_clear(history_t* h) {
         return;
     }
     history_clear_unlocked(h);
+    h->disk_lock_gen = history_lock_bump_gen(fd);
+    h->has_disk_lock_gen = true;
     history_unlock(fd);
 }
 
@@ -1580,9 +1604,14 @@ static void history_load(history_t* h) {
     history_store_t* store = NULL;
     if (history_collect_disk_entries(h, &store)) {
         if (!store->has_file_status || store->needs_rewrite) {
-            (void)history_write_store(h, store, true);
+            if (history_write_store(h, store, true)) {
+                h->disk_lock_gen = history_lock_bump_gen(fd);
+                h->has_disk_lock_gen = true;
+            }
         } else {
             history_set_disk_store(h, history_store_retain(store));
+            h->disk_lock_gen = history_lock_read_gen(fd);
+            h->has_disk_lock_gen = true;
         }
         history_store_release(store);
     } else {
