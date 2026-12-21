@@ -32,6 +32,7 @@
 
 #include <ctype.h>
 #include <stddef.h>
+#include <string.h>
 #include <sys/types.h>
 #include "common.h"
 
@@ -89,6 +90,12 @@ ic_private int ic_fuzzy_match_score(const char* entry, const char* query, ssize_
 
     const char* e = entry;
     const char* q = query;
+    if (case_sensitive) {
+        e = strchr(entry, *q);
+        if (e == NULL) {
+            return -1;
+        }
+    }
     ssize_t first_match = -1;
     ssize_t last_match = -1;
     ssize_t consecutive = 0;
@@ -154,7 +161,8 @@ ic_private int ic_fuzzy_match_score(const char* entry, const char* query, ssize_
         score -= (int)(span / 2);
     }
 
-    score -= (int)(ic_strlen(entry) / 10);
+    const ssize_t entry_len = (e - entry) + ic_strlen(e);
+    score -= (int)(entry_len / 10);
 
     if (match_pos != NULL) {
         *match_pos = first_match;

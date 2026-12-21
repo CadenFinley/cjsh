@@ -37,7 +37,8 @@ ic_private void history_load_from(history_t* h, const char* fname, long max_entr
         return;
     }
 
-    history_list_free(h, &h->disk_entries);
+    history_store_release(h->disk_store);
+    h->disk_store = NULL;
     if (h->fname != NULL) {
         mem_free(h->mem, h->fname);
         h->fname = NULL;
@@ -84,13 +85,8 @@ static char from_xdigit(int c) {
 }
 
 static char to_xdigit(uint8_t c) {
-    if (c <= 9) {
-        return ((char)c + '0');
-    }
-    if (c >= 10 && c <= 15) {
-        return ((char)c - 10 + 'A');
-    }
-    return '0';
+    static const char k_hex[] = "0123456789ABCDEF";
+    return k_hex[c & 0x0F];
 }
 
 static bool ic_isxdigit(int c) {
@@ -109,7 +105,7 @@ typedef struct history_decoder_s {
     unsigned char high;
 } history_decoder_t;
 
-// Both the streaming reader and the public buffer decoder use the same escape rules.
+// Both the parser and the public buffer decoder use the same escape rules.
 static bool history_decode_byte(history_decoder_t* decoder, unsigned char byte, char* value,
                                 bool* emit) {
     *emit = false;
@@ -187,88 +183,196 @@ ic_public bool ic_history_decode_entry(const char* encoded, size_t encoded_lengt
     return true;
 }
 
-// A malformed escape skips the entry. A read or allocation failure stops the snapshot.
-static bool history_read_entry(history_t* h, FILE* f, stringbuf_t* sbuf, char** command) {
-    sbuf_clear(sbuf);
-    history_decoder_t decoder = {HISTORY_DECODE_TEXT, 0};
-    bool valid = true;
-    int c;
-    while ((c = fgetc(f)) != EOF && c != '\n') {
-        if (!valid) {
-            continue;
-        }
-        char value = 0;
-        bool emit = false;
-        valid = history_decode_byte(&decoder, (unsigned char)c, &value, &emit);
-        if (emit && value != '\0' && !sbuf_append_bytes(sbuf, (const uint8_t*)&value, 1)) {
-            return false;
-        }
-    }
-    if (ferror(f)) {
+typedef struct history_bytebuf_s {
+    alloc_t* mem;
+    char* data;
+    size_t len;
+    size_t cap;
+} history_bytebuf_t;
+
+static bool history_bytebuf_reserve(history_bytebuf_t* buf, size_t extra) {
+    if (extra > SIZE_MAX - buf->len) {
         return false;
     }
-    if (!valid || decoder.state != HISTORY_DECODE_TEXT) {
+    const size_t needed = buf->len + extra;
+    if (needed <= buf->cap) {
         return true;
     }
-    *command = history_entry_dup_trimmed(h->mem, sbuf_string(sbuf));
-    return *command != NULL;
+    size_t new_cap = (buf->cap == 0 ? 256 : buf->cap);
+    while (new_cap < needed) {
+        if (new_cap > SIZE_MAX / 2) {
+            new_cap = needed;
+            break;
+        }
+        new_cap *= 2;
+    }
+    if (new_cap > (size_t)SSIZE_MAX) {
+        return false;
+    }
+    char* next = mem_realloc_tp(buf->mem, char, buf->data, (ssize_t)new_cap);
+    if (next == NULL) {
+        return false;
+    }
+    buf->data = next;
+    buf->cap = new_cap;
+    return true;
 }
 
-static void history_write_entry(const char* entry, FILE* f) {
-    bool write_newline = (*entry == '\0');
-    for (; *entry != '\0'; entry++) {
-        const uint8_t c = (uint8_t)*entry;
+static bool history_bytebuf_append_n(history_bytebuf_t* buf, const char* s, size_t n) {
+    if (n == 0) {
+        return true;
+    }
+    if (!history_bytebuf_reserve(buf, n)) {
+        return false;
+    }
+    memcpy(buf->data + buf->len, s, n);
+    buf->len += n;
+    return true;
+}
+
+static bool history_bytebuf_append_char(history_bytebuf_t* buf, char c) {
+    if (!history_bytebuf_reserve(buf, 1)) {
+        return false;
+    }
+    buf->data[buf->len++] = c;
+    return true;
+}
+
+static bool history_append_encoded_command(history_bytebuf_t* buf, const char* entry) {
+    const size_t entry_len = strlen(entry);
+    if (entry_len == 0) {
+        return history_bytebuf_append_char(buf, '\n');
+    }
+    // Worst case escapes every byte as \xHH plus trailing newline.
+    if (!history_bytebuf_reserve(buf, entry_len * 4 + 1)) {
+        return false;
+    }
+    char* dst = buf->data + buf->len;
+    bool wrote_any = false;
+    for (size_t i = 0; i < entry_len; ++i) {
+        const uint8_t c = (uint8_t)entry[i];
         if (c == '\r') {
             continue;
         }
-        write_newline = true;
-        if (c == '\\') {
-            (void)fputs("\\\\", f);
+        wrote_any = true;
+        if (c >= ' ' && c <= '~' && c != '\\' && c != '#') {
+            *dst++ = (char)c;
+        } else if (c == '\\') {
+            *dst++ = '\\';
+            *dst++ = '\\';
         } else if (c == '\n') {
-            (void)fputs("\\n", f);
+            *dst++ = '\\';
+            *dst++ = 'n';
         } else if (c == '\t') {
-            (void)fputs("\\t", f);
-        } else if (c < ' ' || c > '~' || c == '#') {
-            (void)fputs("\\x", f);
-            (void)fputc(to_xdigit(c / 16), f);
-            (void)fputc(to_xdigit(c % 16), f);
+            *dst++ = '\\';
+            *dst++ = 't';
         } else {
-            (void)fputc(c, f);
+            *dst++ = '\\';
+            *dst++ = 'x';
+            *dst++ = to_xdigit(c >> 4);
+            *dst++ = to_xdigit(c & 0x0F);
         }
     }
-    if (write_newline) {
-        (void)fputc('\n', f);
+    if (wrote_any) {
+        *dst++ = '\n';
     }
+    buf->len = (size_t)(dst - buf->data);
+    return true;
 }
 
-static void history_metadata_write_escaped(FILE* f, const char* value) {
-    for (const char* p = value; p != NULL && *p != '\0'; ++p) {
-        const uint8_t c = (uint8_t)*p;
+static bool history_append_escaped_metadata_value(history_bytebuf_t* buf, const char* value) {
+    if (value == NULL || value[0] == '\0') {
+        return true;
+    }
+    const size_t len = strlen(value);
+    if (!history_bytebuf_reserve(buf, len * 3)) {
+        return false;
+    }
+    char* dst = buf->data + buf->len;
+    for (size_t i = 0; i < len; ++i) {
+        const uint8_t c = (uint8_t)value[i];
         if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
             c == '-' || c == '_' || c == '.' || c == '~') {
-            (void)fputc(c, f);
+            *dst++ = (char)c;
         } else {
-            (void)fputc('%', f);
-            (void)fputc(to_xdigit(c / 16), f);
-            (void)fputc(to_xdigit(c % 16), f);
+            *dst++ = '%';
+            *dst++ = to_xdigit(c >> 4);
+            *dst++ = to_xdigit(c & 0x0F);
         }
     }
+    buf->len = (size_t)(dst - buf->data);
+    return true;
 }
 
-static char* history_metadata_decode_escaped(history_t* h, const char* encoded, ssize_t len) {
-    if (h == NULL || encoded == NULL) {
-        return NULL;
+static bool history_append_record_to_buf(history_bytebuf_t* buf, const history_entry_t* entry) {
+    if (entry == NULL || entry->command == NULL) {
+        return true;
     }
-    char* out = mem_malloc_tp_n(h->mem, char, len + 1);
+    if (!history_bytebuf_append_char(buf, '#')) {
+        return false;
+    }
+    bool wrote_metadata = false;
+    for (ssize_t i = 0; i < entry->metadata_count; ++i) {
+        const char* key = entry->metadata[i].key;
+        if (!history_metadata_key_valid(key)) {
+            continue;
+        }
+        wrote_metadata = true;
+        const size_t key_len = strlen(key);
+        if (!history_bytebuf_reserve(buf, key_len + 2)) {
+            return false;
+        }
+        buf->data[buf->len++] = ' ';
+        memcpy(buf->data + buf->len, key, key_len);
+        buf->len += key_len;
+        buf->data[buf->len++] = '=';
+        if (!history_append_escaped_metadata_value(buf, entry->metadata[i].value)) {
+            return false;
+        }
+    }
+    if (!wrote_metadata) {
+        char fallback[64];
+        const int n = snprintf(fallback, sizeof(fallback), " %s=1 %s=%lld", k_history_frequency_key,
+                               k_history_timestamp_key, (long long)time(NULL));
+        if (n <= 0 || n >= (int)sizeof(fallback) ||
+            !history_bytebuf_append_n(buf, fallback, (size_t)n)) {
+            return false;
+        }
+    }
+    if (!history_bytebuf_append_char(buf, '\n')) {
+        return false;
+    }
+    return history_append_encoded_command(buf, entry->command);
+}
+
+static bool history_format_record(alloc_t* mem, const history_entry_t* entry, char** buf_out,
+                                  size_t* len_out) {
+    history_bytebuf_t buf = {.mem = mem, .data = NULL, .len = 0, .cap = 0};
+    if (!history_bytebuf_reserve(&buf, 256) || !history_append_record_to_buf(&buf, entry)) {
+        mem_free(mem, buf.data);
+        return false;
+    }
+    *buf_out = buf.data;
+    *len_out = buf.len;
+    return true;
+}
+
+static char* history_metadata_decode_escaped_arena(alloc_t* mem, history_arena_t* arena,
+                                                   const char* encoded, size_t len) {
+    if (memchr(encoded, '%', len) == NULL) {
+        return history_arena_strndup(mem, arena, encoded, len);
+    }
+    char* out = (char*)history_arena_alloc(mem, arena, len + 1, 1);
     if (out == NULL) {
         return NULL;
     }
-    ssize_t o = 0;
-    for (ssize_t i = 0; i < len; ++i) {
+    size_t o = 0;
+    for (size_t i = 0; i < len; ++i) {
         char c = encoded[i];
-        if (c == '%' && i + 2 < len && ic_isxdigit(encoded[i + 1]) && ic_isxdigit(encoded[i + 2])) {
-            uint8_t hi = (uint8_t)from_xdigit(encoded[i + 1]);
-            uint8_t lo = (uint8_t)from_xdigit(encoded[i + 2]);
+        if (c == '%' && i + 2 < len && ic_isxdigit((unsigned char)encoded[i + 1]) &&
+            ic_isxdigit((unsigned char)encoded[i + 2])) {
+            uint8_t hi = (uint8_t)from_xdigit((unsigned char)encoded[i + 1]);
+            uint8_t lo = (uint8_t)from_xdigit((unsigned char)encoded[i + 2]);
             out[o++] = (char)(hi * 16 + lo);
             i += 2;
         } else {
@@ -279,160 +383,153 @@ static char* history_metadata_decode_escaped(history_t* h, const char* encoded, 
     return out;
 }
 
-// Read one line with its newline into `line`. A header holds the percent-encoded
-// working directory, so it can be much longer than PATH_MAX. A longer line is read
-// to its end and returned empty, so a damaged file cannot make it grow without limit.
-static bool history_read_header_line(FILE* f, stringbuf_t* line) {
-    const ssize_t max_header_length = 64 * 1024;
-    sbuf_clear(line);
-    bool discard_header = false;
-    bool read_any = false;
-    int c;
-    while ((c = fgetc(f)) != EOF) {
-        read_any = true;
-        discard_header = discard_header || c == 0 || sbuf_len(line) >= max_header_length;
-        if (!discard_header) {
-            const uint8_t byte = (uint8_t)c;
-            if (!sbuf_append_bytes(line, &byte, 1)) {
-                return false;
-            }
-        }
-        if (c == '\n') {
-            break;
-        }
-    }
-    if (discard_header) {
-        sbuf_clear(line);
-    }
-    return read_any && !ferror(f);
-}
-
 typedef enum {
     HISTORY_HEADER_INVALID,
     HISTORY_HEADER_VALID,
     HISTORY_HEADER_ERROR
 } history_header_t;
 
-static history_header_t history_parse_metadata_header_line(history_t* h, history_entry_t* entry,
-                                                           const char* header_line) {
-    if (h == NULL || entry == NULL || header_line == NULL) {
+static history_header_t history_parse_metadata_header_line_n(alloc_t* mem, history_arena_t* arena,
+                                                             history_entry_t* entry,
+                                                             const char* line, size_t line_len) {
+    if (entry == NULL || line == NULL || line_len == 0) {
         return HISTORY_HEADER_INVALID;
     }
 
-    const char* cursor = header_line + 1;
-    while (*cursor == ' ' || *cursor == '\t') {
-        cursor++;
+    size_t pos = 1;
+    while (pos < line_len && (line[pos] == ' ' || line[pos] == '\t')) {
+        pos++;
     }
-    if (*cursor == '\0' || *cursor == '\n' || *cursor == '\r') {
+    if (pos >= line_len || line[pos] == '\n' || line[pos] == '\r') {
         return HISTORY_HEADER_INVALID;
     }
 
-    bool has_equals = false;
-    for (const char* p = cursor; *p != '\0'; ++p) {
-        if (*p == '=') {
-            has_equals = true;
-            break;
-        }
-        if (*p == '\n' || *p == '\r') {
-            break;
-        }
+    size_t end = line_len;
+    while (end > pos && (line[end - 1] == '\n' || line[end - 1] == '\r')) {
+        end--;
     }
-
-    if (!has_equals) {
+    if (memchr(line + pos, '=', end - pos) == NULL) {
         return HISTORY_HEADER_INVALID;
     }
 
-    const char* token = cursor;
-    while (*token != '\0' && *token != '\n' && *token != '\r') {
-        while (*token == ' ' || *token == '\t') {
-            token++;
+    while (pos < end) {
+        while (pos < end && (line[pos] == ' ' || line[pos] == '\t')) {
+            pos++;
         }
-        if (*token == '\0' || *token == '\n' || *token == '\r') {
+        if (pos >= end) {
             break;
         }
 
-        const char* token_end = token;
-        while (*token_end != '\0' && *token_end != '\n' && *token_end != '\r' &&
-               *token_end != ' ' && *token_end != '\t') {
-            token_end++;
+        const size_t token_start = pos;
+        while (pos < end && line[pos] != ' ' && line[pos] != '\t') {
+            pos++;
         }
+        const size_t token_end = pos;
 
-        const char* equals = token;
-        while (equals < token_end && *equals != '=') {
-            equals++;
-        }
-
-        if (equals > token && equals < token_end) {
-            char* key = mem_strndup(h->mem, token, (ssize_t)(equals - token));
-            if (key == NULL) {
-                return HISTORY_HEADER_ERROR;
-            }
-            if (history_metadata_key_valid(key)) {
+        const char* eq = (const char*)memchr(line + token_start, '=', token_end - token_start);
+        if (eq != NULL) {
+            const size_t key_len = (size_t)(eq - (line + token_start));
+            const size_t val_start = (size_t)(eq - line) + 1;
+            const size_t val_len = token_end - val_start;
+            if (key_len > 0 && history_metadata_key_valid_n(line + token_start, key_len)) {
                 char* value =
-                    history_metadata_decode_escaped(h, equals + 1, token_end - equals - 1);
+                    history_metadata_decode_escaped_arena(mem, arena, line + val_start, val_len);
                 if (value == NULL) {
-                    mem_free(h->mem, key);
                     return HISTORY_HEADER_ERROR;
                 }
-                if (!history_entry_set_metadata_owned(h, entry, key, value)) {
+                if (!history_entry_set_metadata_arena(mem, arena, entry, line + token_start,
+                                                      key_len, value, true)) {
                     return HISTORY_HEADER_ERROR;
                 }
-            } else {
-                mem_free(h->mem, key);
             }
         }
-
-        token = token_end;
     }
     return HISTORY_HEADER_VALID;
 }
 
-static bool history_write_record(const history_entry_t* entry, FILE* f) {
-    if (entry == NULL || entry->command == NULL) {
-        return true;
+// Decode one command line without its trailing newline.
+// A malformed escape sets *command to NULL and returns true. An allocation failure returns false.
+static bool history_decode_command_line_arena(alloc_t* mem, history_arena_t* arena,
+                                              const char* line, size_t line_len, char** command) {
+    *command = NULL;
+    if (memchr(line, '\\', line_len) == NULL && memchr(line, '\0', line_len) == NULL) {
+        // Fast path for plain lines with no escapes and no NUL bytes.
+        bool has_content = false;
+        bool has_cr = false;
+        for (size_t i = 0; i < line_len; ++i) {
+            const char c = line[i];
+            if (c == '\r') {
+                has_cr = true;
+                break;
+            }
+            if (!history_char_is_blank(c)) {
+                has_content = true;
+            }
+        }
+        if (!has_cr) {
+            *command = has_content ? history_arena_strndup(mem, arena, line, line_len)
+                                   : history_arena_strndup(mem, arena, "", 0);
+            return *command != NULL;
+        }
+        *command = history_entry_dup_trimmed_arena(mem, arena, line, (ssize_t)line_len);
+        return *command != NULL;
     }
 
-    (void)fputc('#', f);
-    bool wrote_metadata = false;
-    for (ssize_t i = 0; i < entry->metadata_count; ++i) {
-        const char* key = entry->metadata[i].key;
-        if (!history_metadata_key_valid(key)) {
-            continue;
+    char stack_buf[512];
+    char* tmp = stack_buf;
+    if (line_len + 1 > sizeof(stack_buf)) {
+        tmp = mem_malloc_tp_n(mem, char, (ssize_t)line_len + 1);
+        if (tmp == NULL) {
+            return false;
         }
-        wrote_metadata = true;
-        (void)fprintf(f, " %s=", key);
-        history_metadata_write_escaped(f, entry->metadata[i].value);
     }
-    if (!wrote_metadata) {
-        (void)fprintf(f, " %s=1 %s=%lld", k_history_frequency_key, k_history_timestamp_key,
-                      (long long)time(NULL));
+
+    history_decoder_t decoder = {HISTORY_DECODE_TEXT, 0};
+    size_t decoded_len = 0;
+    bool valid = true;
+    for (size_t i = 0; i < line_len; ++i) {
+        char value = 0;
+        bool emit = false;
+        valid = history_decode_byte(&decoder, (unsigned char)line[i], &value, &emit);
+        if (!valid) {
+            break;
+        }
+        if (emit && value != '\0') {
+            tmp[decoded_len++] = value;
+        }
     }
-    (void)fputc('\n', f);
-    history_write_entry(entry->command, f);
-    if (ferror(f)) {
-        debug_msg("history: stream write failed\n");
-        return false;
+    if (!valid || decoder.state != HISTORY_DECODE_TEXT) {
+        if (tmp != stack_buf) {
+            mem_free(mem, tmp);
+        }
+        return true;
     }
-    return true;
+    tmp[decoded_len] = '\0';
+    *command = history_entry_dup_trimmed_arena(mem, arena, tmp, (ssize_t)decoded_len);
+    if (tmp != stack_buf) {
+        mem_free(mem, tmp);
+    }
+    return *command != NULL;
 }
 
-static bool history_collect_disk_entries(history_t* h, history_list_t* list) {
-    history_list_init(list);
-    if (h == NULL) {
-        return false;
-    }
-    if (history_is_disabled(h)) {
-        return true;
-    }
-    if (h->fname == NULL) {
-        return true;
-    }
+static bool history_read_file_to_buffer(alloc_t* mem, const char* fname, char** buf_out,
+                                        size_t* len_out, size_t* cap_out, struct stat* st_out,
+                                        bool* has_status_out, bool* missing_out) {
+    *buf_out = NULL;
+    *len_out = 0;
+    *cap_out = 0;
+    *has_status_out = false;
+    *missing_out = false;
 
-    // open without blocking and check the opened file, so a FIFO put in place of
-    // the history file cannot hang the reader.
-    const int fd = open(h->fname, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+#ifndef _WIN32
+    // Open without blocking and check the opened file so a FIFO cannot hang the reader.
+    const int fd = open(fname, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
     if (fd < 0) {
-        return errno == ENOENT;
+        if (errno == ENOENT) {
+            *missing_out = true;
+            return true;
+        }
+        return false;
     }
     struct stat st;
     const int fd_flags = fcntl(fd, F_GETFL);
@@ -441,162 +538,271 @@ static bool history_collect_disk_entries(history_t* h, history_list_t* list) {
         (void)close(fd);
         return false;
     }
-    FILE* f = fdopen(fd, "r");
-    if (f == NULL) {
+
+    size_t cap = (st.st_size > 0 && (uintmax_t)st.st_size < (uintmax_t)SSIZE_MAX - 64)
+                     ? (size_t)st.st_size + 1
+                     : 4096;
+    char* buf = mem_malloc_tp_n(mem, char, (ssize_t)cap);
+    if (buf == NULL) {
         (void)close(fd);
         return false;
     }
-#ifndef _WIN32
-    list->needs_rewrite = (st.st_mode & 07777) != 0600;
-#endif
-
-    stringbuf_t* sbuf = sbuf_new(h->mem);
-    if (sbuf == NULL) {
-        (void)history_close_stream(f);
-        return false;
-    }
-
-    stringbuf_t* header = sbuf_new(h->mem);
-    if (header == NULL) {
-        sbuf_free(sbuf);
-        (void)history_close_stream(f);
-        return false;
-    }
-
-    bool success = true;
-    while (success) {
-        if (feof(f)) {
-            clearerr(f);
+    size_t len = 0;
+    while (true) {
+        if (cap - len <= 1) {
+            const size_t next_cap = cap < 4096 ? 4096 : cap * 2;
+            if (next_cap <= cap || next_cap > (size_t)SSIZE_MAX) {
+                mem_free(mem, buf);
+                (void)close(fd);
+                return false;
+            }
+            char* resized = mem_realloc_tp(mem, char, buf, (ssize_t)next_cap);
+            if (resized == NULL) {
+                mem_free(mem, buf);
+                (void)close(fd);
+                return false;
+            }
+            buf = resized;
+            cap = next_cap;
+        }
+        const ssize_t nread = read(fd, buf + len, cap - len - 1);
+        if (nread < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            mem_free(mem, buf);
+            (void)close(fd);
+            return false;
+        }
+        if (nread == 0) {
             break;
         }
+        len += (size_t)nread;
+    }
+    buf[len] = '\0';
 
-        int c = fgetc(f);
-        if (c == EOF) {
+    struct stat final_status;
+    *has_status_out = fstat(fd, &final_status) == 0 && history_file_same(&st, &final_status, true);
+    *st_out = st;
+    const bool close_ok = (close(fd) == 0);
+    if (!close_ok) {
+        mem_free(mem, buf);
+        return false;
+    }
+    *buf_out = buf;
+    *len_out = len;
+    *cap_out = cap;
+    return true;
+#else
+    FILE* f = fopen(fname, "rb");
+    if (f == NULL) {
+        if (errno == ENOENT) {
+            *missing_out = true;
+            return true;
+        }
+        return false;
+    }
+    struct stat st;
+    if (fstat(fileno(f), &st) != 0) {
+        (void)fclose(f);
+        return false;
+    }
+    size_t cap = (st.st_size > 0 ? (size_t)st.st_size + 1 : 4096);
+    char* buf = mem_malloc_tp_n(mem, char, (ssize_t)cap);
+    if (buf == NULL) {
+        (void)fclose(f);
+        return false;
+    }
+    size_t len = 0;
+    while (true) {
+        if (cap - len <= 1) {
+            const size_t next_cap = cap * 2;
+            char* resized = mem_realloc_tp(mem, char, buf, (ssize_t)next_cap);
+            if (resized == NULL) {
+                mem_free(mem, buf);
+                (void)fclose(f);
+                return false;
+            }
+            buf = resized;
+            cap = next_cap;
+        }
+        const size_t nread = fread(buf + len, 1, cap - len - 1, f);
+        len += nread;
+        if (nread == 0) {
             if (ferror(f)) {
-                success = false;
-            } else {
-                clearerr(f);
+                mem_free(mem, buf);
+                (void)fclose(f);
+                return false;
             }
             break;
         }
-        if (c == '\n' || c == '\r') {
-            list->needs_rewrite = true;
+    }
+    buf[len] = '\0';
+    struct stat final_status;
+    *has_status_out =
+        fstat(fileno(f), &final_status) == 0 && history_file_same(&st, &final_status, true);
+    *st_out = st;
+    const bool close_ok = (fclose(f) == 0);
+    if (!close_ok) {
+        mem_free(mem, buf);
+        return false;
+    }
+    *buf_out = buf;
+    *len_out = len;
+    *cap_out = cap;
+    return true;
+#endif
+}
+
+static bool history_collect_disk_entries(history_t* h, history_store_t** store_out) {
+    *store_out = NULL;
+    if (h == NULL) {
+        return false;
+    }
+    history_store_t* store = history_store_new(h->mem);
+    if (store == NULL) {
+        return false;
+    }
+    if (history_is_disabled(h) || h->fname == NULL) {
+        *store_out = store;
+        return true;
+    }
+
+    char* raw_buf = NULL;
+    size_t raw_len = 0;
+    size_t raw_cap = 0;
+    struct stat st;
+    bool has_file_status = false;
+    bool missing = false;
+    if (!history_read_file_to_buffer(h->mem, h->fname, &raw_buf, &raw_len, &raw_cap, &st,
+                                     &has_file_status, &missing)) {
+        history_store_release(store);
+        return false;
+    }
+    if (missing) {
+        *store_out = store;
+        return true;
+    }
+
+    store->raw_buf = raw_buf;
+    store->raw_len = raw_len;
+    store->raw_capacity = raw_cap;
+    store->file_status = st;
+    store->has_file_status = has_file_status;
+#ifndef _WIN32
+    store->needs_rewrite = (st.st_mode & 07777) != 0600;
+#endif
+
+    // Reserve entries using a rough average of 64 bytes per record to reduce reallocs.
+    if (raw_len > 256) {
+        ssize_t est = (ssize_t)(raw_len / 64);
+        if (est < 16) {
+            est = 16;
+        }
+        if (h->max_entries > 0 && est > h->max_entries + 16) {
+            est = h->max_entries + 16;
+        }
+        if (!history_store_reserve(store, est)) {
+            history_store_release(store);
+            return false;
+        }
+    }
+
+    const size_t max_header_length = 64 * 1024;
+    size_t pos = 0;
+    while (pos < raw_len) {
+        const char first = raw_buf[pos];
+        if (first == '\n' || first == '\r') {
+            store->needs_rewrite = true;
+            pos++;
             continue;
         }
 
-        history_entry_t entry = {
-            .command = NULL,
-            .metadata = NULL,
-            .metadata_count = 0,
-            .metadata_capacity = 0,
-        };
+        const size_t record_start = pos;
+        history_entry_t entry = {0};
 
-        if (c == '#') {
-            if (ungetc(c, f) == EOF) {
-                success = false;
-                break;
-            }
-            if (!history_read_header_line(f, header)) {
-                success = false;
-                break;
-            }
+        if (first == '#') {
+            const char* nl = (const char*)memchr(raw_buf + pos, '\n', raw_len - pos);
+            const size_t line_end = (nl != NULL ? (size_t)(nl - raw_buf) + 1 : raw_len);
+            const size_t header_len = line_end - pos;
+            const char* header_ptr = raw_buf + pos;
+            pos = line_end;
 
-            if (sbuf_len(header) == 0) {
-                list->needs_rewrite = true;
+            if (header_len == 0 || header_len > max_header_length ||
+                memchr(header_ptr, '\0', header_len) != NULL) {
+                store->needs_rewrite = true;
                 continue;
             }
-            const history_header_t parsed =
-                history_parse_metadata_header_line(h, &entry, sbuf_string(header));
+
+            const history_header_t parsed = history_parse_metadata_header_line_n(
+                h->mem, &store->arena, &entry, header_ptr, header_len);
             if (parsed != HISTORY_HEADER_VALID) {
-                history_entry_clear(h, &entry);
-                success = (parsed != HISTORY_HEADER_ERROR);
-                list->needs_rewrite = true;
+                if (parsed == HISTORY_HEADER_ERROR) {
+                    history_store_release(store);
+                    return false;
+                }
+                store->needs_rewrite = true;
                 continue;
             }
-            if (feof(f)) {  // a header at the end of the file has no command
-                history_entry_clear(h, &entry);
-                list->needs_rewrite = true;
-                break;
-            }
 
-            int next_char = fgetc(f);
-            if (next_char == EOF) {
-                history_entry_clear(h, &entry);
-                list->needs_rewrite = true;
-                if (ferror(f)) {
-                    success = false;
-                }
+            if (pos >= raw_len) {
+                store->needs_rewrite = true;
                 break;
             }
-            if (ungetc(next_char, f) == EOF) {
-                history_entry_clear(h, &entry);
-                clearerr(f);
-                success = false;
-                break;
-            }
-            if (next_char == '#') {
-                history_entry_clear(h, &entry);
-                list->needs_rewrite = true;
+            if (raw_buf[pos] == '#') {
+                store->needs_rewrite = true;
                 continue;
             }
         } else {
-            list->needs_rewrite = true;
-            if (ungetc(c, f) == EOF) {
-                clearerr(f);
-                success = false;
-                break;
-            }
+            store->needs_rewrite = true;
         }
 
-        clearerr(f);
+        const char* cmd_nl = (const char*)memchr(raw_buf + pos, '\n', raw_len - pos);
+        const size_t cmd_len =
+            (cmd_nl != NULL ? (size_t)(cmd_nl - (raw_buf + pos)) : raw_len - pos);
+        const size_t next_pos = (cmd_nl != NULL ? (size_t)(cmd_nl - raw_buf) + 1 : raw_len);
+        if (cmd_nl == NULL) {
+            store->needs_rewrite = true;
+        }
 
-        success = history_read_entry(h, f, sbuf, &entry.command);
-        if (!success || entry.command == NULL) {
-            history_entry_clear(h, &entry);
-            list->needs_rewrite = true;
+        if (!history_decode_command_line_arena(h->mem, &store->arena, raw_buf + pos, cmd_len,
+                                               &entry.command)) {
+            history_store_release(store);
+            return false;
+        }
+        pos = next_pos;
+
+        if (entry.command == NULL) {
+            store->needs_rewrite = true;
             continue;
         }
 
-        if (!history_entry_normalize_metadata(h, &entry, history_entry_frequency(&entry),
-                                              &list->needs_rewrite)) {
-            history_entry_clear(h, &entry);
-            history_list_free(h, list);
-            sbuf_free(header);
-            sbuf_free(sbuf);
-            (void)history_close_stream(f);
+        if (!history_entry_normalize_metadata(h->mem, &store->arena, &entry,
+                                              history_entry_frequency(&entry),
+                                              &store->needs_rewrite)) {
+            history_store_release(store);
             return false;
         }
 
-        if (!history_list_append(h, list, entry)) {
-            history_list_free(h, list);
-            sbuf_free(header);
-            sbuf_free(sbuf);
-            (void)history_close_stream(f);
+        history_entry_refresh_identity_hash(&entry);
+        entry.raw_offset = record_start;
+        entry.raw_end = pos;
+
+        if (!history_store_append(store, entry)) {
+            history_store_release(store);
             return false;
         }
     }
 
-    sbuf_free(header);
-
-    sbuf_free(sbuf);
-    struct stat final_status;
-    list->has_file_status =
-        fstat(fd, &final_status) == 0 && history_file_same(&st, &final_status, true);
-    list->file_status = st;
-    bool close_ok = history_close_stream(f);
-
-    if (!success) {
-        history_list_free(h, list);
+    history_store_prune_to_max(h, store);
+    if (!history_store_remove_duplicates(h, store)) {
+        history_store_release(store);
         return false;
     }
 
-    history_list_prune_to_max(h, list);
-    if (!history_list_remove_duplicates(h, list)) {
-        history_list_free(h, list);
-        return false;
-    }
-
-    return close_ok;
+    store->has_raw_slices = !store->needs_rewrite;
+    *store_out = store;
+    return true;
 }
 
 ic_private bool history_matches_directory(const history_t* h, const char* cwd) {
@@ -623,45 +829,6 @@ ic_private bool history_matches_directory(const history_t* h, const char* cwd) {
     }
     return h->directory_parents && strncmp(h->directory, cwd, cwd_len) == 0 &&
            (cwd_len == 1 || h->directory[cwd_len] == '/');
-}
-
-static bool history_collect_entries(history_t* h, history_list_t* list) {
-    if (history_is_disabled(h)) {
-        return true;
-    }
-    if (!history_refresh_disk_entries(h)) {
-        return false;
-    }
-    // Each editor snapshot owns its entries because a write can replace the disk cache.
-    for (ssize_t i = 0; i < h->disk_entries.count; ++i) {
-        const history_entry_t* source = &h->disk_entries.entries[i];
-        if (!history_matches_directory(h, history_entry_directory(source))) {
-            continue;
-        }
-        history_entry_t entry = {0};
-        entry.command = mem_strdup(h->mem, source->command);
-        if (entry.command == NULL) {
-            return false;
-        }
-        for (ssize_t j = 0; j < source->metadata_count; ++j) {
-            const history_metadata_t* metadata = &source->metadata[j];
-            if (!history_entry_set_metadata(h, &entry, metadata->key, metadata->value)) {
-                history_entry_clear(h, &entry);
-                return false;
-            }
-        }
-        if (!history_list_append(h, list, entry)) {
-            return false;
-        }
-    }
-    if (h->pending != NULL) {
-        history_entry_t entry = {0};
-        entry.command = mem_strdup(h->mem, h->pending);
-        if (entry.command == NULL || !history_list_append(h, list, entry)) {
-            return false;
-        }
-    }
-    return true;
 }
 
 static void history_persistence_error(history_t* h) {
@@ -720,56 +887,256 @@ static void history_unlock(int fd) {
 #endif
 }
 
-static bool history_write_all(history_t* h, history_list_t* list, bool cache_result) {
-    if (h == NULL || h->fname == NULL) {
+#ifndef _WIN32
+static bool history_write_fd_all(int fd, const char* data, size_t len) {
+    size_t written = 0;
+    while (written < len) {
+        const ssize_t n = write(fd, data + written, len - written);
+        if (n < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            return false;
+        }
+        if (n == 0) {
+            return false;
+        }
+        written += (size_t)n;
+    }
+    return true;
+}
+#endif
+
+static bool history_append_single_entry(history_t* h, history_store_t* store,
+                                        history_entry_t* new_entry, const char* record_buf,
+                                        size_t record_len, bool* appended_out) {
+    *appended_out = false;
+#ifdef _WIN32
+    ic_unused(h);
+    ic_unused(store);
+    ic_unused(new_entry);
+    ic_unused(record_buf);
+    ic_unused(record_len);
+    return true;
+#else
+    if (h == NULL || h->fname == NULL || store == NULL || record_buf == NULL || record_len == 0) {
+        return true;
+    }
+    if ((store->file_status.st_mode & 07777) != 0600) {
+        return true;
+    }
+    if (new_entry->command != NULL && strchr(new_entry->command, '\r') != NULL) {
+        return true;
+    }
+
+    // Pre-reserve in-memory cache buffers before mutating the file on disk.
+    const size_t old_len = store->raw_len;
+    const size_t needed = old_len + record_len + 1;
+    if (needed > store->raw_capacity) {
+        size_t new_cap = store->raw_capacity == 0 ? 4096 : store->raw_capacity;
+        while (new_cap < needed) {
+            new_cap *= 2;
+        }
+        char* resized = mem_realloc_tp(h->mem, char, store->raw_buf, (ssize_t)new_cap);
+        if (resized == NULL) {
+            return false;
+        }
+        store->raw_buf = resized;
+        store->raw_capacity = new_cap;
+    }
+    if (!history_store_reserve(store, store->count + 1)) {
         return false;
     }
+
+    const int fd = open(h->fname, O_WRONLY | O_APPEND | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0) {
+        return true;
+    }
+    struct stat opened_status;
+    if (fstat(fd, &opened_status) != 0 ||
+        !history_file_same(&store->file_status, &opened_status, true)) {
+        (void)close(fd);
+        return true;
+    }
+
+    // Write the small formatted record in one syscall under the file lock.
+    const ssize_t wrote = write(fd, record_buf, record_len);
+    if (wrote != (ssize_t)record_len) {
+        (void)close(fd);
+        return true;
+    }
+    if (fsync(fd) != 0) {
+        (void)close(fd);
+        return false;
+    }
+
+    struct stat after_status;
+    const bool have_after = (fstat(fd, &after_status) == 0);
+    if (close(fd) != 0) {
+        return false;
+    }
+
+    *appended_out = true;
+
+    struct stat current;
+    if (have_after && stat(h->fname, &current) == 0 &&
+        history_file_same(&after_status, &current, false)) {
+        memcpy(store->raw_buf + old_len, record_buf, record_len);
+        store->raw_len = old_len + record_len;
+        store->raw_buf[store->raw_len] = '\0';
+
+        new_entry->raw_offset = old_len;
+        new_entry->raw_end = store->raw_len;
+        store->entries[store->count++] = *new_entry;
+        store->file_status = current;
+        store->has_file_status = true;
+        store->needs_rewrite = false;
+        store->has_raw_slices = true;
+        history_set_disk_store(h, store);
+        return true;
+    }
+
+    history_store_release(store);
+    return true;
+#endif
+}
+
+static bool history_serialize_store(history_t* h, history_store_t* store, history_bytebuf_t* out,
+                                    bool* cache_result) {
+    out->mem = h->mem;
+    out->data = NULL;
+    out->len = 0;
+    out->cap = 0;
+
+    size_t estimated = store->raw_len > 0 ? store->raw_len + 256 : (size_t)store->count * 64 + 64;
+    if (estimated < 256) {
+        estimated = 256;
+    }
+    if (!history_bytebuf_reserve(out, estimated)) {
+        return false;
+    }
+
+    const bool reuse_raw = store->has_raw_slices && store->raw_buf != NULL;
+    ssize_t i = 0;
+    while (i < store->count) {
+        history_entry_t* entry = &store->entries[i];
+        if (reuse_raw && entry->raw_end > entry->raw_offset && entry->raw_end <= store->raw_len) {
+            // Coalesce contiguous untouched records into a single memcpy.
+            const size_t run_start = entry->raw_offset;
+            size_t run_end = entry->raw_end;
+            ssize_t j = i + 1;
+            while (j < store->count) {
+                const history_entry_t* next = &store->entries[j];
+                if (next->raw_end > next->raw_offset && next->raw_offset == run_end &&
+                    next->raw_end <= store->raw_len) {
+                    run_end = next->raw_end;
+                    j++;
+                } else {
+                    break;
+                }
+            }
+            const size_t dst_base = out->len;
+            const size_t chunk_len = run_end - run_start;
+            if (!history_bytebuf_append_n(out, store->raw_buf + run_start, chunk_len)) {
+                mem_free(h->mem, out->data);
+                out->data = NULL;
+                return false;
+            }
+            for (ssize_t k = i; k < j; ++k) {
+                const size_t rel_start = store->entries[k].raw_offset - run_start;
+                const size_t rel_end = store->entries[k].raw_end - run_start;
+                store->entries[k].raw_offset = dst_base + rel_start;
+                store->entries[k].raw_end = dst_base + rel_end;
+            }
+            i = j;
+            continue;
+        }
+
+        // The serializer removes carriage returns from commands.
+        if (*cache_result && entry->command != NULL && strchr(entry->command, '\r') != NULL) {
+            *cache_result = false;
+        }
+        const size_t rec_start = out->len;
+        if (!history_append_record_to_buf(out, entry)) {
+            mem_free(h->mem, out->data);
+            out->data = NULL;
+            return false;
+        }
+        entry->raw_offset = rec_start;
+        entry->raw_end = out->len;
+        i++;
+    }
+
+    if (!history_bytebuf_reserve(out, 1)) {
+        mem_free(h->mem, out->data);
+        out->data = NULL;
+        return false;
+    }
+    out->data[out->len] = '\0';
+    return true;
+}
+
+static bool history_write_store(history_t* h, history_store_t* store, bool cache_result) {
+    if (h == NULL || h->fname == NULL || store == NULL) {
+        return false;
+    }
+
+    history_bytebuf_t out = {0};
+    if (!history_serialize_store(h, store, &out, &cache_result)) {
+        return false;
+    }
+
     const size_t len = strlen(h->fname) + 12;
     char* temporary = mem_malloc_tp_n(h->mem, char, (ssize_t)len);
     if (temporary == NULL) {
+        mem_free(h->mem, out.data);
         return false;
     }
     const int written = snprintf(temporary, len, "%s.tmp.XXXXXX", h->fname);
     if (written < 0 || (size_t)written >= len) {
+        mem_free(h->mem, out.data);
         mem_free(h->mem, temporary);
         return false;
     }
+
+    bool ok = false;
+    struct stat written_status;
+    bool have_written_status = false;
+
 #ifndef _WIN32
     int fd = mkstemp(temporary);
-    FILE* f = fd < 0 ? NULL : fdopen(fd, "w");
-    if (fd >= 0 && f == NULL) {
-        close(fd);
+    if (fd >= 0) {
+        ok = history_write_fd_all(fd, out.data, out.len);
+        if (ok && fsync(fd) != 0) {
+            ok = false;
+        }
+        if (ok && cache_result && fstat(fd, &written_status) == 0) {
+            have_written_status = true;
+        }
+        if (close(fd) != 0) {
+            ok = false;
+        }
     }
 #else
     FILE* f = NULL;
     if (_mktemp_s(temporary, len) == 0) {
-        f = fopen(temporary, "w");
-    }
-#endif
-    bool ok = f != NULL;
-    for (ssize_t i = 0; ok && i < list->count; i++) {
-        const history_entry_t* entry = &list->entries[i];
-        // The serializer removes carriage returns from commands.
-        if (cache_result && entry->command != NULL && strchr(entry->command, '\r') != NULL) {
-            cache_result = false;
-        }
-        ok = history_write_record(entry, f);
+        f = fopen(temporary, "wb");
     }
     if (f != NULL) {
-        if (fflush(f) != 0) {
+        ok = (out.len == 0 || fwrite(out.data, 1, out.len, f) == out.len);
+        if (ok && fflush(f) != 0) {
             ok = false;
         }
-#ifndef _WIN32
-        if (ok && fsync(fileno(f)) != 0) {
+        if (fclose(f) != 0) {
             ok = false;
         }
-#endif
-        if (!history_close_stream(f)) {
-            ok = false;
+        if (ok && cache_result && stat(temporary, &written_status) == 0) {
+            have_written_status = true;
         }
     }
-    struct stat written_status;
-    const bool can_cache = ok && cache_result && stat(temporary, &written_status) == 0;
+#endif
+
+    const bool can_cache = ok && cache_result && have_written_status;
     if (ok) {
 #ifndef _WIN32
         ok = rename(temporary, h->fname) == 0;
@@ -780,16 +1147,26 @@ static bool history_write_all(history_t* h, history_list_t* list, bool cache_res
     }
     if (!ok) {
         (void)remove(temporary);
+        mem_free(h->mem, out.data);
         history_persistence_error(h);
     } else if (can_cache) {
-        // Rename can change ctime. The file must still have the identity of the temporary file.
+        // Rename can change ctime. The file must still match the temporary file inode.
         struct stat current;
         if (stat(h->fname, &current) == 0 && history_file_same(&written_status, &current, false)) {
-            list->file_status = current;
-            list->has_file_status = true;
-            list->needs_rewrite = false;
-            history_cache_disk_entries(h, list);
+            mem_free(h->mem, store->raw_buf);
+            store->raw_buf = out.data;
+            store->raw_len = out.len;
+            store->raw_capacity = out.cap;
+            store->has_raw_slices = true;
+            store->file_status = current;
+            store->has_file_status = true;
+            store->needs_rewrite = false;
+            history_set_disk_store(h, history_store_retain(store));
+        } else {
+            mem_free(h->mem, out.data);
         }
+    } else {
+        mem_free(h->mem, out.data);
     }
     mem_free(h->mem, temporary);
     return ok;

@@ -861,6 +861,25 @@ bool ic_set_history_directory(const char* directory);
 /// Test decoded cwd metadata against the active scope (for host-provided history completions).
 bool ic_history_matches_directory(const char* directory);
 
+/// Read-only view of one cached history entry.
+typedef struct ic_history_record_view_s {
+    const char* command;
+    const char* cwd;
+    const char* timestamp;
+    const char* frequency;
+    const char* code;
+} ic_history_record_view_t;
+
+/// Callback invoked for each visited history entry. Return false to stop early.
+typedef bool(ic_history_visit_fun_t)(const ic_history_record_view_t* record, void* arg);
+
+/// Visit the editor's cached history entries without re-reading the file when unchanged.
+/// Returns false when history is unavailable or cannot be refreshed.
+bool ic_history_visit_entries(ic_history_visit_fun_t* visitor, void* arg, bool newest_first);
+
+/// Return the resolved history filename currently configured in isocline, or NULL if unset.
+const char* ic_history_get_filename(void);
+
 /// History search menu sort arrangements.
 typedef enum ic_history_search_sort_e {
     /// Sort matches by the most recent time the command was run.

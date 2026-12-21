@@ -993,10 +993,31 @@ static bool test_history_snapshot_allocation_failures(void) {
     history_snapshot_t baseline = {0};
     reset_measurements();
     CHECK(history_snapshot_load(history, &baseline, false));
-    const size_t load_allocations = allocation.attempts;
-    CHECK(history_snapshot_count(&baseline) == 2 && load_allocations > 0);
+    CHECK(history_snapshot_count(&baseline) == 2 && allocation.attempts == 0);
     history_snapshot_free(history, &baseline);
     CHECK(allocation.live_blocks == history_blocks);
+
+    // Directory filtering allocates an index array, exercising snapshot load OOM paths.
+    (void)history_set_directory(history, "/");
+    (void)history_enable_directory(history, true);
+    const size_t filtered_history_blocks = allocation.live_blocks;
+    reset_measurements();
+    CHECK(history_snapshot_load(history, &baseline, false));
+    const size_t load_allocations = allocation.attempts;
+    CHECK(load_allocations > 0);
+    history_snapshot_free(history, &baseline);
+    CHECK(allocation.live_blocks == filtered_history_blocks);
+    for (size_t fail = 1; fail <= load_allocations; ++fail) {
+        history_snapshot_t snap = {0};
+        allocation.fail_at = allocation.attempts + fail;
+        const bool loaded_after_failure = history_snapshot_load(history, &snap, false);
+        allocation.fail_at = 0;
+        CHECK(!loaded_after_failure);
+        CHECK(history_snapshot_count(&snap) == 0);
+        history_snapshot_free(history, &snap);
+        CHECK(allocation.live_blocks == filtered_history_blocks);
+    }
+    (void)history_enable_directory(history, false);
 
     history_snapshot_t search_snapshot = {0};
     CHECK(history_snapshot_load(history, &search_snapshot, false));
@@ -1016,9 +1037,19 @@ static bool test_history_snapshot_allocation_failures(void) {
                                         &search_count, &metadata_filter_applied, false));
     CHECK(search_count == 1 && !metadata_filter_applied);
     history_snapshot_free(history, &search_snapshot);
-    CHECK(allocation.live_blocks == history_blocks);
+    CHECK(allocation.live_blocks == filtered_history_blocks);
 
-    for (size_t fail = 1; fail <= load_allocations; ++fail) {
+    // Cold reload from disk also allocates. Test every allocation failure point cleanly.
+    history_snapshot_t reload_snap = {0};
+    history_begin_edit(history);
+    const size_t pending_history_blocks = allocation.live_blocks;
+    reset_measurements();
+    CHECK(history_snapshot_load(history, &reload_snap, false));
+    const size_t pending_load_allocs = allocation.attempts;
+    CHECK(pending_load_allocs > 0 && history_snapshot_count(&reload_snap) == 3);
+    history_snapshot_free(history, &reload_snap);
+    CHECK(allocation.live_blocks == pending_history_blocks);
+    for (size_t fail = 1; fail <= pending_load_allocs; ++fail) {
         history_snapshot_t snap = {0};
         allocation.fail_at = allocation.attempts + fail;
         const bool loaded_after_failure = history_snapshot_load(history, &snap, false);
@@ -1026,8 +1057,11 @@ static bool test_history_snapshot_allocation_failures(void) {
         CHECK(!loaded_after_failure);
         CHECK(history_snapshot_count(&snap) == 0);
         history_snapshot_free(history, &snap);
-        CHECK(allocation.live_blocks == history_blocks);
-
+        CHECK(allocation.live_blocks == pending_history_blocks);
+    }
+    history_end_edit(history, NULL);
+    {
+        history_snapshot_t snap = {0};
         CHECK(history_snapshot_load(history, &snap, false));
         CHECK(history_snapshot_count(&snap) == 2);
         const history_entry_t* second = history_snapshot_get(&snap, 0);
@@ -1037,7 +1071,7 @@ static bool test_history_snapshot_allocation_failures(void) {
         CHECK(strcmp(history_entry_get_metadata(second, "tag"), "two") == 0);
         CHECK(strcmp(history_entry_get_metadata(first, "tag"), "one") == 0);
         history_snapshot_free(history, &snap);
-        CHECK(allocation.live_blocks == history_blocks);
+        CHECK(allocation.live_blocks == filtered_history_blocks);
     }
 
     const ic_history_metadata_t matching_tag[] = {{"tag", "one"}};

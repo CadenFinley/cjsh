@@ -36,21 +36,20 @@ ic_private bool history_search(const history_t* h, ssize_t from, const char* sea
     if (h == NULL || search == NULL || history_is_disabled(h)) {
         return false;
     }
-    history_list_t list;
-    history_list_init(&list);
+    history_snapshot_t snap = {0};
     history_t* mutable_h = (history_t*)h;
-    if (!history_collect_entries(mutable_h, &list)) {
-        history_list_free(mutable_h, &list);
+    if (!history_snapshot_load(mutable_h, &snap, true)) {
         return false;
     }
 
     const char* p = NULL;
     ssize_t found = -1;
+    const ssize_t total = history_snapshot_count(&snap);
 
     if (backward) {
-        for (ssize_t i = from; i < list.count; i++) {
-            ssize_t idx = list.count - i - 1;
-            const char* cmd = list.entries[idx].command;
+        for (ssize_t i = from; i < total; i++) {
+            const history_entry_t* entry = history_snapshot_get(&snap, i);
+            const char* cmd = entry != NULL ? entry->command : NULL;
             if (cmd == NULL) {
                 continue;
             }
@@ -62,11 +61,11 @@ ic_private bool history_search(const history_t* h, ssize_t from, const char* sea
         }
     } else {
         for (ssize_t i = from; i >= 0; i--) {
-            ssize_t idx = list.count - i - 1;
-            if (idx < 0 || idx >= list.count) {
+            if (i >= total) {
                 continue;
             }
-            const char* cmd = list.entries[idx].command;
+            const history_entry_t* entry = history_snapshot_get(&snap, i);
+            const char* cmd = entry != NULL ? entry->command : NULL;
             if (cmd == NULL) {
                 continue;
             }
@@ -79,17 +78,18 @@ ic_private bool history_search(const history_t* h, ssize_t from, const char* sea
     }
 
     if (found >= 0 && p != NULL) {
+        const history_entry_t* entry = history_snapshot_get(&snap, found);
         if (hidx != NULL) {
             *hidx = found;
         }
-        if (hpos != NULL && list.entries[list.count - found - 1].command != NULL) {
-            *hpos = (ssize_t)(p - list.entries[list.count - found - 1].command);
+        if (hpos != NULL && entry != NULL && entry->command != NULL) {
+            *hpos = (ssize_t)(p - entry->command);
         }
-        history_list_free(mutable_h, &list);
+        history_snapshot_free(mutable_h, &snap);
         return true;
     }
 
-    history_list_free(mutable_h, &list);
+    history_snapshot_free(mutable_h, &snap);
     return false;
 }
 
@@ -99,19 +99,18 @@ ic_private bool history_search_prefix(const history_t* h, ssize_t from, const ch
         return false;
     }
 
-    history_list_t list;
-    history_list_init(&list);
+    history_snapshot_t snap = {0};
     history_t* mutable_h = (history_t*)h;
-    if (!history_collect_entries(mutable_h, &list)) {
-        history_list_free(mutable_h, &list);
+    if (!history_snapshot_load(mutable_h, &snap, true)) {
         return false;
     }
 
+    const ssize_t total = history_snapshot_count(&snap);
     const size_t prefix_len = strlen(prefix);
     if (prefix_len == 0) {
         bool result = false;
         if (backward) {
-            if (from < list.count) {
+            if (from < total) {
                 if (hidx != NULL) {
                     *hidx = from;
                 }
@@ -125,43 +124,40 @@ ic_private bool history_search_prefix(const history_t* h, ssize_t from, const ch
                 result = true;
             }
         }
-        history_list_free(mutable_h, &list);
+        history_snapshot_free(mutable_h, &snap);
         return result;
     }
 
     if (backward) {
-        for (ssize_t i = from; i < list.count; i++) {
-            ssize_t idx = list.count - i - 1;
-            if (idx < 0 || idx >= list.count) {
-                continue;
-            }
-            const char* entry = list.entries[idx].command;
+        for (ssize_t i = from; i < total; i++) {
+            const history_entry_t* e = history_snapshot_get(&snap, i);
+            const char* entry = e != NULL ? e->command : NULL;
             if (entry != NULL && strncmp(entry, prefix, prefix_len) == 0) {
                 if (hidx != NULL) {
                     *hidx = i;
                 }
-                history_list_free(mutable_h, &list);
+                history_snapshot_free(mutable_h, &snap);
                 return true;
             }
         }
     } else {
         for (ssize_t i = from; i >= 0; i--) {
-            ssize_t idx = list.count - i - 1;
-            if (idx < 0 || idx >= list.count) {
+            if (i >= total) {
                 continue;
             }
-            const char* entry = list.entries[idx].command;
+            const history_entry_t* e = history_snapshot_get(&snap, i);
+            const char* entry = e != NULL ? e->command : NULL;
             if (entry != NULL && strncmp(entry, prefix, prefix_len) == 0) {
                 if (hidx != NULL) {
                     *hidx = i;
                 }
-                history_list_free(mutable_h, &list);
+                history_snapshot_free(mutable_h, &snap);
                 return true;
             }
         }
     }
 
-    history_list_free(mutable_h, &list);
+    history_snapshot_free(mutable_h, &snap);
     return false;
 }
 
@@ -367,9 +363,8 @@ ic_private bool history_snapshot_fuzzy_search(const history_t* h, const history_
 
     if (effective_query[0] == '\0') {
         for (ssize_t offset = 0; offset < snap->count && count < max_matches; offset++) {
-            ssize_t idx = snap->count - offset - 1;
-            const history_entry_t* entry = &snap->entries[idx];
-            if (entry->command == NULL) {
+            const history_entry_t* entry = history_snapshot_get(snap, offset);
+            if (entry == NULL || entry->command == NULL) {
                 continue;
             }
             if (!history_entry_matches_filters(entry, filters, filter_count)) {
@@ -384,9 +379,8 @@ ic_private bool history_snapshot_fuzzy_search(const history_t* h, const history_
         }
     } else {
         for (ssize_t offset = 0; offset < snap->count; offset++) {
-            ssize_t idx = snap->count - offset - 1;
-            const history_entry_t* entry = &snap->entries[idx];
-            if (entry->command == NULL) {
+            const history_entry_t* entry = history_snapshot_get(snap, offset);
+            if (entry == NULL || entry->command == NULL) {
                 continue;
             }
             if (!history_entry_matches_filters(entry, filters, filter_count)) {
@@ -420,7 +414,7 @@ ic_private bool history_snapshot_fuzzy_search(const history_t* h, const history_
         }
     }
 
-    if (count > 1) {
+    if (count > 1 && effective_query[0] != '\0') {
         qsort(matches, count, sizeof(history_match_t), compare_matches);
     }
 

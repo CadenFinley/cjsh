@@ -31,6 +31,7 @@
 #ifndef IC_HISTORY_H
 #define IC_HISTORY_H
 
+#include <stdint.h>
 #include <sys/stat.h>
 #include <time.h>
 
@@ -40,9 +41,12 @@
 struct history_s;
 typedef struct history_s history_t;
 
+struct history_store_s;
+typedef struct history_store_s history_store_t;
+
 typedef struct history_metadata_s {
-    char* key;
-    char* value;
+    const char* key;
+    const char* value;
 } history_metadata_t;
 
 typedef struct history_entry_s {
@@ -50,6 +54,13 @@ typedef struct history_entry_s {
     history_metadata_t* metadata;
     ssize_t metadata_count;
     ssize_t metadata_capacity;
+    const char* cached_cwd;
+    const char* cached_timestamp;
+    const char* cached_frequency;
+    const char* cached_code;
+    uint64_t identity_hash;
+    size_t raw_offset;
+    size_t raw_end;
 } history_entry_t;
 
 typedef struct history_snapshot_s {
@@ -62,7 +73,11 @@ typedef struct history_snapshot_s {
     bool allow_duplicates;
     size_t directory_revision;
     ssize_t max_entries;
+    history_store_t* store;
     history_entry_t* entries;
+    ssize_t* filtered_indices;
+    ssize_t filtered_count;
+    history_entry_t pending_entry;
     ssize_t count;
     ssize_t capacity;
 } history_snapshot_t;
@@ -81,6 +96,9 @@ ic_private bool history_enable_directory_parents(history_t* h, bool enable);
 ic_private bool history_directory_parents_is_enabled(const history_t* h);
 ic_private bool history_set_directory(history_t* h, const char* directory);
 ic_private bool history_matches_directory(const history_t* h, const char* directory);
+ic_private bool history_visit_entries(history_t* h, ic_history_visit_fun_t* visitor, void* arg,
+                                      bool newest_first);
+ic_private const char* history_get_filename(const history_t* h);
 ic_private ssize_t history_count(const history_t* h);
 
 ic_private void history_load_from(history_t* h, const char* fname, long max_entries);

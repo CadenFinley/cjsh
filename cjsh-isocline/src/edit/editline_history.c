@@ -563,6 +563,12 @@ static int history_search_compare_matches_for_sort(const void* left_ptr, const v
     return history_search_compare_recent(left, right);
 }
 
+static int history_search_compare_recent_only(const void* left_ptr, const void* right_ptr) {
+    const history_match_t* left = (const history_match_t*)left_ptr;
+    const history_match_t* right = (const history_match_t*)right_ptr;
+    return history_search_compare_recent(left, right);
+}
+
 static void history_search_sort_matches(const history_snapshot_t* snap, history_match_t* matches,
                                         ssize_t match_count, ic_history_search_sort_t sort,
                                         const char* metadata_key) {
@@ -572,6 +578,20 @@ static void history_search_sort_matches(const history_snapshot_t* snap, history_
     if (history_search_sort_is_metadata(sort) &&
         (metadata_key == NULL || metadata_key[0] == '\0')) {
         sort = IC_HISTORY_SEARCH_SORT_RECENT;
+    }
+    if (sort == IC_HISTORY_SEARCH_SORT_RECENT) {
+        bool already_sorted = true;
+        for (ssize_t i = 1; i < match_count; ++i) {
+            if (matches[i - 1].hidx > matches[i].hidx) {
+                already_sorted = false;
+                break;
+            }
+        }
+        if (!already_sorted) {
+            qsort(matches, (size_t)match_count, sizeof(history_match_t),
+                  history_search_compare_recent_only);
+        }
+        return;
     }
 
     history_search_match_sort_context_t ctx = {
@@ -1131,6 +1151,8 @@ static const char* const k_history_menu_footer =
     "[ic-diminish](↑↓/wheel:navigate shift+↑/↓:page enter:run tab:edit alt+c:case "
     "alt+d:directory alt+n:nested alt+p:parents alt+s:sort ctrl+j:resize esc:cancel)[/]";
 
+static bool edit_key_is_burst_edit(code_t c);
+
 static void edit_history_fuzzy_search(ic_env_t* env, editor_t* eb, char* initial) {
     // Share the Up/Down snapshot: reopening the search reuses it while the history is unchanged.
     history_snapshot_t* snap = &eb->history_snapshot;
@@ -1481,7 +1503,7 @@ again:;
 
     edit_menu_refresh(env, eb, &menu_session);
 
-    code_t c;
+    code_t c = KEY_NONE;
     if (!edit_menu_read_event(env, eb, &menu_session, &c, &scroll_offset, &selected_idx,
                               match_count, (has_live_input ? -1 : 0))) {
         goto again;
@@ -1576,6 +1598,25 @@ again:;
         &selected_idx, &session_case_sensitive, has_live_input);
     if (change == EDIT_MENU_INPUT_QUERY) {
         selected_idx = has_live_input ? -1 : 0;
+        // Drain queued text and backspace keys so one search and redraw covers a typed burst.
+        while (tty_input_pending(env->tty)) {
+            code_t next_c = KEY_NONE;
+            if (!edit_menu_read_key(env, eb, &next_c)) {
+                break;
+            }
+            if (edit_key_is_burst_edit(next_c)) {
+                const edit_menu_input_t next_change =
+                    edit_menu_handle_input(env, eb, next_c, &menu_session, match_count,
+                                           last_display_count, last_max_scroll, &scroll_offset,
+                                           &selected_idx, &session_case_sensitive, has_live_input);
+                if (next_change == EDIT_MENU_INPUT_QUERY) {
+                    selected_idx = has_live_input ? -1 : 0;
+                    continue;
+                }
+            }
+            tty_code_pushback(env->tty, next_c);
+            break;
+        }
     }
     if (change == EDIT_MENU_INPUT_QUERY || change == EDIT_MENU_INPUT_CASE) {
         matches_dirty = true;

@@ -407,6 +407,23 @@ ic_public void ic_set_history(const char* fname, long max_entries) {
     history_load_from(env->history, fname, max_entries);
 }
 
+ic_public bool ic_history_visit_entries(ic_history_visit_fun_t* visitor, void* arg,
+                                        bool newest_first) {
+    ic_env_t* env = ic_get_env();
+    if (env == NULL) {
+        return false;
+    }
+    return history_visit_entries(env->history, visitor, arg, newest_first);
+}
+
+ic_public const char* ic_history_get_filename(void) {
+    const ic_env_t* env = ic_get_env();
+    if (env == NULL) {
+        return NULL;
+    }
+    return history_get_filename(env->history);
+}
+
 ic_public void ic_history_remove_last(void) {
     ic_env_t* env = ic_get_env();
     if (env == NULL) {
