@@ -31,6 +31,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 import os
 import shlex
+import shutil
 import statistics
 import subprocess
 import sys
@@ -101,6 +102,8 @@ COMMAND_PLAN = [
     },
 ]
 BASELINE_SHELLS = ["cjsh", "bash", "zsh", "fish", "nu", "osh", "yash", "dash", "elvish", "ion"]
+if shutil.which("shed"):
+    BASELINE_SHELLS.append("shed")
 CJSH_BINARY_TYPES = [""]
 
 ENABLE_BASELINE_TESTS = True

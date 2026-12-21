@@ -39,7 +39,15 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ## [Unreleased]
 
+### Added
+
+- Add the opt-in `vi` key binding profile for modal Vi editing with insert and normal modes. The `emacs` and `vim` profiles keep their existing behavior.
+
 ### Changed
+
+- Reduce interactive startup, Enter submission, history navigation, and fuzzy search latency with single-read history parsing, arena storage, zero-copy snapshots, and safe append-or-rewrite persistence.
+- Reuse Isocline's in-memory history cache and a flat `PATH` executable index to reduce first-keystroke latency during interactive editing.
+- Start side-effect-free external pipeline stages with `posix_spawn` in non-interactive shells to reduce pipeline overhead.
 
 - Run small `$(echo ...)` and `$(printf ...)` substitutions in the shell process instead of a forked child. Backquote substitutions still fork.
 - Run a background or pipeline `( ... )` stage in its own forked child. It no longer forks a second time.
@@ -70,6 +78,8 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Start an indented block when Enter is pressed between an auto-inserted pair, such as `{}` in `greet() {}`. The closing delimiter moves to the next line. Enter at the end of the buffer still runs the line.
 - Stop the status line from reporting an agent request as an unknown command. With the `@@ ` trigger prefix, `@@ find the 5 largest files` showed "Unknown command: @@".
 - Continue an unfinished block when Enter is pressed before an auto-inserted closing delimiter. Enter after `for name in "$@"; do` inside `greet() {` ran the buffer and reported an unexpected `}`. It now adds a line. A complete buffer still runs at any cursor position.
+- Rejoin hyphen-wrapped words in manual page descriptions (such as `git-status(1)`) while keeping spaces after suspended hyphens (such as `pre- and post-image`).
+- Preserve balanced compound value placeholders (such as `<name>=<value>` and `[<n>][/<m>]`) when scraping manual pages for completions.
 
 ## [2.0.3] - 2026-12-09
 
