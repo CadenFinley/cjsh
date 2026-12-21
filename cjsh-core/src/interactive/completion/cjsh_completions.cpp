@@ -530,7 +530,8 @@ struct CommandCompletionSources {
     const std::unordered_map<std::string, std::string>* abbreviation_map = nullptr;
 };
 
-CommandCompletionSources collect_command_completion_sources() {
+CommandCompletionSources collect_command_completion_sources(std::string_view path_prefix = {},
+                                                            bool filter_path_by_prefix = false) {
     CommandCompletionSources sources;
     if (shell && (shell->get_builtins() != nullptr)) {
         sources.builtin_cmds = shell->get_builtins()->get_builtin_commands();
@@ -548,7 +549,12 @@ CommandCompletionSources collect_command_completion_sources() {
         sources.abbreviation_names = collect_map_keys(*sources.abbreviation_map);
     }
 
-    sources.executables_in_path = cjsh_filesystem::get_path_completion_candidates();
+    if (filter_path_by_prefix && !path_prefix.empty()) {
+        sources.executables_in_path = cjsh_filesystem::get_path_completion_candidates_with_prefix(
+            path_prefix, g_completion_case_sensitive);
+    } else {
+        sources.executables_in_path = cjsh_filesystem::get_path_completion_candidates();
+    }
 
     return sources;
 }
@@ -1293,7 +1299,12 @@ void add_command_token_completions(ic_completion_env_t* cenv, const std::string&
         return;
     }
 
-    auto sources = collect_command_completion_sources();
+    const bool need_spell_inventory =
+        g_completion_spell_correction_enabled &&
+        completion_spell::should_consider_spell_correction(
+            completion_utils::normalize_for_comparison(decoded_prefix)) &&
+        command_resolution_is_unknown(decoded_prefix);
+    auto sources = collect_command_completion_sources(decoded_prefix, !need_spell_inventory);
     add_command_name_completions(cenv, sources, decoded_prefix, raw_prefix_length);
 }
 
@@ -1523,6 +1534,175 @@ bool collect_history_completion_matches(ic_completion_env_t* cenv, const char* p
     size_t prefix_len = 0;
     if (!prepare_prefix_state(cenv, prefix, prefix_str, prefix_len)) {
         return false;
+    }
+
+    // Read directly from isocline's in-memory history cache when it tracks the active file.
+    const auto& history_path = cjsh_filesystem::g_cjsh_history_path();
+    if (completion_history::is_editor_history_loaded_for(history_path)) {
+        batch.prefix_len = prefix_len;
+        batch.matches.clear();
+        batch.file_matches.clear();
+        const bool directory_aware = ic_history_directory_is_enabled();
+        const size_t limit = rank_by_usage ? static_cast<size_t>(get_completion_max_results()) : 50;
+
+        auto ascii_lower = [](unsigned char ch) noexcept -> unsigned char {
+            return (ch >= 'A' && ch <= 'Z') ? static_cast<unsigned char>(ch + ('a' - 'A')) : ch;
+        };
+        std::string prefix_lower;
+        if (!g_completion_case_sensitive && prefix_len != 0) {
+            prefix_lower.resize(prefix_len);
+            for (size_t i = 0; i < prefix_len; ++i) {
+                prefix_lower[i] =
+                    static_cast<char>(ascii_lower(static_cast<unsigned char>(prefix_str[i])));
+            }
+        }
+
+        struct VisitState {
+            const char* prefix_data;
+            const char* prefix_lower_data;
+            size_t prefix_len;
+            bool case_sensitive;
+            bool rank_by_usage;
+            bool include_file_matches;
+            bool directory_aware;
+            size_t limit;
+            HistoryCompletionBatch& batch;
+        };
+        VisitState state{prefix_str.data(),
+                         prefix_lower.data(),
+                         prefix_len,
+                         g_completion_case_sensitive,
+                         rank_by_usage,
+                         include_file_matches,
+                         directory_aware,
+                         limit,
+                         batch};
+
+        auto visitor = [](const ic_history_record_view_t* record, void* arg) -> bool {
+            auto* st = static_cast<VisitState*>(arg);
+            if (record == nullptr || record->command == nullptr) {
+                return true;
+            }
+            const char* raw = record->command;
+            if (st->prefix_len != 0) {
+                if (st->case_sensitive) {
+                    if (std::strncmp(raw, st->prefix_data, st->prefix_len) != 0) {
+                        return true;
+                    }
+                    if (raw[st->prefix_len] == '\0') {
+                        return true;
+                    }
+                } else {
+                    const char* p = raw;
+                    const char* pl = st->prefix_lower_data;
+                    for (size_t i = 0; i < st->prefix_len; ++i) {
+                        const unsigned char ch = static_cast<unsigned char>(p[i]);
+                        if (ch == '\0') {
+                            return true;
+                        }
+                        const unsigned char lo = (ch >= 'A' && ch <= 'Z')
+                                                     ? static_cast<unsigned char>(ch + ('a' - 'A'))
+                                                     : ch;
+                        if (lo != static_cast<unsigned char>(pl[i])) {
+                            return true;
+                        }
+                    }
+                    if (raw[st->prefix_len] == '\0' &&
+                        std::memcmp(raw, st->prefix_data, st->prefix_len) == 0) {
+                        return true;
+                    }
+                }
+            } else if (raw[0] == '\0') {
+                return true;
+            }
+            const std::string_view cmd(raw);
+            if (st->directory_aware &&
+                !ic_history_matches_directory(record->cwd != nullptr ? record->cwd : "")) {
+                return true;
+            }
+
+            bool has_exit_code = false;
+            int exit_code = 0;
+            if (record->code != nullptr && record->code[0] != '\0') {
+                const char* end = record->code + std::strlen(record->code);
+                int parsed = 0;
+                const auto res = std::from_chars(record->code, end, parsed);
+                if (res.ec == std::errc{} && res.ptr == end) {
+                    has_exit_code = true;
+                    exit_code = parsed;
+                }
+            }
+            if (has_exit_code && exit_code == kHistoryCompletionHiddenExitCode) {
+                return true;
+            }
+
+            bool all_ws = true;
+            for (char ch : cmd) {
+                if (ch != ' ' && ch != '\t' && ch != '\n' && ch != '\r' && ch != '\v' &&
+                    ch != '\f') {
+                    all_ws = false;
+                    break;
+                }
+            }
+            if (all_ws) {
+                return true;
+            }
+
+            std::string cmd_str(cmd);
+            if (!st->rank_by_usage && !st->include_file_matches && looks_like_file_path(cmd_str)) {
+                return true;
+            }
+
+            long long timestamp = 0;
+            if (record->timestamp != nullptr && record->timestamp[0] != '\0') {
+                const char* end = record->timestamp + std::strlen(record->timestamp);
+                long long parsed = 0;
+                const auto res = std::from_chars(record->timestamp, end, parsed);
+                if (res.ec == std::errc{} && res.ptr == end && parsed >= 0) {
+                    timestamp = parsed;
+                }
+            }
+            long long frequency = 1;
+            if (record->frequency != nullptr && record->frequency[0] != '\0') {
+                const char* end = record->frequency + std::strlen(record->frequency);
+                long long parsed = 0;
+                const auto res = std::from_chars(record->frequency, end, parsed);
+                if (res.ec == std::errc{} && res.ptr == end && parsed > 0) {
+                    frequency = parsed;
+                }
+            }
+
+            st->batch.matches.push_back(
+                {std::move(cmd_str), has_exit_code, exit_code, timestamp, frequency, false});
+            return st->rank_by_usage || st->batch.matches.size() < st->limit;
+        };
+
+        if (ic_history_visit_entries(visitor, &state, rank_by_usage)) {
+            if (rank_by_usage && !batch.matches.empty()) {
+                std::stable_sort(batch.matches.begin(), batch.matches.end(),
+                                 [](const HistoryMatch& lhs, const HistoryMatch& rhs) {
+                                     if (lhs.timestamp != rhs.timestamp) {
+                                         return lhs.timestamp > rhs.timestamp;
+                                     }
+                                     return lhs.frequency > rhs.frequency;
+                                 });
+                std::unordered_set<std::string> seen;
+                std::vector<HistoryMatch> deduped;
+                deduped.reserve(std::min(batch.matches.size(), limit));
+                for (auto& match : batch.matches) {
+                    if (!seen.insert(string_utils::trim_right_ascii_whitespace_copy(match.command))
+                             .second) {
+                        continue;
+                    }
+                    deduped.push_back(std::move(match));
+                    if (deduped.size() >= limit) {
+                        break;
+                    }
+                }
+                batch.matches = std::move(deduped);
+            }
+            return true;
+        }
     }
 
     if (const auto* cache = cached_history_records(rank_by_usage)) {

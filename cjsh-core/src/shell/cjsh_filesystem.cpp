@@ -29,6 +29,7 @@
 #include "cjsh_filesystem.h"
 #include "file_snapshot.h"
 
+#include <dirent.h>
 #include <fcntl.h>
 #include <limits.h>
 #include <pwd.h>
@@ -38,10 +39,12 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cerrno>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <mutex>
 #include <optional>
@@ -561,21 +564,39 @@ class PathHashCache {
         }
 
         std::string resolved;
-        if (interactive) {
-            index_interactive_names_locked(current_path);
+        if (interactive && interactive_names_ready_) {
             if (!interactive_index_complete_) {
                 // a searchable directory need not be readable. preserve lookup
                 // semantics when its names cannot be enumerated.
                 resolved = scan_path_for_command(name, current_path);
             } else {
-                auto candidates = interactive_paths_.find(name);
-                if (candidates == interactive_paths_.end()) {
+                const std::uint32_t idx = find_interactive_name_locked(name);
+                if (idx == kInvalidNameIdx) {
+                    interactive_results_[name] = {};
                     return {};
                 }
-                for (const auto& candidate : candidates->second) {
+                const auto check_dir = [&](std::uint32_t dir_idx) -> bool {
+                    std::string candidate;
+                    const std::string& dir = interactive_dir_paths_[dir_idx];
+                    candidate.reserve(dir.size() + 1 + name.size());
+                    candidate.append(dir);
+                    if (!dir.empty() && dir.back() != '/') {
+                        candidate.push_back('/');
+                    }
+                    candidate.append(name);
                     if (path_is_executable(candidate)) {
-                        resolved = candidate;
-                        break;
+                        resolved = std::move(candidate);
+                        return true;
+                    }
+                    return false;
+                };
+                const auto& entry = interactive_entries_[idx];
+                if (!check_dir(entry.first_dir)) {
+                    for (std::uint32_t extra_idx = entry.extra_head; extra_idx != kInvalidNameIdx;
+                         extra_idx = interactive_extra_dirs_[extra_idx].next) {
+                        if (check_dir(interactive_extra_dirs_[extra_idx].dir_idx)) {
+                            break;
+                        }
                     }
                 }
             }
@@ -675,15 +696,55 @@ class PathHashCache {
         ensure_snapshot_locked(current_path);
         index_interactive_names_locked(current_path);
         std::vector<std::string> names;
-        names.reserve(interactive_paths_.size());
-        for (const auto& [name, paths] : interactive_paths_) {
-            (void)paths;
-            names.push_back(name);
+        names.reserve(interactive_entries_.size());
+        for (const auto& entry : interactive_entries_) {
+            names.emplace_back(interactive_name_buf_.data() + entry.name_offset, entry.name_len);
         }
         // retain known commands in searchable directories that cannot be listed.
         for (const auto& [name, entry] : entries_) {
             (void)entry;
-            if (interactive_paths_.count(name) == 0) {
+            if (find_interactive_name_locked(name) == kInvalidNameIdx) {
+                names.push_back(name);
+            }
+        }
+        return names;
+    }
+
+    std::vector<std::string> completion_candidates_with_prefix(std::string_view prefix,
+                                                               bool case_sensitive) {
+        if (prefix.empty()) {
+            return completion_candidates();
+        }
+        const std::string current_path = current_path_env_value();
+        std::lock_guard<std::mutex> lock(mutex_);
+        ensure_snapshot_locked(current_path);
+        index_interactive_names_locked(current_path);
+
+        auto matches_prefix = [&](std::string_view candidate) -> bool {
+            if (candidate.size() < prefix.size()) {
+                return false;
+            }
+            if (case_sensitive) {
+                return candidate.compare(0, prefix.size(), prefix) == 0;
+            }
+            return std::equal(prefix.begin(), prefix.end(), candidate.begin(),
+                              [](char lhs, char rhs) {
+                                  return std::tolower(static_cast<unsigned char>(lhs)) ==
+                                         std::tolower(static_cast<unsigned char>(rhs));
+                              });
+        };
+
+        std::vector<std::string> names;
+        for (const auto& entry : interactive_entries_) {
+            const std::string_view sv(interactive_name_buf_.data() + entry.name_offset,
+                                      entry.name_len);
+            if (matches_prefix(sv)) {
+                names.emplace_back(sv);
+            }
+        }
+        for (const auto& [name, entry] : entries_) {
+            (void)entry;
+            if (matches_prefix(name) && find_interactive_name_locked(name) == kInvalidNameIdx) {
                 names.push_back(name);
             }
         }
@@ -691,9 +752,114 @@ class PathHashCache {
     }
 
    private:
+    static constexpr std::uint32_t kInvalidNameIdx = UINT32_MAX;
+
+    struct InteractiveNameEntry {
+        std::uint32_t name_offset{0};
+        std::uint32_t name_len{0};
+        std::uint32_t first_dir{0};
+        std::uint32_t extra_head{kInvalidNameIdx};
+        std::uint64_t hash{0};
+    };
+
+    struct InteractiveExtraDir {
+        std::uint32_t dir_idx{0};
+        std::uint32_t next{kInvalidNameIdx};
+    };
+
+    static std::uint64_t hash_name(std::string_view s) {
+        std::uint64_t h = 14695981039346656037ULL;
+        for (unsigned char c : s) {
+            h ^= static_cast<std::uint64_t>(c);
+            h *= 1099511628211ULL;
+        }
+        return h;
+    }
+
+    std::uint32_t find_interactive_name_locked(std::string_view name) const {
+        if (interactive_hash_table_.empty()) {
+            return kInvalidNameIdx;
+        }
+        const std::uint64_t h = hash_name(name);
+        const std::size_t mask = interactive_hash_table_.size() - 1;
+        std::size_t slot = static_cast<std::size_t>(h) & mask;
+        while (true) {
+            const std::uint32_t idx = interactive_hash_table_[slot];
+            if (idx == kInvalidNameIdx) {
+                return kInvalidNameIdx;
+            }
+            const auto& entry = interactive_entries_[idx];
+            if (entry.hash == h && entry.name_len == name.size() &&
+                std::memcmp(interactive_name_buf_.data() + entry.name_offset, name.data(),
+                            name.size()) == 0) {
+                return idx;
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+
+    void rehash_interactive_locked(std::size_t new_size) {
+        interactive_hash_table_.assign(new_size, kInvalidNameIdx);
+        const std::size_t mask = new_size - 1;
+        for (std::uint32_t idx = 0; idx < interactive_entries_.size(); ++idx) {
+            std::size_t slot = static_cast<std::size_t>(interactive_entries_[idx].hash) & mask;
+            while (interactive_hash_table_[slot] != kInvalidNameIdx) {
+                slot = (slot + 1) & mask;
+            }
+            interactive_hash_table_[slot] = idx;
+        }
+    }
+
+    void insert_interactive_name_locked(std::string_view name, std::uint32_t dir_idx) {
+        if (interactive_entries_.size() * 2 >= interactive_hash_table_.size()) {
+            rehash_interactive_locked(
+                interactive_hash_table_.empty() ? 4096 : interactive_hash_table_.size() * 2);
+        }
+        const std::uint64_t h = hash_name(name);
+        const std::size_t mask = interactive_hash_table_.size() - 1;
+        std::size_t slot = static_cast<std::size_t>(h) & mask;
+        while (true) {
+            const std::uint32_t idx = interactive_hash_table_[slot];
+            if (idx == kInvalidNameIdx) {
+                const auto offset = static_cast<std::uint32_t>(interactive_name_buf_.size());
+                interactive_name_buf_.insert(interactive_name_buf_.end(), name.begin(), name.end());
+                const auto new_idx = static_cast<std::uint32_t>(interactive_entries_.size());
+                interactive_entries_.push_back(
+                    {offset, static_cast<std::uint32_t>(name.size()), dir_idx, kInvalidNameIdx, h});
+                interactive_hash_table_[slot] = new_idx;
+                return;
+            }
+            auto& entry = interactive_entries_[idx];
+            if (entry.hash == h && entry.name_len == name.size() &&
+                std::memcmp(interactive_name_buf_.data() + entry.name_offset, name.data(),
+                            name.size()) == 0) {
+                // Append in PATH order so earlier directories win on lookup.
+                if (entry.extra_head == kInvalidNameIdx) {
+                    entry.extra_head = static_cast<std::uint32_t>(interactive_extra_dirs_.size());
+                    interactive_extra_dirs_.push_back({dir_idx, kInvalidNameIdx});
+                } else {
+                    std::uint32_t cur = entry.extra_head;
+                    while (interactive_extra_dirs_[cur].next != kInvalidNameIdx) {
+                        cur = interactive_extra_dirs_[cur].next;
+                    }
+                    const auto next_idx =
+                        static_cast<std::uint32_t>(interactive_extra_dirs_.size());
+                    interactive_extra_dirs_.push_back({dir_idx, kInvalidNameIdx});
+                    interactive_extra_dirs_[cur].next = next_idx;
+                }
+                return;
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+
     void reset_interactive_locked() {
         interactive_results_.clear();
-        interactive_paths_.clear();
+        interactive_name_buf_.clear();
+        interactive_entries_.clear();
+        interactive_extra_dirs_.clear();
+        interactive_hash_table_.clear();
+        interactive_dir_paths_.clear();
         interactive_directories_.clear();
         interactive_names_ready_ = false;
         interactive_index_complete_ = true;
@@ -701,27 +867,45 @@ class PathHashCache {
 
     void index_interactive_names_locked(const std::string& path_value) {
         if (!interactive_names_ready_) {
-            // incomplete words usually do not exist anywhere in PATH. read names
-            // once, without stat/access on every file (especially costly on WSL
-            // mounts), then reject all those prefixes entirely in memory.
+            // Read PATH names into a flat arena without per-file heap nodes.
             std::unordered_set<std::string> visited;
+            interactive_name_buf_.reserve(32768);
+            interactive_entries_.reserve(1536);
+            interactive_hash_table_.assign(4096, kInvalidNameIdx);
             (void)for_each_path_segment(path_value, [&](std::string_view raw_segment) {
                 if (raw_segment.empty() || !visited.emplace(raw_segment).second) {
                     return false;
                 }
+                std::string dir_str(raw_segment);
                 interactive_directories_.emplace_back(
-                    std::string(raw_segment),
-                    FileSnapshot::read(std::filesystem::path(raw_segment)));
-                std::error_code ec;
-                std::filesystem::directory_iterator it(std::filesystem::path(raw_segment), ec);
-                for (; !ec && it != std::filesystem::directory_iterator(); it.increment(ec)) {
-                    interactive_paths_[it->path().filename().string()].push_back(
-                        it->path().string());
+                    dir_str, FileSnapshot::read(std::filesystem::path(dir_str)));
+                const auto dir_idx = static_cast<std::uint32_t>(interactive_dir_paths_.size());
+                interactive_dir_paths_.push_back(dir_str);
+
+                DIR* dir = opendir(dir_str.c_str());
+                if (dir == nullptr) {
+                    if (errno != ENOENT && errno != ENOTDIR) {
+                        interactive_index_complete_ = false;
+                    }
+                    return false;
                 }
-                if (ec && ec != std::errc::no_such_file_or_directory &&
-                    ec != std::errc::not_a_directory) {
-                    interactive_index_complete_ = false;
+                while (true) {
+                    errno = 0;
+                    const struct dirent* ent = readdir(dir);
+                    if (ent == nullptr) {
+                        if (errno != 0) {
+                            interactive_index_complete_ = false;
+                        }
+                        break;
+                    }
+                    const char* dname = ent->d_name;
+                    if (dname[0] == '.' &&
+                        (dname[1] == '\0' || (dname[1] == '.' && dname[2] == '\0'))) {
+                        continue;
+                    }
+                    insert_interactive_name_locked(dname, dir_idx);
                 }
+                (void)closedir(dir);
                 return false;
             });
             interactive_names_ready_ = true;
@@ -821,7 +1005,11 @@ class PathHashCache {
     bool relative_path_{false};
     bool seeded_{false};
     std::unordered_map<std::string, std::string> interactive_results_;
-    std::unordered_map<std::string, std::vector<std::string>> interactive_paths_;
+    std::vector<char> interactive_name_buf_;
+    std::vector<InteractiveNameEntry> interactive_entries_;
+    std::vector<InteractiveExtraDir> interactive_extra_dirs_;
+    std::vector<std::uint32_t> interactive_hash_table_;
+    std::vector<std::string> interactive_dir_paths_;
     std::vector<std::pair<std::string, FileSnapshot>> interactive_directories_;
     bool interactive_names_ready_{false};
     bool interactive_index_complete_{true};
@@ -873,6 +1061,11 @@ void reset_interactive_path_cache() {
 
 std::vector<std::string> get_path_completion_candidates() {
     return path_hash_cache().completion_candidates();
+}
+
+std::vector<std::string> get_path_completion_candidates_with_prefix(std::string_view prefix,
+                                                                    bool case_sensitive) {
+    return path_hash_cache().completion_candidates_with_prefix(prefix, case_sensitive);
 }
 
 // deleted or inaccessible working directories can make getcwd fail. provide a

@@ -29,6 +29,7 @@
 #ifndef CJSH_CORE_SRC_INTERACTIVE_COMPLETION_COMPLETION_HISTORY_H
 #define CJSH_CORE_SRC_INTERACTIVE_COMPLETION_COMPLETION_HISTORY_H
 
+#include <filesystem>
 #include <string>
 
 namespace completion_history {
@@ -39,6 +40,7 @@ long get_history_default_history_limit();
 long get_history_min_history_limit();
 void enforce_history_limit();
 void apply_pending_history_limit();
+bool is_editor_history_loaded_for(const std::filesystem::path& path);
 
 }  // namespace completion_history
 

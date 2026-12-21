@@ -211,6 +211,8 @@ void reset_interactive_path_cache();
 
 // Names only: callers must check executability after matching a candidate.
 std::vector<std::string> get_path_completion_candidates();
+std::vector<std::string> get_path_completion_candidates_with_prefix(std::string_view prefix,
+                                                                    bool case_sensitive);
 std::string resolve_executable_for_execution(const std::string& name);
 std::string resolve_cjsh_executable_path(const std::vector<std::string>& startup_args = {});
 std::string resolve_cjsh_argv0(const std::vector<std::string>& startup_args = {},

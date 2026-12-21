@@ -29,6 +29,7 @@
 #include "completion_history.h"
 
 #include <algorithm>
+#include <filesystem>
 #include <string>
 
 #include "cjsh_filesystem.h"
@@ -43,22 +44,32 @@ constexpr long kHistoryDefaultEntries = 1000;
 
 long g_history_max_entries_value = kHistoryDefaultEntries;
 bool g_history_limit_pending = false;
+std::filesystem::path g_loaded_editor_history_path;
 
 }  // namespace
 
 void enforce_history_limit() {
     g_history_limit_pending = false;
     if (g_history_max_entries_value == 0) {
+        g_loaded_editor_history_path.clear();
         ic_set_history(nullptr, 0);
         return;
     }
     cjsh_filesystem::initialize_history_storage();
     if (!config::history_enabled || !config::history_persistence_enabled) {
+        g_loaded_editor_history_path.clear();
         ic_set_history(nullptr, 0);
         return;
     }
 
-    ic_set_history(cjsh_filesystem::g_cjsh_history_path().c_str(), g_history_max_entries_value);
+    const auto& path = cjsh_filesystem::g_cjsh_history_path();
+    ic_set_history(path.c_str(), g_history_max_entries_value);
+    g_loaded_editor_history_path = path;
+}
+
+bool is_editor_history_loaded_for(const std::filesystem::path& path) {
+    return !path.empty() && g_loaded_editor_history_path == path &&
+           ic_history_get_filename() != nullptr;
 }
 
 bool set_history_max_entries(long max_entries, std::string* error_message) {
