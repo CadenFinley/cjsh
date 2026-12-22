@@ -499,7 +499,12 @@ static ssize_t str_find_ws_word_end(const char* s, ssize_t len, ssize_t pos) {
     return (end < 0 ? len : end);
 }
 
-// invoke a function for each terminal row; returns total row count.
+// Only the editable input and its previews use caret buffers. Menus use fixed columns.
+static bool str_wrap_words(const char* s) {
+    return ic_word_wrap_is_enabled() && caret_buffer_end(s) != NULL;
+}
+
+// Invoke a function for each terminal row and return the row count.
 static ssize_t str_for_each_row(const char* s, ssize_t len, ssize_t termw, ssize_t promptw,
                                 ssize_t cpromptw, ssize_t wrap_marker_width, row_fun_t* fun,
                                 const void* arg, void* res) {
@@ -512,6 +517,7 @@ static ssize_t str_for_each_row(const char* s, ssize_t len, ssize_t termw, ssize
     ssize_t rcol = 0;
     ssize_t rstart = 0;
     ssize_t startw = promptw;
+    const bool wrap_words = termw > 0 && str_wrap_words(s);
     for (i = 0; i < len;) {
         ssize_t w;
         ssize_t next = str_next_ofs(s, len, i, &w);
@@ -519,6 +525,16 @@ static ssize_t str_for_each_row(const char* s, ssize_t len, ssize_t termw, ssize
             debug_msg("str: foreach row: next<=0: len %zd, i %zd, w %zd, buf %s\n", len, i, w, s);
             assert(false);
             break;
+        }
+        // Treat a word as one unit if it fits on a continuation row.
+        if (wrap_words && i > rstart && ic_char_is_white(s + i - 1, 1) &&
+            !ic_char_is_white(s + i, 1)) {
+            const ssize_t word_len = str_find_ws_word_end(s, len, i) - i;
+            const ssize_t word_width = str_column_width_n(s + i, word_len);
+            if (cpromptw + word_width + wrap_marker_width <= termw) {
+                next = word_len;
+                w = word_width;
+            }
         }
         startw = (rcount == 0 ? promptw : cpromptw);
         // Reserve the marker's display width. Without a marker, text can fill the final
@@ -691,7 +707,6 @@ static ssize_t str_get_wrapped_rc_at_pos(const char* s, ssize_t len, ssize_t ter
 static bool str_set_pos_iter(const char* s, ssize_t row, ssize_t row_start, ssize_t row_len,
                              ssize_t startw, bool is_wrap, const void* arg, void* res) {
     ic_unused(arg);
-    ic_unused(is_wrap);
     ic_unused(startw);
     rowcol_t* rc = (rowcol_t*)arg;
     if (rc->row != row) {
@@ -708,6 +723,10 @@ static bool str_set_pos_iter(const char* s, ssize_t row, ssize_t row_start, ssiz
         }
         i += next;
         col += cw;
+    }
+    // The position after a soft wrap belongs to the next row.
+    if (is_wrap && i == end && i > row_start && str_wrap_words(s)) {
+        i -= str_prev_ofs(s, i, NULL);
     }
     *((ssize_t*)res) = i;
     return true;  // stop iteration

@@ -1959,6 +1959,30 @@ static bool test_line_wrapping_calculations(void) {
     EXPECT_TRUE(resized_rows == 3 && rc.row == 2 && rc.col == 4,
                 "resize should account for a wide marker that no longer fits its old row");
 
+    sbuf_replace(sb, "ab  界界\nnext");
+    EXPECT_FALSE(ic_word_wrap_is_enabled(), "word wrapping should default to off");
+    EXPECT_FALSE(ic_enable_word_wrap(true), "the previous setting should be off");
+    (void)sbuf_get_rc_at_pos(sb, 10, 2, 3, 2, 4, &rc);
+    EXPECT_TRUE(rc.row == 0 && rc.col == 4, "menu text should keep fixed column boundaries");
+    sbuf_set_caret_controls(sb, true);
+    rows = sbuf_get_rc_at_pos(sb, 10, 2, 3, 2, 4, &rc);
+    EXPECT_TRUE(rows == 3 && rc.row == 1 && rc.col == 0,
+                "input should keep wide characters together and preserve the newline");
+    EXPECT_TRUE(sbuf_get_pos_at_rc(sb, 10, 2, 3, 2, 0, 5) == 3,
+                "vertical movement should stay on the shorter row");
+    (void)sbuf_get_rc_at_pos(sb, 10, 2, 3, 0, 4, &rc);
+    EXPECT_TRUE(rc.row == 0 && rc.col == 4, "the word should fit without a marker");
+
+    sbuf_replace(sb, "ab cdefghi");
+    (void)sbuf_get_rc_at_pos(sb, 10, 2, 3, 1, 7, &rc);
+    EXPECT_TRUE(rc.row == 1 && rc.col == 0, "long words should use the available columns");
+
+    EXPECT_TRUE(ic_enable_word_wrap(false), "the previous setting should be on");
+    sbuf_replace(sb, "ab  界界\nnext");
+    (void)sbuf_get_rc_at_pos(sb, 10, 2, 3, 2, 4, &rc);
+    EXPECT_TRUE(rc.row == 0 && rc.col == 4,
+                "disabling word wrapping should restore column wrapping");
+
     sbuf_free(sb);
     return true;
 }

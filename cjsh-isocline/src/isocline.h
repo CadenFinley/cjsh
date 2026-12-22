@@ -1111,6 +1111,12 @@ bool ic_enable_current_line_number_highlight(bool enable);
 /// Returns whether current line number highlighting is enabled.
 bool ic_current_line_number_highlight_is_enabled(void);
 
+/// Keep input words together when they fit on the next row. The default is off.
+/// Return the previous setting.
+bool ic_enable_word_wrap(bool enable);
+/// Return the current word wrap setting.
+bool ic_word_wrap_is_enabled(void);
+
 /// Set the marker at the end of soft-wrapped editor rows. The string is copied and must be
 /// empty (disable the marker) or exactly one printable UTF-8 code point with positive display
 /// width. Passing NULL restores the default: a return symbol on macOS, a left arrow elsewhere.

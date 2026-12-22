@@ -2137,6 +2137,27 @@ def assert_line_wrap_marker(binary: str) -> None:
     if result != expected:
         raise AssertionError(f"wide-marker cursor movement expected {expected!r}, got {result!r}")
 
+    result = run_resize_case(
+        binary, "line_wrap_marker_ascii_boundary_words",
+        [
+            ("send", b"echo strawberries"),
+            ("wait", "   > strawberries"),
+            ("resize", 24),
+            ("wait", "pty> echo strawberries"),
+            ("resize", 20),
+            ("wait", "   > strawberries"),
+            ("check", expect_screen(
+                ["pty> echo !    right", "   > strawberries"], (1, 17),
+                after_resize=True,
+            )),
+            ("send", LEFT + UP + b"X\r"),
+        ],
+        initial_rows=8, initial_cols=20,
+    )
+    expected = "echoX strawberries"
+    if result != expected:
+        raise AssertionError(f"word-wrap cursor editing expected {expected!r}, got {result!r}")
+
 
 def assert_multiline_history_navigation(binary: str) -> None:
     older = "old first\n\nold middle\nold last"

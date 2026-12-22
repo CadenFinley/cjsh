@@ -217,6 +217,7 @@ static bool test_options_without_environment_memory(void) {
         ic_enable_line_number_prompt_replacement,
         ic_enable_current_line_number_highlight,
         ic_enable_visible_whitespace,
+        ic_enable_word_wrap,
         ic_enable_hint,
         ic_enable_spell_correct,
         ic_enable_spell_correct_on_enter,
@@ -238,6 +239,7 @@ static bool test_options_without_environment_memory(void) {
     CHECK(!ic_line_numbers_with_continuation_prompt_are_enabled());
     CHECK(!ic_line_number_prompt_replacement_is_enabled());
     CHECK(!ic_current_line_number_highlight_is_enabled());
+    CHECK(!ic_word_wrap_is_enabled());
     CHECK(!ic_inline_right_prompt_follows_cursor());
     CHECK(!ic_hint_is_enabled());
     ic_clear_abbreviations();

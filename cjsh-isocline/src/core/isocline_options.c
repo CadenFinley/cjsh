@@ -849,6 +849,21 @@ ic_public bool ic_current_line_number_highlight_is_enabled(void) {
     return env->highlight_current_line_number;
 }
 
+ic_public bool ic_enable_word_wrap(bool enable) {
+    ic_env_t* env = ic_get_env();
+    if (env == NULL) {
+        return false;
+    }
+    bool prev = env->word_wrap;
+    env->word_wrap = enable;
+    return prev;
+}
+
+ic_public bool ic_word_wrap_is_enabled(void) {
+    const ic_env_t* env = ic_get_env_if_initialized();
+    return env != NULL && env->word_wrap;
+}
+
 ic_public bool ic_set_line_wrap_marker(const char* marker) {
     return ic_env_apply_line_wrap_marker(ic_get_env(), marker);
 }

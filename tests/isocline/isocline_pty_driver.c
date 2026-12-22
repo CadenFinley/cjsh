@@ -1038,6 +1038,9 @@ static int run_case(const char* scenario) {
         }
     } else if (strncmp(scenario, "line_wrap_marker_", 17) == 0) {
         initial_input = "abcdefghijklmnopqrstuvwxyz0123456789";
+        if (strstr(scenario, "_words") != NULL) {
+            (void)ic_enable_word_wrap(true);
+        }
         (void)ic_enable_multiline(true);
         (void)ic_enable_line_numbers(false);
         if (strstr(scenario, "_empty") != NULL || strstr(scenario, "_restored") != NULL) {

@@ -79,8 +79,14 @@ prompt row instead of above it, which is handy when your prompt renders a banner
 
 ## Whitespace, wrapping, and braces
 
+By default, cjsh wraps input at the last available column. Use `cjshopt word-wrap on` to keep words together as you type or resize the terminal.
+Add that command to `~/.cjshrc` to keep the setting for future sessions.
+If a word is too wide for the next row, cjsh splits it across rows.
+Wrapping changes only the display. Your command keeps its original spaces and newlines.
+
 ```bash
 cjshopt visible-whitespace on|off|status              # show spaces as middle dots (default off)
+cjshopt word-wrap on|off|status                       # keep words together (default off)
 cjshopt line-wrap-marker '↪'                          # custom wrap glyph
 cjshopt line-wrap-marker ''                           # hide the wrap glyph
 cjshopt style_def ic-whitespace-char "<style>"        # style the whitespace marker

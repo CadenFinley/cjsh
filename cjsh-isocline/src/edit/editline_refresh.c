@@ -136,17 +136,12 @@ static bool edit_refresh_rows_iter(const char* s, ssize_t row, ssize_t row_start
              (tty_is_utf8(info->env->tty) || (uint8_t)info->env->line_wrap_marker[0] < 0x80));
         // A terminal with delayed wrapping keeps its cursor on the last cell of a full
         // row. Erasing from there would erase the last input character or wrap marker.
-        const ssize_t content_width = startw + str_column_width_n(s + row_start, row_len);
-        const bool row_fills_terminal =
-            (content_width + (show_wrap_marker ? info->env->line_wrap_marker_width : 0) >=
-             info->eb->termw);
+        const ssize_t content_width = startw + str_column_width_n(s + row_start, row_len) +
+                                      (show_wrap_marker ? info->env->line_wrap_marker_width : 0);
+        const bool row_fills_terminal = (content_width >= info->eb->termw);
         const bool should_attempt_inline_right =
             (!info->in_extra && info->eb->inline_right_text != NULL && row == inline_right_row &&
              !row_fills_terminal);
-
-        if (should_attempt_inline_right) {
-            edit_render_inline_right_prompt(info, row, content_width);
-        }
 
         if (show_wrap_marker) {
             ic_term_mark_inline_prompt(info->env, true);
@@ -154,6 +149,9 @@ static bool edit_refresh_rows_iter(const char* s, ssize_t row, ssize_t row_start
             term_write(term, info->env->line_wrap_marker);
             bbcode_style_close(info->env->bbcode, NULL);
             ic_term_mark_input_start(info->env);
+        }
+        if (should_attempt_inline_right) {
+            edit_render_inline_right_prompt(info, row, content_width);
         }
         const edit_scrollbar_t* bar = &info->eb->input_scrollbar;
         const bool show_scrollbar = (!info->in_extra && bar->rows > 0);
