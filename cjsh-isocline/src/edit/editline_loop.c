@@ -303,6 +303,8 @@ static char* edit_line(ic_env_t* env, const char* prompt_text, const char* inlin
     eb.hint = sbuf_new(env->mem);
     eb.hint_help = sbuf_new(env->mem);
     eb.history_prefix = sbuf_new(env->mem);
+    // A foreground command can receive SIGWINCH while the editor is inactive.
+    (void)term_update_dim(env->term);
     eb.termw = term_get_width(env->term);
     eb.inputw = eb.termw;
     eb.termh = term_get_height(env->term);

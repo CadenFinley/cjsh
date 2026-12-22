@@ -262,6 +262,20 @@ class PromptRedrawTests(unittest.TestCase):
         session.wait_for_normalized(b"status=1 >", start=command_end)
         session.wait_for(b"FALLBACK-RIGHT", start=command_end)
 
+    def test_first_prompt_after_command_uses_new_terminal_width(self):
+        (self.root / ".cjshrc").write_text("PS1='LEFT> '\nRPROMPT=RIGHT\n")
+        session = Session(
+            self.binary, str(self.root), cwd=str(self.root), prompt_vars=True, columns=100
+        )
+        self.addCleanup(session.close)
+        session.wait_for(b"RIGHT")
+        start = len(session.output)
+        session.run_command(b"stty columns 60")
+        end = session.output.index(COMMAND_OUTPUT_END, start)
+        session.wait_for(b"RIGHT", start=end)
+        first = normalize_terminal_output(bytes(session.output[end:])).split(b"RIGHT", 1)[0]
+        self.assertTrue(first.endswith(b"LEFT>".ljust(60 - len(b"RIGHT"))), first)
+
     def test_live_right_prompt_updates_after_worktree_head_changes(self):
         worktree = self.root / "worktree"
         worktree.mkdir()

@@ -63,6 +63,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ### Fixed
 
+- Prevent duplicate prompts when the terminal narrows during a command and the right prompt wraps.
 - Redraw the completion menu once when you type a matching character. Reuse script headers from unchanged files when you complete paths such as `./`.
 - Use the parser's reserved words for `type`, `command -V`, highlighting, and alias expansion. `type :` reports a builtin, not a keyword. In POSIX mode, `type select` reports that `select` is not found. Native mode does not expand an alias named `function`, `select`, or `[[`.
 - Accept only ASCII letters, digits, and underscores in a variable name. In a UTF-8 locale, `export` accepted a name that contains a byte such as `\351`, but an assignment rejected it.
