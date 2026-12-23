@@ -35,5 +35,8 @@
 class Shell;
 
 int read_command(const std::vector<std::string>& args, Shell* shell);
+// Seek any buffered regular-file descriptor back to the last byte read by `read`.
+// Call before fork, exec, descriptor redirection, or process exit.
+void read_command_flush_buffer();
 
 #endif  // CJSH_CORE_SRC_BUILTIN_READ_COMMAND_H

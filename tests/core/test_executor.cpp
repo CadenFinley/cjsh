@@ -69,6 +69,23 @@ int main() {
     pipeline_status_utils::apply_execution_status_env(0, &executor);
     check(cjsh_env::get_shell_variable_value("PIPESTATUS") == "0",
           "a new executor publishes its initial success status");
+    executor.set_last_single_pipeline_status(1);
+    pipeline_status_utils::apply_execution_status_env(1, &executor);
+    check(cjsh_env::get_shell_variable_value("PIPESTATUS") == "1",
+          "single-status transition updates cached PIPESTATUS slot");
+    executor.set_last_single_pipeline_status(1);
+    pipeline_status_utils::apply_execution_status_env(1, &executor);
+    check(cjsh_env::get_shell_variable_value("PIPESTATUS") == "1",
+          "unchanged single-status skips redundant updates");
+    (void)cjsh_env::set_shell_variable_value("PIPESTATUS", "overwritten");
+    pipeline_status_utils::apply_execution_status_env(1, &executor);
+    check(cjsh_env::get_shell_variable_value("PIPESTATUS") == "1",
+          "external overwrite invalidates PIPESTATUS cache");
+    (void)cjsh_env::unset_shell_variable_value("PIPESTATUS");
+    executor.set_last_single_pipeline_status(0);
+    pipeline_status_utils::apply_execution_status_env(0, &executor);
+    check(cjsh_env::get_shell_variable_value("PIPESTATUS") == "0",
+          "unset invalidates PIPESTATUS cache and recreates the variable");
     check(executor.execute_pipeline({}) == EX_USAGE, "an empty pipeline reports a usage error");
     check(executor.get_last_pipeline_statuses() == std::vector<int>{EX_USAGE},
           "the empty pipeline records its error status");

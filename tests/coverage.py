@@ -52,6 +52,7 @@ TIMING_SUITES = (
     "syntax_parser_tests",
     "utility_function_tests",
     "validation_token_tests",
+    "variable_lookup_tests",
 )
 MAX_RETRY_RATIO = 1.25
 

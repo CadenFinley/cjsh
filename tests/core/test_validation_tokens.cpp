@@ -913,6 +913,25 @@ bool test_control_diagnostics() {
     const auto case_lines =
         interpreter->validate_script_syntax({"case item", "in", "item) :;;", "esac"});
     ok = expect(case_lines.empty(), "A case header accepts 'in' on the next line") && ok;
+    const auto complex_control = interpreter->validate_script_syntax({
+        "if [[ $x == then ]] && (( x + 1 > 0 )); then # comment with fi",
+        "  case $x in",
+        "    if|then|esac) echo $(if true; then echo ok; fi) ;;",
+        "    @(a|b)) echo ext ;;",
+        "  esac",
+        "fi",
+    });
+    ok = expect(
+             complex_control.empty(),
+             "Single-pass control keyword scanner ignores [[ ]], (( )), comments, and patterns") &&
+         ok;
+    const auto typo_then = interpreter->validate_script_syntax({"f true; then echo bad; fi"});
+    ok = expect(!typo_then.empty() && typo_then.front().error_code == "SYN004" &&
+                    typo_then.front().message.find("possible typo 'f'") != std::string::npos,
+                "Unexpected then still diagnoses leading typo 'f'") &&
+         ok;
+    const auto bg_usage = interpreter->validate_variable_usage({"x=1 &^! echo $x"});
+    ok = expect(bg_usage.empty(), "Auto-background silent separator tokenizes cleanly") && ok;
     const auto closed_doc =
         interpreter->validate_heredoc_syntax({"cat <<-'END'", "\tbody", "\tEND"});
     ok = expect(closed_doc.empty(), "A quoted heredoc delimiter matches after tab stripping") && ok;

@@ -28,7 +28,6 @@
 
 #include <algorithm>
 #include <cstddef>
-#include <iterator>
 #include "error_out.h"
 #include "interpreter.h"
 
@@ -39,8 +38,8 @@
 #include "word_scanner.h"
 
 #include <cctype>
-#include <cstdint>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_set>
@@ -55,82 +54,30 @@ namespace {
 
 using VariableLines = std::map<std::string, std::vector<size_t>>;
 
-enum class SeparatorToken : std::uint8_t {
-    Newline,
-    Semicolon,
-    DoubleSemicolon,
-    Pipe,
-    Or,
-    Amp,
-    AmpCaret,
-    AmpCaretBang,
-    And,
-    LParen,
-    RParen,
-    LBrace,
-    RBrace,
-    Do,
-    Then,
-    Elif,
-    Fi,
-    Done
-};
-
-const char* separator_token_text(SeparatorToken token) {
-    switch (token) {
-        case SeparatorToken::Newline:
-            return "\n";
-        case SeparatorToken::Semicolon:
-            return ";";
-        case SeparatorToken::DoubleSemicolon:
-            return ";;";
-        case SeparatorToken::Pipe:
-            return "|";
-        case SeparatorToken::Or:
-            return "||";
-        case SeparatorToken::Amp:
-            return "&";
-        case SeparatorToken::AmpCaret:
-            return "&^";
-        case SeparatorToken::AmpCaretBang:
-            return "&^!";
-        case SeparatorToken::And:
-            return "&&";
-        case SeparatorToken::LParen:
-            return "(";
-        case SeparatorToken::RParen:
-            return ")";
-        case SeparatorToken::LBrace:
-            return "{";
-        case SeparatorToken::RBrace:
-            return "}";
-        case SeparatorToken::Do:
-            return "do";
-        case SeparatorToken::Then:
-            return "then";
-        case SeparatorToken::Elif:
-            return "elif";
-        case SeparatorToken::Fi:
-            return "fi";
-        case SeparatorToken::Done:
-            return "done";
-    }
-    return "";
-}
-
 struct TokenInfo {
     std::string text;
     size_t start;
 };
 
-std::vector<TokenInfo> tokenize_shell_segment(const std::string& text, size_t start, size_t end) {
+std::vector<TokenInfo> tokenize_shell_segment(
+    const std::string& text, size_t start, size_t end,
+    const syntax::QuoteMap* precomputed_quotes = nullptr) {
     std::vector<TokenInfo> tokens;
     if (start >= end || start >= text.size()) {
         return tokens;
     }
 
-    const syntax::QuoteMap quotes(text);
-    const std::vector<size_t> ends = substitution_ends(quotes);
+    std::optional<syntax::QuoteMap> owned_quotes;
+    if (precomputed_quotes == nullptr) {
+        owned_quotes.emplace(text);
+        precomputed_quotes = &*owned_quotes;
+    }
+    const syntax::QuoteMap& quotes = *precomputed_quotes;
+    const bool has_backquote = text.find('`', start) != std::string::npos;
+    std::vector<size_t> ends;
+    if (has_backquote) {
+        ends = substitution_ends(quotes);
+    }
     size_t i = start;
     while (i < end) {
         while (i < end && text[i] != '\n' &&
@@ -141,19 +88,18 @@ std::vector<TokenInfo> tokenize_shell_segment(const std::string& text, size_t st
             break;
         }
 
-        if (i + 3 <= end) {
-            const std::string three_chars = text.substr(i, 3);
-            if (three_chars == "&^!") {
-                tokens.push_back({three_chars, i});
-                i += 3;
-                continue;
-            }
+        if (i + 3 <= end && text[i] == '&' && text[i + 1] == '^' && text[i + 2] == '!') {
+            tokens.push_back({"&^!", i});
+            i += 3;
+            continue;
         }
 
         if (i + 2 <= end) {
-            const std::string two_chars = text.substr(i, 2);
-            if (two_chars == "&&" || two_chars == "||" || two_chars == ";;" || two_chars == "&^") {
-                tokens.push_back({two_chars, i});
+            const char c0 = text[i];
+            const char c1 = text[i + 1];
+            if ((c0 == '&' && (c1 == '&' || c1 == '^')) || (c0 == '|' && c1 == '|') ||
+                (c0 == ';' && c1 == ';')) {
+                tokens.push_back({text.substr(i, 2), i});
                 i += 2;
                 continue;
             }
@@ -180,7 +126,7 @@ std::vector<TokenInfo> tokenize_shell_segment(const std::string& text, size_t st
                 continue;
             }
             // A backquote is part of a word, as $( ) is.
-            if (c == '`' && ends[i] > i) {
+            if (has_backquote && c == '`' && ends[i] > i) {
                 i = std::min(ends[i], end);
                 continue;
             }
@@ -198,15 +144,33 @@ std::vector<TokenInfo> tokenize_shell_segment(const std::string& text, size_t st
 }
 
 bool is_command_separator_token(const std::string& token) {
-    static const SeparatorToken separators[] = {
-        SeparatorToken::Newline,  SeparatorToken::Semicolon,    SeparatorToken::DoubleSemicolon,
-        SeparatorToken::Pipe,     SeparatorToken::Or,           SeparatorToken::Amp,
-        SeparatorToken::AmpCaret, SeparatorToken::AmpCaretBang, SeparatorToken::And,
-        SeparatorToken::LParen,   SeparatorToken::RParen,       SeparatorToken::LBrace,
-        SeparatorToken::RBrace,   SeparatorToken::Do,           SeparatorToken::Then,
-        SeparatorToken::Elif,     SeparatorToken::Fi,           SeparatorToken::Done};
-    return std::any_of(std::begin(separators), std::end(separators),
-                       [&](const auto sep) { return token == separator_token_text(sep); });
+    if (token.empty() || token.size() > 4) {
+        return false;
+    }
+    switch (token[0]) {
+        case '\n':
+        case ';':
+            return token.size() == 1 || token == ";;";
+        case '|':
+            return token.size() == 1 || token == "||";
+        case '&':
+            return token.size() == 1 || token == "&&" || token == "&^" || token == "&^!";
+        case '(':
+        case ')':
+        case '{':
+        case '}':
+            return token.size() == 1;
+        case 'd':
+            return token == "do" || token == "done";
+        case 't':
+            return token == "then";
+        case 'e':
+            return token == "elif";
+        case 'f':
+            return token == "fi";
+        default:
+            return false;
+    }
 }
 
 bool is_special_shell_variable(const std::string& name) {
@@ -610,6 +574,7 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
             continue;
         }
 
+        std::optional<syntax::QuoteMap> line_quotes;
         if (include_usage) {
             const DefinitionLine line{original_line, display_line, defined_vars};
             if (starts_with_keyword_token(trimmed_line, "for")) {
@@ -621,8 +586,9 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
                 }
             }
 
-            const auto tokens =
-                tokenize_shell_segment(line_without_comments, 0, line_without_comments.size());
+            line_quotes.emplace(line_without_comments);
+            const auto tokens = tokenize_shell_segment(line_without_comments, 0,
+                                                       line_without_comments.size(), &*line_quotes);
             collect_declaration_definitions(tokens, line);
 
             collect_leading_assignments_from_tokens(tokens, line);
@@ -637,7 +603,10 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
             continue;
         }
 
-        const syntax::QuoteMap quotes(line_without_comments);
+        if (!line_quotes) {
+            line_quotes.emplace(line_without_comments);
+        }
+        const syntax::QuoteMap& quotes = *line_quotes;
         std::vector<size_t> arithmetic_ends;
         if (has_arith) {
             arithmetic_ends.assign(line_without_comments.size() + 1, 0);

@@ -63,6 +63,7 @@
 #include "exec_internal.h"
 #include "job_control.h"
 #include "parser.h"
+#include "read_command.h"
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
@@ -79,11 +80,14 @@ using exec_internal::signal_substitutions;
 
 namespace exec_utils {
 
+namespace detail {
+pid_t g_capture_child = 0;
+}  // namespace detail
+
 namespace {
 
 // The capture child and its parent, set in the child after fork. A later fork
 // from the capture child has another pid, so the check does not apply to it.
-pid_t g_capture_child = 0;
 pid_t g_capture_parent = 0;
 
 pid_t wait_for_substitution(pid_t pid, int* status) {
@@ -150,7 +154,7 @@ CommandOutput execute_with_stdout_capture_impl(const std::function<int()>& child
     }
 
     if (pid == 0) {
-        g_capture_child = getpid();
+        detail::g_capture_child = getpid();
         g_capture_parent = parent_pid;
         cjsh_filesystem::safe_close(pipefd[0]);
         cjsh_filesystem::safe_close(stderr_pipefd[0]);
@@ -187,6 +191,7 @@ CommandOutput execute_with_stdout_capture_impl(const std::function<int()>& child
         } catch (...) {
             exit_child_after_exception();
         }
+        read_command_flush_buffer();
         _exit(exit_code);
     }
 
@@ -357,7 +362,8 @@ CommandOutput execute_args_for_output_impl(const std::vector<std::string>& args,
 }  // namespace
 
 void exit_if_capture_parent_gone() {
-    if (g_capture_child != 0 && getppid() != g_capture_parent && getpid() == g_capture_child) {
+    if (detail::g_capture_child != 0 && getppid() != g_capture_parent &&
+        getpid() == detail::g_capture_child) {
         _exit(128 + SIGHUP);
     }
 }
@@ -392,6 +398,7 @@ void exit_child_after_exception() noexcept {
     } catch (...) {
     }
     (void)std::fflush(nullptr);
+    read_command_flush_buffer();
     _exit(status);
 }
 

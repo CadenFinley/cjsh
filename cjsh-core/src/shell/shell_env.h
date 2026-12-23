@@ -33,6 +33,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -115,7 +116,24 @@ void mark_exported(const std::string& name);
 std::vector<std::string> exported_variable_names();
 std::string quote_shell_value(const std::string& value);
 
-bool exit_requested();
+namespace detail {
+extern bool g_exit_flag;
+extern std::uint64_t g_special_var_epoch;
+}  // namespace detail
+
+inline bool exit_requested() {
+    return detail::g_exit_flag;
+}
+
+inline std::uint64_t special_var_epoch() {
+    return detail::g_special_var_epoch;
+}
+
+inline void invalidate_special_var_cache() {
+    ++detail::g_special_var_epoch;
+}
+
+void set_underscore_variable(std::string_view value);
 
 // Record the main thread's stack position. Call it once, at the start of main.
 void record_stack_base(const void* base);
@@ -158,7 +176,7 @@ class TemporaryEnvAssignmentScope {
    public:
     TemporaryEnvAssignmentScope(Shell* shell,
                                 const std::vector<std::pair<std::string, std::string>>& assignments,
-                                bool persist = false);
+                                bool persist = false, bool mirror_process_env = true);
     ~TemporaryEnvAssignmentScope();
     TemporaryEnvAssignmentScope(const TemporaryEnvAssignmentScope&) = delete;
     TemporaryEnvAssignmentScope& operator=(const TemporaryEnvAssignmentScope&) = delete;
@@ -170,11 +188,13 @@ class TemporaryEnvAssignmentScope {
         std::optional<std::string> shell_value;
     };
     Shell* shell_;
+    bool mirror_process_env_ = true;
     std::vector<Backup> backups_;
 };
 
 bool is_valid_env_name(const std::string& name);
 std::string get_ifs_delimiters();
+std::string_view get_ifs_delimiters_view(std::string& storage);
 size_t collect_env_assignments(const std::vector<std::string>& args,
                                std::vector<std::pair<std::string, std::string>>& env_assignments);
 void apply_env_assignments(const std::vector<std::pair<std::string, std::string>>& env_assignments);

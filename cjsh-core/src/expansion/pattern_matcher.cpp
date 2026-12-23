@@ -58,9 +58,72 @@ enum class PatternNodeKind : std::uint8_t {
 struct PatternNode {
     PatternNodeKind kind = PatternNodeKind::Literal;
     char value = '\0';
+    bool has_class_bitmap = false;
+    bool has_class_range = false;
+    std::array<std::uint64_t, 2> ascii_bitmap{};
     std::string character_class;
     std::vector<std::vector<PatternNode>> alternatives;
 };
+
+bool try_build_ascii_class_bitmap(const std::string& pattern, std::array<std::uint64_t, 2>& bitmap,
+                                  bool& has_range) {
+    has_range = false;
+    if (pattern.size() < 3 || pattern.front() != '[' || pattern.back() != ']') {
+        return false;
+    }
+    static const bool kCaretNegates = (fnmatch("[^a]", "b", 0) == 0);
+    size_t i = 1;
+    const size_t end = pattern.size() - 1;
+    bool negated = false;
+    if (pattern[i] == '!' || (pattern[i] == '^' && kCaretNegates)) {
+        negated = true;
+        ++i;
+    }
+    if (i >= end) {
+        return false;
+    }
+    bitmap = {};
+    auto set_bit = [&](unsigned char ch) { bitmap[ch >> 6U] |= (std::uint64_t{1} << (ch & 63U)); };
+    bool after_range = false;
+    while (i < end) {
+        const unsigned char c = static_cast<unsigned char>(pattern[i]);
+        if (c == 0 || c >= 128 || c == '\\') {
+            return false;
+        }
+        if (c == '[' && i + 1 < end &&
+            (pattern[i + 1] == ':' || pattern[i + 1] == '.' || pattern[i + 1] == '=')) {
+            return false;
+        }
+        if (after_range && c == '-') {
+            return false;
+        }
+        if (i + 2 < end && pattern[i + 1] == '-') {
+            const unsigned char hi = static_cast<unsigned char>(pattern[i + 2]);
+            if (hi == 0 || hi >= 128 || hi == '\\' || hi == '-' || c > hi) {
+                return false;
+            }
+            if (hi == '[' && i + 3 < end &&
+                (pattern[i + 3] == ':' || pattern[i + 3] == '.' || pattern[i + 3] == '=')) {
+                return false;
+            }
+            for (unsigned int ch = c; ch <= hi; ++ch) {
+                set_bit(static_cast<unsigned char>(ch));
+            }
+            has_range = true;
+            i += 3;
+            after_range = true;
+            continue;
+        }
+        set_bit(c);
+        ++i;
+        after_range = false;
+    }
+    if (negated) {
+        bitmap[0] = (~bitmap[0]) & ~std::uint64_t{1};
+        bitmap[1] = ~bitmap[1];
+    }
+    return true;
+}
 
 void append_unique(std::vector<size_t>& values, size_t value) {
     if (std::find(values.begin(), values.end(), value) == values.end()) {
@@ -166,6 +229,8 @@ class GlobPatternParser {
                 if (close != std::string::npos) {
                     node.kind = PatternNodeKind::CharacterClass;
                     node.character_class = pattern_.substr(position_, close - position_ + 1);
+                    node.has_class_bitmap = try_build_ascii_class_bitmap(
+                        node.character_class, node.ascii_bitmap, node.has_class_range);
                     position_ = close + 1;
                 } else {
                     node.kind = PatternNodeKind::Literal;
@@ -184,7 +249,12 @@ class GlobPatternParser {
     }
 };
 
-bool character_class_matches(char character, const std::string& pattern) {
+bool character_class_matches(char character, const PatternNode& node) {
+    const unsigned char uc = static_cast<unsigned char>(character);
+    if (node.has_class_bitmap && uc < 128) {
+        return (node.ascii_bitmap[uc >> 6U] & (std::uint64_t{1} << (uc & 63U))) != 0;
+    }
+    const std::string& pattern = node.character_class;
     if (pattern.size() < 3 || pattern.front() != '[' || pattern.back() != ']') {
         return false;
     }
@@ -215,7 +285,7 @@ bool matches_simple_sequence(const std::vector<PatternNode>& sequence, const std
             if ((node.kind == PatternNodeKind::Literal && node.value == text[text_index]) ||
                 node.kind == PatternNodeKind::AnyCharacter ||
                 (node.kind == PatternNodeKind::CharacterClass &&
-                 character_class_matches(text[text_index], node.character_class))) {
+                 character_class_matches(text[text_index], node))) {
                 ++node_index;
                 ++text_index;
                 continue;
@@ -296,8 +366,7 @@ std::vector<size_t> match_node(const PatternNode& node, const std::string& text,
             return endpoints;
         }
         case PatternNodeKind::CharacterClass:
-            return text_index < text.size() &&
-                           character_class_matches(text[text_index], node.character_class)
+            return text_index < text.size() && character_class_matches(text[text_index], node)
                        ? std::vector<size_t>{text_index + 1}
                        : std::vector<size_t>{};
         case PatternNodeKind::ExtendedGroup:
@@ -375,7 +444,7 @@ std::vector<size_t> match_sequence(const std::vector<PatternNode>& sequence, siz
                     (node.kind == PatternNodeKind::AnyCharacter ||
                      (node.kind == PatternNodeKind::Literal && node.value == text[pos]) ||
                      (node.kind == PatternNodeKind::CharacterClass &&
-                      character_class_matches(text[pos], node.character_class)))) {
+                      character_class_matches(text[pos], node)))) {
                     next.push_back(pos + 1);
                 }
             }
@@ -400,6 +469,7 @@ struct CompiledAlternative {
     SimplePatternKind simple_kind = SimplePatternKind::General;
     bool has_extended_group = false;
     bool has_character_class = false;
+    bool has_locale_sensitive_class = false;
     bool has_any_string = false;
 };
 
@@ -453,6 +523,9 @@ CompiledAlternative compile_alternative(std::vector<PatternNode> nodes) {
                 break;
             case PatternNodeKind::CharacterClass:
                 alt.has_character_class = true;
+                if (!node.has_class_bitmap || node.has_class_range) {
+                    alt.has_locale_sensitive_class = true;
+                }
                 all_literals = false;
                 break;
             case PatternNodeKind::ExtendedGroup:
@@ -562,15 +635,21 @@ const CompiledPattern& compiled_pattern_for(const std::string& pattern,
     };
 
     // Case arms and repeated expansions reuse a small working set of patterns.
-    // Keep a 16-entry direct-mapped cache per thread with all parse options in the key.
-    constexpr size_t kCacheSize = 16;
+    // Keep a 64-entry direct-mapped cache per thread with all parse options in the key.
+    constexpr size_t kCacheSize = 64;
     thread_local std::array<std::optional<CompiledPattern>, kCacheSize> cache;
-    size_t h = pattern.size() * 131U + static_cast<size_t>(config::extglob_enabled) * 17U +
+    const size_t len = pattern.size();
+    size_t h = len * 131U + static_cast<size_t>(config::extglob_enabled) * 17U +
                static_cast<size_t>(top_level_alternatives) * 31U;
-    if (!pattern.empty()) {
-        h = h * 31U + static_cast<unsigned char>(pattern.front());
-        h = h * 31U + static_cast<unsigned char>(pattern.back());
-        h = h * 31U + static_cast<unsigned char>(pattern[pattern.size() / 2]);
+    if (len > 0) {
+        const char* const d = pattern.data();
+        h = h * 31U + static_cast<unsigned char>(d[0]);
+        h = h * 31U + static_cast<unsigned char>(d[len - 1]);
+        h = h * 31U + static_cast<unsigned char>(d[len >> 1U]);
+        if (len > 3) {
+            h = h * 31U + static_cast<unsigned char>(d[len >> 2U]);
+            h = h * 31U + static_cast<unsigned char>(d[len - 2]);
+        }
     }
     auto& slot = cache[h & (kCacheSize - 1)];
     if (!slot || slot->pattern != pattern || slot->extglob_enabled != config::extglob_enabled ||
@@ -631,21 +710,28 @@ bool PatternMatcher::can_match_substitution(const std::string& pattern) {
 bool PatternMatcher::matches_pattern(const std::string& text, const std::string& pattern,
                                      bool top_level_alternatives) const {
     const auto& compiled = compiled_pattern_for(pattern, top_level_alternatives);
-    // In a multibyte locale, nonzero ASCII bytes are whole characters, so the byte
-    // matcher agrees with fnmatch when the pattern has no locale-sensitive bracket.
-    const bool multibyte = MB_CUR_MAX > 1;
-    const bool ascii_text = multibyte && std::all_of(text.begin(), text.end(), [](char ch) {
-                                return ch != '\0' && static_cast<unsigned char>(ch) < 128;
-                            });
+    // Compute multibyte and ASCII status lazily only for general patterns.
+    int multibyte_state = -1;
+    int ascii_state = -1;
+    const auto is_multibyte = [&] {
+        if (multibyte_state < 0) {
+            multibyte_state = MB_CUR_MAX > 1 ? 1 : 0;
+        }
+        return multibyte_state == 1;
+    };
+    const auto is_ascii_text = [&] {
+        if (ascii_state < 0) {
+            ascii_state = std::all_of(text.begin(), text.end(),
+                                      [](char ch) {
+                                          return ch != '\0' && static_cast<unsigned char>(ch) < 128;
+                                      })
+                              ? 1
+                              : 0;
+        }
+        return ascii_state == 1;
+    };
     for (const auto& alternative : compiled.alternatives) {
         if (!alternative.has_extended_group) {
-            const bool byte_match = !multibyte || (ascii_text && !alternative.has_character_class);
-            if (!byte_match) {
-                if (fnmatch(alternative.locale_pattern.c_str(), text.c_str(), 0) == 0) {
-                    return true;
-                }
-                continue;
-            }
             switch (alternative.simple_kind) {
                 case SimplePatternKind::MatchAny:
                     return true;
@@ -669,12 +755,24 @@ bool PatternMatcher::matches_pattern(const std::string& text, const std::string&
                         return true;
                     }
                     continue;
-                case SimplePatternKind::General:
+                case SimplePatternKind::General: {
+                    // In a multibyte locale, nonzero ASCII bytes are whole characters, so the
+                    // byte matcher agrees with fnmatch unless a bracket has a locale range.
+                    const bool byte_match =
+                        !is_multibyte() ||
+                        (!alternative.has_locale_sensitive_class && is_ascii_text());
+                    if (!byte_match) {
+                        if (fnmatch(alternative.locale_pattern.c_str(), text.c_str(), 0) == 0) {
+                            return true;
+                        }
+                        continue;
+                    }
                     if (matches_simple_sequence(alternative.nodes, text,
                                                 alternative.has_any_string)) {
                         return true;
                     }
                     continue;
+                }
             }
         }
         auto endpoints = match_sequence(alternative.nodes, 0, text, 0);
@@ -781,12 +879,11 @@ std::optional<std::vector<size_t>> PatternMatcher::match_end_positions(const std
                 if (node->kind == PatternNodeKind::AnyString) {
                     current[pos] = choose(next[pos], current[following]);
                 } else {
-                    const bool matches =
-                        node->kind == PatternNodeKind::AnyCharacter ||
-                        (node->kind == PatternNodeKind::Literal && following == pos + 1 &&
-                         node->value == text[pos]) ||
-                        (node->kind == PatternNodeKind::CharacterClass &&
-                         character_class_matches(text[pos], node->character_class));
+                    const bool matches = node->kind == PatternNodeKind::AnyCharacter ||
+                                         (node->kind == PatternNodeKind::Literal &&
+                                          following == pos + 1 && node->value == text[pos]) ||
+                                         (node->kind == PatternNodeKind::CharacterClass &&
+                                          character_class_matches(text[pos], *node));
                     current[pos] = matches ? next[following] : no_match;
                 }
             };

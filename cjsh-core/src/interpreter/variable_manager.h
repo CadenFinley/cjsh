@@ -100,6 +100,16 @@ class VariableManager {
     void mark_local_as_exported(const std::string& name);
     bool in_function_scope() const;
 
+    struct ScalarLookupView {
+        const std::string* value = nullptr;
+        bool resolved = false;
+    };
+
+    // Return a pointer into the stored scalar when a plain identifier resolves directly.
+    ScalarLookupView find_plain_scalar_ptr(const std::string& name) const;
+    // Update a scalar or array element with an integer value, reusing existing storage.
+    bool assign_numeric_variable(const std::string& name, long long value);
+
     std::string get_variable_value(const std::string& var_name) const;
     // The value, or nullopt when the variable is unset. One lookup does both checks.
     std::optional<std::string> get_variable_if_set(const std::string& var_name) const;
@@ -149,8 +159,10 @@ class VariableManager {
     std::vector<std::vector<std::pair<std::string, std::optional<std::string>>>> saved_env_stack;
 
     bool parse_array_reference(const std::string& target, ParsedArrayReference& parsed) const;
+    static bool parse_array_reference_view(std::string_view target, std::string_view& name,
+                                           std::string_view& index, bool& has_index);
     std::optional<long long> evaluate_array_index_expression(
-        const std::string& expr, const IndexedArray* array = nullptr) const;
+        std::string_view expr, const IndexedArray* array = nullptr) const;
 
     std::string join_array_values(const IndexedArray& array) const;
     std::string join_array_keys(const IndexedArray& array) const;
@@ -181,7 +193,7 @@ class VariableManager {
                             bool append);
     bool assign_associative_words(AssociativeArray& target_array,
                                   const std::vector<std::string>& words);
-    std::string normalize_associative_key(const std::string& key) const;
+    std::string normalize_associative_key(std::string_view key) const;
     std::string resolve_nameref_reference(const std::string& reference) const;
     bool has_global_scalar_binding(const std::string& name) const;
     std::string get_global_scalar_value(const std::string& name) const;

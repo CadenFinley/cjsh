@@ -91,6 +91,53 @@ class ReadPositionTests(unittest.TestCase):
         self.check_read(b"last", 'read a; read b; status=$?; '
                         'printf "%s:%s:%s\\n" "$a" "$b" "$status"', b"last::1\n")
 
+    def test_subshell_inherits_exact_buffered_position(self):
+        self.check_read(
+            b"one\ntwo\nthree\nfour\n",
+            'exec 3<input; read -u 3 a; (read -u 3 b; printf "%s\\n" "$b"); '
+            'read -u 3 c; printf "%s:%s\\n" "$a" "$c"; /bin/cat <&3',
+            b"two\none:three\nfour\n",
+        )
+
+    def test_many_fields_exceeding_stack_slot_and_remainder_trimming(self):
+        line = ":".join(f"f{i}" for i in range(1, 21)) + "\n"
+        names = " ".join(f"v{i}" for i in range(1, 19))
+        script = (
+            f'IFS=: read -r {names}; '
+            'printf "%s|%s|%s\\n" "$v1" "$v17" "$v18"; '
+            'IFS=": " read -r x y <<< "alpha: beta : gamma   "; '
+            'printf "<%s><%s>\\n" "$x" "$y"; '
+            'IFS=: read -r p q r <<< "only_one"; '
+            'printf "<%s><%s><%s>\\n" "$p" "$q" "$r"'
+        )
+        self.check_read(
+            line.encode(),
+            script,
+            b"f1|f17|f18:f19:f20\n<alpha><beta : gamma>\n<only_one><><>\n",
+        )
+
+    def test_non_raw_escapes_and_array_read(self):
+        self.check_read(
+            b"a\\:b:c\\ d\none two three\n",
+            'IFS=: read x y; read -ra arr; '
+            'printf "<%s><%s>|%s:%s\\n" "$x" "$y" "${#arr[@]}" "${arr[1]}"',
+            b"<a:b><c d>|3:two\n",
+        )
+
+    def test_stdin_script_reads_inline_data(self):
+        with tempfile.TemporaryDirectory(prefix="cjsh-read-stdin-") as directory:
+            root = Path(directory)
+            script_bytes = b'read -r payload; printf "got:%s\\n" "$payload"\nhello world\n'
+            (root / "script.sh").write_bytes(script_bytes)
+            env = dict(os.environ, HOME=directory, XDG_CACHE_HOME=directory,
+                       XDG_CONFIG_HOME=directory, LC_ALL="C")
+            with (root / "script.sh").open("rb") as source:
+                result = subprocess.run([self.binary, "--no-source"],
+                                        stdin=source, cwd=root, env=env,
+                                        capture_output=True, timeout=10)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout, b"got:hello world\n")
+
 
 if __name__ == "__main__":
     ReadPositionTests.binary = str(Path(sys.argv.pop(1)).resolve())

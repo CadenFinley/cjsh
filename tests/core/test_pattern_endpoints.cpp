@@ -133,6 +133,19 @@ bool check_multibyte_endpoints(PatternMatcher& matcher, test_support::Counts& co
             return false;
         }
     }
+    // Literal ASCII character classes use bitmap matching on ASCII text in UTF-8 locales,
+    // while range classes and multibyte text preserve locale fnmatch semantics.
+    if (!counts.check(matcher.matches_pattern("125", "*[05]")) ||
+        !counts.check(!matcher.matches_pattern("124", "*[05]")) ||
+        !counts.check(
+            matcher.matches_pattern("report_2026A", "[a-z]*_[0-9][0-9][0-9][0-9][A-Z]")) ||
+        !counts.check(matcher.matches_pattern(u8"αβγ", u8"*γ")) ||
+        !counts.check(matcher.matches_pattern(u8"αβγ", u8"α*")) ||
+        !counts.check(matcher.matches_pattern(u8"αβγ", u8"αβγ")) ||
+        !counts.check(matcher.matches_pattern(u8"αβγ", "*"))) {
+        (void)std::fprintf(stderr, "multibyte pattern fast-path mismatch\n");
+        return false;
+    }
     for (const std::string& text :
          {std::string("\xC3"), std::string("\xFF"), std::string("a\0b", 3)}) {
         if (!counts.check(!matcher.match_end_positions(text, "*", true))) {
@@ -184,6 +197,32 @@ int run_test(test_support::Counts& counts) {
     test_support::report_function_time(
         "PatternMatcher::matches_pattern", "character_class_glob",
         [&] { class_matched = matcher.matches_pattern(class_sample, class_glob); });
+
+    // Exercise negated, literal-dash, and fallback character classes plus 64-slot cache.
+    const std::string negated_sample = "report_2026A";
+    const std::string negated_glob = "[!0-9]*[!a-z]";
+    counts.check(test_support::expect(matcher.matches_pattern(negated_sample, negated_glob) &&
+                                          !matcher.matches_pattern("9report_2026A", negated_glob) &&
+                                          !matcher.matches_pattern("report_2026a", negated_glob),
+                                      "negated character class bitmap matches expected bounds"));
+    counts.check(test_support::expect(
+        matcher.matches_pattern("a", "[a-]") && matcher.matches_pattern("-", "[a-]") &&
+            matcher.matches_pattern("-", "[-a]") && matcher.matches_pattern("]", "[]a]") &&
+            matcher.matches_pattern("b", "[!]]") && !matcher.matches_pattern("]", "[!]]"),
+        "character class edge literals match correctly"));
+    counts.check(test_support::expect(matcher.matches_pattern("a", "[[:alpha:]]") &&
+                                          !matcher.matches_pattern("5", "[[:alpha:]]") &&
+                                          matcher.matches_pattern("a", "[\\a]"),
+                                      "character class fnmatch fallback works for POSIX classes"));
+    for (int d = 0; d < 10; ++d) {
+        const std::string pat = "*[" + std::to_string(d) + "]";
+        const std::string hit = "num_" + std::to_string(d);
+        const std::string miss = "num_" + std::to_string((d + 1) % 10);
+        counts.check(matcher.matches_pattern(hit, pat) && !matcher.matches_pattern(miss, pat));
+    }
+    test_support::report_function_time(
+        "PatternMatcher::matches_pattern", "negated_class_glob",
+        [&] { class_matched = matcher.matches_pattern(negated_sample, negated_glob); });
     (void)class_matched;
 
     // Multi-wildcard mismatch must not exhibit exponential backtracking.

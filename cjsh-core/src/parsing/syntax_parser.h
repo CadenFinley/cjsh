@@ -229,6 +229,7 @@ class Parser {
     size_t paren_at(size_t pos) const;
     std::string_view match_operator(size_t& end);
     Word scan_word();
+    void scan_word_discard_ast(Token& token);
     static void append_literal(Word& word, size_t begin, size_t end);
     WordPart scan_single_quoted(size_t begin, WordPartKind kind);
     WordPart scan_double_quoted();
@@ -248,7 +249,7 @@ class Parser {
     // Tolerant scan.
     void record(RegionKind kind, Span span, bool closed = true);
     bool unterminated(const std::string& message, size_t begin);
-    void add_here_document(const std::string& op, const Word& target);
+    void add_here_document(std::string_view op, const Word& target);
     bool scan_tokens(std::vector<ScanToken>* tokens, bool substitution);
 
     // Parser.
@@ -307,6 +308,8 @@ class Parser {
     std::unordered_set<size_t> not_arithmetic_;  // offsets of (( that are not arithmetic
     // A tolerant scan records regions here. A strict parse leaves it null.
     WordScan* scan_ = nullptr;
+    // True inside scan_tokens so lexing skips WordPart AST heap allocations.
+    bool discard_ast_ = false;
     std::unordered_set<size_t> not_list_;  // offsets of $( that the grammar did not accept
     // The regions of each backquote body, by the offset of the backquote. A retry of
     // an enclosing substitution reads the body again, so keep the first result.

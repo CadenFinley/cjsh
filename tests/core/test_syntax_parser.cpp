@@ -911,6 +911,21 @@ void test_word_scanner() {
                std::vector<std::string>{"echo", "$(a b)", "c", "e"},
            "a substitution is one word, and a comment is no word");
 
+    // Cover tolerant scan_word_discard_ast with line-continued keywords, extglob,
+    // process substitution, array literals, and nested quotes/backquotes.
+    const auto continued_case = syntax::scan_words("c\\\nase x in a) echo ok;; e\\\nsac", native());
+    expect(continued_case.complete && continued_case.tokens.size() == 9,
+           "line-continued case and esac keywords scan cleanly");
+    auto ext_rules = native();
+    ext_rules.extended_glob = true;
+    const auto ext_scan =
+        syntax::scan_words("arr=(one two) @(foo|bar) <(echo hi) \"`echo z`\" $", ext_rules);
+    expect(ext_scan.complete && ext_scan.tokens.size() == 5 && !ext_scan.regions.empty(),
+           "tolerant scan records array, extglob, process substitution, and backquote regions");
+    const auto decl_prog = syntax::parse_program(
+        "declare a=(1 2); local b=3; export c=4; readonly d=5; let x=1", native());
+    expect(decl_prog.items.size() == 5, "declaration commands parse array and scalar arguments");
+
     std::string nested;
     for (int i = 0; i < 300; ++i) {
         nested += "$(";

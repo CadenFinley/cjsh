@@ -76,6 +76,7 @@ extern "C" char** environ;
 #include "parser_utils.h"
 #include "pipeline_status_utils.h"
 #include "prompt.h"
+#include "read_command.h"
 #include "shell.h"
 #include "signal_handler.h"
 #include "string_utils.h"
@@ -166,18 +167,23 @@ inline char** cjsh_environ() {
 #endif
 
 // Every name that was in the process environment at startup or later passed to
-// set_process_env. A 256-bit bloom filter rejects absent names without hashing.
+// set_process_env. A 1024-bit bloom filter rejects absent names without hashing.
 struct ProcessEnvNameSet {
     std::unordered_set<std::string> names;
-    std::array<std::uint64_t, 4> bloom{};
+    std::array<std::uint64_t, 16> bloom{};
+    char** seen_environ = nullptr;
+    size_t seen_length = 0;
+    const char* seen_last = nullptr;
 
     static std::pair<size_t, size_t> bloom_bits(std::string_view name) {
         const size_t len = name.size();
         const unsigned char first = len > 0 ? static_cast<unsigned char>(name[0]) : 0U;
         const unsigned char last = len > 0 ? static_cast<unsigned char>(name[len - 1]) : 0U;
-        const size_t h1 = (static_cast<size_t>(first) * 131U + len * 17U + last) & 255U;
-        const size_t h2 =
-            (static_cast<size_t>(last) * 37U + static_cast<size_t>(first) * 7U + len * 53U) & 255U;
+        const unsigned char mid = len > 0 ? static_cast<unsigned char>(name[len / 2]) : 0U;
+        const size_t h1 = (static_cast<size_t>(first) * 131U + len * 17U + last * 3U + mid) & 1023U;
+        const size_t h2 = (static_cast<size_t>(last) * 37U + static_cast<size_t>(first) * 7U +
+                           static_cast<size_t>(mid) * 19U + len * 53U) &
+                          1023U;
         return {h1, h2};
     }
 
@@ -196,27 +202,111 @@ struct ProcessEnvNameSet {
         }
         return names.find(name) != names.end();
     }
+
+    void snapshot_environ() {
+        char** env = cjsh_environ();
+        seen_environ = env;
+        size_t len = 0;
+        if (env != nullptr) {
+            while (env[len] != nullptr) {
+                ++len;
+            }
+        }
+        seen_length = len;
+        seen_last = (env != nullptr && len > 0) ? env[len - 1] : nullptr;
+    }
+
+    void sync_from_environ() {
+        char** env = cjsh_environ();
+        seen_environ = env;
+        size_t len = 0;
+        if (env != nullptr) {
+            for (; env[len] != nullptr; ++len) {
+                const std::string_view entry(env[len]);
+                record(entry.substr(0, entry.find('=')));
+            }
+        }
+        seen_length = len;
+        seen_last = (env != nullptr && len > 0) ? env[len - 1] : nullptr;
+    }
+
+    bool environ_unchanged() const {
+        char** env = cjsh_environ();
+        if (env != seen_environ) {
+            return false;
+        }
+        if (env == nullptr) {
+            return seen_length == 0;
+        }
+        if (seen_length == 0) {
+            return env[0] == nullptr;
+        }
+        return env[seen_length - 1] == seen_last && env[seen_length] == nullptr;
+    }
+
+    void note_env_mutation() {
+        char** env = cjsh_environ();
+        if (env == nullptr || env != seen_environ) {
+            snapshot_environ();
+            return;
+        }
+        if (seen_length > 0 && env[seen_length - 1] == nullptr) {
+            --seen_length;
+            seen_last = seen_length > 0 ? env[seen_length - 1] : nullptr;
+            if (seen_length > 0 && seen_last == nullptr) {
+                snapshot_environ();
+            }
+            return;
+        }
+        if (env[seen_length] != nullptr) {
+            seen_last = env[seen_length];
+            ++seen_length;
+            if (env[seen_length] != nullptr) {
+                snapshot_environ();
+            }
+            return;
+        }
+        if (seen_length > 0) {
+            seen_last = env[seen_length - 1];
+        }
+    }
 };
 
 ProcessEnvNameSet& process_env_names() {
     static ProcessEnvNameSet set = [] {
         ProcessEnvNameSet initial;
-        for (char** env = cjsh_environ(); *env != nullptr; ++env) {
-            const std::string_view entry(*env);
-            initial.record(entry.substr(0, entry.find('=')));
-        }
+        initial.sync_from_environ();
         return initial;
     }();
     return set;
 }
 
 std::unordered_map<std::string, std::string> g_env_vars;
-bool g_exit_flag = false;
 // signal handling reads startup state, so keep it separate from ordinary shell flags.
 volatile sig_atomic_t g_startup_active = 1;
 std::uint64_t g_command_sequence = 0;
 
 }  // namespace
+
+namespace detail {
+bool g_exit_flag = false;
+std::uint64_t g_special_var_epoch = 1;
+}  // namespace detail
+
+void set_underscore_variable(std::string_view value) {
+    static std::uint64_t cached_epoch = 0;
+    static std::string* cached_slot = nullptr;
+    const std::uint64_t epoch = detail::g_special_var_epoch;
+    if (cached_slot != nullptr && cached_epoch == epoch && !g_env_vars.empty()) {
+        cached_slot->assign(value.data(), value.size());
+        return;
+    }
+    static const std::string kUnderscore = "_";
+    auto& slot = g_env_vars[kUnderscore];
+    slot.assign(value.data(), value.size());
+    cached_slot = &slot;
+    cached_epoch = epoch;
+}
 
 // establish process variables before cjsh.cpp imports them into the shell and
 // parser. account defaults fill gaps without replacing deliberate caller identity.
@@ -388,6 +478,9 @@ bool unset_shell_variable_value(const std::string& name) {
         return false;
     }
     (void)env_vars().erase(name);
+    if (name == "PIPESTATUS" || name == "_") {
+        invalidate_special_var_cache();
+    }
 
     mirror_unset_from_process_env(name);
     return true;
@@ -425,8 +518,13 @@ std::string quote_shell_value(const std::string& value) {
 }
 
 int set_process_env(const char* name, const char* value, int overwrite) {
-    process_env_names().record(name);
-    return setenv(name, value, overwrite);
+    auto& env_set = process_env_names();
+    env_set.record(name);
+    const int rc = setenv(name, value, overwrite);
+    if (rc == 0) {
+        env_set.note_env_mutation();
+    }
+    return rc;
 }
 
 bool process_env_may_have(const std::string& name) {
@@ -434,21 +532,10 @@ bool process_env_may_have(const std::string& name) {
     if (env_set.might_contain(name)) {
         return true;
     }
-    // Code that calls setenv directly adds an entry, so a longer environment
-    // can hold a name that the set has not seen. Record the new names.
-    static size_t seen_length = 0;
-    size_t length = 0;
-    for (char** env = cjsh_environ(); *env != nullptr; ++env) {
-        ++length;
-    }
-    if (length == seen_length) {
+    if (env_set.environ_unchanged()) {
         return false;
     }
-    seen_length = length;
-    for (char** env = cjsh_environ(); *env != nullptr; ++env) {
-        const std::string_view entry(*env);
-        env_set.record(entry.substr(0, entry.find('=')));
-    }
+    env_set.sync_from_environ();
     return env_set.might_contain(name);
 }
 
@@ -475,8 +562,8 @@ void mirror_unset_from_process_env(const std::string& name) {
     if (!exported_names.empty()) {
         exported_names.erase(name);
     }
-    if (process_env_may_have(name)) {
-        (void)unsetenv(name.c_str());
+    if (process_env_may_have(name) && unsetenv(name.c_str()) == 0) {
+        process_env_names().note_env_mutation();
     }
 }
 
@@ -687,16 +774,33 @@ bool is_valid_env_name(const std::string& name) {
 
 // an explicitly empty IFS disables delimiter splitting; only an unset IFS uses
 // the shell's default whitespace delimiters.
-std::string get_ifs_delimiters() {
-    static const std::string ifs_name = "IFS";
+std::string_view get_ifs_delimiters_view(std::string& storage) {
+    static const std::string kIfsName = "IFS";
+    static constexpr std::string_view kDefaultIfs = " \t\n";
     if (shell) {
         if (auto* interpreter = shell->get_interpreter()) {
-            return interpreter->get_variable_manager().get_variable_if_set(ifs_name).value_or(
-                " \t\n");
+            const auto lookup = interpreter->get_variable_manager().find_plain_scalar_ptr(kIfsName);
+            if (lookup.resolved) {
+                return lookup.value != nullptr ? std::string_view(*lookup.value) : kDefaultIfs;
+            }
+            if (auto value = interpreter->get_variable_manager().get_variable_if_set(kIfsName)) {
+                storage = std::move(*value);
+                return storage;
+            }
+            return kDefaultIfs;
         }
     }
     const char* value = getenv("IFS");
-    return value != nullptr ? value : " \t\n";
+    return value != nullptr ? std::string_view(value) : kDefaultIfs;
+}
+
+std::string get_ifs_delimiters() {
+    std::string storage;
+    const std::string_view view = get_ifs_delimiters_view(storage);
+    if (!storage.empty() && view.data() == storage.data()) {
+        return storage;
+    }
+    return std::string(view);
 }
 
 // collect only the contiguous assignment prefix. after the first command word,
@@ -821,6 +925,7 @@ void sync_env_vars_from_system(Shell& shell) {
                                      std::string(env_str.substr(eq_pos + 1)));
         }
     }
+    invalidate_special_var_cache();
 }
 
 std::unordered_map<std::string, std::string>& env_vars() {
@@ -831,8 +936,9 @@ std::unordered_map<std::string, std::string>& env_vars() {
 // persistent prefixes deliberately skip backups; other prefixes restore process
 // and shell values independently because they may have differed before dispatch.
 TemporaryEnvAssignmentScope::TemporaryEnvAssignmentScope(
-    Shell* shell, const std::vector<std::pair<std::string, std::string>>& assignments, bool persist)
-    : shell_(shell) {
+    Shell* shell, const std::vector<std::pair<std::string, std::string>>& assignments, bool persist,
+    bool mirror_process_env)
+    : shell_(shell), mirror_process_env_(mirror_process_env) {
     if (!shell_) {
         return;
     }
@@ -840,14 +946,17 @@ TemporaryEnvAssignmentScope::TemporaryEnvAssignmentScope(
         // repeated assignments to one name must restore its value from before
         // the entire prefix, not an intermediate value from another assignment.
         std::unordered_set<std::string> saved;
+        const bool deduplicate = assignments.size() > 1;
         backups_.reserve(assignments.size());
         for (const auto& [name, value] : assignments) {
-            if (!saved.insert(name).second) {
+            if (deduplicate && !saved.insert(name).second) {
                 continue;
             }
             Backup backup{name, std::nullopt, std::nullopt};
-            if (const char* process_value = getenv(name.c_str())) {
-                backup.process_value = process_value;
+            if (mirror_process_env_ && process_env_may_have(name)) {
+                if (const char* process_value = getenv(name.c_str())) {
+                    backup.process_value = process_value;
+                }
             }
             if (auto it = g_env_vars.find(name); it != g_env_vars.end()) {
                 backup.shell_value = it->second;
@@ -857,7 +966,12 @@ TemporaryEnvAssignmentScope::TemporaryEnvAssignmentScope(
     }
     for (const auto& [name, value] : assignments) {
         g_env_vars[name] = value;
-        (void)cjsh_env::set_process_env(name.c_str(), value.c_str(), 1);
+        if (name == "PIPESTATUS" || name == "_") {
+            invalidate_special_var_cache();
+        }
+        if (mirror_process_env_) {
+            (void)cjsh_env::set_process_env(name.c_str(), value.c_str(), 1);
+        }
     }
 }
 
@@ -865,15 +979,20 @@ TemporaryEnvAssignmentScope::TemporaryEnvAssignmentScope(
 // shell map. a persistent scope has no backups and leaves its assignments in place.
 TemporaryEnvAssignmentScope::~TemporaryEnvAssignmentScope() {
     for (auto it = backups_.rbegin(); it != backups_.rend(); ++it) {
-        if (it->process_value) {
-            (void)cjsh_env::set_process_env(it->name.c_str(), it->process_value->c_str(), 1);
-        } else {
-            (void)unsetenv(it->name.c_str());
+        if (mirror_process_env_) {
+            if (it->process_value) {
+                (void)cjsh_env::set_process_env(it->name.c_str(), it->process_value->c_str(), 1);
+            } else if (unsetenv(it->name.c_str()) == 0) {
+                process_env_names().note_env_mutation();
+            }
         }
         if (it->shell_value) {
             g_env_vars[it->name] = *it->shell_value;
         } else {
             (void)g_env_vars.erase(it->name);
+        }
+        if (it->name == "PIPESTATUS" || it->name == "_") {
+            invalidate_special_var_cache();
         }
     }
 }
@@ -907,16 +1026,12 @@ bool stack_nearly_exhausted() {
     return used > g_stack_budget;
 }
 
-bool exit_requested() {
-    return g_exit_flag;
-}
-
 void request_exit() {
-    g_exit_flag = true;
+    detail::g_exit_flag = true;
 }
 
 void clear_exit_request() {
-    g_exit_flag = false;
+    detail::g_exit_flag = false;
 }
 
 // a fatal script error ends a non-interactive shell in both dialects. request exit
@@ -960,8 +1075,8 @@ ReplacementShellLevel::ReplacementShellLevel() {
 ReplacementShellLevel::~ReplacementShellLevel() {
     if (was_set) {
         (void)cjsh_env::set_process_env("SHLVL", previous.c_str(), 1);
-    } else {
-        (void)unsetenv("SHLVL");
+    } else if (unsetenv("SHLVL") == 0) {
+        process_env_names().note_env_mutation();
     }
 }
 
@@ -984,8 +1099,10 @@ void increment_command_sequence() {
 // reset invocation bookkeeping before startup. this is not a full variable-table
 // reset and does not replace importing the environment into a newly created shell.
 void reset_shell_state() {
+    read_command_flush_buffer();
     exported_names.clear();
-    g_exit_flag = false;
+    detail::g_exit_flag = false;
+    invalidate_special_var_cache();
     g_startup_active = true;
     g_command_sequence = 0;
 }
@@ -1039,6 +1156,7 @@ int handle_non_interactive_mode(const std::string& script_file) {
                 return read_exit_code_or(status);
             }
             // Executed commands can read the next byte from standard input.
+            read_command_flush_buffer();
             const bool syntax_only = shell->get_shell_option(ShellOption::Noexec);
             const ssize_t count = read(STDIN_FILENO, buffer, syntax_only ? sizeof(buffer) : 1);
             if (count < 0) {

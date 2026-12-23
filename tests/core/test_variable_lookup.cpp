@@ -27,6 +27,7 @@
 */
 
 #include <fnmatch.h>
+#include <climits>
 #include <clocale>
 #include <cstdio>
 #include <cstdlib>
@@ -42,6 +43,7 @@
 #include "parameter_expansion_evaluator.h"
 #include "parser.h"
 #include "pattern_matcher.h"
+#include "readonly_command.h"
 #include "shell.h"
 #include "shell_env.h"
 #include "test_support.h"
@@ -736,6 +738,217 @@ bool test_pattern_endpoints_and_expansion() {
     return ok;
 }
 
+bool test_fast_variable_and_env_paths() {
+    auto& variables = shell->get_interpreter()->get_variable_manager();
+    (void)variables.unset_nameref("__lookup_ref");
+    bool ok = true;
+
+    // Exercise find_plain_scalar_ptr across global, local, array, nameref, and LINENO paths.
+    variables.set_environment_variable("__fast_scalar", "42");
+    {
+        const auto found = variables.find_plain_scalar_ptr("__fast_scalar");
+        ok = expect(found.resolved && found.value != nullptr && *found.value == "42",
+                    "find_plain_scalar_ptr resolves global scalar") &&
+             ok;
+    }
+    {
+        ok = expect(variables.set_nameref("__fast_tmp_ref", "__fast_scalar", true) &&
+                        !variables.find_plain_scalar_ptr("__fast_scalar").resolved &&
+                        variables.unset_nameref("__fast_tmp_ref"),
+                    "find_plain_scalar_ptr defers when a nameref is active") &&
+             ok;
+    }
+    {
+        const auto missing = variables.find_plain_scalar_ptr("__fast_never_set_xyz");
+        ok = expect(missing.resolved && missing.value == nullptr,
+                    "find_plain_scalar_ptr resolves absent global scalar as unset") &&
+             ok;
+    }
+    ok = expect(!variables.find_plain_scalar_ptr("LINENO").resolved,
+                "find_plain_scalar_ptr defers LINENO") &&
+         ok;
+
+    // External raw setenv/unsetenv must invalidate process_env_may_have's fast snapshot.
+    setenv("__fast_raw_env", "ext", 1);
+    ok = expect(cjsh_env::process_env_may_have("__fast_raw_env"),
+                "process_env_may_have detects raw setenv") &&
+         ok;
+    ok = expect(!variables.find_plain_scalar_ptr("__fast_raw_env").resolved,
+                "find_plain_scalar_ptr defers raw process-only env vars") &&
+         ok;
+    unsetenv("__fast_raw_env");
+
+    // Global arrays and associative arrays via find_plain_scalar_ptr and assign_numeric_variable.
+    ok = expect(variables.assign_global_array_literal("__fast_garr", {"[1]=one"}),
+                "create global array without element 0") &&
+         ok;
+    ok = expect(!variables.find_plain_scalar_ptr("__fast_garr").resolved,
+                "global array without index 0 falls back") &&
+         ok;
+    ok = expect(variables.assign_numeric_variable("__fast_garr", 77) &&
+                    variables.get_variable_value("__fast_garr[0]") == "77",
+                "assign_numeric_variable updates global array element 0") &&
+         ok;
+    {
+        const auto found = variables.find_plain_scalar_ptr("__fast_garr");
+        ok = expect(found.resolved && found.value != nullptr && *found.value == "77",
+                    "find_plain_scalar_ptr reads global array element 0") &&
+             ok;
+    }
+    ok = expect(variables.assign_global_associative_literal("__fast_gassoc", {"[k]=v"}),
+                "create global associative array without key 0") &&
+         ok;
+    ok = expect(!variables.find_plain_scalar_ptr("__fast_gassoc").resolved,
+                "global associative array without key 0 falls back") &&
+         ok;
+    ok = expect(variables.assign_numeric_variable("__fast_gassoc", -9) &&
+                    variables.get_variable_value("__fast_gassoc[0]") == "-9",
+                "assign_numeric_variable updates global associative element 0") &&
+         ok;
+    {
+        const auto found = variables.find_plain_scalar_ptr("__fast_gassoc");
+        ok = expect(found.resolved && found.value != nullptr && *found.value == "-9",
+                    "find_plain_scalar_ptr reads global associative element 0") &&
+             ok;
+    }
+
+    // Exercise assign_numeric_variable on new scalar, existing scalar, extremes, and subscripts.
+    ok = expect(variables.assign_numeric_variable("__fast_counter", 0) &&
+                    variables.assign_numeric_variable("__fast_counter", LLONG_MIN) &&
+                    variables.get_variable_value("__fast_counter") == std::to_string(LLONG_MIN) &&
+                    variables.assign_numeric_variable("__fast_counter", LLONG_MAX) &&
+                    variables.get_variable_value("__fast_counter") == std::to_string(LLONG_MAX) &&
+                    variables.assign_numeric_variable("__fast_garr[2]", 55) &&
+                    variables.get_variable_value("__fast_garr[2]") == "55",
+                "assign_numeric_variable handles global updates, extremes, and subscripts") &&
+         ok;
+
+    // Exercise readonly rejection on numeric writes.
+    readonly_manager_set("__fast_ro");
+    ok = expect(!variables.assign_numeric_variable("__fast_ro", 12),
+                "assign_numeric_variable rejects readonly variables") &&
+         ok;
+    readonly_manager_clear("__fast_ro");
+
+    // Exercise local scalar, unset local, exported local, local indexed and associative arrays.
+    variables.push_scope();
+    variables.set_local_variable("__fast_unset_local", "tmp");
+    (void)variables.unset_local_variable("__fast_unset_local");
+    {
+        const auto found = variables.find_plain_scalar_ptr("__fast_unset_local");
+        ok = expect(found.resolved && found.value == nullptr,
+                    "find_plain_scalar_ptr resolves unset local") &&
+             ok;
+    }
+    ok = expect(variables.assign_numeric_variable("__fast_unset_local", 15) &&
+                    variables.get_variable_value("__fast_unset_local") == "15",
+                "assign_numeric_variable materializes unset local") &&
+         ok;
+    variables.set_local_variable("__fast_local_exp", "1");
+    variables.mark_local_as_exported("__fast_local_exp");
+    const bool exported_assigned = variables.assign_numeric_variable("__fast_local_exp", 25);
+    const char* exported_env = getenv("__fast_local_exp");
+    ok = expect(exported_assigned && exported_env != nullptr && std::string(exported_env) == "25",
+                "assign_numeric_variable mirrors exported locals to process env") &&
+         ok;
+    variables.set_local_variable("__fast_larr", "");
+    ok = expect(variables.assign_array_literal("__fast_larr", {"[1]=x"}) &&
+                    variables.assign_numeric_variable("__fast_larr", 88),
+                "assign_numeric_variable updates local indexed array element 0") &&
+         ok;
+    {
+        const auto found = variables.find_plain_scalar_ptr("__fast_larr");
+        ok = expect(found.resolved && found.value != nullptr && *found.value == "88",
+                    "find_plain_scalar_ptr reads local indexed array element 0") &&
+             ok;
+    }
+    variables.set_local_variable("__fast_lassoc", "");
+    ok = expect(variables.assign_associative_literal("__fast_lassoc", {"[a]=b"}) &&
+                    variables.assign_numeric_variable("__fast_lassoc", -4),
+                "assign_numeric_variable updates local associative array element 0") &&
+         ok;
+    {
+        const auto found = variables.find_plain_scalar_ptr("__fast_lassoc");
+        ok = expect(found.resolved && found.value != nullptr && *found.value == "-4",
+                    "find_plain_scalar_ptr reads local associative array element 0") &&
+             ok;
+    }
+
+    // Exercise associative key quoting and indexed subscript expression fast paths.
+    ok = expect(variables.assign_variable("__fast_gassoc['quoted key']", "qv", false) &&
+                    variables.get_variable_value("__fast_gassoc['quoted key']") == "qv" &&
+                    variables.assign_variable("__fast_gassoc['a'\\''b']", "sq", false) &&
+                    variables.get_variable_value("__fast_gassoc['a'\\''b']") == "sq" &&
+                    variables.assign_variable("__fast_garr[__fast_unset_local]", "idx15", false) &&
+                    variables.get_variable_value("__fast_garr[15]") == "idx15",
+                "quoted associative keys and plain identifier subscripts resolve cleanly") &&
+         ok;
+
+    // Exercise TemporaryEnvAssignmentScope deduplication, non-mirroring, and underscore cache.
+    cjsh_env::set_underscore_variable("initial_arg");
+    ok = expect(cjsh_env::get_shell_variable_value("_") == "initial_arg",
+                "set_underscore_variable updates $_") &&
+         ok;
+    {
+        cjsh_env::TemporaryEnvAssignmentScope scope(
+            shell.get(), {{"__fast_tmp", "first"}, {"__fast_tmp", "second"}, {"_", "scoped"}},
+            false, false);
+        ok = expect(cjsh_env::get_shell_variable_value("__fast_tmp") == "second" &&
+                        getenv("__fast_tmp") == nullptr &&
+                        cjsh_env::get_shell_variable_value("_") == "scoped",
+                    "non-mirrored TemporaryEnvAssignmentScope deduplicates and avoids setenv") &&
+             ok;
+    }
+    ok = expect(!cjsh_env::shell_variable_is_set("__fast_tmp") &&
+                    cjsh_env::get_shell_variable_value("_") == "initial_arg",
+                "TemporaryEnvAssignmentScope restores unset and special variables") &&
+         ok;
+    cjsh_env::set_underscore_variable("after_scope");
+    ok = expect(cjsh_env::get_shell_variable_value("_") == "after_scope",
+                "set_underscore_variable refreshes cache after scope invalidation") &&
+         ok;
+
+    // Measure VariableManager hot paths (verify correctness before timing).
+    const std::string local_key = "__fast_unset_local";
+    const std::string global_key = "__fast_scalar";
+    volatile size_t lookup_len = 0;
+    test_support::report_function_time(
+        "VariableManager::find_plain_scalar_ptr", "global_and_local_lookup", [&] {
+            const auto l = variables.find_plain_scalar_ptr(local_key);
+            const auto g = variables.find_plain_scalar_ptr(global_key);
+            lookup_len = (l.value ? l.value->size() : 0) + (g.value ? g.value->size() : 0);
+        });
+    (void)lookup_len;
+    variables.pop_scope();
+
+    const std::string counter_key = "__fast_counter";
+    long long counter_val = 0;
+    ok = expect(variables.assign_numeric_variable(counter_key, 1) &&
+                    variables.get_variable_value(counter_key) == "1",
+                "counter numeric update precheck") &&
+         ok;
+    volatile bool write_ok = false;
+    test_support::report_function_time(
+        "VariableManager::assign_numeric_variable", "global_counter_update",
+        [&] { write_ok = variables.assign_numeric_variable(counter_key, ++counter_val); });
+    (void)write_ok;
+
+    const std::string assoc_target = "__fast_gassoc[k42]";
+    const std::string assoc_val = "value42";
+    ok = expect(variables.assign_variable(assoc_target, assoc_val, false) &&
+                    variables.get_variable_value(assoc_target) == assoc_val,
+                "associative update precheck") &&
+         ok;
+    test_support::report_function_time(
+        "VariableManager::assign_variable", "associative_array_update",
+        [&] { write_ok = variables.assign_variable(assoc_target, assoc_val, false); });
+
+    for (const char* name : {"__fast_scalar", "__fast_counter", "__fast_garr", "__fast_gassoc"}) {
+        cjsh_env::unset_shell_variable_value(name);
+    }
+    return ok;
+}
+
 }  // namespace
 
 int main() {
@@ -756,12 +969,13 @@ int main() {
     const bool pattern_ok = test_pattern_matching();
     const bool endpoints_ok = test_pattern_endpoints_and_expansion();
     const bool frontiers_ok = test_extended_pattern_frontiers();
+    const bool fast_paths_ok = test_fast_variable_and_env_paths();
     shell.reset();
     if (!lookup_ok || !expansion_ok || !replacement_ok || !removal_ok || !import_ok ||
         !pattern_ok || !transitions_ok || !endpoints_ok || !frontiers_ok || !routing_ok ||
-        !literals_ok || !startup_ok) {
+        !literals_ok || !startup_ok || !fast_paths_ok) {
         return 1;
     }
-    std::puts("All 12 variable lookup and expansion tests passed");
+    std::puts("All 13 variable lookup and expansion tests passed");
     return 0;
 }

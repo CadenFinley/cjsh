@@ -38,6 +38,7 @@
 #include <sys/types.h>
 #include <unistd.h>
 #include <algorithm>
+#include <array>
 
 #include <cerrno>
 #include <chrono>
@@ -51,6 +52,7 @@
 #include <limits>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -267,6 +269,15 @@ bool wait_for_input(const std::optional<std::chrono::steady_clock::time_point>& 
     return poll_input_events(input_fd, timeout_ms) != 0;
 }
 
+struct ReadFileCache {
+    int fd = -1;
+    size_t pos = 0;
+    size_t len = 0;
+    char data[8192];
+};
+
+ReadFileCache g_read_cache;
+
 ReadInputStatus collect_input(const ReadOptions& options, std::string& input) {
     std::optional<std::chrono::steady_clock::time_point> deadline;
     if (options.has_timeout) {
@@ -275,43 +286,57 @@ ReadInputStatus collect_input(const ReadOptions& options, std::string& input) {
                        std::chrono::duration<double>(options.timeout_seconds));
     }
 
+    if (options.has_timeout || g_read_cache.fd != options.input_fd) {
+        read_command_flush_buffer();
+    }
+
     bool timed_out = false;
     bool reached_eof = false;
     int read_error = 0;
-    char buffer[4096];
-    size_t buffered = 0;
-    size_t consumed = 0;
-    struct stat input_stat{};
-    // Pipes and terminals must leave subsequent readers' bytes in the kernel.
-    // Only seekable regular files can safely restore unread buffered bytes.
-    const bool buffered_file = !options.has_timeout && fstat(options.input_fd, &input_stat) == 0 &&
-                               S_ISREG(input_stat.st_mode) &&
-                               lseek(options.input_fd, 0, SEEK_CUR) >= 0;
+    bool buffered_file = (g_read_cache.fd == options.input_fd);
+    if (!buffered_file && !options.has_timeout) {
+        struct stat input_stat{};
+        // Pipes and terminals must leave subsequent readers' bytes in the kernel.
+        // Only seekable regular files can safely restore unread buffered bytes.
+        if (fstat(options.input_fd, &input_stat) == 0 && S_ISREG(input_stat.st_mode) &&
+            lseek(options.input_fd, 0, SEEK_CUR) >= 0) {
+            g_read_cache.fd = options.input_fd;
+            g_read_cache.pos = 0;
+            g_read_cache.len = 0;
+            buffered_file = true;
+        }
+    }
+
     if (buffered_file && options.raw_mode && options.nchars < 0 && options.delim.size() == 1) {
         const char delim_char = options.delim[0];
         while (!read_interrupted()) {
-            ssize_t count = 0;
-            do {
-                count = read(options.input_fd, buffer, sizeof(buffer));
-            } while (count < 0 && errno == EINTR && !read_interrupted());
-            if (count == 0) {
-                reached_eof = true;
-                break;
+            if (g_read_cache.pos == g_read_cache.len) {
+                ssize_t count = 0;
+                do {
+                    count = read(options.input_fd, g_read_cache.data, sizeof(g_read_cache.data));
+                } while (count < 0 && errno == EINTR && !read_interrupted());
+                if (count == 0) {
+                    reached_eof = true;
+                    break;
+                }
+                if (count < 0) {
+                    read_error = errno;
+                    break;
+                }
+                g_read_cache.pos = 0;
+                g_read_cache.len = static_cast<size_t>(count);
             }
-            if (count < 0) {
-                read_error = errno;
-                break;
-            }
-            buffered = static_cast<size_t>(count);
-            const void* hit = std::memchr(buffer, static_cast<unsigned char>(delim_char), buffered);
+            const char* chunk = g_read_cache.data + g_read_cache.pos;
+            const size_t avail = g_read_cache.len - g_read_cache.pos;
+            const void* hit = std::memchr(chunk, static_cast<unsigned char>(delim_char), avail);
             if (hit != nullptr) {
-                const size_t line_len = static_cast<const char*>(hit) - buffer;
-                input.append(buffer, line_len);
-                consumed = line_len + 1;
+                const size_t line_len = static_cast<const char*>(hit) - chunk;
+                input.append(chunk, line_len);
+                g_read_cache.pos += line_len + 1;
                 break;
             }
-            input.append(buffer, buffered);
-            consumed = buffered;
+            input.append(chunk, avail);
+            g_read_cache.pos = g_read_cache.len;
         }
     } else {
         auto read_char = [&](char& out) -> bool {
@@ -322,13 +347,31 @@ ReadInputStatus collect_input(const ReadOptions& options, std::string& input) {
                 timed_out = true;
                 return false;
             }
-            if (consumed < buffered) {
-                out = buffer[consumed++];
+            if (buffered_file) {
+                if (g_read_cache.pos < g_read_cache.len) {
+                    out = g_read_cache.data[g_read_cache.pos++];
+                    return true;
+                }
+                ssize_t count = 0;
+                do {
+                    count = read(options.input_fd, g_read_cache.data, sizeof(g_read_cache.data));
+                } while (count < 0 && errno == EINTR && !read_interrupted());
+                reached_eof = count == 0;
+                if (count <= 0) {
+                    if (count < 0) {
+                        read_error = errno;
+                    }
+                    return false;
+                }
+                g_read_cache.pos = 1;
+                g_read_cache.len = static_cast<size_t>(count);
+                out = g_read_cache.data[0];
                 return true;
             }
+            char byte = 0;
             ssize_t count = 0;
             do {
-                count = read(options.input_fd, buffer, buffered_file ? sizeof(buffer) : 1);
+                count = read(options.input_fd, &byte, 1);
             } while (count < 0 && errno == EINTR && !read_interrupted());
             reached_eof = count == 0;
             if (count <= 0) {
@@ -337,9 +380,7 @@ ReadInputStatus collect_input(const ReadOptions& options, std::string& input) {
                 }
                 return false;
             }
-            buffered = static_cast<size_t>(count);
-            consumed = 1;
-            out = buffer[0];
+            out = byte;
             return true;
         };
 
@@ -365,16 +406,8 @@ ReadInputStatus collect_input(const ReadOptions& options, std::string& input) {
         }
     }
 
-    if (consumed < buffered &&
-        lseek(options.input_fd, -static_cast<off_t>(buffered - consumed), SEEK_CUR) < 0) {
-        print_error({ErrorType::RUNTIME_ERROR,
-                     kReadCommandName,
-                     "could not restore the input file position",
-                     {}});
-        return ReadInputStatus::Error;
-    }
-
     if (read_error != 0) {
+        read_command_flush_buffer();
         print_error({ErrorType::RUNTIME_ERROR,
                      kReadCommandName,
                      "read error: " + std::string(std::strerror(read_error)),
@@ -408,47 +441,6 @@ bool assign_single_variable(const std::string& var_name, const std::string& valu
     return true;
 }
 
-std::string join_remaining_fields(const std::vector<std::string>& fields, size_t start_index) {
-    std::string joined;
-    for (size_t i = start_index; i < fields.size(); ++i) {
-        if (i > start_index) {
-            joined += ' ';
-        }
-        joined += fields[i];
-    }
-    return joined;
-}
-
-bool assign_fields_to_variables(const std::vector<std::string>& args, size_t var_begin,
-                                size_t var_count, const std::vector<std::string>& fields,
-                                Shell* shell) {
-    for (size_t i = 0; i < var_count; ++i) {
-        const std::string& var_name = args[var_begin + i];
-        if (!readonly_manager_can_assign(var_name, kReadCommandName)) {
-            return false;
-        }
-
-        std::string value;
-        if (i < fields.size()) {
-            const bool is_last_var = i == var_count - 1;
-            const bool has_extra_fields = fields.size() > var_count;
-            if (is_last_var && has_extra_fields) {
-                value = join_remaining_fields(fields, i);
-            } else {
-                value = fields[i];
-            }
-        }
-
-        if (!cjsh_env::set_shell_or_local_variable_value(shell, var_name, value)) {
-            print_error(
-                {ErrorType::FATAL_ERROR, kReadCommandName, "shell not initialized properly", {}});
-            return false;
-        }
-    }
-
-    return true;
-}
-
 bool assign_read_fields(const std::vector<std::string>& args, size_t var_begin, size_t var_count,
                         const std::string& raw, const ReadOptions& options, Shell* shell) {
     std::string unescaped;
@@ -476,29 +468,59 @@ bool assign_read_fields(const std::vector<std::string>& args, size_t var_begin, 
         static const std::string kReplyVar(kDefaultReplyVariable);
         return assign_single_variable(kReplyVar, input, shell);
     }
-    const std::string ifs = cjsh_env::get_ifs_delimiters();
+    std::string ifs_storage;
+    const std::string_view ifs = cjsh_env::get_ifs_delimiters_view(ifs_storage);
     if (ifs.empty() && var_count == 1 && !options.array_name) {
         return assign_single_variable(args[var_begin], input, shell);
     }
+
+    std::array<std::uint8_t, 256> ifs_flags{};
+    for (const char ch : ifs) {
+        const auto uc = static_cast<unsigned char>(ch);
+        ifs_flags[uc] = (ch == ' ' || ch == '\t' || ch == '\n') ? 3U : 1U;
+    }
+    const bool raw_mode = options.raw_mode;
+    const size_t input_size = input.size();
+    const char* const input_data = input.data();
     auto delimiter = [&](size_t pos) {
-        return pos < input.size() && (options.raw_mode || !quoted[pos]) &&
-               ifs.find(input[pos]) != std::string::npos;
+        return pos < input_size && (raw_mode || !quoted[pos]) &&
+               (ifs_flags[static_cast<unsigned char>(input_data[pos])] & 1U) != 0;
     };
     auto whitespace = [&](size_t pos) {
-        return delimiter(pos) && (input[pos] == ' ' || input[pos] == '\t' || input[pos] == '\n');
+        return pos < input_size && (raw_mode || !quoted[pos]) &&
+               (ifs_flags[static_cast<unsigned char>(input_data[pos])] & 2U) != 0;
     };
-    std::vector<std::pair<size_t, size_t>> fields;
+
+    std::array<std::pair<size_t, size_t>, 16> stack_fields{};
+    std::vector<std::pair<size_t, size_t>> heap_fields;
+    size_t field_count = 0;
+    auto push_field = [&](size_t begin, size_t end) {
+        if (heap_fields.empty() && field_count < stack_fields.size()) {
+            stack_fields[field_count++] = {begin, end};
+            return;
+        }
+        if (heap_fields.empty()) {
+            heap_fields.reserve(32);
+            heap_fields.insert(heap_fields.end(), stack_fields.begin(), stack_fields.end());
+        }
+        heap_fields.emplace_back(begin, end);
+        ++field_count;
+    };
+    auto get_field = [&](size_t index) -> std::pair<size_t, size_t> {
+        return heap_fields.empty() ? stack_fields[index] : heap_fields[index];
+    };
+
     size_t pos = 0;
     while (whitespace(pos)) {
         ++pos;
     }
     size_t start = pos;
-    while (pos < input.size()) {
+    while (pos < input_size) {
         if (!delimiter(pos)) {
             ++pos;
             continue;
         }
-        fields.emplace_back(start, pos);
+        push_field(start, pos);
         if (whitespace(pos)) {
             while (whitespace(pos)) {
                 ++pos;
@@ -514,8 +536,8 @@ bool assign_read_fields(const std::vector<std::string>& args, size_t var_begin, 
         }
         start = pos;
     }
-    if (start < input.size()) {
-        fields.emplace_back(start, input.size());
+    if (start < input_size) {
+        push_field(start, input_size);
     }
     if (options.array_name) {
         const std::string& name = *options.array_name;
@@ -523,27 +545,53 @@ bool assign_read_fields(const std::vector<std::string>& args, size_t var_begin, 
             return false;
         }
         std::vector<std::string> values;
-        values.reserve(fields.size());
-        for (const auto& [begin, end] : fields) {
-            values.push_back("[" + std::to_string(values.size()) +
-                             "]=" + input.substr(begin, end - begin));
+        values.reserve(field_count);
+        for (size_t i = 0; i < field_count; ++i) {
+            const auto [begin, end] = get_field(i);
+            values.push_back("[" + std::to_string(i) + "]=" + input.substr(begin, end - begin));
         }
         return shell->get_interpreter()->get_variable_manager().assign_array_literal(name, values);
     }
-    size_t end = input.size();
+    size_t end = input_size;
     while (end > 0 && whitespace(end - 1)) {
         --end;
     }
-    std::vector<std::string> values(var_count);
-    for (size_t i = 0; i < var_count && i < fields.size(); ++i) {
-        const size_t field_end =
-            i + 1 == var_count && i + 1 < fields.size() ? end : fields[i].second;
-        values[i] = input.substr(fields[i].first, field_end - fields[i].first);
+    std::string field_value;
+    for (size_t i = 0; i < var_count; ++i) {
+        const std::string& var_name = args[var_begin + i];
+        if (!readonly_manager_can_assign(var_name, kReadCommandName)) {
+            return false;
+        }
+        if (i < field_count) {
+            const auto [begin, field_stop] = get_field(i);
+            const size_t slice_end = (i + 1 == var_count && i + 1 < field_count) ? end : field_stop;
+            field_value.assign(input_data + begin, slice_end - begin);
+        } else {
+            field_value.clear();
+        }
+        if (!cjsh_env::set_shell_or_local_variable_value(shell, var_name, field_value)) {
+            print_error(
+                {ErrorType::FATAL_ERROR, kReadCommandName, "shell not initialized properly", {}});
+            return false;
+        }
     }
-    return assign_fields_to_variables(args, var_begin, var_count, values, shell);
+    return true;
 }
 
 }  // namespace
+
+void read_command_flush_buffer() {
+    if (g_read_cache.fd < 0) {
+        return;
+    }
+    if (g_read_cache.pos < g_read_cache.len) {
+        const off_t unread = static_cast<off_t>(g_read_cache.len - g_read_cache.pos);
+        (void)lseek(g_read_cache.fd, -unread, SEEK_CUR);
+    }
+    g_read_cache.fd = -1;
+    g_read_cache.pos = 0;
+    g_read_cache.len = 0;
+}
 
 int read_command(const std::vector<std::string>& args, Shell* shell) {
     if (builtin_handle_help(args, read_help_lines(), BuiltinHelpScanMode::FirstArgument)) {
@@ -569,6 +617,7 @@ int read_command(const std::vector<std::string>& args, Shell* shell) {
         return 1;
     }
     if (options.has_timeout && options.timeout_seconds == 0.0) {
+        read_command_flush_buffer();
         return input_is_ready(options.input_fd) ? 0 : 1;
     }
 

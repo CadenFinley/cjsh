@@ -49,6 +49,7 @@
 #include "job_control.h"
 #include "numeric_utils.h"
 #include "pipeline_status_utils.h"
+#include "read_command.h"
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
@@ -99,9 +100,10 @@ SignalHandler* SignalHandler::instance() {
 // keep work visible when a consumer clears the shared pending hint but leaves a
 // specific action, such as child reaping, for its owning waiter.
 namespace {
-volatile sig_atomic_t substitution_pid = 0;
 volatile sig_atomic_t substitution_owner = 0;
 }  // namespace
+
+volatile sig_atomic_t SignalHandler::s_substitution_pid = 0;
 
 volatile sig_atomic_t SignalHandler::s_sigint_received = 0;
 volatile sig_atomic_t SignalHandler::s_startup_interrupt_received = 0;
@@ -633,10 +635,6 @@ void SignalHandler::process_trapped_signal(int signum) {
     }
 }
 
-bool SignalHandler::executing_trap() {
-    return s_executing_trap;
-}
-
 void SignalHandler::note_startup_interrupt() {
     // keep cancellation after a waiter or builtin consumes the pending SIGINT.
     // foreground children have their own process group, so their wait status can
@@ -654,9 +652,9 @@ void SignalHandler::prepare_substitution_child() {
     SignalMask mask({SIGHUP, SIGTERM});
     // The parent owns the jobs that existed before the fork.
     shell->executor->abandon_all_child_processes();
-    substitution_pid = getpid();
+    s_substitution_pid = getpid();
     if (substitution_owner == 0) {
-        substitution_owner = substitution_pid;
+        substitution_owner = s_substitution_pid;
     }
     s_sighup_received = 0;
     s_sigterm_received = 0;
@@ -674,6 +672,7 @@ bool SignalHandler::owns_substitution_group() {
 }
 
 pid_t SignalHandler::fork_substitution_member(bool background) {
+    read_command_flush_buffer();
     if (!owns_substitution_group()) {
         return fork();
     }
@@ -701,12 +700,8 @@ pid_t SignalHandler::fork_substitution_member(bool background) {
     return pid;
 }
 
-bool SignalHandler::in_substitution() {
-    return substitution_pid != 0;
-}
-
 void SignalHandler::prepare_nested_substitution_child() {
-    if (substitution_pid != 0 && substitution_pid != getpid()) {
+    if (s_substitution_pid != 0 && s_substitution_pid != getpid()) {
         prepare_substitution_child();
     }
 }
@@ -729,7 +724,7 @@ void SignalHandler::signal_handler(int signum) {
     // a child still carrying this handler must not mutate the parent's copied
     // shell state. restore the signal's default action and deliver it again.
     if (is_forked_child() &&
-        ((signum != SIGHUP && signum != SIGTERM) || getpid() != substitution_pid)) {
+        ((signum != SIGHUP && signum != SIGTERM) || getpid() != s_substitution_pid)) {
         struct sigaction sa{};
         sa.sa_handler = SIG_DFL;
         sigemptyset(&sa.sa_mask);
@@ -1034,7 +1029,7 @@ SignalProcessingResult SignalHandler::process_pending_signals(Exec* executor, bo
             result.trapped_signals.push_back(signum);
         } else {
             terminating = true;
-            if (executor != nullptr && substitution_pid == getpid()) {
+            if (executor != nullptr && s_substitution_pid == getpid()) {
                 executor->terminate_all_child_process(signum);
             }
             if (s_termination_signal == 0) {

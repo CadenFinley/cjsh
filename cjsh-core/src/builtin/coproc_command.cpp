@@ -46,6 +46,7 @@
 #include "error_out.h"
 #include "interpreter.h"
 #include "job_control.h"
+#include "read_command.h"
 #include "shell.h"
 #include "shell_dialect.h"
 #include "signal_handler.h"
@@ -99,6 +100,7 @@ int launch_coprocess(const std::string& variable_name, const std::string& comman
     }
 
     // buffered output must not reach the terminal twice, once from each process.
+    read_command_flush_buffer();
     std::cout.flush();
     std::cerr.flush();
     (void)fflush(nullptr);
@@ -136,6 +138,7 @@ int launch_coprocess(const std::string& variable_name, const std::string& comman
         } catch (...) {
             exec_utils::exit_child_after_exception();
         }
+        read_command_flush_buffer();
         std::cout.flush();
         std::cerr.flush();
         _exit(status & 0xff);

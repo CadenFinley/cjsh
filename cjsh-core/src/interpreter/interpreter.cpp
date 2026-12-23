@@ -67,6 +67,7 @@
 #include "parser.h"
 #include "parser_utils.h"
 #include "pipeline_status_utils.h"
+#include "read_command.h"
 #include "readonly_command.h"
 #include "shell.h"
 #include "shell_dialect.h"
@@ -310,6 +311,7 @@ int ShellScriptInterpreter::execute_subshell_body(cjsh::FunctionRef<int()> body,
     (void)std::cerr.flush();
     (void)std::clog.flush();
     (void)std::fflush(nullptr);
+    read_command_flush_buffer();
     _exit(exit_code);
 }
 
@@ -555,16 +557,76 @@ long long ShellScriptInterpreter::evaluate_arithmetic_expression(std::string_vie
     auto read_var = [](void* context, std::string_view name_view) -> long long {
         auto* self = static_cast<ShellScriptInterpreter*>(context);
         const std::string name(name_view);
-        const std::string var_value = self->variable_manager.get_variable_value(name);
-        if (var_value.empty()) {
-            if (shell && shell->get_shell_option(ShellOption::Nounset) &&
-                !self->variable_manager.variable_is_set(name)) {
-                throw std::runtime_error(name + ": parameter not set");
+        std::string_view var_value;
+        bool known_set = false;
+        // ArithmeticEvaluator only forwards identifiers or ident[subscript].
+        if (!name_view.empty() && name_view.back() != ']') {
+            const auto lookup = self->variable_manager.find_plain_scalar_ptr(name);
+            if (lookup.resolved) {
+                if (lookup.value == nullptr) {
+                    if (shell && shell->get_shell_option(ShellOption::Nounset)) {
+                        throw std::runtime_error(name + ": parameter not set");
+                    }
+                    return 0;
+                }
+                var_value = *lookup.value;
+                known_set = true;
             }
-            return 0;
         }
-        if (var_value.size() == 1 && var_value[0] == '0') {
-            return 0;
+        if (known_set) {
+            if (var_value.empty()) {
+                return 0;
+            }
+            const size_t len = var_value.size();
+            const char first = var_value[0];
+            if (len == 1 && first >= '0' && first <= '9') {
+                return first - '0';
+            }
+            if (len <= 18 && first >= '1' && first <= '9') {
+                long long value = first - '0';
+                bool all_digits = true;
+                for (size_t i = 1; i < len; ++i) {
+                    const char ch = var_value[i];
+                    if (ch < '0' || ch > '9') {
+                        all_digits = false;
+                        break;
+                    }
+                    value = value * 10 + (ch - '0');
+                }
+                if (all_digits) {
+                    return value;
+                }
+            } else if (len >= 2 && len <= 19 && first == '-' && var_value[1] >= '1' &&
+                       var_value[1] <= '9') {
+                long long value = var_value[1] - '0';
+                bool all_digits = true;
+                for (size_t i = 2; i < len; ++i) {
+                    const char ch = var_value[i];
+                    if (ch < '0' || ch > '9') {
+                        all_digits = false;
+                        break;
+                    }
+                    value = value * 10 + (ch - '0');
+                }
+                if (all_digits) {
+                    return -value;
+                }
+            }
+        }
+        std::string value_storage;
+        if (!known_set) {
+            value_storage = self->variable_manager.get_variable_value(name);
+            var_value = value_storage;
+            if (var_value.empty()) {
+                if (shell && shell->get_shell_option(ShellOption::Nounset) &&
+                    !self->variable_manager.variable_is_set(name)) {
+                    throw std::runtime_error(name + ": parameter not set");
+                }
+                return 0;
+            }
+            if (var_value.size() == 1 && var_value[0] == '0') {
+                return 0;
+            }
         }
         if (var_value[0] >= '1' && var_value[0] <= '9') {
             long long value = 0;
@@ -575,7 +637,7 @@ long long ShellScriptInterpreter::evaluate_arithmetic_expression(std::string_vie
                 return value;
             }
         }
-        if (var_value.find_first_not_of(" \t\n") == std::string::npos) {
+        if (var_value.find_first_not_of(" \t\n") == std::string_view::npos) {
             return 0;
         }
         if (self->arithmetic_recursion_depth_ >= 1024) {
@@ -596,18 +658,7 @@ long long ShellScriptInterpreter::evaluate_arithmetic_expression(std::string_vie
         if (readonly_manager_is(name)) {
             throw std::runtime_error("parameter expansion error: " + name + ": readonly variable");
         }
-        char buffer[32];
-        const auto [ptr, ec] = std::to_chars(buffer, buffer + sizeof(buffer), value);
-        const std::string value_str = (ec == std::errc{})
-                                          ? std::string(buffer, static_cast<size_t>(ptr - buffer))
-                                          : std::to_string(value);
-
-        if (name.find('[') != std::string::npos || self->variable_manager.is_local_variable(name)) {
-            (void)self->variable_manager.assign_variable(name, value_str);
-            return;
-        }
-
-        self->variable_manager.set_environment_variable(name, value_str);
+        (void)self->variable_manager.assign_numeric_variable(name, value);
     };
 
     ArithmeticEvaluator evaluator(this, read_var, write_var);

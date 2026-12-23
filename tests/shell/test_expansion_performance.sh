@@ -210,6 +210,168 @@ else
     fail_test "500-iteration parameter strip and replace (out='$OUT', duration=${DURATION}s)"
 fi
 
+START_TIME=$(date +%s)
+OUT=$("$CJSH_PATH" --no-config -c '
+    sum=0
+    i=1
+    while [ $i -le 1500 ]; do
+        if [ $((i % 2)) -eq 0 ]; then
+            i=$((i + 1))
+            continue
+        fi
+        if [ $i -gt 1000 ]; then
+            break
+        fi
+        sum=$((sum + i))
+        i=$((i + 1))
+    done
+    [ 1 -eq 2 ]
+    ps_fail=$PIPESTATUS
+    [ 2 -eq 2 ]
+    u1=$_
+    ps_ok=$PIPESTATUS
+    test 5 -gt 3
+    u2=$_
+    test 5 -eq $((2 + 3))
+    u3=$_
+    printf "%s|%s|%s|%s|%s|%s\n" "$sum" "$ps_fail" "$ps_ok" "$u1" "$u2" "$u3"
+' 2>&1)
+END_TIME=$(date +%s)
+DURATION=$((END_TIME - START_TIME))
+if [ "$OUT" = "250000|1|0|]|3|5" ] && [ "$DURATION" -le 5 ]; then
+    pass_test "standalone test/arithmetic loop preserved status and \$_ in ${DURATION}s"
+else
+    fail_test "standalone test/arithmetic loop (out='$OUT', duration=${DURATION}s)"
+fi
+
+OUT=$("$CJSH_PATH" --no-config -c '
+    f() {
+        local x="hello"
+        if [ -n "$x" ] && [ -z "" ] && [ "$x" = "hello" ] && [ "$x" != "world" ] &&
+           [ "$x" == "hello" ] && test -n "$x" && test "$x" = "hello"; then
+            return 42
+        fi
+        return 1
+    }
+    f
+    r1=$?
+    g() { false; return; }
+    g
+    r2=$?
+    [ abc -eq 1 ] 2>/dev/null
+    r3=$?
+    printf "%s|%s|%s\n" "$r1" "$r2" "$r3"
+' 2>&1)
+if [ "$OUT" = "42|1|2" ]; then
+    pass_test "standalone test string/unary ops, return fast path, and invalid integer fallback"
+else
+    fail_test "standalone test edge cases (out='$OUT')"
+fi
+
+START_TIME=$(date +%s)
+OUT=$("$CJSH_PATH" --no-config -c '
+    data=""
+    for ((i = 1; i <= 1000; i++)); do
+        data="${data}k${i}:${i}:tail
+"
+    done
+    total=0
+    while IFS=: read -r k v t; do
+        total=$((total + v))
+    done <<< "$data"
+    printf "%s\n" "$total"
+' 2>&1)
+END_TIME=$(date +%s)
+DURATION=$((END_TIME - START_TIME))
+if [ "$OUT" = "500500" ] && [ "$DURATION" -le 5 ]; then
+    pass_test "1000-line IFS=: read loop completed in ${DURATION}s"
+else
+    fail_test "1000-line IFS=: read loop (out='$OUT', duration=${DURATION}s)"
+fi
+
+START_TIME=$(date +%s)
+OUT=$("$CJSH_PATH" --no-config -c '
+    acc=0
+    for ((i = 1; i <= 400; i++)); do
+        a=$(echo "v$i")
+        b=$(printf "%04d" "$i")
+        if [ "$a" = "v$i" ] && [ ${#b} -eq 4 ]; then
+            acc=$((acc + 1))
+        fi
+    done
+    echo() { printf "fn:%s\n" "$1"; }
+    overridden=$(echo hi)
+    printf "%s|%s\n" "$acc" "$overridden"
+' 2>&1)
+END_TIME=$(date +%s)
+DURATION=$((END_TIME - START_TIME))
+if [ "$OUT" = "400|fn:hi" ] && [ "$DURATION" -le 5 ]; then
+    pass_test "400 inline echo/printf substitutions and function override in ${DURATION}s"
+else
+    fail_test "inline command substitutions (out='$OUT', duration=${DURATION}s)"
+fi
+
+START_TIME=$(date +%s)
+OUT=$("$CJSH_PATH" --no-config -c '
+    c0=0; c5=0; cp=0; ce=0; co=0
+    for ((i = 0; i < 1000; i++)); do
+        case $i in
+            999) ce=$((ce + 1)) ;;
+            *0) c0=$((c0 + 1)) ;;
+            *5) c5=$((c5 + 1)) ;;
+            1*) cp=$((cp + 1)) ;;
+            *) co=$((co + 1)) ;;
+        esac
+    done
+    printf "%s|%s|%s|%s|%s\n" "$c0" "$c5" "$cp" "$ce" "$co"
+' 2>&1)
+END_TIME=$(date +%s)
+DURATION=$((END_TIME - START_TIME))
+if [ "$OUT" = "100|100|89|1|710" ] && [ "$DURATION" -le 5 ]; then
+    pass_test "1000-iteration case literal/prefix/suffix/wildcard loop in ${DURATION}s"
+else
+    fail_test "case pattern loop (out='$OUT', duration=${DURATION}s)"
+fi
+
+START_TIME=$(date +%s)
+OUT=$("$CJSH_PATH" --no-config -c '
+    declare -A m=()
+    a=()
+    for ((i = 0; i < 400; i++)); do
+        m[k$i]=$((i * 2))
+        a[i]=$i
+    done
+    s=0
+    for ((i = 0; i < 400; i++)); do
+        s=$((s + m[k$i] + a[i]))
+    done
+    printf "%s\n" "$s"
+' 2>&1)
+END_TIME=$(date +%s)
+DURATION=$((END_TIME - START_TIME))
+if [ "$OUT" = "239400" ] && [ "$DURATION" -le 5 ]; then
+    pass_test "400-element associative and indexed array loop in ${DURATION}s"
+else
+    fail_test "array loop (out='$OUT', duration=${DURATION}s)"
+fi
+
+VAMPIRE_SCRIPT="$(cd "$(dirname "$0")" && pwd)/resources/vampire_numbers.sh"
+if [ -f "$VAMPIRE_SCRIPT" ]; then
+    START_TIME=$(date +%s)
+    OUT=$("$CJSH_PATH" --no-config "$VAMPIRE_SCRIPT" 2>&1)
+    END_TIME=$(date +%s)
+    DURATION=$((END_TIME - START_TIME))
+    LINE_COUNT=$(printf "%s\n" "$OUT" | wc -l | tr -d ' ')
+    FIRST_LINE=$(printf "%s\n" "$OUT" | head -n 1)
+    LAST_LINE=$(printf "%s\n" "$OUT" | tail -n 1)
+    if [ "$LINE_COUNT" = "24" ] && [ "$FIRST_LINE" = "1260 = 21 * 60" ] &&
+       [ "$LAST_LINE" = "125460 = 204 * 615 = 246 * 510" ] && [ "$DURATION" -le 5 ]; then
+        pass_test "vampire_numbers workload matched 24 results in ${DURATION}s"
+    else
+        fail_test "vampire_numbers workload (count=$LINE_COUNT first='$FIRST_LINE' last='$LAST_LINE' duration=${DURATION}s)"
+    fi
+fi
+
 echo ""
 echo "Expansion Performance Tests Summary:"
 echo "Passed: $TESTS_PASSED"

@@ -30,6 +30,7 @@
 
 #include <charconv>
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <system_error>
 #include <vector>
@@ -43,12 +44,6 @@ int current_status = 0;
 
 std::string build_status_string(const std::vector<int>& statuses) {
     if (statuses.size() == 1) {
-        if (statuses[0] == 0) {
-            return "0";
-        }
-        if (statuses[0] == 1) {
-            return "1";
-        }
         char buf[16];
         const auto [ptr, ec] = std::to_chars(buf, buf + sizeof(buf), statuses[0]);
         return ec == std::errc{} ? std::string(buf, static_cast<size_t>(ptr - buf))
@@ -86,12 +81,26 @@ void set_last_status_env(int status_code) {
 void apply_execution_status_env(int status_code, Exec* executor) {
     set_last_status_env(status_code);
     static const std::string pipestatus_name = "PIPESTATUS";
+    static const Exec* cached_executor = nullptr;
+    static std::uint64_t cached_seq = 0;
+    static std::uint64_t cached_epoch = 0;
+    static std::string* cached_slot = nullptr;
+
     if (!executor || executor->get_last_pipeline_statuses().empty()) {
+        cached_executor = nullptr;
+        cached_slot = nullptr;
         auto& variables = cjsh_env::env_vars();
         if (variables.find(pipestatus_name) != variables.end() ||
             cjsh_env::process_env_may_have(pipestatus_name)) {
             (void)cjsh_env::unset_shell_variable_value(pipestatus_name);
         }
+        return;
+    }
+
+    const std::uint64_t epoch = cjsh_env::special_var_epoch();
+    const std::uint64_t seq = executor->get_pipeline_status_seq();
+    if (cached_slot != nullptr && cached_epoch == epoch && cached_executor == executor &&
+        cached_seq == seq && !cjsh_env::env_vars().empty()) {
         return;
     }
 
@@ -116,16 +125,36 @@ void apply_execution_status_env(int status_code, Exec* executor) {
         desired = &pipe_status_str;
     }
 
-    // Repeated publication is common at nested execution boundaries. Check the
-    // live binding too: scripts can overwrite or unset PIPESTATUS between calls.
+    // Reuse the stable map node pointer while no external write or erase touched PIPESTATUS.
+    if (cached_slot != nullptr && cached_epoch == epoch && !cjsh_env::env_vars().empty()) {
+        if (*cached_slot != *desired) {
+            *cached_slot = *desired;
+            cjsh_env::mirror_set_to_process_env(pipestatus_name, *desired);
+        }
+        cached_executor = executor;
+        cached_seq = seq;
+        return;
+    }
+
     auto& variables = cjsh_env::env_vars();
     const auto current = variables.find(pipestatus_name);
     if (current == variables.end()) {
-        (void)cjsh_env::set_shell_variable_value(pipestatus_name, *desired);
-    } else if (current->second != *desired) {
-        current->second = *desired;
-        cjsh_env::mirror_set_to_process_env(pipestatus_name, *desired);
+        if (cjsh_env::set_shell_variable_value(pipestatus_name, *desired)) {
+            const auto inserted = variables.find(pipestatus_name);
+            cached_slot = inserted == variables.end() ? nullptr : &inserted->second;
+        } else {
+            cached_slot = nullptr;
+        }
+    } else {
+        if (current->second != *desired) {
+            current->second = *desired;
+            cjsh_env::mirror_set_to_process_env(pipestatus_name, *desired);
+        }
+        cached_slot = &current->second;
     }
+    cached_executor = executor;
+    cached_seq = seq;
+    cached_epoch = cjsh_env::special_var_epoch();
 }
 
 }  // namespace pipeline_status_utils

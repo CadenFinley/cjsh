@@ -258,6 +258,7 @@ endif()
 set_tests_properties(
     shell.test_tree_execution syntax_parser_tests validation_token_tests pattern_endpoint_tests
     arithmetic_expansion_tests builtin_option_tests parameter_expansion_tests utility_function_tests
+    variable_lookup_tests
     PROPERTIES RUN_SERIAL TRUE
 )
 

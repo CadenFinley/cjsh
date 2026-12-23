@@ -35,8 +35,10 @@
 #include "string_utils.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <climits>
+#include <cstdint>
 #include <cstdlib>
 #include <cwchar>
 #include <cwctype>
@@ -48,10 +50,42 @@
 #include <vector>
 
 namespace {
+constexpr auto kPatternMetaFlags = [] {
+    std::array<std::uint8_t, 256> flags{};
+    for (const char ch : {'*', '?', '[', '\\', '"', '\'', '(', ')', '|'}) {
+        flags[static_cast<unsigned char>(ch)] = 1U;
+    }
+    return flags;
+}();
+
 bool is_literal_pattern(std::string_view pattern) {
     // Quoted, escaped and glob patterns still need the shell pattern matcher.
-    return pattern.find_first_of("*?[\\\"'()|") == std::string_view::npos;
+    return std::all_of(pattern.begin(), pattern.end(), [](char ch) {
+        return kPatternMetaFlags[static_cast<unsigned char>(ch)] == 0;
+    });
 }
+
+enum class ParamOp : std::uint8_t {
+    None,
+    ColonMinus,
+    Minus,
+    ColonAssign,
+    Assign,
+    ColonError,
+    Error,
+    ColonPlus,
+    Plus,
+    PrefixShort,
+    PrefixLong,
+    SuffixShort,
+    SuffixLong,
+    ReplaceFirst,
+    ReplaceAll,
+    UpperFirst,
+    UpperAll,
+    LowerFirst,
+    LowerAll,
+};
 
 bool is_ascii_safe_for_byte_glob(std::string_view text) {
     if (MB_CUR_MAX == 1) {
@@ -154,10 +188,11 @@ std::string ParameterExpansionEvaluator::expand(const std::string& param_expr, s
     }
 
     size_t op_pos = std::string::npos;
-    std::string op;
+    ParamOp op = ParamOp::None;
+    size_t op_len = 0;
 
-    auto is_operator_start = [](char c) {
-        switch (c) {
+    for (size_t i = name_end; i < param_expr.length(); ++i) {
+        switch (param_expr[i]) {
             case ':':
             case '#':
             case '%':
@@ -168,27 +203,38 @@ std::string ParameterExpansionEvaluator::expand(const std::string& param_expr, s
             case '=':
             case '?':
             case '+':
-                return true;
+                op_pos = i;
+                break;
             default:
-                return false;
+                continue;
         }
-    };
-
-    for (size_t i = name_end; i < param_expr.length(); ++i) {
-        if (is_operator_start(param_expr[i])) {
-            op_pos = i;
-            break;
-        }
+        break;
     }
 
     if (op_pos != std::string::npos) {
-        char op_char = param_expr[op_pos];
+        const char op_char = param_expr[op_pos];
+        const char next = (op_pos + 1 < param_expr.length()) ? param_expr[op_pos + 1] : '\0';
         switch (op_char) {
             case ':': {
                 if (op_pos + 1 < param_expr.length()) {
-                    char next = param_expr[op_pos + 1];
-                    if (next == '-' || next == '=' || next == '?' || next == '+') {
-                        op = param_expr.substr(op_pos, 2);
+                    if (next == '-') {
+                        op = ParamOp::ColonMinus;
+                        op_len = 2;
+                        break;
+                    }
+                    if (next == '=') {
+                        op = ParamOp::ColonAssign;
+                        op_len = 2;
+                        break;
+                    }
+                    if (next == '?') {
+                        op = ParamOp::ColonError;
+                        op_len = 2;
+                        break;
+                    }
+                    if (next == '+') {
+                        op = ParamOp::ColonPlus;
+                        op_len = 2;
                         break;
                     }
                     std::string substring_result;
@@ -198,66 +244,56 @@ std::string ParameterExpansionEvaluator::expand(const std::string& param_expr, s
                 }
                 break;
             }
-            case '#': {
-                if (op_pos + 1 < param_expr.length() && param_expr[op_pos + 1] == '#') {
-                    op = "##";
-                } else {
-                    op = "#";
-                }
+            case '#':
+                op = (next == '#') ? ParamOp::PrefixLong : ParamOp::PrefixShort;
+                op_len = (next == '#') ? 2 : 1;
                 break;
-            }
-            case '%': {
-                if (op_pos + 1 < param_expr.length() && param_expr[op_pos + 1] == '%') {
-                    op = "%%";
-                } else {
-                    op = "%";
-                }
+            case '%':
+                op = (next == '%') ? ParamOp::SuffixLong : ParamOp::SuffixShort;
+                op_len = (next == '%') ? 2 : 1;
                 break;
-            }
-            case '/': {
-                if (op_pos + 1 < param_expr.length() && param_expr[op_pos + 1] == '/') {
-                    op = "//";
-                } else {
-                    op = "/";
-                }
+            case '/':
+                op = (next == '/') ? ParamOp::ReplaceAll : ParamOp::ReplaceFirst;
+                op_len = (next == '/') ? 2 : 1;
                 break;
-            }
-            case '^': {
-                if (op_pos + 1 < param_expr.length() && param_expr[op_pos + 1] == '^') {
-                    op = "^^";
-                } else {
-                    op = "^";
-                }
+            case '^':
+                op = (next == '^') ? ParamOp::UpperAll : ParamOp::UpperFirst;
+                op_len = (next == '^') ? 2 : 1;
                 break;
-            }
-            case ',': {
-                if (op_pos + 1 < param_expr.length() && param_expr[op_pos + 1] == ',') {
-                    op = ",,";
-                } else {
-                    op = ",";
-                }
+            case ',':
+                op = (next == ',') ? ParamOp::LowerAll : ParamOp::LowerFirst;
+                op_len = (next == ',') ? 2 : 1;
                 break;
-            }
             case '-':
-            case '=':
-            case '?':
-            case '+': {
-                op = param_expr.substr(op_pos, 1);
+                op = ParamOp::Minus;
+                op_len = 1;
                 break;
-            }
+            case '=':
+                op = ParamOp::Assign;
+                op_len = 1;
+                break;
+            case '?':
+                op = ParamOp::Error;
+                op_len = 1;
+                break;
+            case '+':
+                op = ParamOp::Plus;
+                op_len = 1;
+                break;
             default:
                 break;
         }
     }
 
-    if (op.empty()) {
+    if (op == ParamOp::None) {
         op_pos = std::string::npos;
     }
 
     std::string var_name = param_expr.substr(0, op_pos);
     std::string var_value = read_variable(var_name);
 
-    if (op.empty() || op.front() == '#' || op.front() == '%') {
+    if (op == ParamOp::None || op == ParamOp::PrefixShort || op == ParamOp::PrefixLong ||
+        op == ParamOp::SuffixShort || op == ParamOp::SuffixLong) {
         const bool array_join =
             var_name.size() >= 3 && (var_name.compare(var_name.size() - 3, 3, "[@]") == 0 ||
                                      var_name.compare(var_name.size() - 3, 3, "[*]") == 0);
@@ -266,108 +302,91 @@ std::string ParameterExpansionEvaluator::expand(const std::string& param_expr, s
             throw std::runtime_error("parameter expansion error: " + var_name +
                                      ": parameter not set");
         }
-        if (op.empty()) {
+        if (op == ParamOp::None) {
             return var_value;
         }
     }
 
-    const bool needs_presence = op.find_first_of("-=+?") != std::string::npos;
-    const bool is_set = needs_presence && is_variable_set(var_name);
-
-    std::string operand = param_expr.substr(op_pos + op.length());
-    auto expand_operand = [&](bool pattern = false) -> std::string {
+    const size_t operand_offset = op_pos + op_len;
+    const auto make_operand = [&]() -> std::string { return param_expr.substr(operand_offset); };
+    const auto expand_operand = [&](bool pattern = false) -> std::string {
+        std::string operand = make_operand();
         if (pattern && expand_pattern_word) {
             return expand_pattern_word(operand);
         }
         return expand_word ? expand_word(operand) : operand;
     };
 
-    if (op == ":-") {
-        return (is_set && !var_value.empty()) ? var_value : expand_operand();
-    }
-    if (op == "-") {
-        return is_set ? var_value : expand_operand();
-    }
-
-    if (op == ":=") {
-        if (!is_set || var_value.empty()) {
-            std::string expanded_operand = expand_operand();
-            write_variable(var_name, expanded_operand);
-            return expanded_operand;
-        }
-        return var_value;
-    }
-    if (op == "=") {
-        if (!is_set) {
-            std::string expanded_operand = expand_operand();
-            write_variable(var_name, expanded_operand);
-            return expanded_operand;
-        }
-        return var_value;
-    }
-
-    if (op == ":?") {
-        if (!is_set || var_value.empty()) {
-            std::string expanded_operand = operand.empty() ? operand : expand_operand();
-            std::string error_msg =
-                var_name + ": " +
-                (expanded_operand.empty() ? "parameter null or not set" : expanded_operand);
-            throw std::runtime_error("parameter expansion error: " + error_msg + " in ${" +
-                                     var_name + op + operand + "}");
-        }
-        return var_value;
-    }
-    if (op == "?") {
-        if (!is_set) {
-            std::string expanded_operand = operand.empty() ? operand : expand_operand();
-            std::string error_msg =
-                var_name + ": " +
-                (expanded_operand.empty() ? "parameter not set" : expanded_operand);
-            throw std::runtime_error("parameter expansion error: " + error_msg + " in ${" +
-                                     var_name + op + operand + "}");
-        }
-        return var_value;
-    }
-
-    if (op == ":+") {
-        return (is_set && !var_value.empty()) ? expand_operand() : "";
-    }
-    if (op == "+") {
-        return is_set ? expand_operand() : "";
-    }
-
-    if (op == "#") {
-        return pattern_match_prefix(var_value, expand_operand(true), false);
-    }
-    if (op == "##") {
-        return pattern_match_prefix(var_value, expand_operand(true), true);
-    }
-
-    if (op == "%") {
-        return pattern_match_suffix(var_value, expand_operand(true), false);
-    }
-    if (op == "%%") {
-        return pattern_match_suffix(var_value, expand_operand(true), true);
-    }
-
-    if (op == "/") {
-        return pattern_substitute(var_value, operand, false);
-    }
-    if (op == "//") {
-        return pattern_substitute(var_value, operand, true);
-    }
-
-    if (op == "^") {
-        return case_convert(var_value, expand_operand(true), true, false);
-    }
-    if (op == "^^") {
-        return case_convert(var_value, expand_operand(true), true, true);
-    }
-    if (op == ",") {
-        return case_convert(var_value, expand_operand(true), false, false);
-    }
-    if (op == ",,") {
-        return case_convert(var_value, expand_operand(true), false, true);
+    switch (op) {
+        case ParamOp::ColonMinus:
+            return (is_variable_set(var_name) && !var_value.empty()) ? var_value : expand_operand();
+        case ParamOp::Minus:
+            return is_variable_set(var_name) ? var_value : expand_operand();
+        case ParamOp::ColonAssign:
+            if (!is_variable_set(var_name) || var_value.empty()) {
+                std::string expanded_operand = expand_operand();
+                write_variable(var_name, expanded_operand);
+                return expanded_operand;
+            }
+            return var_value;
+        case ParamOp::Assign:
+            if (!is_variable_set(var_name)) {
+                std::string expanded_operand = expand_operand();
+                write_variable(var_name, expanded_operand);
+                return expanded_operand;
+            }
+            return var_value;
+        case ParamOp::ColonError:
+            if (!is_variable_set(var_name) || var_value.empty()) {
+                const std::string operand = make_operand();
+                std::string expanded_operand =
+                    operand.empty() ? operand : (expand_word ? expand_word(operand) : operand);
+                std::string error_msg =
+                    var_name + ": " +
+                    (expanded_operand.empty() ? "parameter null or not set" : expanded_operand);
+                throw std::runtime_error("parameter expansion error: " + error_msg + " in ${" +
+                                         var_name + ":?" + operand + "}");
+            }
+            return var_value;
+        case ParamOp::Error:
+            if (!is_variable_set(var_name)) {
+                const std::string operand = make_operand();
+                std::string expanded_operand =
+                    operand.empty() ? operand : (expand_word ? expand_word(operand) : operand);
+                std::string error_msg =
+                    var_name + ": " +
+                    (expanded_operand.empty() ? "parameter not set" : expanded_operand);
+                throw std::runtime_error("parameter expansion error: " + error_msg + " in ${" +
+                                         var_name + "?" + operand + "}");
+            }
+            return var_value;
+        case ParamOp::ColonPlus:
+            return (is_variable_set(var_name) && !var_value.empty()) ? expand_operand()
+                                                                     : std::string{};
+        case ParamOp::Plus:
+            return is_variable_set(var_name) ? expand_operand() : std::string{};
+        case ParamOp::PrefixShort:
+            return pattern_match_prefix(var_value, expand_operand(true), false);
+        case ParamOp::PrefixLong:
+            return pattern_match_prefix(var_value, expand_operand(true), true);
+        case ParamOp::SuffixShort:
+            return pattern_match_suffix(var_value, expand_operand(true), false);
+        case ParamOp::SuffixLong:
+            return pattern_match_suffix(var_value, expand_operand(true), true);
+        case ParamOp::ReplaceFirst:
+            return pattern_substitute(var_value, make_operand(), false);
+        case ParamOp::ReplaceAll:
+            return pattern_substitute(var_value, make_operand(), true);
+        case ParamOp::UpperFirst:
+            return case_convert(var_value, expand_operand(true), true, false);
+        case ParamOp::UpperAll:
+            return case_convert(var_value, expand_operand(true), true, true);
+        case ParamOp::LowerFirst:
+            return case_convert(var_value, expand_operand(true), false, false);
+        case ParamOp::LowerAll:
+            return case_convert(var_value, expand_operand(true), false, true);
+        case ParamOp::None:
+            return var_value;
     }
 
     return var_value;
@@ -392,13 +411,33 @@ std::string ParameterExpansionEvaluator::pattern_match_prefix(const std::string&
                                                               : value;
     }
 
-    // Fast path for *<literal> prefix removal such as ${p##*/} and ${p#*/}.
+    // Fast path for *<literal> and *<lit1>*<lit2> prefix removal (e.g. ${p##*/} and ${p##*/*/}).
     if (pattern[0] == '*' && pattern.size() > 1) {
         const std::string_view tail(pattern.data() + 1, pattern.size() - 1);
         if (is_literal_pattern(tail) && is_ascii_safe_for_byte_glob(tail) &&
             is_ascii_safe_for_byte_glob(value)) {
             const size_t pos = longest ? value.rfind(tail) : value.find(tail);
             return pos == std::string::npos ? value : value.substr(pos + tail.size());
+        }
+        const size_t star = tail.find('*');
+        if (star != std::string_view::npos && star > 0 && star + 1 < tail.size()) {
+            const std::string_view first_lit = tail.substr(0, star);
+            const std::string_view second_lit = tail.substr(star + 1);
+            if (is_literal_pattern(first_lit) && is_literal_pattern(second_lit) &&
+                is_ascii_safe_for_byte_glob(first_lit) && is_ascii_safe_for_byte_glob(second_lit) &&
+                is_ascii_safe_for_byte_glob(value)) {
+                const size_t p1 = value.find(first_lit);
+                if (p1 == std::string::npos) {
+                    return value;
+                }
+                const size_t min_p2 = p1 + first_lit.size();
+                const size_t p2 =
+                    longest ? value.rfind(second_lit) : value.find(second_lit, min_p2);
+                if (p2 == std::string::npos || p2 < min_p2) {
+                    return value;
+                }
+                return value.substr(p2 + second_lit.size());
+            }
         }
     }
 
@@ -544,16 +583,19 @@ std::string ParameterExpansionEvaluator::pattern_substitute(const std::string& v
         slash_pos == std::string::npos ? std::string{} : replacement_expr.substr(slash_pos + 1);
 
     auto unescape_slashes = [](std::string text) {
-        size_t position = 0;
-        while ((position = text.find("\\/", position)) != std::string::npos) {
+        size_t position = text.find("\\/");
+        if (position == std::string::npos) {
+            return text;
+        }
+        do {
             (void)text.erase(position, 1);
             ++position;
-        }
+        } while ((position = text.find("\\/", position)) != std::string::npos);
         return text;
     };
     if (expand_word && replacement.find_first_of(R"($`\"'~)") != std::string::npos) {
         replacement = expand_word(replacement);
-    } else {
+    } else if (replacement.find('\\') != std::string::npos) {
         replacement = unescape_slashes(std::move(replacement));
     }
 
@@ -571,11 +613,18 @@ std::string ParameterExpansionEvaluator::pattern_substitute(const std::string& v
     if (expand_pattern_word) {
         pattern = expand_pattern_word(pattern);
     }
-    pattern = unescape_slashes(std::move(pattern));
+    if (pattern.find('\\') != std::string::npos) {
+        pattern = unescape_slashes(std::move(pattern));
+    }
     if (anchor_prefix || anchor_suffix) {
         (void)pattern.erase(0, 1);
     }
-    if (pattern.empty() || !::PatternMatcher::can_match_substitution(pattern)) {
+    if (pattern.empty()) {
+        return value;
+    }
+
+    const bool literal_pattern = is_literal_pattern(pattern);
+    if (!literal_pattern && !::PatternMatcher::can_match_substitution(pattern)) {
         return value;
     }
 
@@ -595,28 +644,61 @@ std::string ParameterExpansionEvaluator::pattern_substitute(const std::string& v
         return value;
     }
 
+    // Quoted, escaped and glob patterns still use the matcher. A plain literal
+    // has only one possible match length, so there is no need to try substrings.
+    if (literal_pattern) {
+        if (global && pattern.size() == 1) {
+            const char target = pattern[0];
+            size_t first = value.find(target);
+            if (first == std::string::npos) {
+                return value;
+            }
+            if (replacement.empty()) {
+                std::string filtered;
+                filtered.reserve(value.size());
+                filtered.append(value, 0, first);
+                for (size_t i = first + 1; i < value.size(); ++i) {
+                    if (value[i] != target) {
+                        filtered.push_back(value[i]);
+                    }
+                }
+                return filtered;
+            }
+            if (replacement.size() == 1) {
+                const char rep = replacement[0];
+                std::string replaced = value;
+                for (size_t i = first; i < replaced.size(); ++i) {
+                    if (replaced[i] == target) {
+                        replaced[i] = rep;
+                    }
+                }
+                return replaced;
+            }
+        }
+        size_t pos = value.find(pattern);
+        if (pos == std::string::npos) {
+            return value;
+        }
+        std::string result;
+        result.reserve(value.size() + replacement.size());
+        size_t cursor = 0;
+        do {
+            result.append(value, cursor, pos - cursor);
+            result += replacement;
+            cursor = pos + pattern.size();
+            if (!global) {
+                break;
+            }
+            pos = value.find(pattern, cursor);
+        } while (pos != std::string::npos);
+        result.append(value, cursor, std::string::npos);
+        return result;
+    }
+
     struct MatchSpan {
         size_t begin;
         size_t end;
     };
-
-    // Quoted, escaped and glob patterns still use the matcher. A plain literal
-    // has only one possible match length, so there is no need to try substrings.
-    const bool literal_pattern = is_literal_pattern(pattern);
-    if (literal_pattern && global && pattern.size() == 1 && replacement.empty()) {
-        const char target = pattern[0];
-        if (value.find(target) == std::string::npos) {
-            return value;
-        }
-        std::string filtered;
-        filtered.reserve(value.size());
-        for (const char ch : value) {
-            if (ch != target) {
-                filtered.push_back(ch);
-            }
-        }
-        return filtered;
-    }
     std::optional<std::vector<size_t>> endpoints;
     if (!literal_pattern && find_pattern_endpoints) {
         // Preserve the cheap common case where the first candidate consumes the

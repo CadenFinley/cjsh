@@ -30,6 +30,7 @@
 #define CJSH_CORE_SRC_EXECUTION_EXEC_H
 
 #include <csignal>
+#include <cstdint>
 #include <functional>
 #include <map>
 #include <memory>
@@ -77,6 +78,7 @@ class Exec {
     int last_exit_code = 0;
     bool last_foreground_sigint = false;
     std::vector<int> last_pipeline_statuses;
+    std::uint64_t pipeline_status_seq = 0;
     ErrorInfo last_error;
     bool last_error_reported = false;
 
@@ -114,6 +116,9 @@ class Exec {
     void print_error_if_needed(int exit_code);
     void set_last_single_pipeline_status(int status);
     const std::vector<int>& get_last_pipeline_statuses() const;
+    std::uint64_t get_pipeline_status_seq() const {
+        return pipeline_status_seq;
+    }
     void clear_foreground_interrupt() {
         last_foreground_sigint = false;
     }
@@ -125,6 +130,14 @@ class Exec {
 };
 
 namespace exec_utils {
+
+namespace detail {
+extern pid_t g_capture_child;
+}  // namespace detail
+
+inline bool has_capture_child() {
+    return detail::g_capture_child != 0;
+}
 
 struct CommandOutput {
     std::string output;

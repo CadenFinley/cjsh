@@ -113,14 +113,19 @@ class ArithmeticEvaluator {
     FastVariableWriter fast_writer_ = nullptr;
     std::string_view text_;
     size_t pos_ = 0;
+    size_t peek_pos_ = std::string_view::npos;
+    size_t peek_after_spaces_ = 0;
+    OpToken peek_tok_{};
     int skip_ = 0;  // above 0 inside an operand that &&, ||, or ?: does not use
 
+    static OpToken scan_op(std::string_view text, size_t at);
     OpToken peek_op();
     bool accept(Op op);
     void skip_spaces();
     // Evaluate simple single-operation forms without entering the general parser.
     // Returns false, leaving pos_ unchanged, for any other form.
     bool evaluate_simple(long long& result);
+    bool evaluate_cached_bytecode(std::string_view expr, long long& result);
     [[noreturn]] void fail(const std::string& message) const;
 
     long long read(std::string_view name);

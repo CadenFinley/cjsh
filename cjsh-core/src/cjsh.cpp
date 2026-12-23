@@ -49,6 +49,7 @@
 #include "numeric_utils.h"
 #include "pipeline_status_utils.h"
 #include "prompt.h"
+#include "read_command.h"
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
@@ -79,6 +80,7 @@ void cleanup_resources() {
         return;
     }
     cleanup_already_invoked = true;
+    read_command_flush_buffer();
 
     // help, version output, and argument errors can finish without constructing
     // a shell. an exit during construction can also reach this callback too early.

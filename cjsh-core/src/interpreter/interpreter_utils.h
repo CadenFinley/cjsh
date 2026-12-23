@@ -33,7 +33,9 @@
 #include <optional>
 #include <string>
 
-struct SignalProcessingResult;
+#include "exec.h"
+#include "shell_env.h"
+#include "signal_handler.h"
 
 namespace shell_script_interpreter::detail {
 
@@ -44,9 +46,17 @@ bool is_readable_file(const std::string& path);
 
 void run_err_trap(int exit_code);
 int pending_signal_exit_code(const SignalProcessingResult& result);
+std::optional<int> collect_pending_signal_exit_code_slow();
 // Dispatch pending signals at an evaluation boundary. A value means that evaluation
 // stops with that status.
-std::optional<int> collect_pending_signal_exit_code();
+inline std::optional<int> collect_pending_signal_exit_code() {
+    if (!SignalHandler::has_pending_signals() && !SignalHandler::has_startup_interrupt_flag() &&
+        !SignalHandler::in_substitution() && !exec_utils::has_capture_child() &&
+        !cjsh_env::exit_requested()) {
+        return std::nullopt;
+    }
+    return collect_pending_signal_exit_code_slow();
+}
 bool is_terminating_signal_exit_code(int exit_code);
 void clear_shell_interrupt();
 bool should_skip_line(const std::string& line);

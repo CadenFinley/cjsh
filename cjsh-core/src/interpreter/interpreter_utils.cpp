@@ -176,7 +176,7 @@ int pending_signal_exit_code(const SignalProcessingResult& result) {
 
 // dispatch pending signals at evaluation boundaries and preserve an explicit exit
 // override. no value means evaluation may continue, not a successful command result.
-std::optional<int> collect_pending_signal_exit_code() {
+std::optional<int> collect_pending_signal_exit_code_slow() {
     if (!shell) {
         return std::nullopt;
     }

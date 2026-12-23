@@ -67,6 +67,7 @@
 #include "parser.h"
 #include "pipeline_status_utils.h"
 #include "prompt.h"
+#include "read_command.h"
 #include "readonly_command.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
@@ -308,6 +309,7 @@ void Shell::run_exit_handlers(int status) {
         return;
     }
     exit_handlers_invoked = true;
+    read_command_flush_buffer();
 
     // each stage sees the original status, not the previous hook's return value.
     // clear the exit request so one stage cannot prevent the next from executing.
@@ -425,8 +427,9 @@ int Shell::execute_prepared_command(cjsh_env::PreparedCommand command) {
         }
     } else if (!command_args.empty() && builtins->is_builtin_or_runtime_command(command_args[0])) {
         const bool assignments_persist = is_posix_special_builtin(command_args[0]);
+        const bool mirror_process_env = assignments_persist || command_args[0] != "read";
         cjsh_env::TemporaryEnvAssignmentScope assignments(this, env_assignments,
-                                                          assignments_persist);
+                                                          assignments_persist, mirror_process_env);
         return builtins->builtin_or_runtime_command(command_args);
     }
     command.is_builtin = false;

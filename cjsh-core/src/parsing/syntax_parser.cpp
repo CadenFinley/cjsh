@@ -228,8 +228,49 @@ bool is_declaration_command(const Word& word, std::string_view source) {
         return false;
     }
     const Span span = word.parts.front().span;
-    return is_one_of(source.substr(span.begin, span.end - span.begin),
-                     {"declare", "typeset", "local", "export", "readonly", "let"});
+    const std::string_view name = source.substr(span.begin, span.end - span.begin);
+    if (name.size() < 3 || name.size() > 8) {
+        return false;
+    }
+    switch (name[0]) {
+        case 'd':
+            return name == "declare";
+        case 't':
+            return name == "typeset";
+        case 'l':
+            return name == "local" || name == "let";
+        case 'e':
+            return name == "export";
+        case 'r':
+            return name == "readonly";
+        default:
+            return false;
+    }
+}
+
+bool is_scan_command_start_keyword(std::string_view text) {
+    if (text.empty() || text.size() > 5) {
+        return false;
+    }
+    switch (text[0]) {
+        case '{':
+        case '!':
+            return text.size() == 1;
+        case 'i':
+            return text == "if";
+        case 'd':
+            return text == "do";
+        case 't':
+            return text == "then" || text == "time";
+        case 'e':
+            return text == "else" || text == "elif";
+        case 'w':
+            return text == "while";
+        case 'u':
+            return text == "until";
+        default:
+            return false;
+    }
 }
 
 void append_items(List& target, List&& source) {
@@ -659,6 +700,10 @@ Parser::Token Parser::lex() {
     }
 
     token.kind = TokenKind::Word;
+    if (discard_ast_) {
+        scan_word_discard_ast(token);
+        return token;
+    }
     token.word = scan_word();
     token.span = token.word.span;
     // A line continuation adds no part, so "}\<newline>" is still the literal "}".
@@ -730,22 +775,27 @@ Word Parser::scan_word() {
             break;
         }
         if (is_metachar(ch)) {
-            const size_t paren = paren_at(pos_ + 1);
-            if ((ch == '<' || ch == '>') && paren != std::string_view::npos &&
-                rules_.process_substitution) {
-                word.parts.push_back(
-                    scan_nested_list(pos_, paren + 1, WordPartKind::ProcessSubstitution));
-                continue;
+            if (ch == '<' || ch == '>') {
+                const size_t paren = paren_at(pos_ + 1);
+                if (paren != std::string_view::npos && rules_.process_substitution) {
+                    word.parts.push_back(
+                        scan_nested_list(pos_, paren + 1, WordPartKind::ProcessSubstitution));
+                    continue;
+                }
+                break;
+            }
+            if (ch != '(') {
+                break;
             }
             const bool after_literal = !word.parts.empty() &&
                                        word.parts.back().kind == WordPartKind::Literal &&
                                        word.parts.back().span.end == pos_;
-            if (ch == '(' && rules_.extended_glob && after_literal &&
+            if (rules_.extended_glob && after_literal &&
                 std::string_view("?*+@!").find(source_[pos_ - 1]) != std::string_view::npos) {
                 word.parts.push_back(scan_extended_glob(pos_));
                 continue;
             }
-            if (ch == '(' && !in_double_bracket_ && word.parts.size() == 1 && after_literal) {
+            if (!in_double_bracket_ && word.parts.size() == 1 && after_literal) {
                 const std::string_view text =
                     source_.substr(word.span.begin, pos_ - word.span.begin);
                 const auto equals = assignment_equals(text, true);
@@ -820,6 +870,139 @@ Word Parser::scan_word() {
     return word;
 }
 
+void Parser::scan_word_discard_ast(Token& token) {
+    const size_t word_begin = pos_;
+    bool all_literal = true;
+    size_t literal_count = 0;
+    Span first_literal{0, 0};
+    Span last_literal{0, 0};
+    std::string* joined_literal = nullptr;
+    const auto note_literal = [&](size_t begin, size_t end) {
+        if (literal_count > 0 && last_literal.end == begin) {
+            last_literal.end = end;
+            if (literal_count == 1) {
+                first_literal.end = end;
+            } else if (joined_literal != nullptr) {
+                joined_literal->append(source_.data() + begin, end - begin);
+            }
+            return;
+        }
+        ++literal_count;
+        last_literal = {begin, end};
+        if (literal_count == 1) {
+            first_literal = last_literal;
+        } else if (all_literal) {
+            if (joined_literal == nullptr) {
+                joined_literal = &joined_words_.emplace_back();
+                joined_literal->append(source_.data() + first_literal.begin,
+                                       first_literal.end - first_literal.begin);
+            }
+            joined_literal->append(source_.data() + begin, end - begin);
+        }
+    };
+    const char* const data = source_.data();
+    const size_t size = source_.size();
+    while (pos_ < size) {
+        const char ch = data[pos_];
+        if (compact_function_brace_body_ && ch == '}') {
+            break;
+        }
+        if (is_metachar(ch)) {
+            if (ch == '<' || ch == '>') {
+                const size_t paren = paren_at(pos_ + 1);
+                if (paren != std::string_view::npos && rules_.process_substitution) {
+                    all_literal = false;
+                    (void)scan_nested_list(pos_, paren + 1, WordPartKind::ProcessSubstitution);
+                    continue;
+                }
+                break;
+            }
+            if (ch != '(') {
+                break;
+            }
+            const bool after_literal = literal_count > 0 && last_literal.end == pos_;
+            if (rules_.extended_glob && after_literal &&
+                std::string_view("?*+@!").find(data[pos_ - 1]) != std::string_view::npos) {
+                all_literal = false;
+                (void)scan_extended_glob(pos_);
+                continue;
+            }
+            if (!in_double_bracket_ && all_literal && literal_count == 1 && after_literal) {
+                const std::string_view text = source_.substr(word_begin, pos_ - word_begin);
+                const auto equals = assignment_equals(text, true);
+                if (equals && *equals + 1 == text.size()) {
+                    if (!rules_.array_assignment) {
+                        break;  // A tolerant POSIX scan ends the word before (.
+                    }
+                    all_literal = false;
+                    (void)scan_array_literal(pos_);
+                    continue;
+                }
+            }
+            break;
+        }
+        switch (ch) {
+            case '\\':
+                record(RegionKind::Escape, {pos_, std::min(pos_ + 2, size)}, pos_ + 1 < size);
+                if (pos_ + 1 < size && data[pos_ + 1] == '\n') {
+                    pos_ += 2;
+                    continuation_end_ = pos_;
+                } else {
+                    all_literal = false;
+                    pos_ = std::min(pos_ + 2, size);
+                }
+                break;
+            case '\'':
+                all_literal = false;
+                (void)scan_single_quoted(pos_, WordPartKind::SingleQuoted);
+                break;
+            case '"':
+                all_literal = false;
+                (void)scan_double_quoted();
+                break;
+            case '`':
+                all_literal = false;
+                (void)scan_backquote(false);
+                break;
+            case '$': {
+                const size_t begin = pos_;
+                if (scan_dollar(false).has_value()) {
+                    all_literal = false;
+                } else {
+                    ++pos_;
+                    note_literal(begin, pos_);
+                }
+                break;
+            }
+            default: {
+                const size_t begin = pos_;
+                size_t pos = begin + 1;
+                if (compact_function_brace_body_) {
+                    while (pos < size && !is_word_special(data[pos]) && data[pos] != '}') {
+                        ++pos;
+                    }
+                } else {
+                    while (pos < size && !is_word_special(data[pos])) {
+                        ++pos;
+                    }
+                }
+                pos_ = pos;
+                note_literal(begin, pos);
+                break;
+            }
+        }
+    }
+    token.span = {word_begin, pos_};
+    token.word.span = token.span;
+    if (all_literal && literal_count > 0) {
+        token.literal = true;
+        token.text =
+            joined_literal != nullptr
+                ? std::string_view(*joined_literal)
+                : source_.substr(first_literal.begin, first_literal.end - first_literal.begin);
+    }
+}
+
 WordPart Parser::scan_single_quoted(size_t begin, WordPartKind kind) {
     ++pos_;
     if (kind == WordPartKind::DollarSingleQuoted) {
@@ -875,9 +1058,14 @@ WordPart Parser::scan_double_quoted() {
             }
             pos_ = std::min(pos_ + 2, source_.size());
         } else if (ch == '`') {
-            parts.push_back(scan_backquote(true));
+            auto bq = scan_backquote(true);
+            if (!discard_ast_) {
+                parts.push_back(std::move(bq));
+            }
         } else if (auto expansion = scan_dollar(true)) {
-            parts.push_back(std::move(*expansion));
+            if (!discard_ast_) {
+                parts.push_back(std::move(*expansion));
+            }
         } else {
             ++pos_;
         }
@@ -974,14 +1162,25 @@ void Parser::scan_nested_construct(std::vector<WordPart>& parts, bool in_double_
                pos_ + 1 < source_.size());
         pos_ = std::min(pos_ + 2, source_.size());
     } else if (ch == '\'' && !in_double_quotes) {
-        parts.push_back(scan_single_quoted(pos_, WordPartKind::SingleQuoted));
+        auto sq = scan_single_quoted(pos_, WordPartKind::SingleQuoted);
+        if (!discard_ast_) {
+            parts.push_back(std::move(sq));
+        }
     } else if (ch == '"') {
-        parts.push_back(scan_double_quoted());
+        auto dq = scan_double_quoted();
+        if (!discard_ast_) {
+            parts.push_back(std::move(dq));
+        }
     } else if (ch == '`') {
-        parts.push_back(scan_backquote(in_double_quotes));
+        auto bq = scan_backquote(in_double_quotes);
+        if (!discard_ast_) {
+            parts.push_back(std::move(bq));
+        }
     } else if (ch == '$') {
         if (auto part = scan_dollar(in_double_quotes)) {
-            parts.push_back(std::move(*part));
+            if (!discard_ast_) {
+                parts.push_back(std::move(*part));
+            }
         } else {
             ++pos_;
         }
@@ -1045,7 +1244,10 @@ WordPart Parser::scan_braced_parameter(size_t begin, size_t body, bool in_double
             pos_ = std::min(pos_ + 1, source_.size());
             record(RegionKind::SingleQuoted, {opening, pos_}, matched);
         } else if (ch == '\'' && !quotes_literal) {
-            parts.push_back(scan_single_quoted(pos_, WordPartKind::SingleQuoted));
+            auto sq = scan_single_quoted(pos_, WordPartKind::SingleQuoted);
+            if (!discard_ast_) {
+                parts.push_back(std::move(sq));
+            }
         } else if (ch == '\'') {
             ++pos_;
         } else {
@@ -1216,6 +1418,13 @@ WordPart Parser::scan_nested_list(size_t begin, size_t body_begin, WordPartKind 
         // not end the substitution. Without the grammar, it reads tokens up to
         // the ) that closes the substitution. A failed offset is not tried again.
         if (scan_ == nullptr || not_list_.count(begin) == 0) {
+            struct RestoreDiscardAst {
+                bool& flag;
+                bool previous;
+                ~RestoreDiscardAst() {
+                    flag = previous;
+                }
+            } restore_discard{discard_ast_, std::exchange(discard_ast_, false)};
             try {
                 *substitution.body = parse_list(false);
                 part.span = {begin, expect_operator(")")};
@@ -1278,6 +1487,9 @@ WordPart Parser::scan_array_literal(size_t begin) {
                 break;
             }
             fail(std::string("unexpected token '") + ch + "' in array assignment", pos_);
+        } else if (discard_ast_) {
+            Token ignored;
+            scan_word_discard_ast(ignored);
         } else {
             elements.push_back(scan_word());
             if (scan_ == nullptr) {
@@ -1317,7 +1529,7 @@ WordPart Parser::scan_extended_glob(size_t begin) {
     return part;
 }
 
-void Parser::add_here_document(const std::string& op, const Word& target) {
+void Parser::add_here_document(std::string_view op, const Word& target) {
     auto document = std::make_shared<HereDocument>();
     document->strip_tabs = op == "<<-";
     const Span span = target.span;
@@ -1434,9 +1646,16 @@ bool Parser::unterminated(const std::string& message, size_t begin) {
 // In a substitution, stop after the ) that closes it and return true. Return false
 // at the end of the source.
 bool Parser::scan_tokens(std::vector<ScanToken>* tokens, bool substitution) {
+    struct RestoreDiscardAst {
+        bool& flag;
+        bool previous;
+        ~RestoreDiscardAst() {
+            flag = previous;
+        }
+    } restore_discard{discard_ast_, std::exchange(discard_ast_, true)};
     size_t parens = 0;
     size_t cases = 0;  // A ) after a case pattern does not close the substitution.
-    std::string here_document_op;
+    std::string_view here_document_op;
     bool command_start = true;  // a case or esac word here is a reserved word
     for (;;) {
         Token token = lex();
@@ -1460,7 +1679,7 @@ bool Parser::scan_tokens(std::vector<ScanToken>* tokens, bool substitution) {
         if (!here_document_op.empty() && token.kind == TokenKind::Word && !open_quote()) {
             add_here_document(here_document_op, token.word);
         }
-        here_document_op.clear();
+        here_document_op = {};
         ScanToken scanned;
         scanned.span = token.span;
         if (token.kind == TokenKind::Newline) {
@@ -1474,7 +1693,7 @@ bool Parser::scan_tokens(std::vector<ScanToken>* tokens, bool substitution) {
         } else {
             scanned.kind = ScanTokenKind::Operator;
             if (token.text == "<<" || token.text == "<<-") {
-                here_document_op = std::string(token.text);
+                here_document_op = token.text;
             } else if (token.text == "(") {
                 const size_t second = paren_at(token.span.end);
                 if (second != std::string_view::npos &&
@@ -1499,8 +1718,7 @@ bool Parser::scan_tokens(std::vector<ScanToken>* tokens, bool substitution) {
             scanned.kind == ScanTokenKind::Newline ||
             (scanned.kind == ScanTokenKind::Operator && !is_redirection_operator(token.text)) ||
             (scanned.kind == ScanTokenKind::Word && token.literal &&
-             is_one_of(token.text,
-                       {"then", "do", "else", "elif", "{", "!", "if", "while", "until", "time"}));
+             is_scan_command_start_keyword(token.text));
         if (tokens != nullptr) {
             tokens->push_back(scanned);
         }
@@ -1587,7 +1805,9 @@ bool Parser::at_list_end() {
         case TokenKind::Newline:
             return false;
         case TokenKind::Operator:
-            return is_one_of(token.text, {")", ";;", ";&", ";;&"});
+            return token.text == ")" ||
+                   (!token.text.empty() && token.text[0] == ';' &&
+                    (token.text == ";;" || token.text == ";&" || token.text == ";;&"));
         case TokenKind::Word:
             return token.literal && !closing_word_opener(token.text).empty();
     }
@@ -1809,36 +2029,81 @@ Command Parser::parse_command() {
     const Token& token = peek();
     const DepthGuard guard = enter(token.span.begin);
     std::optional<Command> command;
-    if (token.kind == TokenKind::Word && token.literal) {
+    if (token.kind == TokenKind::Word && token.literal && !token.text.empty()) {
         const std::string_view word = token.text;
-        if (word == "coproc" && rules_.coprocess) {
-            return parse_coprocess();
-        }
-        if (word == "{") {
-            command = parse_group();
-        } else if (word == "if") {
-            command = parse_if();
-        } else if (word == "while") {
-            command = parse_loop(CommandKind::While);
-        } else if (word == "until") {
-            command = parse_loop(CommandKind::Until);
-        } else if (word == "for") {
-            command = parse_for(CommandKind::For);
-        } else if (word == "select" && rules_.select_loop) {
-            command = parse_for(CommandKind::Select);
-        } else if ((word == "select" && !rules_.select_loop) ||
-                   (word == "[[" && !rules_.double_bracket_test) ||
-                   (word == "function" && !rules_.function_keyword)) {
-            not_available("'" + std::string(word) + "'", token.span.begin);
-        } else if (word == "case") {
-            command = parse_case();
-        } else if (word == "[[" && rules_.double_bracket_test) {
-            command = parse_test();
-        } else if (word == "function" && rules_.function_keyword) {
-            const size_t begin = next().span.begin;
-            return parse_function(begin, next(), true);
-        } else if (word == "!" || !closing_word_opener(word).empty()) {
-            unexpected(token);
+        switch (word[0]) {
+            case 'c':
+                if (word == "coproc" && rules_.coprocess) {
+                    return parse_coprocess();
+                }
+                if (word == "case") {
+                    command = parse_case();
+                }
+                break;
+            case '{':
+                if (word.size() == 1) {
+                    command = parse_group();
+                }
+                break;
+            case 'i':
+                if (word == "if") {
+                    command = parse_if();
+                }
+                break;
+            case 'w':
+                if (word == "while") {
+                    command = parse_loop(CommandKind::While);
+                }
+                break;
+            case 'u':
+                if (word == "until") {
+                    command = parse_loop(CommandKind::Until);
+                }
+                break;
+            case 'f':
+                if (word == "for") {
+                    command = parse_for(CommandKind::For);
+                } else if (word == "function") {
+                    if (!rules_.function_keyword) {
+                        not_available("'function'", token.span.begin);
+                    }
+                    const size_t begin = next().span.begin;
+                    return parse_function(begin, next(), true);
+                } else if (word == "fi") {
+                    unexpected(token);
+                }
+                break;
+            case 's':
+                if (word == "select") {
+                    if (!rules_.select_loop) {
+                        not_available("'select'", token.span.begin);
+                    }
+                    command = parse_for(CommandKind::Select);
+                }
+                break;
+            case '[':
+                if (word == "[[") {
+                    if (!rules_.double_bracket_test) {
+                        not_available("'[['", token.span.begin);
+                    }
+                    command = parse_test();
+                }
+                break;
+            case '!':
+                if (word.size() == 1) {
+                    unexpected(token);
+                }
+                break;
+            case '}':
+            case 'd':
+            case 'e':
+            case 't':
+                if (!closing_word_opener(word).empty()) {
+                    unexpected(token);
+                }
+                break;
+            default:
+                break;
         }
     } else if (token.kind == TokenKind::Operator && token.text == "(") {
         if (paren_at(token.span.end) != std::string_view::npos) {
@@ -1919,10 +2184,14 @@ Command Parser::parse_simple_command(std::optional<Word> first) {
         // A completeness check jumps over the elements before the last continuation.
         command = resume_->commands[key];
     }
+    bool declaration_command =
+        !command.words.empty() && is_declaration_command(command.words.front(), source_);
     // One word can still start a function definition, so it gets no resume point.
     const auto save_command = [&] {
-        if (resume_ != nullptr && (command.words.size() != 1 || !command.assignments.empty() ||
-                                   !command.redirections.empty())) {
+        if (resume_ != nullptr &&
+            (command.words.size() != 1 || !command.assignments.empty() ||
+             !command.redirections.empty()) &&
+            save_resume_after_continuation(key, ResumeKind::Command, command.span.end)) {
             Command state;
             state.span = command.span;
             if (!command.words.empty()) {
@@ -1934,10 +2203,7 @@ Command Parser::parse_simple_command(std::optional<Word> first) {
             if (!command.redirections.empty()) {
                 state.redirections.emplace_back();
             }
-            // The state belongs to the saved offset, so keep it only with a new offset.
-            if (save_resume_after_continuation(key, ResumeKind::Command, command.span.end)) {
-                resume_->commands[key] = std::move(state);
-            }
+            resume_->commands[key] = std::move(state);
         }
     };
     for (;;) {
@@ -1974,8 +2240,16 @@ Command Parser::parse_simple_command(std::optional<Word> first) {
             peek_operator("(")) {
             return parse_function(word.span.begin, word, false);
         }
-        if (command.words.empty() || !is_declaration_command(command.words.front(), source_)) {
+        if (command.words.empty()) {
+            if (!word.literal) {
+                reject_array_literal(word.word);
+            }
+            declaration_command = is_declaration_command(word.word, source_);
+        } else if (!declaration_command && !word.literal) {
             reject_array_literal(word.word);
+        }
+        if (command.words.size() == 1) {
+            command.words.reserve(4);
         }
         command.span.end = word.span.end;
         command.words.push_back(std::move(word.word));

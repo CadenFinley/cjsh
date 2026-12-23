@@ -42,6 +42,7 @@
 #include "cjsh_filesystem.h"
 #include "error_out.h"
 #include "exec.h"
+#include "read_command.h"
 #include "script_dispatch.h"
 #include "shell.h"
 #include "shell_dialect.h"
@@ -119,6 +120,7 @@ int try_substitution_exec(const std::vector<std::string>& launch_args) {
 }
 
 int exec_replacing_shell(const std::vector<std::string>& exec_args) {
+    read_command_flush_buffer();
     const auto interpreter_args = script_dispatch::build_extension_interpreter_args(exec_args);
     const auto& launch_args = interpreter_args ? *interpreter_args : exec_args;
     const int saved_errno = SignalHandler::owns_substitution_group()

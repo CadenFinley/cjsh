@@ -134,6 +134,56 @@ void test_default_workload(test_support::Counts& counts) {
             pattern_size =
                 pattern_eval.expand(strip_expr).size() + pattern_eval.expand(replace_expr).size();
         });
+
+    // Verify and benchmark fast paths for *<lit1>*<lit2> prefix strip, escaped slashes,
+    // and single-character deletion / replacement.
+    value = "/usr/local/alpha/share/doc";
+    counts.check(test_support::expect(pattern_eval.expand("v#*local*share/") == "doc",
+                                      "shortest double-star literal prefix strip"));
+    counts.check(test_support::expect(pattern_eval.expand("v##*local*share/") == "doc",
+                                      "longest double-star literal prefix strip"));
+    counts.check(test_support::expect(pattern_eval.expand("v##*missing*share/") == value,
+                                      "non-matching double-star literal prefix strip"));
+    counts.check(test_support::expect(pattern_eval.expand("v##*a*a*") == "",
+                                      "trailing star double-star literal prefix strip"));
+    counts.check(
+        test_support::expect(pattern_eval.expand(R"(v//\//_)") == "_usr_local_alpha_share_doc",
+                             "escaped slash global replacement"));
+    counts.check(
+        test_support::expect(pattern_eval.expand(R"(v/\//_)") == "_usr/local/alpha/share/doc",
+                             "escaped slash first replacement"));
+    counts.check(
+        test_support::expect(pattern_eval.expand("v/#\\/usr/opt") == "opt/local/alpha/share/doc",
+                             "anchored prefix replacement with escaped slash"));
+    counts.check(
+        test_support::expect(pattern_eval.expand("v/%doc/man") == "/usr/local/alpha/share/man",
+                             "anchored suffix replacement"));
+    counts.check(
+        test_support::expect(pattern_eval.expand("v^") == value &&
+                                 pattern_eval.expand("v^^") == "/USR/LOCAL/ALPHA/SHARE/DOC" &&
+                                 pattern_eval.expand("v,,") == value,
+                             "case conversion operators"));
+    counts.check(test_support::expect(pattern_eval.expand("v:5:5") == "local",
+                                      "substring extraction operator"));
+    counts.check(test_support::expect(pattern_eval.expand("#v") == "26", "length operator"));
+
+    const std::string double_star_expr = "v##*local*share/";
+    test_support::report_function_time(
+        "ParameterExpansionEvaluator::expand", "double_star_prefix_strip",
+        [&] { pattern_size = pattern_eval.expand(double_star_expr).size(); });
+
+    std::string digits = "1260771827";
+    auto digit_eval = test_support::make_expansion_evaluator(digits, matcher);
+    const std::string single_char_expr = "v//7/";
+    counts.check(test_support::expect(digit_eval.expand(single_char_expr) == "1260182",
+                                      "single-character global deletion removes all matches"));
+    counts.check(test_support::expect(digit_eval.expand("v//9/") == digits,
+                                      "single-character deletion miss preserves value"));
+    counts.check(test_support::expect(digit_eval.expand("v/7/X") == "1260X71827",
+                                      "single-character first replacement updates first match"));
+    test_support::report_function_time(
+        "ParameterExpansionEvaluator::expand", "single_char_delete",
+        [&] { pattern_size = digit_eval.expand(single_char_expr).size(); });
     (void)pattern_size;
 }
 

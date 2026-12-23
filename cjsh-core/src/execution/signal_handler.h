@@ -104,17 +104,24 @@ class SignalHandler {
 #if defined(__APPLE__) || defined(__linux__)
     static sigset_t child_default_signals();
 #endif
-    static bool in_substitution();
+    static bool in_substitution() {
+        return s_substitution_pid != 0;
+    }
     static bool owns_substitution_group();
     [[noreturn]] static void terminate_by_signal(int signum);
     static void prepare_nested_substitution_child();
     static bool take_pending_sigint();
     static void note_startup_interrupt();
+    static bool has_startup_interrupt_flag() {
+        return s_startup_interrupt_received != 0;
+    }
     static bool startup_interrupted();
     static int termination_signal();
     static void begin_shutdown();
     static bool shutting_down();
-    static bool executing_trap();
+    static bool executing_trap() {
+        return s_executing_trap;
+    }
     static void finish_shutdown();
     static SignalHandler* instance();
     static const std::vector<SignalInfo>& available_signals();
@@ -168,6 +175,7 @@ class SignalHandler {
     static bool has_direct_pending_signal();
     static const std::vector<SignalInfo>& signal_table();
     static pid_t s_main_pid;
+    static volatile sig_atomic_t s_substitution_pid;
     static volatile sig_atomic_t s_termination_signal;
     static volatile sig_atomic_t s_shutting_down;
     static bool s_executing_trap;

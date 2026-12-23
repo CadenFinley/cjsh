@@ -31,6 +31,7 @@
 #include "interpreter.h"
 #include "interpreter_utils.h"
 #include "parser_utils.h"
+#include "quote_state.h"
 #include "shell_dialect.h"
 
 #include "syntax_parser.h"
@@ -199,6 +200,67 @@ bool starts_with_token_keyword(const std::string& text, ControlToken token) {
 
 using SyntaxError = ShellScriptInterpreter::SyntaxError;
 
+bool is_control_keyword_boundary(char c) {
+    return (std::isspace(static_cast<unsigned char>(c)) != 0) || c == ';' || c == '&' || c == '|' ||
+           c == '(' || c == ')' || c == '{' || c == '}';
+}
+
+bool is_control_scanner_keyword(std::string_view word) {
+    if (word.size() < 2 || word.size() > 6) {
+        return false;
+    }
+    switch (word[0]) {
+        case 'i':
+            return word == "if" || word == "in";
+        case 'e':
+            return word == "elif" || word == "else" || word == "esac";
+        case 't':
+            return word == "then";
+        case 'f':
+            return word == "fi" || word == "for";
+        case 's':
+            return word == "select";
+        case 'w':
+            return word == "while";
+        case 'u':
+            return word == "until";
+        case 'd':
+            return word == "do" || word == "done";
+        case 'c':
+            return word == "case";
+        default:
+            return false;
+    }
+}
+
+bool keyword_starts_command(std::string_view word) {
+    switch (word[0]) {
+        case 'i':
+            return word == "if";
+        case 't':
+            return word == "then";
+        case 'e':
+            return word == "elif" || word == "else";
+        case 'w':
+            return word == "while";
+        case 'u':
+            return word == "until";
+        case 'd':
+            return word == "do";
+        default:
+            return false;
+    }
+}
+
+bool line_has_command_substitution(std::string_view text) {
+    return text.find("$(") != std::string_view::npos || text.find('`') != std::string_view::npos;
+}
+
+bool line_may_define_function(std::string_view text) {
+    return text.find('(') != std::string_view::npos ||
+           text.find("function") != std::string_view::npos;
+}
+
 // Preserve keyword order across lines. Case patterns and expressions contain literal words.
 class ControlKeywordScanner {
     struct CaseState {
@@ -209,49 +271,68 @@ class ControlKeywordScanner {
     std::vector<CaseState> cases;
 
    public:
-    std::vector<std::pair<size_t, std::string>> scan(const std::string& line) {
+    std::vector<std::pair<size_t, std::string>> scan(const std::string& line,
+                                                     bool already_sanitized = false) {
         std::vector<std::pair<size_t, std::string>> keywords;
-        std::string source = sanitize_command_substitutions_for_validation(line);
-        if (source.find("[[") != std::string::npos || source.find("((") != std::string::npos) {
+        std::string source_storage;
+        const bool needs_sanitize = !already_sanitized && line_has_command_substitution(line);
+        const std::string* active = &line;
+        if (needs_sanitize) {
+            source_storage = sanitize_command_substitutions_for_validation(line);
+            active = &source_storage;
+        }
+        if (active->find("[[") != std::string::npos || active->find("((") != std::string::npos) {
+            if (active != &source_storage) {
+                source_storage = *active;
+                active = &source_storage;
+            }
             size_t test_start = std::string::npos;
             for_each_effective_char(
-                source, false, false,
+                source_storage, false, false,
                 [&](size_t index, char, const QuoteState& state, size_t& next) {
                     if (state.in_quotes) {
                         return IterationAction::Continue;
                     }
                     if (test_start != std::string::npos) {
-                        if (source.compare(index, 2, "]]") == 0) {
-                            std::fill(source.begin() + test_start, source.begin() + index + 2, ' ');
+                        if (source_storage.compare(index, 2, "]]") == 0) {
+                            std::fill(source_storage.begin() + test_start,
+                                      source_storage.begin() + index + 2, ' ');
                             test_start = std::string::npos;
                             next = index + 1;
                         }
                         return IterationAction::Continue;
                     }
-                    if (source.compare(index, 2, "[[") == 0 &&
-                        parser_find_keyword_token(source, "[[", index) == index) {
+                    if (source_storage.compare(index, 2, "[[") == 0 &&
+                        parser_find_keyword_token(source_storage, "[[", index) == index) {
                         test_start = index;
                         next = index + 1;
                         return IterationAction::Continue;
                     }
-                    if (source.compare(index, 2, "((") == 0) {
+                    if (source_storage.compare(index, 2, "((") == 0) {
                         size_t start = 0;
                         size_t end = 0;
                         size_t after = 0;
-                        if (parser_find_balanced_double_parens(source, index, start, end, after)) {
-                            std::fill(source.begin() + index, source.begin() + after, ' ');
+                        if (parser_find_balanced_double_parens(source_storage, index, start, end,
+                                                               after)) {
+                            std::fill(source_storage.begin() + index,
+                                      source_storage.begin() + after, ' ');
                             next = after - 1;
                         }
                     }
                     return IterationAction::Continue;
                 });
             if (test_start != std::string::npos) {
-                std::fill(source.begin() + test_start, source.end(), ' ');
+                std::fill(source_storage.begin() + test_start, source_storage.end(), ' ');
             }
         }
+        if (active->find('#') != std::string::npos) {
+            source_storage = strip_inline_comment(*active);
+            active = &source_storage;
+        }
+        const std::string& source = *active;
 
         auto advance_case_pattern = [&](size_t from, size_t to) {
-            if (cases.empty()) {
+            if (cases.empty() || from >= to) {
                 return;
             }
             const auto segment = source.substr(from, to - from);
@@ -291,46 +372,81 @@ class ControlKeywordScanner {
                 });
         };
 
-        size_t cursor = 0;
-        while (cursor < source.size()) {
-            size_t position = std::string::npos;
-            std::string keyword;
-            for (const auto* candidate : {"if", "elif", "then", "else", "fi", "for", "select",
-                                          "while", "until", "do", "done", "case", "in", "esac"}) {
-                if (source.find(candidate, cursor) == std::string::npos) {
-                    continue;
-                }
-                const size_t found = parser_find_keyword_token(source, candidate, cursor);
-                if (found < position) {
-                    position = found;
-                    keyword = candidate;
-                }
-            }
-            advance_case_pattern(cursor, position == std::string::npos ? source.size() : position);
-            if (position == std::string::npos) {
-                break;
-            }
-            cursor = position + keyword.size();
-            const size_t after = source.find_first_not_of(" \t", cursor);
-            // Keywords used as case patterns or brace-expansion words are literals. esac
-            // before a pipe closes the case, as in bash and dash.
-            const bool case_in = keyword == "in" && !cases.empty() && cases.back().awaiting_in;
-            if ((!cases.empty() && cases.back().pattern && !case_in &&
-                 (keyword != "esac" || (after != std::string::npos && source[after] == ')'))) ||
-                (position > 0 && source[position - 1] == '{' &&
-                 !parser_is_command_group_brace(source, position - 1))) {
+        utils::QuoteState quote_state;
+        bool command_start = true;
+        size_t case_cursor = 0;
+        const size_t size = source.size();
+        for (size_t i = 0; i < size; ++i) {
+            const char c = source[i];
+            if (quote_state.consume_forward(c) == utils::QuoteAdvanceResult::Continue ||
+                quote_state.inside_quotes()) {
+                command_start = false;
                 continue;
             }
-            if (keyword == "case") {
-                const auto header =
-                    analyze_case_syntax(tokenize_whitespace(source.substr(position)));
-                cases.push_back({true, 0, header.missing_in_keyword});
-            } else if (case_in) {
-                cases.back().awaiting_in = false;
-            } else if (keyword == "esac" && !cases.empty()) {
-                cases.pop_back();
+            if (c == '$' && i + 1 < size && (source[i + 1] == '(' || source[i + 1] == '{')) {
+                const size_t end = source[i + 1] == '(' ? find_matching_paren(source, i + 1)
+                                                        : find_matching_brace(source, i + 1);
+                if (end != std::string::npos) {
+                    i = end;
+                }
+                command_start = false;
+                continue;
             }
-            keywords.emplace_back(position, std::move(keyword));
+            if (c == '\n' || c == ';' || c == '&' || c == '|' || c == '(' || c == ')' || c == '{' ||
+                c == '}') {
+                command_start = true;
+                continue;
+            }
+            if (std::isspace(static_cast<unsigned char>(c)) != 0) {
+                continue;
+            }
+            size_t end = i;
+            while (end < size && (std::isalnum(static_cast<unsigned char>(source[end])) != 0 ||
+                                  source[end] == '_')) {
+                ++end;
+            }
+            if (end > i) {
+                const std::string_view word(source.data() + i, end - i);
+                const bool boundary = (i == 0 || is_control_keyword_boundary(source[i - 1])) &&
+                                      (end >= size || is_control_keyword_boundary(source[end]));
+                const bool at_start = command_start && boundary;
+                if (at_start && is_control_scanner_keyword(word)) {
+                    if (!cases.empty()) {
+                        advance_case_pattern(case_cursor, i);
+                        case_cursor = end;
+                    }
+                    const size_t after = source.find_first_not_of(" \t", end);
+                    // Keywords used as case patterns or brace-expansion words are literals. esac
+                    // before a pipe closes the case, as in bash and dash.
+                    const bool case_in = word == "in" && !cases.empty() && cases.back().awaiting_in;
+                    const bool filtered = (!cases.empty() && cases.back().pattern && !case_in &&
+                                           (word != "esac" || (after != std::string::npos &&
+                                                               source[after] == ')'))) ||
+                                          (i > 0 && source[i - 1] == '{' &&
+                                           !parser_is_command_group_brace(source, i - 1));
+                    if (!filtered) {
+                        if (word == "case") {
+                            const auto header =
+                                analyze_case_syntax(tokenize_whitespace(source.substr(i)));
+                            cases.push_back({true, 0, header.missing_in_keyword});
+                        } else if (case_in) {
+                            cases.back().awaiting_in = false;
+                        } else if (word == "esac" && !cases.empty()) {
+                            cases.pop_back();
+                        }
+                        keywords.emplace_back(i, std::string(word));
+                    }
+                    command_start = keyword_starts_command(word);
+                } else {
+                    command_start = at_start && keyword_starts_command(word);
+                }
+                i = end - 1;
+            } else {
+                command_start = false;
+            }
+        }
+        if (!cases.empty()) {
+            advance_case_pattern(case_cursor, size);
         }
         return keywords;
     }
@@ -347,9 +463,16 @@ std::optional<SyntaxError> find_unexpected_then(const std::vector<std::string>& 
     ControlKeywordScanner scanner;
     for (size_t line_index = 0; line_index < lines.size(); ++line_index) {
         const auto& line = lines[line_index];
-        const auto source = sanitize_command_substitutions_for_validation(line);
-        const bool exact_columns = source == line;
-        for (const auto& [position, keyword] : scanner.scan(source)) {
+        std::string sanitized_storage;
+        const std::string* source_ptr = &line;
+        bool exact_columns = true;
+        if (line_has_command_substitution(line)) {
+            sanitized_storage = sanitize_command_substitutions_for_validation(line);
+            exact_columns = sanitized_storage == line;
+            source_ptr = &sanitized_storage;
+        }
+        const std::string& source = *source_ptr;
+        for (const auto& [position, keyword] : scanner.scan(source, true)) {
             const size_t cursor = position + keyword.size();
             if (keyword == "if") {
                 awaiting_then.push_back(true);
@@ -564,9 +687,16 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
             continue;
         }
 
-        std::string line_without_comments = strip_inline_comment(line);
-        std::string sanitized_line_without_comments =
-            sanitize_command_substitutions_for_validation(line_without_comments);
+        std::string line_without_comments_storage;
+        const bool has_hash = line.find('#') != std::string::npos;
+        const std::string& line_without_comments =
+            has_hash ? (line_without_comments_storage = strip_inline_comment(line)) : line;
+        std::string sanitized_storage;
+        const bool has_subst = line_has_command_substitution(line_without_comments);
+        const std::string& sanitized_line_without_comments =
+            has_subst ? (sanitized_storage =
+                             sanitize_command_substitutions_for_validation(line_without_comments))
+                      : line_without_comments;
         const bool posix_mode = config::is_posix_mode();
         const bool needs_line_quotes = posix_mode || sanitized_line_without_comments.find_first_of(
                                                          "'\"`\\$()") != std::string::npos;
@@ -600,75 +730,81 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
             }
         }
 
-        if (const auto header = function_evaluator::parse_function_header(line_without_comments)) {
-            const size_t end =
-                function_evaluator::find_function_body_end(line_without_comments, *header);
-            const size_t close = end == std::string::npos ? end : end - 1;
-            if (close != std::string::npos) {
-                const bool keyword_body = header->opening == 'k';
-                const size_t begin = header->body_start + (keyword_body ? 0 : 1);
-                const std::string body =
-                    line_without_comments.substr(begin, end - begin - (keyword_body ? 0 : 1));
-                auto body_lines = source_lines(body);
-                if (body_lines.empty() && !body.empty()) {
-                    body_lines.push_back(body);
+        const bool may_be_function = line_may_define_function(line_without_comments);
+        if (may_be_function) {
+            if (const auto header =
+                    function_evaluator::parse_function_header(line_without_comments)) {
+                const size_t end =
+                    function_evaluator::find_function_body_end(line_without_comments, *header);
+                const size_t close = end == std::string::npos ? end : end - 1;
+                if (close != std::string::npos) {
+                    const bool keyword_body = header->opening == 'k';
+                    const size_t begin = header->body_start + (keyword_body ? 0 : 1);
+                    const std::string body =
+                        line_without_comments.substr(begin, end - begin - (keyword_body ? 0 : 1));
+                    auto body_lines = source_lines(body);
+                    if (body_lines.empty() && !body.empty()) {
+                        body_lines.push_back(body);
+                    }
+                    const size_t line_offset =
+                        line_num +
+                        std::count(line_without_comments.begin(),
+                                   line_without_comments.begin() + header->body_start + 1, '\n');
+                    body_lines.insert(body_lines.begin(), line_offset, "");
+                    auto body_errors = validate_script_syntax(body_lines);
+                    errors.insert(errors.end(), body_errors.begin(), body_errors.end());
                 }
-                const size_t line_offset =
-                    line_num + std::count(line_without_comments.begin(),
-                                          line_without_comments.begin() + header->body_start + 1,
-                                          '\n');
-                body_lines.insert(body_lines.begin(), line_offset, "");
-                auto body_errors = validate_script_syntax(body_lines);
-                errors.insert(errors.end(), body_errors.begin(), body_errors.end());
             }
         }
 
-        int paren_balance = 0;
-        bool in_case_block = false;
-
-        for (const auto& stack_item : control_stack) {
-            if (std::get<0>(stack_item) == ControlToken::Case) {
-                in_case_block = true;
-                break;
-            }
-        }
-
-        bool line_has_case =
-            trimmed.find("case ") != std::string::npos && trimmed.find(" in ") != std::string::npos;
-
-        const bool looks_like_case_pattern =
-            (in_case_block || line_has_case) && (trimmed.find(')') != std::string::npos);
-
-        if (!looks_like_case_pattern && line_quotes_opt &&
+        if (line_quotes_opt &&
             sanitized_line_without_comments.find_first_of("()") != std::string::npos) {
-            const syntax::QuoteMap& line_quotes = *line_quotes_opt;
-            for (size_t i = 0; i < sanitized_line_without_comments.length(); ++i) {
-                char c = sanitized_line_without_comments[i];
-
-                if (!is_effective_char(line_quotes, sanitized_line_without_comments, i, false,
-                                       false)) {
-                    continue;
-                }
-
-                if (!quote_state_at(line_quotes, i).in_quotes) {
-                    if (c == '(') {
-                        paren_balance++;
-                    } else if (c == ')') {
-                        paren_balance--;
+            bool in_case_block = false;
+            const bool has_close_paren = trimmed.find(')') != std::string::npos;
+            if (has_close_paren) {
+                for (const auto& stack_item : control_stack) {
+                    if (std::get<0>(stack_item) == ControlToken::Case) {
+                        in_case_block = true;
+                        break;
                     }
                 }
             }
+            const bool line_has_case = has_close_paren &&
+                                       trimmed.find("case ") != std::string::npos &&
+                                       trimmed.find(" in ") != std::string::npos;
+            const bool looks_like_case_pattern =
+                has_close_paren && (in_case_block || line_has_case);
+            if (!looks_like_case_pattern) {
+                int paren_balance = 0;
+                const syntax::QuoteMap& line_quotes = *line_quotes_opt;
+                for (size_t i = 0; i < sanitized_line_without_comments.length(); ++i) {
+                    char c = sanitized_line_without_comments[i];
 
-            if (paren_balance != 0) {
-                if (paren_balance > 0) {
-                    errors.push_back({display_line, "Unmatched opening parenthesis"});
-                } else {
-                    errors.push_back({display_line, "Unmatched closing parenthesis"});
+                    if (!is_effective_char(line_quotes, sanitized_line_without_comments, i, false,
+                                           false)) {
+                        continue;
+                    }
+
+                    if (!quote_state_at(line_quotes, i).in_quotes) {
+                        if (c == '(') {
+                            paren_balance++;
+                        } else if (c == ')') {
+                            paren_balance--;
+                        }
+                    }
+                }
+
+                if (paren_balance != 0) {
+                    if (paren_balance > 0) {
+                        errors.push_back({display_line, "Unmatched opening parenthesis"});
+                    } else {
+                        errors.push_back({display_line, "Unmatched closing parenthesis"});
+                    }
                 }
             }
         }
 
-        std::string trimmed_for_parsing = process_line_for_validation(trimmed);
+        std::string trimmed_for_parsing = has_hash ? trim(line_without_comments) : trimmed;
 
         if (!trimmed_for_parsing.empty() && trimmed_for_parsing.back() == ';') {
             trimmed_for_parsing.pop_back();
@@ -814,14 +950,18 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
             }
         }
 
-        auto keywords = control_scanner.scan(trimmed_for_parsing);
+        auto keywords = control_scanner.scan(trimmed_for_parsing, !has_subst);
         // Preserve each group or function body. Process keywords after its closing delimiter.
         size_t scope_end = 0;
-        if (const auto header =
-                function_evaluator::parse_function_header(trimmed_for_parsing, true)) {
-            scope_end = function_evaluator::find_function_body_end(trimmed_for_parsing, *header);
-        } else if (!trimmed_for_parsing.empty() &&
-                   (trimmed_for_parsing.front() == '(' || trimmed_for_parsing.front() == '{')) {
+        if (may_be_function) {
+            if (const auto header =
+                    function_evaluator::parse_function_header(trimmed_for_parsing, true)) {
+                scope_end =
+                    function_evaluator::find_function_body_end(trimmed_for_parsing, *header);
+            }
+        }
+        if (scope_end == 0 && !trimmed_for_parsing.empty() &&
+            (trimmed_for_parsing.front() == '(' || trimmed_for_parsing.front() == '{')) {
             const size_t close = trimmed_for_parsing.front() == '('
                                      ? find_matching_paren(trimmed_for_parsing, 0)
                                      : find_matching_brace(trimmed_for_parsing, 0);

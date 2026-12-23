@@ -77,6 +77,7 @@
 #include "interpreter.h"
 #include "job_control.h"
 #include "parser.h"
+#include "read_command.h"
 #include "readonly_command.h"
 #include "script_dispatch.h"
 #include "shell.h"
@@ -106,6 +107,7 @@ namespace {
 // drop the unwritten bytes and clear the error state, so later output still works.
 // Return the errno of the failure, or 0.
 int flush_command_streams() {
+    read_command_flush_buffer();
     int error = 0;
     (void)std::cout.flush();
     (void)std::cerr.flush();
@@ -158,6 +160,7 @@ pid_t fork_command_child(bool background = false) {
 #if defined(__APPLE__) || defined(__linux__)
 pid_t spawn_external_command_with_fds(const std::vector<std::string>& args, const std::string& path,
                                       int stdin_fd, int stdout_fd) {
+    read_command_flush_buffer();
     auto argv = cjsh_env::build_exec_argv(args);
     posix_spawnattr_t attributes;
     if (posix_spawnattr_init(&attributes) != 0) {
@@ -355,6 +358,7 @@ CommandExecutionPlan resolve_command_exec_plan(const std::vector<std::string>& c
     }
     (void)fflush(stdout);
     (void)fflush(stderr);
+    read_command_flush_buffer();
     _exit(status);
 }
 
@@ -829,6 +833,7 @@ ProcessSubstitutionResources setup_process_substitutions(
                 } catch (...) {
                     exec_utils::exit_child_after_exception();
                 }
+                read_command_flush_buffer();
                 _exit(result);
             }
 
@@ -1176,6 +1181,7 @@ int extract_exit_code(int status) {
 // captured children inherit stdio buffers as well as descriptors. drain parent
 // output before fork so a child's later flush cannot duplicate already pending text.
 void flush_standard_streams_before_fork() {
+    read_command_flush_buffer();
     (void)std::cout.flush();
     (void)std::cerr.flush();
     (void)std::clog.flush();
@@ -1383,7 +1389,7 @@ int Exec::execute_builtin_with_redirections(Command cmd) {
     const bool preserve_action_fds =
         !(command_name == ":" || command_name == "true" || command_name == "false" ||
           command_name == "echo" || command_name == "printf" || command_name == "test" ||
-          command_name == "[");
+          command_name == "[" || command_name == "read");
     int exit_code = run_with_command_redirections(cmd, action, command_name, persist_fd_changes,
                                                   &action_invoked, preserve_action_fds);
 
@@ -1411,12 +1417,19 @@ void Exec::warn_parent_setpgid_failure() {
 }
 
 void Exec::set_last_pipeline_statuses(std::vector<int> statuses) {
-    last_pipeline_statuses = std::move(statuses);
+    if (last_pipeline_statuses != statuses) {
+        last_pipeline_statuses = std::move(statuses);
+        ++pipeline_status_seq;
+    }
 }
 
 void Exec::set_last_single_pipeline_status(int status) {
-    last_pipeline_statuses.assign(1, status);
     last_exit_code = status;
+    if (last_pipeline_statuses.size() == 1 && last_pipeline_statuses[0] == status) {
+        return;
+    }
+    last_pipeline_statuses.assign(1, status);
+    ++pipeline_status_seq;
 }
 
 int Exec::execute_prepared_command_sync(cjsh_env::PreparedCommand command) {
@@ -2295,6 +2308,7 @@ int Exec::run_with_command_redirections(Command& cmd, const std::function<int()>
     ProcessSubstitutionResources proc_resources;
     // The descriptors close before the wait, so a >( ) reader sees the end of its input.
     auto restore_descriptors = [&](bool terminate_process_subs) {
+        read_command_flush_buffer();
         if (!persist_fd_changes) {
             for (const auto& saved : saved_descriptors) {
                 if (saved.backup == -1) {
