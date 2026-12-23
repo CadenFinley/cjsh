@@ -218,6 +218,49 @@ bool test_function_validation_after_dialect_change() {
     return ok;
 }
 
+bool test_compound_function_header_and_body_end() {
+    bool ok = expect(!function_evaluator::parse_function_header("() {}").has_value(),
+                     "empty function name must fail header parsing");
+    ok = expect(!function_evaluator::parse_function_header("bad name() {}").has_value(),
+                "function name with spaces must fail header parsing") &&
+         ok;
+    ok = expect(!function_evaluator::parse_function_header("f() echo hi").has_value(),
+                "non-compound body must fail header parsing") &&
+         ok;
+
+    const std::string if_src = "f() if true; then echo ok; fi";
+    const auto if_header = function_evaluator::parse_function_header(if_src);
+    ok = expect(if_header.has_value() && if_header->opening == 'k' &&
+                    function_evaluator::find_function_body_end(if_src, *if_header) == if_src.size(),
+                "if-body function header should match through fi") &&
+         ok;
+
+    const std::string case_src = "f() case x in x) echo ok;; esac";
+    const auto case_header = function_evaluator::parse_function_header(case_src);
+    ok = expect(case_header.has_value() && case_header->opening == 'k' &&
+                    function_evaluator::find_function_body_end(case_src, *case_header) ==
+                        case_src.size(),
+                "case-body function header should match through esac") &&
+         ok;
+
+    const std::string while_src = "f() while false; do :; done";
+    const auto while_header = function_evaluator::parse_function_header(while_src);
+    ok = expect(while_header.has_value() && while_header->opening == 'k' &&
+                    function_evaluator::find_function_body_end(while_src, *while_header) ==
+                        while_src.size(),
+                "loop-body function header should match through done") &&
+         ok;
+
+    const std::string unclosed_src = "f() if true; then echo ok";
+    const auto unclosed_header = function_evaluator::parse_function_header(unclosed_src);
+    ok = expect(unclosed_header.has_value() &&
+                    function_evaluator::find_function_body_end(unclosed_src, *unclosed_header) ==
+                        std::string::npos,
+                "unclosed compound function body should return npos") &&
+         ok;
+    return ok;
+}
+
 }  // namespace
 
 int main() {
@@ -242,16 +285,19 @@ int main() {
     if (!test_function_validation_after_dialect_change()) {
         ++failures;
     }
+    if (!test_compound_function_header_and_body_end()) {
+        ++failures;
+    }
 
     // Match the executable's explicit teardown before process-wide registries
     // are destroyed by static finalization.
     shell.reset();
 
     if (failures != 0) {
-        (void)std::fprintf(stderr, "%zu/6 function syntax tests failed\n", failures);
+        (void)std::fprintf(stderr, "%zu/7 function syntax tests failed\n", failures);
         return 1;
     }
 
-    (void)std::printf("All 6 function syntax tests passed\n");
+    (void)std::printf("All 7 function syntax tests passed\n");
     return 0;
 }

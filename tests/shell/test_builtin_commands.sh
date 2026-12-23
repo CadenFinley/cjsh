@@ -925,6 +925,50 @@ fi
 "$CJSH_PATH" -c "return 2>/dev/null || true" >/dev/null 2>&1
 pass_test "loop control commands (basic functionality)"
 
+GEN_TMP=$(mktemp -d)
+if OUT=$(HOME="$GEN_TMP" CJSH_CONFIG_HOME="$GEN_TMP/cfg" "$CJSH_PATH" --no-config -c '
+    cjshopt generate-rc --help
+' 2>&1) && printf '%s\n' "$OUT" | grep -Fq 'Usage: generate-rc'; then
+    pass_test "cjshopt generate-rc --help displays usage"
+else
+    fail_test "cjshopt generate-rc --help reported '$OUT'"
+fi
+
+OUT=$(HOME="$GEN_TMP" CJSH_CONFIG_HOME="$GEN_TMP/cfg" "$CJSH_PATH" --no-config -c '
+    cjshopt generate-rc --bogus
+' 2>&1)
+if [ "$?" -eq 1 ] && printf '%s\n' "$OUT" | grep -Fq "Unknown option '--bogus'"; then
+    pass_test "cjshopt generate-rc rejects unknown options"
+else
+    fail_test "cjshopt generate-rc --bogus reported '$OUT'"
+fi
+
+if OUT=$(HOME="$GEN_TMP" CJSH_CONFIG_HOME="$GEN_TMP/cfg" "$CJSH_PATH" --no-config -c '
+    cjshopt generate-rc --alt
+' 2>&1) && printf '%s\n' "$OUT" | grep -Fq 'Created' && [ -f "$GEN_TMP/cfg/.cjshrc" ]; then
+    pass_test "cjshopt generate-rc --alt creates the alternate file"
+else
+    fail_test "cjshopt generate-rc --alt reported '$OUT'"
+fi
+
+OUT=$(HOME="$GEN_TMP" CJSH_CONFIG_HOME="$GEN_TMP/cfg" "$CJSH_PATH" --no-config -c '
+    cjshopt generate-rc --alt
+' 2>&1)
+if [ "$?" -eq 1 ] && printf '%s\n' "$OUT" | grep -Fq 'File already exists'; then
+    pass_test "cjshopt generate-rc refuses to overwrite without --force"
+else
+    fail_test "cjshopt generate-rc existing-file check reported '$OUT'"
+fi
+
+if OUT=$(HOME="$GEN_TMP" CJSH_CONFIG_HOME="$GEN_TMP/cfg" "$CJSH_PATH" --no-config -c '
+    cjshopt generate-rc --alt --force
+' 2>&1) && printf '%s\n' "$OUT" | grep -Fq 'Updated'; then
+    pass_test "cjshopt generate-rc --alt --force overwrites the existing file"
+else
+    fail_test "cjshopt generate-rc --alt --force reported '$OUT'"
+fi
+rm -rf "$GEN_TMP"
+
 echo ""
 echo "Builtin Commands Tests Summary:"
 echo "Passed: $TESTS_PASSED"

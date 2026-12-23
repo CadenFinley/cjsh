@@ -166,5 +166,15 @@ if [ "$?" -ne 126 ]; then
 fi
 echo "PASS: long non-shebang file retains external dispatch"
 
+PLAIN_SH="$TMP_DIR/no_shebang_cmd"
+printf 'printf "fallback:%%s\\n" "$1"\n' > "$PLAIN_SH"
+chmod +x "$PLAIN_SH"
+OUT=$("$CJSH_PATH" --no-config -c "\"$PLAIN_SH\" arg1" 2>&1)
+if [ "$OUT" != "fallback:arg1" ]; then
+    echo "FAIL: executable script without shebang should fall back to /bin/sh (got '$OUT')"
+    exit 1
+fi
+echo "PASS: executable script without shebang falls back to /bin/sh"
+
 echo "PASS"
 exit 0

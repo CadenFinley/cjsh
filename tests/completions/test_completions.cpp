@@ -673,6 +673,52 @@ static bool test_completion_context_wrapper_value_state() {
                 "attached wrapper option values should leave the next word as the command");
     EXPECT_TRUE(command_context.cursor_in_command_position, test_name,
                 "the first effective word should be a command position");
+
+    auto inline_env = completion_context::parse("env --chdir=/tmp -S split -a arg0 ec");
+    EXPECT_TRUE(inline_env.effective_tokens == std::vector<std::string>({"ec"}), test_name,
+                "inline and short env value options should unwrap to the command");
+
+    auto bundled_sudo = completion_context::parse("sudo -nu root ec");
+    EXPECT_TRUE(bundled_sudo.effective_tokens == std::vector<std::string>({"ec"}), test_name,
+                "bundled sudo flags before a value option should unwrap to the command");
+
+    auto suppressed_command = completion_context::parse("command -v ec");
+    EXPECT_TRUE(suppressed_command.effective_tokens.empty() &&
+                    !suppressed_command.cursor_in_command_position,
+                test_name, "command -v must suppress wrapper unwrapping");
+
+    auto waiting_sudo = completion_context::parse("sudo -u ");
+    EXPECT_TRUE(
+        waiting_sudo.cursor_in_wrapper_option_value && !waiting_sudo.cursor_in_command_position,
+        test_name, "trailing space after a value option awaits its value");
+
+    auto partial_wrapper = completion_context::parse("sudo");
+    EXPECT_TRUE(partial_wrapper.effective_tokens == std::vector<std::string>({"sudo"}) &&
+                    partial_wrapper.cursor_in_command_position,
+                test_name, "incomplete wrapper name remains the command being completed");
+
+    auto trailing_wrapper = completion_context::parse("sudo ");
+    EXPECT_TRUE(
+        trailing_wrapper.effective_tokens.empty() && trailing_wrapper.cursor_in_command_position,
+        test_name, "trailing space after wrapper starts a command position");
+
+    auto wrapper_assignment = completion_context::parse("sudo FOO=1 ");
+    EXPECT_TRUE(wrapper_assignment.effective_tokens.empty() &&
+                    wrapper_assignment.cursor_in_command_position,
+                test_name, "assignments after a wrapper leave the next word in command position");
+
+    std::string history_error;
+    const long saved_history_max = completion_history::get_history_max_entries();
+    EXPECT_FALSE(completion_history::set_history_max_entries(-2, &history_error), test_name,
+                 "negative history limits below -1 must be rejected");
+    EXPECT_TRUE(history_error == "History limit must be zero or greater.", test_name,
+                "invalid history limit should report an explanatory message");
+    EXPECT_TRUE(completion_history::set_history_max_entries(-1, &history_error), test_name,
+                "limit -1 should restore the default history limit");
+    EXPECT_TRUE(completion_history::get_history_max_entries() ==
+                    completion_history::get_history_default_history_limit(),
+                test_name, "limit -1 should set the default entry count");
+    (void)completion_history::set_history_max_entries(saved_history_max, nullptr);
     return true;
 }
 

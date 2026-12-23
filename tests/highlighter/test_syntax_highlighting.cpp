@@ -328,13 +328,14 @@ static bool test_variable_assignment_highlighting() {
 static bool test_token_classifier_numbers_and_fd_redirections() {
     const char* test_name = "token_classifier_numbers_and_fd_redirections";
     const std::pair<const char*, bool> numbers[] = {
-        {"0", true},   {"-12", true},  {"+3.5", true}, {".5", true},
-        {"1.", true},  {"1e-3", true}, {"1e", false},  {"0xAF", true},
+        {"", false},   {"0", true},    {"-12", true},  {"+3.5", true},   {".5", true},
+        {"1.", true},  {"1e-3", true}, {"1e", false},  {"0xAF", true},   {"0xZZ", false},
         {"0x", false}, {"+", false},   {"--2", false}, {"2.3.4", false},
     };
     const std::pair<const char*, bool> redirections[] = {
         {"2>&1", true}, {"10>>", true},   {"3<&-", true},   {">&2", true},
         {"2>&", true},  {"2>&1x", false}, {"x2>&1", false}, {"12", false},
+        {"2>x", false}, {"2>&a", false},  {"2>|", true},    {"<>", true},
     };
     bool ok = true;
     for (const auto& [token, expected] : numbers) {
@@ -350,6 +351,11 @@ static bool test_token_classifier_numbers_and_fd_redirections() {
                         (std::string("redirection classification mismatch: ") + token).c_str());
             ok = false;
         }
+    }
+    if (token_classifier::is_variable_reference("") || token_classifier::is_option("-") ||
+        token_classifier::is_option("--")) {
+        log_failure(test_name, "empty variable and bare dashes must not classify as tokens");
+        ok = false;
     }
     return ok;
 }

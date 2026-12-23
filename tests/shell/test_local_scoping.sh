@@ -340,6 +340,41 @@ else
 fi
 rm -f /tmp/test_local12.sh
 
+OUT=$("$CJSH_PATH" --no-config -c '
+    readonly ro_arr=keep
+    f() {
+        local ro_arr= "(" a b ")" ok=1
+        echo "rc=$? ok=$ok ro=$ro_arr"
+    }
+    f
+' 2>/dev/null)
+if [ "$OUT" = "rc=1 ok=1 ro=keep" ]; then
+    pass_test "local skips readonly array assignment and continues"
+else
+    fail_test "local readonly array assignment (got '$OUT')"
+fi
+
+ERR=$("$CJSH_PATH" --no-config -c 'f() { local 1bad= "(" a b ")"; }; f' 2>&1)
+if [ "$?" -eq 1 ] && printf '%s\n' "$ERR" | grep -Fq 'invalid variable name: 1bad'; then
+    pass_test "local rejects invalid array variable name"
+else
+    fail_test "local invalid array variable name (got '$ERR')"
+fi
+
+ERR=$("$CJSH_PATH" --no-config -c 'f() { local arr= "(" a b; }; f' 2>&1)
+if [ "$?" -eq 1 ] && printf '%s\n' "$ERR" | grep -Fq 'unclosed array assignment for arr'; then
+    pass_test "local rejects unclosed array assignment"
+else
+    fail_test "local unclosed array assignment (got '$ERR')"
+fi
+
+ERR=$("$CJSH_PATH" --no-config -c 'f() { local arr= "(" "[@]=val" ")"; }; f' 2>&1)
+if [ "$?" -eq 1 ] && printf '%s\n' "$ERR" | grep -Fq 'invalid array assignment for arr'; then
+    pass_test "local rejects invalid array element assignment"
+else
+    fail_test "local invalid array element assignment (got '$ERR')"
+fi
+
 echo ""
 echo "Local Variable Scoping Tests Summary:"
 echo "Passed: $TESTS_PASSED"

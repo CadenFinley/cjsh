@@ -123,6 +123,37 @@ else
   fail_test "POSIX cd with relative HOME returned '$OUTPUT'"
 fi
 
+ERR=$("$CJSH_PATH" --no-config -c 'unset HOME; cd' 2>&1)
+if [ "$?" -eq 1 ] && printf '%s\n' "$ERR" | grep -Fq 'HOME environment variable is not set'; then
+  pass_test "cd fails cleanly when HOME is unset"
+else
+  fail_test "cd with unset HOME reported '$ERR'"
+fi
+
+ERR=$("$CJSH_PATH" --no-config -c 'cd -Lx /' 2>&1)
+if [ "$?" -ne 0 ] && printf '%s\n' "$ERR" | grep -Fq 'invalid option'; then
+  pass_test "cd rejects an invalid flag inside a combined option"
+else
+  fail_test "cd -Lx reported '$ERR'"
+fi
+
+ERR=$("$CJSH_PATH" --no-config -c 'cd -- -/sub' 2>&1)
+if [ "$?" -eq 1 ] && printf '%s\n' "$ERR" | grep -Fq 'No previous directory'; then
+  pass_test "cd rejects -/sub without a previous directory"
+else
+  fail_test "cd -- -/sub reported '$ERR'"
+fi
+
+rel_root=$(mktemp -d) || exit 1
+mkdir "$rel_root/sub"
+if OUTPUT=$("$CJSH_PATH" --no-config -c 'cd "$1" && OLDPWD=sub cd - && pwd' cjsh "$rel_root") &&
+    [ "${OUTPUT##*/}" = "sub" ]; then
+  pass_test "cd - accepts a relative OLDPWD"
+else
+  fail_test "cd - with relative OLDPWD returned '$OUTPUT'"
+fi
+rm -rf "$rel_root"
+
 echo ""
 echo "CD Edge Cases Tests Summary:"
 echo "Passed: $TESTS_PASSED"

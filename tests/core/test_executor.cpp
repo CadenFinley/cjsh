@@ -30,15 +30,21 @@
 #include <sysexits.h>
 #include <unistd.h>
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <memory>
+#include <string>
 #include <string_view>
+#include <system_error>
 #include <vector>
 
 #include "exec.h"
 #include "parser.h"
 #include "pipeline_status_utils.h"
+#include "script_dispatch.h"
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
@@ -185,6 +191,38 @@ int main() {
     const auto result =
         exec_utils::execute_command_vector_for_output_with_progress({"/bin/echo", "captured"}, {});
     check(result.success && result.output == "captured\n", "capture succeeds after recovery");
+
+    {
+        namespace fs = std::filesystem;
+        config::set_shell_dialect(config::ShellDialect::Cjsh);
+        const bool saved_ext = config::script_extension_interpreter_enabled;
+        config::script_extension_interpreter_enabled = true;
+        const auto suffix = std::chrono::steady_clock::now().time_since_epoch().count();
+        const fs::path scratch =
+            fs::temp_directory_path() / ("cjsh_script_dispatch_" + std::to_string(suffix));
+        const fs::path saved_cwd = fs::current_path();
+        fs::create_directories(scratch);
+        fs::current_path(scratch);
+        const fs::path dash_script = scratch / "-dash.sh";
+        std::ofstream(dash_script) << "echo ok\n";
+        fs::permissions(dash_script, fs::perms::owner_all);
+
+        check(!script_dispatch::build_extension_interpreter_args(
+                   {"definitely_missing_script_command"}, nullptr)
+                   .has_value(),
+              "extension dispatch returns empty when command cannot be resolved");
+        const auto dispatch_args =
+            script_dispatch::build_extension_interpreter_args({"-dash.sh", "arg1"}, "-dash.sh");
+        check(dispatch_args.has_value() &&
+                  *dispatch_args == std::vector<std::string>({"sh", "./-dash.sh", "arg1"}),
+              "extension dispatch prefixes leading-dash scripts and forwards arguments");
+
+        config::script_extension_interpreter_enabled = saved_ext;
+        fs::current_path(saved_cwd);
+        std::error_code ec;
+        fs::remove_all(scratch, ec);
+    }
+
     shell.reset();
     counts.report();
     return counts.failed == 0 ? 0 : 1;
