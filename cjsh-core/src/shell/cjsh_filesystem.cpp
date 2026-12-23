@@ -452,10 +452,12 @@ namespace {
 
 // queries can populate the cache without counting as executions. manual lookups
 // record hash-builtin intent, while only execution lookups increment hit counts.
+// ReadOnly checks cached paths and PATH without mutating hash entries or counts.
 enum class CacheUsage : std::uint8_t {
     Query,
     Execution,
-    Manual
+    Manual,
+    ReadOnly
 };
 
 thread_local size_t interactive_path_lookup_depth = 0;
@@ -489,6 +491,16 @@ bool is_cacheable_command(const std::string& name) {
 
 std::string resolve_explicit_command(const std::string& name) {
     if (name.empty()) {
+        return {};
+    }
+
+    if (name.front() == '/' && name.find("//") == std::string::npos &&
+        name.find("/.") == std::string::npos) {
+        struct stat st{};
+        if (::stat(name.c_str(), &st) == 0 && !S_ISDIR(st.st_mode) &&
+            ::access(name.c_str(), X_OK) == 0) {
+            return name;
+        }
         return {};
     }
 
@@ -603,7 +615,7 @@ class PathHashCache {
         } else {
             resolved = scan_path_for_command(name, current_path);
         }
-        if (!resolved.empty()) {
+        if (!resolved.empty() && usage != CacheUsage::ReadOnly) {
             CachedExecutable entry;
             entry.path = resolved;
             entry.hits = (usage == CacheUsage::Execution) ? 1 : 0;
@@ -1704,6 +1716,10 @@ std::string find_executable_in_path(const std::string& name) {
 
 std::string resolve_executable_for_execution(const std::string& name) {
     return resolve_command_with_cache(name, CacheUsage::Execution);
+}
+
+std::string resolve_executable_readonly(const std::string& name) {
+    return resolve_command_with_cache(name, CacheUsage::ReadOnly);
 }
 
 // prefer the running image, then invocation identity, shell variables, and finally

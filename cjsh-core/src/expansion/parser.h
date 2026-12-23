@@ -95,6 +95,8 @@ struct Command {
     bool auto_background_on_stop = false;
     bool auto_background_on_stop_silent = false;
     bool negate_pipeline = false;
+    // The final command of a forked subshell can replace that process directly with exec.
+    bool tail_exec = false;
 
     std::vector<CommandRedirection> redirection_order;
     std::vector<ProcessSubstitution> process_substitutions;

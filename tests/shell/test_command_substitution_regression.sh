@@ -585,4 +585,65 @@ else
   echo "PASS: background and pipeline subshell stages"
 fi
 
+# Direct posix_spawn external $(...) must match backquotes, preserve stderr, and isolate hash state.
+SPAWN_SUB_SCRIPT='x="a  b"; n=42
+for body in "/bin/echo hi" "/bin/echo \"\$x\"" "/bin/echo \$n" "/usr/bin/false" "/bin/echo hidden >/dev/null" "/bin/sh -c '\''echo o; echo e >&2'\'' 2>&1" "/bin/sh -c '\''echo o; echo e >&2'\'' 2>/dev/null"; do
+  eval "a=\$($body); sa=\$?"
+  eval "b=\`$body\`; sb=\$?"
+  [ "$a/$sa" = "$b/$sb" ] || echo "mismatch: $body: [$a/$sa] [$b/$sb]"
+done
+echo done'
+SPAWN_SUB_RESULT=$("$CJSH_PATH" -c "$SPAWN_SUB_SCRIPT" 2>&1)
+if [ "$SPAWN_SUB_RESULT" != "done" ]; then
+  echo "FAIL: direct posix_spawn command substitution differs from forked path (got: $SPAWN_SUB_RESULT)"
+  exit 1
+else
+  echo "PASS: direct posix_spawn command substitution matches forked path"
+fi
+
+HASH_ISOLATED=$("$CJSH_PATH" -c 'hash -r; u=$(uname -s); [ -n "$u" ] && [ -z "$(hash)" ] && echo isolated' 2>&1)
+if [ "$HASH_ISOLATED" != "isolated" ]; then
+  echo "FAIL: external command substitution mutated parent hash table (got: $HASH_ISOLATED)"
+  exit 1
+else
+  echo "PASS: external command substitution keeps parent hash table isolated"
+fi
+
+SUB_ERR_CHECK=$("$CJSH_PATH" -c 'out=$(/bin/sh -c "echo out_val; echo err_val >&2"); printf "O:%s\n" "$out"' 2>&1)
+EXPECTED_SUB_ERR="err_val
+O:out_val"
+if [ "$SUB_ERR_CHECK" != "$EXPECTED_SUB_ERR" ]; then
+  echo "FAIL: external command substitution altered stderr inheritance (got: $SUB_ERR_CHECK)"
+  exit 1
+else
+  echo "PASS: external command substitution preserves stderr"
+fi
+
+CSUB_TMPDIR=$(mktemp -d)
+cat > "$CSUB_TMPDIR/no_shebang" << 'EOF'
+echo fallback_ok
+EOF
+chmod +x "$CSUB_TMPDIR/no_shebang"
+cat > "$CSUB_TMPDIR/sub.cjsh" << 'EOF'
+echo cjsh_sub_ok
+EOF
+chmod +x "$CSUB_TMPDIR/sub.cjsh"
+
+CSUB_DISPATCH=$("$CJSH_PATH" -c "printf '%s|%s\n' \"\$($CSUB_TMPDIR/no_shebang)\" \"\$($CSUB_TMPDIR/sub.cjsh)\"" 2>&1)
+rm -rf "$CSUB_TMPDIR"
+if [ "$CSUB_DISPATCH" != "fallback_ok|cjsh_sub_ok" ]; then
+  echo "FAIL: command substitution ENOEXEC or .cjsh dispatch failed (got: $CSUB_DISPATCH)"
+  exit 1
+else
+  echo "PASS: command substitution handles ENOEXEC fallback and .cjsh scripts"
+fi
+
+"$CJSH_PATH" --posix -c 'x=$(/bin/echo hi &>/dev/null)' >/dev/null 2>&1
+if [ $? -ne 0 ]; then
+  echo "PASS: POSIX mode still rejects &> inside external command substitution"
+else
+  echo "FAIL: POSIX mode accepted &> inside external command substitution"
+  exit 1
+fi
+
 exit 0

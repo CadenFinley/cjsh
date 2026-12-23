@@ -32,6 +32,7 @@
 #include <pthread.h>
 #include <signal.h>
 
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <string>
@@ -184,6 +185,15 @@ class SignalHandler {
 
     static std::unordered_map<int, SignalState> s_signal_states;
     static volatile sig_atomic_t s_observed_signals[NSIG];
+    static bool s_child_policy_cache_valid;
+    static std::array<bool, NSIG> s_child_ignored_cache;
+    static std::array<bool, NSIG> s_signal_modified;
+#if defined(__APPLE__) || defined(__linux__)
+    static sigset_t s_child_default_signals;
+#endif
+    static void rebuild_child_policy_cache();
+    static void invalidate_child_policy_cache();
+    static void mark_signal_modified(int signum);
 
     void restore_original_handlers();
     static void install_signal_handler(int signum, struct sigaction* old_action,

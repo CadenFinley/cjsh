@@ -160,6 +160,7 @@ struct PreparedCommand {
     std::vector<std::string> args;
     std::vector<std::pair<std::string, std::string>> assignments;
     std::optional<bool> is_builtin;
+    bool tail_exec = false;
 
     void set_args(std::vector<std::string> words, size_t assignment_count);
     const std::vector<std::string>& original_args() const {

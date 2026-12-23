@@ -122,6 +122,86 @@ else
     fail_test "! command -v command >/dev/null 2>&1 should be silent with exit 1 (exit=$EXIT_CODE, output='$NEGATED_OUTPUT')"
 fi
 
+PIPE_TMPDIR=$(mktemp -d)
+trap 'rm -rf "$PIPE_TMPDIR"' EXIT
+
+OUT=$("$CJSH_PATH" -c "
+    f='$PIPE_TMPDIR/out.txt'
+    /bin/echo first >\"\$f\"
+    /bin/echo second >>\"\$f\"
+    /bin/cat <\"\$f\"
+")
+EXPECTED_TWO="first
+second"
+if [ "$OUT" = "$EXPECTED_TWO" ]; then
+    pass_test "redirected external commands via posix_spawn handle >, >>, and <"
+else
+    fail_test "redirected external commands expected two lines, got '$OUT'"
+fi
+
+OUT=$("$CJSH_PATH" -c "
+    f='$PIPE_TMPDIR/noclob.txt'
+    /bin/echo keep >\"\$f\"
+    set -C
+    /bin/echo nope >\"\$f\" 2>/dev/null
+    s1=\$?
+    /bin/echo forced >|\"\$f\"
+    s2=\$?
+    printf '%s|%s|%s\n' \"\$s1\" \"\$s2\" \"\$(/bin/cat \"\$f\")\"
+")
+if [ "$OUT" = "1|0|forced" ]; then
+    pass_test "redirected external commands honor noclobber and >| override"
+else
+    fail_test "redirected external commands noclobber check got '$OUT'"
+fi
+
+OUT=$("$CJSH_PATH" -c "/bin/cat <'$PIPE_TMPDIR/does_not_exist' 2>/dev/null; echo \$?")
+if [ "$OUT" = "1" ]; then
+    pass_test "redirected external command error falls back cleanly with status 1"
+else
+    fail_test "redirected external command error expected status 1, got '$OUT'"
+fi
+
+OUT=$("$CJSH_PATH" -c "
+    val=world
+    out='$PIPE_TMPDIR/pipe_out.txt'
+    /bin/echo hello | /bin/sh -c 'read line; printf \"%s %s\\n\" \"\$line\" \"\$1\"' _ \"\$val\" >\"\$out\"
+    /bin/cat \"\$out\"
+")
+if [ "$OUT" = "hello world" ]; then
+    pass_test "downstream redirected and variable-bearing pipeline stage executes accurately"
+else
+    fail_test "downstream redirected pipeline stage got '$OUT'"
+fi
+
+OUT=$("$CJSH_PATH" -c '
+    echo -n hello | /bin/cat
+    echo ""
+    echo hi | /usr/bin/false
+    printf "%s\n" "$PIPESTATUS"
+    echo() { printf "fn:%s\n" "$1"; }
+    echo over | /bin/cat
+')
+EXPECTED_INLINE="hello
+0 1
+fn:over"
+if [ "$OUT" = "$EXPECTED_INLINE" ]; then
+    pass_test "inline stage-0 echo handles -n, PIPESTATUS, and function overrides"
+else
+    fail_test "inline stage-0 echo pipeline got '$OUT'"
+fi
+
+OUT=$("$CJSH_PATH" -c '
+    set -u
+    echo ok | /bin/echo "$UNSET_STAGE_VAR" 2>/dev/null
+    echo "survived"
+')
+if [ "$OUT" = "survived" ]; then
+    pass_test "set -u error in downstream pipeline stage does not abort parent"
+else
+    fail_test "set -u in downstream pipeline stage got '$OUT'"
+fi
+
 echo ""
 echo "Pipeline Tests Summary:"
 echo "Passed: $TESTS_PASSED"

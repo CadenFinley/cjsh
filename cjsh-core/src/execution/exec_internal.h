@@ -31,8 +31,11 @@
 
 #include <sys/types.h>
 
+#include <array>
 #include <string>
 #include <vector>
+
+struct CommandRedirection;
 
 // Helpers that exec.cpp shares with exec_capture.cpp. They are not part of the Exec interface.
 namespace exec_internal {
@@ -41,6 +44,16 @@ int extract_exit_code(int status);
 
 // Flush the C++ and C output streams so a forked child cannot repeat pending text.
 void flush_standard_streams_before_fork();
+
+#if defined(__APPLE__) || defined(__linux__)
+// Spawn an external command with optional pipe endpoints and simple redirections.
+// Returns -1 without starting a child if a redirection needs the fork path or spawn fails.
+pid_t spawn_external_command_with_actions(
+    const std::vector<std::string>& args, const std::string& path, int stdin_fd, int stdout_fd,
+    const std::vector<CommandRedirection>& redirections,
+    const std::vector<std::array<int, 2>>* forbidden_dup_pipes = nullptr,
+    bool separate_process_group = false);
+#endif
 
 // Replace this process with the command, or report the failure and exit.
 [[noreturn]] void exec_external_child(const std::vector<std::string>& args,

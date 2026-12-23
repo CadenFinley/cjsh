@@ -41,6 +41,7 @@
 #include <system_error>
 #include <vector>
 
+#include "cjsh_filesystem.h"
 #include "exec.h"
 #include "parser.h"
 #include "pipeline_status_utils.h"
@@ -208,6 +209,74 @@ int main() {
     const auto result =
         exec_utils::execute_command_vector_for_output_with_progress({"/bin/echo", "captured"}, {});
     check(result.success && result.output == "captured\n", "capture succeeds after recovery");
+
+    {
+        config::set_shell_dialect(config::ShellDialect::Cjsh);
+        const auto spawned_ok = exec_utils::spawn_external_with_stdout_capture(
+            {"/bin/echo", "spawned_ok"}, "/bin/echo");
+        check(spawned_ok.has_value() && spawned_ok->success && spawned_ok->exit_code == 0 &&
+                  spawned_ok->output == "spawned_ok\n",
+              "direct posix_spawn capture collects stdout and zero status");
+
+        const auto spawned_fail =
+            exec_utils::spawn_external_with_stdout_capture({"/usr/bin/false"}, "/usr/bin/false");
+        check(spawned_fail.has_value() && !spawned_fail->success && spawned_fail->exit_code == 1 &&
+                  spawned_fail->output.empty(),
+              "direct posix_spawn capture preserves nonzero exit status");
+
+        Command redir_cmd;
+        redir_cmd.add_redirection(CommandRedirectionType::Output, "/dev/null", STDOUT_FILENO);
+        const auto spawned_silenced = exec_utils::spawn_external_with_stdout_capture(
+            {"/bin/echo", "hidden"}, "/bin/echo", redir_cmd.redirection_order);
+        check(spawned_silenced.has_value() && spawned_silenced->success &&
+                  spawned_silenced->output.empty(),
+              "direct posix_spawn capture applies explicit stdout redirection over capture pipe");
+
+        shell->set_shell_option(ShellOption::Noclobber, true);
+        const auto spawned_noclobber = exec_utils::spawn_external_with_stdout_capture(
+            {"/bin/echo", "blocked"}, "/bin/echo", redir_cmd.redirection_order);
+        shell->set_shell_option(ShellOption::Noclobber, false);
+        check(!spawned_noclobber.has_value(),
+              "direct posix_spawn capture defers clobbering redirections under noclobber");
+
+        Command herestring_cmd;
+        herestring_cmd.add_redirection(CommandRedirectionType::HereString, "hi", STDIN_FILENO);
+        const auto spawned_herestring = exec_utils::spawn_external_with_stdout_capture(
+            {"/bin/cat"}, "/bin/cat", herestring_cmd.redirection_order);
+        check(!spawned_herestring.has_value(),
+              "direct posix_spawn capture defers here-strings to the fork path");
+
+        cjsh_filesystem::reset_path_hash();
+        const std::string readonly_true = cjsh_filesystem::resolve_executable_readonly("true");
+        check(!readonly_true.empty() && cjsh_filesystem::get_path_hash_entries().empty(),
+              "readonly executable lookup does not populate the command hash table");
+        const std::string hashed_true = cjsh_filesystem::resolve_executable_for_execution("true");
+        const auto before_entries = cjsh_filesystem::get_path_hash_entries();
+        const std::string readonly_again = cjsh_filesystem::resolve_executable_readonly("true");
+        const auto after_entries = cjsh_filesystem::get_path_hash_entries();
+        check(!hashed_true.empty() && readonly_again == hashed_true && before_entries.size() == 1 &&
+                  after_entries.size() == 1 && before_entries[0].hits == after_entries[0].hits,
+              "readonly executable lookup reuses cached path without incrementing hit counts");
+
+        Command echo_stage;
+        echo_stage.args = {"echo", "inline_pipe"};
+        Command cat_stage;
+        cat_stage.args = {"/bin/cat"};
+        cat_stage.add_redirection(CommandRedirectionType::Output, "/dev/null", STDOUT_FILENO);
+        check(executor.execute_pipeline({echo_stage, cat_stage}) == 0 &&
+                  executor.get_last_pipeline_statuses() == std::vector<int>({0, 0}),
+              "non-monitor pipeline with inline echo and redirected stage reports zero statuses");
+
+        Command false_stage;
+        false_stage.args = {"/usr/bin/false"};
+        false_stage.add_redirection(CommandRedirectionType::Output, "/dev/null", STDOUT_FILENO);
+        shell->set_shell_option(ShellOption::Pipefail, true);
+        const int pipefail_status = executor.execute_pipeline({echo_stage, false_stage});
+        shell->set_shell_option(ShellOption::Pipefail, false);
+        check(pipefail_status == 1 &&
+                  executor.get_last_pipeline_statuses() == std::vector<int>({0, 1}),
+              "non-monitor pipeline preserves stage statuses and pipefail exit code");
+    }
 
     {
         namespace fs = std::filesystem;

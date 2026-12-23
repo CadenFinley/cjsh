@@ -172,6 +172,25 @@ bool trap_manager_has_trap(int signal) {
     return state.traps.find(signal) != state.traps.end();
 }
 
+bool trap_manager_has_active_exit_trap_for_current_pid() {
+    auto& state = trap_manager_state();
+    return state.has_exit_trap && !state.exit_trap_executed && state.shell != nullptr &&
+           getpid() == state.exit_trap_pid;
+}
+
+bool trap_manager_has_active_err_trap() {
+    auto& state = trap_manager_state();
+    auto it = state.traps.find(-2);
+    if (it == state.traps.end() || it->second.empty() || it->second == "-" ||
+        state.shell == nullptr || state.executing_err_trap || SignalHandler::executing_trap()) {
+        return false;
+    }
+    auto* interpreter = state.shell->get_interpreter();
+    return state.shell->get_shell_option(ShellOption::Errtrace) ||
+           ((interpreter == nullptr || !interpreter->in_function_scope()) &&
+            getpid() == state.err_trap_pid);
+}
+
 void trap_manager_set_shell(Shell* shell) {
     trap_manager_state().shell = shell;
 }

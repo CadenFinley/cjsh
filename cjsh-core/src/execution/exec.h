@@ -46,6 +46,7 @@
 #include "job_state.h"  // IWYU pragma: export
 
 struct Command;
+struct CommandRedirection;
 namespace cjsh_env {
 struct PreparedCommand;
 }
@@ -150,6 +151,12 @@ struct CommandOutput {
 // The caller must know that the builtin writes only a small, bounded amount of output
 // and changes no shell state. Returns nullopt, with nothing run, when capture fails.
 std::optional<CommandOutput> run_builtin_with_stdout_capture(const std::vector<std::string>& args);
+
+// Spawn one external command directly with stdout captured into a pipe.
+// Returns nullopt without running the command when the fork path is needed.
+std::optional<CommandOutput> spawn_external_with_stdout_capture(
+    const std::vector<std::string>& args, const std::string& exec_path,
+    const std::vector<CommandRedirection>& redirections = {});
 
 CommandOutput execute_with_stdout_capture(const std::function<int()>& child_executor,
                                           bool suppress_stderr = true);

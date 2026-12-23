@@ -28,23 +28,25 @@
 
 #include "interpreter.h"
 
+#include <fcntl.h>
+#include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <array>
+#include <cctype>
 #include <cerrno>
 #include <charconv>
 #include <csignal>
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>
-#include <filesystem>
-#include <fstream>
+#include <ctime>
 #include <functional>
 #include <iostream>
 #include <memory>
 #include <optional>
-#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -285,12 +287,14 @@ int ShellScriptInterpreter::execute_subshell_body(cjsh::FunctionRef<int()> body,
         }
     }
     int exit_code = 0;
+    subshell_tail_exec_allowed_ = true;
     try {
         exit_code = body();
     } catch (...) {
         // Run the EXIT trap below, as bash and dash do after an error.
         exit_code = exec_utils::exception_exit_status();
     }
+    subshell_tail_exec_allowed_ = false;
     exit_code = read_exit_code_or(exit_code);
 
     pid_t reaped;
@@ -327,6 +331,7 @@ int ShellScriptInterpreter::execute_function_call(
 
     // keep the active definition alive if the body unsets or redefines itself.
     const auto function_definition = function->second;
+    const bool saved_tail_exec = std::exchange(subshell_tail_exec_allowed_, false);
 
     variable_manager.push_scope();
 
@@ -343,6 +348,7 @@ int ShellScriptInterpreter::execute_function_call(
     }
 
     variable_manager.pop_scope();
+    subshell_tail_exec_allowed_ = saved_tail_exec;
 
     return set_last_status(exit_code);
 }
@@ -472,6 +478,7 @@ int ShellScriptInterpreter::dispatch_arguments(Command command) {
     }
 
     prepared.set_args(std::move(args), first);
+    prepared.tail_exec = command.tail_exec;
     return set_last_status(shell->execute_prepared_command(std::move(prepared)));
 }
 
@@ -517,37 +524,143 @@ bool ShellScriptInterpreter::should_interpret_as_cjsh_script(const std::string& 
     }
 
     // like other shells, never run a file from the current directory without a '/'.
-    if (path.find('/') == std::string::npos) {
-        return false;
-    }
-    std::filesystem::path candidate(path);
-    const std::string extension = string_utils::to_lower_copy(candidate.extension().string());
-
-    if (!is_readable_file(path)) {
+    const size_t last_slash = path.rfind('/');
+    if (last_slash == std::string::npos) {
         return false;
     }
 
-    if (extension == ".cjsh") {
-        return true;
-    }
-
-    std::ifstream f(path);
-    // most explicit paths name binaries. check the shebang before reading a line,
-    // which may otherwise consume an entire binary with no newline.
-    if (!f || f.get() != '#' || f.get() != '!') {
+    struct stat st{};
+    if (::stat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) {
         return false;
     }
-    std::string first_line;
-    (void)std::getline(f, first_line);
-    // match the interpreter name, also after env, not any line that contains "cjsh".
-    std::istringstream words(first_line);
-    std::string interpreter;
-    (void)(words >> interpreter);
-    if (std::filesystem::path(interpreter).filename() == "env") {
-        while (words >> interpreter && !interpreter.empty() && interpreter.front() == '-') {
+
+    const std::string_view base = std::string_view(path).substr(last_slash + 1);
+    const bool is_cjsh_ext = base.size() > 5 && base[base.size() - 5] == '.' &&
+                             (base[base.size() - 4] == 'c' || base[base.size() - 4] == 'C') &&
+                             (base[base.size() - 3] == 'j' || base[base.size() - 3] == 'J') &&
+                             (base[base.size() - 2] == 's' || base[base.size() - 2] == 'S') &&
+                             (base[base.size() - 1] == 'h' || base[base.size() - 1] == 'H');
+    if (is_cjsh_ext) {
+        return access(path.c_str(), R_OK) == 0;
+    }
+
+    if (st.st_size < 2) {
+        return false;
+    }
+
+#if defined(__APPLE__)
+    const auto mtime_sec = st.st_mtimespec.tv_sec;
+    const auto mtime_nsec = st.st_mtimespec.tv_nsec;
+    const auto ctime_sec = st.st_ctimespec.tv_sec;
+    const auto ctime_nsec = st.st_ctimespec.tv_nsec;
+#else
+    const auto mtime_sec = st.st_mtim.tv_sec;
+    const auto mtime_nsec = st.st_mtim.tv_nsec;
+    const auto ctime_sec = st.st_ctim.tv_sec;
+    const auto ctime_nsec = st.st_ctim.tv_nsec;
+#endif
+
+    // Cache recent shebang inspections keyed by stat identity to avoid re-reading binaries.
+    struct ShebangCacheEntry {
+        std::string path;
+        dev_t dev = 0;
+        ino_t ino = 0;
+        off_t size = 0;
+        time_t mtime_s = 0;
+        long mtime_ns = 0;
+        time_t ctime_s = 0;
+        long ctime_ns = 0;
+        bool is_cjsh = false;
+    };
+    static constexpr size_t kCacheSize = 8;
+    static std::array<ShebangCacheEntry, kCacheSize> cache;
+    static size_t next_slot = 0;
+
+    for (const auto& entry : cache) {
+        if (entry.dev == st.st_dev && entry.ino == st.st_ino && entry.size == st.st_size &&
+            entry.mtime_s == mtime_sec && entry.mtime_ns == mtime_nsec &&
+            entry.ctime_s == ctime_sec && entry.ctime_ns == ctime_nsec && entry.path == path) {
+            return entry.is_cjsh ? (access(path.c_str(), R_OK) == 0) : false;
         }
     }
-    return std::filesystem::path(interpreter).filename() == "cjsh";
+
+    const int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0) {
+        return false;
+    }
+    char header[512];
+    ssize_t nread = 0;
+    do {
+        nread = read(fd, header, sizeof(header));
+    } while (nread < 0 && errno == EINTR);
+
+    bool is_cjsh = false;
+    if (nread >= 2 && header[0] == '#' && header[1] == '!') {
+        std::string_view line(header + 2, static_cast<size_t>(nread - 2));
+        std::string long_line;
+        size_t newline = line.find('\n');
+        if (newline != std::string_view::npos) {
+            line = line.substr(0, newline);
+        } else if (static_cast<size_t>(nread) == sizeof(header)) {
+            long_line.assign(line);
+            char chunk[512];
+            for (;;) {
+                ssize_t more = 0;
+                do {
+                    more = read(fd, chunk, sizeof(chunk));
+                } while (more < 0 && errno == EINTR);
+                if (more <= 0) {
+                    break;
+                }
+                const std::string_view piece(chunk, static_cast<size_t>(more));
+                newline = piece.find('\n');
+                if (newline != std::string_view::npos) {
+                    long_line.append(piece.substr(0, newline));
+                    break;
+                }
+                long_line.append(piece);
+            }
+            line = long_line;
+        }
+        cjsh_filesystem::safe_close(fd);
+        auto next_word = [&](size_t& pos) -> std::string_view {
+            while (pos < line.size() && std::isspace(static_cast<unsigned char>(line[pos])) != 0) {
+                ++pos;
+            }
+            const size_t start = pos;
+            while (pos < line.size() && std::isspace(static_cast<unsigned char>(line[pos])) == 0) {
+                ++pos;
+            }
+            return line.substr(start, pos - start);
+        };
+        auto basename_of = [](std::string_view token) -> std::string_view {
+            const size_t slash = token.rfind('/');
+            return slash == std::string_view::npos ? token : token.substr(slash + 1);
+        };
+        size_t pos = 0;
+        std::string_view interpreter = next_word(pos);
+        if (basename_of(interpreter) == "env") {
+            while (true) {
+                const std::string_view candidate = next_word(pos);
+                if (candidate.empty()) {
+                    interpreter = {};
+                    break;
+                }
+                if (candidate.front() != '-') {
+                    interpreter = candidate;
+                    break;
+                }
+            }
+        }
+        is_cjsh = basename_of(interpreter) == "cjsh";
+    } else {
+        cjsh_filesystem::safe_close(fd);
+    }
+
+    cache[next_slot] = ShebangCacheEntry{path,       st.st_dev, st.st_ino,  st.st_size, mtime_sec,
+                                         mtime_nsec, ctime_sec, ctime_nsec, is_cjsh};
+    next_slot = (next_slot + 1) % kCacheSize;
+    return is_cjsh;
 }
 
 // wire arithmetic reads and writes to live variable scope. assignments update an

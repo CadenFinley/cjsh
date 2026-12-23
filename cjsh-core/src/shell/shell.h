@@ -118,6 +118,7 @@ class Shell {
     Shell();
     ~Shell();
     void run_exit_handlers(int status);
+    bool has_active_exit_handlers() const;
     int execute(const std::string& script, bool skip_validation = false);
     // Run each complete command of the script in turn. The syntax tree decides
     // where each one ends.

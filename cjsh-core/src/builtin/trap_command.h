@@ -37,6 +37,8 @@ class Shell;
 void trap_manager_execute_trap(int signal);
 
 bool trap_manager_has_trap(int signal);
+bool trap_manager_has_active_exit_trap_for_current_pid();
+bool trap_manager_has_active_err_trap();
 
 void trap_manager_initialize();
 

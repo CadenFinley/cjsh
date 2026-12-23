@@ -53,6 +53,7 @@
 #include <atomic>
 #include <cerrno>
 #include <chrono>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -86,6 +87,7 @@
 #include "signal_handler.h"
 #include "string_utils.h"
 #include "suggestion_utils.h"
+#include "trap_command.h"
 #include "wait_status_utils.h"
 
 // execute prepared commands and pipelines in the appropriate process context.
@@ -158,58 +160,133 @@ pid_t fork_command_child(bool background = false) {
 }
 
 #if defined(__APPLE__) || defined(__linux__)
-pid_t spawn_external_command_with_fds(const std::vector<std::string>& args, const std::string& path,
-                                      int stdin_fd, int stdout_fd) {
-    read_command_flush_buffer();
-    auto argv = cjsh_env::build_exec_argv(args);
-    posix_spawnattr_t attributes;
-    if (posix_spawnattr_init(&attributes) != 0) {
-        return -1;
-    }
-    posix_spawn_file_actions_t file_actions;
-    const bool use_file_actions = (stdin_fd >= 0 || stdout_fd >= 0);
-    if (use_file_actions && posix_spawn_file_actions_init(&file_actions) != 0) {
-        (void)posix_spawnattr_destroy(&attributes);
-        return -1;
-    }
-
-    bool actions_ok = true;
-    if (use_file_actions) {
-        if (stdin_fd >= 0 &&
-            posix_spawn_file_actions_adddup2(&file_actions, stdin_fd, STDIN_FILENO) != 0) {
-            actions_ok = false;
-        }
-        if (actions_ok && stdout_fd >= 0 &&
-            posix_spawn_file_actions_adddup2(&file_actions, stdout_fd, STDOUT_FILENO) != 0) {
-            actions_ok = false;
-        }
-    }
-
-    sigset_t mask;
-    (void)sigemptyset(&mask);
-    const auto defaults = SignalHandler::child_default_signals();
-    pid_t pid = -1;
-    // macOS and glibc 2.24 or later report exec errors to the caller, and musl does too.
-    // On an error, the fork path handles script fallback and diagnostics.
-    if (!actions_ok || posix_spawnattr_setsigmask(&attributes, &mask) != 0 ||
-        posix_spawnattr_setsigdefault(&attributes, &defaults) != 0 ||
-        posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF) !=
-            0 ||
-        posix_spawn(&pid, path.c_str(), use_file_actions ? &file_actions : nullptr, &attributes,
-                    argv.data(), environ) != 0) {
-        pid = -1;
-    }
-    if (use_file_actions) {
-        (void)posix_spawn_file_actions_destroy(&file_actions);
-    }
-    (void)posix_spawnattr_destroy(&attributes);
-    return pid;
-}
-
 pid_t spawn_external_command(const std::vector<std::string>& args, const std::string& path) {
-    return spawn_external_command_with_fds(args, path, -1, -1);
+    return exec_internal::spawn_external_command_with_actions(args, path, -1, -1, {});
 }
 #endif
+
+bool can_tail_exec_external(bool monitor_mode, const std::string& cached_exec_path,
+                            const std::vector<std::pair<std::string, std::string>>& env_assignments,
+                            bool has_output_pty, bool has_proc_subs) {
+    if (monitor_mode || config::interactive_mode || config::force_interactive ||
+        cached_exec_path.empty() || has_output_pty || has_proc_subs ||
+        SignalHandler::owns_substitution_group() ||
+        SignalHandler::has_pending_termination_signal() ||
+        (SignalHandler::startup_interrupted() && !SignalHandler::executing_trap()) ||
+        shell == nullptr || shell->has_active_exit_handlers() ||
+        trap_manager_has_active_err_trap()) {
+        return false;
+    }
+    return std::all_of(env_assignments.begin(), env_assignments.end(),
+                       [](const auto& assignment) { return assignment.first != "PATH"; });
+}
+
+bool is_simple_echo_option(std::string_view option) {
+    if (option.size() <= 1 || option[0] != '-') {
+        return false;
+    }
+    for (size_t i = 1; i < option.size(); ++i) {
+        const char flag = option[i];
+        if (flag != 'n' && flag != 'e' && flag != 'E') {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool try_format_inline_pipeline_echo(const std::vector<std::string>& args, std::string& payload) {
+    constexpr size_t kMaxInlinePipeBytes = 4096;
+    if (args.empty() || args[0] != "echo") {
+        return false;
+    }
+    static const std::string kPosixlyCorrect = "POSIXLY_CORRECT";
+    if (cjsh_env::shell_variable_is_set(kPosixlyCorrect)) {
+        return false;
+    }
+    if (args.size() == 2 && (args[1] == "--help" || args[1] == "-h")) {
+        return false;
+    }
+
+    bool append_newline = true;
+    bool interpret_escapes = false;
+    size_t arg_idx = 1;
+    while (arg_idx < args.size() && is_simple_echo_option(args[arg_idx])) {
+        for (size_t i = 1; i < args[arg_idx].size(); ++i) {
+            const char flag = args[arg_idx][i];
+            if (flag == 'n') {
+                append_newline = false;
+            } else if (flag == 'e') {
+                interpret_escapes = true;
+            } else if (flag == 'E') {
+                interpret_escapes = false;
+            }
+        }
+        ++arg_idx;
+    }
+    if (interpret_escapes) {
+        return false;
+    }
+
+    size_t total = append_newline ? 1 : 0;
+    for (size_t i = arg_idx; i < args.size(); ++i) {
+        if (i > arg_idx) {
+            ++total;
+        }
+        total += args[i].size();
+        if (total > kMaxInlinePipeBytes) {
+            return false;
+        }
+    }
+
+    payload.clear();
+    payload.reserve(total);
+    for (size_t i = arg_idx; i < args.size(); ++i) {
+        if (i > arg_idx) {
+            payload.push_back(' ');
+        }
+        payload.append(args[i]);
+    }
+    if (append_newline) {
+        payload.push_back('\n');
+    }
+    return true;
+}
+
+bool try_write_inline_pipe_stage(int write_fd, std::string_view payload) {
+    if (write_fd < 0) {
+        return false;
+    }
+    if (payload.empty()) {
+        return true;
+    }
+    const int original_flags = fcntl(write_fd, F_GETFL);
+    if (original_flags < 0 || fcntl(write_fd, F_SETFL, original_flags | O_NONBLOCK) < 0) {
+        return false;
+    }
+    size_t written = 0;
+    bool ok = true;
+    while (written < payload.size()) {
+        const ssize_t count = write(write_fd, payload.data() + written, payload.size() - written);
+        if (count > 0) {
+            written += static_cast<size_t>(count);
+            continue;
+        }
+        if (count < 0 && errno == EINTR) {
+            continue;
+        }
+        ok = false;
+        break;
+    }
+    if (!ok) {
+        (void)fcntl(write_fd, F_SETFL, original_flags);
+        if (written == 0) {
+            return false;
+        }
+        // Finish writing remaining bytes if part of the payload already entered the pipe.
+        return cjsh_filesystem::write_all(write_fd, payload.substr(written)).is_ok();
+    }
+    return true;
+}
 
 int set_process_group(pid_t pid, pid_t pgid) {
     // parent and child both establish the job's group. on macOS their concurrent
@@ -1174,6 +1251,242 @@ void apply_child_redirections(const Command& command) {
 
 namespace exec_internal {
 
+#if defined(__APPLE__) || defined(__linux__)
+pid_t spawn_external_command_with_actions(
+    const std::vector<std::string>& args, const std::string& path, int stdin_fd, int stdout_fd,
+    const std::vector<CommandRedirection>& redirections,
+    const std::vector<std::array<int, 2>>* forbidden_dup_pipes, bool separate_process_group) {
+    const bool noclobber = shell && shell->get_shell_option(ShellOption::Noclobber);
+    std::vector<std::pair<int, bool>> fd_state;
+    const auto set_fd_state = [&](int fd, bool open_state) {
+        for (auto& entry : fd_state) {
+            if (entry.first == fd) {
+                entry.second = open_state;
+                return;
+            }
+        }
+        fd_state.emplace_back(fd, open_state);
+    };
+    const auto find_fd_state = [&](int fd) -> std::optional<bool> {
+        for (const auto& entry : fd_state) {
+            if (entry.first == fd) {
+                return entry.second;
+            }
+        }
+        return std::nullopt;
+    };
+    const auto is_forbidden_pipe_fd = [&](int fd) -> bool {
+        if (forbidden_dup_pipes == nullptr || find_fd_state(fd).has_value()) {
+            return false;
+        }
+        return std::any_of(
+            forbidden_dup_pipes->begin(), forbidden_dup_pipes->end(),
+            [fd](const auto& pipe_ends) { return fd == pipe_ends[0] || fd == pipe_ends[1]; });
+    };
+    const auto is_fd_open_now = [&](int fd) -> bool {
+        if (const auto tracked = find_fd_state(fd)) {
+            return *tracked;
+        }
+        return fcntl(fd, F_GETFD) >= 0;
+    };
+
+    if (stdin_fd >= 0) {
+        set_fd_state(STDIN_FILENO, true);
+    }
+    if (stdout_fd >= 0) {
+        set_fd_state(STDOUT_FILENO, true);
+    }
+
+    struct PlannedAction {
+        enum class Kind : std::uint8_t {
+            Open,
+            Dup2,
+            Close
+        };
+        Kind kind = Kind::Open;
+        int fd = -1;
+        int target_fd = -1;
+        int open_flags = 0;
+        const char* path = nullptr;
+    };
+    std::vector<PlannedAction> planned;
+    if (!redirections.empty()) {
+        planned.reserve(redirections.size() + 1);
+    }
+    for (const auto& redirection : redirections) {
+        switch (redirection.type) {
+            case CommandRedirectionType::Input:
+                if (redirection.value.empty()) {
+                    return -1;
+                }
+                planned.push_back({PlannedAction::Kind::Open, STDIN_FILENO, -1, O_RDONLY,
+                                   redirection.value.c_str()});
+                set_fd_state(STDIN_FILENO, true);
+                break;
+            case CommandRedirectionType::FdInput:
+                if (redirection.fd < 0 || redirection.value.empty()) {
+                    return -1;
+                }
+                planned.push_back({PlannedAction::Kind::Open, redirection.fd, -1, O_RDONLY,
+                                   redirection.value.c_str()});
+                set_fd_state(redirection.fd, true);
+                break;
+            case CommandRedirectionType::Output:
+                if (noclobber || redirection.value.empty()) {
+                    return -1;
+                }
+                planned.push_back({PlannedAction::Kind::Open, STDOUT_FILENO, -1,
+                                   O_WRONLY | O_CREAT | O_TRUNC, redirection.value.c_str()});
+                set_fd_state(STDOUT_FILENO, true);
+                break;
+            case CommandRedirectionType::StderrOutput:
+                if (noclobber || redirection.value.empty()) {
+                    return -1;
+                }
+                planned.push_back({PlannedAction::Kind::Open, STDERR_FILENO, -1,
+                                   O_WRONLY | O_CREAT | O_TRUNC, redirection.value.c_str()});
+                set_fd_state(STDERR_FILENO, true);
+                break;
+            case CommandRedirectionType::FdOutput:
+                if (noclobber || redirection.fd < 0 || redirection.value.empty()) {
+                    return -1;
+                }
+                planned.push_back({PlannedAction::Kind::Open, redirection.fd, -1,
+                                   O_WRONLY | O_CREAT | O_TRUNC, redirection.value.c_str()});
+                set_fd_state(redirection.fd, true);
+                break;
+            case CommandRedirectionType::ForceOutput: {
+                if (redirection.value.empty()) {
+                    return -1;
+                }
+                const int target_fd = redirection.fd >= 0 ? redirection.fd : STDOUT_FILENO;
+                planned.push_back({PlannedAction::Kind::Open, target_fd, -1,
+                                   O_WRONLY | O_CREAT | O_TRUNC, redirection.value.c_str()});
+                set_fd_state(target_fd, true);
+                break;
+            }
+            case CommandRedirectionType::Append: {
+                if (redirection.value.empty()) {
+                    return -1;
+                }
+                const int target_fd = redirection.fd >= 0 ? redirection.fd : STDOUT_FILENO;
+                planned.push_back({PlannedAction::Kind::Open, target_fd, -1,
+                                   O_WRONLY | O_CREAT | O_APPEND, redirection.value.c_str()});
+                set_fd_state(target_fd, true);
+                break;
+            }
+            case CommandRedirectionType::ReadWrite:
+                if (redirection.fd < 0 || redirection.value.empty()) {
+                    return -1;
+                }
+                planned.push_back({PlannedAction::Kind::Open, redirection.fd, -1, O_RDWR | O_CREAT,
+                                   redirection.value.c_str()});
+                set_fd_state(redirection.fd, true);
+                break;
+            case CommandRedirectionType::BothOutput:
+                if (noclobber || redirection.value.empty()) {
+                    return -1;
+                }
+                planned.push_back({PlannedAction::Kind::Open, STDOUT_FILENO, -1,
+                                   O_WRONLY | O_CREAT | O_TRUNC, redirection.value.c_str()});
+                planned.push_back(
+                    {PlannedAction::Kind::Dup2, STDERR_FILENO, STDOUT_FILENO, 0, nullptr});
+                set_fd_state(STDOUT_FILENO, true);
+                set_fd_state(STDERR_FILENO, true);
+                break;
+            case CommandRedirectionType::Duplicate:
+                if (redirection.fd < 0 || redirection.target_fd < 0 ||
+                    redirection.fd == redirection.target_fd ||
+                    is_forbidden_pipe_fd(redirection.target_fd) ||
+                    !is_fd_open_now(redirection.target_fd)) {
+                    return -1;
+                }
+                planned.push_back(
+                    {PlannedAction::Kind::Dup2, redirection.fd, redirection.target_fd, 0, nullptr});
+                set_fd_state(redirection.fd, true);
+                break;
+            case CommandRedirectionType::Close:
+                if (redirection.fd < 0) {
+                    return -1;
+                }
+                if (is_fd_open_now(redirection.fd) && !is_forbidden_pipe_fd(redirection.fd)) {
+                    planned.push_back({PlannedAction::Kind::Close, redirection.fd, -1, 0, nullptr});
+                }
+                set_fd_state(redirection.fd, false);
+                break;
+            case CommandRedirectionType::HereDoc:
+            case CommandRedirectionType::HereString:
+                return -1;
+        }
+    }
+
+    read_command_flush_buffer();
+    auto argv = cjsh_env::build_exec_argv(args);
+    posix_spawnattr_t attributes;
+    if (posix_spawnattr_init(&attributes) != 0) {
+        return -1;
+    }
+    posix_spawn_file_actions_t file_actions;
+    const bool use_file_actions = (stdin_fd >= 0 || stdout_fd >= 0 || !planned.empty());
+    if (use_file_actions && posix_spawn_file_actions_init(&file_actions) != 0) {
+        (void)posix_spawnattr_destroy(&attributes);
+        return -1;
+    }
+
+    bool actions_ok = true;
+    if (use_file_actions) {
+        if (stdin_fd >= 0 &&
+            posix_spawn_file_actions_adddup2(&file_actions, stdin_fd, STDIN_FILENO) != 0) {
+            actions_ok = false;
+        }
+        if (actions_ok && stdout_fd >= 0 &&
+            posix_spawn_file_actions_adddup2(&file_actions, stdout_fd, STDOUT_FILENO) != 0) {
+            actions_ok = false;
+        }
+        for (const auto& action : planned) {
+            if (!actions_ok) {
+                break;
+            }
+            if (action.kind == PlannedAction::Kind::Open) {
+                actions_ok = posix_spawn_file_actions_addopen(&file_actions, action.fd, action.path,
+                                                              action.open_flags, 0666) == 0;
+            } else if (action.kind == PlannedAction::Kind::Dup2) {
+                actions_ok = posix_spawn_file_actions_adddup2(&file_actions, action.target_fd,
+                                                              action.fd) == 0;
+            } else {
+                actions_ok = posix_spawn_file_actions_addclose(&file_actions, action.fd) == 0;
+            }
+        }
+    }
+
+    sigset_t mask;
+    (void)sigemptyset(&mask);
+    const auto defaults = SignalHandler::child_default_signals();
+    short spawn_flags = POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF;
+    if (separate_process_group) {
+        spawn_flags |= POSIX_SPAWN_SETPGROUP;
+        if (posix_spawnattr_setpgroup(&attributes, 0) != 0) {
+            actions_ok = false;
+        }
+    }
+    pid_t pid = -1;
+    // macOS and glibc 2.24 or later report exec errors to the caller, and musl does too.
+    // On an error, the fork path handles script fallback and diagnostics.
+    if (!actions_ok || posix_spawnattr_setsigmask(&attributes, &mask) != 0 ||
+        posix_spawnattr_setsigdefault(&attributes, &defaults) != 0 ||
+        posix_spawnattr_setflags(&attributes, spawn_flags) != 0 ||
+        posix_spawn(&pid, path.c_str(), use_file_actions ? &file_actions : nullptr, &attributes,
+                    argv.data(), environ) != 0) {
+        pid = -1;
+    }
+    if (use_file_actions) {
+        (void)posix_spawn_file_actions_destroy(&file_actions);
+    }
+    (void)posix_spawnattr_destroy(&attributes);
+    return pid;
+}
+#endif
+
 int extract_exit_code(int status) {
     return wait_status_utils::to_exit_code(status, 1);
 }
@@ -1454,6 +1767,14 @@ int Exec::execute_prepared_command_sync(cjsh_env::PreparedCommand command) {
         return *handler_exit_code;
     }
 
+    if (command.tail_exec && !is_builtin &&
+        can_tail_exec_external(monitor_mode, cached_exec_path, env_assignments, false, false)) {
+        flush_standard_streams_before_fork();
+        cjsh_env::apply_env_assignments(env_assignments);
+        reset_child_signals();
+        exec_external_child(cmd_args_value, cached_exec_path.c_str());
+    }
+
     auto launch_barrier = make_launch_barrier(monitor_mode && shell_is_interactive, shell_terminal);
 
     pid_t pid = -1;
@@ -1461,7 +1782,8 @@ int Exec::execute_prepared_command_sync(cjsh_env::PreparedCommand command) {
     // Substitutions use the fork path to manage process groups and relay signals.
     if (!monitor_mode && !shell_is_interactive && !is_builtin && env_assignments.empty() &&
         !cached_exec_path.empty() && !SignalHandler::in_substitution() &&
-        (!config::script_extension_interpreter_enabled || config::is_posix_mode())) {
+        !script_dispatch::build_extension_interpreter_args(cmd_args_value, cached_exec_path.c_str())
+             .has_value()) {
         pid = spawn_external_command(cmd_args_value, cached_exec_path);
     }
 #endif
@@ -1490,7 +1812,85 @@ int Exec::execute_prepared_command_sync(cjsh_env::PreparedCommand command) {
     }
 
     cjsh_filesystem::safe_close(launch_barrier[0]);
-    if (monitor_mode && set_process_group(pid, pid) < 0) {
+    const bool is_interactive =
+        shell_is_interactive || config::interactive_mode || config::force_interactive;
+    if (!monitor_mode && !is_interactive) {
+        ForegroundWait foreground_wait;
+        cjsh_filesystem::safe_close(launch_barrier[1]);
+        last_foreground_sigint = false;
+        const int foreground_job_id = -pid;
+        auto fg_job = make_single_process_job(pid, args[0], false, false, false, false);
+        {
+            std::lock_guard<std::mutex> lock(jobs_mutex);
+            jobs.emplace(foreground_job_id, fg_job);
+        }
+        const auto process_wait_signals = [&] {
+            if (shell) {
+                (void)shell->process_pending_signals(false);
+            } else if (auto* signal_handler = SignalHandler::instance()) {
+                (void)signal_handler->process_pending_signals(this, false);
+            }
+        };
+        const auto interrupted_exit = [&] {
+            const int code = SignalHandler::termination_signal() != 0
+                                 ? 128 + SignalHandler::termination_signal()
+                                 : 0;
+            last_exit_code = code;
+            set_last_pipeline_statuses({code});
+            return code;
+        };
+        process_wait_signals();
+        if (cjsh_env::exit_requested()) {
+            return interrupted_exit();
+        }
+        int status = 0;
+        pid_t wpid = 0;
+        const auto check_reaped = [&]() -> bool {
+            std::lock_guard<std::mutex> lock(jobs_mutex);
+            if (!fg_job->completed()) {
+                return false;
+            }
+            status = fg_job->last_status;
+            wpid = pid;
+            return true;
+        };
+        if (!check_reaped()) {
+            wpid = waitpid(pid, &status, 0);
+            while (wpid == -1 && errno == EINTR) {
+                process_wait_signals();
+                if (cjsh_env::exit_requested()) {
+                    return interrupted_exit();
+                }
+                if (check_reaped()) {
+                    break;
+                }
+                wpid = waitpid(pid, &status, 0);
+            }
+            if (wpid == -1 && errno == ECHILD) {
+                (void)check_reaped();
+            }
+        }
+        remove_job(foreground_job_id);
+        if (wpid > 0) {
+            if (WIFSIGNALED(status) && WTERMSIG(status) == SIGINT) {
+                SignalHandler::note_startup_interrupt();
+            }
+            ForegroundWait::child_finished(status);
+            last_foreground_sigint = WIFSIGNALED(status) && WTERMSIG(status) == SIGINT;
+        }
+        const int exit_code = (wpid == -1) ? EX_OSERR : extract_exit_code(status);
+        if (wpid == -1) {
+            set_error(ErrorType::RUNTIME_ERROR, "waitpid",
+                      "failed to wait for child process: " + std::string(strerror(errno)));
+        } else {
+            set_error_from_wait_status(args[0], status);
+        }
+        last_exit_code = exit_code;
+        set_last_pipeline_statuses({exit_code});
+        return exit_code;
+    }
+
+    if (set_process_group(pid, pid) < 0) {
         warn_parent_setpgid_failure();
     }
 
@@ -1707,18 +2107,31 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
             output_pty = create_output_pty(shell_terminal);
         }
 
+        if (cmd.tail_exec && !pipeline_negated && !commands.back().background &&
+            !cmd.auto_background_on_stop &&
+            can_tail_exec_external(monitor_mode, cached_exec_path, env_assignments,
+                                   output_pty.has_value(), !cmd.process_substitutions.empty())) {
+            flush_standard_streams_before_fork();
+            if (has_temporary_env) {
+                cjsh_env::apply_env_assignments(env_assignments);
+            }
+            apply_child_redirections(cmd);
+            reset_child_signals();
+            exec_external_child(cmd.args, cached_exec_path.c_str());
+        }
+
         auto launch_barrier =
             make_launch_barrier(monitor_mode && shell_is_interactive, shell_terminal);
 
         pid_t pid = -1;
 #if defined(__APPLE__) || defined(__linux__)
         if (!monitor_mode && !shell_is_interactive && !commands.back().background &&
-            !has_temporary_env && cmd.redirection_order.empty() &&
-            cmd.process_substitutions.empty() && !output_pty.has_value() &&
+            !has_temporary_env && cmd.process_substitutions.empty() && !output_pty.has_value() &&
             !cached_exec_path.empty() && !SignalHandler::in_substitution() &&
             !script_dispatch::build_extension_interpreter_args(cmd.args, cached_exec_path.c_str())
                  .has_value()) {
-            pid = spawn_external_command(cmd.args, cached_exec_path);
+            pid = exec_internal::spawn_external_command_with_actions(cmd.args, cached_exec_path, -1,
+                                                                     -1, cmd.redirection_order);
         }
 #endif
         if (pid < 0) {
@@ -1760,12 +2173,12 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
             // signal cleanup, without signaling the caller's process group.
             // negative keys keep this private record out of background job numbering.
             const int foreground_job_id = -pid;
+            auto fg_job =
+                make_single_process_job(pid, cmd.args[0], false, cmd.auto_background_on_stop,
+                                        cmd.auto_background_on_stop_silent, false);
             {
                 std::lock_guard<std::mutex> lock(jobs_mutex);
-                jobs.emplace(
-                    foreground_job_id,
-                    make_single_process_job(pid, cmd.args[0], false, cmd.auto_background_on_stop,
-                                            cmd.auto_background_on_stop_silent, false));
+                jobs.emplace(foreground_job_id, fg_job);
             }
             const auto process_wait_signals = [&] {
                 if (shell) {
@@ -1788,13 +2201,31 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
             }
             int status = 0;
             const int wait_options = cmd.auto_background_on_stop ? WUNTRACED : 0;
-            pid_t wpid = waitpid(pid, &status, wait_options);
-            while (wpid == -1 && errno == EINTR) {
-                process_wait_signals();
-                if (cjsh_env::exit_requested()) {
-                    return interrupted_exit();
+            pid_t wpid = 0;
+            const auto check_reaped = [&]() -> bool {
+                std::lock_guard<std::mutex> lock(jobs_mutex);
+                if (!fg_job->completed()) {
+                    return false;
                 }
+                status = fg_job->last_status;
+                wpid = pid;
+                return true;
+            };
+            if (!check_reaped()) {
                 wpid = waitpid(pid, &status, wait_options);
+                while (wpid == -1 && errno == EINTR) {
+                    process_wait_signals();
+                    if (cjsh_env::exit_requested()) {
+                        return interrupted_exit();
+                    }
+                    if (check_reaped()) {
+                        break;
+                    }
+                    wpid = waitpid(pid, &status, wait_options);
+                }
+                if (wpid == -1 && errno == ECHILD) {
+                    (void)check_reaped();
+                }
             }
             remove_job(foreground_job_id);
             const bool child_stopped = wpid > 0 && WIFSTOPPED(status);
@@ -1877,6 +2308,8 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
         return finalize_exit(raw_exit);
     }
     std::vector<pid_t> pids;
+    std::vector<pid_t> stage_pids(commands.size(), -1);
+    std::vector<int> stage_statuses(commands.size(), 0);
     pid_t pgid = 0;
 
     // allocate the whole pipe topology before forking stages. every child inherits
@@ -1911,6 +2344,11 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
     auto launch_barrier = make_launch_barrier(
         monitor_mode && !commands.back().background && shell_is_interactive, shell_terminal);
     const PipelineDescriptors pipeline_descriptors{pipes, launch_barrier, output_pty};
+    const bool is_interactive =
+        shell_is_interactive || config::interactive_mode || config::force_interactive;
+    const bool direct_nonmonitor_pipeline =
+        !monitor_mode && !is_interactive && !commands.back().background &&
+        !commands.back().auto_background_on_stop && !output_pty.has_value();
 
     const auto fail_pipeline = [&](int status) {
         pipeline_descriptors.close_pipes();
@@ -1946,12 +2384,30 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                 cmd.process_substitutions.clear();
             }
 
+            if (direct_nonmonitor_pipeline && !shell_is_interactive && i == 0 &&
+                commands.size() >= 2 && !cmd.prepare_in_child && !cmd.tree_action &&
+                cmd.redirection_order.empty() && cmd.process_substitutions.empty() &&
+                cmd.assignment_word_count == 0 && !cmd.args.empty() && cmd.args[0] == "echo" &&
+                !SignalHandler::in_substitution() &&
+                (!shell || !shell->get_shell_option(ShellOption::Xtrace))) {
+                ShellScriptInterpreter* interpreter = shell ? shell->get_interpreter() : nullptr;
+                const bool is_function =
+                    interpreter != nullptr && interpreter->resolves_to_function("echo");
+                std::string payload;
+                if (!is_function && try_format_inline_pipeline_echo(cmd.args, payload) &&
+                    try_write_inline_pipe_stage(pipes[0][1], payload)) {
+                    cjsh_filesystem::safe_close(std::exchange(pipes[0][1], -1));
+                    stage_statuses[0] = 0;
+                    continue;
+                }
+            }
+
             pid_t pid = -1;
 #if defined(__APPLE__) || defined(__linux__)
             if (!monitor_mode && !shell_is_interactive && !commands.back().background &&
                 !output_pty.has_value() && !cmd.prepare_in_child && !cmd.tree_action &&
-                cmd.redirection_order.empty() && !cmd.args.empty() &&
-                cmd.assignment_word_count == 0 && !SignalHandler::in_substitution()) {
+                !cmd.args.empty() && cmd.assignment_word_count == 0 &&
+                !SignalHandler::in_substitution()) {
                 ShellScriptInterpreter* interpreter = shell ? shell->get_interpreter() : nullptr;
                 const bool is_function =
                     interpreter != nullptr && interpreter->resolves_to_function(cmd.args[0]);
@@ -1963,8 +2419,9 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                              .has_value()) {
                         const int stage_stdin = (i > 0) ? pipes[i - 1][0] : -1;
                         const int stage_stdout = (i + 1 < commands.size()) ? pipes[i][1] : -1;
-                        pid = spawn_external_command_with_fds(cmd.args, plan.cached_exec_path,
-                                                              stage_stdin, stage_stdout);
+                        pid = exec_internal::spawn_external_command_with_actions(
+                            cmd.args, plan.cached_exec_path, stage_stdin, stage_stdout,
+                            cmd.redirection_order, &pipes);
                     }
                 }
             }
@@ -2106,7 +2563,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                 }
             }
 
-            if (i == 0) {
+            if (pgid == 0) {
                 pgid = pid;
             }
 
@@ -2119,6 +2576,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
             }
 
             pids.push_back(pid);
+            stage_pids[i] = pid;
         }
 
         pipeline_descriptors.close_pipes();
@@ -2136,6 +2594,121 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                   "Error executing pipeline: " + std::string(e.what()));
         print_last_error();
         return fail_pipeline(1);
+    }
+
+    if (direct_nonmonitor_pipeline) {
+        cjsh_filesystem::safe_close(std::exchange(launch_barrier[1], -1));
+        last_foreground_sigint = false;
+        const std::string job_name =
+            commands[0].args.empty() ? commands[0].original_text : commands[0].args.front();
+        int last_stage_wait_status = 0;
+        bool has_last_stage_wait_status = false;
+
+        if (!pids.empty()) {
+            ForegroundWait foreground_wait;
+            const int foreground_job_id = -pids.back();
+            auto fg_job = std::make_shared<Job>(0, pgid, pids, job_name, false, false);
+            {
+                std::lock_guard<std::mutex> lock(jobs_mutex);
+                jobs.emplace(foreground_job_id, fg_job);
+            }
+            const auto process_wait_signals = [&] {
+                if (shell) {
+                    (void)shell->process_pending_signals(false);
+                } else if (auto* signal_handler = SignalHandler::instance()) {
+                    (void)signal_handler->process_pending_signals(this, false);
+                }
+            };
+            const auto interrupted_exit = [&] {
+                cleanup_stage_substitutions(false);
+                const int code = SignalHandler::termination_signal() != 0
+                                     ? 128 + SignalHandler::termination_signal()
+                                     : 0;
+                set_last_pipeline_statuses({code});
+                return finalize_exit(code);
+            };
+            process_wait_signals();
+            if (cjsh_env::exit_requested()) {
+                return interrupted_exit();
+            }
+
+            size_t pid_idx = 0;
+            for (size_t idx = 0; idx < stage_pids.size(); ++idx) {
+                const pid_t child_pid = stage_pids[idx];
+                if (child_pid <= 0) {
+                    continue;
+                }
+                const size_t current_pid_idx = pid_idx++;
+                const auto check_reaped_stage = [&]() -> bool {
+                    std::lock_guard<std::mutex> lock(jobs_mutex);
+                    if (fg_job->remaining_pids.count(child_pid) != 0) {
+                        return false;
+                    }
+                    stage_statuses[idx] = fg_job->pipeline_statuses[current_pid_idx];
+                    if (idx + 1 == stage_pids.size()) {
+                        last_stage_wait_status = fg_job->last_status;
+                        has_last_stage_wait_status = true;
+                    }
+                    return true;
+                };
+                if (check_reaped_stage()) {
+                    continue;
+                }
+                int status = 0;
+                bool reaped_by_trap = false;
+                pid_t wpid = waitpid(child_pid, &status, 0);
+                while (wpid == -1 && errno == EINTR) {
+                    process_wait_signals();
+                    if (cjsh_env::exit_requested()) {
+                        return interrupted_exit();
+                    }
+                    if (check_reaped_stage()) {
+                        reaped_by_trap = true;
+                        break;
+                    }
+                    wpid = waitpid(child_pid, &status, 0);
+                }
+                if (reaped_by_trap) {
+                    continue;
+                }
+                if (wpid == child_pid) {
+                    {
+                        std::lock_guard<std::mutex> lock(jobs_mutex);
+                        (void)fg_job->remaining_pids.erase(child_pid);
+                    }
+                    if (WIFSIGNALED(status) && WTERMSIG(status) == SIGINT) {
+                        SignalHandler::note_startup_interrupt();
+                    }
+                    stage_statuses[idx] = extract_exit_code(status);
+                    if (idx + 1 == stage_pids.size()) {
+                        last_stage_wait_status = status;
+                        has_last_stage_wait_status = true;
+                    }
+                } else if (errno == ECHILD && check_reaped_stage()) {
+                    continue;
+                } else {
+                    if (errno != ECHILD) {
+                        set_error(
+                            ErrorType::RUNTIME_ERROR, "waitpid",
+                            "failed to wait for child process: " + std::string(strerror(errno)));
+                    }
+                    stage_statuses[idx] = EX_OSERR;
+                }
+            }
+            remove_job(foreground_job_id);
+            if (has_last_stage_wait_status) {
+                ForegroundWait::child_finished(last_stage_wait_status);
+                last_foreground_sigint = WIFSIGNALED(last_stage_wait_status) &&
+                                         WTERMSIG(last_stage_wait_status) == SIGINT;
+                set_error_from_wait_status(job_name, last_stage_wait_status);
+            }
+        }
+
+        cleanup_stage_substitutions(false);
+        set_last_pipeline_statuses(stage_statuses);
+        int raw_exit = stage_statuses.back();
+        raw_exit = apply_pipefail(raw_exit, stage_statuses);
+        return finalize_exit(raw_exit);
     }
 
     const std::string job_name =

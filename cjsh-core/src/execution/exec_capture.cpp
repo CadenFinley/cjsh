@@ -94,6 +94,7 @@ pid_t wait_for_substitution(pid_t pid, int* status) {
     ForegroundWait foreground_wait;
     SignalMask mask({SIGCHLD, SIGHUP, SIGTERM});
     int forwarded = 0;
+    long wait_ns = 100'000;
     for (;;) {
         if (const int signum = SignalHandler::pending_exit_signal();
             signum && signum != forwarded) {
@@ -110,8 +111,9 @@ pid_t wait_for_substitution(pid_t pid, int* status) {
         }
         // Unblock signals atomically with the wait. A child can close stdout before it exits.
         // Some forked shells use the default SIGCHLD disposition and need the timeout.
-        const timespec interval{0, 10'000'000};
+        const timespec interval{0, wait_ns};
         (void)pselect(0, nullptr, nullptr, nullptr, &interval, mask.previous_mask());
+        wait_ns = std::min(wait_ns * 2, 10'000'000L);
     }
 }
 
@@ -469,6 +471,93 @@ std::optional<CommandOutput> run_builtin_with_stdout_capture(const std::vector<s
     }
     cjsh_filesystem::safe_close(pipefd[0]);
     return result;
+}
+
+std::optional<CommandOutput> spawn_external_with_stdout_capture(
+    const std::vector<std::string>& args, const std::string& exec_path,
+    const std::vector<CommandRedirection>& redirections) {
+#if defined(__APPLE__) || defined(__linux__)
+    if (args.empty() || exec_path.empty() || SignalHandler::owns_substitution_group()) {
+        return std::nullopt;
+    }
+    const bool startup_cancellable = config::interactive_mode && cjsh_env::startup_active() &&
+                                     !SignalHandler::is_forked_child() &&
+                                     !SignalHandler::executing_trap();
+    if (startup_cancellable) {
+        return std::nullopt;
+    }
+
+    int pipefd[2];
+    if (cjsh_filesystem::create_pipe_cloexec(pipefd).is_error()) {
+        return std::nullopt;
+    }
+    // Keep capture pipe ends above stdio slots so redirections cannot collide with them.
+    for (int& fd : pipefd) {
+        if (fd <= STDERR_FILENO) {
+            const int moved = fcntl(fd, F_DUPFD_CLOEXEC, STDERR_FILENO + 1);
+            if (moved < 0) {
+                cjsh_filesystem::close_pipe(pipefd);
+                return std::nullopt;
+            }
+            cjsh_filesystem::safe_close(fd);
+            fd = moved;
+        }
+    }
+
+    const std::vector<std::array<int, 2>> forbidden_pipes{{{pipefd[0], pipefd[1]}}};
+    const bool private_group = shell && shell->get_shell_option(ShellOption::Monitor);
+    const pid_t pid = exec_internal::spawn_external_command_with_actions(
+        args, exec_path, -1, pipefd[1], redirections, &forbidden_pipes, private_group);
+    cjsh_filesystem::safe_close(pipefd[1]);
+    if (pid < 0) {
+        cjsh_filesystem::safe_close(pipefd[0]);
+        return std::nullopt;
+    }
+
+    if (shell) {
+        shell->mark_terminal_dirty();
+    }
+
+    CommandOutput result{"", -1, false, ""};
+    char buffer[4096];
+    pollfd input{pipefd[0], POLLIN, 0};
+    bool writers_closed = false;
+    while (SignalHandler::pending_exit_signal() == 0) {
+        if (!writers_closed) {
+            const int ready = poll(&input, 1, 100);
+            if (ready == 0 || (ready < 0 && errno == EINTR)) {
+                continue;
+            }
+            if (ready < 0) {
+                break;
+            }
+            writers_closed = (input.revents & POLLHUP) != 0;
+        }
+        const ssize_t bytes_read = read(pipefd[0], buffer, sizeof(buffer));
+        if (bytes_read == 0) {
+            break;
+        }
+        if (bytes_read > 0) {
+            result.output.append(buffer, static_cast<size_t>(bytes_read));
+        } else if (errno != EINTR || SignalHandler::pending_exit_signal() != 0) {
+            break;
+        }
+    }
+    cjsh_filesystem::safe_close(pipefd[0]);
+
+    int status = 0;
+    if (wait_for_substitution(pid, &status) == -1) {
+        return result;
+    }
+    result.exit_code = extract_exit_code(status);
+    result.success = (result.exit_code == 0);
+    return result;
+#else
+    (void)args;
+    (void)exec_path;
+    (void)redirections;
+    return std::nullopt;
+#endif
 }
 
 CommandOutput execute_with_stdout_capture(const std::function<int()>& child_executor,

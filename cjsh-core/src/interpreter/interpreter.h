@@ -245,6 +245,10 @@ class ShellScriptInterpreter {
     // Returns false, having run nothing, unless the body is provably free of side effects.
     bool try_inline_substitution(const syntax::List& body, std::string_view source,
                                  std::string& output, int& status);
+    // Spawn a simple external $(cmd ...) directly with posix_spawn and stdout capture.
+    // Returns false without running the command when the forked shell path is required.
+    bool try_spawn_substitution(const syntax::List& body, std::string_view source,
+                                std::string& output, int& status);
     // Expand word parts after begin without field splitting or pathname expansion.
     // Return false when the tree does not support a part.
     std::string expand_match_word(const syntax::Word& word, std::string_view source, bool pattern,
@@ -298,6 +302,7 @@ class ShellScriptInterpreter {
     PatternMatcher pattern_matcher;
     bool skip_validation_mode = false;
     bool run_next_subshell_in_place_ = false;
+    bool subshell_tail_exec_allowed_ = false;
     // True after run_tree_node ran a compound command other than a subshell. Its
     // commands applied errexit and the ERR trap, so the status does not again.
     bool tree_status_exempt = false;

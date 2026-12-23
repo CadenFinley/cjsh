@@ -302,6 +302,20 @@ void Shell::retake_terminal_after_failed_exec() const {
 
 // run shutdown code while the interpreter and terminal are still available.
 // preserve the order: native exit function, EXIT trap, then login logout file.
+bool Shell::has_active_exit_handlers() const {
+    if (exit_handlers_invoked) {
+        return false;
+    }
+    if (interpreter != nullptr && !config::minimal_mode && !config::secure_mode &&
+        !config::is_posix_mode() && interpreter->has_function("cjshexit")) {
+        return true;
+    }
+    if (trap_manager_has_active_exit_trap_for_current_pid()) {
+        return true;
+    }
+    return config::login_mode;
+}
+
 void Shell::run_exit_handlers(int status) {
     // an exit hook can launch a subshell. its inherited guard must prevent that
     // subshell from recursively invoking the same shutdown sequence.
