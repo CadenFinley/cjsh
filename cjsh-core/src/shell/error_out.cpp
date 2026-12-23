@@ -50,7 +50,6 @@ namespace {
 
 constexpr const char* kResetColor = "\x1b[0m";
 constexpr const char* kErrorLogEnvVar = "CJSH_ERROR_LOG";
-thread_local const ActiveLineScope* active_location = nullptr;
 
 std::string expand_log_path(const char* raw_path) {
     if (!raw_path || raw_path[0] == '\0') {
@@ -279,21 +278,11 @@ bool should_colorize_output() {
 
 }  // namespace
 
-ActiveLineScope::ActiveLineScope(size_t line, std::string_view source, size_t offset)
-    : previous_(active_location), line_(line), source_(source), offset_(offset) {
-    active_location = this;
-}
-
-ActiveLineScope::~ActiveLineScope() {
-    active_location = previous_;
-}
-
-size_t ActiveLineScope::current_line() {
-    return active_location ? active_location->line_ : 0;
-}
+// Active line tracking runs only on the main execution thread.
+const ActiveLineScope* ActiveLineScope::active_location_ = nullptr;
 
 size_t ActiveLineScope::line_at(std::string_view source, size_t offset) {
-    for (auto scope = active_location; scope; scope = scope->previous_) {
+    for (auto scope = active_location_; scope; scope = scope->previous_) {
         if (scope->source_.data() == source.data() && scope->offset_ <= offset) {
             const auto prefix = source.substr(scope->offset_, offset - scope->offset_);
             return scope->line_ +

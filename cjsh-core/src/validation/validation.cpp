@@ -212,39 +212,42 @@ class ControlKeywordScanner {
     std::vector<std::pair<size_t, std::string>> scan(const std::string& line) {
         std::vector<std::pair<size_t, std::string>> keywords;
         std::string source = sanitize_command_substitutions_for_validation(line);
-        size_t test_start = std::string::npos;
-        for_each_effective_char(
-            source, false, false, [&](size_t index, char, const QuoteState& state, size_t& next) {
-                if (state.in_quotes) {
-                    return IterationAction::Continue;
-                }
-                if (test_start != std::string::npos) {
-                    if (source.compare(index, 2, "]]") == 0) {
-                        std::fill(source.begin() + test_start, source.begin() + index + 2, ' ');
-                        test_start = std::string::npos;
+        if (source.find("[[") != std::string::npos || source.find("((") != std::string::npos) {
+            size_t test_start = std::string::npos;
+            for_each_effective_char(
+                source, false, false,
+                [&](size_t index, char, const QuoteState& state, size_t& next) {
+                    if (state.in_quotes) {
+                        return IterationAction::Continue;
+                    }
+                    if (test_start != std::string::npos) {
+                        if (source.compare(index, 2, "]]") == 0) {
+                            std::fill(source.begin() + test_start, source.begin() + index + 2, ' ');
+                            test_start = std::string::npos;
+                            next = index + 1;
+                        }
+                        return IterationAction::Continue;
+                    }
+                    if (source.compare(index, 2, "[[") == 0 &&
+                        parser_find_keyword_token(source, "[[", index) == index) {
+                        test_start = index;
                         next = index + 1;
+                        return IterationAction::Continue;
+                    }
+                    if (source.compare(index, 2, "((") == 0) {
+                        size_t start = 0;
+                        size_t end = 0;
+                        size_t after = 0;
+                        if (parser_find_balanced_double_parens(source, index, start, end, after)) {
+                            std::fill(source.begin() + index, source.begin() + after, ' ');
+                            next = after - 1;
+                        }
                     }
                     return IterationAction::Continue;
-                }
-                if (source.compare(index, 2, "[[") == 0 &&
-                    parser_find_keyword_token(source, "[[", index) == index) {
-                    test_start = index;
-                    next = index + 1;
-                    return IterationAction::Continue;
-                }
-                if (source.compare(index, 2, "((") == 0) {
-                    size_t start = 0;
-                    size_t end = 0;
-                    size_t after = 0;
-                    if (parser_find_balanced_double_parens(source, index, start, end, after)) {
-                        std::fill(source.begin() + index, source.begin() + after, ' ');
-                        next = after - 1;
-                    }
-                }
-                return IterationAction::Continue;
-            });
-        if (test_start != std::string::npos) {
-            std::fill(source.begin() + test_start, source.end(), ' ');
+                });
+            if (test_start != std::string::npos) {
+                std::fill(source.begin() + test_start, source.end(), ' ');
+            }
         }
 
         auto advance_case_pattern = [&](size_t from, size_t to) {
@@ -564,31 +567,37 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
         std::string line_without_comments = strip_inline_comment(line);
         std::string sanitized_line_without_comments =
             sanitize_command_substitutions_for_validation(line_without_comments);
-        const syntax::QuoteMap line_quotes(sanitized_line_without_comments);
-        // The innermost quote that the line leaves open, also around an open $(.
-        char missing = '\0';
-        for (const syntax::Region& region : line_quotes.scan().regions) {
-            if (!region.closed && (region.kind == syntax::RegionKind::SingleQuoted ||
-                                   region.kind == syntax::RegionKind::DollarSingleQuoted)) {
-                missing = '\'';
-            } else if (!region.closed && region.kind == syntax::RegionKind::DoubleQuoted) {
-                missing = '"';
+        const bool posix_mode = config::is_posix_mode();
+        const bool needs_line_quotes = posix_mode || sanitized_line_without_comments.find_first_of(
+                                                         "'\"`\\$()") != std::string::npos;
+        std::optional<syntax::QuoteMap> line_quotes_opt;
+        if (needs_line_quotes) {
+            line_quotes_opt.emplace(sanitized_line_without_comments);
+            // The innermost quote that the line leaves open, also around an open $(.
+            char missing = '\0';
+            for (const syntax::Region& region : line_quotes_opt->scan().regions) {
+                if (!region.closed && (region.kind == syntax::RegionKind::SingleQuoted ||
+                                       region.kind == syntax::RegionKind::DollarSingleQuoted)) {
+                    missing = '\'';
+                } else if (!region.closed && region.kind == syntax::RegionKind::DoubleQuoted) {
+                    missing = '"';
+                }
             }
-        }
 
-        if (missing != '\0') {
-            std::string message = "Unclosed quote: missing closing ";
-            message.push_back(missing);
-            std::string suggestion = "Close the opening ";
-            suggestion.push_back(missing);
-            suggestion += " or remove the stray quote";
+            if (missing != '\0') {
+                std::string message = "Unclosed quote: missing closing ";
+                message.push_back(missing);
+                std::string suggestion = "Close the opening ";
+                suggestion.push_back(missing);
+                suggestion += " or remove the stray quote";
 
-            SyntaxError quote_error({display_line, 0, 0}, ErrorSeverity::CRITICAL, "SYN001",
-                                    message, suggestion);
-            errors.push_back(std::move(quote_error));
-            encountered_unclosed_quote = true;
-            control_stack.clear();
-            break;
+                SyntaxError quote_error({display_line, 0, 0}, ErrorSeverity::CRITICAL, "SYN001",
+                                        message, suggestion);
+                errors.push_back(std::move(quote_error));
+                encountered_unclosed_quote = true;
+                control_stack.clear();
+                break;
+            }
         }
 
         if (const auto header = function_evaluator::parse_function_header(line_without_comments)) {
@@ -630,7 +639,9 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
         const bool looks_like_case_pattern =
             (in_case_block || line_has_case) && (trimmed.find(')') != std::string::npos);
 
-        if (!looks_like_case_pattern) {
+        if (!looks_like_case_pattern && line_quotes_opt &&
+            sanitized_line_without_comments.find_first_of("()") != std::string::npos) {
+            const syntax::QuoteMap& line_quotes = *line_quotes_opt;
             for (size_t i = 0; i < sanitized_line_without_comments.length(); ++i) {
                 char c = sanitized_line_without_comments[i];
 
@@ -675,7 +686,8 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
             }
         }
 
-        if (config::is_posix_mode()) {
+        if (posix_mode) {
+            const syntax::QuoteMap& line_quotes = *line_quotes_opt;
             auto add_posix_error = [&](const std::string& code, size_t start, size_t end,
                                        const std::string& message, const std::string& suggestion) {
                 errors.push_back(SyntaxError({display_line, start, end}, ErrorSeverity::ERROR, code,

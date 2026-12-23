@@ -358,7 +358,11 @@ size_t parser_find_keyword_token(const std::string& text, const std::string& key
         return std::string::npos;
     }
 
-    const std::string source = shell_script_interpreter::detail::strip_inline_comment(text);
+    std::string stripped_storage;
+    const std::string& source =
+        text.find('#') == std::string::npos
+            ? text
+            : (stripped_storage = shell_script_interpreter::detail::strip_inline_comment(text));
     utils::QuoteState state;
     bool command_start = true;
     for (size_t i = 0; i < source.size(); ++i) {
@@ -847,7 +851,11 @@ size_t find_matching_delimiter(const std::string& text, size_t start_pos, char o
         return std::string::npos;
     }
 
-    const std::string source = shell_script_interpreter::detail::strip_inline_comment(text);
+    std::string stripped_storage;
+    const std::string& source =
+        text.find('#') == std::string::npos
+            ? text
+            : (stripped_storage = shell_script_interpreter::detail::strip_inline_comment(text));
     utils::QuoteState state;
     int depth = 0;
     // a case pattern ends with an unbalanced ')' and can start with '('. one entry for each

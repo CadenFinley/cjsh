@@ -54,13 +54,14 @@ struct ReadonlyFunctionState {
 };
 
 bool is_builtin_readonly_var(const std::string& name) {
-    if (parameter_utils::is_special_parameter_name(name)) {
-        return true;
+    if (name.size() == 1) {
+        const unsigned char c = static_cast<unsigned char>(name[0]);
+        return (c >= '0' && c <= '9') || parameter_utils::is_special_parameter_char(name[0]);
     }
-
-    static const std::unordered_set<std::string> kBuiltinReadonlyVars = {
-        "PIPESTATUS", "CJSH_VERSION", "EXIT_CODE"};
-    return kBuiltinReadonlyVars.find(name) != kBuiltinReadonlyVars.end();
+    if (name.size() < 9 || name.size() > 12) {
+        return false;
+    }
+    return name == "PIPESTATUS" || name == "CJSH_VERSION" || name == "EXIT_CODE";
 }
 
 ReadonlyState& readonly_state() {
@@ -79,11 +80,15 @@ void readonly_manager_set(const std::string& name) {
 }
 
 bool readonly_manager_is_declared(const std::string& name) {
-    return readonly_state().readonly_vars.count(name) != 0;
+    const auto& vars = readonly_state().readonly_vars;
+    return !vars.empty() && vars.find(name) != vars.end();
 }
 
 void readonly_manager_clear(const std::string& name) {
-    (void)readonly_state().readonly_vars.erase(name);
+    auto& vars = readonly_state().readonly_vars;
+    if (!vars.empty()) {
+        (void)vars.erase(name);
+    }
 }
 
 bool readonly_manager_is(const std::string& name) {
@@ -91,7 +96,7 @@ bool readonly_manager_is(const std::string& name) {
         return true;
     }
     const auto& vars = readonly_state().readonly_vars;
-    return vars.find(name) != vars.end();
+    return !vars.empty() && vars.find(name) != vars.end();
 }
 
 bool readonly_manager_can_assign(const std::string& name, const std::string& command_name) {
@@ -109,7 +114,7 @@ void readonly_function_manager_set(const std::string& name) {
 
 bool readonly_function_manager_is(const std::string& name) {
     const auto& funcs = readonly_function_state().readonly_functions;
-    return funcs.find(name) != funcs.end();
+    return !funcs.empty() && funcs.find(name) != funcs.end();
 }
 
 namespace {

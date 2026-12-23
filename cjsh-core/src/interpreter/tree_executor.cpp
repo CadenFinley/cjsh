@@ -748,7 +748,13 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
                 pipeline.commands.front().redirections.empty() &&
                 !pipeline.commands.front().assignments.empty()) {
                 if (const auto status = try_tree_assignments(pipeline.commands.front(), source)) {
-                    cjsh_env::env_vars()["_"].clear();
+                    static const std::string kUnderscore = "_";
+                    auto& env_map = cjsh_env::env_vars();
+                    if (const auto it = env_map.find(kUnderscore); it != env_map.end()) {
+                        it->second.clear();
+                    } else {
+                        env_map.emplace(kUnderscore, std::string{});
+                    }
                     last_code = *status;
                     if (last_code != 0 && !control_flow.pending()) {
                         shell_script_interpreter::detail::run_err_trap(last_code);
@@ -778,6 +784,47 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
                     input_stop_depth == block_depth() + 1 ||
                     shell_script_interpreter::detail::is_terminating_signal_exit_code(last_code) ||
                     parameter_expansion_failed()) {
+                    return last_code;
+                }
+                continue;
+            }
+            // Standalone (( ... )) and [[ ... ]] without redirections skip pipeline setup.
+            if (pipeline.commands.size() == 1 && terminator.empty() && !pipeline.negated &&
+                !pipeline.timed && pipeline.span.begin == pipeline.commands.front().span.begin &&
+                pipeline.commands.front().redirections.empty() &&
+                (pipeline.commands.front().kind == syntax::CommandKind::Arithmetic ||
+                 pipeline.commands.front().kind == syntax::CommandKind::Test)) {
+                const syntax::Command& command = pipeline.commands.front();
+                last_code = with_tree_command(pipeline_line, [&] {
+                    if (auto signal =
+                            shell_script_interpreter::detail::collect_pending_signal_exit_code()) {
+                        return set_last_status(*signal);
+                    }
+                    if (SignalHandler::startup_interrupted() && !SignalHandler::executing_trap()) {
+                        return set_last_status(128 + SIGINT);
+                    }
+                    int status = execute_compound(command, source, pipeline_line);
+                    if (shell && shell->executor) {
+                        shell->executor->set_last_single_pipeline_status(status);
+                    }
+                    (void)set_last_status(status);
+                    if (parameter_expansion_failed() || control_flow.pending() ||
+                        shell_script_interpreter::detail::is_terminating_signal_exit_code(status)) {
+                        return status;
+                    }
+                    if (auto signal =
+                            shell_script_interpreter::detail::collect_pending_signal_exit_code()) {
+                        return set_last_status(*signal);
+                    }
+                    shell_script_interpreter::detail::run_err_trap(status);
+                    if (status != 0 && shell->should_abort_on_nonzero_exit(status)) {
+                        return stop_input(cjsh_env::script_error_exit(status));
+                    }
+                    return status;
+                });
+                if (control_flow.pending() || cjsh_env::exit_requested() ||
+                    input_stop_depth == block_depth() + 1 || parameter_expansion_failed() ||
+                    shell_script_interpreter::detail::is_terminating_signal_exit_code(last_code)) {
                     return last_code;
                 }
                 continue;
@@ -1003,8 +1050,10 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                         node.assignment_command = std::move(assignments.args.front());
                     }
                 }
-                prepared.original_text =
-                    source.substr(stage.span.begin, stage.span.end - stage.span.begin);
+                if (stage_count > 1 || !terminator.empty() || !stage.redirections.empty()) {
+                    prepared.original_text =
+                        source.substr(stage.span.begin, stage.span.end - stage.span.begin);
+                }
                 prepared.tree_action = [this, node = std::move(node)] {
                     return run_tree_node(node);
                 };
@@ -1178,7 +1227,13 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
         direct ? dispatch_arguments(std::move(single_stage)) : run_pipeline(pipeline_stages);
 
     if (last_argument) {
-        cjsh_env::env_vars().insert_or_assign("_", std::move(*last_argument));
+        static const std::string kUnderscore = "_";
+        auto& env_map = cjsh_env::env_vars();
+        if (const auto it = env_map.find(kUnderscore); it != env_map.end()) {
+            it->second = std::move(*last_argument);
+        } else {
+            env_map.emplace(kUnderscore, std::move(*last_argument));
+        }
     }
     return status;
 }
@@ -1788,31 +1843,46 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
             return 0;
         }
         case syntax::CommandKind::Arithmetic: {
-            std::string result;
-            if (!expand_value_part(command.words.front().parts.front(), source, false, result)) {
+            long long value = 0;
+            if (!evaluate_arithmetic_part(command.words.front().parts.front(), source, value)) {
                 return 1;
             }
-            return result == "0" ? 1 : 0;
+            return value == 0 ? 1 : 0;
         }
         case syntax::CommandKind::Test:
             return execute_conditional(command.words, source);
         case syntax::CommandKind::ArithmeticFor: {
             const auto& parts = command.words;
             const auto evaluate = [&](const syntax::Word& word, long long& value) {
-                std::string expression;
-                size_t pos = word.span.begin;
-                for (const auto& part : word.parts) {
-                    const bool locale_quote = part.kind == syntax::WordPartKind::DoubleQuoted &&
-                                              part.span.begin > pos &&
-                                              source[part.span.begin - 1] == '$';
-                    expression += arithmetic_text(source, pos, part.span.begin - locale_quote);
-                    if (!expand_value_part(part, source, false, expression)) {
-                        return false;
+                std::string expression_storage;
+                std::string_view expression;
+                if (word.parts.empty()) {
+                    const auto raw =
+                        source.substr(word.span.begin, word.span.end - word.span.begin);
+                    if (raw.find('\\') == std::string_view::npos) {
+                        expression = raw;
+                    } else {
+                        expression_storage =
+                            arithmetic_text(source, word.span.begin, word.span.end);
+                        expression = expression_storage;
                     }
-                    pos = part.span.end;
+                } else {
+                    size_t pos = word.span.begin;
+                    for (const auto& part : word.parts) {
+                        const bool locale_quote = part.kind == syntax::WordPartKind::DoubleQuoted &&
+                                                  part.span.begin > pos &&
+                                                  source[part.span.begin - 1] == '$';
+                        expression_storage +=
+                            arithmetic_text(source, pos, part.span.begin - locale_quote);
+                        if (!expand_value_part(part, source, false, expression_storage)) {
+                            return false;
+                        }
+                        pos = part.span.end;
+                    }
+                    expression_storage += arithmetic_text(source, pos, word.span.end);
+                    expression = expression_storage;
                 }
-                expression += arithmetic_text(source, pos, word.span.end);
-                if (expression.find_first_not_of(" \t\n") == std::string::npos) {
+                if (expression.find_first_not_of(" \t\n") == std::string_view::npos) {
                     value = 1;
                     return true;
                 }
@@ -2306,6 +2376,22 @@ std::string ShellScriptInterpreter::expand_tree_parameter(
         return part.span.begin + (joined ? joined->raw_offset(logical_offset) : logical_offset);
     };
     const auto expr = parameter_name(logical_text);
+    // Fast path for ${#identifier}: read scalar length without evaluator setup.
+    if (elements == nullptr && !emit_default && brace != std::string_view::npos &&
+        part.parts().empty() && expr.size() > 1 && expr[0] == '#' &&
+        is_valid_identifier(expr.substr(1))) {
+        const std::string name(expr.substr(1));
+        if (shell && shell->get_shell_option(ShellOption::Nounset) &&
+            !variable_manager.variable_is_set(name)) {
+            throw std::runtime_error(name + ": parameter not set");
+        }
+        const std::string value = variable_manager.get_variable_value(name);
+        const size_t length = string_utils::character_count(value);
+        char buffer[32];
+        const auto [ptr, ec] = std::to_chars(buffer, buffer + sizeof(buffer), length);
+        return ec == std::errc{} ? std::string(buffer, static_cast<size_t>(ptr - buffer))
+                                 : std::to_string(length);
+    }
     if (brace != std::string_view::npos) {
         const size_t name_end = parameter_operator_offset(logical_text);
         const auto name = name_end == std::string_view::npos ? expr : expr.substr(0, name_end);
@@ -2446,12 +2532,18 @@ std::string ShellScriptInterpreter::expand_parameter_operand(
     bool pattern) {
     const size_t begin = span.begin;
     const size_t end = span.end;
-    syntax::Word word;
-    word.span = {begin, end};
-    size_t pos = begin;
     const auto& children = part.parts();
     auto child = std::find_if(children.begin(), children.end(),
                               [&](const auto& item) { return item.span.begin >= begin; });
+    if (!emit_default && (child == children.end() || child->span.begin >= end)) {
+        const std::string_view raw = source.substr(begin, end - begin);
+        if (raw.find_first_of("\\'\"~") == std::string_view::npos) {
+            return std::string(raw);
+        }
+    }
+    syntax::Word word;
+    word.span = {begin, end};
+    size_t pos = begin;
     while (pos < end) {
         if (child != children.end() && child->span.begin == pos) {
             if (child->span.end > end) {
@@ -2521,8 +2613,9 @@ bool inline_safe_quoted_text(std::string_view text) {
 
 }  // namespace
 
-// shortcut: only literal words and quoted "$name" of a set variable, for echo and printf with
-// at most 200 bytes of arguments. Widen it only with a test that compares it to the forked path.
+// shortcut: only literal words, quoted "$name", and simple unquoted $name without IFS or glob
+// bytes, for echo and printf with at most 200 bytes of arguments. Widen it only with a test that
+// compares it to the forked path.
 bool ShellScriptInterpreter::try_inline_substitution(const syntax::List& body,
                                                      std::string_view source, std::string& output,
                                                      int& status) {
@@ -2545,7 +2638,27 @@ bool ShellScriptInterpreter::try_inline_substitution(const syntax::List& body,
         return false;
     }
 
+    const auto expand_simple_param = [&](std::string_view raw, std::string& value) -> bool {
+        std::string_view name = raw;
+        if (name.size() > 3 && name[1] == '{' && name.back() == '}') {
+            name = name.substr(2, name.size() - 3);
+        } else if (name.size() > 1) {
+            name.remove_prefix(1);
+        }
+        if (!is_valid_identifier(name) || name == "_" || is_bash_dynamic_variable(name)) {
+            return false;
+        }
+        const std::string var_name(name);
+        if (!variable_manager.variable_is_set(var_name)) {
+            return false;
+        }
+        value = expand_parameter_expression(var_name);
+        return true;
+    };
+
+    std::optional<std::string> ifs;
     std::vector<std::string> args;
+    args.reserve(command.words.size());
     size_t total = 0;
     for (const auto& word : command.words) {
         std::string text;
@@ -2557,6 +2670,21 @@ bool ShellScriptInterpreter::try_inline_substitution(const syntax::List& body,
                     return false;
                 }
                 text += raw;
+            } else if (part.kind == syntax::WordPartKind::Parameter && part.parts().empty()) {
+                std::string value;
+                if (!expand_simple_param(raw, value) || value.empty()) {
+                    return false;
+                }
+                if (!ifs) {
+                    ifs = cjsh_env::get_ifs_delimiters();
+                }
+                if (!ifs->empty() && value.find_first_of(*ifs) != std::string::npos) {
+                    return false;
+                }
+                if (value.find_first_of("*?[\\(") != std::string::npos) {
+                    return false;
+                }
+                text += value;
             } else if (part.kind == syntax::WordPartKind::SingleQuoted) {
                 if (raw.size() < 2 || raw.front() != '\'' || raw.back() != '\'') {
                     return false;
@@ -2578,19 +2706,13 @@ bool ShellScriptInterpreter::try_inline_substitution(const syntax::List& body,
                         return false;
                     }
                     text += gap;
-                    std::string_view name =
-                        source.substr(child.span.begin, child.span.end - child.span.begin);
-                    if (name.size() > 3 && name[1] == '{' && name.back() == '}') {
-                        name = name.substr(2, name.size() - 3);
-                    } else if (name.size() > 1) {
-                        name.remove_prefix(1);
-                    }
-                    if (!is_valid_identifier(name) || name == "_" ||
-                        is_bash_dynamic_variable(name) ||
-                        !variable_manager.variable_is_set(std::string(name))) {
+                    std::string value;
+                    if (!expand_simple_param(
+                            source.substr(child.span.begin, child.span.end - child.span.begin),
+                            value)) {
                         return false;
                     }
-                    text += expand_parameter_expression(std::string(name));
+                    text += value;
                     pos = child.span.end;
                 }
                 const std::string_view tail = source.substr(pos, end - pos);
@@ -2630,6 +2752,58 @@ bool ShellScriptInterpreter::try_inline_substitution(const syntax::List& body,
     }
     output = std::move(captured->output);
     status = captured->exit_code;
+    return true;
+}
+
+bool ShellScriptInterpreter::evaluate_arithmetic_part(const syntax::WordPart& part,
+                                                      std::string_view source, long long& out) {
+    // The grammar permits a line continuation between either pair of parentheses.
+    size_t pos = 0;
+    size_t end = 0;
+    if (part.span.begin + 4 <= part.span.end && source[part.span.end - 1] == ')' &&
+        source[part.span.end - 2] == ')') {
+        if (source[part.span.begin] == '$' && source[part.span.begin + 1] == '(' &&
+            source[part.span.begin + 2] == '(') {
+            pos = part.span.begin + 3;
+            end = part.span.end - 2;
+        } else if (source[part.span.begin] == '(' && source[part.span.begin + 1] == '(') {
+            pos = part.span.begin + 2;
+            end = part.span.end - 2;
+        }
+    }
+    if (pos == 0) {
+        pos = source.find('(', source.find('(', part.span.begin) + 1) + 1;
+        end = source.rfind(')', part.span.end - 2);
+    }
+    const size_t begin = pos;
+    std::string expression_storage;
+    std::string_view expression;
+    const auto& children = part.parts();
+    if (children.empty()) {
+        const auto raw = source.substr(pos, end - pos);
+        if (raw.find('\\') == std::string_view::npos) {
+            expression = raw;
+        } else {
+            expression_storage = arithmetic_text(source, pos, end);
+            expression = expression_storage;
+        }
+    } else {
+        for (const auto& child : children) {
+            expression_storage += arithmetic_text(source, pos, child.span.begin);
+            if (!expand_value_part(child, source, true, expression_storage)) {
+                return false;
+            }
+            pos = child.span.end;
+        }
+        expression_storage += arithmetic_text(source, pos, end);
+        expression = expression_storage;
+    }
+    try {
+        out = evaluate_arithmetic_expression(expression);
+    } catch (const std::runtime_error& error) {
+        throw std::runtime_error(std::string(error.what()) + " while evaluating $((" +
+                                 arithmetic_text(source, begin, end) + "))");
+    }
     return true;
 }
 
@@ -2742,24 +2916,16 @@ bool ShellScriptInterpreter::expand_value_part(const syntax::WordPart& part,
             return !parameter_expansion_failed();
         }
         case syntax::WordPartKind::Arithmetic: {
-            // The grammar permits a line continuation between either pair of parentheses.
-            size_t pos = source.find('(', source.find('(', part.span.begin) + 1) + 1;
-            const size_t end = source.rfind(')', part.span.end - 2);
-            const size_t begin = pos;
-            std::string expression;
-            for (const auto& child : part.parts()) {
-                expression += arithmetic_text(source, pos, child.span.begin);
-                if (!expand_value_part(child, source, true, expression)) {
-                    return false;
-                }
-                pos = child.span.end;
+            long long value = 0;
+            if (!evaluate_arithmetic_part(part, source, value)) {
+                return false;
             }
-            expression += arithmetic_text(source, pos, end);
-            try {
-                out += std::to_string(evaluate_arithmetic_expression(expression));
-            } catch (const std::runtime_error& error) {
-                throw std::runtime_error(std::string(error.what()) + " while evaluating $((" +
-                                         arithmetic_text(source, begin, end) + "))");
+            char buffer[32];
+            const auto [ptr, ec] = std::to_chars(buffer, buffer + sizeof(buffer), value);
+            if (ec == std::errc{}) {
+                out.append(buffer, static_cast<size_t>(ptr - buffer));
+            } else {
+                out += std::to_string(value);
             }
             return true;
         }
@@ -2854,14 +3020,13 @@ std::string ShellScriptInterpreter::expand_match_word(const syntax::Word& word,
             }
         }
     }
-    std::function<void(const syntax::WordPart&)> append_part;
-    append_part = [&](const syntax::WordPart& part) {
+    const auto append_part = [&](const auto& self, const syntax::WordPart& part) -> void {
         if (part.kind == syntax::WordPartKind::ExtendedGlob) {
             result += '(';
             size_t pos = part.span.begin + 1;
             for (const auto& child : part.parts()) {
                 result.append(source.substr(pos, child.span.begin - pos));
-                append_part(child);
+                self(self, child);
                 pos = child.span.end;
             }
             result.append(source.substr(pos, part.span.end - pos - 1));
@@ -2890,7 +3055,7 @@ std::string ShellScriptInterpreter::expand_match_word(const syntax::Word& word,
         append(value, quoted);
     };
     for (const auto& part : word.parts) {
-        append_part(part);
+        append_part(append_part, part);
     }
     return result;
 }
@@ -3739,11 +3904,35 @@ void ShellScriptInterpreter::expand_word_fields(const syntax::Word& word, std::s
                     return;
                 }
                 const std::string ifs = cjsh_env::get_ifs_delimiters();
-                if (value.find_first_of(ifs) == std::string::npos &&
-                    value.find_first_of("*?[\\") == std::string::npos &&
-                    (!config::extglob_enabled || value.find('(') == std::string::npos)) {
-                    out.push_back(std::move(value));
-                    return;
+                const bool no_glob =
+                    shell->get_shell_option(ShellOption::Noglob) ||
+                    (value.find_first_of("*?[\\") == std::string::npos &&
+                     (!config::extglob_enabled || value.find('(') == std::string::npos));
+                if (no_glob) {
+                    if (ifs.empty() || value.find_first_of(ifs) == std::string::npos) {
+                        out.push_back(std::move(value));
+                        return;
+                    }
+                    if (ifs == " \t\n") {
+                        size_t pos = 0;
+                        const size_t len = value.size();
+                        while (pos < len) {
+                            while (pos < len && (value[pos] == ' ' || value[pos] == '\t' ||
+                                                 value[pos] == '\n')) {
+                                ++pos;
+                            }
+                            if (pos >= len) {
+                                break;
+                            }
+                            const size_t start = pos;
+                            while (pos < len && value[pos] != ' ' && value[pos] != '\t' &&
+                                   value[pos] != '\n') {
+                                ++pos;
+                            }
+                            out.emplace_back(value, start, pos - start);
+                        }
+                        return;
+                    }
                 }
             }
         }

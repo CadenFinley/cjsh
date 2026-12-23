@@ -142,7 +142,9 @@ class Shell {
     bool return_terminal_to_original_group(bool rejoin) const;
     // Undo return_terminal_to_original_group(true) after an exec failed.
     void retake_terminal_after_failed_exec() const;
-    bool is_job_control_enabled() const;
+    bool is_job_control_enabled() const {
+        return job_control_enabled;
+    }
     void inherit_job_process_group();
     bool set_job_control_enabled(bool enabled);
 
@@ -150,11 +152,15 @@ class Shell {
     void begin_interactive_input() {
         interactive_input_started = true;
     }
-    bool get_interactive_mode() const;
+    bool get_interactive_mode() const {
+        return interactive_mode;
+    }
     void set_abbreviations(const std::unordered_map<std::string, std::string>& new_abbreviations);
     std::unordered_map<std::string, std::string>& get_abbreviations();
     void set_aliases(const std::unordered_map<std::string, std::string>& new_aliases);
-    std::unordered_map<std::string, std::string>& get_aliases();
+    std::unordered_map<std::string, std::string>& get_aliases() {
+        return parser->get_aliases();
+    }
 
     std::vector<std::string>& get_directory_stack();
 
@@ -166,7 +172,27 @@ class Shell {
 
     void apply_startup_options(const std::vector<std::pair<std::string, bool>>& options);
     void set_shell_option(ShellOption option, bool value);
-    bool get_shell_option(ShellOption option) const;
+    bool get_shell_option(ShellOption option) const {
+        switch (option) {
+            case ShellOption::Errexit:
+            case ShellOption::Noclobber:
+            case ShellOption::Nounset:
+            case ShellOption::Xtrace:
+            case ShellOption::Verbose:
+            case ShellOption::Noexec:
+            case ShellOption::Noglob:
+            case ShellOption::Allexport:
+            case ShellOption::Pipefail:
+            case ShellOption::Monitor:
+            case ShellOption::Notify:
+            case ShellOption::Ignoreeof:
+            case ShellOption::Nolog:
+            case ShellOption::Errtrace:
+                return shell_options[static_cast<size_t>(option)];
+            default:
+                return get_dynamic_shell_option(option);
+        }
+    }
     void set_errexit_severity(const std::string& severity);
     std::string get_errexit_severity() const;
     bool should_abort_on_nonzero_exit(int exit_code) const;
@@ -196,9 +222,15 @@ class Shell {
 
     std::unordered_set<std::string> get_available_commands() const;
     std::string get_previous_directory() const;
-    Built_ins* get_builtins();
-    ShellScriptInterpreter* get_interpreter();
-    Parser* get_parser();
+    Built_ins* get_builtins() {
+        return builtins.get();
+    }
+    ShellScriptInterpreter* get_interpreter() {
+        return interpreter.get();
+    }
+    Parser* get_parser() {
+        return parser.get();
+    }
     pid_t get_shell_pid() const {
         return shell_pid;
     }
@@ -212,6 +244,7 @@ class Shell {
     void setup_job_control();
     bool reclaim_terminal() const;
     bool is_errexit_enabled() const;
+    bool get_dynamic_shell_option(ShellOption option) const;
 
     int check_syntax(const std::string& script);
 

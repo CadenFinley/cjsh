@@ -52,6 +52,7 @@ extern "C" char** environ;
 #endif
 
 #include <algorithm>
+#include <array>
 #include <cerrno>
 #include <cstdlib>
 #include <cstring>
@@ -137,7 +138,21 @@ std::unordered_set<std::string> exported_names;
 // native mode mirrors these shared process settings on ordinary scalar updates.
 // other names remain in shell state unless a separate export path publishes them.
 bool is_process_mirrored_shell_var(const std::string& name) {
-    return name == "PATH" || name == "PWD" || name == "HOME" || name == "USER" || name == "SHELL";
+    if (name.size() < 3 || name.size() > 5) {
+        return false;
+    }
+    switch (name[0]) {
+        case 'P':
+            return name == "PATH" || name == "PWD";
+        case 'H':
+            return name == "HOME";
+        case 'U':
+            return name == "USER";
+        case 'S':
+            return name == "SHELL";
+        default:
+            return false;
+    }
 }
 
 #if defined(__APPLE__)
@@ -151,17 +166,48 @@ inline char** cjsh_environ() {
 #endif
 
 // Every name that was in the process environment at startup or later passed to
-// set_process_env. It only grows, so a name outside it is not in the environment.
-std::unordered_set<std::string>& process_env_names() {
-    static std::unordered_set<std::string> names = [] {
-        std::unordered_set<std::string> initial;
+// set_process_env. A 256-bit bloom filter rejects absent names without hashing.
+struct ProcessEnvNameSet {
+    std::unordered_set<std::string> names;
+    std::array<std::uint64_t, 4> bloom{};
+
+    static std::pair<size_t, size_t> bloom_bits(std::string_view name) {
+        const size_t len = name.size();
+        const unsigned char first = len > 0 ? static_cast<unsigned char>(name[0]) : 0U;
+        const unsigned char last = len > 0 ? static_cast<unsigned char>(name[len - 1]) : 0U;
+        const size_t h1 = (static_cast<size_t>(first) * 131U + len * 17U + last) & 255U;
+        const size_t h2 =
+            (static_cast<size_t>(last) * 37U + static_cast<size_t>(first) * 7U + len * 53U) & 255U;
+        return {h1, h2};
+    }
+
+    void record(std::string_view name) {
+        const auto [h1, h2] = bloom_bits(name);
+        bloom[h1 >> 6U] |= (std::uint64_t{1} << (h1 & 63U));
+        bloom[h2 >> 6U] |= (std::uint64_t{1} << (h2 & 63U));
+        (void)names.emplace(name);
+    }
+
+    bool might_contain(const std::string& name) const {
+        const auto [h1, h2] = bloom_bits(name);
+        if ((bloom[h1 >> 6U] & (std::uint64_t{1} << (h1 & 63U))) == 0 ||
+            (bloom[h2 >> 6U] & (std::uint64_t{1} << (h2 & 63U))) == 0) {
+            return false;
+        }
+        return names.find(name) != names.end();
+    }
+};
+
+ProcessEnvNameSet& process_env_names() {
+    static ProcessEnvNameSet set = [] {
+        ProcessEnvNameSet initial;
         for (char** env = cjsh_environ(); *env != nullptr; ++env) {
             const std::string_view entry(*env);
-            (void)initial.emplace(entry.substr(0, entry.find('=')));
+            initial.record(entry.substr(0, entry.find('=')));
         }
         return initial;
     }();
-    return names;
+    return set;
 }
 
 std::unordered_map<std::string, std::string> g_env_vars;
@@ -191,44 +237,45 @@ void setup_environment_variables(const char* argv0) {
     (void)unsetenv("!");
     env_vars().insert_or_assign("0", argv0 != nullptr ? argv0 : "cjsh");
 
-    std::string candidate_shell;
+    // a usable inherited SHELL describes the caller's chosen shell and wins over
+    // our executable candidate. repair only missing or placeholder values.
+    const bool existing_invalid = existing_shell_value.empty() ||
+                                  existing_shell_value.front() == '-' || shell_value == "cjsh";
+    if (existing_invalid) {
+        std::string candidate_shell;
 
-    // $0 preserves the supplied invocation name. SHELL gets a separate candidate
-    // with any login prefix removed and relative executable paths resolved now.
-    if (argv0 != nullptr) {
-        std::string argv0_str(argv0);
-        if (!argv0_str.empty() && argv0_str.front() == '-') {
-            (void)argv0_str.erase(argv0_str.begin());
-        }
-        if (!argv0_str.empty()) {
-            if (argv0_str.find('/') != std::string::npos) {
-                std::filesystem::path path_candidate(argv0_str);
-                if (!path_candidate.is_absolute()) {
-                    path_candidate = std::filesystem::absolute(path_candidate);
-                }
-                candidate_shell = path_candidate.lexically_normal().string();
-            } else {
-                std::string resolved_shell = cjsh_filesystem::find_executable_in_path(argv0_str);
-                if (!resolved_shell.empty()) {
-                    candidate_shell = resolved_shell;
+        // $0 preserves the supplied invocation name. SHELL gets a separate candidate
+        // with any login prefix removed and relative executable paths resolved now.
+        if (argv0 != nullptr) {
+            std::string argv0_str(argv0);
+            if (!argv0_str.empty() && argv0_str.front() == '-') {
+                (void)argv0_str.erase(argv0_str.begin());
+            }
+            if (!argv0_str.empty()) {
+                if (argv0_str.find('/') != std::string::npos) {
+                    std::filesystem::path path_candidate(argv0_str);
+                    if (!path_candidate.is_absolute()) {
+                        path_candidate = std::filesystem::absolute(path_candidate);
+                    }
+                    candidate_shell = path_candidate.lexically_normal().string();
                 } else {
-                    candidate_shell = argv0_str;
+                    std::string resolved_shell =
+                        cjsh_filesystem::find_executable_in_path(argv0_str);
+                    if (!resolved_shell.empty()) {
+                        candidate_shell = resolved_shell;
+                    } else {
+                        candidate_shell = argv0_str;
+                    }
                 }
             }
         }
-    }
 
-    if (candidate_shell.empty() && !existing_shell_value.empty() &&
-        existing_shell_value.front() == '-') {
-        candidate_shell = existing_shell_value.substr(1);
-    }
+        if (candidate_shell.empty() && !existing_shell_value.empty() &&
+            existing_shell_value.front() == '-') {
+            candidate_shell = existing_shell_value.substr(1);
+        }
 
-    // a usable inherited SHELL describes the caller's chosen shell and wins over
-    // our executable candidate. repair only missing or placeholder values.
-    if (!candidate_shell.empty()) {
-        bool existing_invalid = existing_shell_value.empty() ||
-                                existing_shell_value.front() == '-' || shell_value == "cjsh";
-        if (existing_invalid) {
+        if (!candidate_shell.empty()) {
             shell_value = candidate_shell;
         }
     }
@@ -378,13 +425,13 @@ std::string quote_shell_value(const std::string& value) {
 }
 
 int set_process_env(const char* name, const char* value, int overwrite) {
-    (void)process_env_names().emplace(name);
+    process_env_names().record(name);
     return setenv(name, value, overwrite);
 }
 
 bool process_env_may_have(const std::string& name) {
-    auto& names = process_env_names();
-    if (names.count(name) != 0) {
+    auto& env_set = process_env_names();
+    if (env_set.might_contain(name)) {
         return true;
     }
     // Code that calls setenv directly adds an entry, so a longer environment
@@ -400,27 +447,37 @@ bool process_env_may_have(const std::string& name) {
     seen_length = length;
     for (char** env = cjsh_environ(); *env != nullptr; ++env) {
         const std::string_view entry(*env);
-        (void)names.emplace(entry.substr(0, entry.find('=')));
+        env_set.record(entry.substr(0, entry.find('=')));
     }
-    return names.count(name) != 0;
+    return env_set.might_contain(name);
 }
 
 // Preserve inherited and explicit exports. Allexport also exports new assignments.
 void mirror_set_to_process_env(const std::string& name, const std::string& value) {
-    if (is_valid_env_name(name) &&
-        (exported_names.count(name) != 0 ||
-         (shell && shell->get_shell_option(ShellOption::Allexport)) ||
-         (process_env_names().count(name) != 0 && getenv(name.c_str()) != nullptr))) {
-        exported_names.insert(name);
+    const bool explicit_export =
+        !exported_names.empty() && exported_names.find(name) != exported_names.end();
+    const bool allexport = shell && shell->get_shell_option(ShellOption::Allexport);
+    if ((explicit_export || allexport ||
+         (process_env_names().might_contain(name) && getenv(name.c_str()) != nullptr)) &&
+        is_valid_env_name(name)) {
+        if (!explicit_export) {
+            exported_names.insert(name);
+        }
         (void)cjsh_env::set_process_env(name.c_str(), value.c_str(), 1);
-    } else if (!config::is_posix_mode() && is_process_mirrored_shell_var(name)) {
+        return;
+    }
+    if (!config::is_posix_mode() && is_process_mirrored_shell_var(name)) {
         (void)cjsh_env::set_process_env(name.c_str(), value.c_str(), 1);
     }
 }
 
 void mirror_unset_from_process_env(const std::string& name) {
-    exported_names.erase(name);
-    (void)unsetenv(name.c_str());
+    if (!exported_names.empty()) {
+        exported_names.erase(name);
+    }
+    if (process_env_may_have(name)) {
+        (void)unsetenv(name.c_str());
+    }
 }
 
 // prefer an existing local binding rather than accidentally updating a hidden
@@ -750,7 +807,13 @@ bool update_terminal_dimensions() {
 // this overlays existing shell variables; it does not erase shell-only bindings.
 void sync_env_vars_from_system(Shell& shell) {
     auto& env_map = env_vars();
-    for (char** env = cjsh_environ(); *env != nullptr; env++) {
+    char** const env_start = cjsh_environ();
+    size_t env_count = 0;
+    for (char** env = env_start; *env != nullptr; ++env) {
+        ++env_count;
+    }
+    env_map.reserve(env_map.size() + env_count);
+    for (char** env = env_start; *env != nullptr; ++env) {
         std::string_view env_str(*env);
         size_t eq_pos = env_str.find('=');
         if (eq_pos != std::string::npos) {

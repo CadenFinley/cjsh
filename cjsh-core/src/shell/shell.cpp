@@ -789,10 +789,6 @@ void Shell::inherit_job_process_group() {
     job_control_enabled = false;
 }
 
-bool Shell::is_job_control_enabled() const {
-    return job_control_enabled;
-}
-
 bool Shell::suspend() const {
     if (!manages_terminal()) {
         return false;
@@ -862,10 +858,6 @@ void Shell::set_interactive_mode(bool flag) {
     }
 }
 
-bool Shell::get_interactive_mode() const {
-    return interactive_mode;
-}
-
 void Shell::set_abbreviations(
     const std::unordered_map<std::string, std::string>& new_abbreviations) {
     abbreviations = new_abbreviations;
@@ -878,10 +870,6 @@ std::unordered_map<std::string, std::string>& Shell::get_abbreviations() {
 
 void Shell::set_aliases(const std::unordered_map<std::string, std::string>& new_aliases) {
     parser->set_aliases(new_aliases);
-}
-
-std::unordered_map<std::string, std::string>& Shell::get_aliases() {
-    return parser->get_aliases();
 }
 
 std::vector<std::string>& Shell::get_directory_stack() {
@@ -943,7 +931,7 @@ void Shell::set_shell_option(ShellOption option, bool value) {
 
 // resolve effective values at lookup time: dialect restrictions take precedence,
 // and untouched options can depend on the current dialect or invocation mode.
-bool Shell::get_shell_option(ShellOption option) const {
+bool Shell::get_dynamic_shell_option(ShellOption option) const {
     if (option == ShellOption::Extglob) {
         return config::extglob_enabled;
     }
@@ -1031,16 +1019,4 @@ std::unordered_set<std::string> Shell::get_available_commands() const {
 
 std::string Shell::get_previous_directory() const {
     return builtins->get_previous_directory();
-}
-
-Built_ins* Shell::get_builtins() {
-    return builtins.get();
-}
-
-ShellScriptInterpreter* Shell::get_interpreter() {
-    return interpreter.get();
-}
-
-Parser* Shell::get_parser() {
-    return parser.get();
 }

@@ -548,12 +548,16 @@ fi
 
 # Small $(echo ...) and $(printf ...) bodies run without a fork. Backquotes keep
 # the forked path, so the two forms must give the same output and status.
-INLINE_SCRIPT='x="a  b"; n=5; set -- p1
-for body in "echo hi" "echo \"\$x\"" "echo -n \"\$x\"" "printf \"%s|\" \"\$x\" b" "printf \"%d\" zz" "printf" "echo \"\$1\"" "echo \"\$UNSET\""; do
+INLINE_SCRIPT='x="a  b"; n=5; empty=""; star="*"; colon="a:b"; set -- p1
+for body in "echo hi" "echo \"\$x\"" "echo -n \"\$x\"" "printf \"%s|\" \"\$x\" b" "printf \"%d\" zz" "printf" "echo \"\$1\"" "echo \"\$UNSET\"" "echo \$n" "echo \${n}" "echo pre\$n" "printf \"%d\" \$n" "echo \$x" "echo \$empty" "echo \$star"; do
   eval "a=\$($body) 2>/dev/null; sa=\$?"
   eval "b=\`$body\` 2>/dev/null; sb=\$?"
   [ "$a/$sa" = "$b/$sb" ] || echo "mismatch: $body: [$a/$sa] [$b/$sb]"
 done
+IFS=:
+a=$(echo $colon)
+b=`echo $colon`
+[ "$a" = "$b" ] || echo "mismatch: IFS=: [$a] [$b]"
 echo done'
 INLINE_RESULT=$("$CJSH_PATH" -c "$INLINE_SCRIPT" 2>&1)
 if [ "$INLINE_RESULT" != "done" ]; then

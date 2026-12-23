@@ -32,6 +32,7 @@
 #include <langinfo.h>
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -187,15 +188,13 @@ bool character_class_matches(char character, const std::string& pattern) {
     if (pattern.size() < 3 || pattern.front() != '[' || pattern.back() != ']') {
         return false;
     }
-    const std::string candidate(1, character);
-    return fnmatch(pattern.c_str(), candidate.c_str(), 0) == 0;
+    const char candidate[2] = {character, '\0'};
+    return fnmatch(pattern.c_str(), candidate, 0) == 0;
 }
 
-bool matches_simple_sequence(const std::vector<PatternNode>& sequence, const std::string& text) {
-    if (sequence.size() != text.size() &&
-        std::none_of(sequence.begin(), sequence.end(), [](const PatternNode& node) {
-            return node.kind == PatternNodeKind::AnyString;
-        })) {
+bool matches_simple_sequence(const std::vector<PatternNode>& sequence, const std::string& text,
+                             bool has_any_string) {
+    if (sequence.size() != text.size() && !has_any_string) {
         return false;
     }
     size_t node_index = 0;
@@ -386,16 +385,148 @@ std::vector<size_t> match_sequence(const std::vector<PatternNode>& sequence, siz
     return positions;
 }
 
+enum class SimplePatternKind : std::uint8_t {
+    General,
+    MatchAny,
+    ExactLiteral,
+    Prefix,
+    Suffix,
+};
+
+struct CompiledAlternative {
+    std::vector<PatternNode> nodes;
+    std::string locale_pattern;
+    std::string simple_literal;
+    SimplePatternKind simple_kind = SimplePatternKind::General;
+    bool has_extended_group = false;
+    bool has_character_class = false;
+    bool has_any_string = false;
+};
+
 struct CompiledPattern {
     std::string pattern;
-    bool extglob_enabled;
-    bool top_level_alternatives;
-    std::vector<std::vector<PatternNode>> alternatives;
+    bool extglob_enabled = false;
+    bool top_level_alternatives = false;
+    bool supported_singlebyte = false;
+    bool supported_multibyte = false;
+    std::vector<CompiledAlternative> alternatives;
 };
+
+bool is_supported_endpoint_sequence(const std::vector<PatternNode>& sequence, bool multibyte) {
+    for (const auto& node : sequence) {
+        if (multibyte &&
+            (node.kind == PatternNodeKind::CharacterClass ||
+             node.kind == PatternNodeKind::ExtendedGroup ||
+             (node.kind == PatternNodeKind::Literal &&
+              (node.value == '\0' || static_cast<unsigned char>(node.value) >= 128)))) {
+            return false;
+        }
+        if (node.kind != PatternNodeKind::ExtendedGroup) {
+            continue;
+        }
+        if (node.value != '@' && node.value != '?') {
+            return false;
+        }
+        for (const auto& alternative : node.alternatives) {
+            if (!is_supported_endpoint_sequence(alternative, multibyte)) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+CompiledAlternative compile_alternative(std::vector<PatternNode> nodes) {
+    CompiledAlternative alt;
+    alt.nodes = std::move(nodes);
+    bool all_literals = true;
+    for (const auto& node : alt.nodes) {
+        switch (node.kind) {
+            case PatternNodeKind::Literal:
+                break;
+            case PatternNodeKind::AnyString:
+                alt.has_any_string = true;
+                all_literals = false;
+                break;
+            case PatternNodeKind::AnyCharacter:
+                all_literals = false;
+                break;
+            case PatternNodeKind::CharacterClass:
+                alt.has_character_class = true;
+                all_literals = false;
+                break;
+            case PatternNodeKind::ExtendedGroup:
+                alt.has_extended_group = true;
+                all_literals = false;
+                break;
+        }
+    }
+    if (!alt.has_extended_group) {
+        if (alt.nodes.size() == 1 && alt.nodes[0].kind == PatternNodeKind::AnyString) {
+            alt.simple_kind = SimplePatternKind::MatchAny;
+        } else if (all_literals) {
+            alt.simple_kind = SimplePatternKind::ExactLiteral;
+            alt.simple_literal.reserve(alt.nodes.size());
+            for (const auto& node : alt.nodes) {
+                alt.simple_literal.push_back(node.value);
+            }
+        } else if (!alt.has_character_class && alt.has_any_string && alt.nodes.size() >= 2) {
+            const bool leading_star = alt.nodes.front().kind == PatternNodeKind::AnyString;
+            const bool trailing_star = alt.nodes.back().kind == PatternNodeKind::AnyString;
+            if (leading_star && !trailing_star &&
+                std::all_of(alt.nodes.begin() + 1, alt.nodes.end(), [](const PatternNode& n) {
+                    return n.kind == PatternNodeKind::Literal;
+                })) {
+                alt.simple_kind = SimplePatternKind::Suffix;
+                alt.simple_literal.reserve(alt.nodes.size() - 1);
+                for (size_t i = 1; i < alt.nodes.size(); ++i) {
+                    alt.simple_literal.push_back(alt.nodes[i].value);
+                }
+            } else if (trailing_star && !leading_star &&
+                       std::all_of(alt.nodes.begin(), alt.nodes.end() - 1,
+                                   [](const PatternNode& n) {
+                                       return n.kind == PatternNodeKind::Literal;
+                                   })) {
+                alt.simple_kind = SimplePatternKind::Prefix;
+                alt.simple_literal.reserve(alt.nodes.size() - 1);
+                for (size_t i = 0; i + 1 < alt.nodes.size(); ++i) {
+                    alt.simple_literal.push_back(alt.nodes[i].value);
+                }
+            }
+        }
+        alt.locale_pattern.reserve(alt.nodes.size() + 4);
+        for (const auto& node : alt.nodes) {
+            switch (node.kind) {
+                case PatternNodeKind::Literal:
+                    if (node.value == '\\' || node.value == '*' || node.value == '?' ||
+                        node.value == '[') {
+                        alt.locale_pattern.push_back('\\');
+                    }
+                    alt.locale_pattern.push_back(node.value);
+                    break;
+                case PatternNodeKind::AnyCharacter:
+                    alt.locale_pattern.push_back('?');
+                    break;
+                case PatternNodeKind::AnyString:
+                    alt.locale_pattern.push_back('*');
+                    break;
+                case PatternNodeKind::CharacterClass:
+                    alt.locale_pattern += node.character_class;
+                    break;
+                case PatternNodeKind::ExtendedGroup:
+                    break;
+            }
+        }
+    }
+    return alt;
+}
 
 const CompiledPattern& compiled_pattern_for(const std::string& pattern,
                                             bool top_level_alternatives) {
     auto sanitize_quotes = [](const std::string& raw_pattern) {
+        if (raw_pattern.find_first_of("'\"") == std::string::npos) {
+            return raw_pattern;
+        }
         std::string cleaned;
         cleaned.reserve(raw_pattern.size());
         char quote = '\0';
@@ -430,19 +561,42 @@ const CompiledPattern& compiled_pattern_for(const std::string& pattern,
         return cleaned;
     };
 
-    // Parameter replacement tests many substrings against the same pattern.
-    // Keep one parsed pattern per thread, with every parsing option in the key.
-    // Character classes still use the current locale when they are matched.
-    thread_local std::optional<CompiledPattern> cached;
-    if (!cached || cached->pattern != pattern ||
-        cached->extglob_enabled != config::extglob_enabled ||
-        cached->top_level_alternatives != top_level_alternatives) {
+    // Case arms and repeated expansions reuse a small working set of patterns.
+    // Keep a 16-entry direct-mapped cache per thread with all parse options in the key.
+    constexpr size_t kCacheSize = 16;
+    thread_local std::array<std::optional<CompiledPattern>, kCacheSize> cache;
+    size_t h = pattern.size() * 131U + static_cast<size_t>(config::extglob_enabled) * 17U +
+               static_cast<size_t>(top_level_alternatives) * 31U;
+    if (!pattern.empty()) {
+        h = h * 31U + static_cast<unsigned char>(pattern.front());
+        h = h * 31U + static_cast<unsigned char>(pattern.back());
+        h = h * 31U + static_cast<unsigned char>(pattern[pattern.size() / 2]);
+    }
+    auto& slot = cache[h & (kCacheSize - 1)];
+    if (!slot || slot->pattern != pattern || slot->extglob_enabled != config::extglob_enabled ||
+        slot->top_level_alternatives != top_level_alternatives) {
         const std::string sanitized_pattern = sanitize_quotes(pattern);
         GlobPatternParser parser(sanitized_pattern, top_level_alternatives);
-        cached = CompiledPattern{pattern, config::extglob_enabled, top_level_alternatives,
-                                 parser.parse()};
+        auto parsed = parser.parse();
+        CompiledPattern compiled;
+        compiled.pattern = pattern;
+        compiled.extglob_enabled = config::extglob_enabled;
+        compiled.top_level_alternatives = top_level_alternatives;
+        compiled.supported_singlebyte = true;
+        compiled.supported_multibyte = true;
+        compiled.alternatives.reserve(parsed.size());
+        for (auto& seq : parsed) {
+            if (compiled.supported_singlebyte && !is_supported_endpoint_sequence(seq, false)) {
+                compiled.supported_singlebyte = false;
+            }
+            if (compiled.supported_multibyte && !is_supported_endpoint_sequence(seq, true)) {
+                compiled.supported_multibyte = false;
+            }
+            compiled.alternatives.push_back(compile_alternative(std::move(seq)));
+        }
+        slot = std::move(compiled);
     }
-    return *cached;
+    return *slot;
 }
 
 }  // namespace
@@ -454,9 +608,9 @@ bool PatternMatcher::can_match_substitution(const std::string& pattern) {
     // Bash counts the first ] after negation as the class end when it computes a fixed width.
     // The matcher consumes the full class, so a fixed-width substitution cannot match it.
     const auto& compiled = compiled_pattern_for(pattern, false);
-    for (const auto& sequence : compiled.alternatives) {
+    for (const auto& alt : compiled.alternatives) {
         bool width_mismatch = false;
-        for (const auto& node : sequence) {
+        for (const auto& node : alt.nodes) {
             if (node.kind == PatternNodeKind::AnyString ||
                 node.kind == PatternNodeKind::ExtendedGroup) {
                 return true;
@@ -484,49 +638,46 @@ bool PatternMatcher::matches_pattern(const std::string& text, const std::string&
                                 return ch != '\0' && static_cast<unsigned char>(ch) < 128;
                             });
     for (const auto& alternative : compiled.alternatives) {
-        const bool has_extended_group = std::any_of(
-            alternative.begin(), alternative.end(),
-            [](const PatternNode& node) { return node.kind == PatternNodeKind::ExtendedGroup; });
-        if (!has_extended_group) {
-            const bool byte_match =
-                ascii_text &&
-                std::none_of(alternative.begin(), alternative.end(), [](const PatternNode& node) {
-                    return node.kind == PatternNodeKind::CharacterClass;
-                });
-            if (multibyte && !byte_match) {
-                std::string locale_pattern;
-                for (const auto& node : alternative) {
-                    switch (node.kind) {
-                        case PatternNodeKind::Literal:
-                            if (std::string("\\*?[").find(node.value) != std::string::npos) {
-                                locale_pattern += '\\';
-                            }
-                            locale_pattern += node.value;
-                            break;
-                        case PatternNodeKind::AnyCharacter:
-                            locale_pattern += '?';
-                            break;
-                        case PatternNodeKind::AnyString:
-                            locale_pattern += '*';
-                            break;
-                        case PatternNodeKind::CharacterClass:
-                            locale_pattern += node.character_class;
-                            break;
-                        case PatternNodeKind::ExtendedGroup:
-                            break;
-                    }
-                }
-                if (fnmatch(locale_pattern.c_str(), text.c_str(), 0) == 0) {
+        if (!alternative.has_extended_group) {
+            const bool byte_match = !multibyte || (ascii_text && !alternative.has_character_class);
+            if (!byte_match) {
+                if (fnmatch(alternative.locale_pattern.c_str(), text.c_str(), 0) == 0) {
                     return true;
                 }
                 continue;
             }
-            if (matches_simple_sequence(alternative, text)) {
-                return true;
+            switch (alternative.simple_kind) {
+                case SimplePatternKind::MatchAny:
+                    return true;
+                case SimplePatternKind::ExactLiteral:
+                    if (text == alternative.simple_literal) {
+                        return true;
+                    }
+                    continue;
+                case SimplePatternKind::Prefix:
+                    if (text.size() >= alternative.simple_literal.size() &&
+                        text.compare(0, alternative.simple_literal.size(),
+                                     alternative.simple_literal) == 0) {
+                        return true;
+                    }
+                    continue;
+                case SimplePatternKind::Suffix:
+                    if (text.size() >= alternative.simple_literal.size() &&
+                        text.compare(text.size() - alternative.simple_literal.size(),
+                                     alternative.simple_literal.size(),
+                                     alternative.simple_literal) == 0) {
+                        return true;
+                    }
+                    continue;
+                case SimplePatternKind::General:
+                    if (matches_simple_sequence(alternative.nodes, text,
+                                                alternative.has_any_string)) {
+                        return true;
+                    }
+                    continue;
             }
-            continue;
         }
-        auto endpoints = match_sequence(alternative, 0, text, 0);
+        auto endpoints = match_sequence(alternative.nodes, 0, text, 0);
         if (std::find(endpoints.begin(), endpoints.end(), text.size()) != endpoints.end()) {
             return true;
         }
@@ -548,8 +699,9 @@ std::optional<std::vector<size_t>> PatternMatcher::match_end_positions(const std
     }
     const auto& compiled = compiled_pattern_for(pattern, false);
     // For ASCII input, libc can reject every substring with one unanchored bracket match.
-    if (multibyte && compiled.alternatives.size() == 1 && compiled.alternatives[0].size() == 1) {
-        const auto& node = compiled.alternatives[0][0];
+    if (multibyte && compiled.alternatives.size() == 1 &&
+        compiled.alternatives[0].nodes.size() == 1) {
+        const auto& node = compiled.alternatives[0].nodes[0];
         if (node.kind == PatternNodeKind::CharacterClass &&
             node.character_class.find('\0') == std::string::npos &&
             std::all_of(text.begin(), text.end(),
@@ -558,41 +710,8 @@ std::optional<std::vector<size_t>> PatternMatcher::match_end_positions(const std
             return std::vector<size_t>(text.size() + 1, std::string::npos);
         }
     }
-    // Non-repeating groups can share suffix results just like ordinary globs.
-    // Repetition and negation still use the general matcher; do not change their
-    // endpoint semantics by treating them as simple alternatives.
-    const auto supported_sequence = [multibyte](const auto& self,
-                                                const std::vector<PatternNode>& sequence) -> bool {
-        for (const auto& node : sequence) {
-            // Keep locale-sensitive bracket expressions, non-ASCII literals,
-            // and the general extglob matcher's byte semantics on the fallback.
-            // Ordinary ASCII patterns can share endpoints in UTF-8 when
-            // wildcards advance over complete input characters.
-            if (multibyte &&
-                (node.kind == PatternNodeKind::CharacterClass ||
-                 node.kind == PatternNodeKind::ExtendedGroup ||
-                 (node.kind == PatternNodeKind::Literal &&
-                  (node.value == '\0' || static_cast<unsigned char>(node.value) >= 128)))) {
-                return false;
-            }
-            if (node.kind != PatternNodeKind::ExtendedGroup) {
-                continue;
-            }
-            if (node.value != '@' && node.value != '?') {
-                return false;
-            }
-            for (const auto& alternative : node.alternatives) {
-                if (!self(self, alternative)) {
-                    return false;
-                }
-            }
-        }
-        return true;
-    };
-    for (const auto& alternative : compiled.alternatives) {
-        if (!supported_sequence(supported_sequence, alternative)) {
-            return std::nullopt;
-        }
+    if (multibyte ? !compiled.supported_multibyte : !compiled.supported_singlebyte) {
+        return std::nullopt;
     }
 
     const size_t no_match = std::string::npos;
@@ -692,6 +811,22 @@ std::optional<std::vector<size_t>> PatternMatcher::match_end_positions(const std
         return next;
     };
 
+    if (compiled.alternatives.size() == 1) {
+        std::vector<size_t> continuation(text.size() + 1);
+        for (size_t pos = 0; pos <= text.size(); ++pos) {
+            continuation[pos] = pos;
+        }
+        if (!next_character.empty()) {
+            for (size_t pos = 0; pos <= text.size(); ++pos) {
+                if (next_character[pos] == no_match) {
+                    continuation[pos] = no_match;
+                }
+            }
+        }
+        return sequence_endpoints(sequence_endpoints, compiled.alternatives[0].nodes,
+                                  std::move(continuation));
+    }
+
     std::vector<size_t> endpoints(text.size() + 1, no_match);
     for (const auto& alternative : compiled.alternatives) {
         // An empty pattern ends at its starting byte.
@@ -707,7 +842,7 @@ std::optional<std::vector<size_t>> PatternMatcher::match_end_positions(const std
             }
         }
         const auto next =
-            sequence_endpoints(sequence_endpoints, alternative, std::move(continuation));
+            sequence_endpoints(sequence_endpoints, alternative.nodes, std::move(continuation));
         for (size_t pos = 0; pos <= text.size(); ++pos) {
             endpoints[pos] = choose(endpoints[pos], next[pos]);
         }

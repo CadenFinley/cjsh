@@ -112,6 +112,7 @@ class Exec {
     void remove_job_by_pgid(pid_t pgid);
 
     void print_error_if_needed(int exit_code);
+    void set_last_single_pipeline_status(int status);
     const std::vector<int>& get_last_pipeline_statuses() const;
     void clear_foreground_interrupt() {
         last_foreground_sigint = false;

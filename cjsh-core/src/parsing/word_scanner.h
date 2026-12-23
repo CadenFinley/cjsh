@@ -66,27 +66,26 @@ class QuoteMap {
     // The quote around byte i. At or after the end of the text, the quote that is
     // open at the end.
     Quote quote(size_t i) const {
-        return at(i).quote;
+        return at(i).quote();
     }
     // Byte i is a quote character that starts or ends a quote, or a backslash that escapes.
     bool mark(size_t i) const {
-        return at(i).mark;
+        return at(i).mark();
     }
     // A backslash escapes byte i. At the end of the text: the text ends with a
     // backslash that escapes nothing yet.
     bool escaped(size_t i) const {
-        return at(i).escaped;
+        return at(i).escaped();
     }
     // Byte i is shell syntax: not quoted, not escaped, not a quote mark, and not in a comment.
     bool plain(size_t i) const {
-        const Byte& byte = at(i);
-        return byte.quote == Quote::None && !byte.mark && !byte.escaped;
+        return at(i).bits == 0;
     }
     // Byte i is in quotes or escaped, or is a quote mark.
     bool quoted(size_t i) const {
-        const Byte& byte = at(i);
-        return (byte.quote != Quote::None && byte.quote != Quote::Comment) || byte.mark ||
-               byte.escaped;
+        const Byte byte = at(i);
+        const Quote q = byte.quote();
+        return (q != Quote::None && q != Quote::Comment) || byte.mark() || byte.escaped();
     }
     size_t size() const {
         return bytes_.size() - 1;
@@ -97,10 +96,33 @@ class QuoteMap {
 
    private:
     struct Byte {
-        Quote quote = Quote::None;
-        bool mark = false;
-        bool escaped = false;
+        static constexpr std::uint8_t kQuoteMask = 0x07U;
+        static constexpr std::uint8_t kMarkBit = 0x08U;
+        static constexpr std::uint8_t kEscapedBit = 0x10U;
+
+        std::uint8_t bits = 0;
+
+        Quote quote() const {
+            return static_cast<Quote>(bits & kQuoteMask);
+        }
+        void set_quote(Quote value) {
+            bits =
+                static_cast<std::uint8_t>((bits & ~kQuoteMask) | static_cast<std::uint8_t>(value));
+        }
+        bool mark() const {
+            return (bits & kMarkBit) != 0;
+        }
+        void set_mark() {
+            bits |= kMarkBit;
+        }
+        bool escaped() const {
+            return (bits & kEscapedBit) != 0;
+        }
+        void set_escaped() {
+            bits |= kEscapedBit;
+        }
     };
+    static_assert(sizeof(Byte) == 1);
     const Byte& at(size_t i) const {
         return bytes_[i < bytes_.size() ? i : bytes_.size() - 1];
     }

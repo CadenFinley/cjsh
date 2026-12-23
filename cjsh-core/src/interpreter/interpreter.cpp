@@ -87,9 +87,10 @@ using shell_script_interpreter::detail::is_terminating_signal_exit_code;
 namespace {
 
 // distinguish fatal parameter expansion from an ordinary nonzero command result.
-thread_local bool g_parameter_expansion_fatal_error = false;
+// The interpreter runs only on the main thread, so plain statics avoid thread_local overhead.
+bool g_parameter_expansion_fatal_error = false;
 // Level one runs a command from a script, a command string, or standard input.
-thread_local int g_block_depth = 0;
+int g_block_depth = 0;
 
 constexpr std::string_view kSignalExitExceptionPrefix = "__CJSH_SIGNAL_EXIT__:";
 
@@ -549,31 +550,23 @@ bool ShellScriptInterpreter::should_interpret_as_cjsh_script(const std::string& 
 
 // wire arithmetic reads and writes to live variable scope. assignments update an
 // existing local binding first; POSIX readonly failures become expansion errors.
-long long ShellScriptInterpreter::evaluate_arithmetic_expression(const std::string& expr) {
-    // a variable's value is itself an expression, as in bash: x=1+2; $((x*2)) is 6.
-    auto var_reader = [this](const std::string& name) -> long long {
-        const std::string var_value = variable_manager.get_variable_value(name);
-        if (var_value.empty() && shell && shell->get_shell_option(ShellOption::Nounset) &&
-            !variable_manager.variable_is_set(name)) {
-            throw std::runtime_error(name + ": parameter not set");
-        }
-        if (var_value.find_first_not_of(" \t\n") == std::string::npos) {
+long long ShellScriptInterpreter::evaluate_arithmetic_expression(std::string_view expr) {
+    // A variable's value is itself an expression, as in bash: x=1+2; $((x*2)) is 6.
+    auto read_var = [](void* context, std::string_view name_view) -> long long {
+        auto* self = static_cast<ShellScriptInterpreter*>(context);
+        const std::string name(name_view);
+        const std::string var_value = self->variable_manager.get_variable_value(name);
+        if (var_value.empty()) {
+            if (shell && shell->get_shell_option(ShellOption::Nounset) &&
+                !self->variable_manager.variable_is_set(name)) {
+                throw std::runtime_error(name + ": parameter not set");
+            }
             return 0;
         }
-        thread_local int depth = 0;
-        if (depth >= 1024) {
-            throw std::runtime_error(name + ": expression recursion level exceeded");
-        }
-        struct DepthScope {
-            int& value;
-            ~DepthScope() {
-                --value;
-            }
-        } scope{++depth};
         if (var_value.size() == 1 && var_value[0] == '0') {
             return 0;
         }
-        if (!var_value.empty() && var_value[0] >= '1' && var_value[0] <= '9') {
+        if (var_value[0] >= '1' && var_value[0] <= '9') {
             long long value = 0;
             const char* begin = var_value.data();
             const char* end = begin + var_value.size();
@@ -582,24 +575,42 @@ long long ShellScriptInterpreter::evaluate_arithmetic_expression(const std::stri
                 return value;
             }
         }
-        return evaluate_arithmetic_expression(var_value);
+        if (var_value.find_first_not_of(" \t\n") == std::string::npos) {
+            return 0;
+        }
+        if (self->arithmetic_recursion_depth_ >= 1024) {
+            throw std::runtime_error(name + ": expression recursion level exceeded");
+        }
+        struct DepthScope {
+            int& value;
+            ~DepthScope() {
+                --value;
+            }
+        } scope{++self->arithmetic_recursion_depth_};
+        return self->evaluate_arithmetic_expression(var_value);
     };
 
-    auto var_writer = [this](const std::string& name, long long value) {
+    auto write_var = [](void* context, std::string_view name_view, long long value) {
+        auto* self = static_cast<ShellScriptInterpreter*>(context);
+        const std::string name(name_view);
         if (readonly_manager_is(name)) {
             throw std::runtime_error("parameter expansion error: " + name + ": readonly variable");
         }
-        std::string value_str = std::to_string(value);
+        char buffer[32];
+        const auto [ptr, ec] = std::to_chars(buffer, buffer + sizeof(buffer), value);
+        const std::string value_str = (ec == std::errc{})
+                                          ? std::string(buffer, static_cast<size_t>(ptr - buffer))
+                                          : std::to_string(value);
 
-        if (name.find('[') != std::string::npos || variable_manager.is_local_variable(name)) {
-            (void)variable_manager.assign_variable(name, value_str);
+        if (name.find('[') != std::string::npos || self->variable_manager.is_local_variable(name)) {
+            (void)self->variable_manager.assign_variable(name, value_str);
             return;
         }
 
-        variable_manager.set_environment_variable(name, value_str);
+        self->variable_manager.set_environment_variable(name, value_str);
     };
 
-    ArithmeticEvaluator evaluator(var_reader, var_writer);
+    ArithmeticEvaluator evaluator(this, read_var, write_var);
     return evaluator.evaluate(expr);
 }
 
@@ -636,92 +647,112 @@ std::string ShellScriptInterpreter::expand_parameter_expression(
         (!shell || !shell->get_shell_option(ShellOption::Nounset))) {
         return variable_manager.get_variable_value(param_expr);
     }
-    const std::string* element = nullptr;
-    auto var_reader = [this, &element](const std::string& name) -> std::string {
-        if (element != nullptr) {
-            return *element;
-        }
-        if (config::is_posix_mode() && name == "-") {
-            return parameter_utils::get_special_parameter_value("-", shell.get());
-        }
-        return variable_manager.get_variable_value(name);
-    };
-
-    auto var_writer = [this](const std::string& name, const std::string& value) {
-        if (!readonly_manager_can_assign(name, "parameter expansion")) {
-            if (config::is_posix_mode()) {
-                throw std::runtime_error("parameter expansion error: " + name +
-                                         ": readonly variable");
+    if (!param_evaluator_) {
+        auto var_reader = [this](const std::string& name) -> std::string {
+            if (active_param_context_ != nullptr && active_param_context_->element != nullptr) {
+                return *active_param_context_->element;
             }
-            return;
-        }
+            if (config::is_posix_mode() && name == "-") {
+                return parameter_utils::get_special_parameter_value("-", shell.get());
+            }
+            return variable_manager.get_variable_value(name);
+        };
+        auto var_writer = [this](const std::string& name, const std::string& value) {
+            if (!readonly_manager_can_assign(name, "parameter expansion")) {
+                if (config::is_posix_mode()) {
+                    throw std::runtime_error("parameter expansion error: " + name +
+                                             ": readonly variable");
+                }
+                return;
+            }
 
-        (void)variable_manager.assign_variable(name, value, false);
-    };
+            (void)variable_manager.assign_variable(name, value, false);
+        };
+        auto var_checker = [this](const std::string& name) -> bool {
+            if (config::is_posix_mode() && name == "-") {
+                return true;
+            }
+            return variable_manager.variable_is_set(name);
+        };
+        auto pattern_match_fn = [this](const std::string& text,
+                                       const std::string& pattern) -> bool {
+            return pattern_matcher.matches_pattern(text, pattern);
+        };
+        auto array_length_reader = [this](const std::string& name) -> std::optional<size_t> {
+            if (name == "@" || name == "*") {
+                return flags::get_positional_parameter_count();
+            }
+            return variable_manager.get_array_length(name);
+        };
+        auto array_keys_reader = [this](const std::string& name) -> std::string {
+            return variable_manager.get_array_keys(name);
+        };
+        auto value_word_expander = [this](const std::string& word) -> std::string {
+            auto* ctx = active_param_context_;
+            if (ctx == nullptr || ctx->operand_expander == nullptr || !(*ctx->operand_expander)) {
+                return word;
+            }
+            if (!ctx->cache_operands) {
+                return (*ctx->operand_expander)(word);
+            }
+            if (!(*ctx->operand_cache)) {
+                *ctx->operand_cache = (*ctx->operand_expander)(word);
+            }
+            return **ctx->operand_cache;
+        };
+        auto pattern_word_expander = [this](const std::string& word) -> std::string {
+            auto* ctx = active_param_context_;
+            if (ctx == nullptr || ctx->pattern_expander == nullptr || !(*ctx->pattern_expander)) {
+                return word;
+            }
+            if (!ctx->cache_operands) {
+                return (*ctx->pattern_expander)(word);
+            }
+            if (!(*ctx->pattern_cache)) {
+                *ctx->pattern_cache = (*ctx->pattern_expander)(word);
+            }
+            return **ctx->pattern_cache;
+        };
+        auto indirect_reader = [this](const std::string& name) -> std::string {
+            return variable_manager.get_indirect_value(name);
+        };
+        param_evaluator_ = std::make_unique<ParameterExpansionEvaluator>(
+            std::move(var_reader), std::move(var_writer), std::move(var_checker),
+            std::move(pattern_match_fn), std::move(array_length_reader),
+            std::move(array_keys_reader), std::move(value_word_expander),
+            std::move(indirect_reader),
+            [this](const std::string& text, const std::string& pattern, bool longest) {
+                return pattern_matcher.match_end_positions(text, pattern, longest);
+            },
+            std::move(pattern_word_expander));
+    }
 
-    auto var_checker = [this](const std::string& name) -> bool {
-        if (config::is_posix_mode() && name == "-") {
-            return true;
-        }
-        return variable_manager.variable_is_set(name);
-    };
-
-    auto pattern_match_fn = [this](const std::string& text, const std::string& pattern) -> bool {
-        return pattern_matcher.matches_pattern(text, pattern);
-    };
-
-    auto array_length_reader = [this](const std::string& name) -> std::optional<size_t> {
-        if (name == "@" || name == "*") {
-            return flags::get_positional_parameter_count();
-        }
-        return variable_manager.get_array_length(name);
-    };
-
-    auto array_keys_reader = [this](const std::string& name) -> std::string {
-        return variable_manager.get_array_keys(name);
-    };
-
-    const auto expand_once = [elements](const auto& expand, std::optional<std::string>& cache,
-                                        const std::string& word) {
-        if (!expand) {
-            return word;
-        }
-        if (elements == nullptr) {
-            return expand(word);
-        }
-        if (!cache) {
-            cache = expand(word);
-        }
-        return *cache;
-    };
     std::optional<std::string> operand_cache;
     std::optional<std::string> pattern_cache;
-    auto value_word_expander = [&](const std::string& word) {
-        return expand_once(operand_expander, operand_cache, word);
-    };
-    auto pattern_word_expander = [&](const std::string& word) {
-        return expand_once(pattern_expander, pattern_cache, word);
-    };
+    ParamExpandContext context{nullptr,        &operand_expander, &pattern_expander,
+                               &operand_cache, &pattern_cache,    elements != nullptr};
+    struct ContextScope {
+        ParamExpandContext*& slot;
+        ParamExpandContext* previous;
+        ContextScope(ParamExpandContext*& target, ParamExpandContext* next)
+            : slot(target), previous(target) {
+            slot = next;
+        }
+        ~ContextScope() {
+            slot = previous;
+        }
+        ContextScope(const ContextScope&) = delete;
+        ContextScope& operator=(const ContextScope&) = delete;
+    } scope(active_param_context_, &context);
 
-    auto indirect_reader = [this](const std::string& name) -> std::string {
-        return variable_manager.get_indirect_value(name);
-    };
-
-    ParameterExpansionEvaluator evaluator(
-        var_reader, var_writer, var_checker, pattern_match_fn, array_length_reader,
-        array_keys_reader, value_word_expander, indirect_reader,
-        [this](const std::string& text, const std::string& pattern, bool longest) {
-            return pattern_matcher.match_end_positions(text, pattern, longest);
-        },
-        pattern_word_expander);
     if (elements != nullptr) {
         for (auto& value : *elements) {
-            element = &value;
-            value = evaluator.expand(param_expr, name_end);
+            context.element = &value;
+            value = param_evaluator_->expand(param_expr, name_end);
         }
         return {};
     }
-    return evaluator.expand(param_expr, name_end);
+    return param_evaluator_->expand(param_expr, name_end);
 }
 
 std::string ShellScriptInterpreter::get_variable_value(const std::string& var_name) {

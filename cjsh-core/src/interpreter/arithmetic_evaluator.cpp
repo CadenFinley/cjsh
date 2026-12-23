@@ -28,8 +28,6 @@
 
 #include "arithmetic_evaluator.h"
 
-#include <array>
-#include <cctype>
 #include <charconv>
 #include <cstddef>
 #include <stdexcept>
@@ -42,22 +40,13 @@
 
 namespace {
 
-// Group operators by their first character and put longer matches first.
-constexpr std::array<std::string_view, 39> kOperators = {
-    "<<=", "<<", "<=", "<",  ">>=", ">>", ">=", ">", "**", "*=", "*", "==", "=",
-    "!=",  "!",  "&&", "&=", "&",   "||", "|=", "|", "++", "+=", "+", "--", "-=",
-    "-",   "/=", "/",  "%=", "%",   "^=", "^",  "~", "?",  ":",  ",", "(",  ")"};
+inline bool is_ascii_space(char c) {
+    return c == ' ' || static_cast<unsigned char>(c - '\t') <= 4;
+}
 
-constexpr auto kOperatorStarts = [] {
-    std::array<size_t, 128> starts{};
-    for (size_t i = kOperators.size(); i > 0; --i) {
-        starts[static_cast<unsigned char>(kOperators[i - 1].front())] = i;
-    }
-    return starts;
-}();
-
-constexpr std::array<std::string_view, 11> kAssignmentOperators = {
-    "=", "*=", "/=", "%=", "+=", "-=", "<<=", ">>=", "&=", "^=", "|="};
+inline bool is_ascii_digit(char c) {
+    return static_cast<unsigned char>(c - '0') <= 9;
+}
 
 // Shell arithmetic wraps on overflow, as two's complement does. Unsigned math wraps
 // without undefined behavior.
@@ -99,10 +88,14 @@ ArithmeticEvaluator::ArithmeticEvaluator(VariableReader var_reader, VariableWrit
     : read_variable(std::move(var_reader)), write_variable(std::move(var_writer)) {
 }
 
-long long ArithmeticEvaluator::evaluate(const std::string& expr) {
+ArithmeticEvaluator::ArithmeticEvaluator(void* context, FastVariableReader var_reader,
+                                         FastVariableWriter var_writer)
+    : fast_context_(context), fast_reader_(var_reader), fast_writer_(var_writer) {
+}
+
+long long ArithmeticEvaluator::evaluate(std::string_view expr) {
     text_ = expr;
     pos_ = 0;
-    operator_cache_pos_ = std::string_view::npos;
     skip_ = 0;
     skip_spaces();
     if (pos_ >= text_.size()) {
@@ -124,101 +117,285 @@ bool ArithmeticEvaluator::evaluate_simple(long long& result) {
         std::string_view name;
         long long number = 0;
     };
+    const char* const data = text_.data();
+    const size_t size = text_.size();
     size_t at = pos_;
     const auto spaces = [&] {
-        while (at < text_.size() && std::isspace(static_cast<unsigned char>(text_[at])) != 0) {
+        while (at < size && is_ascii_space(data[at])) {
             ++at;
         }
     };
     // Delay variable reads until the entire expression matches.
     const auto operand = [&](Operand& out) {
         const size_t start = at;
-        if (at < text_.size() && is_valid_identifier_start(text_[at])) {
-            while (at < text_.size() && is_valid_identifier_char(text_[at])) {
+        if (at < size && is_valid_identifier_start(data[at])) {
+            ++at;
+            while (at < size && is_valid_identifier_char(data[at])) {
                 ++at;
+            }
+            if (at < size && data[at] == '[') {
+                return false;
             }
             out.name = text_.substr(start, at - start);
             return true;
         }
-        if (at == text_.size() || text_[at] < '0' || text_[at] > '9') {
+        if (at == size || !is_ascii_digit(data[at])) {
             return false;
         }
-        const auto parsed =
-            std::from_chars(text_.data() + at, text_.data() + text_.size(), out.number);
+        const auto parsed = std::from_chars(data + at, data + size, out.number);
         if (parsed.ec != std::errc{}) {
             return false;
         }
-        at = static_cast<size_t>(parsed.ptr - text_.data());
-        return text_[start] != '0' || at - start == 1;
+        at = static_cast<size_t>(parsed.ptr - data);
+        if (data[start] == '0' && at - start > 1) {
+            return false;
+        }
+        return at == size ||
+               (!is_valid_identifier_char(data[at]) && data[at] != '#' && data[at] != '@');
     };
     const auto value = [&](const Operand& item) {
-        return item.name.empty() ? item.number : read(std::string(item.name));
+        return item.name.empty() ? item.number : read(item.name);
     };
+
+    // Prefix increment and decrement on a plain identifier: ++x, --x.
+    if (at + 2 < size &&
+        ((data[at] == '+' && data[at + 1] == '+') || (data[at] == '-' && data[at + 1] == '-'))) {
+        const bool inc = data[at] == '+';
+        at += 2;
+        spaces();
+        Operand target;
+        if (operand(target) && !target.name.empty()) {
+            spaces();
+            if (at == size) {
+                const long long updated =
+                    inc ? wrap_add(read(target.name), 1) : wrap_sub(read(target.name), 1);
+                write(target.name, updated);
+                result = updated;
+                pos_ = at;
+                return true;
+            }
+        }
+        return false;
+    }
 
     Operand left;
     if (!operand(left)) {
         return false;
     }
     spaces();
-    std::string_view op;
+    if (at == size) {
+        result = value(left);
+        pos_ = at;
+        return true;
+    }
+
+    const char c = data[at];
+    const char n = (at + 1 < size) ? data[at + 1] : '\0';
+
+    // Postfix increment and decrement on a plain identifier: x++, x--.
+    if (!left.name.empty() && ((c == '+' && n == '+') || (c == '-' && n == '-'))) {
+        at += 2;
+        spaces();
+        if (at == size) {
+            const long long original = read(left.name);
+            write(left.name, c == '+' ? wrap_add(original, 1) : wrap_sub(original, 1));
+            result = original;
+            pos_ = at;
+            return true;
+        }
+        return false;
+    }
+
+    Op op = Op::None;
+    size_t op_len = 1;
+    switch (c) {
+        case '+':
+            if (n == '+' || n == '=') {
+                return false;
+            }
+            op = Op::Add;
+            break;
+        case '-':
+            if (n == '-' || n == '=') {
+                return false;
+            }
+            op = Op::Sub;
+            break;
+        case '*':
+            if (n == '*' || n == '=') {
+                return false;
+            }
+            op = Op::Mul;
+            break;
+        case '/':
+            if (n == '=') {
+                return false;
+            }
+            op = Op::Div;
+            break;
+        case '%':
+            if (n == '=') {
+                return false;
+            }
+            op = Op::Mod;
+            break;
+        case '<':
+            if (n == '<') {
+                return false;
+            }
+            if (n == '=') {
+                op = Op::Le;
+                op_len = 2;
+            } else {
+                op = Op::Lt;
+            }
+            break;
+        case '>':
+            if (n == '>') {
+                return false;
+            }
+            if (n == '=') {
+                op = Op::Ge;
+                op_len = 2;
+            } else {
+                op = Op::Gt;
+            }
+            break;
+        case '=':
+            if (n == '=') {
+                op = Op::Eq;
+                op_len = 2;
+            } else {
+                if (left.name.empty()) {
+                    return false;
+                }
+                op = Op::Assign;
+            }
+            break;
+        case '!':
+            if (n != '=') {
+                return false;
+            }
+            op = Op::Ne;
+            op_len = 2;
+            break;
+        default:
+            return false;
+    }
+
+    at += op_len;
+    spaces();
     Operand right;
-    if (at < text_.size()) {
-        op = text_.substr(at, 1);
-        if (op != "+" && op != "-" && op != "*" && op != "/" && op != "%") {
-            return false;
-        }
-        ++at;
-        spaces();
-        if (!operand(right)) {
-            return false;
-        }
-        spaces();
-        if (at != text_.size()) {
-            return false;
-        }
+    if (!operand(right)) {
+        return false;
+    }
+    spaces();
+    if (at != size) {
+        return false;
+    }
+
+    if (op == Op::Assign) {
+        const long long rhs = value(right);
+        write(left.name, rhs);
+        result = rhs;
+        pos_ = at;
+        return true;
     }
     const long long a = value(left);
-    result = op.empty() ? a : apply(op, a, value(right));
+    const long long b = value(right);
+    result = apply(op, a, b);
     pos_ = at;
     return true;
 }
 
 void ArithmeticEvaluator::skip_spaces() {
-    while (pos_ < text_.size() && std::isspace(static_cast<unsigned char>(text_[pos_])) != 0) {
+    const char* const data = text_.data();
+    const size_t size = text_.size();
+    while (pos_ < size && is_ascii_space(data[pos_])) {
         ++pos_;
     }
 }
 
-std::string_view ArithmeticEvaluator::peek_operator() {
+ArithmeticEvaluator::OpToken ArithmeticEvaluator::peek_op() {
     skip_spaces();
-    if (operator_cache_pos_ == pos_) {
-        return operator_cache_;
+    const size_t size = text_.size();
+    if (pos_ >= size) {
+        return {Op::None, 0};
     }
-    operator_cache_pos_ = pos_;
-    operator_cache_ = {};
-    if (pos_ == text_.size()) {
-        return {};
+    const char* const data = text_.data();
+    const char c = data[pos_];
+    const char n = (pos_ + 1 < size) ? data[pos_ + 1] : '\0';
+    switch (c) {
+        case '<':
+            if (n == '<') {
+                return (pos_ + 2 < size && data[pos_ + 2] == '=') ? OpToken{Op::ShlAssign, 3}
+                                                                  : OpToken{Op::Shl, 2};
+            }
+            return n == '=' ? OpToken{Op::Le, 2} : OpToken{Op::Lt, 1};
+        case '>':
+            if (n == '>') {
+                return (pos_ + 2 < size && data[pos_ + 2] == '=') ? OpToken{Op::ShrAssign, 3}
+                                                                  : OpToken{Op::Shr, 2};
+            }
+            return n == '=' ? OpToken{Op::Ge, 2} : OpToken{Op::Gt, 1};
+        case '*':
+            if (n == '*') {
+                return {Op::Pow, 2};
+            }
+            return n == '=' ? OpToken{Op::MulAssign, 2} : OpToken{Op::Mul, 1};
+        case '=':
+            return n == '=' ? OpToken{Op::Eq, 2} : OpToken{Op::Assign, 1};
+        case '!':
+            return n == '=' ? OpToken{Op::Ne, 2} : OpToken{Op::Bang, 1};
+        case '&':
+            if (n == '&') {
+                return {Op::LogAnd, 2};
+            }
+            return n == '=' ? OpToken{Op::AndAssign, 2} : OpToken{Op::BitAnd, 1};
+        case '|':
+            if (n == '|') {
+                return {Op::LogOr, 2};
+            }
+            return n == '=' ? OpToken{Op::OrAssign, 2} : OpToken{Op::BitOr, 1};
+        case '+':
+            if (n == '+') {
+                return {Op::Inc, 2};
+            }
+            return n == '=' ? OpToken{Op::AddAssign, 2} : OpToken{Op::Add, 1};
+        case '-':
+            if (n == '-') {
+                return {Op::Dec, 2};
+            }
+            return n == '=' ? OpToken{Op::SubAssign, 2} : OpToken{Op::Sub, 1};
+        case '/':
+            return n == '=' ? OpToken{Op::DivAssign, 2} : OpToken{Op::Div, 1};
+        case '%':
+            return n == '=' ? OpToken{Op::ModAssign, 2} : OpToken{Op::Mod, 1};
+        case '^':
+            return n == '=' ? OpToken{Op::XorAssign, 2} : OpToken{Op::BitXor, 1};
+        case '~':
+            return {Op::Tilde, 1};
+        case '?':
+            return {Op::Question, 1};
+        case ':':
+            return {Op::Colon, 1};
+        case ',':
+            return {Op::Comma, 1};
+        case '(':
+            return {Op::LParen, 1};
+        case ')':
+            return {Op::RParen, 1};
+        default:
+            return {Op::None, 0};
     }
-    const auto first = static_cast<unsigned char>(text_[pos_]);
-    if (first >= kOperatorStarts.size() || kOperatorStarts[first] == 0) {
-        return {};
-    }
-    for (size_t i = kOperatorStarts[first] - 1;
-         i < kOperators.size() && kOperators[i].front() == text_[pos_]; ++i) {
-        const auto op = kOperators[i];
-        if (text_.substr(pos_, op.size()) == op) {
-            operator_cache_ = op;
-            return op;
-        }
-    }
-    return {};
 }
 
-bool ArithmeticEvaluator::accept(std::string_view op) {
-    if (peek_operator() != op) {
+bool ArithmeticEvaluator::accept(Op op) {
+    const OpToken tok = peek_op();
+    if (tok.op != op) {
         return false;
     }
-    pos_ += op.size();
+    pos_ += tok.len;
     return true;
 }
 
@@ -227,76 +404,108 @@ void ArithmeticEvaluator::fail(const std::string& message) const {
     throw std::runtime_error(message + " (error token is \"" + std::string(token) + "\")");
 }
 
-long long ArithmeticEvaluator::read(const std::string& name) {
-    return skip_ > 0 ? 0 : read_variable(name);
+long long ArithmeticEvaluator::read(std::string_view name) {
+    if (skip_ > 0) {
+        return 0;
+    }
+    if (fast_reader_ != nullptr) {
+        return fast_reader_(fast_context_, name);
+    }
+    return read_variable(std::string(name));
 }
 
-void ArithmeticEvaluator::write(const std::string& name, long long value) {
-    if (skip_ == 0) {
-        write_variable(name, value);
+void ArithmeticEvaluator::write(std::string_view name, long long value) {
+    if (skip_ > 0) {
+        return;
     }
+    if (fast_writer_ != nullptr) {
+        fast_writer_(fast_context_, name, value);
+        return;
+    }
+    write_variable(std::string(name), value);
 }
 
-long long ArithmeticEvaluator::apply(std::string_view op, long long a, long long b) {
-    if (op == "+") {
-        return wrap_add(a, b);
-    }
-    if (op == "-") {
-        return wrap_sub(a, b);
-    }
-    if (op == "*") {
-        return wrap_mul(a, b);
-    }
-    if (op == "/" || op == "%") {
-        if (b == 0) {
-            if (skip_ > 0) {
-                return 0;
+long long ArithmeticEvaluator::apply(Op op, long long a, long long b) {
+    switch (op) {
+        case Op::Add:
+        case Op::AddAssign:
+            return wrap_add(a, b);
+        case Op::Sub:
+        case Op::SubAssign:
+            return wrap_sub(a, b);
+        case Op::Mul:
+        case Op::MulAssign:
+            return wrap_mul(a, b);
+        case Op::Div:
+        case Op::DivAssign:
+        case Op::Mod:
+        case Op::ModAssign: {
+            if (b == 0) {
+                if (skip_ > 0) {
+                    return 0;
+                }
+                throw std::runtime_error("Division by zero");
             }
-            throw std::runtime_error("Division by zero");
+            const bool is_div = (op == Op::Div || op == Op::DivAssign);
+            // LLONG_MIN / -1 overflows. Wrap it as bash does.
+            if (b == -1) {
+                return is_div ? wrap_sub(0, a) : 0;
+            }
+            return is_div ? a / b : a % b;
         }
-        // LLONG_MIN / -1 overflows. Wrap it as bash does.
-        if (b == -1) {
-            return op == "/" ? wrap_sub(0, a) : 0;
+        case Op::Eq:
+            return a == b ? 1 : 0;
+        case Op::Ne:
+            return a != b ? 1 : 0;
+        case Op::Lt:
+            return a < b ? 1 : 0;
+        case Op::Gt:
+            return a > b ? 1 : 0;
+        case Op::Le:
+            return a <= b ? 1 : 0;
+        case Op::Ge:
+            return a >= b ? 1 : 0;
+        case Op::Shl:
+        case Op::ShlAssign:
+            return static_cast<long long>(static_cast<unsigned long long>(a) << (b & 63));
+        case Op::Shr:
+        case Op::ShrAssign:
+            return a >> (b & 63);
+        case Op::BitAnd:
+        case Op::AndAssign:
+            return a & b;
+        case Op::BitOr:
+        case Op::OrAssign:
+            return a | b;
+        case Op::BitXor:
+        case Op::XorAssign:
+            return a ^ b;
+        case Op::Pow: {
+            if (b < 0) {
+                if (skip_ > 0) {
+                    return 0;
+                }
+                fail("exponent less than 0");
+            }
+            long long result = 1;
+            long long base = a;
+            for (unsigned long long exponent = static_cast<unsigned long long>(b); exponent != 0;
+                 exponent >>= 1U) {
+                if ((exponent & 1U) != 0) {
+                    result = wrap_mul(result, base);
+                }
+                base = wrap_mul(base, base);
+            }
+            return result;
         }
-        return op == "/" ? a / b : a % b;
-    }
-    if (op == "<<") {
-        return static_cast<long long>(static_cast<unsigned long long>(a) << (b & 63));
-    }
-    if (op == ">>") {
-        return a >> (b & 63);
-    }
-    if (op == "&") {
-        return a & b;
-    }
-    if (op == "|") {
-        return a | b;
-    }
-    if (op == "^") {
-        return a ^ b;
-    }
-    // "**"
-    if (b < 0) {
-        if (skip_ > 0) {
+        default:
             return 0;
-        }
-        fail("exponent less than 0");
     }
-    long long result = 1;
-    long long base = a;
-    for (unsigned long long exponent = static_cast<unsigned long long>(b); exponent != 0;
-         exponent >>= 1U) {
-        if ((exponent & 1U) != 0) {
-            result = wrap_mul(result, base);
-        }
-        base = wrap_mul(base, base);
-    }
-    return result;
 }
 
 ArithmeticEvaluator::Value ArithmeticEvaluator::comma() {
     Value value = assignment();
-    while (accept(",")) {
+    while (accept(Op::Comma)) {
         value = assignment();
     }
     return value;
@@ -304,35 +513,30 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::comma() {
 
 ArithmeticEvaluator::Value ArithmeticEvaluator::assignment() {
     Value target = conditional();
-    const std::string_view op = peek_operator();
-    bool is_assignment = false;
-    for (const auto candidate : kAssignmentOperators) {
-        is_assignment = is_assignment || op == candidate;
-    }
-    if (!is_assignment) {
+    const OpToken tok = peek_op();
+    if (tok.op < Op::Assign || tok.op > Op::OrAssign) {
         return target;
     }
     if (target.name.empty()) {
         fail("attempted assignment to non-variable");
     }
-    pos_ += op.size();
+    pos_ += tok.len;
     const long long rhs = assignment().number;
-    const long long result =
-        op == "=" ? rhs : apply(op.substr(0, op.size() - 1), target.number, rhs);
+    const long long result = tok.op == Op::Assign ? rhs : apply(tok.op, target.number, rhs);
     write(target.name, result);
     return {result, {}};
 }
 
 ArithmeticEvaluator::Value ArithmeticEvaluator::conditional() {
-    Value condition = logical_or();
-    if (!accept("?")) {
+    Value condition = binary(4);
+    if (!accept(Op::Question)) {
         return condition;
     }
     const bool take_first = condition.number != 0;
     skip_ += take_first ? 0 : 1;
     const long long first = comma().number;
     skip_ -= take_first ? 0 : 1;
-    if (!accept(":")) {
+    if (!accept(Op::Colon)) {
         fail("`:' expected for conditional expression");
     }
     skip_ += take_first ? 1 : 0;
@@ -341,156 +545,107 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::conditional() {
     return {take_first ? first : second, {}};
 }
 
-ArithmeticEvaluator::Value ArithmeticEvaluator::logical_or() {
-    Value left = logical_and();
-    while (accept("||")) {
-        const bool known = left.number != 0;
-        skip_ += known ? 1 : 0;
-        const long long right = logical_and().number;
-        skip_ -= known ? 1 : 0;
-        left = {(known || right != 0) ? 1 : 0, {}};
-    }
-    return left;
-}
-
-ArithmeticEvaluator::Value ArithmeticEvaluator::logical_and() {
-    Value left = bit_or();
-    while (accept("&&")) {
-        const bool known = left.number == 0;
-        skip_ += known ? 1 : 0;
-        const long long right = bit_or().number;
-        skip_ -= known ? 1 : 0;
-        left = {(!known && right != 0) ? 1 : 0, {}};
-    }
-    return left;
-}
-
-ArithmeticEvaluator::Value ArithmeticEvaluator::bit_or() {
-    Value left = bit_xor();
-    while (accept("|")) {
-        left = {apply("|", left.number, bit_xor().number), {}};
-    }
-    return left;
-}
-
-ArithmeticEvaluator::Value ArithmeticEvaluator::bit_xor() {
-    Value left = bit_and();
-    while (accept("^")) {
-        left = {apply("^", left.number, bit_and().number), {}};
-    }
-    return left;
-}
-
-ArithmeticEvaluator::Value ArithmeticEvaluator::bit_and() {
-    Value left = equality();
-    while (accept("&")) {
-        left = {apply("&", left.number, equality().number), {}};
-    }
-    return left;
-}
-
-ArithmeticEvaluator::Value ArithmeticEvaluator::equality() {
-    Value left = relational();
+ArithmeticEvaluator::Value ArithmeticEvaluator::binary(int min_prec) {
+    Value left = unary();
     for (;;) {
-        if (accept("==")) {
-            left = {left.number == relational().number ? 1 : 0, {}};
-        } else if (accept("!=")) {
-            left = {left.number != relational().number ? 1 : 0, {}};
+        const OpToken tok = peek_op();
+        int prec = 0;
+        switch (tok.op) {
+            case Op::LogOr:
+                prec = 4;
+                break;
+            case Op::LogAnd:
+                prec = 5;
+                break;
+            case Op::BitOr:
+                prec = 6;
+                break;
+            case Op::BitXor:
+                prec = 7;
+                break;
+            case Op::BitAnd:
+                prec = 8;
+                break;
+            case Op::Eq:
+            case Op::Ne:
+                prec = 9;
+                break;
+            case Op::Lt:
+            case Op::Gt:
+            case Op::Le:
+            case Op::Ge:
+                prec = 10;
+                break;
+            case Op::Shl:
+            case Op::Shr:
+                prec = 11;
+                break;
+            case Op::Add:
+            case Op::Sub:
+                prec = 12;
+                break;
+            case Op::Mul:
+            case Op::Div:
+            case Op::Mod:
+                prec = 13;
+                break;
+            case Op::Pow:
+                prec = 14;
+                break;
+            default:
+                return left;
+        }
+        if (prec < min_prec) {
+            return left;
+        }
+        pos_ += tok.len;
+        if (tok.op == Op::LogOr) {
+            const bool known = left.number != 0;
+            skip_ += known ? 1 : 0;
+            const long long right = binary(5).number;
+            skip_ -= known ? 1 : 0;
+            left = {(known || right != 0) ? 1 : 0, {}};
+        } else if (tok.op == Op::LogAnd) {
+            const bool known = left.number == 0;
+            skip_ += known ? 1 : 0;
+            const long long right = binary(6).number;
+            skip_ -= known ? 1 : 0;
+            left = {(!known && right != 0) ? 1 : 0, {}};
         } else {
-            return left;
+            // ** groups from the right: 2**3**2 is 2**9.
+            const int next_prec = tok.op == Op::Pow ? prec : prec + 1;
+            const long long right = binary(next_prec).number;
+            left = {apply(tok.op, left.number, right), {}};
         }
     }
-}
-
-ArithmeticEvaluator::Value ArithmeticEvaluator::relational() {
-    Value left = shift();
-    for (;;) {
-        const std::string_view op = peek_operator();
-        if (op != "<" && op != ">" && op != "<=" && op != ">=") {
-            return left;
-        }
-        pos_ += op.size();
-        const long long right = shift().number;
-        const bool result = op == "<"    ? left.number < right
-                            : op == ">"  ? left.number > right
-                            : op == "<=" ? left.number <= right
-                                         : left.number >= right;
-        left = {result ? 1 : 0, {}};
-    }
-}
-
-ArithmeticEvaluator::Value ArithmeticEvaluator::shift() {
-    Value left = additive();
-    for (;;) {
-        const std::string_view op = peek_operator();
-        if (op != "<<" && op != ">>") {
-            return left;
-        }
-        pos_ += op.size();
-        left = {apply(op, left.number, additive().number), {}};
-    }
-}
-
-ArithmeticEvaluator::Value ArithmeticEvaluator::additive() {
-    Value left = multiplicative();
-    for (;;) {
-        const std::string_view op = peek_operator();
-        if (op != "+" && op != "-") {
-            return left;
-        }
-        pos_ += op.size();
-        left = {apply(op, left.number, multiplicative().number), {}};
-    }
-}
-
-ArithmeticEvaluator::Value ArithmeticEvaluator::multiplicative() {
-    Value left = power();
-    for (;;) {
-        const std::string_view op = peek_operator();
-        if (op != "*" && op != "/" && op != "%") {
-            return left;
-        }
-        pos_ += op.size();
-        left = {apply(op, left.number, power().number), {}};
-    }
-}
-
-ArithmeticEvaluator::Value ArithmeticEvaluator::power() {
-    Value base = unary();
-    if (!accept("**")) {
-        return base;
-    }
-    // ** groups from the right: 2**3**2 is 2**9.
-    const long long exponent = power().number;
-    return {apply("**", base.number, exponent), {}};
 }
 
 ArithmeticEvaluator::Value ArithmeticEvaluator::unary() {
-    const std::string_view op = peek_operator();
-    if (op == "++" || op == "--") {
-        pos_ += op.size();
+    const OpToken tok = peek_op();
+    if (tok.op == Op::Inc || tok.op == Op::Dec) {
+        pos_ += tok.len;
         skip_spaces();
         // ++ and -- before a variable change it. Before anything else, bash reads
         // them as two signs, so ++5 is 5.
         if (pos_ < text_.size() && is_valid_identifier_start(text_[pos_])) {
             const Value target = primary();
             const long long result =
-                op == "++" ? wrap_add(target.number, 1) : wrap_sub(target.number, 1);
+                tok.op == Op::Inc ? wrap_add(target.number, 1) : wrap_sub(target.number, 1);
             write(target.name, result);
             return {result, {}};
         }
         return {unary().number, {}};
     }
-    if (op == "-" || op == "+" || op == "!" || op == "~") {
-        pos_ += op.size();
+    if (tok.op == Op::Sub || tok.op == Op::Add || tok.op == Op::Bang || tok.op == Op::Tilde) {
+        pos_ += tok.len;
         const long long operand = unary().number;
-        if (op == "-") {
+        if (tok.op == Op::Sub) {
             return {wrap_sub(0, operand), {}};
         }
-        if (op == "!") {
+        if (tok.op == Op::Bang) {
             return {operand == 0 ? 1 : 0, {}};
         }
-        if (op == "~") {
+        if (tok.op == Op::Tilde) {
             return {~operand, {}};
         }
         return {operand, {}};
@@ -503,10 +658,11 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::postfix() {
     if (value.name.empty()) {
         return value;
     }
-    const std::string_view op = peek_operator();
-    if (op == "++" || op == "--") {
-        pos_ += op.size();
-        write(value.name, op == "++" ? wrap_add(value.number, 1) : wrap_sub(value.number, 1));
+    const OpToken tok = peek_op();
+    if (tok.op == Op::Inc || tok.op == Op::Dec) {
+        pos_ += tok.len;
+        write(value.name,
+              tok.op == Op::Inc ? wrap_add(value.number, 1) : wrap_sub(value.number, 1));
         return {value.number, {}};
     }
     return value;
@@ -521,16 +677,16 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::primary() {
     if (c == '(') {
         ++pos_;
         const long long value = comma().number;
-        if (!accept(")")) {
+        if (!accept(Op::RParen)) {
             fail("missing `)'");
         }
         return {value, {}};
     }
-    if (std::isdigit(static_cast<unsigned char>(c)) != 0) {
+    if (is_ascii_digit(c)) {
         return {number_literal(), {}};
     }
-    // an unexpanded for (( )) header can quote an operand: '3', "3", $'3', or $"3".
-    // bash accepts these, so evaluate the quoted text as an operand.
+    // An unexpanded for (( )) header can quote an operand: '3', "3", $'3', or $"3".
+    // Bash accepts these, so evaluate the quoted text as an operand.
     const size_t quote_at = (c == '$' && pos_ + 1 < text_.size()) ? pos_ + 1 : pos_;
     const char quote = text_[quote_at];
     if (quote == '\'' || quote == '"') {
@@ -538,15 +694,21 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::primary() {
         if (close == std::string_view::npos) {
             fail("unterminated quote");
         }
-        const std::string inner(text_.substr(quote_at + 1, close - quote_at - 1));
+        const std::string_view inner = text_.substr(quote_at + 1, close - quote_at - 1);
         pos_ = close + 1;
         if (skip_ > 0) {
             return {0, {}};
         }
-        ArithmeticEvaluator nested(read_variable, write_variable);
-        return {nested.evaluate(inner), {}};
+        const std::string_view saved_text = text_;
+        const size_t saved_pos = pos_;
+        const int saved_skip = skip_;
+        const long long result = evaluate(inner);
+        text_ = saved_text;
+        pos_ = saved_pos;
+        skip_ = saved_skip;
+        return {result, {}};
     }
-    // some callers pass $name or ${name} unexpanded, as in a for (( )) header.
+    // Some callers pass $name or ${name} unexpanded, as in a for (( )) header.
     if (c == '$' && pos_ + 1 < text_.size()) {
         const bool braced = text_[pos_ + 1] == '{';
         const size_t name_start = pos_ + (braced ? 2 : 1);
@@ -557,13 +719,14 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::primary() {
         if (name_end > name_start &&
             (!braced || (name_end < text_.size() && text_[name_end] == '}'))) {
             pos_ = name_end + (braced ? 1 : 0);
-            return {read(std::string(text_.substr(name_start, name_end - name_start))), {}};
+            return {read(text_.substr(name_start, name_end - name_start)), {}};
         }
     }
     if (!is_valid_identifier_start(c)) {
         fail("syntax error: operand expected");
     }
     const size_t start = pos_;
+    ++pos_;
     while (pos_ < text_.size() && is_valid_identifier_char(text_[pos_])) {
         ++pos_;
     }
@@ -582,27 +745,47 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::primary() {
         }
         pos_ = close + 1;
     }
-    std::string name(text_.substr(start, pos_ - start));
+    const std::string_view name = text_.substr(start, pos_ - start);
     // A plain assignment does not read the previous value.
-    const long long value = peek_operator() == "=" ? 0 : read(name);
-    return {value, std::move(name)};
+    const long long value = peek_op().op == Op::Assign ? 0 : read(name);
+    return {value, name};
 }
 
 long long ArithmeticEvaluator::number_literal() {
     const size_t start = pos_;
-    while (pos_ < text_.size() &&
-           (is_valid_identifier_char(text_[pos_]) || text_[pos_] == '#' || text_[pos_] == '@')) {
-        ++pos_;
+    const char* const data = text_.data();
+    const size_t size = text_.size();
+    bool plain_decimal = (data[start] != '0');
+    unsigned long long decimal_value = 0;
+    while (pos_ < size) {
+        const char ch = data[pos_];
+        if (is_ascii_digit(ch)) {
+            if (plain_decimal) {
+                decimal_value = decimal_value * 10ULL + static_cast<unsigned long long>(ch - '0');
+            }
+            ++pos_;
+            continue;
+        }
+        if (is_valid_identifier_char(ch) || ch == '#' || ch == '@') {
+            plain_decimal = false;
+            ++pos_;
+            continue;
+        }
+        break;
+    }
+    if (plain_decimal) {
+        return static_cast<long long>(decimal_value);
     }
     const std::string_view literal = text_.substr(start, pos_ - start);
+    if (literal.size() == 1 && literal[0] == '0') {
+        return 0;
+    }
     int base = 10;
     std::string_view digits = literal;
     if (const size_t hash = literal.find('#'); hash != std::string_view::npos) {
         base = 0;
         for (const char d : literal.substr(0, hash)) {
-            base = (std::isdigit(static_cast<unsigned char>(d)) != 0 && base <= 64)
-                       ? base * 10 + (d - '0')
-                       : 65;
+            base = (is_ascii_digit(d) && base <= 64) ? base * 10 + (d - '0') : 65;
         }
         if (base < 2 || base > 64) {
             pos_ = start;

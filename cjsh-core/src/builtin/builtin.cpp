@@ -31,6 +31,9 @@
 #include "builtin_help.h"
 
 #include <sys/stat.h>
+#include <array>
+#include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -88,8 +91,9 @@
 
 namespace {
 
-thread_local std::string regular_builtin;
-thread_local bool executing_special_builtin = false;
+// Builtins run only on the main thread, so plain statics avoid thread_local overhead.
+std::string regular_builtin;
+bool executing_special_builtin = false;
 
 struct SpecialBuiltinScope {
     bool previous;
@@ -99,6 +103,21 @@ struct SpecialBuiltinScope {
     ~SpecialBuiltinScope() {
         executing_special_builtin = previous;
     }
+};
+
+constexpr std::uint8_t kFlagNone = 0;
+constexpr std::uint8_t kFlagPosixSpecial = 1U << 0U;
+constexpr std::uint8_t kFlagPosixRestricted = 1U << 1U;
+constexpr std::uint8_t kFlagFirstBoot = 1U << 2U;
+constexpr std::uint8_t kFlagCjshopt = 1U << 3U;
+constexpr std::uint8_t kFlagNoSpecialAbort = 1U << 4U;
+
+using BuiltinHandler = int (*)(Built_ins&, const std::vector<std::string>&);
+
+struct BuiltinEntry {
+    std::string_view name;
+    BuiltinHandler handler;
+    std::uint8_t flags;
 };
 
 bool is_posix_restricted_builtin(const std::string& name) {
@@ -124,6 +143,348 @@ int reject_posix_restricted_builtin(const std::string& name) {
     return 1;
 }
 
+const BuiltinEntry* find_builtin_entry(std::string_view name);
+
+}  // namespace
+
+struct BuiltinDispatch {
+    static Shell* owner_shell(Built_ins& self) {
+        return self.shell;
+    }
+
+    static int invoke_cd(Built_ins& self, const std::vector<std::string>& args) {
+        return ::cd_command(args, self.current_directory, self.previous_directory, self.shell);
+    }
+
+    static int invoke_approot(Built_ins& self, const std::vector<std::string>& args) {
+        return ::approot_command(args, self.current_directory, self.previous_directory, self.shell);
+    }
+
+    static int invoke_pushd(Built_ins& self, const std::vector<std::string>& args) {
+        return ::pushd_command(args, self.current_directory, self.previous_directory, self.shell);
+    }
+
+    static int invoke_popd(Built_ins& self, const std::vector<std::string>& args) {
+        return ::popd_command(args, self.current_directory, self.previous_directory, self.shell);
+    }
+
+    static int invoke_dirs(Built_ins& self, const std::vector<std::string>& args) {
+        return ::dirs_command(args, self.current_directory, self.shell);
+    }
+
+    static int invoke_builtin(Built_ins& self, const std::vector<std::string>& args) {
+        if (builtin_handle_help(
+                args, {"Usage: builtin COMMAND [ARGS...]",
+                       "Invoke a builtin command bypassing functions and PATH lookup."})) {
+            return 0;
+        }
+        if (args.size() < 2) {
+            ErrorInfo error = {ErrorType::INVALID_ARGUMENT,
+                               "builtin",
+                               "missing command operand",
+                               {"Usage: builtin <command> [args...]"}};
+            print_error(error);
+            return 2;
+        }
+
+        const std::string& target_command = args[1];
+        if (target_command == "builtin") {
+            ErrorInfo error = {ErrorType::INVALID_ARGUMENT,
+                               "builtin",
+                               "cannot invoke builtin recursively",
+                               {"Usage: builtin <command> [args...]"}};
+            print_error(error);
+            return 2;
+        }
+
+        if (config::is_posix_mode() && is_posix_restricted_builtin(target_command)) {
+            return reject_posix_restricted_builtin(target_command);
+        }
+
+        const BuiltinEntry* entry = find_builtin_entry(target_command);
+        if (entry == nullptr) {
+            ErrorInfo error = {ErrorType::INVALID_ARGUMENT,
+                               "builtin",
+                               "'" + target_command + "' is not a builtin command",
+                               {"Use 'help' to list available builtins"}};
+            print_error(error);
+            return 1;
+        }
+
+        std::vector<std::string> forwarded_args(args.begin() + 1, args.end());
+        return entry->handler(self, forwarded_args);
+    }
+};
+
+namespace {
+
+int invoke_colon_builtin(Built_ins&, const std::vector<std::string>& args) {
+    if (builtin_handle_help(args, {"Usage: :", "Null command that does nothing and succeeds.",
+                                   "Any additional arguments are ignored."})) {
+        return 0;
+    }
+    return 0;
+}
+
+int invoke_true_builtin(Built_ins&, const std::vector<std::string>& args) {
+    if (builtin_handle_help(args, {"Usage: true", "Return a successful status (exit code 0).",
+                                   "Any additional arguments are ignored."})) {
+        return 0;
+    }
+    return ::true_command();
+}
+
+int invoke_false_builtin(Built_ins&, const std::vector<std::string>& args) {
+    if (builtin_handle_help(args, {"Usage: false", "Return a failing status (exit code 1).",
+                                   "Any additional arguments are ignored."})) {
+        return 0;
+    }
+    return ::false_command();
+}
+
+int invoke_help_builtin(Built_ins&, const std::vector<std::string>& args) {
+    if (builtin_handle_help(args, {"Usage: help", "Display the CJSH command reference."})) {
+        return 0;
+    }
+    return ::help_command();
+}
+
+// Sorted lexicographically by name so all entries sharing a first byte are contiguous.
+constexpr std::array<BuiltinEntry, 68> kBuiltins = {{
+    {".", [](Built_ins&, const std::vector<std::string>& a) { return ::source_command(a); },
+     kFlagPosixSpecial | kFlagNoSpecialAbort},
+    {":", &invoke_colon_builtin, kFlagPosixSpecial},
+    {"[", [](Built_ins&, const std::vector<std::string>& a) { return ::test_command(a); },
+     kFlagNone},
+    {"abbr",
+     [](Built_ins& s, const std::vector<std::string>& a) {
+         return ::abbr_command(a, BuiltinDispatch::owner_shell(s));
+     },
+     kFlagPosixRestricted},
+    {"abbreviate",
+     [](Built_ins& s, const std::vector<std::string>& a) {
+         return ::abbr_command(a, BuiltinDispatch::owner_shell(s));
+     },
+     kFlagPosixRestricted},
+    {"alias",
+     [](Built_ins& s, const std::vector<std::string>& a) {
+         return ::alias_command(a, BuiltinDispatch::owner_shell(s));
+     },
+     kFlagNone},
+    {"approot", &BuiltinDispatch::invoke_approot, kFlagPosixRestricted},
+    {"bg", [](Built_ins&, const std::vector<std::string>& a) { return ::bg_command(a); },
+     kFlagNone},
+    {"break", [](Built_ins&, const std::vector<std::string>& a) { return ::break_command(a); },
+     kFlagPosixSpecial | kFlagNoSpecialAbort},
+    {"builtin", &BuiltinDispatch::invoke_builtin, kFlagPosixRestricted},
+    {"bye", [](Built_ins&, const std::vector<std::string>& a) { return ::exit_command(a); },
+     kFlagPosixRestricted},
+    {"cd", &BuiltinDispatch::invoke_cd, kFlagNone},
+    {"cjsh-widget",
+     [](Built_ins&, const std::vector<std::string>& a) { return ::widget_builtin(a); },
+     kFlagPosixRestricted},
+    {"cjshopt", [](Built_ins&, const std::vector<std::string>& a) { return ::cjshopt_command(a); },
+     kFlagCjshopt},
+    {"command",
+     [](Built_ins& s, const std::vector<std::string>& a) {
+         return ::command_command(a, BuiltinDispatch::owner_shell(s));
+     },
+     kFlagNone},
+    {"continue",
+     [](Built_ins&, const std::vector<std::string>& a) { return ::continue_command(a); },
+     kFlagPosixSpecial | kFlagNoSpecialAbort},
+    {"coproc",
+     [](Built_ins& s, const std::vector<std::string>& a) {
+         return ::coproc_command(a, BuiltinDispatch::owner_shell(s));
+     },
+     kFlagNone},
+    {"declare",
+     [](Built_ins& s, const std::vector<std::string>& a) {
+         return ::declare_command(a, BuiltinDispatch::owner_shell(s));
+     },
+     kFlagNone},
+    {"dirs", &BuiltinDispatch::invoke_dirs, kFlagPosixRestricted},
+    {"disown", [](Built_ins&, const std::vector<std::string>& a) { return ::disown_command(a); },
+     kFlagPosixRestricted},
+    {"echo", [](Built_ins&, const std::vector<std::string>& a) { return ::echo_command(a); },
+     kFlagNone},
+    {"eval",
+     [](Built_ins& s, const std::vector<std::string>&
+                          a) { return ::eval_command(a, BuiltinDispatch::owner_shell(s)); },
+     kFlagPosixSpecial | kFlagNoSpecialAbort},
+    {"exec", [](Built_ins&, const std::vector<std::string>& a) { return ::exec_command(a); },
+     kFlagPosixSpecial},
+    {"exit", [](Built_ins&, const std::vector<std::string>& a) { return ::exit_command(a); },
+     kFlagPosixSpecial},
+    {"export",
+     [](Built_ins& s, const std::vector<std::string>&
+                          a) { return ::export_command(a, BuiltinDispatch::owner_shell(s)); },
+     kFlagPosixSpecial},
+    {"false", &invoke_false_builtin, kFlagNone},
+    {"fc",
+     [](Built_ins& s, const std::vector<std::string>&
+                          a) { return ::fc_command(a, BuiltinDispatch::owner_shell(s)); },
+     kFlagNone},
+    {"fg", [](Built_ins&, const std::vector<std::string>& a) { return ::fg_command(a); },
+     kFlagNone},
+    {"firstboot",
+     [](Built_ins&, const std::vector<std::string>& a) { return ::firstboot_command(a); },
+     kFlagPosixRestricted | kFlagFirstBoot},
+    {"generate-completions",
+     [](Built_ins& s,
+        const std::vector<std::string>&
+            a) { return ::generate_completions_command(a, BuiltinDispatch::owner_shell(s)); },
+     kFlagPosixRestricted},
+    {"getopts",
+     [](Built_ins& s, const std::vector<std::string>&
+                          a) { return ::getopts_command(a, BuiltinDispatch::owner_shell(s)); },
+     kFlagNone},
+    {"hash", [](Built_ins&, const std::vector<std::string>& a) { return ::hash_command(a); },
+     kFlagNone},
+    {"help", &invoke_help_builtin, kFlagPosixRestricted},
+    {"history", [](Built_ins&, const std::vector<std::string>& a) { return ::history_command(a); },
+     kFlagPosixRestricted},
+    {"hook",
+     [](Built_ins& s, const std::vector<std::string>&
+                          a) { return ::hook_command(a, BuiltinDispatch::owner_shell(s)); },
+     kFlagPosixRestricted},
+    {"jobname", [](Built_ins&, const std::vector<std::string>& a) { return ::jobname_command(a); },
+     kFlagPosixRestricted},
+    {"jobs", [](Built_ins&, const std::vector<std::string>& a) { return ::jobs_command(a); },
+     kFlagNone},
+    {"kill", [](Built_ins&, const std::vector<std::string>& a) { return ::kill_command(a); },
+     kFlagNone},
+    {"local",
+     [](Built_ins& s, const std::vector<std::string>&
+                          a) { return ::local_command(a, BuiltinDispatch::owner_shell(s)); },
+     kFlagNone},
+    {"popd", &BuiltinDispatch::invoke_popd, kFlagPosixRestricted},
+    {"printf", [](Built_ins&, const std::vector<std::string>& a) { return ::printf_command(a); },
+     kFlagNone},
+    {"pushd", &BuiltinDispatch::invoke_pushd, kFlagPosixRestricted},
+    {"pwd", [](Built_ins&, const std::vector<std::string>& a) { return ::pwd_command(a); },
+     kFlagNone},
+    {"quit", [](Built_ins&, const std::vector<std::string>& a) { return ::exit_command(a); },
+     kFlagPosixRestricted},
+    {"read",
+     [](Built_ins& s, const std::vector<std::string>&
+                          a) { return ::read_command(a, BuiltinDispatch::owner_shell(s)); },
+     kFlagNone},
+    {"readonly",
+     [](Built_ins&, const std::vector<std::string>& a) { return ::readonly_command(a); },
+     kFlagPosixSpecial},
+    {"restart", [](Built_ins&, const std::vector<std::string>& a) { return ::restart_command(a); },
+     kFlagPosixRestricted},
+    {"return", [](Built_ins&, const std::vector<std::string>& a) { return ::return_command(a); },
+     kFlagPosixSpecial | kFlagNoSpecialAbort},
+    {"set",
+     [](Built_ins& s, const std::vector<std::string>&
+                          a) { return ::set_command(a, BuiltinDispatch::owner_shell(s)); },
+     kFlagPosixSpecial},
+    {"shift",
+     [](Built_ins& s, const std::vector<std::string>&
+                          a) { return ::shift_command(a, BuiltinDispatch::owner_shell(s)); },
+     kFlagPosixSpecial},
+    {"shopt",
+     [](Built_ins& s, const std::vector<std::string>&
+                          a) { return ::shopt_command(a, BuiltinDispatch::owner_shell(s)); },
+     kFlagPosixRestricted},
+    {"source", [](Built_ins&, const std::vector<std::string>& a) { return ::source_command(a); },
+     kFlagNone},
+    {"suspend", [](Built_ins&, const std::vector<std::string>& a) { return ::suspend_command(a); },
+     kFlagPosixRestricted},
+    {"test", [](Built_ins&, const std::vector<std::string>& a) { return ::test_command(a); },
+     kFlagNone},
+    {"times", [](Built_ins&, const std::vector<std::string>& a) { return ::times_command(a); },
+     kFlagPosixSpecial},
+    {"trap", [](Built_ins&, const std::vector<std::string>& a) { return ::trap_command(a); },
+     kFlagPosixSpecial | kFlagNoSpecialAbort},
+    {"true", &invoke_true_builtin, kFlagNone},
+    {"type",
+     [](Built_ins& s, const std::vector<std::string>&
+                          a) { return ::type_command(a, BuiltinDispatch::owner_shell(s)); },
+     kFlagNone},
+    {"typeset",
+     [](Built_ins& s, const std::vector<std::string>&
+                          a) { return ::declare_command(a, BuiltinDispatch::owner_shell(s)); },
+     kFlagNone},
+    {"ulimit", [](Built_ins&, const std::vector<std::string>& a) { return ::ulimit_command(a); },
+     kFlagNone},
+    {"umask", [](Built_ins&, const std::vector<std::string>& a) { return ::umask_command(a); },
+     kFlagNone},
+    {"unabbr",
+     [](Built_ins& s, const std::vector<std::string>&
+                          a) { return ::unabbr_command(a, BuiltinDispatch::owner_shell(s)); },
+     kFlagPosixRestricted},
+    {"unabbreviate",
+     [](Built_ins& s, const std::vector<std::string>&
+                          a) { return ::unabbr_command(a, BuiltinDispatch::owner_shell(s)); },
+     kFlagPosixRestricted},
+    {"unalias",
+     [](Built_ins& s, const std::vector<std::string>&
+                          a) { return ::unalias_command(a, BuiltinDispatch::owner_shell(s)); },
+     kFlagNone},
+    {"unset",
+     [](Built_ins& s, const std::vector<std::string>&
+                          a) { return ::unset_command(a, BuiltinDispatch::owner_shell(s)); },
+     kFlagPosixSpecial},
+    {"version", [](Built_ins&, const std::vector<std::string>& a) { return ::version_command(a); },
+     kFlagPosixRestricted},
+    {"wait", [](Built_ins&, const std::vector<std::string>& a) { return ::wait_command(a); },
+     kFlagNone},
+    {"which",
+     [](Built_ins& s, const std::vector<std::string>&
+                          a) { return ::which_command(a, BuiltinDispatch::owner_shell(s)); },
+     kFlagPosixRestricted},
+}};
+
+constexpr bool builtins_are_sorted() {
+    for (size_t i = 1; i < kBuiltins.size(); ++i) {
+        if (kBuiltins[i - 1].name >= kBuiltins[i].name) {
+            return false;
+        }
+    }
+    return true;
+}
+static_assert(builtins_are_sorted(), "kBuiltins must stay sorted by name");
+
+struct FirstCharRange {
+    std::uint8_t begin = 0;
+    std::uint8_t end = 0;
+};
+
+constexpr auto kBuiltinRanges = [] {
+    std::array<FirstCharRange, 128> ranges{};
+    for (size_t i = 0; i < kBuiltins.size(); ++i) {
+        const auto ch = static_cast<unsigned char>(kBuiltins[i].name[0]);
+        if (ranges[ch].end == 0) {
+            ranges[ch].begin = static_cast<std::uint8_t>(i);
+        }
+        ranges[ch].end = static_cast<std::uint8_t>(i + 1);
+    }
+    return ranges;
+}();
+
+const BuiltinEntry* find_builtin_entry(std::string_view name) {
+    if (name.empty()) {
+        return nullptr;
+    }
+    const auto first = static_cast<unsigned char>(name[0]);
+    if (first >= kBuiltinRanges.size()) {
+        return nullptr;
+    }
+    const FirstCharRange range = kBuiltinRanges[first];
+    for (size_t i = range.begin; i < range.end; ++i) {
+        if (kBuiltins[i].name == name) {
+            if ((kBuiltins[i].flags & kFlagFirstBoot) != 0 && !cjsh_filesystem::is_first_boot()) {
+                return nullptr;
+            }
+            return &kBuiltins[i];
+        }
+    }
+    return nullptr;
+}
+
 }  // namespace
 
 RegularBuiltinScope::RegularBuiltinScope(std::string name) : previous(std::move(regular_builtin)) {
@@ -139,211 +500,11 @@ int posix_special_builtin_error(int status) {
 }
 
 bool is_posix_special_builtin(const std::string& name) {
-    // Every name below starts with one of these characters.
-    if (name.empty() ||
-        std::string_view(".:bcerstu").find(name.front()) == std::string_view::npos) {
-        return false;
-    }
-    return name == "." || name == ":" || name == "break" || name == "continue" || name == "eval" ||
-           name == "exec" || name == "exit" || name == "export" || name == "readonly" ||
-           name == "return" || name == "set" || name == "shift" || name == "times" ||
-           name == "trap" || name == "unset";
+    const BuiltinEntry* entry = find_builtin_entry(name);
+    return entry != nullptr && (entry->flags & kFlagPosixSpecial) != 0;
 }
 
 Built_ins::Built_ins() : shell(nullptr) {
-    builtins = {
-        {"shopt", [this](const std::vector<std::string>& args) { return ::shopt_command(args, shell); }},
-        {"echo", [](const std::vector<std::string>& args) { return ::echo_command(args); }},
-        {"printf", [](const std::vector<std::string>& args) { return ::printf_command(args); }},
-        {"pwd", [](const std::vector<std::string>& args) { return ::pwd_command(args); }},
-        {"true",
-         [](const std::vector<std::string>& args) {
-             if (builtin_handle_help(args,
-                                     {"Usage: true", "Return a successful status (exit code 0).",
-                                      "Any additional arguments are ignored."})) {
-                 return 0;
-             }
-             return ::true_command();
-         }},
-        {"false",
-         [](const std::vector<std::string>& args) {
-             if (builtin_handle_help(args,
-                                     {"Usage: false", "Return a failing status (exit code 1).",
-                                      "Any additional arguments are ignored."})) {
-                 return 0;
-             }
-             return ::false_command();
-         }},
-        {"cd",
-         [this](const std::vector<std::string>& args) {
-             return ::cd_command(args, current_directory, previous_directory, shell);
-         }},
-        {"approot",
-         [this](const std::vector<std::string>& args) {
-             return ::approot_command(args, current_directory, previous_directory, shell);
-         }},
-        {"pushd",
-         [this](const std::vector<std::string>& args) {
-             return ::pushd_command(args, current_directory, previous_directory, shell);
-         }},
-        {"popd",
-         [this](const std::vector<std::string>& args) {
-             return ::popd_command(args, current_directory, previous_directory, shell);
-         }},
-        {"dirs",
-         [this](const std::vector<std::string>& args) {
-             return ::dirs_command(args, current_directory, shell);
-         }},
-        {"local",
-         [this](const std::vector<std::string>& args) { return ::local_command(args, shell); }},
-        {"declare",
-         [this](const std::vector<std::string>& args) { return ::declare_command(args, shell); }},
-        {"typeset",
-         [this](const std::vector<std::string>& args) { return ::declare_command(args, shell); }},
-        {"coproc",
-         [this](const std::vector<std::string>& args) { return ::coproc_command(args, shell); }},
-        {"alias",
-         [this](const std::vector<std::string>& args) { return ::alias_command(args, shell); }},
-        {"abbr",
-         [this](const std::vector<std::string>& args) { return ::abbr_command(args, shell); }},
-        {"abbreviate",
-         [this](const std::vector<std::string>& args) { return ::abbr_command(args, shell); }},
-        {"export",
-         [this](const std::vector<std::string>& args) { return ::export_command(args, shell); }},
-        {"unalias",
-         [this](const std::vector<std::string>& args) { return ::unalias_command(args, shell); }},
-        {"unabbr",
-         [this](const std::vector<std::string>& args) { return ::unabbr_command(args, shell); }},
-        {"unabbreviate",
-         [this](const std::vector<std::string>& args) { return ::unabbr_command(args, shell); }},
-        {"unset",
-         [this](const std::vector<std::string>& args) { return ::unset_command(args, shell); }},
-        {"set",
-         [this](const std::vector<std::string>& args) { return ::set_command(args, shell); }},
-        {"shift",
-         [this](const std::vector<std::string>& args) { return ::shift_command(args, shell); }},
-        {"break", [](const std::vector<std::string>& args) { return ::break_command(args); }},
-        {"continue", [](const std::vector<std::string>& args) { return ::continue_command(args); }},
-        {"return", [](const std::vector<std::string>& args) { return ::return_command(args); }},
-        {"source", [](const std::vector<std::string>& args) { return ::source_command(args); }},
-        {".", [](const std::vector<std::string>& args) { return ::source_command(args); }},
-        {"help",
-         [](const std::vector<std::string>& args) {
-             if (builtin_handle_help(args,
-                                     {"Usage: help", "Display the CJSH command reference."})) {
-                 return 0;
-             }
-             return ::help_command();
-         }},
-        {"hash", [](const std::vector<std::string>& args) { return ::hash_command(args); }},
-        {"version", [](const std::vector<std::string>& args) { return ::version_command(args); }},
-        {"eval",
-         [this](const std::vector<std::string>& args) { return ::eval_command(args, shell); }},
-        {"history", [](const std::vector<std::string>& args) { return ::history_command(args); }},
-        {"fc", [this](const std::vector<std::string>& args) { return ::fc_command(args, shell); }},
-        {"exit", [](const std::vector<std::string>& args) { return ::exit_command(args); }},
-        {"quit", [](const std::vector<std::string>& args) { return ::exit_command(args); }},
-        {"bye", [](const std::vector<std::string>& args) { return ::exit_command(args); }},
-        {"restart", [](const std::vector<std::string>& args) { return ::restart_command(args); }},
-        {"firstboot", [](const std::vector<std::string>& args) { return ::firstboot_command(args); }},
-        {"test", [](const std::vector<std::string>& args) { return ::test_command(args); }},
-        {"[", [](const std::vector<std::string>& args) { return ::test_command(args); }},
-        {"exec",
-         ::exec_command},
-        {":",
-         [](const std::vector<std::string>& args) {
-             if (builtin_handle_help(args,
-                                     {"Usage: :", "Null command that does nothing and succeeds.",
-                                      "Any additional arguments are ignored."})) {
-                 return 0;
-             }
-             return 0;
-         }},
-        {"trap", [](const std::vector<std::string>& args) { return ::trap_command(args); }},
-        {"jobs", [](const std::vector<std::string>& args) { return ::jobs_command(args); }},
-        {"jobname", [](const std::vector<std::string>& args) { return ::jobname_command(args); }},
-        {"fg", [](const std::vector<std::string>& args) { return ::fg_command(args); }},
-        {"bg", [](const std::vector<std::string>& args) { return ::bg_command(args); }},
-        {"wait", [](const std::vector<std::string>& args) { return ::wait_command(args); }},
-        {"kill", [](const std::vector<std::string>& args) { return ::kill_command(args); }},
-        {"disown", [](const std::vector<std::string>& args) { return ::disown_command(args); }},
-        {"suspend", [](const std::vector<std::string>& args) { return ::suspend_command(args); }},
-        {"readonly", [](const std::vector<std::string>& args) { return ::readonly_command(args); }},
-        {"read",
-         [this](const std::vector<std::string>& args) { return ::read_command(args, shell); }},
-        {"umask", [](const std::vector<std::string>& args) { return ::umask_command(args); }},
-        {"ulimit", [](const std::vector<std::string>& args) { return ::ulimit_command(args); }},
-
-        {"getopts",
-         [this](const std::vector<std::string>& args) { return ::getopts_command(args, shell); }},
-        {"times", [](const std::vector<std::string>& args) { return ::times_command(args); }},
-        {"type",
-         [this](const std::vector<std::string>& args) { return ::type_command(args, shell); }},
-        {"which",
-         [this](const std::vector<std::string>& args) { return ::which_command(args, shell); }},
-        {"generate-completions",
-         [this](const std::vector<std::string>& args) {
-             return ::generate_completions_command(args, shell);
-         }},
-        {"hook",
-         [this](const std::vector<std::string>& args) { return ::hook_command(args, shell); }},
-        {"command",
-         [this](const std::vector<std::string>& args) { return ::command_command(args, shell); }},
-        {"cjsh-widget",
-         [](const std::vector<std::string>& args) { return ::widget_builtin(args); }},
-        {"builtin",
-         [this](const std::vector<std::string>& args) {
-             if (builtin_handle_help(
-                     args, {"Usage: builtin COMMAND [ARGS...]",
-                            "Invoke a builtin command bypassing functions and PATH lookup."})) {
-                 return 0;
-             }
-             if (args.size() < 2) {
-                 ErrorInfo error = {ErrorType::INVALID_ARGUMENT,
-                                    "builtin",
-                                    "missing command operand",
-                                    {"Usage: builtin <command> [args...]"}};
-                 print_error(error);
-                 return 2;
-             }
-
-             const std::string& target_command = args[1];
-             if (target_command == "builtin") {
-                 ErrorInfo error = {ErrorType::INVALID_ARGUMENT,
-                                    "builtin",
-                                    "cannot invoke builtin recursively",
-                                    {"Usage: builtin <command> [args...]"}};
-                 print_error(error);
-                 return 2;
-             }
-
-             if (config::is_posix_mode() && is_posix_restricted_builtin(target_command)) {
-                 return reject_posix_restricted_builtin(target_command);
-             }
-
-             auto builtin_it = builtins.find(target_command);
-             if (builtin_it == builtins.end()) {
-                 ErrorInfo error = {ErrorType::INVALID_ARGUMENT,
-                                    "builtin",
-                                    "'" + target_command + "' is not a builtin command",
-                                    {"Use 'help' to list available builtins"}};
-                 print_error(error);
-                 return 1;
-             }
-
-             std::vector<std::string> forwarded_args(args.begin() + 1, args.end());
-             const int status = builtin_it->second(forwarded_args);
-             if (target_command == "firstboot" && !cjsh_filesystem::is_first_boot()) {
-                 builtins.erase(target_command);
-             }
-             return status;
-         }},
-        {"cjshopt", [](const std::vector<std::string>& args) { return ::cjshopt_command(args); }},
-    };
-
-    if (!cjsh_filesystem::is_first_boot()) {
-        builtins.erase("firstboot");
-    }
 }
 
 Built_ins::~Built_ins() = default;
@@ -387,10 +548,14 @@ void Built_ins::set_current_directory() {
 }
 
 std::vector<std::string> Built_ins::get_builtin_commands() const {
+    const bool first_boot = cjsh_filesystem::is_first_boot();
     std::vector<std::string> names;
-    names.reserve(builtins.size());
-    for (const auto& kv : builtins) {
-        names.push_back(kv.first);
+    names.reserve(kBuiltins.size());
+    for (const auto& entry : kBuiltins) {
+        if ((entry.flags & kFlagFirstBoot) != 0 && !first_boot) {
+            continue;
+        }
+        names.emplace_back(entry.name);
     }
     return names;
 }
@@ -400,27 +565,26 @@ std::optional<int> Built_ins::try_builtin_command(const std::vector<std::string>
         return std::nullopt;
     }
 
-    auto it = builtins.find(args[0]);
-    if (it != builtins.end()) {
+    const BuiltinEntry* entry = find_builtin_entry(args[0]);
+    if (entry != nullptr) {
         if (config::is_posix_mode() &&
-            ((args[0] == "cjshopt" && (args.size() < 2 || args[1] != "dialect")) ||
-             is_posix_restricted_builtin(args[0]))) {
+            (((entry->flags & kFlagPosixRestricted) != 0) ||
+             ((entry->flags & kFlagCjshopt) != 0 && (args.size() < 2 || args[1] != "dialect")))) {
             return reject_posix_restricted_builtin(args[0]);
         }
-        const bool special = is_posix_special_builtin(args[0]) && regular_builtin != args[0];
+        const bool special = (entry->flags & kFlagPosixSpecial) != 0 && regular_builtin != args[0];
         // Consume the override so eval and dot do not suppress nested errors.
-        RegularBuiltinScope nested_scope("");
+        std::optional<RegularBuiltinScope> nested_scope;
+        if (!regular_builtin.empty()) {
+            nested_scope.emplace(std::string{});
+        }
         SpecialBuiltinScope special_scope(special);
-        int status = it->second(args);
+        const int status = entry->handler(*this, args);
         // eval and dot return ordinary command statuses as well as their own
         // errors. Their errors are marked at the point of detection.
         // trap reports a bad condition and continues, as dash, bash, and yash do.
-        if (special && status > 0 && args[0] != "eval" && args[0] != "." && args[0] != "return" &&
-            args[0] != "break" && args[0] != "continue" && args[0] != "trap") {
+        if (special && status > 0 && (entry->flags & kFlagNoSpecialAbort) == 0) {
             (void)cjsh_env::posix_error_exit(status);
-        }
-        if (args[0] == "firstboot" && !cjsh_filesystem::is_first_boot()) {
-            builtins.erase(args[0]);
         }
         return status;
     }
@@ -442,11 +606,7 @@ int Built_ins::builtin_command(const std::vector<std::string>& args) {
 }
 
 int Built_ins::is_builtin_command(const std::string& cmd) const {
-    if (cmd.empty()) {
-        return 0;
-    }
-
-    return builtins.find(cmd) != builtins.end();
+    return find_builtin_entry(cmd) != nullptr ? 1 : 0;
 }
 
 std::optional<int> Built_ins::try_builtin_or_runtime_command(const std::vector<std::string>& args) {

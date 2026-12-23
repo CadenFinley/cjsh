@@ -42,25 +42,27 @@
 namespace {
 
 struct TestContext {
-    std::vector<std::string> args;
+    const std::vector<std::string>& args;
     size_t pos;
+    size_t end;
 
-    TestContext(const std::vector<std::string>& a) : args(a), pos(0) {
+    TestContext(const std::vector<std::string>& a, size_t begin, size_t stop)
+        : args(a), pos(begin), end(stop) {
     }
 
     bool has_more() const {
-        return pos < args.size();
+        return pos < end;
     }
     const std::string& current() const {
         return args[pos];
     }
     void advance() {
-        if (pos < args.size()) {
+        if (pos < end) {
             pos++;
         }
     }
     size_t remaining() const {
-        return args.size() - pos;
+        return end - pos;
     }
 };
 
@@ -70,22 +72,38 @@ struct TestSyntaxError : std::runtime_error {
 };
 
 // POSIX integers: optional blanks around an optional sign and digits, without overflow.
-void require_integer(const std::string& text) {
+long long parse_required_integer(const std::string& text) {
+    long long value = 0;
+    if (!text.empty() && text[0] >= '0' && text[0] <= '9') {
+        const char* data = text.data();
+        const char* stop = data + text.size();
+        const auto parsed = std::from_chars(data, stop, value);
+        if (parsed.ec == std::errc() && parsed.ptr == stop) {
+            return value;
+        }
+    }
+
     size_t begin = text.find_first_not_of(" \t\n");
     const size_t end = text.find_last_not_of(" \t\n");
-    if (begin != std::string::npos && (text[begin] == '-' || text[begin] == '+')) {
-        ++begin;
+    if (begin == std::string::npos) {
+        throw TestSyntaxError(text + ": integer expression expected");
     }
-    long long value = 0;
-    const bool valid =
-        begin != std::string::npos && begin <= end &&
-        std::all_of(text.begin() + static_cast<std::ptrdiff_t>(begin),
-                    text.begin() + static_cast<std::ptrdiff_t>(end) + 1,
-                    [](char c) { return c >= '0' && c <= '9'; }) &&
-        std::from_chars(text.data() + begin, text.data() + end + 1, value).ec == std::errc();
+    const bool negative = text[begin] == '-';
+    size_t digits_begin = begin;
+    if (negative || text[begin] == '+') {
+        ++digits_begin;
+    }
+    const char* parse_start = text.data() + (negative ? begin : digits_begin);
+    const char* parse_end = text.data() + end + 1;
+    const bool valid = digits_begin <= end &&
+                       std::all_of(text.begin() + static_cast<std::ptrdiff_t>(digits_begin),
+                                   text.begin() + static_cast<std::ptrdiff_t>(end) + 1,
+                                   [](char c) { return c >= '0' && c <= '9'; }) &&
+                       std::from_chars(parse_start, parse_end, value).ec == std::errc();
     if (!valid) {
         throw TestSyntaxError(text + ": integer expression expected");
     }
+    return value;
 }
 
 bool evaluate_expression(TestContext& ctx);
@@ -113,6 +131,50 @@ bool evaluate_unary(TestContext& ctx) {
     return test_expression_utils::evaluate_unary_operator(op, arg);
 }
 
+bool evaluate_binary_op(const std::string& left, const std::string& op, const std::string& right) {
+    if (op == "=" || op == "==") {
+        return left == right;
+    }
+    if (op == "!=") {
+        return left != right;
+    }
+    if (op == "<") {
+        return left < right;
+    }
+    if (op == ">") {
+        return left > right;
+    }
+
+    if (op.size() == 3 && op[0] == '-') {
+        if (op == "-eq" || op == "-ne" || op == "-lt" || op == "-le" || op == "-gt" ||
+            op == "-ge") {
+            const long long lhs = parse_required_integer(left);
+            const long long rhs = parse_required_integer(right);
+            if (op == "-eq") {
+                return lhs == rhs;
+            }
+            if (op == "-ne") {
+                return lhs != rhs;
+            }
+            if (op == "-lt") {
+                return lhs < rhs;
+            }
+            if (op == "-le") {
+                return lhs <= rhs;
+            }
+            if (op == "-gt") {
+                return lhs > rhs;
+            }
+            return lhs >= rhs;
+        }
+        if (auto file_result = test_expression_utils::evaluate_file_comparison(left, op, right)) {
+            return *file_result;
+        }
+    }
+
+    return false;
+}
+
 bool evaluate_binary(TestContext& ctx) {
     if (ctx.remaining() < 3) {
         return false;
@@ -125,36 +187,21 @@ bool evaluate_binary(TestContext& ctx) {
     const std::string& right = ctx.current();
     ctx.advance();
 
-    if (op == "=" || op == "==") {
-        return left == right;
-    } else if (op == "!=") {
-        return left != right;
-    } else if (op == "<") {
-        return left < right;
-    } else if (op == ">") {
-        return left > right;
-    }
-
-    if (op == "-eq" || op == "-ne" || op == "-lt" || op == "-le" || op == "-gt" || op == "-ge") {
-        require_integer(left);
-        require_integer(right);
-    }
-    auto numeric_result = test_expression_utils::evaluate_numeric_comparison(left, op, right);
-    if (numeric_result.has_value()) {
-        return *numeric_result;
-    }
-
-    if (auto file_result = test_expression_utils::evaluate_file_comparison(left, op, right)) {
-        return *file_result;
-    }
-
-    return false;
+    return evaluate_binary_op(left, op, right);
 }
 
 bool is_binary_op(const std::string& s) {
-    return s == "=" || s == "==" || s == "!=" || s == "<" || s == ">" || s == "-eq" || s == "-ne" ||
-           s == "-lt" || s == "-le" || s == "-gt" || s == "-ge" || s == "-ef" || s == "-nt" ||
-           s == "-ot";
+    if (s.size() == 1) {
+        return s[0] == '=' || s[0] == '<' || s[0] == '>';
+    }
+    if (s.size() == 2) {
+        return s == "==" || s == "!=";
+    }
+    if (s.size() == 3 && s[0] == '-') {
+        return s == "-eq" || s == "-ne" || s == "-lt" || s == "-le" || s == "-gt" || s == "-ge" ||
+               s == "-ef" || s == "-nt" || s == "-ot";
+    }
+    return false;
 }
 
 bool is_unary_op(const std::string& s) {
@@ -249,14 +296,12 @@ bool evaluate_args(const std::vector<std::string>& a, size_t begin, size_t end) 
                 return !evaluate_args(a, begin + 1, end);
             }
             if (is_unary_op(at(0))) {
-                TestContext ctx({at(0), at(1)});
-                return evaluate_unary(ctx);
+                return test_expression_utils::evaluate_unary_operator(at(0), at(1));
             }
             throw TestSyntaxError(at(0) + ": unary operator expected");
         case 3:
             if (is_binary_op(at(1))) {
-                TestContext ctx({at(0), at(1), at(2)});
-                return evaluate_binary(ctx);
+                return evaluate_binary_op(at(0), at(1), at(2));
             }
             if (at(1) == "-a" || at(1) == "-o") {
                 return at(1) == "-a" ? (!at(0).empty() && !at(2).empty())
@@ -280,8 +325,7 @@ bool evaluate_args(const std::vector<std::string>& a, size_t begin, size_t end) 
         default:
             break;
     }
-    TestContext ctx(std::vector<std::string>(a.begin() + static_cast<std::ptrdiff_t>(begin),
-                                             a.begin() + static_cast<std::ptrdiff_t>(end)));
+    TestContext ctx(a, begin, end);
     const bool result = evaluate_expression(ctx);
     if (ctx.has_more()) {
         throw TestSyntaxError(ctx.current() + ": unexpected token");

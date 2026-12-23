@@ -29,10 +29,8 @@
 #ifndef CJSH_CORE_SRC_BUILTIN_BUILTIN_H
 #define CJSH_CORE_SRC_BUILTIN_BUILTIN_H
 
-#include <functional>
 #include <optional>
 #include <string>
-#include <unordered_map>
 #include <vector>
 
 class Shell;
@@ -71,10 +69,10 @@ class Built_ins {
     std::vector<std::string> get_builtin_commands() const;
 
    private:
+    friend struct BuiltinDispatch;
     std::optional<int> try_builtin_command(const std::vector<std::string>& args);
     std::string current_directory;
     std::string previous_directory;
-    std::unordered_map<std::string, std::function<int(const std::vector<std::string>&)>> builtins;
     Shell* shell;
 };
 

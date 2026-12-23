@@ -93,7 +93,9 @@ class SignalHandler {
     void setup_interactive_handlers();
 
     SignalProcessingResult process_pending_signals(Exec* executor, bool reap_children = true);
-    static bool has_pending_signals();
+    static bool has_pending_signals() {
+        return s_signal_pending.load(std::memory_order_acquire);
+    }
     static void reap_pending_children(Exec* executor, bool managed_jobs_only = false);
     static bool has_pending_termination_signal();
     static int pending_exit_signal();

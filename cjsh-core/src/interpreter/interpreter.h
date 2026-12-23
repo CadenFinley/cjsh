@@ -31,6 +31,7 @@
 
 #include <cstddef>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -45,6 +46,8 @@
 #include "pattern_matcher.h"
 #include "syntax_tree.h"
 #include "variable_manager.h"
+
+class ParameterExpansionEvaluator;
 
 class ShellScriptInterpreter {
    public:
@@ -139,7 +142,7 @@ class ShellScriptInterpreter {
 
     std::string get_variable_value(const std::string& var_name);
 
-    long long evaluate_arithmetic_expression(const std::string& expr);
+    long long evaluate_arithmetic_expression(std::string_view expr);
 
     void set_local_variable(const std::string& name, const std::string& value);
     bool is_local_variable(const std::string& name) const;
@@ -175,14 +178,36 @@ class ShellScriptInterpreter {
         ShellScriptInterpreter& owner_;
     };
 
+    struct ParamExpandContext {
+        const std::string* element = nullptr;
+        const std::function<std::string(const std::string&)>* operand_expander = nullptr;
+        const std::function<std::string(const std::string&)>* pattern_expander = nullptr;
+        std::optional<std::string>* operand_cache = nullptr;
+        std::optional<std::string>* pattern_cache = nullptr;
+        bool cache_operands = false;
+    };
+
+    struct ValidationScope {
+        bool& mode;
+        bool previous;
+        ValidationScope(bool& mode, bool skip) : mode(mode), previous(mode) {
+            mode = mode || skip;
+        }
+        ~ValidationScope() {
+            mode = previous;
+        }
+    };
+
+    struct TreeNode {
+        const syntax::Command* command = nullptr;
+        std::string_view source;
+        size_t line = 0;
+        size_t pipeline_stage = 0;
+        size_t pipeline_size = 0;
+        std::string assignment_command;
+    };
+
     void expand_here_document(std::string& body);
-
-    Parser* parser = nullptr;
-    function_evaluator::FunctionMap functions;
-
-    VariableManager variable_manager;
-    PatternMatcher pattern_matcher;
-
     bool variable_is_set(const std::string& var_name);
     int set_last_status(int code);
     int run_pipeline(const std::vector<Command>& cmds);
@@ -204,28 +229,8 @@ class ShellScriptInterpreter {
     ProcessSubstitution prepare_process_substitution(const syntax::WordPart& part,
                                                      std::string_view source);
 
-    std::optional<int> pending_assignment_exit_status;
-
-    struct ValidationScope {
-        bool& mode;
-        bool previous;
-        ValidationScope(bool& mode, bool skip) : mode(mode), previous(mode) {
-            mode = mode || skip;
-        }
-        ~ValidationScope() {
-            mode = previous;
-        }
-    };
-    bool skip_validation_mode = false;
-    std::string error_source;
-    size_t source_depth = 0;
-    ControlFlowState control_flow;
-
     bool should_interpret_as_cjsh_script(const std::string& path) const;
-
     static void check_expansion_signals();
-
-    int loop_depth = 0;
     // True after a fatal parameter expansion error. The script stops then.
     static bool parameter_expansion_failed();
     int execute_tree_list(const syntax::List& list, std::string_view source, size_t begin,
@@ -240,7 +245,6 @@ class ShellScriptInterpreter {
     // Returns false, having run nothing, unless the body is provably free of side effects.
     bool try_inline_substitution(const syntax::List& body, std::string_view source,
                                  std::string& output, int& status);
-    bool run_next_subshell_in_place_ = false;
     // Expand word parts after begin without field splitting or pathname expansion.
     // Return false when the tree does not support a part.
     std::string expand_match_word(const syntax::Word& word, std::string_view source, bool pattern,
@@ -260,6 +264,8 @@ class ShellScriptInterpreter {
         bool pattern = false);
     bool expand_word_value(const syntax::Word& word, std::string_view source, size_t begin,
                            std::string& out);
+    bool evaluate_arithmetic_part(const syntax::WordPart& part, std::string_view source,
+                                  long long& out);
     bool expand_value_part(const syntax::WordPart& part, std::string_view source, bool quoted,
                            std::string& out);
     std::optional<int> try_tree_assignments(const syntax::Command& command, std::string_view source,
@@ -267,31 +273,38 @@ class ShellScriptInterpreter {
     void expand_word_fields(const syntax::Word& word, std::string_view source,
                             std::vector<std::string>& out,
                             std::vector<ProcessSubstitution>* substitutions = nullptr);
+    int run_tree_node(const TreeNode& node);
+    int stop_input(int status);
+
+    Parser* parser = nullptr;
+    std::unique_ptr<ParameterExpansionEvaluator> param_evaluator_;
+    ParamExpandContext* active_param_context_ = nullptr;
+    size_t source_depth = 0;
     // expand_value_part writes nothing for this part, which an append already holds.
     const syntax::WordPart* skipped_part_ = nullptr;
-    struct TreeNode {
-        const syntax::Command* command = nullptr;
-        std::string_view source;
-        size_t line = 0;
-        size_t pipeline_stage = 0;
-        size_t pipeline_size = 0;
-        std::string assignment_command;
-    };
-    int run_tree_node(const TreeNode& node);
+    const char* expanded_alias_source = nullptr;
+    size_t eval_execution_depth = 0;
+    size_t sourced_file_depth = 0;
+    std::string error_source;
+    function_evaluator::FunctionMap functions;
+    VariableManager variable_manager;
+    int loop_depth = 0;
+    // The depth of the last block that errexit or a syntax error ended. The tree
+    // path stops the rest of its input only after a block that it called itself.
+    int input_stop_depth = 0;
+    int arithmetic_recursion_depth_ = 0;
+    std::optional<int> pending_assignment_exit_status;
+    ControlFlowState control_flow;
+    PatternMatcher pattern_matcher;
+    bool skip_validation_mode = false;
+    bool run_next_subshell_in_place_ = false;
     // True after run_tree_node ran a compound command other than a subshell. Its
     // commands applied errexit and the ERR trap, so the status does not again.
     bool tree_status_exempt = false;
     // True while a POSIX command runs whose alias the text expansion did not expand.
     bool runtime_aliases = false;
-    const char* expanded_alias_source = nullptr;
     // True while a pipeline that set -v printed runs on another path.
     bool verbose_printed = false;
-    // The depth of the last block that errexit or a syntax error ended. The tree
-    // path stops the rest of its input only after a block that it called itself.
-    int input_stop_depth = 0;
-    size_t eval_execution_depth = 0;
-    size_t sourced_file_depth = 0;
-    int stop_input(int status);
     static int block_depth();
 };
 

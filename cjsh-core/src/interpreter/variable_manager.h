@@ -135,6 +135,7 @@ class VariableManager {
     };
 
     VariableStack local_variable_stack;
+    VariableMap recycled_local_scalars_;
     ArrayStack local_array_stack;
     ArrayMap global_array_variables;
     AssociativeArrayStack local_associative_array_stack;
@@ -157,6 +158,9 @@ class VariableManager {
     std::string join_associative_keys(const AssociativeArray& array) const;
 
     size_t find_local_frame(const std::string& name) const;
+    bool has_any_nameref() const;
+    bool assign_scalar_in_frame(const std::string& name, const std::string& value, bool append,
+                                size_t frame);
 
     IndexedArray* get_local_array(const std::string& name);
     const IndexedArray* get_local_array(const std::string& name) const;

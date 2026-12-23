@@ -43,13 +43,22 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
 namespace {
-bool is_literal_pattern(const std::string& pattern) {
+bool is_literal_pattern(std::string_view pattern) {
     // Quoted, escaped and glob patterns still need the shell pattern matcher.
-    return pattern.find_first_of("*?[\\\"'()|") == std::string::npos;
+    return pattern.find_first_of("*?[\\\"'()|") == std::string_view::npos;
+}
+
+bool is_ascii_safe_for_byte_glob(std::string_view text) {
+    if (MB_CUR_MAX == 1) {
+        return true;
+    }
+    return std::all_of(text.begin(), text.end(),
+                       [](char ch) { return ch != '\0' && static_cast<unsigned char>(ch) < 128; });
 }
 }  // namespace
 
@@ -141,7 +150,7 @@ std::string ParameterExpansionEvaluator::expand(const std::string& param_expr, s
             }
         }
         std::string value = read_variable(var_name);
-        return std::to_string(string_utils::character_offsets(value).size() - 1);
+        return std::to_string(string_utils::character_count(value));
     }
 
     size_t op_pos = std::string::npos;
@@ -383,6 +392,16 @@ std::string ParameterExpansionEvaluator::pattern_match_prefix(const std::string&
                                                               : value;
     }
 
+    // Fast path for *<literal> prefix removal such as ${p##*/} and ${p#*/}.
+    if (pattern[0] == '*' && pattern.size() > 1) {
+        const std::string_view tail(pattern.data() + 1, pattern.size() - 1);
+        if (is_literal_pattern(tail) && is_ascii_safe_for_byte_glob(tail) &&
+            is_ascii_safe_for_byte_glob(value)) {
+            const size_t pos = longest ? value.rfind(tail) : value.find(tail);
+            return pos == std::string::npos ? value : value.substr(pos + tail.size());
+        }
+    }
+
     if (find_pattern_endpoints) {
         if (matches_removal_limit(value, pattern, longest)) {
             return longest ? std::string{} : value;
@@ -417,6 +436,16 @@ std::string ParameterExpansionEvaluator::pattern_match_suffix(const std::string&
             return value.substr(0, value.size() - pattern.size());
         }
         return value;
+    }
+
+    // Fast path for <literal>* suffix removal such as ${p%/*} and ${p%%/*}.
+    if (pattern.back() == '*' && pattern.size() > 1) {
+        const std::string_view head(pattern.data(), pattern.size() - 1);
+        if (is_literal_pattern(head) && is_ascii_safe_for_byte_glob(head) &&
+            is_ascii_safe_for_byte_glob(value)) {
+            const size_t pos = longest ? value.find(head) : value.rfind(head);
+            return pos == std::string::npos ? value : value.substr(0, pos);
+        }
     }
 
     if (find_pattern_endpoints) {
@@ -574,6 +603,20 @@ std::string ParameterExpansionEvaluator::pattern_substitute(const std::string& v
     // Quoted, escaped and glob patterns still use the matcher. A plain literal
     // has only one possible match length, so there is no need to try substrings.
     const bool literal_pattern = is_literal_pattern(pattern);
+    if (literal_pattern && global && pattern.size() == 1 && replacement.empty()) {
+        const char target = pattern[0];
+        if (value.find(target) == std::string::npos) {
+            return value;
+        }
+        std::string filtered;
+        filtered.reserve(value.size());
+        for (const char ch : value) {
+            if (ch != target) {
+                filtered.push_back(ch);
+            }
+        }
+        return filtered;
+    }
     std::optional<std::vector<size_t>> endpoints;
     if (!literal_pattern && find_pattern_endpoints) {
         // Preserve the cheap common case where the first candidate consumes the
@@ -621,15 +664,15 @@ std::string ParameterExpansionEvaluator::pattern_substitute(const std::string& v
     while (cursor <= value.size()) {
         auto match = find_leftmost_longest(cursor);
         if (!match.has_value()) {
-            result += value.substr(cursor);
+            result.append(value, cursor, std::string::npos);
             break;
         }
 
-        result += value.substr(cursor, match->begin - cursor);
+        result.append(value, cursor, match->begin - cursor);
         result += replacement;
 
         if (!global) {
-            result += value.substr(match->end);
+            result.append(value, match->end, std::string::npos);
             break;
         }
 

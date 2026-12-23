@@ -29,8 +29,10 @@
 #include "syntax_parser.h"
 
 #include <algorithm>
+#include <array>
 #include <climits>
 #include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <initializer_list>
 #include <iterator>
@@ -67,13 +69,28 @@ constexpr size_t kInterruptInterval = 4096;
 constexpr size_t kMaxDepth = 200;
 constexpr size_t kMaxTokenTextInMessage = 40;
 
-bool is_metachar(char ch) {
-    return ch == ' ' || ch == '\t' || ch == '\n' || ch == ';' || ch == '&' || ch == '|' ||
-           ch == '<' || ch == '>' || ch == '(' || ch == ')';
+constexpr std::uint8_t kCharMetachar = 1U << 0U;
+constexpr std::uint8_t kCharWordSpecial = 1U << 1U;
+
+constexpr std::array<std::uint8_t, 256> make_char_flags() {
+    std::array<std::uint8_t, 256> flags{};
+    for (const char ch : {' ', '\t', '\n', ';', '&', '|', '<', '>', '(', ')'}) {
+        flags[static_cast<unsigned char>(ch)] = kCharMetachar | kCharWordSpecial;
+    }
+    for (const char ch : {'\\', '\'', '"', '`', '$'}) {
+        flags[static_cast<unsigned char>(ch)] |= kCharWordSpecial;
+    }
+    return flags;
 }
 
-bool is_word_special(char ch) {
-    return is_metachar(ch) || ch == '\\' || ch == '\'' || ch == '"' || ch == '`' || ch == '$';
+constexpr std::array<std::uint8_t, 256> kCharFlags = make_char_flags();
+
+inline bool is_metachar(char ch) {
+    return (kCharFlags[static_cast<unsigned char>(ch)] & kCharMetachar) != 0;
+}
+
+inline bool is_word_special(char ch) {
+    return (kCharFlags[static_cast<unsigned char>(ch)] & kCharWordSpecial) != 0;
 }
 
 bool is_digit(char ch) {
@@ -90,26 +107,52 @@ bool is_one_of(std::string_view text, std::initializer_list<std::string_view> va
 
 // The reserved words that end a list. The value is the word that opens the construct.
 std::string_view closing_word_opener(std::string_view word) {
-    if (is_one_of(word, {"then", "elif", "else", "fi"})) {
-        return "if";
+    if (word.empty() || word.size() > 4) {
+        return {};
     }
-    if (word == "done") {
-        return "do";
+    switch (word[0]) {
+        case '}':
+            return word.size() == 1 ? std::string_view("{") : std::string_view{};
+        case 'd':
+            if (word == "done") {
+                return "do";
+            }
+            if (word == "do") {
+                return "for, select, while, or until";
+            }
+            return {};
+        case 'e':
+            if (word == "elif" || word == "else") {
+                return "if";
+            }
+            if (word == "esac") {
+                return "case";
+            }
+            return {};
+        case 'f':
+            return word == "fi" ? std::string_view("if") : std::string_view{};
+        case 't':
+            return word == "then" ? std::string_view("if") : std::string_view{};
+        default:
+            return {};
     }
-    if (word == "esac") {
-        return "case";
-    }
-    if (word == "}") {
-        return "{";
-    }
-    if (word == "do") {
-        return "for, select, while, or until";
-    }
-    return {};
 }
 
 bool is_redirection_operator(std::string_view op) {
-    return is_one_of(op, {"<", ">", ">>", "<&", ">&", "<>", ">|", "<<", "<<-", "<<<", "&>", "&>>"});
+    if (op.empty()) {
+        return false;
+    }
+    switch (op[0]) {
+        case '<':
+            return op.size() == 1 || op == "<&" || op == "<>" || op == "<<" || op == "<<-" ||
+                   op == "<<<";
+        case '>':
+            return op.size() == 1 || op == ">>" || op == ">&" || op == ">|";
+        case '&':
+            return op == "&>" || op == "&>>";
+        default:
+            return false;
+    }
 }
 
 // The position of '=' in NAME=value. With bash assignments, also NAME+=value and
@@ -277,9 +320,14 @@ bool Parser::resume_at(size_t offset, ResumeKind kind) {
     }
     peeked_.reset();
     pos_ = found->second;
-    const auto pending = resume_->pending.find(key);
-    pending_here_documents_ =
-        pending == resume_->pending.end() ? decltype(pending_here_documents_){} : pending->second;
+    if (resume_->pending.empty()) {
+        pending_here_documents_.clear();
+    } else {
+        const auto pending = resume_->pending.find(key);
+        pending_here_documents_ = pending == resume_->pending.end()
+                                      ? decltype(pending_here_documents_){}
+                                      : pending->second;
+    }
     return true;
 }
 
@@ -295,7 +343,9 @@ bool Parser::save_resume(size_t offset, ResumeKind kind, size_t position,
     const size_t key = offset * 8 + static_cast<size_t>(kind);
     resume_->offsets[key] = position;
     if (pending.empty()) {
-        (void)resume_->pending.erase(key);
+        if (!resume_->pending.empty()) {
+            (void)resume_->pending.erase(key);
+        }
     } else {
         resume_->pending[key] = pending;
     }
@@ -369,24 +419,30 @@ Parser::Token Parser::next() {
 }
 
 void Parser::skip_blanks() {
-    while (pos_ < source_.size()) {
-        const char ch = source_[pos_];
+    const char* const data = source_.data();
+    const size_t size = source_.size();
+    size_t pos = pos_;
+    while (pos < size) {
+        const char ch = data[pos];
         if (ch == ' ' || ch == '\t') {
-            ++pos_;
-        } else if (ch == '\\' && pos_ + 1 < source_.size() && source_[pos_ + 1] == '\n') {
-            record(RegionKind::Escape, {pos_, pos_ + 2});
-            pos_ += 2;
-            continuation_end_ = pos_;
+            ++pos;
+        } else if (ch == '\\' && pos + 1 < size && data[pos + 1] == '\n') {
+            record(RegionKind::Escape, {pos, pos + 2});
+            pos += 2;
+            continuation_end_ = pos;
         } else {
             break;
         }
     }
+    pos_ = pos;
 }
 
 // The position after the line continuations at pos. POSIX removes each
 // backslash-newline before it reads operators and the character after $.
 size_t Parser::skip_continuations(size_t pos) const {
-    while (pos + 1 < source_.size() && source_[pos] == '\\' && source_[pos + 1] == '\n') {
+    const char* const data = source_.data();
+    const size_t size = source_.size();
+    while (pos + 1 < size && data[pos] == '\\' && data[pos + 1] == '\n') {
         pos += 2;
     }
     return pos;
@@ -399,36 +455,147 @@ size_t Parser::paren_at(size_t pos) const {
 }
 
 std::string_view Parser::match_operator(size_t& end) {
-    static constexpr std::string_view kOperators[] = {
-        ";;&", "<<<", "<<-", "&>>", "&^!", "&&", "||", ";;", ";&", "|&", "<<", "<&", "<>",
-        ">>",  ">&",  ">|",  "&>",  "&^",  "&",  ";",  "|",  "<",  ">",  "(",  ")"};
-    for (const std::string_view op : kOperators) {
-        end = pos_;
-        bool matches = true;
-        for (const char ch : op) {
-            end = skip_continuations(end);
-            if (end >= source_.size() || source_[end] != ch) {
-                matches = false;
-                break;
-            }
-            ++end;
+    const char* const data = source_.data();
+    const size_t size = source_.size();
+    const auto next_pos = [&](size_t pos) {
+        return pos < size && data[pos] != '\\' ? pos : skip_continuations(pos);
+    };
+    const auto accept_gated = [&](std::string_view op, bool allowed, size_t op_end) -> bool {
+        if (allowed) {
+            end = op_end;
+            return true;
         }
-        if (!matches) {
-            continue;
+        if (scan_ != nullptr) {
+            return false;  // A tolerant scan reads a shorter operator.
         }
-        if ((op == ";;&" && !rules_.case_continue_matching) ||
-            (op == "<<<" && !rules_.here_string) ||
-            ((op == "&>" || op == "&>>") && !rules_.redirect_output_and_error) ||
-            (op == "|&" && !rules_.pipe_stderr) ||
-            ((op == "&^" || op == "&^!") && !rules_.auto_background)) {
-            if (scan_ != nullptr) {
-                continue;  // A tolerant scan reads a shorter operator.
-            }
-            not_available("'" + std::string(op) + "'", pos_);
-        }
-        return op;
+        not_available("'" + std::string(op) + "'", pos_);
+    };
+
+    const size_t p0 = next_pos(pos_);
+    if (p0 >= size) {
+        return {};
     }
-    return {};
+    switch (data[p0]) {
+        case '(':
+            end = p0 + 1;
+            return "(";
+        case ')':
+            end = p0 + 1;
+            return ")";
+        case ';': {
+            const size_t p1 = next_pos(p0 + 1);
+            if (p1 < size) {
+                if (data[p1] == ';') {
+                    const size_t p2 = next_pos(p1 + 1);
+                    if (p2 < size && data[p2] == '&' &&
+                        accept_gated(";;&", rules_.case_continue_matching, p2 + 1)) {
+                        return ";;&";
+                    }
+                    end = p1 + 1;
+                    return ";;";
+                }
+                if (data[p1] == '&') {
+                    end = p1 + 1;
+                    return ";&";
+                }
+            }
+            end = p0 + 1;
+            return ";";
+        }
+        case '|': {
+            const size_t p1 = next_pos(p0 + 1);
+            if (p1 < size) {
+                if (data[p1] == '|') {
+                    end = p1 + 1;
+                    return "||";
+                }
+                if (data[p1] == '&' && accept_gated("|&", rules_.pipe_stderr, p1 + 1)) {
+                    return "|&";
+                }
+            }
+            end = p0 + 1;
+            return "|";
+        }
+        case '<': {
+            const size_t p1 = next_pos(p0 + 1);
+            if (p1 < size) {
+                if (data[p1] == '<') {
+                    const size_t p2 = next_pos(p1 + 1);
+                    if (p2 < size) {
+                        if (data[p2] == '<' && accept_gated("<<<", rules_.here_string, p2 + 1)) {
+                            return "<<<";
+                        }
+                        if (data[p2] == '-') {
+                            end = p2 + 1;
+                            return "<<-";
+                        }
+                    }
+                    end = p1 + 1;
+                    return "<<";
+                }
+                if (data[p1] == '&') {
+                    end = p1 + 1;
+                    return "<&";
+                }
+                if (data[p1] == '>') {
+                    end = p1 + 1;
+                    return "<>";
+                }
+            }
+            end = p0 + 1;
+            return "<";
+        }
+        case '>': {
+            const size_t p1 = next_pos(p0 + 1);
+            if (p1 < size) {
+                if (data[p1] == '>') {
+                    end = p1 + 1;
+                    return ">>";
+                }
+                if (data[p1] == '&') {
+                    end = p1 + 1;
+                    return ">&";
+                }
+                if (data[p1] == '|') {
+                    end = p1 + 1;
+                    return ">|";
+                }
+            }
+            end = p0 + 1;
+            return ">";
+        }
+        case '&': {
+            const size_t p1 = next_pos(p0 + 1);
+            if (p1 < size) {
+                if (data[p1] == '>') {
+                    const size_t p2 = next_pos(p1 + 1);
+                    if (p2 < size && data[p2] == '>' &&
+                        accept_gated("&>>", rules_.redirect_output_and_error, p2 + 1)) {
+                        return "&>>";
+                    }
+                    if (accept_gated("&>", rules_.redirect_output_and_error, p1 + 1)) {
+                        return "&>";
+                    }
+                } else if (data[p1] == '^') {
+                    const size_t p2 = next_pos(p1 + 1);
+                    if (p2 < size && data[p2] == '!' &&
+                        accept_gated("&^!", rules_.auto_background, p2 + 1)) {
+                        return "&^!";
+                    }
+                    if (accept_gated("&^", rules_.auto_background, p1 + 1)) {
+                        return "&^";
+                    }
+                } else if (data[p1] == '&') {
+                    end = p1 + 1;
+                    return "&&";
+                }
+            }
+            end = p0 + 1;
+            return "&";
+        }
+        default:
+            return {};
+    }
 }
 
 Parser::Token Parser::lex() {
@@ -630,12 +797,21 @@ Word Parser::scan_word() {
                 break;
             }
             default: {
+                const char* const data = source_.data();
+                const size_t size = source_.size();
                 const size_t begin = pos_;
-                while (pos_ < source_.size() && !is_word_special(source_[pos_]) &&
-                       (!compact_function_brace_body_ || source_[pos_] != '}')) {
-                    ++pos_;
+                size_t pos = begin + 1;
+                if (compact_function_brace_body_) {
+                    while (pos < size && !is_word_special(data[pos]) && data[pos] != '}') {
+                        ++pos;
+                    }
+                } else {
+                    while (pos < size && !is_word_special(data[pos])) {
+                        ++pos;
+                    }
                 }
-                append_literal(word, begin, pos_);
+                pos_ = pos;
+                append_literal(word, begin, pos);
                 break;
             }
         }
@@ -1333,6 +1509,7 @@ bool Parser::scan_tokens(std::vector<ScanToken>* tokens, bool substitution) {
 
 WordScan Parser::scan(std::string_view source, const GrammarRules& rules) {
     WordScan result;
+    result.tokens.reserve(std::min<size_t>(source.size() / 4 + 4, 256));
     try {
         Parser parser(source, rules);
         parser.scan_ = &result;
@@ -1341,11 +1518,15 @@ WordScan Parser::scan(std::string_view source, const GrammarRules& rules) {
         result.complete = false;  // For example, the input nests too deeply.
     }
     // The lexer records a region when the region ends, so inner regions come first.
-    std::stable_sort(
-        result.regions.begin(), result.regions.end(), [](const Region& left, const Region& right) {
+    if (result.regions.size() > 1) {
+        const auto region_order = [](const Region& left, const Region& right) {
             return left.span.begin != right.span.begin ? left.span.begin < right.span.begin
                                                        : left.span.end > right.span.end;
-        });
+        };
+        if (!std::is_sorted(result.regions.begin(), result.regions.end(), region_order)) {
+            std::stable_sort(result.regions.begin(), result.regions.end(), region_order);
+        }
+    }
     return result;
 }
 

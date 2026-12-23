@@ -63,7 +63,6 @@
 #include <memory>
 #include <mutex>
 #include <optional>
-#include <set>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -1415,6 +1414,11 @@ void Exec::set_last_pipeline_statuses(std::vector<int> statuses) {
     last_pipeline_statuses = std::move(statuses);
 }
 
+void Exec::set_last_single_pipeline_status(int status) {
+    last_pipeline_statuses.assign(1, status);
+    last_exit_code = status;
+}
+
 int Exec::execute_prepared_command_sync(cjsh_env::PreparedCommand command) {
     const auto& args = command.original_args();
     if (shell) {
@@ -1582,7 +1586,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                 requires_fork(cmd)
                     ? run_with_command_redirections(cmd, cmd.tree_action, cmd.original_text, false)
                     : cmd.tree_action();
-            set_last_pipeline_statuses({status});
+            set_last_single_pipeline_status(status);
             return finalize_exit(status);
         }
         std::vector<std::pair<std::string, std::string>> env_assignments;
@@ -2195,7 +2199,8 @@ int Exec::run_with_command_redirections(Command& cmd, const std::function<int()>
         *action_invoked = false;
     }
 
-    std::set<int> redirected_fds;
+    std::vector<int> redirected_fds;
+    redirected_fds.reserve(cmd.redirection_order.size() + (preserve_action_fds ? 3U : 1U));
     if (preserve_action_fds) {
         redirected_fds = {STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO};
     }
@@ -2203,8 +2208,9 @@ int Exec::run_with_command_redirections(Command& cmd, const std::function<int()>
     auto record_fd = [&](int fd, bool redirected) {
         if (fd >= 0) {
             highest_fd = std::max(highest_fd, fd);
-            if (redirected) {
-                redirected_fds.insert(fd);
+            if (redirected && std::find(redirected_fds.begin(), redirected_fds.end(), fd) ==
+                                  redirected_fds.end()) {
+                redirected_fds.push_back(fd);
             }
         }
     };
@@ -2215,6 +2221,7 @@ int Exec::run_with_command_redirections(Command& cmd, const std::function<int()>
             record_fd(STDERR_FILENO, true);
         }
     }
+    std::sort(redirected_fds.begin(), redirected_fds.end());
     if (highest_fd == std::numeric_limits<int>::max()) {
         set_error(ErrorType::RUNTIME_ERROR, command_name, "file descriptor is too large", {});
         return EX_OSERR;
@@ -2243,7 +2250,8 @@ int Exec::run_with_command_redirections(Command& cmd, const std::function<int()>
     // a loop or function can launch foreground jobs while its redirections are active.
     // keep the owned terminal handle usable even when the command redirects or closes it,
     // including persistent `exec` redirections.
-    if (owns_shell_terminal && redirected_fds.count(shell_terminal) != 0) {
+    if (owns_shell_terminal &&
+        std::binary_search(redirected_fds.begin(), redirected_fds.end(), shell_terminal)) {
         const int terminal_copy = duplicate_fd(shell_terminal);
         if (terminal_copy == -1) {
             set_error(ErrorType::RUNTIME_ERROR, command_name,
@@ -2260,6 +2268,7 @@ int Exec::run_with_command_redirections(Command& cmd, const std::function<int()>
         int flags;
     };
     std::vector<SavedDescriptor> saved_descriptors;
+    saved_descriptors.reserve(redirected_fds.size());
     auto close_backups = [&] {
         for (const auto& saved : saved_descriptors) {
             cjsh_filesystem::safe_close(saved.backup);

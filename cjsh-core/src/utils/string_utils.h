@@ -31,6 +31,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
 #include <cwchar>
 #include <string>
 #include <string_view>
@@ -39,6 +40,13 @@
 namespace string_utils {
 
 inline size_t character_length(std::string_view text, std::mbstate_t& state) {
+    if (text.empty()) {
+        return 1;
+    }
+    const unsigned char lead = static_cast<unsigned char>(text[0]);
+    if (MB_CUR_MAX == 1 || (lead < 0x80 && lead != 0x1B && std::mbsinit(&state) != 0)) {
+        return 1;
+    }
     const size_t length = std::mbrlen(text.data(), text.size(), &state);
     if (length == static_cast<size_t>(-1) || length == static_cast<size_t>(-2) || length == 0) {
         state = {};
@@ -52,10 +60,47 @@ inline std::string_view first_character(std::string_view text) {
     return text.empty() ? text : text.substr(0, character_length(text, state));
 }
 
-inline std::vector<size_t> character_offsets(std::string_view text) {
-    std::vector<size_t> offsets{0};
+inline size_t character_count(std::string_view text) {
+    if (text.empty() || MB_CUR_MAX == 1) {
+        return text.size();
+    }
+    size_t count = 0;
     std::mbstate_t state{};
-    for (size_t pos = 0; pos < text.size();) {
+    const char* const data = text.data();
+    const size_t size = text.size();
+    for (size_t pos = 0; pos < size;) {
+        const unsigned char lead = static_cast<unsigned char>(data[pos]);
+        if (lead < 0x80 && lead != 0x1B && std::mbsinit(&state) != 0) {
+            ++pos;
+            ++count;
+            continue;
+        }
+        pos += character_length(text.substr(pos), state);
+        ++count;
+    }
+    return count;
+}
+
+inline std::vector<size_t> character_offsets(std::string_view text) {
+    std::vector<size_t> offsets;
+    offsets.reserve(text.size() + 1);
+    offsets.push_back(0);
+    if (MB_CUR_MAX == 1) {
+        for (size_t pos = 1; pos <= text.size(); ++pos) {
+            offsets.push_back(pos);
+        }
+        return offsets;
+    }
+    std::mbstate_t state{};
+    const char* const data = text.data();
+    const size_t size = text.size();
+    for (size_t pos = 0; pos < size;) {
+        const unsigned char lead = static_cast<unsigned char>(data[pos]);
+        if (lead < 0x80 && lead != 0x1B && std::mbsinit(&state) != 0) {
+            ++pos;
+            offsets.push_back(pos);
+            continue;
+        }
         pos += character_length(text.substr(pos), state);
         offsets.push_back(pos);
     }

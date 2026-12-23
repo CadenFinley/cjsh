@@ -30,64 +30,107 @@
 #define CJSH_CORE_SRC_INTERPRETER_ARITHMETIC_EVALUATOR_H
 
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <string>
 #include <string_view>
 
 // Evaluate shell arithmetic with the operators, precedence, and integer forms of bash.
-// It parses by recursive descent. &&, ||, and ?: skip the side effects of the operand
-// that they do not use. Errors throw std::runtime_error.
+// &&, ||, and ?: skip side effects of the unused operand. Errors throw std::runtime_error.
 class ArithmeticEvaluator {
    public:
     // A variable name may carry a subscript, such as a[i+1]. The reader returns the
     // value as a number, and the writer stores a number.
     using VariableReader = std::function<long long(const std::string&)>;
     using VariableWriter = std::function<void(const std::string&, long long)>;
+    using FastVariableReader = long long (*)(void*, std::string_view);
+    using FastVariableWriter = void (*)(void*, std::string_view, long long);
 
     ArithmeticEvaluator(VariableReader var_reader, VariableWriter var_writer);
-    long long evaluate(const std::string& expr);
+    ArithmeticEvaluator(void* context, FastVariableReader var_reader,
+                        FastVariableWriter var_writer);
+    long long evaluate(std::string_view expr);
 
    private:
+    enum class Op : std::uint8_t {
+        None = 0,
+        Assign,
+        MulAssign,
+        DivAssign,
+        ModAssign,
+        AddAssign,
+        SubAssign,
+        ShlAssign,
+        ShrAssign,
+        AndAssign,
+        XorAssign,
+        OrAssign,
+        Comma,
+        Question,
+        Colon,
+        LParen,
+        RParen,
+        LogOr,
+        LogAnd,
+        BitOr,
+        BitXor,
+        BitAnd,
+        Eq,
+        Ne,
+        Lt,
+        Gt,
+        Le,
+        Ge,
+        Shl,
+        Shr,
+        Add,
+        Sub,
+        Mul,
+        Div,
+        Mod,
+        Pow,
+        Inc,
+        Dec,
+        Bang,
+        Tilde,
+    };
+
+    struct OpToken {
+        Op op = Op::None;
+        std::uint8_t len = 0;
+    };
+
     // A result and, for a plain variable reference, the name that can take an assignment.
     struct Value {
         long long number = 0;
-        std::string name;
+        std::string_view name;
     };
 
     VariableReader read_variable;
     VariableWriter write_variable;
+    void* fast_context_ = nullptr;
+    FastVariableReader fast_reader_ = nullptr;
+    FastVariableWriter fast_writer_ = nullptr;
     std::string_view text_;
     size_t pos_ = 0;
-    size_t operator_cache_pos_ = std::string_view::npos;
-    std::string_view operator_cache_;
     int skip_ = 0;  // above 0 inside an operand that &&, ||, or ?: does not use
 
-    std::string_view peek_operator();
-    bool accept(std::string_view op);
+    OpToken peek_op();
+    bool accept(Op op);
     void skip_spaces();
-    // Evaluate A or A op B for names or plain decimals and the operators + - * / %.
-    // Returns false, having read nothing, for any other form.
+    // Evaluate simple single-operation forms without entering the general parser.
+    // Returns false, leaving pos_ unchanged, for any other form.
     bool evaluate_simple(long long& result);
     [[noreturn]] void fail(const std::string& message) const;
 
-    long long read(const std::string& name);
-    void write(const std::string& name, long long value);
-    long long apply(std::string_view op, long long a, long long b);
+    long long read(std::string_view name);
+    void write(std::string_view name, long long value);
+    long long apply(Op op, long long a, long long b);
 
     Value comma();
     Value assignment();
     Value conditional();
-    Value logical_or();
-    Value logical_and();
-    Value bit_or();
-    Value bit_xor();
-    Value bit_and();
-    Value equality();
-    Value relational();
-    Value shift();
-    Value additive();
-    Value multiplicative();
-    Value power();
+    Value binary(int min_prec);
     Value unary();
     Value postfix();
     Value primary();

@@ -74,15 +74,23 @@ struct ErrorInfo {
 
 class ActiveLineScope {
    public:
-    explicit ActiveLineScope(size_t line, std::string_view source = {}, size_t offset = 0);
-    ~ActiveLineScope();
+    explicit ActiveLineScope(size_t line, std::string_view source = {}, size_t offset = 0)
+        : previous_(active_location_), line_(line), source_(source), offset_(offset) {
+        active_location_ = this;
+    }
+    ~ActiveLineScope() {
+        active_location_ = previous_;
+    }
     ActiveLineScope(const ActiveLineScope&) = delete;
     ActiveLineScope& operator=(const ActiveLineScope&) = delete;
 
-    static size_t current_line();
+    static size_t current_line() {
+        return active_location_ != nullptr ? active_location_->line_ : 0;
+    }
     static size_t line_at(std::string_view source, size_t offset);
 
    private:
+    static const ActiveLineScope* active_location_;
     const ActiveLineScope* previous_;
     size_t line_;
     std::string_view source_;

@@ -560,21 +560,34 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
     VariableLines used_vars;
     std::string complete_source;
     std::vector<size_t> line_offsets;
-    for (size_t i = 0; i < lines.size(); ++i) {
-        line_offsets.push_back(complete_source.size());
-        complete_source += lines[i];
-        if (i + 1 < lines.size()) {
-            complete_source.push_back('\n');
+    std::vector<size_t> parameter_ends;
+    std::vector<bool> parameter_closed;
+    const bool any_braced_param = std::any_of(lines.begin(), lines.end(), [](const std::string& l) {
+        return l.find("${") != std::string::npos;
+    });
+    if (any_braced_param) {
+        size_t total_len = lines.size();
+        for (const auto& l : lines) {
+            total_len += l.size();
         }
-    }
-    const syntax::QuoteMap complete_quotes(complete_source);
-    std::vector<size_t> parameter_ends(complete_source.size() + 1, 0);
-    std::vector<bool> parameter_closed(complete_source.size() + 1, false);
-    for (const syntax::Region& region : complete_quotes.scan().regions) {
-        if (region.kind == syntax::RegionKind::Parameter &&
-            region.span.begin < parameter_ends.size()) {
-            parameter_ends[region.span.begin] = region.span.end;
-            parameter_closed[region.span.begin] = region.closed;
+        complete_source.reserve(total_len);
+        line_offsets.reserve(lines.size());
+        for (size_t i = 0; i < lines.size(); ++i) {
+            line_offsets.push_back(complete_source.size());
+            complete_source += lines[i];
+            if (i + 1 < lines.size()) {
+                complete_source.push_back('\n');
+            }
+        }
+        const syntax::WordScan complete_scan = syntax::scan_words(complete_source);
+        parameter_ends.assign(complete_source.size() + 1, 0);
+        parameter_closed.assign(complete_source.size() + 1, false);
+        for (const syntax::Region& region : complete_scan.regions) {
+            if (region.kind == syntax::RegionKind::Parameter &&
+                region.span.begin < parameter_ends.size()) {
+                parameter_ends[region.span.begin] = region.span.end;
+                parameter_closed[region.span.begin] = region.closed;
+            }
         }
     }
 
@@ -617,9 +630,17 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
             collect_read_variable_definitions(tokens, line);
         }
 
+        const bool has_dollar = line_without_comments.find('$') != std::string::npos;
+        const bool has_arith =
+            include_usage && line_without_comments.find("((") != std::string::npos;
+        if (!has_dollar && !has_arith) {
+            continue;
+        }
+
         const syntax::QuoteMap quotes(line_without_comments);
-        std::vector<size_t> arithmetic_ends(line_without_comments.size() + 1, 0);
-        if (include_usage) {
+        std::vector<size_t> arithmetic_ends;
+        if (has_arith) {
+            arithmetic_ends.assign(line_without_comments.size() + 1, 0);
             for (const syntax::Region& region : quotes.scan().regions) {
                 if (region.kind != syntax::RegionKind::Arithmetic || !region.closed ||
                     region.span.begin >= arithmetic_ends.size()) {
@@ -642,10 +663,13 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
                                              arithmetic_ends, defined_vars, used_vars);
             }
         }
+        if (!has_dollar) {
+            continue;
+        }
         for (size_t i = 0; i < line_without_comments.length(); ++i) {
             char c = line_without_comments[i];
 
-            if (arithmetic_ends[i] > i) {
+            if (!arithmetic_ends.empty() && arithmetic_ends[i] > i) {
                 i = arithmetic_ends[i] - 1;
                 continue;
             }
@@ -709,11 +733,9 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
     }
 
     for (const auto& [var_name, usage_lines] : used_vars) {
-        const bool defined_in_script = defined_vars.find(var_name) != defined_vars.end();
-        const bool known_to_environment = variable_is_set(var_name);
-
-        if ((!defined_in_script && !known_to_environment) &&
-            (std::isdigit(static_cast<unsigned char>(var_name[0])) == 0)) {
+        if (defined_vars.find(var_name) == defined_vars.end() &&
+            std::isdigit(static_cast<unsigned char>(var_name[0])) == 0 &&
+            !variable_is_set(var_name)) {
             for (size_t line : usage_lines) {
                 errors.push_back(
                     SyntaxError({line, 0, 0}, ErrorSeverity::WARNING, "VAR002",

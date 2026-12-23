@@ -59,15 +59,19 @@ QuoteMap::QuoteMap(std::string_view text) : QuoteMap(text, current_grammar_rules
 // The regions come outer first, so an inner region paints over its parent.
 void QuoteMap::paint(std::string_view text) {
     bytes_.assign(text.size() + 1, Byte{});
+    if (scan_.regions.empty()) {
+        return;
+    }
     const size_t limit = bytes_.size();
     const auto fill = [&](size_t begin, size_t end, Quote quote) {
-        for (size_t i = begin; i < std::min(end, limit); ++i) {
-            bytes_[i].quote = quote;
+        const size_t stop = std::min(end, limit);
+        for (size_t i = begin; i < stop; ++i) {
+            bytes_[i].set_quote(quote);
         }
     };
     const auto set_mark = [&](size_t i) {
         if (i < limit) {
-            bytes_[i].mark = true;
+            bytes_[i].set_mark();
         }
     };
     for (const Region& region : scan_.regions) {
@@ -78,7 +82,7 @@ void QuoteMap::paint(std::string_view text) {
             case RegionKind::Escape:
                 set_mark(begin);
                 if (begin + 1 < limit) {
-                    bytes_[begin + 1].escaped = true;
+                    bytes_[begin + 1].set_escaped();
                 }
                 break;
             case RegionKind::SingleQuoted:
@@ -126,8 +130,28 @@ void QuoteMap::paint(std::string_view text) {
 }
 
 std::vector<std::string> split_words(std::string_view text, bool remove_quotes) {
+    if (!remove_quotes) {
+        const WordScan scanned = scan_words(text);
+        std::vector<std::string> words;
+        words.reserve(std::min<size_t>(scanned.tokens.size(), 16));
+        size_t previous_end = std::string_view::npos;
+        for (const ScanToken& token : scanned.tokens) {
+            if (token.kind == ScanTokenKind::Newline) {
+                previous_end = std::string_view::npos;
+                continue;
+            }
+            if (token.span.begin != previous_end) {
+                words.emplace_back();
+            }
+            words.back().append(text.data() + token.span.begin, token.span.end - token.span.begin);
+            previous_end = token.span.end;
+        }
+        return words;
+    }
+
     const QuoteMap map(text);
     const auto& tokens = map.scan().tokens;
+    const bool has_regions = !map.scan().regions.empty();
     std::vector<std::string> words;
     // Adjacent tokens can share a word. Limit excess capacity for long inputs.
     words.reserve(std::min<size_t>(tokens.size(), 16));
@@ -141,9 +165,21 @@ std::vector<std::string> split_words(std::string_view text, bool remove_quotes) 
         if (token.span.begin != previous_end) {
             words.emplace_back();
         }
-        for (size_t i = token.span.begin; i < token.span.end; ++i) {
-            if (!remove_quotes || !map.mark(i)) {
-                words.back() += text[i];
+        std::string& current = words.back();
+        if (!has_regions) {
+            current.append(text.data() + token.span.begin, token.span.end - token.span.begin);
+        } else {
+            size_t run_begin = token.span.begin;
+            for (size_t i = token.span.begin; i < token.span.end; ++i) {
+                if (map.mark(i)) {
+                    if (i > run_begin) {
+                        current.append(text.data() + run_begin, i - run_begin);
+                    }
+                    run_begin = i + 1;
+                }
+            }
+            if (token.span.end > run_begin) {
+                current.append(text.data() + run_begin, token.span.end - run_begin);
             }
         }
         previous_end = token.span.end;

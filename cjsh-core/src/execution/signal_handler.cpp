@@ -369,10 +369,6 @@ bool SignalHandler::has_direct_pending_signal() {
            s_sigcont_received != 0 || s_sigwinch_received != 0 || s_sigpipe_received != 0;
 }
 
-bool SignalHandler::has_pending_signals() {
-    return s_signal_pending.load(std::memory_order_acquire) || has_direct_pending_signal();
-}
-
 bool SignalHandler::has_pending_termination_signal() {
     return s_sighup_received != 0 || s_sigterm_received != 0 ||
            (s_sigint_received != 0 && sigint_ends_shell());
@@ -790,6 +786,7 @@ void SignalHandler::signal_handler(int signum) {
 
         case SIGQUIT: {
             s_sigquit_received = 1;
+            should_mark_pending = true;
 
             if ((!is_observed) && (!config::interactive_mode)) {
                 _exit(128 + SIGQUIT);
@@ -807,6 +804,7 @@ void SignalHandler::signal_handler(int signum) {
 #ifdef SIGUSR1
         case SIGUSR1: {
             s_sigusr1_received = 1;
+            should_mark_pending = true;
             break;
         }
 #endif
@@ -814,6 +812,7 @@ void SignalHandler::signal_handler(int signum) {
 #ifdef SIGUSR2
         case SIGUSR2: {
             s_sigusr2_received = 1;
+            should_mark_pending = true;
             break;
         }
 #endif
@@ -821,6 +820,7 @@ void SignalHandler::signal_handler(int signum) {
 #ifdef SIGABRT
         case SIGABRT: {
             s_sigabrt_received = 1;
+            should_mark_pending = true;
             break;
         }
 #endif
@@ -836,6 +836,7 @@ void SignalHandler::signal_handler(int signum) {
 #ifdef SIGALRM
         case SIGALRM: {
             s_sigalrm_received = 1;
+            should_mark_pending = true;
             break;
         }
 #endif
@@ -843,6 +844,7 @@ void SignalHandler::signal_handler(int signum) {
 #ifdef SIGWINCH
         case SIGWINCH: {
             s_sigwinch_received = 1;
+            should_mark_pending = true;
             // this is currently disabled as this lets isocline know about terminal resizing, which
             // is currently broken.
 
@@ -852,11 +854,11 @@ void SignalHandler::signal_handler(int signum) {
 
 #ifdef SIGPIPE
         case SIGPIPE: {
-            s_sigpipe_received = 1;
-
             if (!is_observed) {
                 return;
             }
+            s_sigpipe_received = 1;
+            should_mark_pending = true;
             break;
         }
 #endif
@@ -864,6 +866,7 @@ void SignalHandler::signal_handler(int signum) {
 #ifdef SIGTTIN
         case SIGTTIN: {
             s_sigttin_received = 1;
+            should_mark_pending = true;
             break;
         }
 #endif
@@ -871,6 +874,7 @@ void SignalHandler::signal_handler(int signum) {
 #ifdef SIGTTOU
         case SIGTTOU: {
             s_sigttou_received = 1;
+            should_mark_pending = true;
             break;
         }
 #endif
@@ -1169,6 +1173,10 @@ SignalProcessingResult SignalHandler::process_pending_signals(Exec* executor, bo
     if (result.sigint && is_signal_observed(SIGINT)) {
         process_trapped_signal(SIGINT);
         result.trapped_signals.push_back(SIGINT);
+    }
+
+    if (has_direct_pending_signal()) {
+        s_signal_pending.store(true, std::memory_order_release);
     }
 
     return result;

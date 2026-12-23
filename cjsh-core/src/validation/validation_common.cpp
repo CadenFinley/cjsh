@@ -139,14 +139,16 @@ std::optional<SubstitutionEnd> find_substitution_for_validation(const syntax::Qu
 
 // Mask substitution bodies without changing source offsets or line breaks.
 std::string sanitize_command_substitutions_for_validation(const std::string& input) {
-    if (input.empty()) {
+    if (input.empty() ||
+        (input.find('`') == std::string::npos &&
+         (input.find('$') == std::string::npos || input.find('(') == std::string::npos))) {
         return input;
     }
 
-    const syntax::QuoteMap quotes(input);
+    const syntax::WordScan scan = syntax::scan_words(input);
     std::string output = input;
     size_t masked_until = 0;
-    for (const syntax::Region& region : quotes.scan().regions) {
+    for (const syntax::Region& region : scan.regions) {
         const bool substitution =
             region.kind == syntax::RegionKind::CommandSubstitution ||
             region.kind == syntax::RegionKind::Backquote ||
