@@ -178,6 +178,38 @@ else
     fail_test "single element range {5..5} (got: '$OUT')"
 fi
 
+START_TIME=$(date +%s)
+OUT=$("$CJSH_PATH" --no-config -c '
+    s=$(printf "a%.0s" $(seq 1 4000))
+    if [[ $s == *a*a*a*a*a*b ]]; then echo matched; else echo nomatch; fi
+' 2>&1)
+END_TIME=$(date +%s)
+DURATION=$((END_TIME - START_TIME))
+if [ "$OUT" = "nomatch" ] && [ "$DURATION" -le 5 ]; then
+    pass_test "multi-wildcard glob mismatch avoided backtracking in ${DURATION}s"
+else
+    fail_test "multi-wildcard glob mismatch (out='$OUT', duration=${DURATION}s)"
+fi
+
+START_TIME=$(date +%s)
+OUT=$("$CJSH_PATH" --no-config -c '
+    p="/usr/local/foo/share/foo/item.txt"
+    total=0
+    for i in {1..500}; do
+        base=${p##*/}
+        rep=${p//foo/bar}
+        total=$((total + ${#base} + ${#rep}))
+    done
+    printf "%s|%s|%s\n" "$base" "$rep" "$total"
+' 2>&1)
+END_TIME=$(date +%s)
+DURATION=$((END_TIME - START_TIME))
+if [ "$OUT" = "item.txt|/usr/local/bar/share/bar/item.txt|20500" ] && [ "$DURATION" -le 5 ]; then
+    pass_test "500-iteration parameter strip and replace completed in ${DURATION}s"
+else
+    fail_test "500-iteration parameter strip and replace (out='$OUT', duration=${DURATION}s)"
+fi
+
 echo ""
 echo "Expansion Performance Tests Summary:"
 echo "Passed: $TESTS_PASSED"

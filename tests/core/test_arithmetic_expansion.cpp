@@ -113,6 +113,21 @@ void test_arithmetic_errors_and_recovery(test_support::Counts& counts) {
     test_support::report_function_time("ArithmeticEvaluator::evaluate", "precedence",
                                        [&] { result = evaluator.evaluate(expression); });
     (void)result;
+
+    std::map<std::string, long long> state = {{"a", 300}, {"b", 5}, {"c", 10}};
+    ArithmeticEvaluator stateful(
+        [&](const std::string& name) { return state[name]; },
+        [&](const std::string& name, long long value) { state[name] = value; });
+    const std::string compound_expr = "((a & 255) ^ (b << 2)) ? (c += 3) : (c -= 1)";
+    counts.check(test_support::expect(stateful.evaluate(compound_expr) == 13 && state["c"] == 13,
+                                      "arithmetic bitwise and ternary workload"));
+    state["c"] = 10;
+    volatile long long compound_result = 0;
+    test_support::report_function_time("ArithmeticEvaluator::evaluate", "bitwise_and_ternary", [&] {
+        state["c"] = 10;
+        compound_result = stateful.evaluate(compound_expr);
+    });
+    (void)compound_result;
 }
 
 }  // namespace

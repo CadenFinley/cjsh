@@ -357,6 +357,25 @@ static bool test_token_classifier_numbers_and_fd_redirections() {
         log_failure(test_name, "empty variable and bare dashes must not classify as tokens");
         ok = false;
     }
+
+    // Exercise compound redirection edge cases and malformed fd tokens with '&' present.
+    const std::string compound_edges = "echo 12>&- 3<&4 2>file 2>&x & 2>& 99";
+    HighlightedInput edge_hl(compound_edges, test_name);
+    if (!edge_hl) {
+        return false;
+    }
+    ok &= expect_style_range(edge_hl.attrs(), edge_hl.bbcode(), compound_edges.find("12>&-"), 5,
+                             "cjsh-operator", test_name, "12>&- should highlight as operator");
+    ok &= expect_style_range(edge_hl.attrs(), edge_hl.bbcode(), compound_edges.find("3<&4"), 4,
+                             "cjsh-operator", test_name, "3<&4 should highlight as operator");
+    HighlightedInput trailing_dup("echo 2>&", test_name);
+    if (!trailing_dup) {
+        return false;
+    }
+    HighlightedInput trailing_digits("echo & 123", test_name);
+    if (!trailing_digits) {
+        return false;
+    }
     return ok;
 }
 

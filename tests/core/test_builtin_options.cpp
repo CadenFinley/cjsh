@@ -36,9 +36,12 @@
 #include <utility>
 #include <vector>
 
+#include "alias_abbr_commands.h"
 #include "builtin_option_parser.h"
 #include "command_command.h"
+#include "directory_stack_commands.h"
 #include "eval_command.h"
+#include "readonly_command.h"
 #include "runtime_commands.h"
 #include "shell.h"
 #include "shell_dialect.h"
@@ -95,6 +98,33 @@ static void test_null_shell_builtin_guards(test_support::Counts& counts) {
     check("command", [] { return command_command({"command", "echo"}, nullptr); });
     check("eval", [] { return eval_command({"eval", "echo"}, nullptr); });
     check("source", [] { return source_command({"source", "file"}); });
+    check("alias", [] { return alias_command({"alias"}, nullptr); });
+    check("unalias", [] { return unalias_command({"unalias", "x"}, nullptr); });
+    check("abbr", [] { return abbr_command({"abbr"}, nullptr); });
+    check("unabbr", [] { return unabbr_command({"unabbr", "x"}, nullptr); });
+    check("readonly", [] { return readonly_command({"readonly", "x=1"}); });
+    check("readonly", [] { return readonly_command({"readonly", "unset_x"}); });
+
+    auto check_runtime = [&](const std::string& name, const std::string& message,
+                             int (*command)()) {
+        const auto [status, diagnostic] = run_null_shell_guard(command);
+        counts.check(status == 101 &&
+                     diagnostic == "cjsh: " + name + ": runtime error: " + message + "\n");
+    };
+    check_runtime("readonly", "shell interpreter not available",
+                  [] { return readonly_command({"readonly", "-f", "fn"}); });
+    check_runtime("dirs", "directory stack unavailable",
+                  [] { return dirs_command({"dirs"}, "/", nullptr); });
+    check_runtime("pushd", "directory stack unavailable", [] {
+        std::string cwd = "/";
+        std::string prev;
+        return pushd_command({"pushd", "/"}, cwd, prev, nullptr);
+    });
+    check_runtime("popd", "directory stack unavailable", [] {
+        std::string cwd = "/";
+        std::string prev;
+        return popd_command({"popd"}, cwd, prev, nullptr);
+    });
 }
 
 static void test_runtime_command_dispatch(test_support::Counts& counts) {

@@ -29,6 +29,7 @@
 #include <csignal>
 #include <cstddef>
 #include <cstdio>
+#include <cstdlib>
 #include <limits>
 #include <string>
 #include <string_view>
@@ -176,6 +177,17 @@ int main() {
         "edit_distance_utils::levenshtein_distance_with_limit", "command_suggestion", [&] {
             distance = edit_distance_utils::levenshtein_distance_with_limit(source, target, 2);
         });
+    const std::string utf8_line = "echo caf\xc3\xa9 \xe7\x95\x8c\xe7\x95\x8c plain_ascii 12345";
+    const auto utf8_offsets = string_utils::character_offsets(utf8_line);
+    const size_t expected_offsets = MB_CUR_MAX > 1 ? 31 : utf8_line.size() + 1;
+    expect(utf8_offsets.size() == expected_offsets && utf8_offsets.front() == 0 &&
+               utf8_offsets.back() == utf8_line.size(),
+           "utf8 character offsets track multibyte boundaries");
+    volatile size_t offset_count = 0;
+    test_support::report_function_time("string_utils::character_offsets", "utf8_line", [&] {
+        offset_count = string_utils::character_offsets(utf8_line).size();
+    });
+    (void)offset_count;
     expect(parsed_number == -123456, "signed decimal workload");
     expect(operator_length == 4, "descriptor duplication workload");
     expect(distance == 1, "command suggestion workload");

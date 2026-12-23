@@ -104,6 +104,29 @@ void test_quoted_pipeline() {
                                        [&] { result_size = parse().items.size(); });
     test_support::report_function_time("syntax::scan_words", "quoted_pipeline",
                                        [&] { result_size = scan().tokens.size(); });
+
+    constexpr std::string_view control_flow_source =
+        "f() {\n"
+        "  for item in alpha beta gamma; do\n"
+        "    if [ \"$item\" != beta ]; then\n"
+        "      case $item in a*) echo hit;; *) echo miss;; esac\n"
+        "    fi\n"
+        "  done\n"
+        "}\n";
+    const auto parsed_control = syntax::parse_program(control_flow_source, rules);
+    expect(parsed_control.items.size() == 1, "control flow script parses as one function item");
+    syntax::CompletenessCheck check;
+    expect(check.complete(control_flow_source, rules), "control flow script is complete");
+    test_support::report_function_time("syntax::parse_program", "control_flow_script", [&] {
+        result_size = syntax::parse_program(control_flow_source, rules).items.size();
+    });
+    volatile bool complete_flag = false;
+    test_support::report_function_time(
+        "syntax::CompletenessCheck::complete", "control_flow_script", [&] {
+            syntax::CompletenessCheck checker;
+            complete_flag = checker.complete(control_flow_source, rules);
+        });
+    (void)complete_flag;
     (void)result_size;
 }
 

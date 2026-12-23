@@ -33,6 +33,7 @@
 #include <string>
 
 #include "parameter_expansion_evaluator.h"
+#include "pattern_matcher.h"
 #include "shell.h"
 #include "test_support.h"
 
@@ -116,6 +117,24 @@ void test_default_workload(test_support::Counts& counts) {
     test_support::report_function_time("ParameterExpansionEvaluator::expand", "unset_default",
                                        [&] { size = evaluator.expand(expression).size(); });
     (void)size;
+
+    std::string value = "/usr/local/alpha/share/alpha/doc";
+    PatternMatcher matcher;
+    auto pattern_eval = test_support::make_expansion_evaluator(value, matcher);
+    const std::string strip_expr = "v##*/*/";
+    const std::string replace_expr = "v//alpha/beta";
+    counts.check(test_support::expect(pattern_eval.expand(strip_expr) == "doc",
+                                      "longest prefix strip extracts the final path segment"));
+    counts.check(
+        test_support::expect(pattern_eval.expand(replace_expr) == "/usr/local/beta/share/beta/doc",
+                             "global pattern replacement updates every occurrence"));
+    volatile size_t pattern_size = 0;
+    test_support::report_function_time(
+        "ParameterExpansionEvaluator::expand", "pattern_strip_and_replace", [&] {
+            pattern_size =
+                pattern_eval.expand(strip_expr).size() + pattern_eval.expand(replace_expr).size();
+        });
+    (void)pattern_size;
 }
 
 }  // namespace

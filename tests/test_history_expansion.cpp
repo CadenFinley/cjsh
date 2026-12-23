@@ -415,6 +415,66 @@ static bool test_lexer_decides_quotes_and_words() {
                         "!^ keeps the command substitution");
 }
 
+static bool test_word_designator_edges_and_ranges() {
+    const char* test_name = "word_designator_edges_and_ranges";
+    const std::vector<std::string> blank_history = {"   "};
+    for (const char* expr : {"!$", "!:$", "!:^", "!:*"}) {
+        const auto res = HistoryExpansion::expand(expr, blank_history, false);
+        EXPECT_TRUE(res.has_error, test_name,
+                    "word designators on a blank command must report an error");
+        EXPECT_FALSE(res.was_expanded, test_name,
+                     "failed word designators must not mark the command expanded");
+    }
+
+    const std::vector<std::string> history = {"echo alpha beta gamma", "git commit -m msg"};
+    const auto open_range = HistoryExpansion::expand("echo !!:1-", history, false);
+    EXPECT_FALSE(open_range.has_error, test_name, "open-ended range should succeed");
+    if (!expect_streq(open_range.expanded_command, "echo commit -m msg", test_name,
+                      "!!:1- should expand from word 1 through the final word")) {
+        return false;
+    }
+
+    const auto numbered_word = HistoryExpansion::expand("echo !0:2", history, false);
+    EXPECT_FALSE(numbered_word.has_error, test_name, "event number with word index should succeed");
+    if (!expect_streq(numbered_word.expanded_command, "echo beta", test_name,
+                      "!0:2 should select the second argument of event 0")) {
+        return false;
+    }
+
+    const auto search_word = HistoryExpansion::expand("echo !?alpha?:$", history, false);
+    EXPECT_FALSE(search_word.has_error, test_name, "substring search with :$ should succeed");
+    if (!expect_streq(search_word.expanded_command, "echo gamma", test_name,
+                      "!?alpha?:$ should select the final word of the matching event")) {
+        return false;
+    }
+
+    const auto bare_colon = HistoryExpansion::expand("!!:", history, false);
+    EXPECT_FALSE(bare_colon.has_error, test_name,
+                 "trailing colon without designator should expand");
+    if (!expect_streq(bare_colon.expanded_command, "git commit -m msg", test_name,
+                      "!!: should keep the referenced command when no word designator follows")) {
+        return false;
+    }
+
+    const auto fallback_designator = HistoryExpansion::expand("!:x", history, false);
+    EXPECT_FALSE(fallback_designator.has_error, test_name,
+                 "unrecognized designator falls back to the full command");
+    if (!expect_streq(fallback_designator.expanded_command, "git commit -m msg", test_name,
+                      "!:x should expand to the referenced command")) {
+        return false;
+    }
+
+    for (const char* bad : {"!:99", "!:0-99", "!:3-1"}) {
+        const auto res = HistoryExpansion::expand(bad, history, false);
+        EXPECT_TRUE(res.has_error, test_name, "invalid word designators must fail cleanly");
+    }
+
+    const auto bare_dash = HistoryExpansion::expand("echo !-x", history, false);
+    EXPECT_FALSE(bare_dash.was_expanded || bare_dash.has_error, test_name,
+                 "non-numeric !- token should stay literal");
+    return true;
+}
+
 int main() {
     using TestFunction = bool (*)();
     const TestFunction tests[] = {
@@ -434,6 +494,7 @@ int main() {
         test_history_file_decodes_entries,
         test_history_file_rejects_malformed_entries,
         test_lexer_decides_quotes_and_words,
+        test_word_designator_edges_and_ranges,
     };
 
     const std::size_t test_count = sizeof(tests) / sizeof(tests[0]);

@@ -45,6 +45,7 @@
 #include "cjsh_filesystem.h"
 #include "command_command.h"
 #include "completion_spec.h"
+#include "double_bracket_command.h"
 #include "shell.h"
 #include "shell_env.h"
 #include "status_line.h"
@@ -203,6 +204,44 @@ bool test_builtin_resolution(const fs::path& root) {
                     all_which.output.find((root / "echo").string()) != std::string::npos,
                 "which -a still searches PATH for custom builtins") &&
          ok;
+    ok = expect(run_builtin(type_command, {"type"}).status == 1,
+                "type without operands reports a missing name error") &&
+         ok;
+    const fs::path saved_cwd = fs::current_path();
+    fs::current_path(root);
+    const fs::path canonical_echo = fs::current_path() / "echo";
+    const auto rel_which = run_builtin(which_command, {"which", "./echo"});
+    const auto abs_which = run_builtin(which_command, {"which", (root / "echo").string()});
+    const auto silent_which = run_builtin(which_command, {"which", "-s", "./echo"});
+    const auto missing_which = run_builtin(which_command, {"which", "./missing_explicit_exec"});
+    fs::current_path(saved_cwd);
+    ok = expect(rel_which.status == 0 && rel_which.output == canonical_echo.string() + "\n" &&
+                    abs_which.status == 0 && abs_which.output == (root / "echo").string() + "\n" &&
+                    silent_which.status == 0 && silent_which.output.empty() &&
+                    missing_which.status == 1,
+                "which resolves explicit relative and absolute executable paths") &&
+         ok;
+
+    const bool saved_extglob = config::extglob_enabled;
+    config::extglob_enabled = true;
+    ok = expect(double_bracket_predicate({"hello", "==", "h*"}) == 0 &&
+                    double_bracket_predicate({"hello", "!=", "h*"}) == 1 &&
+                    double_bracket_predicate({"hello", "!=", "world"}) == 0 &&
+                    double_bracket_predicate({"aaa", "==", "+(a)"}) == 0 &&
+                    double_bracket_predicate({"a", "==", "@(a|b)"}) == 0 &&
+                    double_bracket_predicate({"b", "==", "!(a)"}) == 0 &&
+                    double_bracket_predicate({"!", ""}) == 0 &&
+                    double_bracket_predicate({"!", "nonempty"}) == 1 &&
+                    double_bracket_predicate({"!", "-z", "x"}) == 0 &&
+                    double_bracket_predicate({"!", "a", "==", "b"}) == 0 &&
+                    double_bracket_predicate({"3", "-lt", "5"}) == 0 &&
+                    double_bracket_predicate({"5", "-lt", "3"}) == 1 &&
+                    double_bracket_predicate({"=="}) == 2 &&
+                    double_bracket_predicate({"a", "=="}) == 2,
+                "double_bracket_predicate handles globs, extglob, negation, and numeric ops") &&
+         ok;
+    config::extglob_enabled = saved_extglob;
+
     shell->set_aliases({});
     return ok;
 }

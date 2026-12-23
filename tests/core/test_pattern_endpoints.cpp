@@ -176,6 +176,21 @@ int run_test(test_support::Counts& counts) {
                                        [&] { matched = matcher.matches_pattern(sample, glob); });
     (void)matched;
 
+    const std::string class_sample = "report_2026a.txt";
+    const std::string class_glob = "[a-z]*_[0-9][0-9][0-9][0-9]?.txt";
+    counts.check(test_support::expect(matcher.matches_pattern(class_sample, class_glob),
+                                      "character class glob matches structured filename"));
+    volatile bool class_matched = false;
+    test_support::report_function_time(
+        "PatternMatcher::matches_pattern", "character_class_glob",
+        [&] { class_matched = matcher.matches_pattern(class_sample, class_glob); });
+    (void)class_matched;
+
+    // Multi-wildcard mismatch must not exhibit exponential backtracking.
+    const std::string long_a(2000, 'a');
+    counts.check(test_support::expect(!matcher.matches_pattern(long_a, "*a*a*a*a*a*b"),
+                                      "multi-wildcard mismatch finishes without backtracking"));
+
     // Compare every starting position against exhaustive full-pattern matching.
     // The reference exercises the existing general matcher, not the endpoint DP.
     const std::vector<std::string> patterns = {"",

@@ -888,6 +888,36 @@ static bool test_wrapped_ascii_layout(void) {
     return true;
 }
 
+static bool test_word_wrap_layout_performance(void) {
+    stringbuf_t* input = sbuf_new(&allocator);
+    CHECK(input != NULL);
+    for (int i = 0; i < 160; ++i) {
+        CHECK(sbuf_append(input, (i % 5 == 0 ? "word\xE7\x95\x8C " : "segment ")) > 0);
+    }
+    sbuf_set_caret_controls(input, true);
+    const bool previous = ic_enable_word_wrap(true);
+
+    reset_measurements();
+    const ssize_t len = sbuf_len(input);
+    clock_t start = clock();
+    for (ssize_t i = 0; i < 80; ++i) {
+        const ssize_t pos = (len * i) / 80;
+        const ssize_t aligned = sbuf_next(input, pos > 0 ? pos - 1 : 0, NULL);
+        const ssize_t query_pos = (pos == 0 ? 0 : (aligned >= 0 ? aligned : len));
+        rowcol_t rc;
+        const ssize_t rows = sbuf_get_rc_at_pos(input, 48, 4, 4, 1, query_pos, &rc);
+        CHECK(rows > 20);
+        CHECK(sbuf_get_pos_at_rc(input, 48, 4, 4, 1, rc.row, rc.col) == query_pos);
+    }
+    (void)printf("BENCH word_wrap_80_layouts_ms=%.3f allocations=%zu\n",
+                 1000.0 * (double)(clock() - start) / CLOCKS_PER_SEC, allocation.attempts);
+    CHECK(allocation.attempts == 0);
+
+    (void)ic_enable_word_wrap(previous);
+    sbuf_free(input);
+    return true;
+}
+
 static bool test_history_cache_reuse(void) {
     const char* filename = "./isocline_optimization_history.log";
     FILE* file = fopen(filename, "w");
@@ -1331,6 +1361,7 @@ int main(void) {
          test_stringbuf_replace_and_conversion_contracts},
         {"ascii_and_unicode_widths", test_ascii_and_unicode_widths},
         {"wrapped_ascii_layout", test_wrapped_ascii_layout},
+        {"word_wrap_layout_performance", test_word_wrap_layout_performance},
         {"history_cache_reuse", test_history_cache_reuse},
         {"history_fuzzy_top_matches", test_history_fuzzy_top_matches},
         {"history_snapshot_allocation_failures", test_history_snapshot_allocation_failures},

@@ -969,6 +969,30 @@ else
 fi
 rm -rf "$GEN_TMP"
 
+if OUT=$("$CJSH_PATH" --no-config -c 'readonly unset_ro_var && readonly -p' 2>&1) &&
+    printf '%s\n' "$OUT" | grep -Fqx "readonly unset_ro_var=''"; then
+    pass_test "readonly -p prints empty readonly variables with quotes"
+else
+    fail_test "readonly -p empty variable reported '$OUT'"
+fi
+
+OUT=$("$CJSH_PATH" --no-config -c 'abbr "a b=val"' 2>&1)
+if [ "$?" -eq 1 ] && printf '%s\n' "$OUT" | grep -Fq 'cannot contain whitespace'; then
+    pass_test "abbr rejects whitespace in abbreviation names"
+else
+    fail_test "abbr whitespace name reported '$OUT'"
+fi
+
+OUT=$("$CJSH_PATH" --no-config -c '
+    cjshopt keybind set cursor-line-start ctrl-a >/dev/null 2>&1
+    cjshopt keybind ext set ctrl-a "echo hi"
+' 2>&1)
+if [ "$?" -eq 0 ] && printf '%s\n' "$OUT" | grep -Fq 'already bound'; then
+    pass_test "cjshopt keybind ext set warns when overriding an existing key binding"
+else
+    fail_test "cjshopt keybind ext override warning reported '$OUT'"
+fi
+
 echo ""
 echo "Builtin Commands Tests Summary:"
 echo "Passed: $TESTS_PASSED"

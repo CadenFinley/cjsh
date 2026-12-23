@@ -1977,6 +1977,14 @@ static bool test_line_wrapping_calculations(void) {
     (void)sbuf_get_rc_at_pos(sb, 10, 2, 3, 1, 7, &rc);
     EXPECT_TRUE(rc.row == 1 && rc.col == 0, "long words should use the available columns");
 
+    // Word-wrap regression checks: consecutive spaces, overlong tokens, and cursor round-trip.
+    sbuf_replace(sb, "   alpha   beta   superlongword\nend");
+    for (ssize_t pos = 0; pos >= 0 && pos <= sbuf_len(sb); pos = sbuf_next(sb, pos, NULL)) {
+        (void)sbuf_get_rc_at_pos(sb, 12, 2, 2, 1, pos, &rc);
+        EXPECT_TRUE(sbuf_get_pos_at_rc(sb, 12, 2, 2, 1, rc.row, rc.col) == pos,
+                    "word-wrapped row/column lookup should round-trip every position");
+    }
+
     EXPECT_TRUE(ic_enable_word_wrap(false), "the previous setting should be on");
     sbuf_replace(sb, "ab  界界\nnext");
     (void)sbuf_get_rc_at_pos(sb, 10, 2, 3, 2, 4, &rc);
@@ -3491,6 +3499,11 @@ static void highlight_multibyte_ranges(ic_highlight_env_t* henv, const char* inp
     ic_highlight(henv, 4, -2, "underline");
 }
 
+static void highlight_formatted_mismatch(ic_highlight_env_t* henv, const char* input, void* arg) {
+    (void)arg;
+    ic_highlight_formatted(henv, input, "[b]short[/b]");
+}
+
 static bool test_highlight_multibyte_ranges(void) {
     ic_env_t* env = ensure_env();
     attrbuf_t* attrs = (env == NULL ? NULL : attrbuf_new(env->mem));
@@ -3507,10 +3520,28 @@ static bool test_highlight_multibyte_ranges(void) {
         const attr_t attr = attrbuf_attr_at(attrs, i);
         accented_italic = accented_italic && attr.x.italic == IC_ON && attr.x.underline != IC_ON;
     }
+
+    // Exercise formatted length-mismatch path and mismatched inner-brace recovery.
+    highlight(env->mem, env->bbcode, "longer text", attrs, highlight_formatted_mismatch, NULL, 0,
+              -1);
+    attr_t match_attr = attr_none();
+    match_attr.x.underline = IC_ON;
+    attr_t error_attr = attr_none();
+    error_attr.x.bold = IC_ON;
+    attrbuf_set_at(attrs, 0, 4, attr_none());
+    highlight_match_braces("([)]", attrs, 3, "()[]{}", match_attr, error_attr);
+    const bool inner_error =
+        attrbuf_attr_at(attrs, 1).x.bold == IC_ON && attrbuf_attr_at(attrs, 3).x.bold == IC_ON;
+    attrbuf_set_at(attrs, 0, 3, attr_none());
+    highlight_match_braces("([}", attrs, 2, "()[]{}", match_attr, error_attr);
+    const bool wrong_closer = attrbuf_attr_at(attrs, 2).x.bold == IC_ON;
+
     attrbuf_free(attrs);
     EXPECT_TRUE(first_unstyled, "Formatted highlighting must preserve the unstyled prefix");
     EXPECT_TRUE(euro_bold, "Formatted highlighting must style all bytes of the euro sign");
     EXPECT_TRUE(accented_italic, "A range of one code point must style both bytes of the accent");
+    EXPECT_TRUE(inner_error, "Mismatched inner brace should recover the outer match");
+    EXPECT_TRUE(wrong_closer, "Unmatched wrong closer should receive error styling");
     return true;
 }
 

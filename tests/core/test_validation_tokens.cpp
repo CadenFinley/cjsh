@@ -895,6 +895,21 @@ bool test_control_diagnostics() {
     const auto conditional = interpreter->validate_script_syntax(
         {"if false; then", "  :", "elif true; then", "  :", "else", "  :", "fi"});
     ok = expect(conditional.empty(), "Each branch belongs to the same conditional") && ok;
+    const std::vector<std::string> clean_script = {
+        "for item in one two three; do",
+        "  if [ -n \"$item\" ]; then",
+        "    printf '%s\\n' \"$item\"",
+        "  fi",
+        "done",
+    };
+    ok = expect(interpreter->validate_script_syntax(clean_script).empty(),
+                "Clean multiline script validates with no diagnostics") &&
+         ok;
+    volatile size_t clean_errors = 0;
+    test_support::report_function_time(
+        "ShellScriptInterpreter::validate_script_syntax", "clean_multiline_script",
+        [&] { clean_errors = interpreter->validate_script_syntax(clean_script).size(); });
+    (void)clean_errors;
     const auto case_lines =
         interpreter->validate_script_syntax({"case item", "in", "item) :;;", "esac"});
     ok = expect(case_lines.empty(), "A case header accepts 'in' on the next line") && ok;
