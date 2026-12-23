@@ -109,13 +109,14 @@ brew install cjsh
 ```
 
 ### Arch Linux (AUR)
-```bash
-# Using yay
-yay -S cjsh
 
-# Using paru
-paru -S cjsh
-```
+Use [`cjsh-bin`](https://aur.archlinux.org/packages/cjsh-bin) for the prebuilt binary.
+Choose [`cjsh`](https://aur.archlinux.org/packages/cjsh) if you prefer to build from source.
+
+| Package | yay | paru |
+| --- | --- | --- |
+| Prebuilt binary | `yay -S cjsh-bin` | `paru -S cjsh-bin` |
+| Source build | `yay -S cjsh` | `paru -S cjsh` |
 
 ## Build From Source
 

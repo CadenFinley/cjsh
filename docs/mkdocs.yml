@@ -25,12 +25,25 @@
 # SOFTWARE.
 
 site_name: CJ's Shell Documentation
-site_description: 'A POSIX-based interactive shell with integrated modern features and out-of-the-box customization'
+site_description: 'A POSIX-first shell with built-in completions, syntax highlighting, and multiline editing.'
 site_author: 'Caden Finley'
 site_url: 'https://cadenfinley.github.io/cjsh'
 
 docs_dir: '.'
 site_dir: '../site'
+watch:
+  - ../CHANGELOG.md
+  - ../cjsh-core/src/builtin
+
+hooks:
+  - hooks/reference.py
+  - hooks/options.py
+
+validation:
+  nav:
+    omitted_files: warn
+  links:
+    anchors: warn
 
 repo_name: 'CadenFinley/cjsh'
 repo_url: 'https://github.com/CadenFinley/cjsh'
@@ -38,39 +51,39 @@ edit_uri: 'edit/master/docs/'
 
 copyright: '© 2026 Caden Finley. Licensed under MIT License.'
 
+exclude_docs: |
+  /overrides/
+  /hooks/
+  /requirements.txt
+  /mkdocs.yml
+
 theme:
   name: material
+  custom_dir: overrides
+  font: false
+  favicon: assets/prompt.svg
   palette:
-    # Dark mode
-    - scheme: slate
-      primary: blue
-      accent: cyan
-      toggle:
-        icon: material/brightness-4
-        name: Switch to light mode
-    # Light mode  
     - scheme: default
-      primary: blue
-      accent: cyan
       toggle:
-        icon: material/brightness-7
+        icon: octicons/moon-16
         name: Switch to dark mode
-  features:
-    - navigation.tabs
-    - navigation.sections
-    - navigation.expand
-    - navigation.path
-    - navigation.indexes
-    - toc.integrate
-    - navigation.top
-    - search.highlight
-    - search.share
-    - content.tabs.link
-    - content.code.annotation
-    - content.code.copy
-  language: en
+    - scheme: slate
+      toggle:
+        icon: octicons/sun-16
+        name: Switch to light mode
   icon:
-    repo: fontawesome/brands/github
+    search: octicons/search-16
+    repo: octicons/mark-github-16
+  features:
+    - navigation.footer
+    - search.highlight
+    - content.code.copy
+    - toc.follow
+
+extra_css:
+  - assets/site.css
+extra_javascript:
+  - assets/site.js
 
 plugins:
   - search
@@ -81,12 +94,18 @@ plugins:
       draggable: true
 
 markdown_extensions:
+  - toc:
+      title: On this page
+      toc_depth: 2
   - pymdownx.highlight:
       anchor_linenums: true
       line_spans: __span
       pygments_lang_class: true
   - pymdownx.inlinehilite
-  - pymdownx.snippets
+  - pymdownx.snippets:
+      base_path:
+        - !relative $config_dir/..
+      check_paths: true
   - pymdownx.superfences:
       custom_fences:
         - name: mermaid
@@ -113,12 +132,26 @@ markdown_extensions:
   - pymdownx.tilde
 
 nav:
-  - Home: index.md
-  - Install: how-to/install.md
-  - Using cjsh: how-to/using-cjsh.md
-  - Editing: how-to/editing.md
-  - Configuring: how-to/configuring.md
-  - Scripting: how-to/scripting.md
+  - Get started:
+      - Overview: index.md
+      - Installation: how-to/install.md
+      - Quick start: how-to/quick-start.md
+      - Playground: playground.md
+      - Using cjsh: how-to/using-cjsh.md
+  - Guides:
+      - Line editing: how-to/editing.md
+      - Configuration: how-to/configuring.md
+      - Cookbook: how-to/cookbook.md
+      - Migration: how-to/migration.md
+      - Scripting: how-to/scripting.md
+  - Reference:
+      - Builtins: reference/builtins.md
+      - cjshopt: reference/cjshopt.md
+      - Compatibility: reference/language-compatibility.md
+  - Resources:
+      - Releases: https://github.com/CadenFinley/cjsh/releases
+      - Changelog: changelog.md
+      - Report an issue: https://github.com/CadenFinley/cjsh/issues
 
 extra:
   social:
@@ -128,5 +161,5 @@ extra:
       link: https://cadenfinley.com
     - icon: fontawesome/solid/envelope
       link: mailto:caden@cadenfinley.com
-  version:
-    provider: mike
+      name: Email Caden Finley
+  generator: false

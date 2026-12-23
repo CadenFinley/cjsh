@@ -190,6 +190,26 @@ python3 -m pip install -r docs/requirements.txt
 mkdocs serve --config-file docs/mkdocs.yml
 ```
 
+MkDocs reads release headings from `CHANGELOG.md` and command help from `cjsh-core/src/builtin/`.
+When you add a builtin, add its example and exit status to `docs/hooks/builtin-examples.yml`.
+If a new setting omits its default from the help text, add the default to `docs/hooks/options.py`.
+
+Run the [website tests](tests/docs/README.md) from the repository root.
+The browser suite uses Node.js and Docker.
+
+```bash
+mkdocs build --strict --config-file docs/mkdocs.yml
+python3 tests/docs/check.py
+npm ci --prefix tests/docs --ignore-scripts
+bash tests/docs/run-linux.sh
+```
+
+The playground uses a precompiled WebAssembly module. After changes to `echo`, `true`, `false`, or their helpers, rebuild it with Zig 0.17.1.
+
+```bash
+bash .github/scripts/playground/build.sh
+```
+
 ## Pull Requests
 
 When opening a pull request:

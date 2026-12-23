@@ -1,0 +1,28 @@
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Site">
+    <button class="md-header__button md-icon" data-toggle="__drawer" aria-label="Open navigation">
+      {% include ".icons/octicons/three-bars-16.svg" %}
+    </button>
+    <a class="wordmark" href="{{ nav.homepage.url | url }}" aria-label="cjsh home" data-md-component="logo">
+      <svg viewBox="0 0 77 28" fill="currentColor" aria-hidden="true">
+        <path d="M0 6h15v5H5v6h10v5H0zM23 0h5v4h-5zm-5 6h10v22H16v-5h7V11h-5zM32 6h16v4H37v2h11v10H32v-4h11v-2H32zM52 0h5v6h10v16h-5V11h-5v11h-5z"/>
+        <path fill="var(--accent)" d="M71 6h6v16h-6z"/>
+      </svg>
+    </a>
+    <a class="release" href="{{ 'changelog/' | url }}#{{ config.extra.release_anchor }}"
+       aria-label="Release notes for v{{ config.extra.release }}">v{{ config.extra.release }}</a>
+    <div class="md-header__title" data-md-component="header-title">Documentation</div>
+    <button class="md-header__button md-icon" data-toggle="__search" aria-label="Search documentation">
+      {% include ".icons/octicons/search-16.svg" %}
+    </button>
+    {% include "partials/search.html" %}
+    <a href="{{ config.repo_url }}" class="repository md-icon" aria-label="cjsh on GitHub">
+      {% include ".icons/octicons/mark-github-16.svg" %}<span>GitHub</span>
+    </a>
+    {% include "partials/palette.html" %}
+    {% include "partials/javascripts/palette.html" %}
+  </nav>
+</header>
+<button class="back-to-top md-icon" type="button" aria-label="Back to top" title="Back to top" hidden>
+  {% include ".icons/octicons/arrow-up-16.svg" %}
+</button>

@@ -39,8 +39,20 @@ archives:
 - **macOS:** Intel on macOS 12+, Apple Silicon on macOS 15+, and Universal2 on macOS 12+.
 - **Linux:** x86-64 and ARM64, with either a glibc or a fully static musl build.
 
-Each release also publishes a `SHA256SUMS` manifest and build-provenance attestations. Download the
-archive for your platform, extract it, and put the `cjsh` executable somewhere on your `PATH`.
+Each release includes a `SHA256SUMS` manifest and GitHub attestations. An ad hoc macOS signature
+checks the binary's integrity. It does not identify the publisher or provide Apple notarization.
+
+1. Download the archive for your platform.
+2. Use the GitHub CLI to verify that the cjsh release workflow produced the archive.
+   Replace `ARCHIVE` with the filename.
+
+    ```bash
+    gh attestation verify ARCHIVE --repo CadenFinley/cjsh \
+      --signer-workflow CadenFinley/cjsh/.github/workflows/release.yml
+    ```
+
+3. After verification succeeds, extract the archive.
+4. Place the `cjsh` executable in a directory on your `PATH`.
 
 ## Package managers
 
@@ -53,17 +65,39 @@ brew install cjsh
 
 ### Arch Linux (AUR)
 
+Install one of the two AUR packages. Both provide the `cjsh` command.
+
+#### Prebuilt binary
+
+Use [`cjsh-bin`](https://aur.archlinux.org/packages/cjsh-bin) to install the release binary on x86-64 or ARM64.
+
 ```bash
-yay -S cjsh      # or: paru -S cjsh
+yay -S cjsh-bin
 ```
 
-To build the AUR package manually:
+If you use `paru`, run `paru -S cjsh-bin`.
+
+#### Alternative source build
+
+Use [`cjsh`](https://aur.archlinux.org/packages/cjsh) to compile the shell locally.
 
 ```bash
-git clone https://aur.archlinux.org/cjsh.git
-cd cjsh
+yay -S cjsh
+```
+
+If you use `paru`, run `paru -S cjsh`.
+
+#### Manual installation
+
+To install the prebuilt binary without an AUR helper, run these commands.
+
+```bash
+git clone https://aur.archlinux.org/cjsh-bin.git
+cd cjsh-bin
 makepkg -si
 ```
+
+For a source build, replace `cjsh-bin` with `cjsh` in the first two commands.
 
 ## Build from source
 

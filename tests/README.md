@@ -36,6 +36,7 @@ repository root after configuring and building a preset. See
 
 | Path | Use for |
 | --- | --- |
+| [docs/](docs/README.md) | Check the generated website, browser interactions, accessibility, and screenshots in the documentation workflow. |
 | `shell/` | End-to-end scripting, builtins, expansion, redirection, signals, and regression cases; fixtures live in `shell/resources/` |
 | `core/` | Focused core/parser/runtime C++ tests and Python process, startup, lifecycle, and interactive tests |
 | `posix/` | POSIX-mode behavior and extension restrictions; see its [test policy](posix/README.md) |

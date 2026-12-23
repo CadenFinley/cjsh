@@ -1,0 +1,29 @@
+<nav class="md-nav md-nav--primary manual" aria-label="Documentation" data-md-level="0">
+  <button class="md-nav__title" data-toggle="__drawer" aria-label="Documentation — Close navigation">
+    Documentation
+    <span class="md-icon">{% include ".icons/octicons/x-16.svg" %}</span>
+  </button>
+  {% for group in nav.items %}
+    <h2>{{ group.title }}</h2>
+    <ul>
+      {% for item in group.children %}
+        <li>
+          <a href="{{ item.url | url }}" {% if item.active %}aria-current="page"{% endif %}>
+            <span aria-hidden="true">[{{ 'x' if item.active else ' ' }}]</span>
+            {{ item.title }}
+            {% if item.url.startswith('https:') %}
+              <span class="md-icon">{% include ".icons/octicons/arrow-up-right-16.svg" %}</span>
+            {% endif %}
+          </a>
+        </li>
+      {% endfor %}
+      {% if group.title == "Reference" %}
+        <li>
+          <a href="{{ 'how-to/using-cjsh/' | url }}#keyboard-cheat-sheet">
+            <span aria-hidden="true">[ ]</span> Keyboard shortcuts
+          </a>
+        </li>
+      {% endif %}
+    </ul>
+  {% endfor %}
+</nav>

@@ -1,0 +1,186 @@
+const { test, expect } = require('@playwright/test')
+
+test.afterEach(async ({ page }) => {
+  expect(await page.pageErrors()).toEqual([])
+})
+
+for (const width of [1440, 390]) {
+  test.describe(width + 'px', () => {
+    test.use({ viewport: { width, height: 850 } })
+
+    test('search closes on Escape and outside clicks, then opens a result', async ({ page }) => {
+      await page.goto('./')
+      const input = page.locator('.md-search__input')
+      const toggle = page.locator('#__search')
+      const opener = width === 390 ? page.getByRole('button', { name: 'Search documentation' }) : input
+      async function open() {
+        await opener.click()
+        await expect(toggle).toBeChecked()
+        await expect(input).toBeFocused()
+      }
+      await open()
+      await input.press('Escape')
+      await expect(toggle).not.toBeChecked()
+      for (const value of ['', 'noSuchCjshCommand']) {
+        await open()
+        await input.pressSequentially(value)
+        await page.mouse.click(100, 470)
+        await expect(toggle).not.toBeChecked()
+        await expect(input).not.toBeFocused()
+      }
+
+      const result = page.locator('.md-search-result a[href*="cjshopt/"][href$="#completion-preview"]:visible').first()
+      async function findSetting() {
+        await open()
+        // Material searches on keyup. Enter the last character with the keyboard.
+        await input.fill('completion-previe')
+        await input.press('w')
+        await expect(result).toBeVisible()
+      }
+      await findSetting()
+      if (width === 1440) {
+        await page.mouse.click(100, 470)
+        await expect(toggle).not.toBeChecked()
+        await findSetting()
+      }
+      await result.click()
+      await expect(page.locator('#completion-preview')).toBeInViewport()
+      await expect(toggle).not.toBeChecked()
+    })
+
+    test('release link, release index and persistent back to top', async ({ page }) => {
+      await page.goto('./')
+      const release = page.locator('header .release')
+      const version = (await release.innerText()).slice(1)
+      await release.click()
+      await expect(page.locator('.changelog h2:target')).toContainText(version)
+      await page.locator('.release-index summary').click()
+      await page.locator('.release-index a').last().click()
+      await expect(page.locator('.changelog h2').last()).toHaveAttribute('id', new URL(page.url()).hash.slice(1))
+      const top = page.getByRole('button', { name: 'Back to top' })
+      for (const y of [0, 849, 850, 2400, 1700, 2700]) {
+        await page.evaluate(y => window.scrollTo({ top: y, behavior: 'instant' }), y)
+        await expect(top).toBeVisible({ visible: y >= 850 })
+      }
+      await top.click()
+      await expect(top).toBeHidden()
+      await expect(page.locator('.wordmark')).toBeFocused()
+      await expect.poll(() => page.evaluate(() => scrollY)).toBe(0)
+    })
+
+    test('theme choice survives reload and both themes fit the viewport', async ({ page }) => {
+      await page.goto('./')
+      for (const scheme of ['slate', 'default']) {
+        await page.locator('.md-header__option label:visible').click()
+        await expect(page.locator('body')).toHaveAttribute('data-md-color-scheme', scheme)
+        await page.reload()
+        await expect(page.locator('body')).toHaveAttribute('data-md-color-scheme', scheme)
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+      }
+    })
+  })
+}
+
+test('keyboard navigation opens and closes the mobile drawer and follows a link', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 600 })
+  await page.goto('./')
+  const opener = page.getByRole('button', { name: 'Open navigation' })
+  const close = page.getByRole('button', { name: 'Close navigation' })
+  await opener.press('Enter')
+  await expect(close).toBeFocused()
+  await close.press('Enter')
+  await expect(opener).toBeFocused()
+  await opener.click()
+  await page.locator('.manual').getByText('Changelog').click()
+  await expect(page.locator('.changelog h1')).toBeVisible()
+})
+
+test('installation tabs show the correct package and source commands', async ({ page }) => {
+  await page.goto('./')
+  const commands = page.locator('.tabbed-block:visible pre')
+  await expect(commands).toContainText('brew install CadenFinley/tap/cjsh')
+  await page.locator('.tabbed-labels').getByText('Arch Linux').click()
+  await expect(commands).toHaveText('yay -S cjsh-bin')
+  await expect(page.locator('.tabbed-block:visible p')).toContainText('yay -S cjsh')
+  await page.locator('.tabbed-labels').getByText('From source').click()
+  await expect(commands).toContainText('cmake --build --preset release')
+})
+
+test('playground runs builtins, clears stale output and rejects pipelines', async ({ page }) => {
+  await page.goto('playground/')
+  const output = page.locator('.playground pre')
+  const status = page.locator('.playground output')
+  await expect(output).toHaveText('Hello,\ncjsh', { useInnerText: true })
+  for (const [name, code] of [['false', 1], ['true', 0]]) {
+    await page.getByRole('button', { name, exact: true }).click()
+    await expect(status).toHaveText('Exit status ' + code)
+    await expect(output).toBeEmpty()
+  }
+  const command = page.locator('#command')
+  await command.fill("echo -e '\\x43\\x4a'")
+  await command.press('Enter')
+  await expect(output).toHaveText('CJ')
+  await command.fill('echo one | cat')
+  await command.press('Enter')
+  await expect(status).toContainText('pipelines')
+  await expect(output).toBeEmpty()
+})
+
+async function expectRecording(page, filename, state) {
+  await expect.poll(() => page.locator('.terminal').evaluate(element => {
+    const doc = element.contentDocument
+    return [doc?.URL.split('/').pop(), doc?.getAnimations()[0]?.playState]
+  })).toEqual([filename, state])
+}
+
+test('all eight recordings load and update their captions and guide links', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('./')
+  await page.getByRole('button', { name: 'Show more demos' }).click()
+  const previous = page.getByRole('button', { name: 'Show earlier demos' })
+  await previous.click()
+  await expect(previous).toBeDisabled()
+  const choices = page.locator('.demo-controls input')
+  await expect(choices).toHaveCount(8)
+  for (const choice of await choices.all()) {
+    const { recording, guide, description } = await choice.evaluate(el => ({ ...el.dataset }))
+    await choice.locator('..').click()
+    await expect(choice).toBeChecked()
+    await expectRecording(page, recording.split('/').pop(), 'paused')
+    await expect(page.locator('.demo-info p span')).toHaveText(description)
+    await expect(page.locator('.demo-info a')).toHaveAttribute('href', guide)
+  }
+})
+
+test('keyboard selection and playback survive the enlarged view', async ({ page }) => {
+  await page.goto('./')
+  await page.getByRole('radio', { name: 'Completions' }).press('ArrowRight')
+  await expectRecording(page, 'highlighting.svg', 'paused')
+  await page.getByRole('button', { name: 'Play', exact: true }).click()
+  await expectRecording(page, 'highlighting.svg', 'running')
+  const enlarge = page.getByRole('button', { name: 'Enlarge recording' })
+  await enlarge.click()
+  const dialog = page.getByRole('dialog', { name: 'Syntax highlighting' })
+  await expect(dialog).toBeVisible()
+  await expectRecording(page, 'highlighting.svg', 'running')
+  await dialog.getByRole('button', { name: 'Pause' }).click()
+  await expectRecording(page, 'highlighting.svg', 'paused')
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeHidden()
+  await expect(page.locator('.demo-frame .terminal')).toBeVisible()
+  await expectRecording(page, 'highlighting.svg', 'paused')
+  await enlarge.click()
+  await dialog.getByRole('button', { name: 'Close demo' }).click()
+  await expect(dialog).toBeHidden()
+})
+
+test.describe('normal motion', () => {
+  test.use({ reducedMotion: 'no-preference' })
+  test('autoplay and animated theme change', async ({ page }) => {
+    await page.goto('./')
+    await expectRecording(page, 'completions.svg', 'running')
+    await expect(page.locator('body')).toHaveCSS('transition-property', /background-color/)
+    await page.locator('.md-header__option label:visible').click()
+    await expect(page.locator('body')).toHaveAttribute('data-md-color-scheme', 'slate')
+  })
+})

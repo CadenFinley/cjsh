@@ -1,3 +1,10 @@
+---
+template: home.html
+title: Overview
+hide:
+  - toc
+---
+
 <!--
   index.md
 
@@ -26,32 +33,56 @@
   SOFTWARE.
 -->
 
-# CJ's Shell
+## Quick install
 
-## Introduction
+=== "Homebrew"
 
-CJ's Shell (cjsh) pairs POSIX Shell Scripting with modern interactive tooling. Built in are a POSIX shell interpreter with bash extensions, customizable keybindings, syntax highlighting, fuzzy completions, smart directory navigation, advanced history search, multiline editing, mouse-driven cursor and menu selection, spell correction, typeahead, rich prompts, and inline BBCode-style theming handled directly inside `PS1`/`RPS1` plus related prompt variables such as `PROMPT_COMMAND` and `PROMPT_EOL_MARK`. Everything ships in one binary with a single vendored dependency, so cjsh works out of the box on all *nix-like systems and Windows via WSL. cjsh delivers a POSIX+ experience, standard scripting semantics with an enhanced interactive layer you can dial up or down as needed.
+    ```sh
+    brew install CadenFinley/tap/cjsh
+    ```
 
-The core scripting engine targets broad POSIX compatibility, validated by 1700+ standards-focused tests, while the interactive layer intentionally stretches beyond POSIX through configurable POSIX+ features. This is not a claim of formal POSIX certification or complete Bash/Zsh emulation; the [compatibility inventory](reference/language-compatibility.md) records the supported extensions and known boundaries.
+=== "Arch Linux"
 
-## Why did I make cjsh?
+    ```sh
+    yay -S cjsh-bin
+    ```
 
-Truly it was out of spite and annoyance, like all passion projects. I got so tired of all of these different prompt tools, frameworks, different shells entirely. Many of which were non POSIX compliant which basically made them useless for me. I found that no matter what combination of prompt tools, frameworks with different shells on top of having a bunch of rust rewrites of coreutils that it made the shell I was using so bloated, slow, and SO annoying to configure and setup on new machines or if I wanted to add a new tool all the while I felt like these tools could just be so much better. Which is exactly when I said "I bet I could do this so much better." So I did. I set out to basically make bash + zoxide + eza + starship/ohmyposh/p10k + tab completions + auto completions + spell corrections + themes + custom keybindings + syntax highlighting + full multiline editing suite while keeping the scripting surface familiar. Oh and did I mention cjsh only uses one external library which is baked into cjsh itself. Yep, I did all of that. It has taken me a little over a year of on and off work, but I am super proud of where cjsh stands and I am continuing to make constant improvements and additions. It just works.
+    To build from source, use `yay -S cjsh`. See [both AUR packages](how-to/install.md#arch-linux-aur).
 
-## Why POSIX?
+=== "From source"
 
-I chose to make cjsh POSIX-based so that it is actually usable in normal and basic terminal interactions and so that it will act and respond the way users expect. Instead of requiring people to learn a proprietary shell language, cjsh uses the basic sh scripting language plus some bash syntax for added functionality. I found that many shell scripts on Stack Overflow or Google for installations, build tools, and other various commands that users would need to run are all in sh. Using these commands in many other shells and they would simply not work or not work as intended and cause unforeseen issues. I did not want any of that. I wanted users to be able to switch over and not notice any difference when it came to interacting with scripting. I also found that I could keep the script engine standards-aligned while layering rich, optional interactive features on top, such as custom `cd` or `ls` implementations.
+    ```sh
+    git clone https://github.com/CadenFinley/cjsh && cd cjsh
+    cmake --preset release
+    cmake --build --preset release --parallel
+    ./build/release/cjsh
+    ```
 
-## Why use cjsh?
-
-cjsh was designed to just work. No need for shell frameworks, plugin managers, or hand-curated completion scripts. Prompts and visuals are defined directly in your configuration files by editing `PS1`, `RPS1`, `PROMPT_COMMAND`, and `PROMPT_EOL_MARK` with the BBCode markup described in [Configuring and theming](how-to/configuring.md), so there is no separate theme DSL to learn or ship. `cjshopt style_def` and prompt layout toggles like `cjshopt prompt-newline` let you dial visuals in precisely, while every interactive feature—keybinds, completions, syntax highlighting, hints, and more—can be customized from the same place.
+Run `cjsh` after you install the package. See the [installation guide](how-to/install.md) for prebuilt binaries and build requirements.
 
 ## Start here
 
-- [Install cjsh](how-to/install.md) — packages, prebuilt binaries, and building from source.
-- [Using cjsh](how-to/using-cjsh.md) — the prompt, completions, history, navigation, and daily shortcuts.
-- [Editing](how-to/editing.md) — the multiline editor, key bindings, menus, and mouse support.
-- [Configuring and theming](how-to/configuring.md) — `cjshopt`, startup files, prompts, hooks, and styles.
-- [Scripting](how-to/scripting.md) — running scripts and the POSIX+ syntax cjsh adds.
+- [Five-minute quick start](how-to/quick-start.md) — Try a prompt and save your first settings.
+- [Playground](playground.md) — Run three cjsh builtins in your browser.
+- [Using cjsh](how-to/using-cjsh.md) — Complete commands, search history, and navigate directories.
+- [Line editing](how-to/editing.md) — Edit multiline commands and assign keys to actions.
+- [Configuration](how-to/configuring.md) — Customize your prompt, colors, and startup files.
+- [Scripting](how-to/scripting.md) — Run scripts and compare native mode with strict POSIX mode.
 
-> cjsh is under active development. For the most stable experience, prefer tagged releases or package-manager builds.
+## Why use cjsh?
+
+CJ's Shell combines the tools you use at the prompt with a familiar `sh` scripting language.
+You can use completions, history search, and Git prompts without a framework or a plugin manager.
+The shell and its line editor ship in one binary.
+
+### Why did I make cjsh?
+
+I got tired of configuring a shell, a prompt tool, and a set of plugins every time I changed machines.
+I wanted to keep writing `sh` scripts and get the editing tools I used every day from one program.
+That became cjsh.
+
+### Why POSIX?
+
+Many install commands and build scripts use `sh` syntax.
+cjsh targets POSIX shell behavior and supports selected Bash extensions.
+The [compatibility reference](reference/language-compatibility.md) lists the differences and known limits.

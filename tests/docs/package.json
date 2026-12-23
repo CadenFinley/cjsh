@@ -1,0 +1,12 @@
+{
+  "name": "cjsh-docs-tests",
+  "private": true,
+  "scripts": {
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
+    "@playwright/test": "1.66.1",
+    "sirv": "3.0.2"
+  }
+}

@@ -48,6 +48,9 @@ Each file may also live under `~/.config/cjsh/`. Generate starters with
 
 ## cjshopt
 
+See the [cjshopt reference](../reference/cjshopt.md) for each setting and its default.
+Use the [cookbook](cookbook.md) to try a prompt, a shortcut, or a key binding.
+
 `cjshopt` is the runtime control panel. Most subcommands follow the same shape:
 
 ```bash

@@ -1,0 +1,58 @@
+{% set demos = {
+  "completions": ("Completions", "Press Tab to complete Git commands, options, and file paths.", 2500, "how-to/using-cjsh/#tab-completion"),
+  "highlighting": ("Syntax highlighting", "Spot syntax errors and unknown commands as you type.", 7500, "how-to/editing/#syntax-highlighting"),
+  "multiline": ("Multiline editing", "Write a function with automatic indentation and line numbers.", 10500, "how-to/editing/#multiline-editing"),
+  "history": ("History search", "Press Ctrl+R to search previous commands and reuse their arguments.", 2200, "how-to/using-cjsh/#history"),
+  "abbreviations": ("Abbreviations", "Expand a Git shortcut and accept a file path hint.", 9000, "how-to/using-cjsh/#abbreviations"),
+  "palette": ("Command palette", "Press Alt+P to find editor actions by name. Press F1 to see key bindings.", 15500, "how-to/using-cjsh/#the-command-palette"),
+  "agent": ("Agent mode", "Ask your configured agent for a command and review it before you run it.", 26500, "how-to/editing/#agent-assisted-command-writing"),
+  "prompt": ("Prompt styling", "Customize your prompt with Git status, colors, and a clock.", 17600, "how-to/configuring/#prompts")
+} %}
+<section class="showcase" aria-label="Shell recordings">
+  <div class="demo-frame">
+    <object class="terminal" type="image/svg+xml" role="img" tabindex="-1"
+            aria-label="{{ demos.completions[1] }}" data="{{ 'demos/completions.svg' | url }}">
+      Your browser cannot display this recording.
+    </object>
+  </div>
+  <div class="demo-controls">
+    <button type="button" class="md-icon scroll-left" aria-label="Show earlier demos" disabled>
+      {% include ".icons/octicons/chevron-left-16.svg" %}
+    </button>
+    <div role="radiogroup" aria-label="Choose a recording">
+      {% for key, (name, description, poster, guide) in demos.items() %}
+        <label>
+          <input type="radio" name="example" value="{{ key }}" data-description="{{ description }}"
+            data-guide="{{ guide | url }}" data-poster="{{ poster }}" data-recording="{{ ('demos/' ~ key ~ '.svg') | url }}"
+            {% if loop.first %}checked{% endif %}>
+          {{ name }}
+        </label>
+      {% endfor %}
+    </div>
+    <button type="button" class="md-icon scroll-right" aria-label="Show more demos">
+      {% include ".icons/octicons/chevron-right-16.svg" %}
+    </button>
+  </div>
+  <div class="demo-info">
+    <p aria-live="polite">
+      <span>{{ demos.completions[1] }}</span>
+      <a href="{{ demos.completions[3] | url }}">Read guide →</a>
+    </p>
+    <div class="demo-actions">
+      <button type="button" class="md-icon playback">
+        <span>{% include ".icons/octicons/pause-16.svg" %} Pause</span>
+        <span hidden>{% include ".icons/octicons/play-16.svg" %} Play</span>
+      </button>
+      <button type="button" class="md-icon expand" aria-label="Enlarge recording" title="Enlarge recording">
+        {% include ".icons/octicons/screen-full-16.svg" %}
+      </button>
+    </div>
+  </div>
+  <dialog aria-labelledby="demo-title">
+    <form method="dialog">
+      <span id="demo-title"></span>
+      <button class="md-icon" aria-label="Close demo">{% include ".icons/octicons/x-16.svg" %}</button>
+    </form>
+    <div class="full-recording"></div>
+  </dialog>
+</section>

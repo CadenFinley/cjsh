@@ -1,0 +1,10 @@
+{% extends "main.html" %}
+
+{% block content %}
+  <div class="overview">
+    <h1 id="cjs-shell">CJ’s Shell</h1>
+    <p id="introduction" class="intro">A POSIX-first shell with fuzzy completions, syntax highlighting, and multiline editing in a single binary.</p>
+    {% include "partials/demo.html" %}
+    {{ page.content }}
+  </div>
+{% endblock %}
