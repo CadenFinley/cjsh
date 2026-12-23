@@ -15,10 +15,10 @@ for (const file of readdirSync('../../site', { recursive: true })) {
   if (!file.endsWith('.html')) continue
   test(file + ' passes axe in both themes', async ({ page }) => {
     await page.goto(file)
-    await checkAccessibility(page, 'light')
-    await page.locator('.md-header__option label:visible').click()
-    await expect(page.locator('body')).toHaveAttribute('data-md-color-scheme', 'slate')
     await checkAccessibility(page, 'dark')
+    await page.locator('.md-header__option label:visible').click()
+    await expect(page.locator('body')).toHaveAttribute('data-md-color-scheme', 'default')
+    await checkAccessibility(page, 'light')
   })
 }
 

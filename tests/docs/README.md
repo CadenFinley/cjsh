@@ -4,6 +4,7 @@ Run these commands from the repository root. Use Python 3.13, Node.js 24, and Do
 
 ```sh
 python3 -m pip install -r docs/requirements.txt
+bash .github/scripts/playground/build.sh
 mkdocs build --strict --config-file docs/mkdocs.yml
 python3 tests/docs/check.py
 npm ci --prefix tests/docs --ignore-scripts
@@ -11,13 +12,14 @@ bash tests/docs/run-linux.sh
 ```
 
 Rebuild the site after you change pages, hooks, or assets.
+Rebuild the playground before the site after you change the shell source. The script needs Emscripten 7.0.5 or Docker.
 Playwright serves the build at `http://127.0.0.1:4173/cjsh/` during each run.
 The container uses the same path as GitHub Pages and has no external network access.
 
 | Check | Coverage |
 | --- | --- |
 | Static | Local links, fragments, recordings, version links, generated examples, defaults, and search entries |
-| Interactions | Search, navigation, installation tabs, release history, theme persistence, recordings, reduced motion, and playground commands in Chromium, Firefox, and WebKit |
+| Interactions | Search, navigation, installation tabs, release history, theme persistence, recordings, reduced motion, and a playground session in Chromium, Firefox, and WebKit |
 | Accessibility | Axe checks each page in both themes in Chromium. It also checks the open mobile drawer and recording dialog. |
 | Screenshots | Chromium compares the homepage and quick start at desktop and mobile sizes in both themes. |
 

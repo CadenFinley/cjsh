@@ -204,11 +204,16 @@ npm ci --prefix tests/docs --ignore-scripts
 bash tests/docs/run-linux.sh
 ```
 
-The playground uses a precompiled WebAssembly module. After changes to `echo`, `true`, `false`, or their helpers, rebuild it with Zig 0.17.1.
+The playground runs the complete shell as a WebAssembly module. The repository does not contain the module.
+The documentation workflow builds it before each test run and each deployment.
+To preview or test the playground locally, build the module before you run `mkdocs`.
+The script uses Emscripten 7.0.5 from your machine. Without Emscripten, it uses Docker.
 
 ```bash
 bash .github/scripts/playground/build.sh
 ```
+
+The files in `.github/scripts/playground/` connect the shell to the browser terminal. They replace Emscripten internals, so test the playground after you change the Emscripten version.
 
 ## Pull Requests
 

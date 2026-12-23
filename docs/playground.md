@@ -1,35 +1,47 @@
 # Playground
 
-Run a cjsh builtin in your browser. Edit the command or choose an example, then press ++enter++.
+Run cjsh in your browser. Select the terminal, then type a command.
 
-<form class="playground" data-module="../assets/playground.wasm">
-  <div class="examples" aria-label="Examples" role="group">
-    <button type="button">echo -e 'one\ntwo'</button>
-    <button type="button">echo --help</button>
-    <button type="button">true</button>
-    <button type="button">false</button>
+<link rel="stylesheet" href="../assets/playground/xterm.css">
+<div class="playground" data-worker="../assets/playground/cjsh.js">
+  <div class="screen"></div>
+  <div class="session">
+    <output>Loading cjsh…</output>
+    <button type="button">Restart</button>
   </div>
-  <div class="command-line">
-    <label for="command" aria-hidden="true">❯</label>
-    <input id="command" aria-label="Command" value="echo -e 'Hello,\ncjsh'" maxlength="1024" required spellcheck="false" autocomplete="off" autocapitalize="off">
-    <button type="submit" disabled>Run</button>
-  </div>
-  <div role="status">
-    <pre></pre>
-    <output for="command">Loading cjsh…</output>
-  </div>
-</form>
+</div>
 <script type="module" src="../assets/playground.js"></script>
 
 ## What to try
 
-- Remove `-e` from the [echo](reference/builtins.md#echo) example. Compare how the two commands print `\n`.
-- Run [true](reference/builtins.md#true) and [false](reference/builtins.md#false). Both leave the output empty. Compare their exit statuses.
-- Try `echo -e '\x43\x4a'` to print two characters from hexadecimal values.
+- Type `ec` and press ++tab++ to complete a [builtin](reference/builtins.md) name.
+- Type `echo "$((6 * 7))"`. The [syntax highlighting](how-to/editing.md) changes as you type.
+- Define a function, then call it: `greet() { echo "Hello, $1"; }` and `greet cjsh`.
+- Press ++arrow-up++ to recall a command from the history.
+- Run `ls` and `cat .cjshrc` to read the startup file of the session.
+- Run `help` to list the builtins.
 
 ## How it works
 
-The playground runs the cjsh implementations of `echo`, `true`, and `false` with WebAssembly.
-It accepts literal words and single- or double-quoted arguments. It has no access to your files or environment.
+The playground compiles the complete shell and its line editor to WebAssembly.
+The session runs in your browser with a temporary file system. It has no access to your files or environment, and **Restart** discards all changes.
+The module is a build of the development branch, so it can differ from the latest release.
 
-For variables, pipelines, scripts, and external programs, [start a local session](how-to/quick-start.md).
+## Limits
+
+A browser cannot start processes. These features fail with a `failed to fork` or `failed to create process` error.
+Use a [local session](how-to/quick-start.md) for them:
+
+- External programs such as `grep` and `git`
+- Pipelines
+- Subshells
+- Background jobs
+
+The playground also differs from a local session in these ways:
+
+- A mistyped command name gives the `failed to fork process` error, not a "command not found" message.
+- `ls`, `cat`, and `clear` are shell functions from the startup file, because the browser has no such programs.
+- ++ctrl+c++ cannot interrupt a running command. Select **Restart** to stop it.
+- The terminal ignores keys that you press before the shell starts.
+- Unbounded recursion, such as `f() { f; }; f`, stops the session.
+- **Restart** and a page reload discard the files and the history of the session.

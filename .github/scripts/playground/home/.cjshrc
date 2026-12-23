@@ -1,0 +1,18 @@
+# The browser cannot start programs. These functions replace three common programs.
+ls() {
+    for entry in "${1:-.}"/*; do
+        [ -e "$entry" ] && echo "${entry##*/}"
+    done
+}
+
+cat() {
+    for file; do
+        while IFS= read -r text || [ -n "$text" ]; do
+            printf '%s\n' "$text"
+        done < "$file"
+    done
+}
+
+clear() {
+    printf '\033[H\033[2J\033[3J'
+}

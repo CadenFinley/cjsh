@@ -35,6 +35,9 @@ build/
 *.so
 .idea/
 site/
+# .github/scripts/playground/build.sh creates these files.
+docs/assets/playground/cjsh.js
+docs/assets/playground/cjsh.wasm
 venv/
 .venv/
 __pycache__/

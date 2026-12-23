@@ -63,14 +63,15 @@ theme:
   font: false
   favicon: assets/prompt.svg
   palette:
-    - scheme: default
-      toggle:
-        icon: octicons/moon-16
-        name: Switch to dark mode
+    # The first scheme is the default for a new visitor.
     - scheme: slate
       toggle:
         icon: octicons/sun-16
         name: Switch to light mode
+    - scheme: default
+      toggle:
+        icon: octicons/moon-16
+        name: Switch to dark mode
   icon:
     search: octicons/search-16
     repo: octicons/mark-github-16

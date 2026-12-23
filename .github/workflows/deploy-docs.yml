@@ -33,8 +33,8 @@ on:
       - 'docs/**'
       - 'CHANGELOG.md'
       - 'README.md'
-      - 'cjsh-core/src/builtin/**'
-      - 'cjsh-core/src/parsing/parser_utils.cpp'
+      - 'cjsh-core/src/**'
+      - 'cjsh-isocline/src/**'
       - 'tests/docs/**'
       - '.github/scripts/playground/**'
       - '.github/workflows/deploy-docs.yml'
@@ -48,7 +48,7 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
         with:
@@ -59,6 +59,9 @@ jobs:
           cache: pip
           cache-dependency-path: docs/requirements.txt
       - run: python -m pip install -r docs/requirements.txt
+      - &playground
+        name: Build the playground with Emscripten
+        run: bash .github/scripts/playground/build.sh
       - run: mkdocs build --strict --config-file docs/mkdocs.yml
       - run: python tests/docs/check.py
       - uses: actions/setup-node@v6
@@ -94,4 +97,6 @@ jobs:
           cache: pip
           cache-dependency-path: docs/requirements.txt
       - run: python -m pip install -r docs/requirements.txt
-      - run: mkdocs gh-deploy --strict --force --config-file docs/mkdocs.yml
+      - *playground
+      # Each build of the playground module differs. Without --no-history, every deployment adds megabytes to gh-pages.
+      - run: mkdocs gh-deploy --strict --force --no-history --config-file docs/mkdocs.yml

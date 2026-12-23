@@ -70,7 +70,8 @@ for (const width of [1440, 390]) {
 
     test('theme choice survives reload and both themes fit the viewport', async ({ page }) => {
       await page.goto('./')
-      for (const scheme of ['slate', 'default']) {
+      await expect(page.locator('body')).toHaveAttribute('data-md-color-scheme', 'slate')
+      for (const scheme of ['default', 'slate']) {
         await page.locator('.md-header__option label:visible').click()
         await expect(page.locator('body')).toHaveAttribute('data-md-color-scheme', scheme)
         await page.reload()
@@ -106,24 +107,31 @@ test('installation tabs show the correct package and source commands', async ({ 
   await expect(commands).toContainText('cmake --build --preset release')
 })
 
-test('playground runs builtins, clears stale output and rejects pipelines', async ({ page }) => {
+test('playground runs commands, reports a missing process, and restarts', async ({ page }) => {
   await page.goto('playground/')
-  const output = page.locator('.playground pre')
+  const screen = page.locator('.playground .xterm-rows')
   const status = page.locator('.playground output')
-  await expect(output).toHaveText('Hello,\ncjsh', { useInnerText: true })
-  for (const [name, code] of [['false', 1], ['true', 0]]) {
-    await page.getByRole('button', { name, exact: true }).click()
-    await expect(status).toHaveText('Exit status ' + code)
-    await expect(output).toBeEmpty()
+  async function run(command, output) {
+    await page.keyboard.type(command)
+    await page.keyboard.press('Enter')
+    await expect(screen).toContainText(output)
   }
-  const command = page.locator('#command')
-  await command.fill("echo -e '\\x43\\x4a'")
-  await command.press('Enter')
-  await expect(output).toHaveText('CJ')
-  await command.fill('echo one | cat')
-  await command.press('Enter')
-  await expect(status).toContainText('pipelines')
-  await expect(output).toBeEmpty()
+  await expect(status).toContainText('cjsh runs in this page')
+  await page.locator('.playground .screen').click()
+  await run('echo "$((6 * 7)) $(echo nested)"', '42 nested')
+  await run('source hello.sh', 'Hello, WebAssembly')
+  await run('echo one | cat', 'failed to create process')
+  await run('read -r reply; echo "got $reply"', 'got')
+  await run('answer', 'got answer')
+  // A busy loop must not stop the page from starting a new session.
+  await page.keyboard.type('while true; do :; done')
+  await page.keyboard.press('Enter')
+  await page.getByRole('button', { name: 'Restart' }).click()
+  await expect(screen).not.toContainText('nested')
+  // The worker ignores keys until the new shell starts.
+  await expect(screen).toContainText('Started in')
+  await run('exit', 'cjsh exit')
+  await expect(status).toContainText('cjsh stopped')
 })
 
 async function expectRecording(page, filename, state) {
@@ -181,6 +189,6 @@ test.describe('normal motion', () => {
     await expectRecording(page, 'completions.svg', 'running')
     await expect(page.locator('body')).toHaveCSS('transition-property', /background-color/)
     await page.locator('.md-header__option label:visible').click()
-    await expect(page.locator('body')).toHaveAttribute('data-md-color-scheme', 'slate')
+    await expect(page.locator('body')).toHaveAttribute('data-md-color-scheme', 'default')
   })
 })

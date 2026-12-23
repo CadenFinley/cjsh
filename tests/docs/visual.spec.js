@@ -17,10 +17,10 @@ for (const [layout, width, height] of [['desktop', 1440, 960], ['mobile', 390, 8
       }
       // The static checks verify the live release number separately.
       await page.locator('.release').evaluate(link => { link.textContent = 'v1.0.0' })
-      for (const theme of ['light', 'dark']) {
-        if (theme === 'dark') {
+      for (const theme of ['dark', 'light']) {
+        if (theme === 'light') {
           await page.locator('.md-header__option label:visible').click()
-          await expect(page.locator('body')).toHaveAttribute('data-md-color-scheme', 'slate')
+          await expect(page.locator('body')).toHaveAttribute('data-md-color-scheme', 'default')
           await page.mouse.move(0, 0)
         }
         await expect(page).toHaveScreenshot([name, layout, theme].join('-') + '.png')

@@ -72,3 +72,13 @@ Markus Kuhn -- 2007-05-26 (Unicode 5.0)
 Permission to use, copy, modify, and distribute this software
 for any purpose and without fee is hereby granted. The author
 disclaims all warranties with regard to this software.
+
+xterm.js (documentation site only)
+----------------------------------
+Source: https://github.com/xtermjs/xterm.js
+Versions: @xterm/xterm 6.0.0 and @xterm/addon-fit 0.11.0
+Files: docs/assets/playground/xterm.mjs, xterm.css, addon-fit.mjs
+
+The playground page uses xterm.js under the MIT License. cjsh release archives
+and binaries do not contain it. The license text is in
+docs/assets/playground/xterm-LICENSE.
