@@ -76,9 +76,18 @@ foreach(_suite oils yash)
             --suite-dir "${${_checkout}}" --work "${_conf_work}/${_suite}-${_dialect}"
             --locale "${CJSH_CONFORMANCE_LOCALE}" "--harness=${CJSH_YASH_HARNESS}"
         )
+        if(_suite STREQUAL "oils")
+            set(_cost 20)
+            set(_procs 2)
+        else()
+            set(_cost 100)
+            set(_procs 4)
+        endif()
         set_tests_properties("${_name}" PROPERTIES
             LABELS "${_label}"
             TIMEOUT ${_timeout}
+            COST ${_cost}
+            PROCESSORS ${_procs}
             RESOURCE_LOCK "cjsh_conformance"
         )
     endforeach()

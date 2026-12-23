@@ -211,11 +211,16 @@ def check_documentation_lookup(binary: str, root: Path) -> None:
     )
 
 
-def check_subcommand_lookup(session: IdleHookSession, calls: Path) -> None:
-    """Documentation for each command level arrives one reader per Tab."""
+def cancel_to_prompt(session: IdleHookSession) -> None:
     start = len(session.output)
     session.write(b"\x03")
-    session.wait_for_prompt(start)
+    aborted = session.wait_for(b"\x1b]133;D\x1b\\", start)
+    session.wait_for_prompt(aborted)
+
+
+def check_subcommand_lookup(session: IdleHookSession, calls: Path) -> None:
+    """Documentation for each command level arrives one reader per Tab."""
+    cancel_to_prompt(session)
     calls.write_text("")
     start = len(session.output)
     session.write(b"subtool alpha --s")
@@ -238,9 +243,7 @@ def check_deferred_descriptions(session: IdleHookSession) -> None:
     """A description that one Tab skips arrives on a later Tab."""
     seen = set()
     for typed in (b"zq", b"zqdoc", b"zqdoc", b"zqdoc"):
-        start = len(session.output)
-        session.write(b"\x03")
-        session.wait_for_prompt(start)
+        cancel_to_prompt(session)
         start = len(session.output)
         session.write(typed)
         wait_until_idle(session, b"lt> " + typed, start)
@@ -269,9 +272,7 @@ def key_times(binary: str, home: Path, directory: Path, word: str, *extra: str) 
                 finished = wait_until_idle(session, f"lt> {word[:end]}".encode(), start)
                 if repeat:  # the first pass warms the caches
                     times.append(finished - pressed)
-            start = len(session.output)
-            session.write(b"\x03")
-            session.wait_for_prompt(start)
+            cancel_to_prompt(session)
         return times
     finally:
         session.close()

@@ -30,12 +30,15 @@
 
 from __future__ import annotations
 
+import concurrent.futures
+import itertools
 import os
 from pathlib import Path
 import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 
@@ -49,39 +52,67 @@ class ExecutionJobsSignalsTests(unittest.TestCase):
         self.directory = tempfile.TemporaryDirectory(prefix="cjsh-exec-jobs-")
         self.addCleanup(self.directory.cleanup)
         self.root = Path(self.directory.name)
+        self._dir_counter = itertools.count(1)
+        self._dir_lock = threading.Lock()
 
-    def start_shell(self, script: str, dialect: list[str], env: dict[str, str]):
+    def make_work_dir(self) -> Path:
+        with self._dir_lock:
+            index = next(self._dir_counter)
+        path = self.root / f"case-{index}"
+        path.mkdir()
+        return path
+
+    def start_shell(self, script: str, dialect: list[str], env: dict[str, str],
+                    cwd: Path | None = None):
         return subprocess.Popen(
             [self.binary, *dialect, "-c", script],
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            cwd=self.root, env=env, text=True, start_new_session=True,
+            cwd=cwd or self.root, env=env, text=True, start_new_session=True,
         )
 
     def run_shell(self, script: str, dialect: list[str],
-                  timeout: float = 10) -> tuple[subprocess.CompletedProcess[str], float]:
+                  timeout: float = 10,
+                  work_dir: Path | None = None) -> tuple[subprocess.CompletedProcess[str], float]:
+        cwd = work_dir or self.root
         env = os.environ.copy()
-        env["HOME"] = str(self.root)
-        env["XDG_CONFIG_HOME"] = str(self.root / ".config")
+        env["HOME"] = str(cwd)
+        env["XDG_CONFIG_HOME"] = str(cwd / ".config")
         # the ASan quarantine keeps freed memory, so an RSS check needs it off.
         env["ASAN_OPTIONS"] = (env.get("ASAN_OPTIONS", "") + ":quarantine_size_mb=0").lstrip(":")
         start = time.monotonic()
-        process = self.start_shell(script, dialect, env)
+        process = self.start_shell(script, dialect, env, cwd=cwd)
         try:
             stdout, stderr = process.communicate(timeout=timeout)
         except subprocess.TimeoutExpired:
             os.killpg(process.pid, signal.SIGKILL)
             process.communicate()
             self.fail(f"cjsh did not finish: {script!r}")
+        finally:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except OSError:
+                pass
         elapsed = time.monotonic() - start
         # CompletedProcess only records the result.
         # nosemgrep: dangerous-subprocess-use-tainted-env-args
         return subprocess.CompletedProcess(process.args, process.returncode, stdout,
                                            stderr), elapsed
 
+    def run_parallel(self, func, items, max_workers: int = 4):
+        worker_count = min(max_workers, os.cpu_count() or 2, len(items))
+        if worker_count <= 1:
+            return [func(item) for item in items]
+        with concurrent.futures.ThreadPoolExecutor(max_workers=worker_count) as pool:
+            return list(pool.map(func, items))
+
     def assert_result(self, script: str, stdout: str, stderr: str = "", status: int = 0) -> None:
-        for dialect in DIALECTS:
+        results = self.run_parallel(
+            lambda dialect: (dialect, self.run_shell(script, dialect, work_dir=self.make_work_dir())[0]),
+            DIALECTS,
+            max_workers=2,
+        )
+        for dialect, result in results:
             with self.subTest(script=script, dialect=dialect):
-                result, _ = self.run_shell(script, dialect)
                 self.assertEqual((result.stdout, result.stderr, result.returncode),
                                  (stdout, stderr, status))
 
@@ -128,28 +159,45 @@ echo survived
                            "same\n")
 
     def test_trapped_signal_keeps_command_substitution_output(self) -> None:
-        self.assert_result('me=$$; trap "echo got-term >&2" TERM; sh -c "sleep 0.3; kill -TERM $me" & '
-                           'x=$(sleep 1; echo full-output); echo "x=[$x]"',
-                           "x=[full-output]\n", "got-term\n")
+        self.assert_result(
+            'me=$$; trap "echo got-term >&2" TERM; '
+            'sh -c "while [ ! -f sub_ready ]; do sleep 0.01; done; sleep 0.05; kill -TERM $me" & '
+            'x=$(: > sub_ready; sleep 0.25; echo full-output); echo "x=[$x]"',
+            "x=[full-output]\n",
+            "got-term\n",
+        )
 
     def test_trapped_signal_waits_for_subshell(self) -> None:
-        script = ('me=$$; trap "echo got-term >&2" TERM; sh -c "sleep 0.3; kill -TERM $me" & '
-                  '(sleep 1; echo sub-done); echo status=$?')
-        self.assert_result(script, "sub-done\nstatus=0\n", "got-term\n")
-        self.assert_result(script.replace("sub-done)", "sub-done) 2>/dev/null"),
-                           "sub-done\nstatus=0\n", "got-term\n")
+        script = (
+            'me=$$; trap "echo got-term >&2" TERM; '
+            'sh -c "while [ ! -f sub_ready ]; do sleep 0.01; done; sleep 0.05; kill -TERM $me" & '
+            '(: > sub_ready; sleep 0.25; echo sub-done); echo status=$?'
+        )
+        scripts = (script, script.replace("sub-done)", "sub-done) 2>/dev/null"))
+        cases = [(item, dialect) for item in scripts for dialect in DIALECTS]
+        results = self.run_parallel(
+            lambda pair: (pair[0], pair[1], self.run_shell(pair[0], pair[1], work_dir=self.make_work_dir())[0]),
+            cases,
+            max_workers=4,
+        )
+        for item, dialect, result in results:
+            with self.subTest(script=item, dialect=dialect):
+                self.assertEqual((result.stdout, result.stderr, result.returncode),
+                                 ("sub-done\nstatus=0\n", "got-term\n", 0))
 
-    def interrupt_shell(self, script: str, dialect: list[str]) -> subprocess.CompletedProcess[str]:
+    def interrupt_shell(self, script: str, dialect: list[str],
+                        work_dir: Path | None = None) -> subprocess.CompletedProcess[str]:
         """Run cjsh in its own process group and send SIGINT to the group when ./ready exists."""
-        ready = self.root / "ready"
+        cwd = work_dir or self.make_work_dir()
+        ready = cwd / "ready"
         ready.unlink(missing_ok=True)
         env = os.environ.copy()
-        env["HOME"] = str(self.root)
-        process = self.start_shell(script, dialect, env)
+        env["HOME"] = str(cwd)
+        process = self.start_shell(script, dialect, env, cwd=cwd)
         deadline = time.monotonic() + 10
         while not ready.exists() and process.poll() is None and time.monotonic() < deadline:
             time.sleep(0.01)
-        time.sleep(0.1)
+        time.sleep(0.05)
         os.killpg(process.pid, signal.SIGINT)
         try:
             stdout, stderr = process.communicate(timeout=10)
@@ -157,6 +205,11 @@ echo survived
             os.killpg(process.pid, signal.SIGKILL)
             process.communicate()
             self.fail(f"cjsh did not finish after SIGINT: {script!r}")
+        finally:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except OSError:
+                pass
         # CompletedProcess only records the result.
         # nosemgrep: dangerous-subprocess-use-tainted-env-args
         return subprocess.CompletedProcess(process.args, process.returncode, stdout, stderr)
@@ -164,9 +217,13 @@ echo survived
     def test_sigint_waits_for_child_that_handles_it(self) -> None:
         script = ("perl -e '$SIG{INT}=sub{print \"caught\\n\"}; open(F, \">ready\"); close(F); "
                   "sleep 2; print \"child-done\\n\"'; echo after")
-        for dialect in DIALECTS:
+        results = self.run_parallel(
+            lambda dialect: (dialect, self.interrupt_shell(script, dialect)),
+            DIALECTS,
+            max_workers=2,
+        )
+        for dialect, result in results:
             with self.subTest(dialect=dialect):
-                result = self.interrupt_shell(script, dialect)
                 self.assertEqual((result.stdout, result.stderr, result.returncode),
                                  ("caught\nchild-done\nafter\n", "", 0))
 
@@ -179,28 +236,48 @@ echo survived
             trap + "sh -c ': > ready; exec sleep 2' | cat; echo after",
             trap + ": > ready; while :; do :; done",
         ]
-        for script in scripts:
-            for dialect in DIALECTS:
-                with self.subTest(script=script, dialect=dialect):
-                    result = self.interrupt_shell(script, dialect)
-                    self.assertEqual((result.stdout, result.stderr, result.returncode),
-                                     ("exit-trap\n", "", -signal.SIGINT))
+        cases = [(script, dialect) for script in scripts for dialect in DIALECTS]
+        results = self.run_parallel(
+            lambda pair: (pair[0], pair[1], self.interrupt_shell(pair[0], pair[1])),
+            cases,
+            max_workers=4,
+        )
+        for script, dialect, result in results:
+            with self.subTest(script=script, dialect=dialect):
+                self.assertEqual((result.stdout, result.stderr, result.returncode),
+                                 ("exit-trap\n", "", -signal.SIGINT))
 
     def test_wait_returns_after_trapped_signal(self) -> None:
         trap = 'me=$$; trap "echo trap" USR1; (sleep 0.3; kill -USR1 $me) & sleep 2 >/dev/null 2>&1 & '
         expected = f"trap\nwait={128 + signal.SIGUSR1}\n"
-        for dialect in DIALECTS:
-            for waiter in ("wait $!", "wait", "wait -n"):
-                with self.subTest(waiter=waiter, dialect=dialect):
-                    result, elapsed = self.run_shell(trap + waiter + "; echo wait=$?", dialect)
-                    self.assertEqual((result.stdout, result.stderr, result.returncode),
-                                     (expected, "", 0))
-                    self.assertLess(elapsed, 1.5)
+        cases = [
+            (dialect, waiter)
+            for dialect in DIALECTS
+            for waiter in ("wait $!", "wait", "wait -n")
+        ]
+        results = self.run_parallel(
+            lambda pair: (
+                pair[0],
+                pair[1],
+                *self.run_shell(trap + pair[1] + "; echo wait=$?", pair[0], work_dir=self.make_work_dir()),
+            ),
+            cases,
+            max_workers=4,
+        )
+        for dialect, waiter, result, elapsed in results:
+            with self.subTest(waiter=waiter, dialect=dialect):
+                self.assertEqual((result.stdout, result.stderr, result.returncode),
+                                 (expected, "", 0))
+                self.assertLess(elapsed, 1.5)
 
     def test_wait_ends_quietly_after_sigint(self) -> None:
-        for dialect in DIALECTS:
+        results = self.run_parallel(
+            lambda dialect: (dialect, self.interrupt_shell(": > ready; sleep 3 & wait; echo after", dialect)),
+            DIALECTS,
+            max_workers=2,
+        )
+        for dialect, result in results:
             with self.subTest(dialect=dialect):
-                result = self.interrupt_shell(": > ready; sleep 3 & wait; echo after", dialect)
                 self.assertEqual((result.stdout, result.stderr, result.returncode),
                                  ("", "", -signal.SIGINT))
 
@@ -235,22 +312,37 @@ echo survived
         script = ("i=0\nwhile [ $i -lt 3 ]; do\n j=0\n while [ $j -lt 1000 ]; do\n"
                   "  /usr/bin/true &\n  wait $!\n  j=$((j+1))\n done\n"
                   " ps -o rss= -p $$\n i=$((i+1))\ndone\n")
-        for dialect in DIALECTS:
+        results = self.run_parallel(
+            lambda dialect: (dialect, self.run_shell(script, dialect, timeout=180, work_dir=self.make_work_dir())[0]),
+            DIALECTS,
+            max_workers=2,
+        )
+        for dialect, result in results:
             with self.subTest(dialect=dialect):
-                result, _ = self.run_shell(script, dialect, timeout=180)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 rss = [int(line) for line in result.stdout.split()]
                 self.assertEqual(len(rss), 3, result.stdout)
                 self.assertLess(rss[2] - rss[0], 512, f"RSS in KB: {rss}")
 
     def test_non_interactive_shell_prints_no_job_notices(self) -> None:
-        for dialect in DIALECTS:
-            for script, stdout in (("sleep 0.1 & wait; echo ok", "ok\n"), ("(exit 7) & wait", ""),
-                                   ("true & sleep 0.3; echo ok", "ok\n")):
-                with self.subTest(script=script, dialect=dialect):
-                    result, _ = self.run_shell(script, dialect)
-                    self.assertEqual((result.stdout, result.stderr, result.returncode),
-                                     (stdout, "", 0))
+        cases = [
+            (dialect, script, stdout)
+            for dialect in DIALECTS
+            for script, stdout in (
+                ("sleep 0.1 & wait; echo ok", "ok\n"),
+                ("(exit 7) & wait", ""),
+                ("true & sleep 0.3; echo ok", "ok\n"),
+            )
+        ]
+        results = self.run_parallel(
+            lambda item: (item[0], item[1], item[2], self.run_shell(item[1], item[0], work_dir=self.make_work_dir())[0]),
+            cases,
+            max_workers=4,
+        )
+        for dialect, script, stdout, result in results:
+            with self.subTest(script=script, dialect=dialect):
+                self.assertEqual((result.stdout, result.stderr, result.returncode),
+                                 (stdout, "", 0))
 
     def test_interactive_jobs_show_subshell_text(self) -> None:
         result, _ = self.run_shell("(sleep 0.5) & jobs; wait", ["-i"])

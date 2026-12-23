@@ -104,8 +104,8 @@ def main(binary: str) -> None:
             scenario,
             chunks,
             expected,
-            initial_delay_s=0.12,
-            step_delay_s=0.5,
+            initial_delay_s=0.02,
+            step_delay_s=0.05,
             wait_for_reprompt=True,
         )
     print(f"All {pty_tests.PTY_CASE_COUNT} PTY optimization tests passed")

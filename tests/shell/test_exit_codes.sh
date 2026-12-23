@@ -71,11 +71,14 @@ fail() {
     printf "${RED}FAIL${NC} - %s\n" "$1"
 }
 
+TEST_TMPDIR=$(mktemp -d "${TMPDIR:-/tmp}/cjsh_exit_codes.XXXXXX") || exit 1
+trap 'rm -rf "$TEST_TMPDIR"' EXIT HUP INT TERM
+
 create_temp_file() {
     local content="$1"
     local permissions="$2"
     local temp_file
-    temp_file=$(mktemp /tmp/cjsh_test_XXXXXX)
+    temp_file=$(mktemp "$TEST_TMPDIR/cjsh_test_XXXXXX")
     printf "%b\n" "$content" > "$temp_file"
     if [ -n "$permissions" ]; then
         chmod "$permissions" "$temp_file"
@@ -83,11 +86,12 @@ create_temp_file() {
     echo "$temp_file"
 }
 
-cleanup_temp_files() {
-    for file in "$@"; do
-        if [ -f "$file" ]; then
-            rm -f "$file" 2>/dev/null
-        fi
+wait_for_pid_file() {
+    local pid_file="$1"
+    local attempt=0
+    while [ ! -s "$pid_file" ] && [ "$attempt" -lt 200 ]; do
+        sleep 0.01
+        attempt=$((attempt + 1))
     done
 }
 
@@ -196,7 +200,7 @@ else
     fi
 fi
 
-test_dir=$(mktemp -d /tmp/cjsh_test_dir_XXXXXX)
+test_dir=$(mktemp -d "$TEST_TMPDIR/cjsh_test_dir_XXXXXX")
 
 log_test "Exit code 126 - Cannot execute directory"
 "$SHELL_TO_TEST" -c "$test_dir" 2>/dev/null
@@ -226,7 +230,7 @@ else
     fi
 fi
 
-direct_script_dir=$(mktemp -d /tmp/cjsh_direct_script_dir_XXXXXX)
+direct_script_dir=$(mktemp -d "$TEST_TMPDIR/cjsh_direct_script_dir_XXXXXX")
 
 log_test "Exit code 126 - Direct script path is directory"
 "$SHELL_TO_TEST" "$direct_script_dir" 2>/dev/null
@@ -272,7 +276,6 @@ fi
 
 
 log_test "Exit code 130 - SIGINT (Control-C)"
-sleep_script=$(create_temp_file "#!/bin/sh\nsleep 10" 755)
 # A shell launched asynchronously inherits ignored INT from the test shell.
 # Deliver INT synchronously so this case tests an unignored disposition.
 "$SHELL_TO_TEST" -c 'kill -INT $$' 2>/dev/null
@@ -288,13 +291,19 @@ else
 fi
 
 log_test "Exit code 143 - SIGTERM"
-sleep_script2=$(create_temp_file "#!/bin/sh\nsleep 10" 755)
+sleep_script2=$(create_temp_file "#!/bin/sh\nprintf '%s\n' \"\$\$\" > \"\$1\"\nexec sleep 10" 755)
+sleep_pid2="$TEST_TMPDIR/term.pid"
 (
-    "$SHELL_TO_TEST" -c "$sleep_script2" &
+    "$SHELL_TO_TEST" -c "\"$sleep_script2\" \"$sleep_pid2\"" >/dev/null 2>&1 &
     pid=$!
-    sleep 0.1
+    wait_for_pid_file "$sleep_pid2"
     kill -TERM $pid 2>/dev/null
     wait $pid 2>/dev/null
+    status=$?
+    if [ -s "$sleep_pid2" ]; then
+        kill -KILL "$(cat "$sleep_pid2")" 2>/dev/null || true
+    fi
+    exit "$status"
 ) 2>/dev/null
 exit_code=$?
 if [ $exit_code -eq 143 ]; then
@@ -308,13 +317,19 @@ else
 fi
 
 log_test "Exit code 137 - SIGKILL"
-sleep_script3=$(create_temp_file "#!/bin/sh\nsleep 10" 755)
+sleep_script3=$(create_temp_file "#!/bin/sh\nprintf '%s\n' \"\$\$\" > \"\$1\"\nexec sleep 10" 755)
+sleep_pid3="$TEST_TMPDIR/kill.pid"
 (
-    "$SHELL_TO_TEST" -c "$sleep_script3" &
+    "$SHELL_TO_TEST" -c "\"$sleep_script3\" \"$sleep_pid3\"" >/dev/null 2>&1 &
     pid=$!
-    sleep 0.1
+    wait_for_pid_file "$sleep_pid3"
     kill -KILL $pid 2>/dev/null
     wait $pid 2>/dev/null
+    status=$?
+    if [ -s "$sleep_pid3" ]; then
+        kill -KILL "$(cat "$sleep_pid3")" 2>/dev/null || true
+    fi
+    exit "$status"
 ) 2>/dev/null
 exit_code=$?
 if [ $exit_code -eq 137 ]; then
@@ -404,16 +419,6 @@ else
     fail "Expected exit code 2 from script with syntax error, got $exit_code"
 fi
 
-
-cleanup_temp_files "$non_executable_script" "$sleep_script" "$sleep_script2" "$sleep_script3" \
-                  "$script_exit_0" "$script_exit_42" "$script_syntax_error" \
-                  "$direct_permission_denied_script"
-if [ -d "$test_dir" ]; then
-    rmdir "$test_dir" 2>/dev/null
-fi
-if [ -d "$direct_script_dir" ]; then
-    rmdir "$direct_script_dir" 2>/dev/null
-fi
 
 echo ""
 echo "================================================================"

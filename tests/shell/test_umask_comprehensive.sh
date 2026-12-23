@@ -47,6 +47,9 @@ fail_test() {
     TESTS_FAILED=$((TESTS_FAILED + 1))
 }
 
+TEST_TMPDIR=$(mktemp -d "${TMPDIR:-/tmp}/cjsh_umask.XXXXXX") || exit 1
+trap 'rm -rf "$TEST_TMPDIR"' EXIT HUP INT TERM
+
 ORIGINAL_UMASK=$(umask)
 
 OUT=$("$CJSH_PATH" -c "umask")
@@ -56,10 +59,9 @@ else
     pass_test "umask get current value"
 fi
 
-"$CJSH_PATH" -c "umask 0022; touch /tmp/test_umask_file1; ls -l /tmp/test_umask_file1" >/dev/null 2>&1
-if [ -f /tmp/test_umask_file1 ]; then
-    PERMS=$(ls -l /tmp/test_umask_file1 | awk '{print $1}')
-    rm -f /tmp/test_umask_file1
+"$CJSH_PATH" -c "umask 0022; touch '$TEST_TMPDIR/test_umask_file1'; ls -l '$TEST_TMPDIR/test_umask_file1'" >/dev/null 2>&1
+if [ -f "$TEST_TMPDIR/test_umask_file1" ]; then
+    PERMS=$(ls -l "$TEST_TMPDIR/test_umask_file1" | awk '{print $1}')
     if echo "$PERMS" | grep -q "rw-r--r--"; then
         pass_test "umask set octal value 0022"
     else
@@ -69,10 +71,9 @@ else
     fail_test "umask set octal value 0022 (file not created)"
 fi
 
-"$CJSH_PATH" -c "umask 022; touch /tmp/test_umask_file2; ls -l /tmp/test_umask_file2" >/dev/null 2>&1
-if [ -f /tmp/test_umask_file2 ]; then
-    PERMS=$(ls -l /tmp/test_umask_file2 | awk '{print $1}')
-    rm -f /tmp/test_umask_file2
+"$CJSH_PATH" -c "umask 022; touch '$TEST_TMPDIR/test_umask_file2'; ls -l '$TEST_TMPDIR/test_umask_file2'" >/dev/null 2>&1
+if [ -f "$TEST_TMPDIR/test_umask_file2" ]; then
+    PERMS=$(ls -l "$TEST_TMPDIR/test_umask_file2" | awk '{print $1}')
     if echo "$PERMS" | grep -q "rw-r--r--"; then
         pass_test "umask set 3-digit octal"
     else
@@ -82,10 +83,9 @@ else
     fail_test "umask set 3-digit octal (file not created)"
 fi
 
-"$CJSH_PATH" -c "umask 0077; touch /tmp/test_umask_file3; ls -l /tmp/test_umask_file3" >/dev/null 2>&1
-if [ -f /tmp/test_umask_file3 ]; then
-    PERMS=$(ls -l /tmp/test_umask_file3 | awk '{print $1}')
-    rm -f /tmp/test_umask_file3
+"$CJSH_PATH" -c "umask 0077; touch '$TEST_TMPDIR/test_umask_file3'; ls -l '$TEST_TMPDIR/test_umask_file3'" >/dev/null 2>&1
+if [ -f "$TEST_TMPDIR/test_umask_file3" ]; then
+    PERMS=$(ls -l "$TEST_TMPDIR/test_umask_file3" | awk '{print $1}')
     if echo "$PERMS" | grep -q "rw-------"; then
         pass_test "umask restrictive 0077"
     else
@@ -158,10 +158,9 @@ else
     fail_test "umask symbolic mode restrictive not supported"
 fi
 
-"$CJSH_PATH" -c "umask 0022; mkdir /tmp/test_umask_dir1" >/dev/null 2>&1
-if [ -d /tmp/test_umask_dir1 ]; then
-    PERMS=$(ls -ld /tmp/test_umask_dir1 | awk '{print $1}')
-    rmdir /tmp/test_umask_dir1
+"$CJSH_PATH" -c "umask 0022; mkdir '$TEST_TMPDIR/test_umask_dir1'" >/dev/null 2>&1
+if [ -d "$TEST_TMPDIR/test_umask_dir1" ]; then
+    PERMS=$(ls -ld "$TEST_TMPDIR/test_umask_dir1" | awk '{print $1}')
     if echo "$PERMS" | grep -q "rwxr-xr-x"; then
         pass_test "umask applies to directory creation"
     else
@@ -171,11 +170,10 @@ else
     fail_test "umask directory not created"
 fi
 
-touch /tmp/test_umask_exist
-chmod 777 /tmp/test_umask_exist
-"$CJSH_PATH" -c "umask 0077; chmod 777 /tmp/test_umask_exist" >/dev/null 2>&1
-PERMS=$(ls -l /tmp/test_umask_exist | awk '{print $1}')
-rm -f /tmp/test_umask_exist
+touch "$TEST_TMPDIR/test_umask_exist"
+chmod 777 "$TEST_TMPDIR/test_umask_exist"
+"$CJSH_PATH" -c "umask 0077; chmod 777 '$TEST_TMPDIR/test_umask_exist'" >/dev/null 2>&1
+PERMS=$(ls -l "$TEST_TMPDIR/test_umask_exist" | awk '{print $1}')
 if echo "$PERMS" | grep -q "rwxrwxrwx"; then
     pass_test "umask doesn't affect existing files"
 else

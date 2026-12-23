@@ -114,8 +114,9 @@ endforeach()
 
 # Regressions exercise loop termination as well as status propagation.
 set_tests_properties(shell.test_control_flow_status PROPERTIES TIMEOUT 120)
-# Normally about 35 seconds; each cjsh in it also has a 120-second watchdog.
-set_tests_properties(shell.test_tree_execution PROPERTIES TIMEOUT 600)
+set_tests_properties(shell.test_script_control_flow PROPERTIES PROCESSORS 2)
+# Each cjsh invocation in this suite also has a 120-second watchdog.
+set_tests_properties(shell.test_tree_execution PROPERTIES TIMEOUT 600 PROCESSORS 2)
 
 # Sanitizer runtimes add memory overhead unrelated to the release RSS budget.
 set_property(
@@ -129,12 +130,6 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         "CJSH_TEST_SANITIZERS=$<OR:$<CONFIG:Debug>,$<BOOL:${CJSH_ENABLE_UBSAN}>>"
     )
 endif()
-
-# These legacy suites both write and remove /tmp/exit_code_test.out.
-set_tests_properties(
-    shell.test_edge_cases shell.test_security_validation
-    PROPERTIES RESOURCE_LOCK "shell_exit_code_test_output"
-)
 
 add_executable(isocline_behavior_tests "${CMAKE_CURRENT_SOURCE_DIR}/isocline/test_isocline_behavior.c")
 target_link_libraries(isocline_behavior_tests PRIVATE cjsh_isocline)
@@ -263,7 +258,7 @@ endif()
 
 # Run timing suites in isolation.
 set_tests_properties(
-    shell.test_tree_execution syntax_parser_tests validation_token_tests pattern_endpoint_tests
+    shell.test_tree_execution_timing syntax_parser_tests validation_token_tests pattern_endpoint_tests
     arithmetic_expansion_tests builtin_option_tests parameter_expansion_tests utility_function_tests
     variable_lookup_tests
     PROPERTIES RUN_SERIAL TRUE
@@ -314,7 +309,7 @@ if(Python3_Interpreter_FOUND)
         cjsh_add_test(NAME posix.${category}
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/posix/test_posix_mode.py"
                     $<TARGET_FILE:cjsh> "${category}")
-        set_tests_properties(posix.${category} PROPERTIES LABELS "posix")
+        set_tests_properties(posix.${category} PROPERTIES LABELS "posix" PROCESSORS 2)
     endforeach()
     cjsh_add_test(NAME posix.interactive
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/posix/test_posix_interactive.py"
@@ -388,6 +383,7 @@ if(Python3_Interpreter_FOUND)
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/isocline/test_isocline_pty.py"
                 $<TARGET_FILE:isocline_pty_driver>
     )
+    set_tests_properties(isocline_pty_integration_tests PROPERTIES PROCESSORS 2)
 
     cjsh_add_test(
         NAME isocline_optimization_pty_tests
@@ -400,6 +396,7 @@ if(Python3_Interpreter_FOUND)
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/isocline/test_menu_scrollbars.py"
                 $<TARGET_FILE:isocline_pty_driver>
     )
+    set_tests_properties(isocline_menu_scrollbar_tests PROPERTIES PROCESSORS 2)
 
     cjsh_add_test(
         NAME isocline_input_scrollbar_tests
@@ -412,7 +409,7 @@ if(Python3_Interpreter_FOUND)
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/build_system/test_build_system.py"
                 "${CMAKE_SOURCE_DIR}"
     )
-    set_tests_properties(build_system_configuration_tests PROPERTIES PROCESSORS 2)
+    set_tests_properties(build_system_configuration_tests PROPERTIES PROCESSORS 4)
 
     cjsh_add_test(
         NAME interactive_shutdown_hangup_tests
@@ -547,16 +544,16 @@ if(Python3_Interpreter_FOUND)
     # COST starts the slowest suites first so they do not run alone at the end.
     # Values are approximate CI seconds. Local cost data takes priority.
     foreach(_slow_test IN ITEMS
-            build_system_configuration_tests:380
-            isocline_pty_integration_tests:275
-            shell.test_script_control_flow:265
-            completion_tests:70
-            agent_mode_interactive_tests:60
-            completion_round_trip_tests:55
-            isocline_input_scrollbar_tests:45
-            completion_latency_tests:42
-            execution_jobs_signals_tests:41
-            terminal_recovery_tests:40)
+            build_system_configuration_tests:60
+            shell.test_tree_execution:40
+            isocline_pty_integration_tests:35
+            agent_mode_interactive_tests:25
+            completion_latency_tests:25
+            execution_jobs_signals_tests:20
+            isocline_menu_scrollbar_tests:15
+            posix.expansion:12
+            posix.core:12
+            shell.test_script_control_flow:10)
         string(REPLACE ":" ";" _slow_test "${_slow_test}")
         list(GET _slow_test 0 _slow_name)
         list(GET _slow_test 1 _slow_cost)

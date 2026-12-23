@@ -235,7 +235,9 @@ else
 fi
 
 log_test "Multiline case with escaped question mark"
-cat > /tmp/test_posix_case_escaped_question.sh << 'EOF'
+TEST_TMPDIR=$(mktemp -d "${TMPDIR:-/tmp}/cjsh_posix_case.XXXXXX") || exit 1
+trap 'rm -rf "$TEST_TMPDIR"' EXIT HUP INT TERM
+cat > "$TEST_TMPDIR/test_posix_case_escaped_question.sh" << 'EOF'
 #!/bin/sh
 var="?"
 case $var in
@@ -243,9 +245,8 @@ case $var in
     *) echo literal_question;;
 esac
 EOF
-chmod +x /tmp/test_posix_case_escaped_question.sh
-result=$("$SHELL_TO_TEST" /tmp/test_posix_case_escaped_question.sh 2>/dev/null)
-rm -f /tmp/test_posix_case_escaped_question.sh
+chmod +x "$TEST_TMPDIR/test_posix_case_escaped_question.sh"
+result=$("$SHELL_TO_TEST" "$TEST_TMPDIR/test_posix_case_escaped_question.sh" 2>/dev/null)
 if [ "$result" = "escaped_question" ]; then
     pass
 else

@@ -45,6 +45,7 @@ from pty_support import (
     ANSI_OSC_RE,
     normalize_terminal_output,
     pump_pty_output,
+    wait_pty_io,
     write_pty,
 )
 
@@ -156,8 +157,14 @@ class Session:
             self.master_fd, self.output, duration, self.query_tail
         )
 
+    def poll_io(self, timeout: float = 0.02) -> tuple[bool, bool]:
+        self.query_tail, received, closed = wait_pty_io(
+            self.master_fd, self.output, timeout, self.query_tail
+        )
+        return received, closed
+
     def write(self, data: bytes) -> None:
-        write_pty(self.master_fd, data, self.pump)
+        write_pty(self.master_fd, data, lambda: self.poll_io(0.01))
 
     def paste(self, text: bytes) -> None:
         self.write(b"\x1b[200~" + text + b"\x1b[201~")
@@ -180,24 +187,38 @@ class Session:
 
     def wait_for(self, needle: bytes, timeout: float = 4.0, start: int = 0) -> None:
         deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            self.pump()
+        while True:
+            self.poll_io(0.0)
             if self.output.find(needle, start) >= 0:
                 return
             if self.process.poll() is not None:
+                self.poll_io(0.0)
+                if self.output.find(needle, start) >= 0:
+                    return
                 break
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            self.poll_io(min(0.02, remaining))
         raise AssertionError(f"missing {needle!r} in PTY output: {bytes(self.output)!r}")
 
     def wait_for_normalized(
         self, needle: bytes, timeout: float = 4.0, start: int = 0
     ) -> None:
         deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            self.pump()
+        while True:
+            self.poll_io(0.0)
             if needle in normalize_terminal_output(bytes(self.output[start:])):
                 return
             if self.process.poll() is not None:
+                self.poll_io(0.0)
+                if needle in normalize_terminal_output(bytes(self.output[start:])):
+                    return
                 break
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            self.poll_io(min(0.02, remaining))
         raise AssertionError(
             f"missing {needle!r} in normalized PTY output: "
             f"{normalize_terminal_output(bytes(self.output[start:]))!r}"
@@ -205,41 +226,67 @@ class Session:
 
     def wait_for_file(self, path: str, timeout: float = 4.0) -> None:
         deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            self.pump()
+        while True:
+            self.poll_io(0.0)
             if os.path.exists(path):
                 return
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            self.poll_io(min(0.01, remaining))
         raise AssertionError(f"expected command to create {path}: {bytes(self.output)!r}")
 
     def wait_for_stdout(self, fd: int, needle: bytes, timeout: float = 4.0) -> None:
         deadline = time.monotonic() + timeout
         output = b""
-        while time.monotonic() < deadline:
-            self.pump()
+        while True:
+            self.poll_io(0.0)
             # The shell shares this file description. Leave its write offset alone.
             output = os.pread(fd, os.fstat(fd).st_size, 0)
             if needle in output:
                 return
             if self.process.poll() is not None:
                 break
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            self.poll_io(min(0.01, remaining))
         raise AssertionError(f"missing {needle!r} in stdout: {output!r}")
 
     def wait_for_quiet_prompt(self, start: int = 0, timeout: float = 4.0) -> None:
+        self.wait_for(b"cjsh> ", timeout=timeout, start=start)
         deadline = time.monotonic() + timeout
         quiet_since: float | None = None
-        while time.monotonic() < deadline:
-            before = len(self.output)
-            self.pump(0.05)
+        while True:
             now = time.monotonic()
-            if self.output.find(b"cjsh> ", start) < 0:
-                continue
-            if len(self.output) == before:
+            remaining = deadline - now
+            if remaining <= 0:
+                break
+            received, closed = self.poll_io(min(0.02, remaining))
+            if closed:
+                return
+            if not received:
                 quiet_since = quiet_since or now
-                if now - quiet_since >= 0.15:
+                if time.monotonic() - quiet_since >= 0.06:
                     return
             else:
                 quiet_since = None
         raise AssertionError(f"missing quiet prompt in PTY output: {bytes(self.output)!r}")
+
+    def wait_for_exit(self, timeout: float = 4.0) -> int | None:
+        deadline = time.monotonic() + timeout
+        while True:
+            self.poll_io(0.0)
+            status = self.process.poll()
+            if status is not None:
+                self.pump(0.05)
+                return status
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return self.process.poll()
+            _, closed = self.poll_io(min(0.01, remaining))
+            if closed:
+                time.sleep(0.002)
 
 
 def main() -> int:
@@ -276,9 +323,16 @@ def main() -> int:
         typeahead_result = os.path.join(temp_dir, "typeahead-result")
         menu_typeahead_result = os.path.join(temp_dir, "menu-typeahead-result")
         error_typeahead_result = os.path.join(temp_dir, "error-typeahead-result")
+        executor_gate = os.path.join(temp_dir, "executor-gate")
+        cmd_ready = os.path.join(temp_dir, "cmd-ready")
+        cmd_gate = os.path.join(temp_dir, "cmd-gate")
         huge_prompt = os.path.join(temp_dir, "huge-prompt")
         with open(huge_prompt, "w", encoding="utf-8") as huge:
             huge.write("x" * 1_100_000)
+        wait_for_gate = (
+            f"n=0; while [ ! -f {shlex.quote(executor_gate)} ] && [ \"$n\" -lt 1000 ]; "
+            "do sleep 0.01; n=$((n+1)); done; "
+        )
         with open(executor, "w", encoding="utf-8") as script:
             script.write(
                 "#!/bin/sh\n"
@@ -289,11 +343,11 @@ def main() -> int:
                 "printf 'Provider authentication failed.\\nCheck your credentials.\\n' >&2; exit 7 ;;\n"
                 "  malformed) printf 'not JSON output\\n'; exit 0 ;;\n"
                 # A quiet editor while the executor runs does not prove completion.
-                "  answer) sleep 0.4; printf '%s\\n' '{\"text\":\"A shell runs commands.\\n"
+                "  answer) sleep 0.15; printf '%s\\n' '{\"text\":\"A shell runs commands.\\n"
                 "  It also supports pipes and redirection. ✓\\n\"}'; exit 0 ;;\n"
                 "  error) printf '%s\\n' '{\"error\":\"The provider is unavailable.\\n"
                 "Please try again later.\"}'; exit 0 ;;\n"
-                "  longest) sleep 1.5 ;;\n"
+                "  longest) sleep 2.15 ;;\n"
                 f"  interrupt) sleep 30; touch {interrupt_completed} ;;\n"
                 # Control characters can hide the real command or reach the terminal.
                 "  hidden) printf '%s\\n' '[{\"command\":\"touch "
@@ -304,12 +358,12 @@ def main() -> int:
                 "  described) printf '%s\\n' '[{\"command\":\"echo described\","
                 "\"description\":\"desc \\u001b]0;DESC\\u0007 end\"}]'; exit 0 ;;\n"
                 "  stderr) printf 'diag \\033]0;STDERR\\007 end\\n' >&2; exit 3 ;;\n"
-                "  typeahead) sleep 2; printf '%s\\n' '{\"text\":\"typeahead reply\"}'; exit 0 ;;\n"
-                "  errorwait) sleep 2; printf '%s\\n' '{\"error\":\"error reply\"}'; exit 0 ;;\n"
-                "  menuwait) sleep 2; printf '%s\\n' '[{\"command\":\"touch "
+                f"  typeahead) {wait_for_gate}printf '%s\\n' '{{\"text\":\"typeahead reply\"}}'; exit 0 ;;\n"
+                f"  errorwait) {wait_for_gate}printf '%s\\n' '{{\"error\":\"error reply\"}}'; exit 0 ;;\n"
+                f"  menuwait) {wait_for_gate}printf '%s\\n' '[{{\"command\":\"touch "
                 f"{menu_typeahead_result}\",\"description\":\"d\"}}]'; exit 0 ;;\n"
                 "esac\n"
-                "sleep 0.8\n"
+                "sleep 0.02\n"
                 "cat <<'JSON'\n"
                 f"[{{\"command\":\"touch {first_result}\",\"description\":\"first\"}},"
                 f"{{\"command\":\"touch {selected_result}\","
@@ -393,10 +447,7 @@ def main() -> int:
             setup_session.wait_for(b"Executor protocol:", start=setup_start)
             setup_session.wait_for_next_prompt(setup_start)
             setup_session.enter_text(b"exit 0")
-            deadline = time.monotonic() + 4.0
-            while time.monotonic() < deadline and setup_session.process.poll() is None:
-                setup_session.pump()
-            if setup_session.process.poll() != 0:
+            if setup_session.wait_for_exit() != 0:
                 raise AssertionError(
                     "unconfigured setup session did not exit cleanly: "
                     f"{bytes(setup_session.output)!r}"
@@ -542,11 +593,28 @@ def main() -> int:
                     session.write(b"\x15")
                 session.wait_for_quiet_prompt(start=control_start)
 
+            def reset_gate(path: str) -> None:
+                if os.path.exists(path):
+                    os.unlink(path)
+
+            def release_gate(path: str) -> None:
+                with open(path, "w", encoding="utf-8"):
+                    pass
+
+            gated_command = (
+                f"sh -c 'touch {shlex.quote(cmd_ready)}; n=0; "
+                f"while [ ! -f {shlex.quote(cmd_gate)} ] && [ \"$n\" -lt 1000 ]; do "
+                "sleep 0.01; n=$((n+1)); done'"
+            ).encode()
+
             # Keys typed while the executor runs go to the editor in order.
+            reset_gate(executor_gate)
             typeahead_start = len(session.output)
             session.enter_text(b":typeahead wait")
             session.wait_for_normalized(b"Running [0s]:", start=typeahead_start)
             session.write(b"echo TYPEAHEAD-OK > typed.tmp && mv typed.tmp ../typeahead-result\r")
+            session.pump(0.05)
+            release_gate(executor_gate)
             session.wait_for_file(typeahead_result)
             with open(typeahead_result, encoding="utf-8") as typed:
                 if typed.read() != "TYPEAHEAD-OK\n":
@@ -559,10 +627,13 @@ def main() -> int:
             long_tail = os.path.join(temp_dir, "typeahead-tail")
             long_line = f"touch {long_head}; : {{}}; touch {long_tail}"
             long_line = long_line.format("x" * (400 - len(long_line) + 2))
+            reset_gate(executor_gate)
             long_start = len(session.output)
             session.enter_text(b":typeahead wait")
             session.wait_for_normalized(b"Running [0s]:", start=long_start)
             session.write(long_line.encode() + b"\r")
+            session.pump(0.05)
+            release_gate(executor_gate)
             # The editor redraws the whole line once per typed byte. Slow CI runners need time.
             session.wait_for_file(long_tail, timeout=60.0)
             if not os.path.exists(long_head):
@@ -570,46 +641,60 @@ def main() -> int:
             session.wait_for_quiet_prompt(start=long_start)
 
             # Keys typed before a suggestion menu opens must not select or run a suggestion.
+            reset_gate(executor_gate)
             menu_wait_start = len(session.output)
             session.enter_text(b":menuwait make file")
             session.wait_for_normalized(b"Running [0s]:", start=menu_wait_start)
             session.write(b"\r\r")
+            session.pump(0.05)
+            release_gate(executor_gate)
             session.wait_for(b"agent command:", start=menu_wait_start)
             session.wait_for_normalized(
                 b"agent mode discarded pending keys", start=menu_wait_start
             )
-            session.pump(0.5)
+            session.pump(0.15)
             if os.path.exists(menu_typeahead_result):
                 raise AssertionError("keys typed during the executor ran a suggestion")
             session.write(b"\x03")
-            session.pump(0.1)
+            session.pump(0.05)
             session.write(b"\x15")
             session.wait_for_quiet_prompt(start=menu_wait_start)
             if os.path.exists(menu_typeahead_result):
                 raise AssertionError("keys typed during the executor ran a suggestion")
 
             # Typeahead from an earlier command must not drive an agent menu.
+            reset_gate(cmd_ready)
+            reset_gate(cmd_gate)
+            reset_gate(executor_gate)
             replay_menu_start = len(session.output)
-            session.enter_text(b"sleep 2")
-            session.pump(0.3)
+            session.enter_text(gated_command)
+            session.wait_for_file(cmd_ready)
             session.write(b":menuwait make file\r\r\r")
+            session.pump(0.05)
+            release_gate(cmd_gate)
+            session.wait_for_normalized(b"Running [0s]:", timeout=8, start=replay_menu_start)
+            session.pump(0.05)
+            release_gate(executor_gate)
             session.wait_for(b"agent command:", timeout=8, start=replay_menu_start)
             session.wait_for_normalized(
                 b"agent mode discarded pending keys", start=replay_menu_start
             )
-            session.pump(0.5)
+            session.pump(0.15)
             if os.path.exists(menu_typeahead_result):
                 raise AssertionError("queued typeahead ran a suggestion")
             session.write(b"\x03")
-            session.pump(0.1)
+            session.pump(0.05)
             session.write(b"\x15")
             session.wait_for_quiet_prompt(start=replay_menu_start)
 
             # Error replies must not replay commands typed during the request.
+            reset_gate(executor_gate)
             error_wait_start = len(session.output)
             session.enter_text(b":errorwait request")
             session.wait_for_normalized(b"Running [0s]:", start=error_wait_start)
             session.write(f"touch {error_typeahead_result}\r".encode())
+            session.pump(0.05)
+            release_gate(executor_gate)
             session.wait_for_normalized(
                 b"agent mode discarded pending keys", start=error_wait_start
             )
@@ -618,7 +703,7 @@ def main() -> int:
             error_screen = normalize_terminal_output(bytes(session.output[error_wait_start:]))
             if error_screen.find(b"error reply") > error_screen.find(b"discarded pending keys"):
                 raise AssertionError("the discarded-keys warning came before the error reply")
-            session.pump(0.5)
+            session.pump(0.15)
             if os.path.exists(error_typeahead_result):
                 raise AssertionError("typeahead ran after an error reply")
             session.wait_for_quiet_prompt(start=error_wait_start)
@@ -677,10 +762,14 @@ def main() -> int:
             session.wait_for_file(interrupt_recovery)
 
             # Queued editor input must not return after an interrupted request.
+            reset_gate(cmd_ready)
+            reset_gate(cmd_gate)
             replay_interrupt_start = len(session.output)
-            session.enter_text(b"sleep 2")
-            session.pump(0.3)
+            session.enter_text(gated_command)
+            session.wait_for_file(cmd_ready)
             session.write(b":interrupt queued request\rQUEUED-KEYS")
+            session.pump(0.05)
+            release_gate(cmd_gate)
             session.wait_for_normalized(b"Running [0s]:", timeout=8, start=replay_interrupt_start)
             replay_cancellation_start = len(session.output)
             session.write(b"\x03")
@@ -908,10 +997,7 @@ def main() -> int:
             session.write(b"\x15")
 
             session.enter_text(b"exit 0")
-            deadline = time.monotonic() + 4.0
-            while time.monotonic() < deadline and session.process.poll() is None:
-                session.pump()
-            if session.process.poll() != 0:
+            if session.wait_for_exit() != 0:
                 raise AssertionError(
                     f"interactive cjsh exited with {session.process.poll()}: {bytes(session.output)!r}"
                 )
@@ -1043,10 +1129,7 @@ def main() -> int:
             answer_end = styled_session.output.index(b"A shell runs commands.", answer_start)
             styled_session.wait_for_normalized(b"normal> ", start=answer_end)
             styled_session.enter_text(b"exit 0")
-            deadline = time.monotonic() + 4.0
-            while time.monotonic() < deadline and styled_session.process.poll() is None:
-                styled_session.pump()
-            if styled_session.process.poll() != 0:
+            if styled_session.wait_for_exit() != 0:
                 raise AssertionError(
                     "final-prompt agent session did not exit cleanly: "
                     f"{bytes(styled_session.output)!r}"

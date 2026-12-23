@@ -36,12 +36,15 @@ reached the terminal. Every row runs in the native and the POSIX dialect.
 
 from __future__ import annotations
 
+from concurrent.futures import ProcessPoolExecutor
 import os
 from pathlib import Path
 import shlex
 import sys
 import tempfile
+import time
 
+from pty_support import normalize_terminal_output
 from test_idle_hook_interactive import IdleHookSession
 
 ESC = "\x1b"
@@ -91,7 +94,23 @@ def make_paths(root: Path, home: Path, paths: list[str]) -> None:
             target.write_text("", encoding="utf-8")
 
 
-def run_rows(binary: str, root: Path, dialect: list[str]) -> list[str]:
+def wait_for_completion_redraw(
+    session: IdleHookSession, start: int, prefix: bytes, timeout_s: float = 2.0
+) -> None:
+    deadline = time.monotonic() + timeout_s
+    while True:
+        normalized = normalize_terminal_output(bytes(session.output[start:]))
+        if b"rt> " in normalized:
+            latest = normalized.rsplit(b"rt> ", 1)[-1]
+            if len(latest) > len(prefix) and latest != prefix:
+                return
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return
+        session.poll_io(min(0.02, remaining))
+
+
+def run_rows(binary: str, root: Path, dialect: list[str]) -> tuple[list[str], list[str]]:
     label = "posix" if dialect else "native"
     home = root / f"home-{label}"
     home.mkdir()
@@ -103,6 +122,7 @@ def run_rows(binary: str, root: Path, dialect: list[str]) -> list[str]:
     )
     recorder.chmod(0o755)
     failures: list[str] = []
+    lines: list[str] = []
     session = IdleHookSession(
         binary, str(home),
         # cjshopt is not available in POSIX mode, so a flag must turn learning off.
@@ -122,11 +142,13 @@ def run_rows(binary: str, root: Path, dialect: list[str]) -> list[str]:
             make_paths(case_dir, home, paths)
             session.run_command(f"cd {shlex.quote(str(case_dir))}".encode())
             record.unlink(missing_ok=True)
+            prefix = f"{recorder} {typed}".encode()
             start = len(session.output)
-            session.write(b"\x1b[200~" + f"{recorder} {typed}".encode() + b"\x1b[201~")
-            session.pump(0.3)
+            session.write(b"\x1b[200~" + prefix + b"\x1b[201~")
+            session.wait_for_normalized(b"rt> " + prefix, start)
+            tab_start = len(session.output)
             session.write(b"\t")
-            session.pump(0.4)
+            wait_for_completion_redraw(session, tab_start, prefix)
             session.write(b"\r")
             want = expected.replace("~/", f"{home}/", 1) if expected.startswith("~/") else expected
             name = f"{label}: {typed!r} -> {expected!r}"
@@ -136,28 +158,37 @@ def run_rows(binary: str, root: Path, dialect: list[str]) -> list[str]:
             except AssertionError:
                 got = "no prompt"
                 session.write(b"\x03")
-                session.pump(0.3)
+                session.pump(0.1)
             leaked = [p for p in paths if any(ord(c) < 0x20 for c in p)
                       and p.encode() in session.output[start:]]
             if got != [want.encode()] or leaked:
                 failures.append(f"{name}: got {got!r}" + (" and raw control bytes" if leaked else ""))
-                print(f"FAIL: {failures[-1]}")
+                lines.append(f"FAIL: {failures[-1]}")
             else:
-                print(f"PASS: {name}")
+                lines.append(f"PASS: {name}")
     finally:
         session.close()
-    return failures
+    return failures, lines
 
 
 def main(binary: str) -> int:
     total = 0
     failures: list[str] = []
     with tempfile.TemporaryDirectory(prefix="cjsh-round-trip-") as temp:
-        for dialect in ([], ["--posix"]):
+        dialects = ([], ["--posix"])
+        roots = []
+        for dialect in dialects:
             root = Path(temp) / ("posix" if dialect else "native")
             root.mkdir()
-            failures += run_rows(binary, root, dialect)
-            total += len(ROWS)
+            roots.append((root, dialect))
+        with ProcessPoolExecutor(max_workers=2) as pool:
+            futures = [pool.submit(run_rows, binary, root, dialect) for root, dialect in roots]
+            for future in futures:
+                dialect_failures, lines = future.result()
+                for line in lines:
+                    print(line)
+                failures += dialect_failures
+                total += len(ROWS)
     print(f"CJSH_TEST_COUNTS passed={total - len(failures)} failed={len(failures)} skipped=0")
     return 1 if failures else 0
 

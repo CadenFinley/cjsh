@@ -159,7 +159,10 @@ else
     exit 1
 fi
 
-"$CJSH_PATH" -c 'echo test > /tmp/cjsh_sigchld_test.out & wait; rm -f /tmp/cjsh_sigchld_test.out'
+TEST_TMPDIR=$(mktemp -d "${TMPDIR:-/tmp}/cjsh_sigchld.XXXXXX") || exit 1
+trap 'rm -rf "$TEST_TMPDIR"' EXIT HUP INT TERM
+
+"$CJSH_PATH" -c "echo test > '$TEST_TMPDIR/sigchld_test.out' & wait; rm -f '$TEST_TMPDIR/sigchld_test.out'"
 if check_for_zombies 3 "$BASELINE_ZOMBIES"; then
     echo "PASS: background with output redirection"
 else

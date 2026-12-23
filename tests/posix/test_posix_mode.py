@@ -35,11 +35,13 @@ https://pubs.opengroup.org/onlinepubs/9799919799/utilities/V3_chap02.html
 """
 
 import argparse
+import concurrent.futures
 from dataclasses import dataclass
 import locale
 import os
 from pathlib import Path
 import shlex
+import shutil
 import signal
 import subprocess
 import tempfile
@@ -398,13 +400,18 @@ class Runner:
         self.sh = self.root / "sh"
         self.sh.symlink_to(self.binary)
         self.total = self.failed = self.skipped = 0
+        self.tasks = []
 
     def check(self, name, entry, case, route="command", flags=(), stdin="", config=False):
         self.total += 1
         if case.locale is None:
             self.skipped += 1
             return
-        work = self.root / str(self.total)
+        self.tasks.append((self.total, name, entry, case, route, flags, stdin, config))
+
+    def _run_task(self, task):
+        case_id, name, entry, case, route, flags, stdin, config = task
+        work = self.root / str(case_id)
         work.mkdir()
         home = work / "home"
         home.mkdir()
@@ -459,9 +466,20 @@ class Runner:
             diagnostic_ok = case.diagnostic in err if case.diagnostic else (bool(err) if case.status is None else not err)
             if out != expected or not status_ok or not diagnostic_ok:
                 raise AssertionError(f"status={process.returncode}, stdout={out!r}, stderr={err!r}; expected status={case.status}, stdout={expected!r}, diagnostic={case.diagnostic!r}")
+            return None
         except (AssertionError, subprocess.TimeoutExpired) as error:
-            self.failed += 1
-            print(f"FAIL {entry}/{route}/{name}: {error}", flush=True)
+            return f"FAIL {entry}/{route}/{name}: {error}"
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+
+    def run_all(self):
+        max_workers = min(4, os.cpu_count() or 2)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:
+            for failure in pool.map(self._run_task, self.tasks):
+                if failure is not None:
+                    self.failed += 1
+                    print(failure, flush=True)
+        self.tasks.clear()
 
 
 def invocation(runner):
@@ -525,6 +543,7 @@ def main():
                         runner.check(case.name, entry, case, route)
         if args.category in ("invocation", "all"):
             invocation(runner)
+        runner.run_all()
         print(f"Total tests: {runner.total}\nPassed: {runner.total-runner.failed-runner.skipped}\nFailed: {runner.failed}\nSkipped: {runner.skipped}")
         if runner.failed:
             print(f"{runner.failed}/{runner.total} POSIX tests failed")

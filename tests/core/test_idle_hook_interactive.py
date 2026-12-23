@@ -47,6 +47,7 @@ from pty_support import (
     normalize_terminal_output,
     pump_pty_output,
     cjsh_binary_argument,
+    wait_pty_io,
     write_pty,
 )
 
@@ -116,27 +117,49 @@ class IdleHookSession:
             self.fd, self.output, duration_s, self.query_tail, self.cursor_response
         )
 
-    def write(self, data: bytes) -> None:
-        write_pty(self.fd, data, self.pump)
+    def poll_io(self, timeout_s: float = 0.02) -> tuple[bool, bool]:
+        self.query_tail, received, closed = wait_pty_io(
+            self.fd, self.output, timeout_s, self.query_tail, self.cursor_response
+        )
+        return received, closed
 
-    def wait_for(self, needle: bytes, start: int = 0, timeout_s: float = 4.0) -> int:
+    def write(self, data: bytes) -> None:
+        write_pty(self.fd, data, lambda: self.poll_io(0.01))
+
+    def wait_for(self, needle: bytes, start: int = 0, timeout_s: float = 6.0) -> int:
         deadline = time.monotonic() + timeout_s
-        while time.monotonic() < deadline:
-            self.pump()
+        while True:
             index = self.output.find(needle, start)
             if index >= 0:
                 return index
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            _, closed = self.poll_io(min(0.05, remaining))
+            if closed:
+                index = self.output.find(needle, start)
+                if index >= 0:
+                    return index
+                time.sleep(min(0.01, max(0.0, deadline - time.monotonic())))
         raise AssertionError(
             f"missing {needle!r} in PTY output: {bytes(self.output[start:])!r}"
         )
 
-    def wait_for_normalized(self, needle: bytes, start: int = 0, timeout_s: float = 4.0) -> None:
+    def wait_for_normalized(self, needle: bytes, start: int = 0, timeout_s: float = 6.0) -> None:
         deadline = time.monotonic() + timeout_s
-        while time.monotonic() < deadline:
-            self.pump()
+        while True:
             output = normalize_terminal_output(bytes(self.output[start:]))
             if needle in output:
                 return
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            _, closed = self.poll_io(min(0.05, remaining))
+            if closed:
+                output = normalize_terminal_output(bytes(self.output[start:]))
+                if needle in output:
+                    return
+                time.sleep(min(0.01, max(0.0, deadline - time.monotonic())))
         raise AssertionError(
             f"missing {needle!r} in normalized PTY output: "
             f"{normalize_terminal_output(bytes(self.output[start:]))!r}"
@@ -160,24 +183,34 @@ class IdleHookSession:
 
     def wait_for_exit(self, timeout_s: float = 4.0) -> int:
         deadline = time.monotonic() + timeout_s
-        while time.monotonic() < deadline:
-            self.pump()
+        while True:
+            self.poll_io(0.0)
             waited, status = os.waitpid(self.pid, os.WNOHANG)
             if waited == self.pid:
-                self.pump(0.1)
+                self.pump(0.05)
                 self.pid = -1
                 return os.waitstatus_to_exitcode(status)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            _, closed = self.poll_io(min(0.01, remaining))
+            if closed:
+                time.sleep(0.002)
         raise AssertionError("cjsh did not exit after the idle-hook test")
 
     def wait_for_stop(self, signum: int, timeout_s: float, failure: str) -> None:
         deadline = time.monotonic() + timeout_s
-        while time.monotonic() < deadline:
-            self.pump()
+        while True:
+            self.poll_io(0.0)
             waited, status = os.waitpid(self.pid, os.WNOHANG | os.WUNTRACED)
             if waited == self.pid and os.WIFSTOPPED(status):
                 if os.WSTOPSIG(status) != signum:
                     raise AssertionError(f"expected stop signal {signum}, got {os.WSTOPSIG(status)}")
                 return
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            self.poll_io(min(0.01, remaining))
         raise AssertionError(failure)
 
 

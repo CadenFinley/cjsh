@@ -26,6 +26,8 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
+from concurrent.futures import ProcessPoolExecutor
+import errno
 import os
 import platform
 import pty
@@ -268,6 +270,13 @@ def assert_footer_row_stable(
     return matches[0]
 
 
+TERMINAL_TOKEN_RE = re.compile(
+    ANSI_OSC_RE.pattern
+    + r"|\x1b\[[0-?]*[ -/]*[@-~]|\x1b.|[\r\n\b\t\x07]|[^\x1b\r\n\b\t\x07]+",
+    re.S,
+)
+
+
 def terminal_state(
     output: str, rows: int, cols: int, *, fresh_prompt_line: bool = False
 ) -> tuple[list[str], tuple[int, int]]:
@@ -284,76 +293,89 @@ def terminal_state(
             cells.append([" "] * cols)
             row -= 1
 
-    tokens = re.finditer(
-        ANSI_OSC_RE.pattern + r"|\x1b\[[0-?]*[ -/]*[@-~]|\x1b.|[^\x1b]", output, re.S
-    )
-    for match in tokens:
+    for match in TERMINAL_TOKEN_RE.finditer(output):
         token = match.group()
-        if token.startswith("\x1b]"):
-            if fresh_prompt_line and col > 0 and re.match(r"\x1b\]133;A[;\x07\x1b]", token):
-                col = 0
-                linefeed()
-        elif token.startswith("\x1b["):
-            command = token[-1]
-            params = token[2:-1]
-            if command in "mn" or (params.startswith("?") and command in "hl"):
-                continue  # Styling, queries, and input modes do not change cells.
-            values = [int(value or "0") for value in params.split(";")]
-            amount = values[0] or 1
-            if command == "A":
-                row = max(0, row - amount)
-            elif command == "B":
-                row = min(rows - 1, row + amount)
-            elif command == "C":
-                col = min(cols - 1, col + amount)
-            elif command == "D":
-                col = max(0, col - amount)
-            elif command == "G":
-                col = min(cols - 1, amount - 1)
-            elif command in "Hf":
-                row = min(rows - 1, amount - 1)
-                col = min(cols - 1, (values[1] or 1) - 1) if len(values) > 1 else 0
-            elif command == "K":
-                start = 0 if values[0] in (1, 2) else min(col, cols - 1)
-                end = min(col + 1, cols) if values[0] == 1 else cols
-                cells[row][start:end] = [" "] * (end - start)
-            elif command == "J":
-                for y in range(rows):
-                    for x in range(cols):
-                        if (
-                            values[0] == 2
-                            or (values[0] == 0 and (y, x) >= (row, col))
-                            or (values[0] == 1 and (y, x) <= (row, col))
-                        ):
-                            cells[y][x] = " "
-            elif command == "s":
-                saved_cursor = (row, col)
-            elif command == "u":
-                row, col = saved_cursor
+        first = token[0]
+        if first == "\x1b":
+            if token.startswith("\x1b]"):
+                if fresh_prompt_line and col > 0 and re.match(r"\x1b\]133;A[;\x07\x1b]", token):
+                    col = 0
+                    linefeed()
+            elif token.startswith("\x1b["):
+                command = token[-1]
+                params = token[2:-1]
+                if command in "mn" or (params.startswith("?") and command in "hl"):
+                    continue  # Styling, queries, and input modes do not change cells.
+                values = [int(value or "0") for value in params.split(";")]
+                amount = values[0] or 1
+                if command == "A":
+                    row = max(0, row - amount)
+                elif command == "B":
+                    row = min(rows - 1, row + amount)
+                elif command == "C":
+                    col = min(cols - 1, col + amount)
+                elif command == "D":
+                    col = max(0, col - amount)
+                elif command == "G":
+                    col = min(cols - 1, amount - 1)
+                elif command in "Hf":
+                    row = min(rows - 1, amount - 1)
+                    col = min(cols - 1, (values[1] or 1) - 1) if len(values) > 1 else 0
+                elif command == "K":
+                    start = 0 if values[0] in (1, 2) else min(col, cols - 1)
+                    end = min(col + 1, cols) if values[0] == 1 else cols
+                    cells[row][start:end] = [" "] * (end - start)
+                elif command == "J":
+                    for y in range(rows):
+                        for x in range(cols):
+                            if (
+                                values[0] == 2
+                                or (values[0] == 0 and (y, x) >= (row, col))
+                                or (values[0] == 1 and (y, x) <= (row, col))
+                            ):
+                                cells[y][x] = " "
+                elif command == "s":
+                    saved_cursor = (row, col)
+                elif command == "u":
+                    row, col = saved_cursor
+                else:
+                    raise AssertionError(
+                        f"unhandled terminal control in menu fixture: {token!r}"
+                    )
             else:
                 raise AssertionError(
-                    f"unhandled terminal control in menu fixture: {token!r}"
+                    f"unhandled terminal escape in menu fixture: {token!r}"
                 )
-        elif token == "\r":
+        elif first == "\r":
             col = 0
-        elif token == "\n":
+        elif first == "\n":
             linefeed()
-        elif token == "\b":
+        elif first == "\b":
             col = max(0, col - 1)
-        elif token == "\t":
+        elif first == "\t":
             col = min(cols - 1, (col // 8 + 1) * 8)
-        elif token == "\x07":
+        elif first == "\x07":
             continue
-        elif token.startswith("\x1b"):
-            raise AssertionError(
-                f"unhandled terminal escape in menu fixture: {token!r}"
-            )
-        elif token >= " ":
-            if col == cols:
-                col = 0
-                linefeed()
-            cells[row][col] = token
-            col += 1
+        else:
+            # Printable run (may still include stray low controls < ' ' if any).
+            pos = 0
+            length = len(token)
+            while pos < length:
+                if col == cols:
+                    col = 0
+                    linefeed()
+                take = min(cols - col, length - pos)
+                segment = token[pos : pos + take]
+                if min(segment) >= " ":
+                    cells[row][col : col + take] = segment
+                    col += take
+                    pos += take
+                else:
+                    ch = token[pos]
+                    if ch >= " ":
+                        cells[row][col] = ch
+                        col += 1
+                    pos += 1
     return ["".join(line).rstrip() for line in cells], (row, min(col, cols - 1))
 
 
@@ -361,20 +383,24 @@ def terminal_screen(output: str, rows: int, cols: int) -> list[str]:
     return terminal_state(output, rows, cols)[0]
 
 
-def read_pending_output(fd: int, output: bytearray) -> bool:
+def read_pending_output(fd: int, output: bytearray) -> tuple[bool, bool]:
     received = False
+    closed = False
     while True:
         try:
-            chunk = os.read(fd, 4096)
+            chunk = os.read(fd, 65536)
             if not chunk:
+                closed = True
                 break
             output.extend(chunk)
             received = True
         except BlockingIOError:
             break
-        except OSError:
+        except OSError as exc:
+            if exc.errno == errno.EIO:
+                closed = True
             break
-    return received
+    return received, closed
 
 
 def drain_remaining_output(
@@ -384,12 +410,22 @@ def drain_remaining_output(
     poll_interval_s: float = 0.01,
 ) -> None:
     # PTYs can still have unread output queued after the child has exited.
+    # Stop as soon as the slave PTY closes and all queued bytes have been read.
     idle_deadline = time.monotonic() + idle_timeout_s
-    while time.monotonic() < idle_deadline:
-        if read_pending_output(fd, output):
+    while True:
+        received, closed = read_pending_output(fd, output)
+        if closed:
+            return
+        if received:
             idle_deadline = time.monotonic() + idle_timeout_s
             continue
-        time.sleep(poll_interval_s)
+        remaining = idle_deadline - time.monotonic()
+        if remaining <= 0:
+            return
+        try:
+            select.select([fd], [], [], min(poll_interval_s, remaining))
+        except (InterruptedError, OSError, ValueError):
+            return
 
 
 def assert_prompt_guard_marker(
@@ -1276,10 +1312,12 @@ def run_case(
     sent = False
     sent_bytes = 0
     cursor_report_sent = False
+    closed = False
 
     try:
         while time.monotonic() < deadline:
-            read_pending_output(fd, output)
+            if not closed:
+                _, closed = read_pending_output(fd, output)
 
             if (
                 scenario == "prompt_guard_region_marking_external_visible"
@@ -1310,7 +1348,8 @@ def run_case(
                     raise AssertionError(
                         f"case {scenario} failed: exit={status}, output={text!r}"
                     )
-                drain_remaining_output(fd, output)
+                if not closed:
+                    drain_remaining_output(fd, output)
                 text = output.decode("utf-8", errors="replace")
                 match = RESULT_RE.search(text)
                 if match is None:
@@ -1322,7 +1361,15 @@ def run_case(
                     return result, text
                 return result
 
-            time.sleep(0.01)
+            if not closed:
+                remaining = deadline - time.monotonic()
+                if remaining > 0:
+                    try:
+                        select.select([fd], [], [], min(0.005, remaining))
+                    except (InterruptedError, OSError, ValueError):
+                        pass
+            else:
+                time.sleep(0.001)
     finally:
         try:
             os.close(fd)
@@ -1372,13 +1419,16 @@ def run_case_timed(
     last_output_at = time.monotonic()
     reprompt_output_start: int | None = None
     reprompt_idle_s = max(poll_interval_s * 3, 0.05)
+    closed = False
 
     try:
         while time.monotonic() < deadline:
             now = time.monotonic()
 
-            if read_pending_output(fd, output):
-                last_output_at = now
+            if not closed:
+                received, closed = read_pending_output(fd, output)
+                if received:
+                    last_output_at = now
             if not prompt_seen and b"pty> " in output:
                 prompt_seen = True
 
@@ -1419,7 +1469,8 @@ def run_case_timed(
                     raise AssertionError(
                         f"case {scenario} failed: exit={status}, output={text!r}"
                     )
-                drain_remaining_output(fd, output, poll_interval_s=poll_interval_s)
+                if not closed:
+                    drain_remaining_output(fd, output, poll_interval_s=poll_interval_s)
                 text = output.decode("utf-8", errors="replace")
                 match = RESULT_RE.search(text)
                 if match is None:
@@ -1428,7 +1479,16 @@ def run_case_timed(
                     )
                 return match.group(1).replace("\r", "")
 
-            time.sleep(poll_interval_s)
+            wait_s = poll_interval_s
+            if send_index < len(chunks):
+                wait_s = min(wait_s, max(0.001, next_send_at - time.monotonic()))
+            if not closed:
+                try:
+                    select.select([fd], [], [], wait_s)
+                except (InterruptedError, OSError, ValueError):
+                    pass
+            else:
+                time.sleep(0.001)
     finally:
         try:
             os.close(fd)
@@ -1489,6 +1549,9 @@ def run_resize_case(
     cursor_reports_sent = 0
     last_output_at = time.monotonic()
     action_output_start = 0
+    closed = False
+    last_wait_check_len = -1
+    last_wait_action_index = -1
 
     def normalized_output(start: int = 0) -> str:
         text = output[start:].decode("utf-8", errors="replace")
@@ -1496,24 +1559,30 @@ def run_resize_case(
 
     try:
         while time.monotonic() < deadline:
-            if read_pending_output(fd, output):
-                last_output_at = time.monotonic()
-                if not prompt_seen and b"pty> " in output:
-                    prompt_seen = True
-                if respond_to_cursor_queries:
-                    query_count = output.count(b"\x1b[6n")
-                    if query_count > cursor_reports_sent:
-                        _, (row, col) = terminal_state(
-                            output.decode("utf-8", errors="replace"), current_rows, current_cols
-                        )
-                        os.write(fd, f"\x1b[{row + 1};{col + 1}R".encode("ascii"))
-                        cursor_reports_sent = query_count
+            if not closed:
+                received, closed = read_pending_output(fd, output)
+                if received:
+                    last_output_at = time.monotonic()
+                    if not prompt_seen and b"pty> " in output:
+                        prompt_seen = True
+                    if respond_to_cursor_queries:
+                        query_count = output.count(b"\x1b[6n")
+                        if query_count > cursor_reports_sent:
+                            _, (row, col) = terminal_state(
+                                output.decode("utf-8", errors="replace"), current_rows, current_cols
+                            )
+                            os.write(fd, f"\x1b[{row + 1};{col + 1}R".encode("ascii"))
+                            cursor_reports_sent = query_count
 
             while prompt_seen and action_index < len(actions):
                 action, value = actions[action_index]
                 if action == "wait":
                     # A previous render cannot acknowledge the latest input. Raw
                     # bytes also let mouse tests wait for terminal mode changes.
+                    if action_index == last_wait_action_index and len(output) == last_wait_check_len:
+                        break
+                    last_wait_action_index = action_index
+                    last_wait_check_len = len(output)
                     recent = (output[action_output_start:] if isinstance(value, bytes)
                               else normalized_output(action_output_start))
                     if value not in recent:
@@ -1522,6 +1591,10 @@ def run_resize_case(
                     if time.monotonic() - last_output_at < float(value):
                         break
                 elif action == "wait_until":
+                    if action_index == last_wait_action_index and len(output) == last_wait_check_len:
+                        break
+                    last_wait_action_index = action_index
+                    last_wait_check_len = len(output)
                     if not value(output.decode("utf-8", errors="replace")):
                         break
                 elif action == "send":
@@ -1560,7 +1633,8 @@ def run_resize_case(
 
             waited_pid, status = os.waitpid(pid, os.WNOHANG)
             if waited_pid == pid:
-                drain_remaining_output(fd, output, poll_interval_s=poll_interval_s)
+                if not closed:
+                    drain_remaining_output(fd, output, poll_interval_s=poll_interval_s)
                 text = output.decode("utf-8", errors="replace")
                 normalized = normalize_terminal_output(text)
                 if not os.WIFEXITED(status) or os.WEXITSTATUS(status) != 0:
@@ -1582,7 +1656,13 @@ def run_resize_case(
 
             # Drain redraws as soon as they arrive so the PTY output buffer does
             # not throttle long menu navigation sequences on macOS.
-            select.select([fd], [], [], poll_interval_s)
+            if not closed:
+                try:
+                    select.select([fd], [], [], poll_interval_s)
+                except (InterruptedError, OSError, ValueError):
+                    pass
+            else:
+                time.sleep(0.001)
     finally:
         try:
             os.close(fd)
@@ -1678,34 +1758,61 @@ def assert_menu_viewports(binary: str) -> None:
               resize_to=None, cols=160):
         opening, marker, _ = menus[kind]
         scenario = "menu_viewport_" + kind + suffix
-        actions = [("send", opening + keys), ("wait", marker), ("idle", 0.1)]
+        actions = [("send", opening + keys)]
+        if resize_to is not None or reopen is not None:
+            actions += [("wait", marker), ("idle", 0.05)]
         if resize_to is not None:
-            actions += [("resize", (resize_to, cols)), ("send", FOCUS_IN), ("idle", 0.2)]
+            actions += [("resize", (resize_to, cols)), ("send", FOCUS_IN), ("idle", 0.08)]
         if reopen is not None:
             # Escape is decoded after a timeout. Wait for dismissal before
             # reopening so slow runners cannot combine it with the next key.
-            actions += [("send", b"\x1b"), ("wait", "pty> "), ("idle", 0.1)]
+            actions += [("send", b"\x1b"), ("wait", "pty> "), ("idle", 0.05)]
             if kind == "completion":
                 # Clear the fixture completer's inserted common prefix before reopening.
-                actions += [("send", b"\x1b"), ("wait", "pty> "), ("idle", 0.1)]
-            actions += [("send", reopen), ("wait", marker), ("idle", 0.1)]
+                actions += [("send", b"\x1b"), ("wait", "pty> "), ("idle", 0.05)]
+            actions += [("send", reopen)]
+
+        footer_hint = ""
+        if kind == "completion":
+            footer_hint = "(↑↓/tab/wheel:move"
+        elif kind == "palette" and suffix == "_limit_long_tag":
+            footer_hint = "(↑↓/wheel:navigate"
 
         def viewport_ready(output):
             # Parse the latest frame so the test can drain the PTY during rapid scrolling.
-            start = max(0, output.rfind(marker))
+            start = output.rfind(marker)
+            if start < 0:
+                return False
             render = normalize_terminal_output(output[start:]).rsplit(marker, 1)[-1]
+            if footer_hint and footer_hint not in render:
+                return False
             entries = [int(value) for value in re.findall(r"^[ →>]+entry(\d{3})", render, re.M)]
             selection = re.search(r"^[→>] entry(\d{3})", render, re.M)
-            return (
-                entries == list(range(first, first + count))
-                and selection is not None
-                and int(selection.group(1)) == selected
-            )
+            if (
+                entries != list(range(first, first + count))
+                or selection is None
+                or int(selection.group(1)) != selected
+            ):
+                return False
+            if kind == "completion":
+                above, below = first, 120 - first - count
+                if above and below:
+                    hint = f"  ({above} above, {below} below)"
+                elif above or below:
+                    hint = f"  ({above or below} more {'above' if above else 'below'})"
+                else:
+                    hint = ""
+                if hint and hint + "\n(↑↓/tab/wheel:move" not in render:
+                    return False
+                if not hint and ("more above" in render or "more below" in render):
+                    return False
+            if suffix == "_preview" and (
+                "preview second line" not in render or "preview third line" not in render
+            ):
+                return False
+            return True
 
-        # A quiet interval can occur halfway through a redraw when ASan or
-        # other test workers delay the driver. Observe the expected viewport
-        # before allowing the footer/cursor output to settle.
-        actions += [("wait_until", viewport_ready), ("idle", 0.1)]
+        actions += [("wait_until", viewport_ready)]
         output = observe_resize_case(
             binary,
             scenario,
@@ -2720,24 +2827,7 @@ def assert_vi_modal_cases(binary: str) -> None:
     )
 
 
-def main() -> int:
-    if len(sys.argv) != 2:
-        print(f"usage: {sys.argv[0]} <isocline_pty_driver>", file=sys.stderr)
-        return 2
-
-    binary = os.path.abspath(sys.argv[1])
-    if not os.path.exists(binary):
-        print(f"driver binary not found: {binary}", file=sys.stderr)
-        return 2
-
-    pipe_result = subprocess.run(
-        [binary, "readline_pipe"], input=b"first\nnext\nlast", capture_output=True,
-        check=True, timeout=5,
-    )
-    expected = b"submit:5:first\nsubmit:4:next\nsubmit:4:last\neof:8:<CTRL+D>\n"
-    if pipe_result.stdout != expected or pipe_result.stderr:
-        raise AssertionError(f"Unexpected pipe output: {pipe_result!r}")
-
+def _run_menu_and_layout_group(binary: str) -> None:
     assert_line_wrap_marker(binary)
     assert_menu_viewports(binary)
     assert_menu_footer_toggle(binary)
@@ -2748,12 +2838,19 @@ def main() -> int:
     assert_current_loop_advance_prompt(binary)
     assert_help_lists_custom_binding(binary)
     assert_public_readline_apis(binary)
+    assert_vi_modal_cases(binary)
     assert_resize_case(
         binary, "chained_inline_hint", "chained_inline_hint",
         [("send", b"co"), ("wait", "pty> commit --all"), ("send", b"\r")],
         "co", initial_cols=100,
     )
 
+
+def _run_completion_auto_menu_group(binary: str) -> None:
+    assert_completion_auto_menu_cases(binary)
+
+
+def _run_core_editing_and_history_group(binary: str) -> None:
     for scenario, keys, expected in [
         ("notification_edit", LEFT + b"\x1b[17~X\r", "aXb"),
         ("notification_edit", b"c\x1b[17~\x1f\r", "ab"),
@@ -3731,8 +3828,8 @@ def main() -> int:
             scenario,
             chunks,
             expected,
-            initial_delay_s=0.12,
-            step_delay_s=0.5,
+            initial_delay_s=0.02,
+            step_delay_s=0.05,
             wait_for_reprompt=True,
         )
 
@@ -3800,6 +3897,8 @@ def main() -> int:
             f"{yank_repeat_mixed_reverse!r}"
         )
 
+
+def _run_mouse_menus_and_paste_group(binary: str) -> None:
     mouse_wheel_down = b"\x1b[<65;1;1M"
     mouse_wheel_down_shift = b"\x1b[<69;1;1M"
     mouse_release = b"\x1b[<3;1;1m"
@@ -4565,8 +4664,6 @@ def main() -> int:
             f"got {custom_menu_cancelled!r}"
         )
 
-    assert_completion_auto_menu_cases(binary)
-
     comp_single = run_case(binary, "completion_single_tab", b"hel\t\r")
     if comp_single != "hello":
         raise AssertionError(
@@ -5011,8 +5108,8 @@ def main() -> int:
             scenario,
             chunks,
             expected,
-            initial_delay_s=0.12,
-            step_delay_s=0.5,
+            initial_delay_s=0.02,
+            step_delay_s=0.05,
             wait_for_reprompt=True,
         )
 
@@ -5343,7 +5440,43 @@ def main() -> int:
     for scenario, expect_marker in prompt_guard_expectations:
         assert_prompt_guard_case(binary, scenario, expect_marker)
 
-    assert_vi_modal_cases(binary)
+
+def _run_worker_group(group_name: str, binary: str) -> int:
+    global PTY_CASE_COUNT
+    PTY_CASE_COUNT = 0
+    globals()[group_name](binary)
+    return PTY_CASE_COUNT
+
+
+def main() -> int:
+    global PTY_CASE_COUNT
+    if len(sys.argv) != 2:
+        print(f"usage: {sys.argv[0]} <isocline_pty_driver>", file=sys.stderr)
+        return 2
+
+    binary = os.path.abspath(sys.argv[1])
+    if not os.path.exists(binary):
+        print(f"driver binary not found: {binary}", file=sys.stderr)
+        return 2
+
+    pipe_result = subprocess.run(
+        [binary, "readline_pipe"], input=b"first\nnext\nlast", capture_output=True,
+        check=True, timeout=5,
+    )
+    expected = b"submit:5:first\nsubmit:4:next\nsubmit:4:last\neof:8:<CTRL+D>\n"
+    if pipe_result.stdout != expected or pipe_result.stderr:
+        raise AssertionError(f"Unexpected pipe output: {pipe_result!r}")
+
+    groups = (
+        "_run_menu_and_layout_group",
+        "_run_completion_auto_menu_group",
+        "_run_core_editing_and_history_group",
+        "_run_mouse_menus_and_paste_group",
+    )
+    workers = min(len(groups), max(1, os.cpu_count() or 1))
+    with ProcessPoolExecutor(max_workers=workers) as pool:
+        futures = [pool.submit(_run_worker_group, group, binary) for group in groups]
+        PTY_CASE_COUNT = sum(future.result() for future in futures)
 
     print(f"All {PTY_CASE_COUNT} PTY isocline integration tests passed")
     return 0

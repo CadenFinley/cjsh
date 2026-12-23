@@ -29,6 +29,7 @@ from __future__ import annotations
 import errno
 import os
 import re
+import select
 import sys
 import time
 from collections.abc import Callable
@@ -52,15 +53,16 @@ def normalize_terminal_output(output: bytes) -> bytes:
     return ANSI_CSI_RE.sub(b"", normalized)
 
 
-def read_pty_chunk(fd: int, size: int = 4096) -> bytes | None:
+def read_pty_chunk(fd: int, size: int = 65536) -> bytes | None:
     try:
-        return os.read(fd, size)
+        data = os.read(fd, size)
     except BlockingIOError:
         return b""
     except OSError as exc:
         if exc.errno == errno.EIO:
             return None
         raise
+    return None if data == b"" else data
 
 
 def append_terminal_output(
@@ -75,19 +77,56 @@ def append_terminal_output(
     return pending[-(len(CURSOR_QUERY) - 1) :]
 
 
+def wait_pty_io(
+    fd: int, output: bytearray, timeout_s: float, query_tail: bytes,
+    cursor_response: bytes | None = CURSOR_RESPONSE,
+) -> tuple[bytes, bool, bool]:
+    """Drain ready PTY output, waiting up to timeout_s for the first chunk."""
+    if fd < 0:
+        return query_tail, False, True
+    received = False
+    closed = False
+
+    def drain() -> None:
+        nonlocal query_tail, received, closed
+        while True:
+            chunk = read_pty_chunk(fd)
+            if chunk is None:
+                closed = True
+                return
+            if not chunk:
+                return
+            received = True
+            query_tail = append_terminal_output(
+                fd, output, chunk, query_tail, cursor_response
+            )
+
+    drain()
+    if received or closed or timeout_s <= 0:
+        return query_tail, received, closed
+    try:
+        ready, _, _ = select.select([fd], [], [], timeout_s)
+    except (InterruptedError, OSError, ValueError):
+        ready = []
+    if ready:
+        drain()
+    return query_tail, received, closed
+
+
 def pump_pty_output(
     fd: int, output: bytearray, duration_s: float, query_tail: bytes,
     cursor_response: bytes | None = CURSOR_RESPONSE,
 ) -> bytes:
     deadline = time.monotonic() + duration_s
-    while fd >= 0 and time.monotonic() < deadline:
-        chunk = read_pty_chunk(fd)
-        if chunk is None:
+    while fd >= 0:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
             break
-        if not chunk:
-            time.sleep(0.01)
-            continue
-        query_tail = append_terminal_output(fd, output, chunk, query_tail, cursor_response)
+        query_tail, _, closed = wait_pty_io(
+            fd, output, remaining, query_tail, cursor_response
+        )
+        if closed:
+            break
     return query_tail
 
 

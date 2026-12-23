@@ -336,7 +336,9 @@ class HistoryExpansionTests(unittest.TestCase):
         session.wait_for_normalized(b"echo CANCELED", start)
         start = len(session.output)
         session.write(b"\x03")
-        session.wait_for_prompt(start)
+        aborted = b"\x1b]133;D\x1b\\"
+        end = session.wait_for(aborted, start) + len(aborted)
+        session.wait_for_prompt(end)
         self.assertEqual(self.history.read_bytes(), before)
         self.expansion(session, "!!", "echo RETAINED", "RETAINED\n")
 

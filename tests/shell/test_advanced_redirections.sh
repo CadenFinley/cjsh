@@ -47,28 +47,28 @@ fail_test() {
     TESTS_FAILED=$((TESTS_FAILED + 1))
 }
 
-OUT=$("$CJSH_PATH" -c "sh -c 'printf stdout; printf stderr >&2' &> /tmp/both_redirect" 2>&1)
-FILE_OUT=$(cat /tmp/both_redirect 2>/dev/null)
-rm -f /tmp/both_redirect
+TEST_TMPDIR=$(mktemp -d "${TMPDIR:-/tmp}/cjsh_advanced_redirections.XXXXXX") || exit 1
+trap 'rm -rf "$TEST_TMPDIR"' EXIT HUP INT TERM
+
+OUT=$("$CJSH_PATH" -c "sh -c 'printf stdout; printf stderr >&2' &> '$TEST_TMPDIR/both_redirect'" 2>&1)
+FILE_OUT=$(cat "$TEST_TMPDIR/both_redirect" 2>/dev/null)
 if [ -z "$OUT" ] && [ "$FILE_OUT" = "stdoutstderr" ]; then
     pass_test "redirect both stdout and stderr with &>"
 else
     fail_test "both redirect &> (stdout='$OUT', file='$FILE_OUT')"
 fi
 
-OUT=$("$CJSH_PATH" -c "sh -c 'printf stdout; printf stderr >&2' > /tmp/both_redirect2 2>&1" 2>&1)
-FILE_OUT=$(cat /tmp/both_redirect2 2>/dev/null)
-rm -f /tmp/both_redirect2
+OUT=$("$CJSH_PATH" -c "sh -c 'printf stdout; printf stderr >&2' > '$TEST_TMPDIR/both_redirect2' 2>&1" 2>&1)
+FILE_OUT=$(cat "$TEST_TMPDIR/both_redirect2" 2>/dev/null)
 if [ -z "$OUT" ] && [ "$FILE_OUT" = "stdoutstderr" ]; then
     pass_test "redirect both with >file 2>&1"
 else
     fail_test "both redirect >file 2>&1 (stdout='$OUT', file='$FILE_OUT')"
 fi
 
-OUT=$("$CJSH_PATH" -c "sh -c 'printf stdout; printf stderr >&2' 2>&1 > /tmp/order_test1" 2>&1)
-if [ -f /tmp/order_test1 ]; then
-    FILE_OUT=$(cat /tmp/order_test1)
-    rm -f /tmp/order_test1
+OUT=$("$CJSH_PATH" -c "sh -c 'printf stdout; printf stderr >&2' 2>&1 > '$TEST_TMPDIR/order_test1'" 2>&1)
+if [ -f "$TEST_TMPDIR/order_test1" ]; then
+    FILE_OUT=$(cat "$TEST_TMPDIR/order_test1")
     if [ "$OUT" = "stderr" ] && [ "$FILE_OUT" = "stdout" ]; then
         pass_test "redirection order 2>&1 >file"
     else
@@ -78,33 +78,30 @@ else
     fail_test "redirection order test file not created"
 fi
 
-"$CJSH_PATH" -c "echo first > /tmp/clobber_test; echo second >| /tmp/clobber_test; cat /tmp/clobber_test"
-OUT=$("$CJSH_PATH" -c "cat /tmp/clobber_test" 2>/dev/null)
-rm -f /tmp/clobber_test
+"$CJSH_PATH" -c "echo first > '$TEST_TMPDIR/clobber_test'; echo second >| '$TEST_TMPDIR/clobber_test'; cat '$TEST_TMPDIR/clobber_test'"
+OUT=$("$CJSH_PATH" -c "cat '$TEST_TMPDIR/clobber_test'" 2>/dev/null)
 if [ "$OUT" = "second" ]; then
     pass_test "force overwrite with >|"
 else
     fail_test "force overwrite >| (got '$OUT', expected 'second')"
 fi
 
-cat > /tmp/fd_test.txt << 'EOF'
+cat > "$TEST_TMPDIR/fd_test.txt" << 'EOF'
 line1
 line2
 line3
 EOF
 
-OUT=$("$CJSH_PATH" -c "exec 3< /tmp/fd_test.txt; read line <&3; echo \$line; exec 3<&-")
-rm -f /tmp/fd_test.txt
+OUT=$("$CJSH_PATH" -c "exec 3< '$TEST_TMPDIR/fd_test.txt'; read line <&3; echo \$line; exec 3<&-")
 if [ "$OUT" = "line1" ]; then
     pass_test "read from custom file descriptor"
 else
     fail_test "custom fd read (got '$OUT')"
 fi
 
-"$CJSH_PATH" -c "exec 3> /tmp/fd_write_test; echo hello >&3; exec 3>&-"
-if [ -f /tmp/fd_write_test ]; then
-    OUT=$(cat /tmp/fd_write_test)
-    rm -f /tmp/fd_write_test
+"$CJSH_PATH" -c "exec 3> '$TEST_TMPDIR/fd_write_test'; echo hello >&3; exec 3>&-"
+if [ -f "$TEST_TMPDIR/fd_write_test" ]; then
+    OUT=$(cat "$TEST_TMPDIR/fd_write_test")
     if [ "$OUT" = "hello" ]; then
         pass_test "write to custom file descriptor"
     else
@@ -114,18 +111,15 @@ else
     fail_test "custom fd write file not created"
 fi
 
-"$CJSH_PATH" -c "exec 3> /tmp/fd_close_test; echo test >&3; exec 3>&-; echo fail >&3" 2>/dev/null
+"$CJSH_PATH" -c "exec 3> '$TEST_TMPDIR/fd_close_test'; echo test >&3; exec 3>&-; echo fail >&3" 2>/dev/null
 if [ $? -ne 0 ]; then
-    rm -f /tmp/fd_close_test
     pass_test "closing file descriptor"
 else
-    rm -f /tmp/fd_close_test
     fail_test "closing file descriptor should error when writing to closed fd"
 fi
 
-"$CJSH_PATH" -c "exec 3>&1; echo to_fd3 >&3" > /tmp/dup_fd_test
-OUT=$(cat /tmp/dup_fd_test)
-rm -f /tmp/dup_fd_test
+"$CJSH_PATH" -c "exec 3>&1; echo to_fd3 >&3" > "$TEST_TMPDIR/dup_fd_test"
+OUT=$(cat "$TEST_TMPDIR/dup_fd_test")
 if [ "$OUT" = "to_fd3" ]; then
     pass_test "duplicating file descriptor"
 else
@@ -139,10 +133,9 @@ else
     fail_test "here-string not supported (got '$OUT', expected 'hello world')"
 fi
 
-echo "first" > /tmp/append_test
-"$CJSH_PATH" -c "echo second >> /tmp/append_test"
-OUT=$(cat /tmp/append_test)
-rm -f /tmp/append_test
+echo "first" > "$TEST_TMPDIR/append_test"
+"$CJSH_PATH" -c "echo second >> '$TEST_TMPDIR/append_test'"
+OUT=$(cat "$TEST_TMPDIR/append_test")
 EXPECTED="first
 second"
 if [ "$OUT" = "$EXPECTED" ]; then
@@ -151,27 +144,24 @@ else
     fail_test "append mode (got '$OUT')"
 fi
 
-"$CJSH_PATH" -c "sh -c 'printf stdout; printf stderr >&2' 2> /tmp/stderr_only > /tmp/stdout_only"
-STDOUT=$(cat /tmp/stdout_only)
-STDERR=$(cat /tmp/stderr_only)
-rm -f /tmp/stderr_only /tmp/stdout_only
+"$CJSH_PATH" -c "sh -c 'printf stdout; printf stderr >&2' 2> '$TEST_TMPDIR/stderr_only' > '$TEST_TMPDIR/stdout_only'"
+STDOUT=$(cat "$TEST_TMPDIR/stdout_only")
+STDERR=$(cat "$TEST_TMPDIR/stderr_only")
 if [ "$STDOUT" = "stdout" ] && [ "$STDERR" = "stderr" ]; then
     pass_test "separate stdout and stderr redirection"
 else
     fail_test "separate redirection (stdout='$STDOUT', stderr='$STDERR')"
 fi
 
-echo "input_data" > /tmp/input_test
-OUT=$("$CJSH_PATH" -c "cat < /tmp/input_test")
-rm -f /tmp/input_test
+echo "input_data" > "$TEST_TMPDIR/input_test"
+OUT=$("$CJSH_PATH" -c "cat < '$TEST_TMPDIR/input_test'")
 if [ "$OUT" = "input_data" ]; then
     pass_test "input redirection with <"
 else
     fail_test "input redirection (got '$OUT')"
 fi
 
-OUT=$("$CJSH_PATH" -c "echo \$(echo inner > /tmp/inner_redir; cat /tmp/inner_redir)")
-rm -f /tmp/inner_redir
+OUT=$("$CJSH_PATH" -c "echo \$(echo inner > '$TEST_TMPDIR/inner_redir'; cat '$TEST_TMPDIR/inner_redir')")
 if [ "$OUT" = "inner" ]; then
     pass_test "redirection within command substitution"
 else
@@ -192,8 +182,7 @@ else
     fail_test "stderr to /dev/null (got '$OUT')"
 fi
 
-OUT=$("$CJSH_PATH" -c "if true; then echo yes; fi > /tmp/if_redir; echo marker; cat /tmp/if_redir" 2>&1)
-rm -f /tmp/if_redir
+OUT=$("$CJSH_PATH" -c "if true; then echo yes; fi > '$TEST_TMPDIR/if_redir'; echo marker; cat '$TEST_TMPDIR/if_redir'" 2>&1)
 EXPECTED="marker
 yes"
 if [ "$OUT" = "$EXPECTED" ]; then
@@ -202,8 +191,7 @@ else
     fail_test "if redirection (got '$OUT')"
 fi
 
-OUT=$("$CJSH_PATH" -c "for i in 1 2 3; do echo \$i; done > /tmp/loop_redir; echo marker; cat /tmp/loop_redir" 2>&1)
-rm -f /tmp/loop_redir
+OUT=$("$CJSH_PATH" -c "for i in 1 2 3; do echo \$i; done > '$TEST_TMPDIR/loop_redir'; echo marker; cat '$TEST_TMPDIR/loop_redir'" 2>&1)
 EXPECTED="marker
 1
 2
@@ -214,8 +202,7 @@ else
     fail_test "loop redirection (got '$OUT')"
 fi
 
-OUT=$("$CJSH_PATH" -c "i=1; while [ \$i -le 3 ]; do echo \$i; i=\$((i+1)); done > /tmp/while_redir; echo marker; cat /tmp/while_redir" 2>&1)
-rm -f /tmp/while_redir
+OUT=$("$CJSH_PATH" -c "i=1; while [ \$i -le 3 ]; do echo \$i; i=\$((i+1)); done > '$TEST_TMPDIR/while_redir'; echo marker; cat '$TEST_TMPDIR/while_redir'" 2>&1)
 EXPECTED="marker
 1
 2
@@ -226,46 +213,41 @@ else
     fail_test "while redirection (got '$OUT')"
 fi
 
-"$CJSH_PATH" -c "echo test > /tmp/multi1 > /tmp/multi2"
-if [ -f /tmp/multi2 ]; then
-    OUT=$(cat /tmp/multi2)
-    rm -f /tmp/multi1 /tmp/multi2
+"$CJSH_PATH" -c "echo test > '$TEST_TMPDIR/multi1' > '$TEST_TMPDIR/multi2'"
+if [ -f "$TEST_TMPDIR/multi2" ]; then
+    OUT=$(cat "$TEST_TMPDIR/multi2")
     if [ "$OUT" = "test" ]; then
         pass_test "multiple output redirections (last wins)"
     else
         fail_test "multiple redirections (got '$OUT')"
     fi
 else
-    rm -f /tmp/multi1 /tmp/multi2
     fail_test "multiple redirections file not created"
 fi
 
-TILDE_HOME="/tmp/cjsh_tilde_redir_home_$$"
-rm -rf "$TILDE_HOME"
+TILDE_HOME="$TEST_TMPDIR/tilde_redir_home"
 mkdir -p "$TILDE_HOME"
 OUT=$(HOME="$TILDE_HOME" "$CJSH_PATH" -c "echo test > ~/test_tilde_redir_cjsh; cat ~/test_tilde_redir_cjsh; rm -f ~/test_tilde_redir_cjsh" 2>&1)
-rm -rf "$TILDE_HOME"
 if [ "$OUT" = "test" ]; then
     pass_test "redirection with tilde expansion"
 else
     fail_test "tilde expansion in redirection (got '$OUT')"
 fi
 
-"$CJSH_PATH" -c "FILE=/tmp/var_redir; echo test > \$FILE" < /dev/null > /tmp/var_expand_out 2>&1
-if [ -f /tmp/var_redir ]; then
-    OUT=$(cat /tmp/var_redir)
-    rm -f /tmp/var_expand_out /tmp/var_redir
+"$CJSH_PATH" -c "FILE='$TEST_TMPDIR/var_redir'; echo test > \"\$FILE\"" < /dev/null > "$TEST_TMPDIR/var_expand_out" 2>&1
+if [ -f "$TEST_TMPDIR/var_redir" ]; then
+    OUT=$(cat "$TEST_TMPDIR/var_redir")
     if [ "$OUT" = "test" ]; then
         pass_test "redirection with variable expansion"
     else
         fail_test "variable expansion in redirection (got '$OUT', expected 'test')"
     fi
 else
-    rm -f /tmp/var_expand_out /tmp/var_redir
     fail_test "variable expansion in redirection (file not created)"
 fi
 
-FD_SCOPE_DIR=$(mktemp -d "${TMPDIR:-/tmp}/cjsh-fd-scope.XXXXXX")
+FD_SCOPE_DIR="$TEST_TMPDIR/fd-scope"
+mkdir -p "$FD_SCOPE_DIR"
 
 OUT=$("$CJSH_PATH" -c "echo append >> '$FD_SCOPE_DIR'" 2>&1)
 STATUS=$?
@@ -401,8 +383,6 @@ if [ "$?" -eq 0 ] && [ -z "$OUT" ]; then
 else
     fail_test "function benchmark argument/redirection regression"
 fi
-
-rm -rf "$FD_SCOPE_DIR"
 
 echo ""
 echo "Advanced Redirection Patterns Tests Summary:"

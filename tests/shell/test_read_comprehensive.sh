@@ -143,22 +143,24 @@ else
     fail_test "read -t timeout (got '$OUT', expected '1:')"
 fi
 
-cat > /tmp/test_read_heredoc.sh << 'EOF'
+TEST_TMPDIR=$(mktemp -d "${TMPDIR:-/tmp}/cjsh_read_comp.XXXXXX") || exit 1
+trap 'rm -rf "$TEST_TMPDIR"' EXIT HUP INT TERM
+
+cat > "$TEST_TMPDIR/test_read_heredoc.sh" << 'EOF'
 #!/bin/sh
 read VAR << HEREDOC
 hello from heredoc
 HEREDOC
 echo "$VAR"
 EOF
-chmod +x /tmp/test_read_heredoc.sh
+chmod +x "$TEST_TMPDIR/test_read_heredoc.sh"
 
-OUT=$("$CJSH_PATH" /tmp/test_read_heredoc.sh)
+OUT=$("$CJSH_PATH" "$TEST_TMPDIR/test_read_heredoc.sh")
 if [ "$OUT" = "hello from heredoc" ]; then
     pass_test "read from here-document"
 else
     fail_test "read heredoc (got '$OUT')"
 fi
-rm -f /tmp/test_read_heredoc.sh
 
 OUT=$(echo "piped" | "$CJSH_PATH" -c "read VAR; echo \$VAR")
 if [ "$OUT" = "piped" ]; then
@@ -167,7 +169,7 @@ else
     fail_test "read pipeline (got '$OUT')"
 fi
 
-cat > /tmp/test_read_loop.sh << 'EOF'
+cat > "$TEST_TMPDIR/test_read_loop.sh" << 'EOF'
 #!/bin/sh
 echo "line1
 line2
@@ -175,9 +177,9 @@ line3" | while read LINE; do
     echo "read: $LINE"
 done
 EOF
-chmod +x /tmp/test_read_loop.sh
+chmod +x "$TEST_TMPDIR/test_read_loop.sh"
 
-OUT=$("$CJSH_PATH" /tmp/test_read_loop.sh)
+OUT=$("$CJSH_PATH" "$TEST_TMPDIR/test_read_loop.sh")
 EXPECTED="read: line1
 read: line2
 read: line3"
@@ -186,11 +188,9 @@ if [ "$OUT" = "$EXPECTED" ]; then
 else
     fail_test "read loop (output mismatch)"
 fi
-rm -f /tmp/test_read_loop.sh
 
-echo "file content" > /tmp/read_file_test
-OUT=$("$CJSH_PATH" -c "read VAR < /tmp/read_file_test; echo \$VAR")
-rm -f /tmp/read_file_test
+echo "file content" > "$TEST_TMPDIR/read_file_test"
+OUT=$("$CJSH_PATH" -c "read VAR < '$TEST_TMPDIR/read_file_test'; echo \$VAR")
 if [ "$OUT" = "file content" ]; then
     pass_test "read from file"
 else
@@ -259,30 +259,28 @@ else
     fail_test "read special chars (got '$OUT')"
 fi
 
-cat > /tmp/test_multi_read.sh << 'EOF'
+cat > "$TEST_TMPDIR/test_multi_read.sh" << EOF
 #!/bin/sh
 echo "first
 second
-third" > /tmp/multi_input
-exec 3< /tmp/multi_input
+third" > "$TEST_TMPDIR/multi_input"
+exec 3< "$TEST_TMPDIR/multi_input"
 read LINE1 <&3
 read LINE2 <&3
 read LINE3 <&3
 exec 3<&-
-rm -f /tmp/multi_input
-echo "$LINE1-$LINE2-$LINE3"
+echo "\$LINE1-\$LINE2-\$LINE3"
 EOF
-chmod +x /tmp/test_multi_read.sh
+chmod +x "$TEST_TMPDIR/test_multi_read.sh"
 
-OUT=$("$CJSH_PATH" /tmp/test_multi_read.sh)
+OUT=$("$CJSH_PATH" "$TEST_TMPDIR/test_multi_read.sh")
 if [ "$OUT" = "first-second-third" ]; then
     pass_test "multiple read operations from file descriptor"
 else
     fail_test "multiple reads (got '$OUT')"
 fi
-rm -f /tmp/test_multi_read.sh
 
-cat > /tmp/test_read_loop_redirection.sh << 'EOF'
+cat > "$TEST_TMPDIR/test_read_loop_redirection.sh" << 'EOF'
 #!/bin/sh
 set -eu
 list=$(mktemp)
@@ -305,17 +303,16 @@ done <"$list"
 rm -f "$list" "$file_one" "$file_two"
 echo "$processed/$total_files_trimmed"
 EOF
-chmod +x /tmp/test_read_loop_redirection.sh
+chmod +x "$TEST_TMPDIR/test_read_loop_redirection.sh"
 
-OUT=$("$CJSH_PATH" /tmp/test_read_loop_redirection.sh)
+OUT=$("$CJSH_PATH" "$TEST_TMPDIR/test_read_loop_redirection.sh")
 if [ "$OUT" = "2/2" ]; then
     pass_test "while read loop with redirected stdin"
 else
     fail_test "while read loop redirection (got '$OUT', expected '2/2')"
 fi
-rm -f /tmp/test_read_loop_redirection.sh
 
-cat > /tmp/test_read_function_scope.sh << 'EOF'
+cat > "$TEST_TMPDIR/test_read_function_scope.sh" << 'EOF'
 #!/bin/sh
 set -eu
 process_list() {
@@ -331,15 +328,14 @@ process_list() {
 
 process_list
 EOF
-chmod +x /tmp/test_read_function_scope.sh
+chmod +x "$TEST_TMPDIR/test_read_function_scope.sh"
 
-OUT=$("$CJSH_PATH" /tmp/test_read_function_scope.sh)
+OUT=$("$CJSH_PATH" "$TEST_TMPDIR/test_read_function_scope.sh")
 if [ "$OUT" = "2" ]; then
     pass_test "function-scoped read honors redirected stdin"
 else
     fail_test "function read redirection (got '$OUT', expected '2')"
 fi
-rm -f /tmp/test_read_function_scope.sh
 
 # Only a decimal number with an optional fraction is a timeout, as in bash.
 OUT=$("$CJSH_PATH" -c 'for t in nan inf 1abc 1e3 -1; do read -t "$t" v </dev/null 2>/dev/null; printf "%s" "$?"; done; echo hi | { read -t 1.5 v; printf "|%s" "$v"; }' 2>&1)
