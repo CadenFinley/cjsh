@@ -66,6 +66,13 @@ function(cjsh_add_test)
     )
 endfunction()
 
+if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+    cjsh_add_test(
+        NAME macos_code_signature
+        COMMAND /usr/bin/codesign --verify --strict --all-architectures "$<TARGET_FILE:cjsh>"
+    )
+endif()
+
 # Compile the driver in normal builds too so formatting/static-analysis coverage
 # includes it. Only explicit fuzz builds link the libFuzzer runtime and main.
 foreach(fuzzer IN ITEMS parser validation exec pattern)

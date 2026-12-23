@@ -81,6 +81,9 @@ elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID MATCHES "^(G
     # A shared libstdc++ doubles startup time and routes each string call through the PLT.
     # Sanitizer builds keep the shared runtime that their interceptors expect.
     target_link_options(cjsh PRIVATE "$<$<NOT:$<CONFIG:Debug>>:-static-libstdc++;-static-libgcc>")
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+    # The macOS linker omits the ad hoc signature on Intel by default.
+    target_link_options(cjsh PRIVATE "LINKER:-adhoc_codesign")
 endif()
 
 if(CJSH_STRIP_BINARY)
