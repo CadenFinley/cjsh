@@ -78,7 +78,10 @@ constexpr int kOptSecure = 275;
 constexpr int kOptNoHistoryExpansion = 276;
 constexpr int kOptScriptExtensionInterpreter = 277;
 // $1 onward live here; $0 is managed through the shell variable environment.
+// shift advances positional_offset instead of erasing, so a shift loop stays linear.
+// positional_parameters[positional_offset] is $1.
 std::vector<std::string> positional_parameters;
+std::size_t positional_offset = 0;
 // retain the launcher's leading-dash identity separately from mutable login mode.
 bool login_shell_invocation = false;
 bool sh_invocation = false;
@@ -590,17 +593,35 @@ ParseResult parse_arguments(int argc, char* argv[]) {
     return result;
 }
 
+namespace {
+
+// remove the shifted prefix so the vector holds exactly $1 onward.
+void compact_positional_parameters() {
+    if (positional_offset == 0) {
+        return;
+    }
+    (void)positional_parameters.erase(
+        positional_parameters.begin(),
+        positional_parameters.begin() + static_cast<std::ptrdiff_t>(positional_offset));
+    positional_offset = 0;
+}
+
+}  // namespace
+
 void set_positional_parameters(const std::vector<std::string>& params) {
     positional_parameters = params;
+    positional_offset = 0;
 }
 
 ScopedPositionalParameters::ScopedPositionalParameters(std::vector<std::string> params)
-    : saved_(std::move(params)) {
+    : saved_(std::move(params)), saved_offset_(positional_offset) {
     positional_parameters.swap(saved_);
+    positional_offset = 0;
 }
 
 ScopedPositionalParameters::~ScopedPositionalParameters() {
     positional_parameters.swap(saved_);
+    positional_offset = saved_offset_;
 }
 
 // discard leading positional arguments without changing $0. this storage helper
@@ -611,26 +632,34 @@ int shift_positional_parameters(int count) {
         return 1;
     }
 
-    if (static_cast<std::size_t>(count) >= positional_parameters.size()) {
+    if (static_cast<std::size_t>(count) >= get_positional_parameter_count()) {
         positional_parameters.clear();
-    } else {
-        (void)positional_parameters.erase(positional_parameters.begin(),
-                                          positional_parameters.begin() + count);
+        positional_offset = 0;
+        return 0;
+    }
+
+    positional_offset += static_cast<std::size_t>(count);
+    // compact once the dead prefix fills half the storage, so each shift is amortized O(count).
+    if (positional_offset * 2 >= positional_parameters.size()) {
+        compact_positional_parameters();
     }
 
     return 0;
 }
 
 const std::vector<std::string>& get_positional_parameters() {
+    compact_positional_parameters();
     return positional_parameters;
 }
 
 std::string get_positional_parameter(std::size_t index) {
-    return index < positional_parameters.size() ? positional_parameters[index] : std::string{};
+    return index < get_positional_parameter_count()
+               ? positional_parameters[positional_offset + index]
+               : std::string{};
 }
 
 std::size_t get_positional_parameter_count() {
-    return positional_parameters.size();
+    return positional_parameters.size() - positional_offset;
 }
 
 }  // namespace flags
