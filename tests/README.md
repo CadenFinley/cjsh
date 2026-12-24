@@ -39,6 +39,7 @@ repository root after configuring and building a preset. See
 | [docs/](docs/README.md) | Check the generated website, browser interactions, accessibility, and screenshots in the documentation workflow. |
 | `shell/` | End-to-end scripting, builtins, expansion, redirection, signals, and regression cases; fixtures live in `shell/resources/` |
 | `core/` | Focused core/parser/runtime C++ tests and Python process, startup, lifecycle, and interactive tests |
+| `bash/` | Compare five script sources with GNU Bash 5.3. Exercise Bash integrations in a PTY. |
 | `posix/` | POSIX-mode behavior and extension restrictions; see its [test policy](posix/README.md) |
 | `isocline/` | C line-editor tests, PTY interaction, terminal contracts, and concurrent history storage |
 | `completions/` | Focused completion tests |
@@ -94,6 +95,7 @@ ctest --preset release --parallel 4                   # full suite
 ctest --preset release -N                             # list registered tests
 ctest --preset release -L shell --parallel 4           # shell scripts
 ctest --preset release -L posix --parallel 4           # strict POSIX-mode suites
+CJSH_BASH_REFERENCE=/opt/homebrew/bin/bash ctest --preset release -L bash -V
 ctest --preset release -L tooling                     # lint and packaging regressions
 ctest --preset release -R '^shell\.test_alias$'        # one shell suite
 ctest --preset release --rerun-failed --output-on-failure
@@ -221,7 +223,7 @@ implement. Each test runs only the `cjsh` of the build under test.
 
 | Test | Label | What it checks |
 | --- | --- | --- |
-| `conformance.oils.native`, `conformance.oils.posix` | `conformance` | Cases from the Oils spec files in `conformance/oils-spec/specs.txt` |
+| `conformance.oils.native`, `conformance.oils.posix`, `conformance.oils.bash` | `conformance` | Cases from the Oils spec files in `conformance/oils-spec/specs.txt` |
 | `conformance.yash.native`, `conformance.yash.posix` | `conformance-slow` | The yash `*-p.tst` POSIX tests (about 10 minutes each) |
 | `conformance.corpus` | `corpus` | `cjsh -n` on real and generated scripts, 2 seconds for each script |
 | `conformance.real_corpus` | `corpus` | Executes the pinned yash `install-sh` and `configure` scripts with `cjsh --posix`. Checks exit status, output, and file effects. |
@@ -229,7 +231,7 @@ implement. Each test runs only the `cjsh` of the build under test.
 
 Two Oils `builtin-type-bash` cases create three executables for command lookup.
 The harness creates them in each case directory with portable syntax.
-Both dialects must report each executable's absolute path.
+All three dialects must report each executable's absolute path.
 
 The Oils and yash suites stay outside this repository because of their licenses (Apache-2.0 and
 GPL-2.0-or-later). Check out each suite at the commit in `conformance/PINS`. A test fails with a
@@ -274,11 +276,19 @@ Cases `sigterm5-p.tst:7001` and `sigterm7-p.tst:8001` require the interactive sh
 Both still count toward each dialect's conformance score. The POSIX pass list retains both cases.
 The native shutdown test checks that SIGTERM closes the native prompt.
 
-Four native Oils cases use the annotated dash output for unset local names.
-The shell keeps an unset name local until its declaring function returns.
-The pass list retains all four cases.
+Native cjsh and GNU Bash 5.3 keep an unset name local until its declaring function returns.
+Both dialects use the annotated dash output for `assign#281`, `assign#373`, `assign#397`, and `builtin-vars#378`.
+GNU Bash 5.3.20 matches that output in all four cases. The default Oils expectations differ.
 
-The Oils and yash pass lists come from the audit of commit `535b97aa` and hold only cases that pass on
+Run `tests/conformance/update_baseline.sh <build-dir> <oils-dir>` to update only the Bash pass list.
+The `bash.differential` suite returns 77 if `CJSH_BASH_REFERENCE` does not name a GNU Bash 5.3 executable.
+The `bash.hooks` suite tests prompt functions and hook arrays without external plugins.
+The other `bash.*` terminal tests run the installed tools in a temporary home directory.
+They check each tool separately and each prompt with zoxide.
+Install `starship`, `oh-my-posh`, and `zoxide` on `PATH` to run all combinations.
+CTest reports a skip for each missing prerequisite.
+
+The original native and POSIX pass lists come from the audit of commit `535b97aa` and hold only cases that pass on
 every run. A run on another machine can pass a few more cases that depend on the file system or on the
 user ID (for example `test -g`, `cd -L` with symlinks, and `[ -O ]`). Do not add such a case to a list
 unless it passes on CI.
