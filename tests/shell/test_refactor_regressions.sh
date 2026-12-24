@@ -146,17 +146,25 @@ expect_fc_output() {
 expect_fc_output 'fc -lr 0 2' '    2  echo three
     1  echo two
     0  echo one'
-expect_fc_output 'fc -ln -4 -6' 'echo one
+expect_fc_output 'fc -ln -4 -6' 'echo three
 echo two
-echo three'
-expect_fc_output 'fc -e - 2 0' 'one
+echo one'
+expect_fc_output 'fc -e - 2 0' 'three
 two
-three'
+one'
 expect_fc_output 'export FCEDIT="" EDITOR=-; fc' 'three'
-expect_fc_output "fc -s two=updated 'echo two'" 'echo updated
-updated'
-expect_fc_output 'fc -s echo' 'echo three
-three'
+if OUT=$(run_fc "fc -s two=updated 'echo two'" 2>"$TMP_DIR/fc-error") &&
+    [ "$OUT" = "updated" ] && [ "$(cat "$TMP_DIR/fc-error")" = "echo updated" ]; then
+    pass_test "fc -s two=updated 'echo two' replays stdout and echoes command to stderr"
+else
+    fail_test "fc -s two=updated 'echo two' produced '$OUT' with errors '$(cat "$TMP_DIR/fc-error")'"
+fi
+if OUT=$(run_fc 'fc -s echo' 2>"$TMP_DIR/fc-error") &&
+    [ "$OUT" = "three" ] && [ "$(cat "$TMP_DIR/fc-error")" = "echo three" ]; then
+    pass_test "fc -s echo replays stdout and echoes command to stderr"
+else
+    fail_test "fc -s echo produced '$OUT' with errors '$(cat "$TMP_DIR/fc-error")'"
+fi
 expect_fc_output "fc --command 'echo supplied'" 'supplied'
 
 cat >"$TMP_DIR/empty-editor" <<'EOF'

@@ -28,24 +28,59 @@
 
 #include "directory_stack_commands.h"
 
+#include <cstddef>
 #include <iostream>
 #include <string>
 #include <vector>
 
 #include "builtin_help.h"
+#include "builtin_option_parser.h"
 #include "cd_command.h"
 #include "error_out.h"
 #include "shell.h"
+#include "shell_env.h"
 
 int dirs_command(const std::vector<std::string>& args, const std::string& current_directory,
                  Shell* shell) {
-    if (builtin_handle_help(args, {"Usage: dirs", "Display the directory stack."})) {
+    if (builtin_handle_help(
+            args, {"Usage: dirs [-clpv]", "Display or manage the directory stack.",
+                   "  -c  clear the directory stack", "  -l  do not abbreviate HOME with ~",
+                   "  -p  print one entry per line", "  -v  print one numbered entry per line"})) {
         return 0;
     }
 
-    if (args.size() > 1) {
+    bool clear_stack = false;
+    bool long_format = false;
+    bool one_per_line = false;
+    bool numbered_lines = false;
+    size_t start_index = 1;
+    const bool options_ok =
+        builtin_parse_short_options(args, start_index, "dirs", [&](char option) {
+            switch (option) {
+                case 'c':
+                    clear_stack = true;
+                    return true;
+                case 'l':
+                    long_format = true;
+                    return true;
+                case 'p':
+                    one_per_line = true;
+                    return true;
+                case 'v':
+                    numbered_lines = true;
+                    one_per_line = true;
+                    return true;
+                default:
+                    return false;
+            }
+        });
+    if (!options_ok) {
+        return 2;
+    }
+
+    if (start_index < args.size()) {
         ErrorInfo error = {
-            ErrorType::INVALID_ARGUMENT, "dirs", "too many arguments", {"Usage: dirs"}};
+            ErrorType::INVALID_ARGUMENT, "dirs", "too many arguments", {"Usage: dirs [-clpv]"}};
         print_error(error);
         return 2;
     }
@@ -56,10 +91,45 @@ int dirs_command(const std::vector<std::string>& args, const std::string& curren
         return 1;
     }
 
-    const auto& stack = shell->get_directory_stack();
-    std::cout << current_directory;
+    auto& stack = shell->get_directory_stack();
+    if (clear_stack) {
+        stack.clear();
+        return 0;
+    }
+
+    std::vector<std::string> entries;
+    entries.reserve(stack.size() + 1);
+    entries.push_back(current_directory);
     for (auto it = stack.rbegin(); it != stack.rend(); ++it) {
-        std::cout << ' ' << *it;
+        entries.push_back(*it);
+    }
+
+    const std::string home = (!long_format && cjsh_env::shell_variable_is_set("HOME"))
+                                 ? cjsh_env::get_shell_variable_value("HOME")
+                                 : std::string{};
+    const auto format_dir = [&](const std::string& dir) -> std::string {
+        if (!long_format && !home.empty() && dir.rfind(home, 0) == 0 &&
+            (dir.size() == home.size() || dir[home.size()] == '/')) {
+            return "~" + dir.substr(home.size());
+        }
+        return dir;
+    };
+
+    if (one_per_line) {
+        for (size_t i = 0; i < entries.size(); ++i) {
+            if (numbered_lines) {
+                std::cout << ' ' << i << "  ";
+            }
+            std::cout << format_dir(entries[i]) << '\n';
+        }
+        return 0;
+    }
+
+    for (size_t i = 0; i < entries.size(); ++i) {
+        if (i > 0) {
+            std::cout << ' ';
+        }
+        std::cout << (long_format ? entries[i] : entries[i]);
     }
     std::cout << '\n';
     return 0;

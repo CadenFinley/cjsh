@@ -29,6 +29,12 @@
 #ifndef CJSH_CORE_SRC_BUILTIN_HELP_COMMAND_H
 #define CJSH_CORE_SRC_BUILTIN_HELP_COMMAND_H
 
+#include <string>
+#include <vector>
+
+class Built_ins;
+
 int help_command();
+int help_command(const std::vector<std::string>& args, Built_ins* builtins);
 
 #endif  // CJSH_CORE_SRC_BUILTIN_HELP_COMMAND_H

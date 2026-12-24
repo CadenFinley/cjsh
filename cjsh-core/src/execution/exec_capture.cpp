@@ -45,7 +45,6 @@
 #include <algorithm>
 #include <array>
 #include <cerrno>
-#include <charconv>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -55,7 +54,6 @@
 #include <memory>
 #include <optional>
 #include <string>
-#include <system_error>
 #include <vector>
 
 #include "builtin.h"
@@ -388,13 +386,9 @@ int exception_exit_status() noexcept {
     int status = config::is_posix_mode() ? 2 : 1;
     try {
         if (cjsh_env::exit_requested()) {
-            const std::string code = cjsh_env::get_shell_variable_value("EXIT_CODE");
-            int parsed = 0;
-            const auto [end, error] =
-                std::from_chars(code.data(), code.data() + code.size(), parsed);
-            if (error == std::errc() && end == code.data() + code.size() && parsed > 0 &&
-                parsed < 256) {
-                status = parsed;
+            const std::optional<int> code = cjsh_env::get_exit_code();
+            if (code.has_value() && *code > 0 && *code < 256) {
+                status = *code;
             }
         }
     } catch (...) {

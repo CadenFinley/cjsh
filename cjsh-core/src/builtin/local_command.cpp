@@ -43,20 +43,20 @@
 #include "shell_env.h"
 
 int local_command(const std::vector<std::string>& args, Shell* shell) {
-    if (builtin_handle_help(args,
-                            {"Usage: local [-aAnrx] NAME[=VALUE] ...",
-                             "Define local variables within a function scope.",
-                             "Attributes: -a indexed array, -A associative array, -n nameref,",
-                             "            -r readonly, -x exported."})) {
-        return 0;
-    }
-
     if (config::is_posix_mode()) {
         print_error({ErrorType::INVALID_ARGUMENT,
                      "local",
                      "'local' is disabled in POSIX mode",
                      {"Declare variables without 'local'"}});
         return 1;
+    }
+
+    if (builtin_handle_help(args,
+                            {"Usage: local [-aAnrx] NAME[=VALUE] ...",
+                             "Define local variables within a function scope.",
+                             "Attributes: -a indexed array, -A associative array, -n nameref,",
+                             "            -r readonly, -x exported."})) {
+        return 0;
     }
 
     auto* interpreter = shell->get_interpreter();
@@ -194,7 +194,7 @@ int local_command(const std::vector<std::string>& args, Shell* shell) {
             continue;
         }
 
-        interpreter->set_local_variable(base_name, "");
+        interpreter->get_variable_manager().declare_local_unset(base_name);
         ++i;
     }
 

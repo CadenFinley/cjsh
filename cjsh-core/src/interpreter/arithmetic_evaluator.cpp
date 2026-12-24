@@ -145,8 +145,12 @@ ArithmeticEvaluator::ArithmeticEvaluator(VariableReader var_reader, VariableWrit
 }
 
 ArithmeticEvaluator::ArithmeticEvaluator(void* context, FastVariableReader var_reader,
-                                         FastVariableWriter var_writer)
-    : fast_context_(context), fast_reader_(var_reader), fast_writer_(var_writer) {
+                                         FastVariableWriter var_writer,
+                                         FastTargetResolver target_resolver)
+    : fast_context_(context),
+      fast_reader_(var_reader),
+      fast_writer_(var_writer),
+      fast_target_resolver_(target_resolver) {
 }
 
 long long ArithmeticEvaluator::evaluate(std::string_view expr) {
@@ -846,7 +850,9 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::primary() {
     while (pos_ < text_.size() && is_valid_identifier_char(text_[pos_])) {
         ++pos_;
     }
-    // a[expr] names an element. The variable code evaluates or looks up the subscript.
+    // a[expr] names an element. Resolve non-associative subscripts once so compound
+    // assignments and increments do not re-evaluate subscript side effects.
+    bool has_subscript = false;
     if (pos_ < text_.size() && text_[pos_] == '[') {
         int depth = 0;
         size_t close = pos_;
@@ -860,8 +866,16 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::primary() {
             fail("missing `]'");
         }
         pos_ = close + 1;
+        has_subscript = true;
     }
-    const std::string_view name = text_.substr(start, pos_ - start);
+    std::string_view name = text_.substr(start, pos_ - start);
+    if (has_subscript && skip_ == 0 && fast_target_resolver_ != nullptr) {
+        std::string resolved = fast_target_resolver_(fast_context_, name);
+        if (!resolved.empty()) {
+            resolved_names_.push_back(std::move(resolved));
+            name = resolved_names_.back();
+        }
+    }
     // A plain assignment does not read the previous value.
     const long long value = peek_op().op == Op::Assign ? 0 : read(name);
     return {value, name};
@@ -934,7 +948,7 @@ long long ArithmeticEvaluator::number_literal() {
 }
 
 bool ArithmeticEvaluator::evaluate_cached_bytecode(std::string_view expr, long long& result) {
-    if (expr.size() > kArithCacheMaxExprLen) {
+    if (expr.size() > kArithCacheMaxExprLen || expr.find('[') != std::string_view::npos) {
         return false;
     }
 

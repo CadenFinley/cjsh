@@ -39,7 +39,6 @@
 #include <string>
 
 #include "exec.h"
-#include "numeric_utils.h"
 #include "parser_utils.h"
 #include "shell.h"
 #include "shell_env.h"
@@ -184,8 +183,7 @@ std::optional<int> collect_pending_signal_exit_code_slow() {
     SignalProcessingResult pending = shell->process_pending_signals();
     int exit_code = pending_signal_exit_code(pending);
     if (cjsh_env::exit_requested()) {
-        return numeric_utils::parse_exit_status_or(cjsh_env::get_shell_variable_value("EXIT_CODE"),
-                                                   exit_code < 0 ? 0 : exit_code);
+        return cjsh_env::get_exit_code().value_or(exit_code < 0 ? 0 : exit_code);
     }
     if (exit_code < 0) {
         return std::nullopt;

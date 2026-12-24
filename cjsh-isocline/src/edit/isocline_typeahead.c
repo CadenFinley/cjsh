@@ -340,7 +340,7 @@ ic_public bool ic_enable_typeahead(bool enable) {
 
     bool previous = env->typeahead_enabled;
     env->typeahead_enabled = enable;
-    tty_enable_typeahead_capture_mode(env->tty, enable);
+    tty_enable_typeahead_capture_mode(env->tty, enable && !env->noedit);
     if (enable != previous || !enable) {
         ic_typeahead_clear();
     }

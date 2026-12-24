@@ -111,6 +111,74 @@ class PosixInteractiveTests(unittest.TestCase):
                         except ProcessLookupError:
                             pass
 
+    def test_posix_env_expansion_error_does_not_abort(self):
+        from unittest import mock
+
+        with mock.patch.dict(os.environ, {"ENV": "${UNSET_ENV_VAR:?boom}"}):
+            argv = [self.binary, "--posix", "--no-sh-warning", "--no-titleline", "-i"]
+            session = IdleHookSession(argv[0], str(self.home), argv=argv)
+            self.addCleanup(session.close)
+            session.wait_for_prompt(0)
+            start = session.run_command(b"echo env_survived")
+            session.wait_for_normalized(b"\nenv_survived\n", start)
+
+    def test_posix_dumb_terminal_prompt_and_no_exit_banner(self):
+        import pty
+        import select
+        import subprocess
+        import time
+
+        master, slave = pty.openpty()
+        env = os.environ.copy()
+        env.update({"HOME": str(self.home), "TERM": "dumb", "PS1": "!-!!$ "})
+        proc = subprocess.Popen(
+            [self.binary, "--posix", "--no-config", "--no-sh-warning", "--no-titleline", "-i"],
+            stdin=slave,
+            stdout=slave,
+            stderr=slave,
+            env=env,
+            close_fds=True,
+        )
+        os.close(slave)
+        try:
+            initial = b""
+            deadline = time.time() + 3.0
+            while time.time() < deadline:
+                ready, _, _ = select.select([master], [], [], 0.1)
+                if ready:
+                    initial += os.read(master, 4096)
+                    if b"1-!$ " in initial:
+                        break
+            self.assertIn(b"1-!$ ", initial)
+            self.assertNotIn(b"\x1b", initial)
+            os.write(master, b"sleep 30 &\n")
+            time.sleep(0.2)
+            os.write(master, b"exit\n")
+            rest = b""
+            deadline = time.time() + 3.0
+            while time.time() < deadline:
+                ready, _, _ = select.select([master], [], [], 0.1)
+                if ready:
+                    try:
+                        chunk = os.read(master, 4096)
+                        if not chunk:
+                            break
+                        rest += chunk
+                    except OSError:
+                        break
+                if proc.poll() is not None and not ready:
+                    break
+            self.assertEqual(proc.wait(timeout=3), 0)
+            decoded = (initial + rest).decode("utf-8", errors="replace")
+            self.assertNotIn("\x1b", decoded)
+            self.assertNotIn("cjsh exit", decoded)
+            self.assertNotIn("running job", decoded.lower())
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+            os.close(master)
+
 
 if __name__ == "__main__":
     PosixInteractiveTests.binary = str(Path(sys.argv[1]).resolve())

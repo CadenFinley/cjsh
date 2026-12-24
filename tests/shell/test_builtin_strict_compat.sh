@@ -35,7 +35,8 @@ fi
 echo "Test: strict builtin bash-compat checks..."
 
 if ! command -v bash >/dev/null 2>&1; then
-    echo "WARNING: bash is unavailable; skipping strict compatibility checks"
+    echo "SKIP: bash is unavailable; skipping strict compatibility checks"
+    echo "CJSH_TEST_COUNTS passed=0 failed=0 skipped=1"
     exit 0
 fi
 
@@ -226,7 +227,7 @@ OUT=$(
         alias
     " 2>/dev/null
 )
-if printf "%s" "$OUT" | grep -q "No aliases defined."; then
+if [ -z "$OUT" ]; then
     pass_test "unalias -a support"
 else
     fail_test "unalias -a support (output='$OUT')"
@@ -282,6 +283,7 @@ echo "Strict Builtin Compatibility Summary:"
 echo "  PASSED: $TESTS_PASSED"
 echo "  FAILED: $TESTS_FAILED"
 echo "================================"
+echo "CJSH_TEST_COUNTS passed=$TESTS_PASSED failed=$TESTS_FAILED skipped=0"
 
 if [ $TESTS_FAILED -gt 0 ]; then
     exit 1

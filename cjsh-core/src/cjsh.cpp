@@ -35,6 +35,7 @@
 #include <clocale>
 #include <csignal>
 #include <cstdlib>
+#include <exception>
 #include <memory>
 #include <optional>
 #include <string>
@@ -170,8 +171,8 @@ void initialize_shell(int argc, char* argv[], const flags::ParseResult& parse_re
     }
 
     // Startup files and the script use the same value for $0.
-    if (!parse_result.script_file.empty()) {
-        (void)cjsh_env::set_shell_variable_value("0", parse_result.script_file);
+    if (parse_result.script_file.has_value()) {
+        (void)cjsh_env::set_shell_variable_value("0", *parse_result.script_file);
     }
 
     if (!config::login_mode || !config::interactive_mode) {
@@ -332,14 +333,15 @@ int run_cjsh(int argc, char* argv[]) {
         return read_exit_code_or(0);
     }
 
+    const std::string script_file = parse_result.script_file.value_or(std::string{});
     if (config::interactive_mode) {
-        return run_interactive_session(parse_result.script_file);
+        return run_interactive_session(script_file);
     }
 
     // non-interactive startup has no later source-file stage. settle history now,
     // while leaving history paths lazy for scripts that never use them.
     cjsh_filesystem::finalize_history_path();
-    return run_command_or_script(parse_result.script_file);
+    return run_command_or_script(script_file);
 }
 
 }  // namespace
@@ -347,7 +349,13 @@ int run_cjsh(int argc, char* argv[]) {
 int main(int argc, char* argv[]) {
     // Measure stack use from main's frame so nesting checks include deeper calls.
     cjsh_env::record_stack_base(__builtin_frame_address(0));
-    const int exit_code = run_cjsh(argc, argv);
+    int exit_code = 1;
+    try {
+        exit_code = run_cjsh(argc, argv);
+    } catch (const std::exception& error) {
+        print_error({ErrorType::RUNTIME_ERROR, "", error.what(), {}});
+        exit_code = 1;
+    }
 
     // publish the result as $? before exit hooks inspect it. cleanup may supply a
     // replacement status, while early returns without a shell retain the runner's

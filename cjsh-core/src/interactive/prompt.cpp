@@ -40,6 +40,8 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <ctime>
 #include <filesystem>
 #include <mutex>
@@ -69,6 +71,7 @@
 #include "signal_handler.h"
 #include "string_utils.h"
 #include "token_constants.h"
+#include "trap_command.h"
 #include "unicode.h"
 #include "variable_expander.h"
 #include "version_command.h"
@@ -997,6 +1000,15 @@ std::string expand_prompt_string(
             continue;
         }
         char ch = templ[i];
+        if (config::is_posix_mode() && context == PromptContext::Primary && ch == '!') {
+            if (i + 1 < templ.size() && templ[i + 1] == '!') {
+                result.push_back('!');
+                ++i;
+            } else {
+                result += std::to_string(cjsh_env::command_sequence() + 1);
+            }
+            continue;
+        }
         if (ch != '\\') {
             result.push_back(ch);
             continue;
@@ -1175,9 +1187,17 @@ std::string get_ps(const char* name, const std::string& fallback) {
     return fallback;
 }
 
+bool is_dumb_terminal() {
+    const char* term = std::getenv("TERM");
+    return term != nullptr && std::strcmp(term, "dumb") == 0;
+}
+
 }  // namespace
 
 std::string default_primary_prompt_template() {
+    if (config::is_posix_mode() || (config::interactive_mode && is_dumb_terminal())) {
+        return geteuid() == 0 ? "# " : "$ ";
+    }
     if (config::minimal_mode || config::secure_mode) {
         return "cjsh> ";
     }
@@ -1185,6 +1205,9 @@ std::string default_primary_prompt_template() {
 }
 
 std::string default_secondary_prompt_template() {
+    if (config::is_posix_mode() || (config::interactive_mode && is_dumb_terminal())) {
+        return "> ";
+    }
     return "[ic-hint]> [/ic-hint]";
 }
 
@@ -1294,7 +1317,7 @@ std::string render_prompt_eol_mark() {
 }
 
 std::string render_trace_prompt() {
-    return expand_prompt_string(get_ps("PS4", "+ "), PromptContext::Trace);
+    return expand_prompt_string(get_ps("PS4", ""), PromptContext::Trace);
 }
 
 std::string render_right_prompt() {
@@ -1331,7 +1354,15 @@ std::string render_secondary_prompt() {
     if (auto callback = bash_prompt_callback(ps2)) {
         return *callback;
     }
-    return expand_prompt_string(ps2, PromptContext::Secondary);
+    std::vector<ShellScriptInterpreter::PromptExpansion> expansions;
+    const bool expand_ps2 =
+        !config::secure_mode &&
+        (!config::is_bash_mode() || (shell && shell->get_shell_option(ShellOption::Promptvars))) &&
+        ps2.find_first_of("$`") != std::string::npos && shell && shell->get_interpreter();
+    if (expand_ps2) {
+        expansions = shell->get_interpreter()->expand_prompt(ps2);
+    }
+    return expand_prompt_string(ps2, PromptContext::Secondary, expansions);
 }
 
 std::string render_history_search_prompt() {
@@ -1408,8 +1439,9 @@ void execute_prompt_command() {
     if (config::secure_mode || config::is_posix_mode()) {
         return;
     }
-    if (config::is_bash_mode() && shell->get_interpreter()) {
-        const auto& variables = shell->get_interpreter()->get_variable_manager();
+    if (auto* interpreter = shell->get_interpreter()) {
+        const ScopedDebugTrapSuppression suppress_debug_trap;
+        const auto& variables = interpreter->get_variable_manager();
         const pipeline_status_utils::ScopedStatus saved_status;
         if (variables.is_indexed_array("PROMPT_COMMAND")) {
             for (const auto& entry : variables.get_array_entries("PROMPT_COMMAND")) {
@@ -1418,16 +1450,14 @@ void execute_prompt_command() {
                     (void)shell->execute(entry.second);
                 }
             }
-        } else {
-            (void)shell->execute(get_env("PROMPT_COMMAND"));
+            return;
+        }
+        std::string command = get_env("PROMPT_COMMAND");
+        if (!command.empty()) {
+            (void)shell->execute(command);
         }
         return;
     }
-    std::string command = get_env("PROMPT_COMMAND");
-    if (command.empty()) {
-        return;
-    }
-    (void)shell->execute(command);
 }
 
 void initialize_colors() {

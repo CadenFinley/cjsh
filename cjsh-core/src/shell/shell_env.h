@@ -115,6 +115,7 @@ int set_process_env(const char* name, const char* value, int overwrite);
 bool process_env_may_have(const std::string& name);
 void mirror_unset_from_process_env(const std::string& name);
 void mark_exported(const std::string& name);
+void unmark_exported(const std::string& name);
 std::vector<std::string> exported_variable_names();
 std::string quote_shell_value(const std::string& value);
 
@@ -144,6 +145,9 @@ void record_stack_base(const void* base);
 bool stack_nearly_exhausted();
 void request_exit();
 void clear_exit_request();
+void set_exit_code(int status);
+std::optional<int> get_exit_code();
+void clear_exit_code();
 // A fatal script error terminates a noninteractive shell in both dialects.
 int script_error_exit(int status);
 int parameter_error_exit();

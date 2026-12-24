@@ -37,10 +37,19 @@
 #include <string_view>
 #include <vector>
 
+#include "builtin_help.h"
 #include "shell.h"
 #include "shell_dialect.h"
 
 int shopt_command(const std::vector<std::string>& args, Shell* shell) {
+    if (builtin_handle_help(
+            args,
+            {"Usage: shopt [-pqsu] [-o] [OPTNAME ...]",
+             "Set, unset, or display shell behavior options.", "  -s  enable each OPTNAME",
+             "  -u  disable each OPTNAME", "  -q  suppress output (query via exit status)",
+             "  -p  print reusable shopt commands", "  -o  operate on set -o option names"})) {
+        return 0;
+    }
     if (!shell) {
         return 1;
     }

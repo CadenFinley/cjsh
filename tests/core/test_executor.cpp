@@ -164,12 +164,15 @@ int main() {
     for (const auto dialect : {config::ShellDialect::Cjsh, config::ShellDialect::Posix}) {
         config::set_shell_dialect(dialect);
         const int fallback = dialect == config::ShellDialect::Posix ? 2 : 1;
-        for (const char* invalid : {"0", "-1", "256", "12x", ""}) {
-            (void)cjsh_env::set_shell_variable_value("EXIT_CODE", invalid);
+        cjsh_env::clear_exit_code();
+        check(exec_utils::exception_exit_status() == fallback,
+              "an unset requested exit status uses the dialect default");
+        for (const int invalid : {0, -1, 256}) {
+            cjsh_env::set_exit_code(invalid);
             check(exec_utils::exception_exit_status() == fallback,
                   "an invalid requested exit status uses the dialect default");
         }
-        (void)cjsh_env::set_shell_variable_value("EXIT_CODE", "255");
+        cjsh_env::set_exit_code(255);
         check(exec_utils::exception_exit_status() == 255, "the child keeps a valid exit status");
     }
     cjsh_env::clear_exit_request();

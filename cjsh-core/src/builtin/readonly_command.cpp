@@ -36,12 +36,14 @@
 #include <iostream>
 #include <string>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 #include "error_out.h"
 #include "interpreter.h"
 #include "parameter_utils.h"
 #include "parser_utils.h"
 #include "shell.h"
+#include "shell_dialect.h"
 #include "shell_env.h"
 
 namespace {
@@ -58,10 +60,13 @@ bool is_builtin_readonly_var(const std::string& name) {
         const unsigned char c = static_cast<unsigned char>(name[0]);
         return (c >= '0' && c <= '9') || parameter_utils::is_special_parameter_char(name[0]);
     }
-    if (name.size() < 9 || name.size() > 12) {
+    if (config::is_posix_mode()) {
         return false;
     }
-    return name == "PIPESTATUS" || name == "CJSH_VERSION" || name == "EXIT_CODE";
+    if (name.size() < 10 || name.size() > 12) {
+        return false;
+    }
+    return name == "PIPESTATUS" || name == "CJSH_VERSION";
 }
 
 ReadonlyState& readonly_state() {
@@ -167,6 +172,8 @@ int readonly_command(const std::vector<std::string>& args) {
 
     bool print_mode = false;
     bool function_mode = false;
+    bool indexed_array_mode = false;
+    bool associative_array_mode = false;
     std::size_t start_index = 1;
 
     const bool options_ok =
@@ -177,6 +184,20 @@ int readonly_command(const std::vector<std::string>& args) {
                     return true;
                 case 'f':
                     function_mode = true;
+                    return true;
+                case 'a':
+                    if (config::is_posix_mode()) {
+                        return false;
+                    }
+                    indexed_array_mode = true;
+                    associative_array_mode = false;
+                    return true;
+                case 'A':
+                    if (config::is_posix_mode()) {
+                        return false;
+                    }
+                    associative_array_mode = true;
+                    indexed_array_mode = false;
                     return true;
                 default:
                     return false;
@@ -216,7 +237,7 @@ int readonly_command(const std::vector<std::string>& args) {
         return 0;
     }
 
-    if (print_mode) {
+    if (print_mode && start_index >= args.size()) {
         print_readonly_variables(true);
         return 0;
     }
@@ -225,38 +246,114 @@ int readonly_command(const std::vector<std::string>& args) {
         AssignmentOperand operand;
         (void)parse_assignment_operand(args[i], operand, false);
 
+        bool append = false;
+        std::string target_name = operand.name;
+        if (!config::is_posix_mode() && operand.has_assignment && !target_name.empty() &&
+            target_name.back() == '+') {
+            append = true;
+            target_name.pop_back();
+        }
+
+        if (!config::is_posix_mode() && operand.has_assignment && operand.value.empty() &&
+            i + 1 < args.size() && args[i + 1] == "(") {
+            const size_t end = find_closing_parenthesis_token(args, i + 1);
+            if (end == std::string::npos) {
+                print_error({ErrorType::INVALID_ARGUMENT,
+                             "readonly",
+                             "unclosed array assignment for " + target_name,
+                             {}});
+                return 1;
+            }
+            if (!cjsh_env::is_valid_env_name(target_name)) {
+                print_error(
+                    {ErrorType::INVALID_ARGUMENT, "readonly", "invalid name: " + target_name, {}});
+                return 1;
+            }
+            if (!readonly_manager_can_assign(target_name, "readonly")) {
+                return 1;
+            }
+            if (!shell || !shell->get_interpreter()) {
+                print_error(
+                    {ErrorType::FATAL_ERROR, "readonly", "shell not initialized properly", {}});
+                return 1;
+            }
+            auto& variables = shell->get_interpreter()->get_variable_manager();
+            const std::vector<std::string> words(args.begin() + static_cast<std::ptrdiff_t>(i + 2),
+                                                 args.begin() + static_cast<std::ptrdiff_t>(end));
+            const bool ok = associative_array_mode
+                                ? variables.assign_associative_literal(target_name, words, append)
+                                : variables.assign_array_literal(target_name, words, append);
+            if (!ok) {
+                return 1;
+            }
+            readonly_manager_set(target_name);
+            i = end;
+            continue;
+        }
+
         if (operand.has_assignment) {
-            if (!cjsh_env::is_valid_env_name(operand.name)) {
+            if (!cjsh_env::is_valid_env_name(target_name)) {
                 print_error(
                     {ErrorType::INVALID_ARGUMENT, "readonly", "invalid name: " + operand.name, {}});
                 return 1;
             }
 
-            if (!readonly_manager_can_assign(operand.name, "readonly")) {
+            if (!readonly_manager_can_assign(target_name, "readonly")) {
                 return 1;
             }
 
-            if (!cjsh_env::set_shell_variable_value(operand.name, operand.value)) {
+            std::string value = operand.value;
+            if (append) {
+                std::string combined = cjsh_env::get_shell_variable_value(target_name);
+                combined.append(value);
+                value = std::move(combined);
+            }
+
+            if (indexed_array_mode || associative_array_mode) {
+                if (!shell || !shell->get_interpreter()) {
+                    print_error(
+                        {ErrorType::FATAL_ERROR, "readonly", "shell not initialized properly", {}});
+                    return 1;
+                }
+                auto& variables = shell->get_interpreter()->get_variable_manager();
+                const bool ok =
+                    associative_array_mode
+                        ? variables.assign_associative_literal(target_name, {value}, append)
+                        : variables.assign_array_literal(target_name, {value}, append);
+                if (!ok) {
+                    return 1;
+                }
+            } else if (!cjsh_env::set_shell_variable_value(target_name, value)) {
                 print_error(
                     {ErrorType::FATAL_ERROR, "readonly", "shell not initialized properly", {}});
                 return 1;
             }
 
-            readonly_manager_set(operand.name);
+            readonly_manager_set(target_name);
         } else {
-            if (!cjsh_env::is_valid_env_name(operand.name)) {
+            if (!cjsh_env::is_valid_env_name(target_name)) {
                 print_error(
                     {ErrorType::INVALID_ARGUMENT, "readonly", "invalid name: " + operand.name, {}});
                 return 1;
             }
-            if ((!cjsh_env::shell_variable_is_set(operand.name)) &&
-                (!cjsh_env::set_shell_variable_value(operand.name, ""))) {
+            if (!shell) {
                 print_error(
                     {ErrorType::FATAL_ERROR, "readonly", "shell not initialized properly", {}});
                 return 1;
             }
+            if ((indexed_array_mode || associative_array_mode) && shell->get_interpreter()) {
+                auto& variables = shell->get_interpreter()->get_variable_manager();
+                if (!variables.declare_array_attribute(target_name, associative_array_mode, false,
+                                                       true)) {
+                    print_error({ErrorType::INVALID_ARGUMENT,
+                                 "readonly",
+                                 "cannot convert array attribute for: " + target_name,
+                                 {}});
+                    return 1;
+                }
+            }
 
-            readonly_manager_set(operand.name);
+            readonly_manager_set(target_name);
         }
     }
 

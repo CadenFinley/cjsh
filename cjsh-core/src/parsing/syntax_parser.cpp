@@ -30,6 +30,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <climits>
 #include <cstddef>
 #include <cstdint>
@@ -159,23 +160,56 @@ bool is_redirection_operator(std::string_view op) {
 // The position of '=' in NAME=value. With bash assignments, also NAME+=value and
 // NAME[subscript]=value.
 std::optional<size_t> assignment_equals(std::string_view text, bool allow_append) {
-    const size_t equals = text.find('=');
-    if (equals == std::string_view::npos) {
+    if (text.empty() || !is_valid_identifier_start(text[0])) {
         return std::nullopt;
     }
-    std::string_view name = text.substr(0, equals);
-    if (allow_append && !name.empty() && name.back() == '+') {
-        name.remove_suffix(1);
+    size_t i = 1;
+    while (i < text.size() && is_valid_identifier_char(text[i])) {
+        ++i;
     }
-    // An array element: name[subscript]=value.
-    const size_t bracket = name.find('[');
-    if (allow_append && bracket != std::string_view::npos && name.back() == ']') {
-        name = name.substr(0, bracket);
+    if (allow_append && i < text.size() && text[i] == '[') {
+        int depth = 0;
+        char quote = '\0';
+        while (i < text.size()) {
+            const char ch = text[i];
+            if (ch == '\\' && quote != '\'' && i + 1 < text.size()) {
+                i += 2;
+                continue;
+            }
+            if (quote != '\0') {
+                if (ch == quote) {
+                    quote = '\0';
+                }
+                ++i;
+                continue;
+            }
+            if (ch == '\'' || ch == '"') {
+                quote = ch;
+                ++i;
+                continue;
+            }
+            if (ch == '[') {
+                ++depth;
+            } else if (ch == ']') {
+                --depth;
+                if (depth == 0) {
+                    ++i;
+                    break;
+                }
+            }
+            ++i;
+        }
+        if (depth != 0) {
+            return std::nullopt;
+        }
     }
-    if (!is_valid_identifier(name)) {
-        return std::nullopt;
+    if (allow_append && i < text.size() && text[i] == '+') {
+        ++i;
     }
-    return equals;
+    if (i < text.size() && text[i] == '=') {
+        return i;
+    }
+    return std::nullopt;
 }
 
 // The here-document delimiter after quote removal. Any quote character marks it quoted.
@@ -325,7 +359,15 @@ void Parser::check_posix_parameter(size_t begin, size_t body) const {
         not_available("${!name}", begin);
     }
     if (at("#") && pos + 1 < source_.size() && source_[pos + 1] != '}') {
-        ++pos;
+        const char next = source_[pos + 1];
+        const bool next_is_special_only =
+            pos + 2 < source_.size() && source_[pos + 2] == '}' &&
+            std::string_view("@*#?$!-").find(next) != std::string_view::npos;
+        const bool next_starts_param =
+            is_valid_identifier_start(next) || std::isdigit(static_cast<unsigned char>(next)) != 0;
+        if (next_starts_param || next_is_special_only) {
+            ++pos;
+        }
     }
     if (pos < source_.size() && is_valid_identifier_start(source_[pos])) {
         while (pos < source_.size() && is_valid_identifier_char(source_[pos])) {
@@ -791,15 +833,66 @@ std::vector<WordPart> Parser::prompt_expansions() {
     return parts;
 }
 
+std::optional<size_t> Parser::find_array_subscript_assignment_close(size_t open_bracket) const {
+    if (open_bracket >= source_.size() || source_[open_bracket] != '[') {
+        return std::nullopt;
+    }
+    int depth = 0;
+    char quote = '\0';
+    size_t i = open_bracket;
+    while (i < source_.size()) {
+        const char ch = source_[i];
+        if (ch == '\\' && quote != '\'' && i + 1 < source_.size()) {
+            i += 2;
+            continue;
+        }
+        if (quote != '\0') {
+            if (ch == quote) {
+                quote = '\0';
+            }
+            ++i;
+            continue;
+        }
+        if (ch == '\'' || ch == '"') {
+            quote = ch;
+            ++i;
+            continue;
+        }
+        if (ch == '\n') {
+            return std::nullopt;
+        }
+        if (ch == '[') {
+            ++depth;
+        } else if (ch == ']') {
+            --depth;
+            if (depth == 0) {
+                if (i + 1 < source_.size() &&
+                    (source_[i + 1] == '=' ||
+                     (source_[i + 1] == '+' && i + 2 < source_.size() && source_[i + 2] == '='))) {
+                    return i;
+                }
+                return std::nullopt;
+            }
+        }
+        ++i;
+    }
+    return std::nullopt;
+}
+
 Word Parser::scan_word() {
     Word word;
     word.span.begin = pos_;
+    size_t subscript_close = std::string_view::npos;
     while (pos_ < source_.size()) {
+        if (subscript_close != std::string_view::npos && pos_ > subscript_close) {
+            subscript_close = std::string_view::npos;
+        }
         const char ch = source_[pos_];
-        if (compact_function_brace_body_ && ch == '}') {
+        if (subscript_close == std::string_view::npos && compact_function_brace_body_ &&
+            ch == '}') {
             break;
         }
-        if (is_metachar(ch)) {
+        if (subscript_close == std::string_view::npos && is_metachar(ch)) {
             if (ch == '<' || ch == '>') {
                 const size_t paren = paren_at(pos_ + 1);
                 if (paren != std::string_view::npos && rules_.process_substitution) {
@@ -836,6 +929,16 @@ Word Parser::scan_word() {
                 }
             }
             break;
+        }
+        if (subscript_close == std::string_view::npos && allow_assignment_subscript_spaces_ &&
+            rules_.array_assignment && !in_double_bracket_ && ch == '[' && word.parts.size() == 1 &&
+            word.parts.front().kind == WordPartKind::Literal &&
+            word.parts.front().span.begin == word.span.begin &&
+            word.parts.front().span.end == pos_ &&
+            is_valid_identifier(source_.substr(word.span.begin, pos_ - word.span.begin))) {
+            if (const auto close = find_array_subscript_assignment_close(pos_)) {
+                subscript_close = *close;
+            }
         }
         switch (ch) {
             case '\\':
@@ -876,12 +979,23 @@ Word Parser::scan_word() {
                 const size_t size = source_.size();
                 const size_t begin = pos_;
                 size_t pos = begin + 1;
-                if (compact_function_brace_body_) {
+                if (subscript_close != std::string_view::npos) {
+                    const size_t limit = std::min(size, subscript_close + 1);
+                    while (pos < limit && data[pos] != '\\' && data[pos] != '\'' &&
+                           data[pos] != '"' && data[pos] != '`' && data[pos] != '$') {
+                        ++pos;
+                    }
+                } else if (compact_function_brace_body_) {
                     while (pos < size && !is_word_special(data[pos]) && data[pos] != '}') {
                         ++pos;
                     }
                 } else {
                     while (pos < size && !is_word_special(data[pos])) {
+                        if (allow_assignment_subscript_spaces_ && rules_.array_assignment &&
+                            !in_double_bracket_ && data[pos] == '[' && word.parts.empty() &&
+                            is_valid_identifier(source_.substr(begin, pos - begin))) {
+                            break;
+                        }
                         ++pos;
                     }
                 }
@@ -2231,12 +2345,38 @@ Command Parser::parse_simple_command(std::optional<Word> first) {
             resume_->commands[key] = std::move(state);
         }
     };
+    struct SubscriptSpaceGuard {
+        bool& flag;
+        bool saved;
+        ~SubscriptSpaceGuard() {
+            flag = saved;
+        }
+    } subscript_guard{allow_assignment_subscript_spaces_, allow_assignment_subscript_spaces_};
     for (;;) {
+        allow_assignment_subscript_spaces_ = command.words.empty() && rules_.array_assignment;
         if (at_redirection()) {
             command.redirections.push_back(parse_redirection());
             command.span.end = command.redirections.back().span.end;
             save_command();
             continue;
+        }
+        if (command.words.empty() && rules_.array_assignment && peek().kind == TokenKind::Word) {
+            const Token& initial = peek();
+            if (!initial.word.parts.empty() &&
+                initial.word.parts.front().kind == WordPartKind::Literal) {
+                const std::string_view raw =
+                    source_.substr(initial.span.begin, initial.span.end - initial.span.begin);
+                const size_t bracket = raw.find('[');
+                if (bracket != std::string_view::npos &&
+                    is_valid_identifier(raw.substr(0, bracket))) {
+                    if (const auto close =
+                            find_array_subscript_assignment_close(initial.span.begin + bracket);
+                        close && *close >= initial.span.end) {
+                        pos_ = initial.span.begin;
+                        peeked_.reset();
+                    }
+                }
+            }
         }
         const Token& token = peek();
         if (compact_function_brace_body_ && peek_keyword("}")) {
@@ -2300,17 +2440,15 @@ void Parser::reject_array_literal(const Word& word) const {
 
 bool Parser::is_assignment(const Word& word) const {
     const auto text = source_.substr(word.span.begin, word.span.end - word.span.begin);
-    const size_t equals = text.find('=');
-    if (equals == std::string_view::npos) {
+    if (text.find('=') == std::string_view::npos) {
         return false;
     }
-    const auto prefix = text.substr(0, equals + 1);
-    if (prefix.find("\\\n") != std::string_view::npos) {
-        return assignment_equals(join_word_prefix(word, source_, word.span.begin + equals + 1),
+    if (text.find("\\\n") != std::string_view::npos) {
+        return assignment_equals(join_word_prefix(word, source_, word.span.end),
                                  rules_.array_assignment)
             .has_value();
     }
-    return assignment_equals(prefix, rules_.array_assignment).has_value();
+    return assignment_equals(text, rules_.array_assignment).has_value();
 }
 
 Redirection Parser::parse_redirection() {

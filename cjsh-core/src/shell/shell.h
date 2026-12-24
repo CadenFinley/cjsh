@@ -74,12 +74,20 @@ enum class ShellOption : std::uint8_t {
     Notify,
     Ignoreeof,
     Nolog,
+    Vi,
+    Emacs,
     Extglob,
     ExpandAliases,
     BraceExpand,
     HistExpand,
     Autocd,
     Errtrace,
+    Nullglob,
+    Failglob,
+    Dotglob,
+    Nocaseglob,
+    Nocasematch,
+    Globskipdots,
     InheritErrexit,
     Promptvars,
     Checkwinsize,
@@ -123,10 +131,10 @@ class Shell {
     ~Shell();
     void run_exit_handlers(int status);
     bool has_active_exit_handlers() const;
-    int execute(const std::string& script, bool skip_validation = false);
+    int execute(const std::string& script, bool skip_validation = false, size_t first_line = 0);
     // Run each complete command of the script in turn. The syntax tree decides
     // where each one ends.
-    int execute_commands(const std::string& script);
+    int execute_commands(const std::string& script, size_t first_line = 0);
     int execute_command(std::vector<std::string> args);
     int execute_prepared_command(cjsh_env::PreparedCommand command);
     int execute_script_file(const std::filesystem::path& path, bool optional = false);
@@ -162,6 +170,7 @@ class Shell {
     }
     void set_abbreviations(const std::unordered_map<std::string, std::string>& new_abbreviations);
     std::unordered_map<std::string, std::string>& get_abbreviations();
+    void apply_abbreviations_to_line_editor();
     void set_aliases(const std::unordered_map<std::string, std::string>& new_aliases);
     std::unordered_map<std::string, std::string>& get_aliases() {
         return parser->get_aliases();
@@ -192,7 +201,6 @@ class Shell {
             case ShellOption::Notify:
             case ShellOption::Ignoreeof:
             case ShellOption::Nolog:
-            case ShellOption::Errtrace:
                 return shell_options[static_cast<size_t>(option)];
             default:
                 return get_dynamic_shell_option(option);
@@ -281,8 +289,6 @@ class Shell {
     unsigned errexit_suppression_depth = 0;
 
     std::array<std::vector<std::string>, static_cast<size_t>(HookType::Count)> hooks;
-
-    void apply_abbreviations_to_line_editor();
 };
 
 extern std::unique_ptr<Shell> shell;

@@ -550,9 +550,13 @@ ic_private term_t* term_new(alloc_t* mem, tty_t* tty, bool nocolor, bool silent,
         (void)ic_atoz(env_lines, &term->height);
     }
 
-    term_init_raw(term);
+    if (term_is_interactive(term)) {
+        term_init_raw(term);
+    }
     (void)term_update_dim(term);
-    term_attr_reset(term);  // ensure we are at default settings
+    if (term_is_interactive(term)) {
+        term_attr_reset(term);  // ensure we are at default settings
+    }
 
     return term;
 }

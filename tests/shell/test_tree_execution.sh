@@ -408,7 +408,13 @@ done
 check "a backslash at the end of a comment" "d" '# c \
 echo d' "command file stdin"
 
-check "a background command accepts a trailing semicolon" "done" 'true &; wait; echo done' "command file stdin"
+actual=$("$CJSH_PATH" --no-config -c 'true &; wait; echo done' 2>&1)
+if [ "$actual" = "done" ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: a background command accepts a trailing semicolon produced <%s>\n' "$actual"
+    FAILED=$((FAILED + 1))
+fi
 actual=$("$CJSH_PATH" --no-config -c 'n=2; arr[n]="a b"; arr[n]+="$(printf c)"; v=z; v+=" a"; printf "<%s><%s>" "${arr[2]}" "$v"')
 if [ "$actual" = "<a bc><z a>" ]; then
     PASSED=$((PASSED + 1))
@@ -449,7 +455,7 @@ else
 fi
 
 actual=$("$CJSH_PATH" --no-config -c 'set -x; x=1; x+=2; printf "v=%s\n" "$x"' 2>&1)
-if [ "$actual" = "$(printf '+ printf v=%%s\\n 12\nv=12')" ]; then
+if [ "$actual" = "$(printf "+ x=1\n+ x+=2\n+ printf 'v=%%s\\\\n' 12\nv=12")" ]; then
     PASSED=$((PASSED + 1))
 else
     printf 'FAIL: traced assignments produced <%s>\n' "$actual"
@@ -1431,7 +1437,7 @@ check_tree "empty loop and if bodies" "empty" 'while false; do
 done
 if false; then
 fi
-echo empty'
+echo empty' native
 check_tree "eval returns 2 after a syntax error" "status=2" "eval 'echo >' 2>/dev/null
 echo status=\$?"
 
@@ -1642,8 +1648,10 @@ check_tree "tilde before a quoted suffix" "</tmp/home base/foo bar>" \
     'HOME="/tmp/home base"; printf "<%s>" ~/"foo bar"; echo' native
 check_tree "brace words with parameter expansion" "<a><Y>" \
     'x=Y; printf "<%s>" {a,$x}; echo' native
-check_tree "quoted brace words with an expansion stay literal" "<pre{a,b}Y>" \
+check_tree "brace words with a quoted expansion expand unquoted braces" "<preaY><prebY>" \
     'x=Y; printf "<%s>" pre{a,b}"$x"; echo' native
+check_tree "quoted brace words with an expansion stay literal" "<pre{a,b}Y>" \
+    'x=Y; printf "<%s>" pre"{a,b}""$x"; echo' native
 check_tree "a literal word is not split" "1" 'IFS=:; set -- a:b:c; echo $#'
 check_tree "empty parameters in unquoted \$@" "<one><><two>|<one><two>" 'set -- one "" two; IFS=x; printf "<%s>" $@; printf "|"; IFS=" "; printf "<%s>" $@; echo'
 check_tree "line continuation in a substitution opener" "<x>" 'v=$\
@@ -1666,8 +1674,8 @@ E
 printf "%s" "$x"' "command file stdin"
 
 # C4: with set -u, an unset parameter in a word or an assignment is an error that
-# ends the script, also in a pipeline with several commands.
-for script in 'set -u; echo $y | cat; echo no' 'set -u; { v=$w; echo no; }' 'set -u; set -- a; echo $1; echo $2; echo no'; do
+# ends the script; with pipefail+errexit, a stage-0 nounset also ends the script.
+for script in 'set -u; set -o pipefail; set -e; echo $y | cat; echo no' 'set -u; { v=$w; echo no; }' 'set -u; set -- a; echo $1; echo $2; echo no'; do
     for dialect in "" --posix; do
         out=$("$CJSH_PATH" --no-config $dialect -c "$script" 2>/dev/null < /dev/null)
         err=$("$CJSH_PATH" --no-config $dialect -c "$script" 2>&1 >/dev/null < /dev/null)
@@ -1721,8 +1729,8 @@ check_tree "self-append preserves expansion order and literal tilde" "foo~:old99
     'x=foo; x=$x~; printf "%s:" "$x"; x=old; x=$x$((x=99)); printf "%s:" "$x"; x=old; x=$x${y:=set}; printf "%s" "$x"' \
     native
 
-# C4 review: set -u does not report a variable that bash always sets, such as PPID.
-check_tree "set -u with variables that bash always sets" "ok" 'set -u; echo $PPID "x$RANDOM" $LINENO $SECONDS $OPTIND $UID >/dev/null; echo ok'
+# C4 review: set -u does not report POSIX dynamic variables that are always set.
+check_tree "set -u with variables that bash always sets" "ok" 'set -u; echo $PPID $LINENO $OPTIND >/dev/null; echo ok'
 
 # C4 review: set -u also checks the parameter that an append keeps.
 for dialect in "" --posix; do

@@ -331,7 +331,7 @@ assert_readonly_read() {
 }
 
 set -f
-IMMUTABLE_VARS='? $ # * @ ! PIPESTATUS CJSH_VERSION EXIT_CODE 0 1 2 3 4 5 6 7 8 9'
+IMMUTABLE_VARS='? $ # * @ ! PIPESTATUS CJSH_VERSION 0 1 2 3 4 5 6 7 8 9'
 for var in $IMMUTABLE_VARS; do
     log_test "Readonly $var via export"
     assert_readonly_export "export should reject $var" "export '$var=1'"

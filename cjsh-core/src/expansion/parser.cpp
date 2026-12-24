@@ -133,6 +133,7 @@ Parser::HistoryExpansionResult Parser::perform_history_expansion(const std::stri
     if (expansion.was_expanded) {
         result.was_expanded = true;
         result.expanded_command = expansion.expanded_command;
+        result.print_only = expansion.print_only;
     }
 
     result.should_echo = expansion.should_echo;

@@ -99,7 +99,12 @@ int command_command(const std::vector<std::string>& args, Shell* shell) {
             }
             if (kind != nullptr) {
                 if (verbose_description) {
-                    std::cout << command_name << " is a " << kind << '\n';
+                    if (resolution.has_alias) {
+                        std::cout << command_name << " is aliased to `" << resolution.alias_value
+                                  << "'\n";
+                    } else {
+                        std::cout << command_name << " is a " << kind << '\n';
+                    }
                 } else if (resolution.has_alias) {
                     std::cout << "alias " << command_name << "="
                               << cjsh_env::quote_shell_value(resolution.alias_value) << '\n';

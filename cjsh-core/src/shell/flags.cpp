@@ -223,6 +223,11 @@ ParseResult parse_arguments(int argc, char* argv[]) {
     while (true) {
         if (optind < argc) {
             const std::string arg(argv[optind]);
+            // POSIX sh: a lone '-' ends option processing.
+            if (arg == "-") {
+                ++optind;
+                break;
+            }
             // parse short bundles ourselves to support shell-style + flags as
             // well as - flags. long options and -- still go through getopt below.
             if (arg.size() > 1 && (arg[0] == '+' || (arg[0] == '-' && arg[1] != '-'))) {
@@ -232,6 +237,16 @@ ParseResult parse_arguments(int argc, char* argv[]) {
                 for (std::size_t j = 1; j < arg.size(); ++j) {
                     const char flag = arg[j];
                     if (flag == 'c') {
+                        if (!enable) {
+                            parse_error({ErrorType::INVALID_ARGUMENT,
+                                         "startup",
+                                         "invalid option: +c",
+                                         {get_usage()}});
+                            result.should_exit = true;
+                            result.exit_code =
+                                selected_dialect == config::ShellDialect::Cjsh ? 1 : 2;
+                            return result;
+                        }
                         // finish this bundle before consuming the next argv entry
                         // as command text, allowing invocation forms such as -ic.
                         command_operand = true;
@@ -239,8 +254,10 @@ ParseResult parse_arguments(int argc, char* argv[]) {
                         std::string operand = arg.substr(j + 1);
                         // with no attached name and no following operand, defer
                         // an option listing. + requests the reusable command form.
-                        if (operand.empty() &&
-                            (optind >= argc || argv[optind][0] == '-' || argv[optind][0] == '+')) {
+                        const bool next_is_listing_boundary =
+                            optind >= argc ||
+                            (flag == 'O' && (argv[optind][0] == '-' || argv[optind][0] == '+'));
+                        if (operand.empty() && next_is_listing_boundary) {
                             result.option_queries.emplace_back(flag == 'O', !enable);
                             break;
                         }
@@ -275,12 +292,24 @@ ParseResult parse_arguments(int argc, char* argv[]) {
                             return result;
                         }
                         break;
-                    } else if (flag == 's') {
-                        read_stdin = enable;
-                    } else if (flag == 'i') {
-                        config::force_interactive = enable;
-                    } else if (flag == 'l') {
-                        config::login_mode = enable;
+                    } else if (flag == 's' || flag == 'i' || flag == 'l') {
+                        if (!enable) {
+                            parse_error({ErrorType::INVALID_ARGUMENT,
+                                         "startup",
+                                         "invalid option: +" + std::string(1, flag),
+                                         {get_usage()}});
+                            result.should_exit = true;
+                            result.exit_code =
+                                selected_dialect == config::ShellDialect::Cjsh ? 1 : 2;
+                            return result;
+                        }
+                        if (flag == 's') {
+                            read_stdin = true;
+                        } else if (flag == 'i') {
+                            config::force_interactive = true;
+                        } else {
+                            config::login_mode = true;
+                        }
                     } else if (auto option = parse_shell_option_short(flag)) {
                         for (const auto& descriptor : get_shell_option_descriptors()) {
                             if (descriptor.option == *option) {
@@ -465,7 +494,7 @@ ParseResult parse_arguments(int argc, char* argv[]) {
                 const std::string message = c == ':' ? "option requires an argument: " + option
                                                      : "invalid option: " + option;
                 parse_error({ErrorType::INVALID_ARGUMENT, "startup", message, {get_usage()}});
-                result.exit_code = 1;
+                result.exit_code = selected_dialect == config::ShellDialect::Cjsh ? 1 : 2;
                 result.should_exit = true;
                 return result;
             }
@@ -474,7 +503,7 @@ ParseResult parse_arguments(int argc, char* argv[]) {
                              std::string(1, static_cast<char>(c)),
                              "Unrecognized option",
                              {"Check command line arguments"}});
-                result.exit_code = 1;
+                result.exit_code = selected_dialect == config::ShellDialect::Cjsh ? 1 : 2;
                 result.should_exit = true;
                 return result;
         }
@@ -512,9 +541,9 @@ ParseResult parse_arguments(int argc, char* argv[]) {
     }
 
     // input source and interactive behavior are separate decisions. redirected
-    // stdin disables automatic interactivity, but -i overrides that decision even
-    // for a supplied command or script; cjsh.cpp later decides whether to prompt.
-    if (!config::force_interactive && (isatty(STDIN_FILENO) == 0)) {
+    // stdin or stderr disables automatic interactivity, but -i overrides that decision
+    // even for a supplied command or script; cjsh.cpp later decides whether to prompt.
+    if (!config::force_interactive && (isatty(STDIN_FILENO) == 0 || isatty(STDERR_FILENO) == 0)) {
         config::interactive_mode = false;
         config::history_expansion_enabled = false;
     }
@@ -543,7 +572,7 @@ ParseResult parse_arguments(int argc, char* argv[]) {
         (void)enabled;
         const auto option = parse_shopt_option(name);
         if ((config::is_posix_mode() &&
-             (option || name == "braceexpand" || name == "histexpand")) ||
+             (option || name == "braceexpand" || name == "histexpand" || name == "errtrace")) ||
             (!config::is_bash_mode() && option &&
              get_shell_option_descriptors()[static_cast<size_t>(*option)].bash_only)) {
             print_error({ErrorType::INVALID_ARGUMENT,

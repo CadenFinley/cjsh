@@ -35,6 +35,7 @@
 #include <string_view>
 #include <vector>
 
+#include "shell_dialect.h"
 #include "shell_env.h"
 
 namespace {
@@ -50,6 +51,9 @@ bool is_help_requested(const std::vector<std::string>& args, BuiltinHelpScanMode
     }
 
     for (size_t i = 1; i < args.size(); ++i) {
+        if (args[i] == "--") {
+            break;
+        }
         if (is_help_flag(args[i])) {
             return true;
         }
@@ -68,6 +72,9 @@ void print_help_lines(const Lines& help_lines) {
 template <typename Lines>
 bool handle_help(const std::vector<std::string>& args, const Lines& help_lines,
                  BuiltinHelpScanMode scan_mode, bool startup_guard) {
+    if (!startup_guard && config::is_posix_mode()) {
+        return false;
+    }
     if (!is_help_requested(args, scan_mode)) {
         return false;
     }

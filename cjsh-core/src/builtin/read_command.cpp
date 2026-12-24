@@ -46,7 +46,9 @@
 #include <csignal>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <cwchar>
 #include <exception>
 #include <iostream>
 #include <limits>
@@ -65,6 +67,7 @@
 #include "shell_dialect.h"
 #include "shell_env.h"
 #include "signal_handler.h"
+#include "string_utils.h"
 #include "trap_command.h"
 
 #ifdef __APPLE__
@@ -83,6 +86,7 @@ constexpr const char* kDefaultDelimiter = "\n";
 enum class ReadInputStatus : std::uint8_t {
     Success,
     TimeoutNoData,
+    Timeout,
     EndOfFileNoData,
     EndOfFile,
     Error,
@@ -432,8 +436,8 @@ ReadInputStatus collect_input(const ReadOptions& options, std::string& input) {
         return ReadInputStatus::Error;
     }
 
-    if (timed_out && input.empty()) {
-        return ReadInputStatus::TimeoutNoData;
+    if (timed_out) {
+        return input.empty() ? ReadInputStatus::TimeoutNoData : ReadInputStatus::Timeout;
     }
 
     if (reached_eof && input.empty()) {
@@ -491,23 +495,6 @@ bool assign_read_fields(const std::vector<std::string>& args, size_t var_begin, 
         return assign_single_variable(args[var_begin], input, shell);
     }
 
-    std::array<std::uint8_t, 256> ifs_flags{};
-    for (const char ch : ifs) {
-        const auto uc = static_cast<unsigned char>(ch);
-        ifs_flags[uc] = (ch == ' ' || ch == '\t' || ch == '\n') ? 3U : 1U;
-    }
-    const bool raw_mode = options.raw_mode;
-    const size_t input_size = input.size();
-    const char* const input_data = input.data();
-    auto delimiter = [&](size_t pos) {
-        return pos < input_size && (raw_mode || !quoted[pos]) &&
-               (ifs_flags[static_cast<unsigned char>(input_data[pos])] & 1U) != 0;
-    };
-    auto whitespace = [&](size_t pos) {
-        return pos < input_size && (raw_mode || !quoted[pos]) &&
-               (ifs_flags[static_cast<unsigned char>(input_data[pos])] & 2U) != 0;
-    };
-
     std::array<std::pair<size_t, size_t>, 16> stack_fields{};
     std::vector<std::pair<size_t, size_t>> heap_fields;
     size_t field_count = 0;
@@ -527,35 +514,137 @@ bool assign_read_fields(const std::vector<std::string>& args, size_t var_begin, 
         return heap_fields.empty() ? stack_fields[index] : heap_fields[index];
     };
 
-    size_t pos = 0;
-    while (whitespace(pos)) {
-        ++pos;
-    }
-    size_t start = pos;
-    while (pos < input_size) {
-        if (!delimiter(pos)) {
-            ++pos;
-            continue;
+    const bool raw_mode = options.raw_mode;
+    const size_t input_size = input.size();
+    const char* const input_data = input.data();
+    const bool multibyte_ifs =
+        MB_CUR_MAX > 1 &&
+        std::any_of(ifs.begin(), ifs.end(), [](unsigned char ch) { return ch >= 0x80; });
+
+    size_t end = input_size;
+    if (!multibyte_ifs) {
+        std::array<std::uint8_t, 256> ifs_flags{};
+        for (const char ch : ifs) {
+            const auto uc = static_cast<unsigned char>(ch);
+            ifs_flags[uc] = (ch == ' ' || ch == '\t' || ch == '\n') ? 3U : 1U;
         }
-        push_field(start, pos);
-        if (whitespace(pos)) {
-            while (whitespace(pos)) {
-                ++pos;
-            }
-            if (delimiter(pos)) {
-                ++pos;
-            }
-        } else {
-            ++pos;
-        }
+        auto delimiter = [&](size_t pos) {
+            return pos < input_size && (raw_mode || !quoted[pos]) &&
+                   (ifs_flags[static_cast<unsigned char>(input_data[pos])] & 1U) != 0;
+        };
+        auto whitespace = [&](size_t pos) {
+            return pos < input_size && (raw_mode || !quoted[pos]) &&
+                   (ifs_flags[static_cast<unsigned char>(input_data[pos])] & 2U) != 0;
+        };
+
+        size_t pos = 0;
         while (whitespace(pos)) {
             ++pos;
         }
-        start = pos;
+        size_t start = pos;
+        while (pos < input_size) {
+            if (!delimiter(pos)) {
+                ++pos;
+                continue;
+            }
+            push_field(start, pos);
+            if (whitespace(pos)) {
+                while (whitespace(pos)) {
+                    ++pos;
+                }
+                if (delimiter(pos)) {
+                    ++pos;
+                }
+            } else {
+                ++pos;
+            }
+            while (whitespace(pos)) {
+                ++pos;
+            }
+            start = pos;
+        }
+        if (start < input_size) {
+            push_field(start, input_size);
+        }
+        while (end > 0 && whitespace(end - 1)) {
+            --end;
+        }
+    } else {
+        std::vector<std::string_view> ifs_chars;
+        std::string_view ifs_remaining = ifs;
+        std::mbstate_t ifs_state{};
+        while (!ifs_remaining.empty()) {
+            const size_t len = string_utils::character_length(ifs_remaining, ifs_state);
+            ifs_chars.push_back(ifs_remaining.substr(0, len));
+            ifs_remaining.remove_prefix(len);
+        }
+
+        struct CharSpan {
+            size_t offset;
+            size_t length;
+            bool is_delimiter;
+            bool is_whitespace;
+        };
+        std::vector<CharSpan> chars;
+        chars.reserve(input_size);
+        std::mbstate_t input_state{};
+        const std::string_view input_view(input_data, input_size);
+        for (size_t offset = 0; offset < input_size;) {
+            const size_t len =
+                string_utils::character_length(input_view.substr(offset), input_state);
+            bool char_quoted = false;
+            if (!raw_mode) {
+                for (size_t b = 0; b < len; ++b) {
+                    if (quoted[offset + b]) {
+                        char_quoted = true;
+                        break;
+                    }
+                }
+            }
+            const std::string_view ch = input_view.substr(offset, len);
+            const bool is_delim = !char_quoted && std::find(ifs_chars.begin(), ifs_chars.end(),
+                                                            ch) != ifs_chars.end();
+            const bool is_ws = is_delim && (ch == " " || ch == "\t" || ch == "\n");
+            chars.push_back({offset, len, is_delim, is_ws});
+            offset += len;
+        }
+
+        size_t idx = 0;
+        while (idx < chars.size() && chars[idx].is_whitespace) {
+            ++idx;
+        }
+        size_t start_offset = idx < chars.size() ? chars[idx].offset : input_size;
+        while (idx < chars.size()) {
+            if (!chars[idx].is_delimiter) {
+                ++idx;
+                continue;
+            }
+            push_field(start_offset, chars[idx].offset);
+            if (chars[idx].is_whitespace) {
+                while (idx < chars.size() && chars[idx].is_whitespace) {
+                    ++idx;
+                }
+                if (idx < chars.size() && chars[idx].is_delimiter) {
+                    ++idx;
+                }
+            } else {
+                ++idx;
+            }
+            while (idx < chars.size() && chars[idx].is_whitespace) {
+                ++idx;
+            }
+            start_offset = idx < chars.size() ? chars[idx].offset : input_size;
+        }
+        if (start_offset < input_size) {
+            push_field(start_offset, input_size);
+        }
+        size_t trim_idx = chars.size();
+        while (trim_idx > 0 && chars[trim_idx - 1].is_whitespace) {
+            --trim_idx;
+        }
+        end = trim_idx < chars.size() ? chars[trim_idx].offset : input_size;
     }
-    if (start < input_size) {
-        push_field(start, input_size);
-    }
+
     if (options.array_name) {
         const std::string& name = *options.array_name;
         if (!readonly_manager_can_assign(name, kReadCommandName)) {
@@ -564,14 +653,11 @@ bool assign_read_fields(const std::vector<std::string>& args, size_t var_begin, 
         std::vector<std::string> values;
         values.reserve(field_count);
         for (size_t i = 0; i < field_count; ++i) {
-            const auto [begin, end] = get_field(i);
-            values.push_back("[" + std::to_string(i) + "]=" + input.substr(begin, end - begin));
+            const auto [begin, field_end] = get_field(i);
+            values.emplace_back(input_data + begin, field_end - begin);
         }
-        return shell->get_interpreter()->get_variable_manager().assign_array_literal(name, values);
-    }
-    size_t end = input_size;
-    while (end > 0 && whitespace(end - 1)) {
-        --end;
+        return shell->get_interpreter()->get_variable_manager().set_indexed_array_elements(
+            name, values, false);
     }
     std::string field_value;
     for (size_t i = 0; i < var_count; ++i) {
@@ -643,8 +729,8 @@ int read_command(const std::vector<std::string>& args, Shell* shell) {
     for (size_t i = 0; i < var_count; ++i) {
         const std::string& name = args[start_index + i];
         const size_t bracket = name.find('[');
-        const bool valid_indexed = bracket != std::string::npos && name.back() == ']' &&
-                                   bracket > 0 && bracket + 2 < name.size() &&
+        const bool valid_indexed = !config::is_posix_mode() && bracket != std::string::npos &&
+                                   name.back() == ']' && bracket > 0 && bracket + 2 < name.size() &&
                                    is_valid_identifier(name.substr(0, bracket));
         if (!is_valid_identifier(name) && !valid_indexed) {
             print_error(
@@ -653,8 +739,8 @@ int read_command(const std::vector<std::string>& args, Shell* shell) {
         }
     }
 
-    if (!options.prompt.empty()) {
-        std::cout << options.prompt << std::flush;
+    if (!options.prompt.empty() && isatty(options.input_fd) != 0) {
+        std::cerr << options.prompt << std::flush;
     }
 
     std::string input;
@@ -665,8 +751,14 @@ int read_command(const std::vector<std::string>& args, Shell* shell) {
     }
     if (read_status != ReadInputStatus::Success) {
         if (read_status == ReadInputStatus::EndOfFile ||
-            read_status == ReadInputStatus::EndOfFileNoData) {
+            read_status == ReadInputStatus::EndOfFileNoData ||
+            read_status == ReadInputStatus::Timeout ||
+            read_status == ReadInputStatus::TimeoutNoData) {
             (void)assign_read_fields(args, start_index, var_count, input, options, shell);
+        }
+        if (read_status == ReadInputStatus::Timeout ||
+            read_status == ReadInputStatus::TimeoutNoData) {
+            return 128 + SIGALRM;
         }
         return 1;
     }

@@ -193,14 +193,22 @@ else
     fail_test "builtin --help output (status=$STATUS, out='$OUT')"
 fi
 
-OUT=$("$CJSH_PATH" -c "builtin echo --help" 2>&1)
+OUT=$("$CJSH_PATH" -c "builtin printf --help" 2>&1)
 STATUS=$?
 if [ $STATUS -eq 0 ] &&
-   echo "$OUT" | grep -q "Usage: echo" &&
+   echo "$OUT" | grep -q "Usage: printf" &&
    ! echo "$OUT" | grep -q "Usage: builtin"; then
     pass_test "builtin forwards --help to wrapped builtin"
 else
     fail_test "builtin wrapped help forwarding (status=$STATUS, out='$OUT')"
+fi
+
+OUT=$("$CJSH_PATH" -c "echo --help" 2>&1)
+STATUS=$?
+if [ $STATUS -eq 0 ] && [ "$OUT" = "--help" ]; then
+    pass_test "echo prints --help literally"
+else
+    fail_test "echo --help literal output (status=$STATUS, out='$OUT')"
 fi
 
 OUT=$("$CJSH_PATH" -c "builtin . \"$SOURCE_FILE\"" 2>&1)

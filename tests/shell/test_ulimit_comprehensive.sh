@@ -36,6 +36,7 @@ echo "Test: ulimit comprehensive..."
 
 TESTS_PASSED=0
 TESTS_FAILED=0
+TESTS_SKIPPED=0
 
 pass_test() {
     echo "PASS: $1"
@@ -45,6 +46,11 @@ pass_test() {
 fail_test() {
     echo "FAIL: $1"
     TESTS_FAILED=$((TESTS_FAILED + 1))
+}
+
+skip_test() {
+    echo "SKIP: $1"
+    TESTS_SKIPPED=$((TESTS_SKIPPED + 1))
 }
 
 is_number() {
@@ -224,7 +230,7 @@ if [ $SOFT_ABOVE_HARD_STATUS -eq 0 ]; then
 elif [ $SOFT_ABOVE_HARD_STATUS -eq 10 ]; then
     fail_test "ulimit -Ss accepted a value above a finite hard limit"
 elif [ $SOFT_ABOVE_HARD_STATUS -eq 90 ]; then
-    pass_test "ulimit -Ss above-hard check skipped (could not establish finite baseline)"
+    skip_test "ulimit -Ss above-hard check skipped (could not establish finite baseline)"
 else
     fail_test "ulimit -Ss above-hard check failed unexpectedly: $SOFT_ABOVE_HARD_OUT"
 fi
@@ -240,7 +246,7 @@ if [ $HARD_ONLY_STATUS -eq 0 ]; then
         fail_test "ulimit -Hs changed limits after rejected hard-only set (got '$HARD_ONLY_OUT')"
     fi
 elif [ $HARD_ONLY_STATUS -eq 3 ]; then
-    pass_test "ulimit -Hs hard-only invalid-set check skipped"
+    skip_test "ulimit -Hs hard-only invalid-set check skipped"
 else
     fail_test "ulimit -Hs invalid hard-only set check failed unexpectedly: $HARD_ONLY_OUT"
 fi
@@ -317,6 +323,8 @@ echo ""
 echo "Ulimit Comprehensive Tests Summary:"
 echo "Passed: $TESTS_PASSED"
 echo "Failed: $TESTS_FAILED"
+echo "Skipped: $TESTS_SKIPPED"
+echo "CJSH_TEST_COUNTS passed=$TESTS_PASSED failed=$TESTS_FAILED skipped=$TESTS_SKIPPED"
 if [ $TESTS_FAILED -eq 0 ]; then
     echo "PASS"
     exit 0

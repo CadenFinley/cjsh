@@ -326,10 +326,9 @@ The syntax tree input test reads five short inputs, each file in
 syntax tree parser must accept each shell suite. It must read each multiline
 substitution input as one complete command.
 
-`parser_multiline_acceptance_tests` runs the 28 execution checks from files and
-standard input. It requires the four checks that pass in v1.5.15 to keep passing.
-It counts the other known failures as skipped and fails on an unexpected exit
-status. Run the fixture directly to require all 28 checks to pass.
+`parser_multiline_acceptance_tests` runs all 28 multiline command-substitution
+execution checks from files and standard input. Run the fixture directly to view
+per-case output.
 `parser_multiline_parse_tests` reads the same inputs with `cjsh -n`. `cjsh -n`
 must accept each input. Without its last line, each input has an open `$(`,
 and `cjsh -n` must reject it.

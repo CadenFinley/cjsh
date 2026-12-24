@@ -233,6 +233,7 @@ class Parser {
     std::string_view match_operator(size_t& end);
     Word scan_word();
     void scan_word_discard_ast(Token& token);
+    std::optional<size_t> find_array_subscript_assignment_close(size_t open_bracket) const;
     static void append_literal(Word& word, size_t begin, size_t end);
     WordPart scan_single_quoted(size_t begin, WordPartKind kind);
     WordPart scan_double_quoted();
@@ -295,6 +296,7 @@ class Parser {
     std::string_view source_;
     GrammarRules rules_;
     bool in_double_bracket_ = false;
+    bool allow_assignment_subscript_spaces_ = false;
     bool compact_function_brace_body_ = false;
     bool function_body_group_ = false;
     bool open_group_ = false;

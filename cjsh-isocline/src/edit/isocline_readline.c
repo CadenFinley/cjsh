@@ -141,6 +141,7 @@ static ic_readline_result_t ic_readline_with_status_impl(const char* prompt_text
         }
         term_write(env->term, env->prompt_marker);
         ic_term_mark_input_start(env);
+        term_flush(env->term);
         term_end_raw(env->term, false);
     }
 

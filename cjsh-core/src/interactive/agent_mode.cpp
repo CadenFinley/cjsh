@@ -57,6 +57,7 @@
 #include "keybindings.h"
 #include "keycodes.h"
 #include "prompt.h"
+#include "shell_dialect.h"
 #include "shell_env.h"
 #include "signal_handler.h"
 #include "status_line.h"
@@ -1290,7 +1291,7 @@ void apply_key_bindings() {
 
 bool handle_runoff_key(ic_keycode_t key) {
     Settings& state = settings();
-    if (!state.enabled) {
+    if (!state.enabled || config::is_posix_mode()) {
         return false;
     }
     if (state.installed_enter && IC_KEY_NO_MODS(key) == IC_KEY_ENTER && IC_KEY_MODS(key) == 0) {
@@ -1306,15 +1307,15 @@ bool handle_runoff_key(ic_keycode_t key) {
 }
 
 bool handle_palette_entry() {
-    return settings().enabled && run_agent(false);
+    return !config::is_posix_mode() && settings().enabled && run_agent(false);
 }
 
 bool palette_entry_enabled() {
-    return settings().enabled;
+    return !config::is_posix_mode() && settings().enabled;
 }
 
 std::optional<std::size_t> matching_trigger_prefix_length(std::string_view buffer) {
-    if (!settings().enabled) {
+    if (!settings().enabled || config::is_posix_mode()) {
         return std::nullopt;
     }
     const auto match = find_prefix_executor(buffer);

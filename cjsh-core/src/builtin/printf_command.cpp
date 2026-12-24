@@ -46,6 +46,7 @@
 #include <vector>
 
 #include "error_out.h"
+#include "interpreter.h"
 #include "parser_utils.h"
 #include "readonly_command.h"
 #include "shell.h"
@@ -608,8 +609,8 @@ static int print_formatted(const char* format, int argc, char** argv) {
 
             (void)memset(ok, 0, sizeof(ok));
             ok['a'] = ok['A'] = ok['c'] = ok['d'] = ok['e'] = ok['E'] = ok['f'] = ok['F'] =
-                ok['g'] = ok['G'] = ok['i'] = ok['o'] = ok['s'] = ok['u'] = ok['x'] = ok['X'] =
-                    true;
+                ok['g'] = ok['G'] = ok['i'] = ok['o'] = ok['q'] = ok['s'] = ok['u'] = ok['x'] =
+                    ok['X'] = true;
 
             const char* flags_start = ac.f;
             while (*ac.f && strchr("-+ #0'", *ac.f)) {
@@ -734,8 +735,15 @@ static int print_formatted(const char* format, int argc, char** argv) {
                 return -1;
             }
 
-            print_direc(flags, static_cast<char>(conversion), field_width, precision,
-                        ac.curr_arg >= 0 && ac.curr_arg < argc ? argv[ac.curr_arg] : nullptr);
+            if (conversion == 'q') {
+                const char* raw_arg =
+                    ac.curr_arg >= 0 && ac.curr_arg < argc ? argv[ac.curr_arg] : "";
+                const std::string escaped = shell_escape(raw_arg);
+                print_direc(flags, 's', field_width, precision, escaped.c_str());
+            } else {
+                print_direc(flags, static_cast<char>(conversion), field_width, precision,
+                            ac.curr_arg >= 0 && ac.curr_arg < argc ? argv[ac.curr_arg] : nullptr);
+            }
 
         } else if (*ac.f == '\\') {
             ac.f += print_esc(ac.f, false);
@@ -795,13 +803,22 @@ int printf_command(const std::vector<std::string>& args) {
                 {ErrorType::INVALID_ARGUMENT, "printf", "-v is not available in POSIX mode", {}});
             return 2;
         }
-        if (args.size() < 3 || !is_valid_identifier(args[2])) {
+        if (args.size() < 3) {
             print_error(
                 {ErrorType::INVALID_ARGUMENT, "printf", "invalid or missing variable name", {}});
             return 2;
         }
         variable = args[2];
-        if (!readonly_manager_can_assign(variable, "printf")) {
+        const size_t open_bracket = variable.find('[');
+        const bool is_array_target = open_bracket != std::string::npos && variable.back() == ']' &&
+                                     open_bracket > 0 && open_bracket + 1 < variable.size() - 1;
+        const std::string base_name = is_array_target ? variable.substr(0, open_bracket) : variable;
+        if (!is_valid_identifier(base_name)) {
+            print_error(
+                {ErrorType::INVALID_ARGUMENT, "printf", "invalid or missing variable name", {}});
+            return 2;
+        }
+        if (!readonly_manager_can_assign(base_name, "printf")) {
             return 1;
         }
         format_index = args.size() > 3 && args[3] == "--" ? 4 : 3;
@@ -890,7 +907,15 @@ int printf_command(const std::vector<std::string>& args) {
         print_error({ErrorType::RUNTIME_ERROR, "printf", "cannot read formatted output", {}});
         return 1;
     }
-    if (!cjsh_env::set_shell_or_local_variable_value(shell.get(), variable, value)) {
+    bool assigned = false;
+    if (variable.find('[') != std::string::npos && shell != nullptr &&
+        shell->get_interpreter() != nullptr) {
+        assigned = shell->get_interpreter()->get_variable_manager().assign_variable(variable, value,
+                                                                                    false);
+    } else {
+        assigned = cjsh_env::set_shell_or_local_variable_value(shell.get(), variable, value);
+    }
+    if (!assigned) {
         print_error(
             {ErrorType::INVALID_ARGUMENT, "printf", variable + ": cannot assign variable", {}});
         return 1;

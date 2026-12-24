@@ -59,8 +59,7 @@ else
 fi
 
 OUT_PRINT=$("$CJSH_PATH" --no-config -c 'alias hi="echo hello"; alias -p hi; unalias -a; alias -p')
-if [ "$OUT_PRINT" = "alias hi='echo hello'
-No aliases defined." ]; then
+if [ "$OUT_PRINT" = "alias hi='echo hello'" ]; then
   pass_test "alias -p prints reusable definitions and unalias -a clears aliases"
 else
   fail_test "alias print or clear behavior (got '$OUT_PRINT')"

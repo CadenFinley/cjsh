@@ -31,6 +31,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <string>
 #include <string_view>
@@ -45,10 +46,11 @@ class ArithmeticEvaluator {
     using VariableWriter = std::function<void(const std::string&, long long)>;
     using FastVariableReader = long long (*)(void*, std::string_view);
     using FastVariableWriter = void (*)(void*, std::string_view, long long);
+    using FastTargetResolver = std::string (*)(void*, std::string_view);
 
     ArithmeticEvaluator(VariableReader var_reader, VariableWriter var_writer);
-    ArithmeticEvaluator(void* context, FastVariableReader var_reader,
-                        FastVariableWriter var_writer);
+    ArithmeticEvaluator(void* context, FastVariableReader var_reader, FastVariableWriter var_writer,
+                        FastTargetResolver target_resolver = nullptr);
     long long evaluate(std::string_view expr);
 
    private:
@@ -111,6 +113,8 @@ class ArithmeticEvaluator {
     void* fast_context_ = nullptr;
     FastVariableReader fast_reader_ = nullptr;
     FastVariableWriter fast_writer_ = nullptr;
+    FastTargetResolver fast_target_resolver_ = nullptr;
+    std::deque<std::string> resolved_names_;
     std::string_view text_;
     size_t pos_ = 0;
     size_t peek_pos_ = std::string_view::npos;

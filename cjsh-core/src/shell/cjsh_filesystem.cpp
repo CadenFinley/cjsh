@@ -45,6 +45,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <exception>
 #include <filesystem>
 #include <mutex>
 #include <optional>
@@ -552,8 +553,10 @@ class PathHashCache {
             }
         }
 
+        const bool hashall_enabled = !shell || shell->get_shell_option(ShellOption::Hashall);
         auto it = entries_.find(name);
-        if (it != entries_.end()) {
+        if (it != entries_.end() &&
+            (hashall_enabled || usage != CacheUsage::Execution || it->second.manually_added)) {
             // a valid hash keeps its selected path until invalidated or reset;
             // a missing or no-longer-executable target falls through to a fresh scan.
             if (entry_is_valid(it->second)) {
@@ -615,7 +618,8 @@ class PathHashCache {
         } else {
             resolved = scan_path_for_command(name, current_path);
         }
-        if (!resolved.empty() && usage != CacheUsage::ReadOnly) {
+        if (!resolved.empty() && usage != CacheUsage::ReadOnly &&
+            (hashall_enabled || usage == CacheUsage::Manual)) {
             CachedExecutable entry;
             entry.path = resolved;
             entry.hits = (usage == CacheUsage::Execution) ? 1 : 0;
@@ -1851,19 +1855,27 @@ bool write_configuration_file(const std::filesystem::path& target_path,
 }
 
 // return whether a file was loaded and submitted, not whether its commands
-// succeeded. optional mode suppresses read diagnostics; missing or non-regular
-// candidates are skipped in either mode, and interruption prevents execution.
-bool execute_startup_file_if_present(const std::filesystem::path& path, bool optional_mode) {
+// succeeded. optional mode suppresses read diagnostics; missing candidates are
+// skipped in either mode, and interruption prevents execution.
+bool execute_startup_file_if_present(const std::filesystem::path& path, bool optional_mode,
+                                     bool require_regular_file = true) {
     if (SignalHandler::startup_interrupted()) {
         return false;
     }
-    if (!path_is_regular_file(path)) {
-        return false;
+    if (require_regular_file) {
+        if (!path_is_regular_file(path)) {
+            return false;
+        }
+    } else {
+        struct stat st{};
+        if (stat(path.c_str(), &st) != 0 || S_ISDIR(st.st_mode)) {
+            return false;
+        }
     }
 
     // validate and read the same descriptor. a FIFO swapped in after the path
     // check must not block startup, and regular-file symlinks remain supported.
-    auto content = read_file_content(path.string(), true);
+    auto content = read_file_content(path.string(), require_regular_file);
     if (content.is_error()) {
         if (!optional_mode) {
             print_error({ErrorType::RUNTIME_ERROR, "source", content.error(), {}});
@@ -1993,13 +2005,19 @@ void process_posix_env_file() {
     if (path.empty()) {
         return;
     }
-    // expand parameters (and arithmetic), without splitting, globbing, tilde
-    // expansion, PATH search, or evaluating ENV as a command string.
-    shell->get_parser()->expand_env_vars(path);
+    // expand parameters without splitting, globbing, tilde expansion, PATH
+    // search, or evaluating ENV as a command string. catch expansion errors so
+    // malformed ENV values cannot abort interactive startup.
+    try {
+        shell->get_parser()->expand_env_vars(path);
+    } catch (const std::exception& error) {
+        print_error({ErrorType::RUNTIME_ERROR, "ENV", error.what(), {}});
+        return;
+    }
     const std::filesystem::path startup_path(path);
     if (!startup_path.empty() && !cjsh_env::exit_requested() &&
         (startup_path.is_absolute() || !g_user_home_path().empty())) {
-        (void)execute_startup_file_if_present(startup_path, true);
+        (void)execute_startup_file_if_present(startup_path, true, false);
     }
 }
 

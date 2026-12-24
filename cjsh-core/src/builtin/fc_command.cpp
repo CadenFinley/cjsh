@@ -52,6 +52,7 @@
 #include "history_file_utils.h"
 #include "parser_utils.h"
 #include "shell.h"
+#include "shell_dialect.h"
 #include "shell_env.h"
 
 namespace {
@@ -138,28 +139,45 @@ int find_last_non_fc_index(const std::vector<std::string>& entries) {
     return -1;
 }
 
-bool parse_history_index(const std::string& arg, size_t history_size, int& result) {
-    try {
-        if (history_size > static_cast<size_t>(std::numeric_limits<int>::max())) {
-            return false;
-        }
-
-        long long index = std::stoll(arg);
-        long long history_size_ll = static_cast<long long>(history_size);
-
-        if (index < 0) {
-            index = history_size_ll + index;
-        }
-
-        if (index < 0 || index >= history_size_ll) {
-            return false;
-        }
-
-        result = static_cast<int>(index);
-        return true;
-    } catch (...) {
+bool parse_history_index(const std::string& arg, const std::vector<std::string>& entries,
+                         int& result) {
+    const size_t history_size = entries.size();
+    if (history_size == 0 || history_size > static_cast<size_t>(std::numeric_limits<int>::max())) {
         return false;
     }
+
+    const bool is_number =
+        !arg.empty() && ((arg[0] == '-' || arg[0] == '+') ? arg.size() > 1 : true) &&
+        std::all_of(arg.begin() + ((arg[0] == '-' || arg[0] == '+') ? 1 : 0), arg.end(),
+                    [](unsigned char ch) { return std::isdigit(ch) != 0; });
+    if (is_number) {
+        try {
+            long long index = std::stoll(arg);
+            const long long history_size_ll = static_cast<long long>(history_size);
+
+            if (index < 0) {
+                index = history_size_ll + index;
+            }
+
+            if (index < 0 || index >= history_size_ll) {
+                return false;
+            }
+
+            result = static_cast<int>(index);
+            return true;
+        } catch (...) {
+            return false;
+        }
+    }
+
+    // POSIX: a non-numeric operand selects the most recent command starting with that prefix.
+    for (int i = static_cast<int>(history_size) - 1; i >= 0; --i) {
+        if (entries[static_cast<size_t>(i)].rfind(arg, 0) == 0) {
+            result = i;
+            return true;
+        }
+    }
+    return false;
 }
 
 int list_history(const std::vector<std::string>& entries, int first, int last, bool show_numbers,
@@ -171,11 +189,13 @@ int list_history(const std::vector<std::string>& entries, int first, int last, b
         last = static_cast<int>(entries.size()) - 1;
     }
 
+    bool descending = reverse_order;
     if (first > last) {
         std::swap(first, last);
+        descending = !descending;
     }
 
-    if (reverse_order) {
+    if (descending) {
         for (int i = last; i >= first; --i) {
             if (show_numbers) {
                 std::cout << std::setw(5) << i << "  ";
@@ -269,7 +289,7 @@ int edit_and_execute_content(const std::string& initial_content, const std::stri
     std::string line;
     while (std::getline(iss, line)) {
         if (!line.empty() && line[0] != '#') {
-            std::cout << line << '\n';
+            std::cerr << line << '\n';
         }
     }
 
@@ -284,7 +304,7 @@ int edit_and_execute_string(const std::string& initial_content, const std::strin
 }
 
 int edit_and_execute(const std::vector<std::string>& entries, int first, int last,
-                     const std::string& editor, Shell* shell) {
+                     const std::string& editor, Shell* shell, bool reverse_order) {
     if (first < 0 || first >= static_cast<int>(entries.size())) {
         first = static_cast<int>(entries.size()) - 1;
     }
@@ -292,13 +312,21 @@ int edit_and_execute(const std::vector<std::string>& entries, int first, int las
         last = first;
     }
 
+    bool descending = reverse_order;
     if (first > last) {
         std::swap(first, last);
+        descending = !descending;
     }
 
     std::ostringstream initial_content;
-    for (int i = first; i <= last; ++i) {
-        initial_content << entries[static_cast<size_t>(i)] << '\n';
+    if (descending) {
+        for (int i = last; i >= first; --i) {
+            initial_content << entries[static_cast<size_t>(i)] << '\n';
+        }
+    } else {
+        for (int i = first; i <= last; ++i) {
+            initial_content << entries[static_cast<size_t>(i)] << '\n';
+        }
     }
 
     return edit_and_execute_content(initial_content.str(), editor, shell);
@@ -341,7 +369,7 @@ int substitute_and_execute(const std::vector<std::string>& entries, const std::s
         }
     }
 
-    std::cout << command << '\n';
+    std::cerr << command << '\n';
 
     int exit_code = shell->execute(command);
 
@@ -389,6 +417,9 @@ int fc_command(const std::vector<std::string>& args, Shell* shell) {
     const bool options_ok = builtin_parse_short_options_ex(
         parsed_args, start_index, "fc",
         [](char option) {
+            if (option == 'c' && config::is_posix_mode()) {
+                return false;
+            }
             return option == 'l' || option == 'n' || option == 'r' || option == 'e' ||
                    option == 's' || option == 'c';
         },
@@ -428,6 +459,10 @@ int fc_command(const std::vector<std::string>& args, Shell* shell) {
         const std::string& arg = parsed_args[i];
 
         if (arg == "--command") {
+            if (config::is_posix_mode()) {
+                print_error({ErrorType::INVALID_ARGUMENT, "fc", "Unknown option: --command", {}});
+                return 1;
+            }
             if (i + 1 >= parsed_args.size()) {
                 print_error({ErrorType::INVALID_ARGUMENT,
                              "fc",
@@ -501,7 +536,7 @@ int fc_command(const std::vector<std::string>& args, Shell* shell) {
     int last = -1;
 
     if (first_idx.has_value()) {
-        if (!parse_history_index(parsed_args[*first_idx], entries.size(), first)) {
+        if (!parse_history_index(parsed_args[*first_idx], entries, first)) {
             print_error({ErrorType::INVALID_ARGUMENT,
                          "fc",
                          "Invalid history index: " + parsed_args[*first_idx],
@@ -529,7 +564,7 @@ int fc_command(const std::vector<std::string>& args, Shell* shell) {
     }
 
     if (last_idx.has_value()) {
-        if (!parse_history_index(parsed_args[*last_idx], entries.size(), last)) {
+        if (!parse_history_index(parsed_args[*last_idx], entries, last)) {
             print_error({ErrorType::INVALID_ARGUMENT,
                          "fc",
                          "Invalid history index: " + parsed_args[*last_idx],
@@ -537,12 +572,17 @@ int fc_command(const std::vector<std::string>& args, Shell* shell) {
             return 1;
         }
     } else if (first_idx.has_value()) {
-        last = first;
+        if (list_mode) {
+            last =
+                (last_non_fc_index >= 0) ? last_non_fc_index : static_cast<int>(entries.size()) - 1;
+        } else {
+            last = first;
+        }
     }
 
     if (list_mode) {
         return list_history(entries, first, last, show_numbers, reverse_order);
     } else {
-        return edit_and_execute(entries, first, last, editor, shell);
+        return edit_and_execute(entries, first, last, editor, shell, reverse_order);
     }
 }

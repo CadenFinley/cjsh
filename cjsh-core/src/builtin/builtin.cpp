@@ -111,6 +111,11 @@ constexpr std::uint8_t kFlagPosixRestricted = 1U << 1U;
 constexpr std::uint8_t kFlagFirstBoot = 1U << 2U;
 constexpr std::uint8_t kFlagCjshopt = 1U << 3U;
 constexpr std::uint8_t kFlagNoSpecialAbort = 1U << 4U;
+constexpr std::uint8_t kFlagPosixCustomReject = 1U << 5U;
+
+bool is_posix_hidden_builtin(std::uint8_t flags) {
+    return (flags & (kFlagPosixRestricted | kFlagPosixCustomReject)) != 0;
+}
 
 using BuiltinHandler = int (*)(Built_ins&, const std::vector<std::string>&);
 
@@ -218,35 +223,20 @@ struct BuiltinDispatch {
 
 namespace {
 
-int invoke_colon_builtin(Built_ins&, const std::vector<std::string>& args) {
-    if (builtin_handle_help(args, {"Usage: :", "Null command that does nothing and succeeds.",
-                                   "Any additional arguments are ignored."})) {
-        return 0;
-    }
+int invoke_colon_builtin(Built_ins&, const std::vector<std::string>&) {
     return 0;
 }
 
-int invoke_true_builtin(Built_ins&, const std::vector<std::string>& args) {
-    if (builtin_handle_help(args, {"Usage: true", "Return a successful status (exit code 0).",
-                                   "Any additional arguments are ignored."})) {
-        return 0;
-    }
+int invoke_true_builtin(Built_ins&, const std::vector<std::string>&) {
     return ::true_command();
 }
 
-int invoke_false_builtin(Built_ins&, const std::vector<std::string>& args) {
-    if (builtin_handle_help(args, {"Usage: false", "Return a failing status (exit code 1).",
-                                   "Any additional arguments are ignored."})) {
-        return 0;
-    }
+int invoke_false_builtin(Built_ins&, const std::vector<std::string>&) {
     return ::false_command();
 }
 
-int invoke_help_builtin(Built_ins&, const std::vector<std::string>& args) {
-    if (builtin_handle_help(args, {"Usage: help", "Display the CJSH command reference."})) {
-        return 0;
-    }
-    return ::help_command();
+int invoke_help_builtin(Built_ins& self, const std::vector<std::string>& args) {
+    return ::help_command(args, &self);
 }
 
 // Sorted lexicographically by name so all entries sharing a first byte are contiguous.
@@ -297,12 +287,12 @@ constexpr std::array<BuiltinEntry, 68> kBuiltins = {{
      [](Built_ins& s, const std::vector<std::string>& a) {
          return ::coproc_command(a, BuiltinDispatch::owner_shell(s));
      },
-     kFlagNone},
+     kFlagPosixCustomReject},
     {"declare",
      [](Built_ins& s, const std::vector<std::string>& a) {
          return ::declare_command(a, BuiltinDispatch::owner_shell(s));
      },
-     kFlagNone},
+     kFlagPosixCustomReject},
     {"dirs", &BuiltinDispatch::invoke_dirs, kFlagPosixRestricted},
     {"disown", [](Built_ins&, const std::vector<std::string>& a) { return ::disown_command(a); },
      kFlagPosixRestricted},
@@ -357,7 +347,7 @@ constexpr std::array<BuiltinEntry, 68> kBuiltins = {{
     {"local",
      [](Built_ins& s, const std::vector<std::string>&
                           a) { return ::local_command(a, BuiltinDispatch::owner_shell(s)); },
-     kFlagNone},
+     kFlagPosixCustomReject},
     {"popd", &BuiltinDispatch::invoke_popd, kFlagPosixRestricted},
     {"printf", [](Built_ins&, const std::vector<std::string>& a) { return ::printf_command(a); },
      kFlagNone},
@@ -390,7 +380,7 @@ constexpr std::array<BuiltinEntry, 68> kBuiltins = {{
                           a) { return ::shopt_command(a, BuiltinDispatch::owner_shell(s)); },
      kFlagPosixRestricted},
     {"source", [](Built_ins&, const std::vector<std::string>& a) { return ::source_command(a); },
-     kFlagNone},
+     kFlagPosixCustomReject},
     {"suspend", [](Built_ins&, const std::vector<std::string>& a) { return ::suspend_command(a); },
      kFlagPosixRestricted},
     {"test", [](Built_ins&, const std::vector<std::string>& a) { return ::test_command(a); },
@@ -407,7 +397,7 @@ constexpr std::array<BuiltinEntry, 68> kBuiltins = {{
     {"typeset",
      [](Built_ins& s, const std::vector<std::string>&
                           a) { return ::declare_command(a, BuiltinDispatch::owner_shell(s)); },
-     kFlagNone},
+     kFlagPosixCustomReject},
     {"ulimit", [](Built_ins&, const std::vector<std::string>& a) { return ::ulimit_command(a); },
      kFlagNone},
     {"umask", [](Built_ins&, const std::vector<std::string>& a) { return ::umask_command(a); },
@@ -549,10 +539,14 @@ void Built_ins::set_current_directory() {
 
 std::vector<std::string> Built_ins::get_builtin_commands() const {
     const bool first_boot = cjsh_filesystem::is_first_boot();
+    const bool posix_mode = config::is_posix_mode();
     std::vector<std::string> names;
     names.reserve(kBuiltins.size());
     for (const auto& entry : kBuiltins) {
         if ((entry.flags & kFlagFirstBoot) != 0 && !first_boot) {
+            continue;
+        }
+        if (posix_mode && is_posix_hidden_builtin(entry.flags)) {
             continue;
         }
         names.emplace_back(entry.name);
@@ -567,10 +561,18 @@ std::optional<int> Built_ins::try_builtin_command(const std::vector<std::string>
 
     const BuiltinEntry* entry = find_builtin_entry(args[0]);
     if (entry != nullptr) {
-        if (config::is_posix_mode() &&
-            (((entry->flags & kFlagPosixRestricted) != 0) ||
-             ((entry->flags & kFlagCjshopt) != 0 && (args.size() < 2 || args[1] != "dialect")))) {
-            return reject_posix_restricted_builtin(args[0]);
+        if (config::is_posix_mode()) {
+            if (is_posix_hidden_builtin(entry->flags)) {
+                if (!cjsh_filesystem::find_executable_in_path(args[0]).empty()) {
+                    return std::nullopt;
+                }
+                if ((entry->flags & kFlagPosixRestricted) != 0) {
+                    return reject_posix_restricted_builtin(args[0]);
+                }
+            } else if ((entry->flags & kFlagCjshopt) != 0 &&
+                       (args.size() < 2 || args[1] != "dialect")) {
+                return reject_posix_restricted_builtin(args[0]);
+            }
         }
         const bool special = (entry->flags & kFlagPosixSpecial) != 0 && regular_builtin != args[0];
         // Consume the override so eval and dot do not suppress nested errors.
@@ -606,7 +608,14 @@ int Built_ins::builtin_command(const std::vector<std::string>& args) {
 }
 
 int Built_ins::is_builtin_command(const std::string& cmd) const {
-    return find_builtin_entry(cmd) != nullptr ? 1 : 0;
+    const BuiltinEntry* entry = find_builtin_entry(cmd);
+    if (entry == nullptr) {
+        return 0;
+    }
+    if (config::is_posix_mode() && is_posix_hidden_builtin(entry->flags)) {
+        return 0;
+    }
+    return 1;
 }
 
 std::optional<int> Built_ins::try_builtin_or_runtime_command(const std::vector<std::string>& args) {

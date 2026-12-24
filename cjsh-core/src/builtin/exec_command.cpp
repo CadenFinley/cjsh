@@ -127,10 +127,9 @@ int exec_replacing_shell(const std::vector<std::string>& exec_args) {
                                 ? try_substitution_exec(launch_args)
                                 : try_exec(launch_args);
     print_exec_runtime_error(launch_args[0] + ": " + std::strerror(saved_errno));
-    if (config::is_posix_mode() && !config::interactive_mode) {
+    if (!config::interactive_mode && (config::is_posix_mode() || config::is_bash_mode())) {
         cjsh_env::request_exit();
-        (void)cjsh_env::set_shell_variable_value(
-            "EXIT_CODE", std::to_string(exec_failure_exit_code(saved_errno)));
+        cjsh_env::set_exit_code(exec_failure_exit_code(saved_errno));
     }
     return exec_failure_exit_code(saved_errno);
 }

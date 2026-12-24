@@ -26,6 +26,7 @@
   SOFTWARE.
 */
 
+#include <fcntl.h>
 #include <pwd.h>
 #include <signal.h>
 #include <unistd.h>
@@ -33,6 +34,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <cerrno>
 #include <charconv>
 #include <cstddef>
 #include <cstdint>
@@ -72,6 +74,7 @@
 #include "parser.h"
 #include "parser_utils.h"
 #include "pipeline_status_utils.h"
+#include "prompt.h"
 #include "read_command.h"
 #include "readonly_command.h"
 #include "script_dispatch.h"
@@ -84,6 +87,7 @@
 #include "syntax_parser.h"
 #include "syntax_tree.h"
 #include "test_expression_utils.h"
+#include "trap_command.h"
 #include "variable_manager.h"
 
 namespace {
@@ -891,14 +895,10 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
             // A failure in a pipeline before && or || is a tested result, not an errexit.
             Shell::ErrexitScope scope(shell.get(), i + 1 < and_or.pipelines.size());
             input_stop_depth = 0;
-            // set -v prints each pipeline before it runs. A compound command prints the
-            // pipelines of its body instead.
-            const bool compound_alone = pipeline.commands.size() == 1 && terminator.empty() &&
-                                        !pipeline.negated &&
-                                        body_checks_status(pipeline.commands.front().kind) &&
-                                        pipeline.commands.front().redirections.empty();
-            if (shell->get_shell_option(ShellOption::Verbose) && !verbose_printed &&
-                !compound_alone) {
+            // set -v prints each pipeline as read before it runs.
+            const bool printed_verbose =
+                shell->get_shell_option(ShellOption::Verbose) && !verbose_printed;
+            if (printed_verbose) {
                 std::cerr << source.substr(pipeline.span.begin,
                                            pipeline.span.end - pipeline.span.begin)
                           << '\n';
@@ -909,6 +909,14 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
             }
             const size_t pipeline_line = line_at(pipeline.span.begin);
             ActiveLineScope pipeline_line_scope(pipeline_line + 1, source, pipeline.span.begin);
+            const bool is_compound_alone =
+                pipeline.commands.size() == 1 && terminator.empty() && !pipeline.negated &&
+                pipeline.span.begin == pipeline.commands.front().span.begin &&
+                body_checks_status(pipeline.commands.front().kind) &&
+                pipeline.commands.front().redirections.empty();
+            if (!is_compound_alone && trap_manager_has_active_debug_trap()) {
+                trap_manager_execute_debug_trap();
+            }
             // A command with only assignments runs from its word parts.
             if (pipeline.commands.size() == 1 && terminator.empty() && !pipeline.negated &&
                 pipeline.span.begin == pipeline.commands.front().span.begin &&
@@ -945,10 +953,22 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
                 body_checks_status(pipeline.commands.front().kind) &&
                 pipeline.commands.front().redirections.empty()) {
                 const syntax::Command& command = pipeline.commands.front();
+                const bool previous_verbose =
+                    printed_verbose ? std::exchange(verbose_printed, true) : verbose_printed;
                 subshell_tail_exec_allowed_ = pipeline_tail;
+                compound_header_failed_ = false;
                 last_code =
                     set_last_status(execute_compound(command, source, line_at(command.span.begin)));
+                const bool header_failed = std::exchange(compound_header_failed_, false);
                 subshell_tail_exec_allowed_ = false;
+                verbose_printed = previous_verbose;
+                if (header_failed && last_code != 0 && !control_flow.pending()) {
+                    shell_script_interpreter::detail::run_err_trap(last_code);
+                    if (shell->should_abort_on_nonzero_exit(last_code)) {
+                        input_stop_depth = block_depth() + 1;
+                        return cjsh_env::script_error_exit(last_code);
+                    }
+                }
                 if (control_flow.pending() || cjsh_env::exit_requested() ||
                     input_stop_depth == block_depth() + 1 ||
                     shell_script_interpreter::detail::is_terminating_signal_exit_code(last_code) ||
@@ -1584,16 +1604,6 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
     if (pipeline.commands.empty()) {
         return 0;
     }
-    for (const auto& stage : pipeline.commands) {
-        if (std::any_of(stage.redirections.begin(), stage.redirections.end(),
-                        [](const auto& redirect) { return !redirect.fd_variable.empty(); })) {
-            print_error({ErrorType::RUNTIME_ERROR,
-                         "{fd}",
-                         "variable file descriptor redirections are not supported",
-                         {}});
-            return 2;
-        }
-    }
     if (pipeline.timed && std::any_of(pipeline.commands.begin(), pipeline.commands.end(),
                                       [](const syntax::Command& command) {
                                           return command.kind != syntax::CommandKind::Simple;
@@ -1628,7 +1638,9 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
     const auto prepare_stage = [&](Command& prepared, size_t i, size_t stage_line) -> int {
         const auto& stage = pipeline.commands[i];
         ActiveLineScope line_scope(stage_line + 1, source, stage.span.begin);
+        pending_assignment_exit_status.reset();
         try {
+            std::optional<TreeNode> deferred_node;
             if (stage.kind == syntax::CommandKind::Subshell) {
                 prepared.original_text =
                     source.substr(stage.span.begin, stage.span.end - stage.span.begin);
@@ -1644,7 +1656,7 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                         job);
                 };
             } else if (stage.kind != syntax::CommandKind::Simple || stage.words.empty()) {
-                TreeNode node{&stage, source, stage_line, i + 1, stage_count, {}};
+                TreeNode node{&stage, source, stage_line, i + 1, stage_count, {}, 0};
                 if (stage_count > 1 && !stage.assignments.empty()) {
                     Command assignments;
                     expand_arguments(stage, source, assignments);
@@ -1656,12 +1668,41 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                     prepared.original_text =
                         source.substr(stage.span.begin, stage.span.end - stage.span.begin);
                 }
-                prepared.tree_action = [this, node = std::move(node)] {
-                    return run_tree_node(node);
-                };
+                deferred_node = std::move(node);
             } else {
                 expand_arguments(stage, source, prepared);
             }
+            struct SavedNamedFdBinding {
+                std::string name;
+                bool had_value = false;
+                std::string old_value;
+            };
+            auto saved_named_fds = std::make_shared<std::vector<SavedNamedFdBinding>>();
+            std::vector<int> allocated_named_fds;
+            auto restore_named_fds = [this, saved_named_fds] {
+                for (auto it = saved_named_fds->rbegin(); it != saved_named_fds->rend(); ++it) {
+                    if (it->had_value) {
+                        (void)variable_manager.assign_variable(it->name, it->old_value, false);
+                    } else {
+                        (void)variable_manager.unset_variable(it->name);
+                    }
+                }
+            };
+            auto allocate_named_fd = [&]() -> int {
+                int candidate = 10;
+                while (candidate < 1024) {
+                    const bool used_here =
+                        std::find(allocated_named_fds.begin(), allocated_named_fds.end(),
+                                  candidate) != allocated_named_fds.end() ||
+                        prepared.redirects_fd(candidate);
+                    if (!used_here && fcntl(candidate, F_GETFD) == -1 && errno == EBADF) {
+                        allocated_named_fds.push_back(candidate);
+                        return candidate;
+                    }
+                    ++candidate;
+                }
+                throw std::runtime_error("unable to allocate file descriptor");
+            };
             for (const auto& redirect : stage.redirections) {
                 auto type = tree_redirection_type(redirect);
                 std::string value;
@@ -1688,11 +1729,45 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                 if (redirect.here_document && !redirect.here_document->quoted) {
                     expand_here_document(value);
                     if (parameter_expansion_failed()) {
+                        restore_named_fds();
                         return 1;
                     }
                 }
                 int fd = redirect.fd;
                 int target = -1;
+                if (!redirect.fd_variable.empty()) {
+                    if (type == CommandRedirectionType::Duplicate && value == "-") {
+                        const auto existing =
+                            variable_manager.get_variable_if_set(redirect.fd_variable);
+                        int close_fd = -1;
+                        if (!existing || existing->empty() ||
+                            !numeric_utils::parse_int_strict(*existing, close_fd) || close_fd < 0) {
+                            throw std::runtime_error("invalid file descriptor: " +
+                                                     redirect.fd_variable);
+                        }
+                        prepared.add_redirection(CommandRedirectionType::Close, "", close_fd, -1);
+                        continue;
+                    }
+                    if (!variable_manager.writable(redirect.fd_variable, "redirection")) {
+                        throw std::runtime_error(redirect.fd_variable + ": readonly variable");
+                    }
+                    const int allocated_fd = allocate_named_fd();
+                    const auto prior = variable_manager.get_variable_if_set(redirect.fd_variable);
+                    saved_named_fds->push_back(
+                        {redirect.fd_variable, prior.has_value(), prior.value_or("")});
+                    if (!variable_manager.assign_variable(redirect.fd_variable,
+                                                          std::to_string(allocated_fd), false)) {
+                        throw std::runtime_error(redirect.fd_variable +
+                                                 ": cannot assign file descriptor");
+                    }
+                    fd = allocated_fd;
+                    if (type == CommandRedirectionType::Input) {
+                        type = CommandRedirectionType::FdInput;
+                    } else if (type == CommandRedirectionType::Output ||
+                               type == CommandRedirectionType::StderrOutput) {
+                        type = CommandRedirectionType::FdOutput;
+                    }
+                }
                 if (type == CommandRedirectionType::Duplicate) {
                     if (fd < 0) {
                         fd = redirect.op == ">&" ? STDOUT_FILENO : STDIN_FILENO;
@@ -1713,7 +1788,7 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                             continue;
                         }
                     } else if (!digits && redirect.op == ">&" && redirect.fd == -1 &&
-                               !config::is_posix_mode()) {
+                               redirect.fd_variable.empty() && !config::is_posix_mode()) {
                         type = CommandRedirectionType::BothOutput;
                     } else {
                         throw std::runtime_error("invalid file descriptor: " + value);
@@ -1727,11 +1802,26 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                                              STDOUT_FILENO);
                 }
             }
+            if (!saved_named_fds->empty()) {
+                prepared.rollback_named_fds = restore_named_fds;
+            }
             if (i < pipeline.operators.size() && pipeline.operators[i] == "|&") {
                 prepared.add_redirection(CommandRedirectionType::Duplicate, "", STDERR_FILENO,
                                          STDOUT_FILENO);
             }
+            prepared.empty_command_status =
+                std::exchange(pending_assignment_exit_status, std::nullopt).value_or(0);
+            if (deferred_node) {
+                deferred_node->empty_command_status = prepared.empty_command_status;
+                prepared.tree_action = [this, node = std::move(*deferred_node)] {
+                    return run_tree_node(node);
+                };
+            }
         } catch (const std::runtime_error& error) {
+            if (prepared.rollback_named_fds) {
+                prepared.rollback_named_fds();
+            }
+            pending_assignment_exit_status.reset();
             return handle_runtime_exception(error);
         }
         return 0;
@@ -1855,15 +1945,20 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
             std::count(source.begin() + static_cast<std::ptrdiff_t>(stage_counted),
                        source.begin() + static_cast<std::ptrdiff_t>(stage.span.begin), '\n'));
         stage_counted = stage.span.begin;
-        stages[i].source_line = stage_line + 1;
-        if (i > 0 && !stage_can_prepare_in_parent(stage)) {
-            stages[i].original_text =
+        Command& stage_cmd = stage_count == 1 ? single_stage : pipeline_stages[i];
+        stage_cmd.source_line = stage_line + 1;
+        if (stage_count > 1 && !stage_can_prepare_in_parent(stage)) {
+            stage_cmd.original_text =
                 source.substr(stage.span.begin, stage.span.end - stage.span.begin);
-            stages[i].prepare_in_child = [&, i, stage_line](Command& prepared) {
-                return prepare_stage(prepared, i, stage_line);
+            stage_cmd.prepare_in_child = [&, i, stage_line](Command& prepared) {
+                const int status = prepare_stage(prepared, i, stage_line);
+                if (status == 0 && i == 0) {
+                    prepend_timer(prepared);
+                }
+                return status;
             };
         } else {
-            const int status = prepare_stage(stages[i], i, stage_line);
+            const int status = prepare_stage(stage_cmd, i, stage_line);
             if (status != 0) {
                 return status;
             }
@@ -1877,10 +1972,13 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                             : std::string();
     }
 
-    prepend_timer(stages[0]);
+    if (!stages[0].prepare_in_child) {
+        prepend_timer(stages[0]);
+    }
     if (tail_exec && stage_count == 1 && !pipeline.negated && !pipeline.timed &&
         terminator.empty() && !single_stage.tree_action &&
-        single_stage.process_substitutions.empty()) {
+        single_stage.process_substitutions.empty() &&
+        !trap_manager_has_active_traps_for_current_pid()) {
         single_stage.tail_exec = true;
     }
     const bool direct = stage_count == 1 && !pipeline.negated && terminator.empty() &&
@@ -2159,13 +2257,17 @@ int ShellScriptInterpreter::execute_conditional(const std::vector<syntax::Word>&
         print_error({ErrorType::INVALID_ARGUMENT, "[[", "'[[' is disabled in POSIX mode", {}});
         return 2;
     }
+    if (words.empty()) {
+        print_error({ErrorType::SYNTAX_ERROR, "[[", "conditional expression expected", {}});
+        return 2;
+    }
     const auto text = [&](size_t i) {
         const auto span = words[i].span;
         return source.substr(span.begin, span.end - span.begin);
     };
     const auto value = [&](size_t i) {
         return words[i].parts.empty() ? std::string(text(i))
-                                      : expand_match_word(words[i], source, false);
+                                      : expand_match_word(words[i], source, false, true);
     };
     const auto regex_word = [&](size_t i) {
         const auto& word = words[i];
@@ -2214,8 +2316,21 @@ int ShellScriptInterpreter::execute_conditional(const std::vector<syntax::Word>&
             }
             if (end - begin == 3 && (op == "==" || op == "=" || op == "!=")) {
                 const auto left = value(begin);
-                const auto pattern = expand_match_word(words[begin + 2], source, true);
-                const bool match = pattern_matcher.matches_pattern(left, pattern, false);
+                struct ScopedExtglob {
+                    bool saved;
+                    ~ScopedExtglob() {
+                        config::extglob_enabled = saved;
+                    }
+                } extglob_guard{config::extglob_enabled};
+                config::extglob_enabled = true;
+                const auto pattern = expand_match_word(words[begin + 2], source, true, true);
+                const bool nocasematch =
+                    shell != nullptr && shell->get_shell_option(ShellOption::Nocasematch);
+                const bool match = nocasematch
+                                       ? pattern_matcher.matches_pattern(
+                                             string_utils::to_lower_copy(left),
+                                             string_utils::to_lower_copy(pattern), false)
+                                       : pattern_matcher.matches_pattern(left, pattern, false);
                 return match == (op != "!=") ? 0 : 1;
             }
             if (end - begin == 3 && (op == "-eq" || op == "-ne" || op == "-lt" || op == "-le" ||
@@ -2226,6 +2341,19 @@ int ShellScriptInterpreter::execute_conditional(const std::vector<syntax::Word>&
                     std::to_string(evaluate_arithmetic_expression(left)), std::string(op),
                     std::to_string(evaluate_arithmetic_expression(right)));
                 return numeric.value_or(false) ? 0 : 1;
+            }
+        }
+        if (begin >= end) {
+            print_error({ErrorType::SYNTAX_ERROR, "[[", "conditional expression expected", {}});
+            return 2;
+        }
+        if (end - begin == 1 && words[begin].parts.size() == 1 &&
+            words[begin].parts.front().kind == syntax::WordPartKind::Literal) {
+            const std::string tok(text(begin));
+            if (test_expression_utils::is_unary_operator(tok) || tok == "-v" || tok == "-o" ||
+                tok == "!") {
+                print_error({ErrorType::SYNTAX_ERROR, "[[", "missing operand", {}});
+                return 2;
             }
         }
         std::vector<std::string> args;
@@ -2422,7 +2550,8 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
                 }
                 if (is_for) {
                     if (!assign_loop_variable(command.name, items[i])) {
-                        return set_last_status(1);
+                        return set_last_status(
+                            config::is_posix_mode() ? cjsh_env::posix_error_exit(2) : 1);
                     }
                 } else {
                     if (show_menu) {
@@ -2491,12 +2620,14 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
                 }
                 value_view = value_storage;
             }
+            const bool nocasematch = !config::is_posix_mode() && shell != nullptr &&
+                                     shell->get_shell_option(ShellOption::Nocasematch);
             int status = 0;
             bool fall_through = false;  // the last body ended with ;&
             for (const auto& item : command.items) {
                 if (!fall_through) {
                     const auto matches = [&](const syntax::Word& word) {
-                        if (word.parts.size() == 1 &&
+                        if (!nocasematch && word.parts.size() == 1 &&
                             word.parts[0].kind == syntax::WordPartKind::Literal &&
                             word.parts[0].generated_text().empty() &&
                             &word.parts[0] != skipped_part_) {
@@ -2511,9 +2642,13 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
                         if (fast_subject && value_storage.empty() && !value_view.empty()) {
                             value_storage.assign(value_view.data(), value_view.size());
                         }
-                        return pattern_matcher.matches_pattern(
-                            value_storage, expand_match_word(word, source, true, expand_tilde),
-                            false);
+                        const std::string pat = expand_match_word(word, source, true, expand_tilde);
+                        if (nocasematch) {
+                            return pattern_matcher.matches_pattern(
+                                string_utils::to_lower_copy(value_storage),
+                                string_utils::to_lower_copy(pat), false);
+                        }
+                        return pattern_matcher.matches_pattern(value_storage, pat, false);
                     };
                     if (!std::any_of(item.patterns.begin(), item.patterns.end(), matches)) {
                         continue;
@@ -2641,6 +2776,7 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
             return 1;
     }
 } catch (const std::runtime_error& error) {
+    compound_header_failed_ = true;
     return handle_runtime_exception(error);
 }
 
@@ -2732,12 +2868,16 @@ std::optional<TildePrefix> tilde_prefix(const syntax::Word& word, std::string_vi
     if (word.parts.empty() || word.parts.front().kind != syntax::WordPartKind::Literal) {
         return std::nullopt;
     }
-    const auto first = source.substr(word.parts.front().span.begin,
-                                     word.parts.front().span.end - word.parts.front().span.begin);
+    const auto part_literal = [&](const syntax::WordPart& part) -> std::string_view {
+        return !part.generated_text().empty()
+                   ? part.generated_text()
+                   : source.substr(part.span.begin, part.span.end - part.span.begin);
+    };
+    const auto first = part_literal(word.parts.front());
     if (first.empty() || first.front() != '~') {
         return std::nullopt;
     }
-    if (!config::is_posix_mode()) {
+    if (!config::is_posix_mode() && word.parts.front().generated_text().empty()) {
         const std::string_view raw = source.substr(word.parts.front().span.begin,
                                                    word.span.end - word.parts.front().span.begin);
         const size_t continuation = raw.find("\\\n");
@@ -2752,7 +2892,9 @@ std::optional<TildePrefix> tilde_prefix(const syntax::Word& word, std::string_vi
     bool native_continuation = false;
     for (size_t i = 0; i < word.parts.size(); ++i) {
         const auto& part = word.parts[i];
-        const auto text = source.substr(part.span.begin, part.span.end - part.span.begin);
+        const auto text = part.kind == syntax::WordPartKind::Literal
+                              ? part_literal(part)
+                              : source.substr(part.span.begin, part.span.end - part.span.begin);
         if (part.kind == syntax::WordPartKind::Literal) {
             if (native_continuation && (text.empty() || text.front() != '/')) {
                 return std::nullopt;
@@ -2762,6 +2904,9 @@ std::optional<TildePrefix> tilde_prefix(const syntax::Word& word, std::string_vi
             const size_t end = slash == std::string_view::npos ? text.size() : slash;
             prefix.text.append(text.substr(0, end));
             if (slash != std::string_view::npos) {
+                if (!part.generated_text().empty()) {
+                    return std::nullopt;
+                }
                 prefix.suffix_part = i;
                 prefix.suffix_offset = part.span.begin + slash;
                 return prefix;
@@ -2824,13 +2969,14 @@ std::optional<std::string> tilde_home(std::string_view prefix) {
     return std::nullopt;
 }
 
-// A native ${name[@]}, ${name[*]}, ${!name[@]}, or ${!name[*]}: one value for each
-// element or key.
+// A native ${name[@]}, ${name[*]}, ${!name[@]}, ${!name[*]}, ${!prefix@}, or ${!prefix*}:
+// one value for each element, key, or matching variable name.
 struct ArrayFields {
     std::string name;
     bool keys = false;
     bool star = false;
     std::string_view operation;
+    bool prefix_names = false;
 };
 
 std::optional<ArrayFields> array_fields(std::string_view text) {
@@ -2839,9 +2985,16 @@ std::optional<ArrayFields> array_fields(std::string_view text) {
     }
     std::string_view expr = parameter_name(text);
     if (expr.size() > 1 && (expr.front() == '@' || expr.front() == '*') &&
-        std::string_view(":/#%").find(expr[1]) != std::string_view::npos) {
+        std::string_view(":/#%^,@").find(expr[1]) != std::string_view::npos) {
         return ArrayFields{std::string(expr.substr(0, 1)), false, expr.front() == '*',
-                           expr.substr(1)};
+                           expr.substr(1), false};
+    }
+    if (expr.size() >= 3 && expr.front() == '!' && (expr.back() == '@' || expr.back() == '*') &&
+        expr.find('[') == std::string_view::npos) {
+        const std::string_view prefix = expr.substr(1, expr.size() - 2);
+        if (is_valid_identifier(prefix)) {
+            return ArrayFields{std::string(prefix), false, expr.back() == '*', {}, true};
+        }
     }
     const bool keys = !expr.empty() && expr.front() == '!';
     if (keys) {
@@ -2855,7 +3008,7 @@ std::optional<ArrayFields> array_fields(std::string_view text) {
     const auto operation = expr.substr(bracket + 3);
     const auto symbol = operation.substr(operation.substr(0, 1) == ":" ? 1 : 0, 1);
     if (!operation.empty() &&
-        (keys || std::string_view(":+-/#%").find(operation.front()) == std::string_view::npos ||
+        (keys || std::string_view(":+-/#%^,@").find(operation.front()) == std::string_view::npos ||
          (operation.front() == ':' && symbol == "?"))) {
         return std::nullopt;
     }
@@ -2863,7 +3016,31 @@ std::optional<ArrayFields> array_fields(std::string_view text) {
     if (!is_valid_identifier(name)) {
         return std::nullopt;
     }
-    return ArrayFields{name, keys, expr[bracket + 1] == '*', operation};
+    return ArrayFields{name, keys, expr[bracket + 1] == '*', operation, false};
+}
+
+std::optional<ArrayFields> nameref_array_fields(const VariableManager& variables,
+                                                std::string_view name) {
+    if (config::is_posix_mode() || !is_valid_identifier(name)) {
+        return std::nullopt;
+    }
+    const std::string name_str(name);
+    if (!variables.is_nameref(name_str)) {
+        return std::nullopt;
+    }
+    const std::string resolved = variables.resolve_nameref_reference(name_str);
+    if (resolved.size() < 4) {
+        return std::nullopt;
+    }
+    const std::string_view tail(resolved.data() + resolved.size() - 3, 3);
+    if (tail != "[@]" && tail != "[*]") {
+        return std::nullopt;
+    }
+    const std::string base = resolved.substr(0, resolved.size() - 3);
+    if (!is_valid_identifier(base)) {
+        return std::nullopt;
+    }
+    return ArrayFields{base, false, tail[1] == '*', {}, false};
 }
 
 bool is_array_transform(std::string_view operation) {
@@ -2872,6 +3049,18 @@ bool is_array_transform(std::string_view operation) {
 }
 
 std::vector<std::string> array_values(const VariableManager& variables, const ArrayFields& array) {
+    if (array.prefix_names) {
+        std::vector<std::string> matches;
+        for (const auto& candidate : variables.get_variable_names()) {
+            if (candidate.rfind(array.name, 0) == 0 && cjsh_env::is_valid_env_name(candidate) &&
+                (variables.variable_is_set(candidate) || variables.is_indexed_array(candidate) ||
+                 variables.is_associative_array(candidate))) {
+                matches.push_back(candidate);
+            }
+        }
+        std::sort(matches.begin(), matches.end());
+        return matches;
+    }
     if (array.name == "@" || array.name == "*") {
         return flags::get_positional_parameters();
     }
@@ -2897,7 +3086,26 @@ size_t parameter_operator_offset(std::string_view text) {
     if (auto array = array_fields(text); array && !array->operation.empty()) {
         return expr.size() - array->operation.size();
     }
-    const size_t end = expr.find_first_of(":/^,");
+    if (expr.size() > 1 && expr[0] == '!') {
+        size_t ref_end = 1;
+        if (is_valid_identifier_start(expr[ref_end])) {
+            while (ref_end < expr.size() && is_valid_identifier_char(expr[ref_end])) {
+                ++ref_end;
+            }
+        } else if (std::isdigit(static_cast<unsigned char>(expr[ref_end])) != 0) {
+            while (ref_end < expr.size() &&
+                   std::isdigit(static_cast<unsigned char>(expr[ref_end])) != 0) {
+                ++ref_end;
+            }
+        } else {
+            ++ref_end;
+        }
+        if (ref_end < expr.size() &&
+            std::string_view(":#%/^,-=?+@").find(expr[ref_end]) != std::string_view::npos) {
+            return ref_end;
+        }
+    }
+    const size_t end = expr.find_first_of(":/^,@");
     if (end != std::string_view::npos &&
         (is_plain_parameter(expr.substr(0, end)) || expr.substr(0, end) == "@")) {
         return end;
@@ -3016,27 +3224,18 @@ bool process_substitution(const syntax::Word& word) {
            word.parts.front().kind == syntax::WordPartKind::ProcessSubstitution;
 }
 
-// bash always sets these variables. cjsh does not set them yet, and before C4
-// set -u did not report them in native mode.
+// Built-in dynamic variables that are always set even under set -u.
 bool is_bash_dynamic_variable(std::string_view name) {
-    if (name.size() < 3 || name.size() > 7) {
+    if (name.size() < 4 || name.size() > 6) {
         return false;
     }
     switch (name[0]) {
         case 'P':
             return name == "PPID";
         case 'R':
-            return name == "RANDOM";
+            return config::is_bash_mode() && name == "RANDOM";
         case 'L':
             return name == "LINENO";
-        case 'S':
-            return name == "SECONDS";
-        case 'U':
-            return name == "UID";
-        case 'E':
-            return name == "EUID";
-        case 'B':
-            return name == "BASHPID";
         case 'O':
             return name == "OPTIND";
         default:
@@ -3258,7 +3457,14 @@ std::string ShellScriptInterpreter::expand_tree_parameter(
                         const std::string name(var_view);
                         const auto lookup = variable_manager.find_plain_scalar_ptr(name);
                         if (lookup.resolved) {
-                            if (lookup.value == nullptr || lookup.value->empty()) {
+                            if (lookup.value == nullptr) {
+                                if (shell && shell->get_shell_option(ShellOption::Nounset)) {
+                                    throw std::runtime_error("parameter expansion error: " + name +
+                                                             ": parameter not set");
+                                }
+                                return {};
+                            }
+                            if (lookup.value->empty()) {
                                 return {};
                             }
                             const std::string& val = *lookup.value;
@@ -3567,6 +3773,103 @@ bool inline_safe_quoted_text(std::string_view text) {
 }
 
 }  // namespace
+
+bool ShellScriptInterpreter::try_input_redirection_substitution(const syntax::List& body,
+                                                                std::string_view source,
+                                                                std::string& output, int& status) {
+    if (config::is_posix_mode() || body.items.size() != 1 ||
+        shell->get_shell_option(ShellOption::Noexec)) {
+        return false;
+    }
+    const auto& item = body.items.front();
+    if (item.background || item.and_or.pipelines.size() != 1) {
+        return false;
+    }
+    const auto& pipeline = item.and_or.pipelines.front();
+    if (pipeline.negated || pipeline.timed || pipeline.commands.size() != 1 ||
+        pipeline.auto_background != syntax::AutoBackground::None) {
+        return false;
+    }
+    const auto& command = pipeline.commands.front();
+    if (command.kind != syntax::CommandKind::Simple || !command.words.empty() ||
+        !command.assignments.empty() || command.redirections.size() != 1) {
+        return false;
+    }
+    const auto& redir = command.redirections.front();
+    if (redir.op != "<" || redir.fd > 0 || redir.here_document || !redir.fd_variable.empty()) {
+        return false;
+    }
+
+    if (process_substitution(redir.target)) {
+        const auto& proc_part = redir.target.parts.front();
+        const auto* proc_sub = std::get_if<syntax::WordPart::Substitution>(&proc_part.payload);
+        if (!proc_sub || !proc_sub->body) {
+            return false;
+        }
+        const size_t active_line = ActiveLineScope::line_at(source, proc_part.span.begin);
+        auto captured = exec_utils::execute_with_stdout_capture(
+            [&] {
+                runtime_aliases = true;
+                shell->set_shell_option(ShellOption::Verbose, false);
+                subshell_tail_exec_allowed_ = true;
+                const int rc = execute_tree_list(*proc_sub->body, source, proc_part.span.begin,
+                                                 active_line ? active_line - 1 : 0, true);
+                subshell_tail_exec_allowed_ = false;
+                std::cout.flush();
+                std::cerr.flush();
+                std::clog.flush();
+                (void)std::fflush(nullptr);
+                return read_exit_code_or(rc);
+            },
+            false);
+        output = std::move(captured.output);
+        status = 0;
+        return true;
+    }
+
+    std::string path;
+    if (const auto tilde = tilde_prefix(redir.target, source); tilde) {
+        syntax::Word rest = word_after_tilde_prefix(redir.target, *tilde);
+        const auto home = tilde_home(tilde->text);
+        path = home ? *home + expand_match_word(rest, source, false)
+                    : expand_match_word(redir.target, source, false);
+    } else {
+        path = expand_match_word(redir.target, source, false);
+    }
+    if (parameter_expansion_failed()) {
+        status = 1;
+        return true;
+    }
+
+    const int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0) {
+        print_error_errno({ErrorType::FILE_NOT_FOUND, "", path, {}});
+        output.clear();
+        status = 1;
+        return true;
+    }
+    output.clear();
+    char buf[8192];
+    for (;;) {
+        const ssize_t nread = read(fd, buf, sizeof(buf));
+        if (nread < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            print_error_errno({ErrorType::RUNTIME_ERROR, "", path, {}});
+            cjsh_filesystem::safe_close(fd);
+            status = 1;
+            return true;
+        }
+        if (nread == 0) {
+            break;
+        }
+        output.append(buf, static_cast<size_t>(nread));
+    }
+    cjsh_filesystem::safe_close(fd);
+    status = 0;
+    return true;
+}
 
 // Run echo or printf in the shell when a fork cannot change the result. This path accepts only
 // literal words, quoted "$name", and simple unquoted $name without IFS or glob bytes, with at
@@ -4192,10 +4495,14 @@ bool ShellScriptInterpreter::expand_value_part(const syntax::WordPart& part,
             const size_t body_begin = backquote ? 0 : part.span.begin;
             const size_t active_line = ActiveLineScope::line_at(source, part.span.begin);
             exec_utils::CommandOutput captured{"", -1, false, ""};
-            if (!backquote && (try_inline_substitution(*substitution->body, body_source,
-                                                       captured.output, captured.exit_code) ||
-                               try_spawn_substitution(*substitution->body, body_source,
-                                                      captured.output, captured.exit_code))) {
+            if (try_input_redirection_substitution(*substitution->body, body_source,
+                                                   captured.output, captured.exit_code)) {
+                captured.success = true;
+            } else if (!backquote &&
+                       (try_inline_substitution(*substitution->body, body_source, captured.output,
+                                                captured.exit_code) ||
+                        try_spawn_substitution(*substitution->body, body_source, captured.output,
+                                               captured.exit_code))) {
                 captured.success = true;
             } else {
                 captured = exec_utils::execute_with_stdout_capture(
@@ -4385,7 +4692,8 @@ static bool word_part_has_expansion(const syntax::WordPart& part) {
 
 std::optional<int> ShellScriptInterpreter::try_tree_assignments(const syntax::Command& command,
                                                                 std::string_view source,
-                                                                bool redirections_applied) try {
+                                                                bool redirections_applied,
+                                                                int default_status) try {
     if (command.kind != syntax::CommandKind::Simple || command.assignments.empty() ||
         !command.words.empty() || (!command.redirections.empty() && !redirections_applied)) {
         return std::nullopt;
@@ -4398,6 +4706,7 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(const syntax::Co
         check_expansion_signals();
         return values;
     };
+    const bool xtrace_enabled = shell && shell->get_shell_option(ShellOption::Xtrace);
     for (const auto& word : command.assignments) {
         const auto& parts = word.parts;
         if (!config::is_posix_mode() &&
@@ -4419,7 +4728,7 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(const syntax::Co
                 })) {
                 return std::nullopt;
             }
-            if (command.assignments.size() == 1) {
+            if (command.assignments.size() == 1 && !xtrace_enabled && default_status == 0) {
                 pending_assignment_exit_status.reset();
                 return set_last_status(
                     assign_array_values(name, expand_array(parts.back()), append));
@@ -4434,7 +4743,7 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(const syntax::Co
     }
     // One NAME=value whose name is plain literal text runs without the general setup.
     // name="$name..." keeps the general path, which appends in place.
-    if (command.assignments.size() == 1) {
+    if (command.assignments.size() == 1 && !xtrace_enabled) {
         const syntax::Word& word = command.assignments.front();
         const auto literal = source.substr(word.span.begin, word.span.end - word.span.begin);
         const size_t equals = literal.find('=');
@@ -4489,7 +4798,7 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(const syntax::Co
                         return set_last_status(
                             handle_env_assignment({name + "=" + std::to_string(numeric_value)}));
                     }
-                    return set_last_status(substitution_status.value_or(0));
+                    return set_last_status(substitution_status.value_or(default_status));
                 }
                 pending_assignment_exit_status.reset();
                 std::string value;
@@ -4508,7 +4817,7 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(const syntax::Co
                     !variable_manager.assign_variable(name, value, false)) {
                     return set_last_status(handle_env_assignment({name + "=" + value}));
                 }
-                return set_last_status(substitution_status.value_or(0));
+                return set_last_status(substitution_status.value_or(default_status));
             }
         }
     }
@@ -4517,9 +4826,58 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(const syntax::Co
     std::vector<bool> append_targets;
     std::vector<bool> dynamic_targets;
     bool extended_target = false;
+    auto find_assignment_equals = [](std::string_view text, bool allow_indexed) -> size_t {
+        if (text.empty() || !is_valid_identifier_start(text[0])) {
+            return text.find('=');
+        }
+        size_t idx = 1;
+        while (idx < text.size() && is_valid_identifier_char(text[idx])) {
+            ++idx;
+        }
+        if (allow_indexed && idx < text.size() && text[idx] == '[') {
+            int depth = 0;
+            char quote = '\0';
+            while (idx < text.size()) {
+                const char ch = text[idx];
+                if (ch == '\\' && quote != '\'' && idx + 1 < text.size()) {
+                    idx += 2;
+                    continue;
+                }
+                if (quote != '\0') {
+                    if (ch == quote) {
+                        quote = '\0';
+                    }
+                    ++idx;
+                    continue;
+                }
+                if (ch == '\'' || ch == '"') {
+                    quote = ch;
+                    ++idx;
+                    continue;
+                }
+                if (ch == '[') {
+                    ++depth;
+                } else if (ch == ']') {
+                    --depth;
+                    if (depth == 0) {
+                        ++idx;
+                        break;
+                    }
+                }
+                ++idx;
+            }
+        }
+        if (allow_indexed && idx < text.size() && text[idx] == '+') {
+            ++idx;
+        }
+        if (idx < text.size() && text[idx] == '=') {
+            return idx;
+        }
+        return text.find('=');
+    };
     for (const auto& word : command.assignments) {
         const auto literal = source.substr(word.span.begin, word.span.end - word.span.begin);
-        const size_t equals = literal.find('=');
+        const size_t equals = find_assignment_equals(literal, !config::is_posix_mode());
         if (equals == std::string_view::npos || !equals) {
             return std::nullopt;
         }
@@ -4612,13 +4970,37 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(const syntax::Co
             if (!variable_manager.append_to_variable(name, suffix)) {
                 return set_last_status(1);
             }
-            const int status = pending_assignment_exit_status.value_or(0);
+            if (shell && shell->get_shell_option(ShellOption::Xtrace)) {
+                const std::string new_value = variable_manager.get_variable_value(name);
+                const bool quote_rhs =
+                    !new_value.empty() &&
+                    std::any_of(new_value.begin(), new_value.end(), [](unsigned char ch) {
+                        return std::isalnum(ch) == 0 &&
+                               std::string_view("_@%+=:,./-").find(static_cast<char>(ch)) ==
+                                   std::string_view::npos;
+                    });
+                std::cerr << prompt::render_trace_prompt() << name << '='
+                          << (quote_rhs ? cjsh_env::quote_shell_value(new_value) : new_value)
+                          << '\n';
+            }
+            const int status = pending_assignment_exit_status.value_or(default_status);
             pending_assignment_exit_status.reset();
             return set_last_status(status);
         }
     }
     // Each assignment expands and takes effect before the next one, as POSIX and
     // bash 5.3 do: x=a y=$x sets y to a.
+    const auto trace_xtrace_value = [](const std::string& val) -> std::string {
+        if (val.empty()) {
+            return {};
+        }
+        const bool needs_quote = std::any_of(val.begin(), val.end(), [](unsigned char ch) {
+            return std::isalnum(ch) == 0 &&
+                   std::string_view("_@%+=:,./-").find(static_cast<char>(ch)) ==
+                       std::string_view::npos;
+        });
+        return needs_quote ? cjsh_env::quote_shell_value(val) : val;
+    };
     std::optional<int> substitution_status;
     for (size_t i = 0; i < assignments.size(); ++i) {
         const syntax::Word& word = command.assignments[i];
@@ -4650,12 +5032,24 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(const syntax::Co
             if (pending_assignment_exit_status) {
                 substitution_status = std::exchange(pending_assignment_exit_status, std::nullopt);
             }
+            if (xtrace_enabled) {
+                std::string trace_line = normalized_target + (append ? "+=(" : "=(");
+                for (size_t idx = 0; idx < values.size(); ++idx) {
+                    if (idx > 0) {
+                        trace_line.push_back(' ');
+                    }
+                    trace_line += trace_xtrace_value(values[idx]);
+                }
+                trace_line.push_back(')');
+                std::cerr << prompt::render_trace_prompt() << trace_line << '\n';
+            }
             const int status = assign_array_values(normalized_target, values, append);
             if (status != 0) {
                 return set_last_status(status);
             }
             continue;
         }
+        const size_t rhs_start = assignments[i].size();
         if (!expand_word_value(word, source, value_offsets[i], assignments[i]) ||
             parameter_expansion_failed()) {
             return set_last_status(1);
@@ -4675,17 +5069,21 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(const syntax::Co
                          {}});
             return set_last_status(cjsh_env::posix_error_exit(2));
         }
+        const std::string rhs_value = assignments[i].substr(rhs_start);
+        if (xtrace_enabled) {
+            std::cerr << prompt::render_trace_prompt() << normalized_target << (append ? "+=" : "=")
+                      << trace_xtrace_value(rhs_value) << '\n';
+        }
         // A readonly target, or a nameref to one, reports its error and ends the command.
         if (readonly_manager_is(name) ||
             readonly_manager_is(variable_manager.write_target_name(normalized_target))) {
             return set_last_status(handle_env_assignment({assignments[i]}));
         }
-        if (!variable_manager.assign_variable(
-                normalized_target, assignments[i].substr(assignments[i].find('=') + 1), append)) {
+        if (!variable_manager.assign_variable(normalized_target, rhs_value, append)) {
             return set_last_status(handle_env_assignment({assignments[i]}));
         }
     }
-    return set_last_status(substitution_status.value_or(0));
+    return set_last_status(substitution_status.value_or(default_status));
 } catch (const std::runtime_error& error) {
     // The expansion stops at a signal or an expansion error with an exception.
     return set_last_status(handle_runtime_exception(error));
@@ -4888,7 +5286,8 @@ bool literal_brace_word(const syntax::Word& word, std::string_view source) {
         return false;
     }
     const auto text = source.substr(word.span.begin, word.span.end - word.span.begin);
-    if (text.empty() || text.front() == '~' || text.find(kQuoteMarker) != std::string_view::npos) {
+    if (text.empty() || text.find('~') != std::string_view::npos ||
+        text.find(kQuoteMarker) != std::string_view::npos) {
         return false;
     }
     bool has_brace = false;
@@ -4923,55 +5322,43 @@ struct BraceRange {
 };
 
 std::optional<BraceChoices> mixed_brace_choices(const syntax::Word& word, std::string_view source) {
-    if (config::is_posix_mode() || word.parts.size() < 2 || source[word.span.begin] == '~' ||
-        !shell->get_shell_option(ShellOption::BraceExpand)) {
+    if (config::is_posix_mode() || word.parts.empty() ||
+        !shell->get_shell_option(ShellOption::BraceExpand) || literal_brace_word(word, source)) {
         return std::nullopt;
     }
+    std::vector<BraceChoices> stack;
+    std::optional<BraceChoices> selected;
     for (const auto& part : word.parts) {
-        if (part.kind != syntax::WordPartKind::Literal &&
-            part.kind != syntax::WordPartKind::Escape &&
-            part.kind != syntax::WordPartKind::Parameter &&
-            part.kind != syntax::WordPartKind::Arithmetic &&
-            part.kind != syntax::WordPartKind::CommandSubstitution) {
-            return std::nullopt;
-        }
-    }
-    BraceChoices choices{};
-    size_t depth = 0;
-    for (const auto& part : word.parts) {
-        if (part.kind != syntax::WordPartKind::Literal) {
+        if (part.kind != syntax::WordPartKind::Literal || !part.generated_text().empty()) {
             continue;
         }
         for (size_t i = part.span.begin; i < part.span.end; ++i) {
             if (source[i] == '{') {
-                if (depth++ == 0) {
-                    choices.open = i;
-                    choices.commas.clear();
+                stack.push_back(BraceChoices{i, 0, {}});
+            } else if (!stack.empty()) {
+                if (source[i] == ',') {
+                    stack.back().commas.push_back(i);
+                } else if (source[i] == '}') {
+                    BraceChoices finished = std::move(stack.back());
+                    stack.pop_back();
+                    if (!finished.commas.empty() && (!selected || finished.open < selected->open)) {
+                        finished.close = i;
+                        selected = std::move(finished);
+                    }
+                    if (stack.empty() && selected) {
+                        return selected;
+                    }
                 }
-            } else if (source[i] == ',' && depth == 1) {
-                choices.commas.push_back(i);
-            } else if (source[i] == '}' && depth && --depth == 0 && !choices.commas.empty()) {
-                choices.close = i;
-                return choices;
             }
         }
     }
-    return std::nullopt;
+    return selected;
 }
 
 std::optional<BraceRange> mixed_brace_range(const syntax::Word& word, std::string_view source) {
-    if (config::is_posix_mode() || word.parts.size() < 2 || source[word.span.begin] == '~' ||
-        !shell->get_shell_option(ShellOption::BraceExpand)) {
+    if (config::is_posix_mode() || word.parts.empty() ||
+        !shell->get_shell_option(ShellOption::BraceExpand) || literal_brace_word(word, source)) {
         return std::nullopt;
-    }
-    for (const auto& part : word.parts) {
-        if (part.kind != syntax::WordPartKind::Literal &&
-            part.kind != syntax::WordPartKind::Escape &&
-            part.kind != syntax::WordPartKind::Parameter &&
-            part.kind != syntax::WordPartKind::Arithmetic &&
-            part.kind != syntax::WordPartKind::CommandSubstitution) {
-            return std::nullopt;
-        }
     }
     ExpansionEngine engine(shell.get());
     std::vector<size_t> opens;
@@ -5077,10 +5464,26 @@ size_t operand_prefix(const syntax::Word& word, std::string_view source) {
     }
     if (i < text.size() && text[i] == '[') {
         int depth = 0;
+        char quote = '\0';
         for (; i < text.size(); ++i) {
-            if (text[i] == '[') {
+            const char ch = text[i];
+            if (ch == '\\' && quote != '\'' && i + 1 < text.size()) {
+                ++i;
+                continue;
+            }
+            if (quote != '\0') {
+                if (ch == quote) {
+                    quote = '\0';
+                }
+                continue;
+            }
+            if (ch == '\'' || ch == '"') {
+                quote = ch;
+                continue;
+            }
+            if (ch == '[') {
                 ++depth;
-            } else if (text[i] == ']' && --depth == 0) {
+            } else if (ch == ']' && --depth == 0) {
                 break;
             }
         }
@@ -5196,9 +5599,11 @@ void ShellScriptInterpreter::expand_word_fields(const syntax::Word& word, std::s
                         out.push_back(*lookup.value);
                         return;
                     }
-                    check_parameter_set(name);
-                    out.push_back(expand_parameter_expression(var_name));
-                    return;
+                    if (!nameref_array_fields(variable_manager, name)) {
+                        check_parameter_set(name);
+                        out.push_back(expand_parameter_expression(var_name));
+                        return;
+                    }
                 }
             }
         }
@@ -5208,7 +5613,8 @@ void ShellScriptInterpreter::expand_word_fields(const syntax::Word& word, std::s
             text.size() > 1 && text.front() == '$' && text.find('\\') == std::string_view::npos &&
             parameter_open_brace(text) == std::string_view::npos) {
             const std::string_view name = text.substr(1);
-            if (is_valid_identifier(name) && !is_bash_dynamic_variable(name)) {
+            if (is_valid_identifier(name) && !is_bash_dynamic_variable(name) &&
+                !nameref_array_fields(variable_manager, name)) {
                 static constexpr auto kExpandFlags = [] {
                     std::array<std::uint8_t, 256> flags{};
                     flags[static_cast<unsigned char>('*')] = 1U;
@@ -5312,7 +5718,6 @@ void ShellScriptInterpreter::expand_word_fields(const syntax::Word& word, std::s
     if (range && (!choices || range->open < choices->open)) {
         for (const auto& value : range->values) {
             syntax::Word selected;
-            selected.span = word.span;
             append_word_range(selected, word, word.span.begin, range->open);
             syntax::WordPart generated;
             generated.kind = syntax::WordPartKind::Literal;
@@ -5320,6 +5725,9 @@ void ShellScriptInterpreter::expand_word_fields(const syntax::Word& word, std::s
             generated.payload = value;
             selected.parts.push_back(std::move(generated));
             append_word_range(selected, word, range->close + 1, word.span.end);
+            selected.span = selected.parts.empty() ? syntax::Span{word.span.begin, word.span.begin}
+                                                   : syntax::Span{selected.parts.front().span.begin,
+                                                                  selected.parts.back().span.end};
             expand_word_fields(selected, source, out, substitutions);
         }
         return;
@@ -5330,10 +5738,12 @@ void ShellScriptInterpreter::expand_word_fields(const syntax::Word& word, std::s
         commas.push_back(choices->close);
         for (const size_t end : commas) {
             syntax::Word selected;
-            selected.span = word.span;
             append_word_range(selected, word, word.span.begin, choices->open);
             append_word_range(selected, word, start, end);
             append_word_range(selected, word, choices->close + 1, word.span.end);
+            selected.span = selected.parts.empty() ? syntax::Span{word.span.begin, word.span.begin}
+                                                   : syntax::Span{selected.parts.front().span.begin,
+                                                                  selected.parts.back().span.end};
             expand_word_fields(selected, source, out, substitutions);
             start = end + 1;
         }
@@ -5420,18 +5830,22 @@ void ShellScriptInterpreter::expand_word_fields(const syntax::Word& word, std::s
             case syntax::WordPartKind::DoubleQuoted: {
                 // "$@" alone gives no field without positional parameters.
                 const auto& children = part.parts();
-                const auto only_text =
-                    children.size() == 1
-                        ? source.substr(children.front().span.begin,
-                                        children.front().span.end - children.front().span.begin)
-                        : std::string_view{};
-                const auto only_array = array_fields(only_text);
-                const bool only_all =
-                    children.size() == 1 &&
-                    children.front().kind == syntax::WordPartKind::Parameter &&
-                    children.front().span.begin == part.span.begin + 1 &&
-                    children.front().span.end + 1 == part.span.end &&
-                    (parameter_name(only_text) == "@" || (only_array && !only_array->star));
+                const bool only_param = children.size() == 1 &&
+                                        children.front().kind == syntax::WordPartKind::Parameter &&
+                                        children.front().span.begin == part.span.begin + 1 &&
+                                        children.front().span.end + 1 == part.span.end;
+                bool only_all = false;
+                if (only_param) {
+                    const auto only_text =
+                        source.substr(children.front().span.begin,
+                                      children.front().span.end - children.front().span.begin);
+                    const auto only_param_name = parameter_name(only_text);
+                    auto only_array = array_fields(only_text);
+                    if (!only_array) {
+                        only_array = nameref_array_fields(variable_manager, only_param_name);
+                    }
+                    only_all = only_param_name == "@" || (only_array && !only_array->star);
+                }
                 if (!only_all) {
                     fields.mark_started();
                 }
@@ -5494,7 +5908,10 @@ void ShellScriptInterpreter::expand_word_fields(const syntax::Word& word, std::s
                         }
                     }
                 };
-                const auto array = array_fields(logical_text);
+                auto array = array_fields(logical_text);
+                if (!array) {
+                    array = nameref_array_fields(variable_manager, name);
+                }
                 if (name == "@" || name == "*" || array) {
                     auto values = array ? array_values(variable_manager, *array)
                                         : flags::get_positional_parameters();
@@ -5693,10 +6110,39 @@ void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
         prepared.args.push_back(std::move(value));
     };
     prepared.args.reserve(command.assignments.size() + command.words.size());
-    for (const auto& word : command.assignments) {
-        const auto text = source.substr(word.span.begin, word.span.end - word.span.begin);
-        const size_t equals = text.find('=');
-        emit_assignment(word, equals == std::string_view::npos ? 0 : equals + 1);
+    {
+        struct TempPrefixAssignmentGuard {
+            VariableManager& manager;
+            std::vector<VariableManager::TempScalarSnapshot> snapshots;
+            ~TempPrefixAssignmentGuard() {
+                for (auto it = snapshots.rbegin(); it != snapshots.rend(); ++it) {
+                    manager.restore_temporary_scalar(*it);
+                }
+            }
+        } prefix_guard{variable_manager, {}};
+
+        for (size_t idx = 0; idx < command.assignments.size(); ++idx) {
+            const auto& word = command.assignments[idx];
+            const size_t prefix = operand_prefix(word, source);
+            if (prefix > 0) {
+                emit_assignment(word, prefix);
+            } else {
+                const auto text = source.substr(word.span.begin, word.span.end - word.span.begin);
+                const size_t equals = text.find('=');
+                emit_assignment(word, equals == std::string_view::npos ? 0 : equals + 1);
+            }
+            if (idx + 1 < command.assignments.size() && !prepared.args.empty()) {
+                const std::string& expanded = prepared.args.back();
+                const size_t eq = expanded.find('=');
+                if (eq != std::string::npos) {
+                    const std::string name = expanded.substr(0, eq);
+                    if (is_valid_identifier(name) && !readonly_manager_is_declared(name)) {
+                        prefix_guard.snapshots.push_back(
+                            variable_manager.bind_temporary_scalar(name, expanded.substr(eq + 1)));
+                    }
+                }
+            }
+        }
     }
     const size_t first = prepared.args.size();
     prepared.assignment_word_count = first;
@@ -5754,11 +6200,15 @@ int ShellScriptInterpreter::run_tree_node(const TreeNode& node) {
                                  node.assignment_command)});
                 return set_last_status(exit_command_not_found);
             }
-            if (const auto status = try_tree_assignments(*node.command, node.source, true)) {
+            if (const auto status = try_tree_assignments(*node.command, node.source, true,
+                                                         node.empty_command_status)) {
                 return *status;
             }
             Command prepared;
             expand_arguments(*node.command, node.source, prepared);
+            prepared.empty_command_status =
+                std::exchange(pending_assignment_exit_status, std::nullopt)
+                    .value_or(node.empty_command_status);
             return set_last_status(dispatch_arguments(std::move(prepared)));
         }
         if (node.pipeline_size > 1) {
@@ -5767,10 +6217,12 @@ int ShellScriptInterpreter::run_tree_node(const TreeNode& node) {
             print_error({ErrorType::INVALID_ARGUMENT, "", message, {}});
             return set_last_status(1);
         }
-        return set_last_status(0);
+        return set_last_status(node.empty_command_status);
     }
+    compound_header_failed_ = false;
     int status = execute_compound(*node.command, node.source, node.line);
-    tree_status_exempt = body_checks_status(node.command->kind);
+    tree_status_exempt =
+        body_checks_status(node.command->kind) && !std::exchange(compound_header_failed_, false);
     // Errexit in the body stops the input of the block that runs this command.
     if (input_stop_depth == block_depth() + 1) {
         status = stop_input(status);

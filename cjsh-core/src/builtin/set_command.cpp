@@ -78,9 +78,13 @@ void print_option_status(Shell* shell, bool reusable = false) {
         std::cout << pad_option_name(opt.name) << '\t'
                   << (shell->get_shell_option(opt.option) ? "on" : "off") << '\n';
     }
-    if (config::shell_dialect() == config::ShellDialect::Cjsh && !reusable) {
-        std::cout << pad_option_name("errexit_severity") << '\t' << shell->get_errexit_severity()
-                  << '\n';
+    if (config::shell_dialect() == config::ShellDialect::Cjsh) {
+        if (reusable) {
+            std::cout << "set -o errexit_severity=" << shell->get_errexit_severity() << '\n';
+        } else {
+            std::cout << pad_option_name("errexit_severity") << '\t'
+                      << shell->get_errexit_severity() << '\n';
+        }
     }
 }
 
@@ -193,28 +197,33 @@ bool option_is_non_posix(ShellOption option) {
 
 int set_command(const std::vector<std::string>& args, Shell* shell) {
     if (builtin_handle_help(
-            args, {"Usage: set [-+eCunxvfnam] [-o option] [--] [ARG ...]",
+            args, {"Usage: set [-+abBCEefhHmnuvx] [-+o [option]] [--|-] [ARG ...]",
                    "Set or unset shell options and positional parameters.",
                    "",
                    "Options:",
-                   "  -e              Exit on error (errexit)",
-                   "  -C              Prevent file overwriting (noclobber)",
-                   "  -u              Treat unset variables as error (nounset)",
-                   "  -x              Print commands before execution (xtrace)",
-                   "  -v              Print input lines as they are read (verbose)",
-                   "  -n              Read but don't execute commands (noexec)",
-                   "  -f              Disable pathname expansion (noglob)",
                    "  -a              Auto-export modified variables (allexport)",
-                   "  -m              Enable job-control monitor mode",
-                   "  -E              Functions and subshells inherit the ERR trap (errtrace)",
-                   "  -o option       Set option by name (pipefail, noclobber, etc.)",
-                   "                  Use shopt for globstar, huponexit, and extglob",
-                   "                  pipefail makes pipelines return the last non-zero status",
-                   "  +<option>       Unset the specified option",
-                   "  --              End options; remaining args set $1, $2, etc.",
+                   "  -b              Report background job status immediately (notify)",
+                   "  -B              Enable brace expansion (braceexpand)",
+                   "  -C              Prevent file overwriting (noclobber)",
+                   "  -E              Inherit the ERR trap in functions and subshells (errtrace)",
+                   "  -e              Exit on error (errexit)",
+                   "  -f              Disable pathname expansion (noglob)",
+                   "  -h              Cache command locations during lookup (hashall)",
+                   "  -H              Enable ! style history expansion (histexpand)",
+                   "  -m              Enable job-control monitor mode (monitor)",
+                   "  -n              Read commands without executing them (noexec)",
+                   "  -u              Treat unset variables as errors (nounset)",
+                   "  -v              Print shell input lines as they are read (verbose)",
+                   "  -x              Print commands before execution (xtrace)",
+                   "  -o [option]     Enable option by name (or list current settings)",
+                   "  +o [option]     Disable option by name (or print reusable commands)",
+                   "                  Named options include pipefail, ignoreeof, nolog, vi, emacs",
+                   "                  Use shopt for globstar, huponexit, extglob, and glob options",
+                   "  +<option>       Disable the specified short option",
+                   "  -               Disable -x and -v, then set positional parameters if given",
+                   "  --              End options, then set positional parameters $1, $2, ...",
                    "",
-                   "With no arguments, print all environment variables.",
-                   "Use 'set -o' to list current option settings.",
+                   "With no arguments, print all shell variables in reusable format.",
                    "",
                    "Special options:",
                    "  --errexit-severity=LEVEL  Set errexit sensitivity level"})) {
@@ -226,22 +235,32 @@ int set_command(const std::vector<std::string>& args, Shell* shell) {
     }
 
     if (args.size() == 1) {
-        if (config::is_posix_mode()) {
-            auto& manager = shell->get_interpreter()->get_variable_manager();
-            auto names = manager.get_variable_names();
-            std::sort(names.begin(), names.end());
-            for (const auto& name : names) {
-                if (!cjsh_env::is_valid_env_name(name)) {
-                    continue;
-                }
-                std::cout << name << '='
-                          << cjsh_env::quote_shell_value(manager.get_variable_value(name)) << '\n';
+        auto& manager = shell->get_interpreter()->get_variable_manager();
+        auto names = manager.get_variable_names();
+        std::sort(names.begin(), names.end());
+        for (const auto& name : names) {
+            if (!cjsh_env::is_valid_env_name(name)) {
+                continue;
             }
-            return 0;
-        }
-        extern char** environ;
-        for (char** env = environ; *env != nullptr; ++env) {
-            std::cout << *env << '\n';
+            if (!config::is_posix_mode() &&
+                (manager.is_indexed_array(name) || manager.is_associative_array(name))) {
+                const auto entries = manager.get_array_entries(name);
+                std::cout << name << "=(";
+                for (size_t idx = 0; idx < entries.size(); ++idx) {
+                    if (idx > 0) {
+                        std::cout << ' ';
+                    }
+                    std::cout << '[' << entries[idx].first
+                              << "]=" << cjsh_env::quote_shell_value(entries[idx].second);
+                }
+                std::cout << ")\n";
+                continue;
+            }
+            if (!manager.variable_is_set(name)) {
+                continue;
+            }
+            std::cout << name << '='
+                      << cjsh_env::quote_shell_value(manager.get_variable_value(name)) << '\n';
         }
         return 0;
     }
@@ -322,6 +341,10 @@ int set_command(const std::vector<std::string>& args, Shell* shell) {
                 positional_specified = i + 1 < args.size();
                 continue;
             }
+            // A lone '+' is ignored as an empty option flag (POSIX/Bash/Dash).
+            if (arg == "+") {
+                continue;
+            }
 
             if (config::is_posix_mode() && (arg.rfind("--errexit-severity", 0) == 0 ||
                                             arg.rfind("--errexit_severity", 0) == 0)) {
@@ -356,7 +379,7 @@ int set_command(const std::vector<std::string>& args, Shell* shell) {
                         }
                     } else if (i + 1 >= args.size()) {
                         apply_changes();
-                        print_option_status(shell, config::is_posix_mode() && !enable);
+                        print_option_status(shell, !enable);
                         return 0;
                     } else {
                         ++i;

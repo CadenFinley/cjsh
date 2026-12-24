@@ -94,8 +94,12 @@ run_expect_output "escaped brace delimiters stay literal beside expansions" \
     'v=x; echo \{1..3\}$v' \
     '{1..3}x'
 
-run_expect_output "quoted suffix keeps established mixed range behavior" \
+run_expect_output "unquoted brace range expands beside a quoted suffix" \
     'v=x; echo {1..3}"$v"' \
+    '1x 2x 3x'
+
+run_expect_output "quoted brace range stays literal beside a quoted suffix" \
+    'v=x; echo "{1..3}""$v"' \
     '{1..3}x'
 
 run_expect_output "wildcard parameter replacement uses leftmost-longest matches" \
@@ -329,23 +333,18 @@ fi
 
 FD_ALLOC_FILE=$(mktemp "${TMPDIR:-/tmp}/cjsh-fd-allocation.XXXXXX")
 rm -f "$FD_ALLOC_FILE"
-if "$CJSH_PATH" -n -c "echo text {fd}> '$FD_ALLOC_FILE'" >/dev/null 2>&1; then
-    pass_test "syntax-only accepts unimplemented descriptor allocation syntax"
+if "$CJSH_PATH" -n -c "exec {fd}> '$FD_ALLOC_FILE'" >/dev/null 2>&1; then
+    pass_test "syntax-only accepts named descriptor allocation syntax"
 else
-    fail_test "syntax-only accepts unimplemented descriptor allocation syntax"
+    fail_test "syntax-only accepts named descriptor allocation syntax"
 fi
-FD_ALLOC_ERROR=$("$CJSH_PATH" -c "echo text {fd}> '$FD_ALLOC_FILE'" 2>&1)
+FD_ALLOC_OUT=$("$CJSH_PATH" -c "exec {fd}> '$FD_ALLOC_FILE'; echo text >&\$fd; exec {fd}>&-; cat '$FD_ALLOC_FILE'" 2>&1)
 FD_ALLOC_STATUS=$?
-case "$FD_ALLOC_ERROR" in
-    *"not supported"*)
-        if [ "$FD_ALLOC_STATUS" -ne 0 ] && [ ! -e "$FD_ALLOC_FILE" ]; then
-            pass_test "unimplemented descriptor allocation reports an error"
-        else
-            fail_test "unimplemented descriptor allocation reports an error"
-        fi
-        ;;
-    *) fail_test "unimplemented descriptor allocation reports an error" ;;
-esac
+if [ "$FD_ALLOC_STATUS" -eq 0 ] && [ "$FD_ALLOC_OUT" = "text" ]; then
+    pass_test "named descriptor allocation opens, writes, and closes descriptors"
+else
+    fail_test "named descriptor allocation failed (status=$FD_ALLOC_STATUS, out='$FD_ALLOC_OUT')"
+fi
 rm -f "$FD_ALLOC_FILE"
 
 echo ""

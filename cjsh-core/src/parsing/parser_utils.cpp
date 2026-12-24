@@ -168,10 +168,30 @@ size_t posix_parameter_name_end(std::string_view expression) {
     if (expression.empty()) {
         return std::string_view::npos;
     }
-    const bool length = expression[0] == '#' && expression.size() > 1 &&
-                        (expression[1] != '#' || expression.size() == 2);
-    size_t end = length ? 1 : 0;
-    const size_t start = end;
+    auto is_posix_operator_at = [&](size_t pos) {
+        return pos < expression.size() &&
+               (std::string_view("-=+?#%").find(expression[pos]) != std::string_view::npos ||
+                (expression[pos] == ':' && pos + 1 < expression.size() &&
+                 std::string_view("-=+?").find(expression[pos + 1]) != std::string_view::npos));
+    };
+    if (expression[0] == '#') {
+        if (expression.size() == 1) {
+            return 1;
+        }
+        const std::string_view tail = expression.substr(1);
+        const bool tail_is_digits = std::all_of(
+            tail.begin(), tail.end(), [](unsigned char ch) { return std::isdigit(ch) != 0; });
+        const bool tail_is_special =
+            tail.size() == 1 && std::string_view("@*#?$!-").find(tail[0]) != std::string_view::npos;
+        if (tail_is_digits || is_valid_identifier(tail) || tail_is_special) {
+            return expression.size();
+        }
+        if (is_posix_operator_at(1)) {
+            return 1;
+        }
+        return std::string_view::npos;
+    }
+    size_t end = 0;
     if (std::isdigit(static_cast<unsigned char>(expression[end]))) {
         while (end < expression.size() &&
                std::isdigit(static_cast<unsigned char>(expression[end]))) {
@@ -184,18 +204,13 @@ size_t posix_parameter_name_end(std::string_view expression) {
     } else if (std::string_view("@*#?$!-").find(expression[end]) != std::string_view::npos) {
         ++end;
     }
-    if (end == start) {
+    if (end == 0) {
         return std::string_view::npos;
     }
     if (end == expression.size()) {
         return end;
     }
-    if (length) {
-        return std::string_view::npos;
-    }
-    if (std::string_view("-=+?#%").find(expression[end]) != std::string_view::npos ||
-        (expression[end] == ':' && end + 1 < expression.size() &&
-         std::string_view("-=+?").find(expression[end + 1]) != std::string_view::npos)) {
+    if (is_posix_operator_at(end)) {
         return end;
     }
     return std::string_view::npos;

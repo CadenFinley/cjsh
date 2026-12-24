@@ -43,6 +43,7 @@
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
+#include "trap_command.h"
 
 namespace {
 
@@ -112,17 +113,28 @@ int return_command(const std::vector<std::string>& args) {
                    "Exit a function with status N (default uses last command status)."})) {
         return 0;
     }
+    auto* interpreter = shell ? shell->get_interpreter() : nullptr;
     int exit_code = numeric_utils::parse_exit_status_or(cjsh_env::get_shell_variable_value("?"), 0);
-    const std::size_t first = (args.size() > 1 && args[1] == "--") ? 2 : 1;
-    if (args.size() > first) {
-        if (!numeric_utils::parse_int_in_range(args[first], 0, 255, exit_code)) {
-            print_error(
-                {ErrorType::INVALID_ARGUMENT, "return", "invalid exit code: " + args[first], {}});
-            return posix_special_builtin_error(1);
+    if (interpreter != nullptr) {
+        if (auto trap_status = trap_manager_active_return_status(
+                interpreter->function_scope_depth(), interpreter->source_scope_depth())) {
+            exit_code = *trap_status;
         }
     }
+    const std::size_t first = (args.size() > 1 && args[1] == "--") ? 2 : 1;
+    if (args.size() > first) {
+        const auto& value = args[first];
+        const size_t digits = !value.empty() && (value[0] == '+' || value[0] == '-') ? 1 : 0;
+        long parsed_status = 0;
+        if (digits == value.size() ||
+            value.find_first_not_of("0123456789", digits) != std::string::npos ||
+            !numeric_utils::parse_long_strict(value, parsed_status)) {
+            print_error({ErrorType::INVALID_ARGUMENT, "return", "invalid exit code: " + value, {}});
+            return posix_special_builtin_error(1);
+        }
+        exit_code = static_cast<int>(static_cast<unsigned long>(parsed_status) & 0xffUL);
+    }
 
-    auto* interpreter = shell ? shell->get_interpreter() : nullptr;
     if (!interpreter || (!interpreter->in_function_scope() && !interpreter->in_source_scope())) {
         print_error({ErrorType::INVALID_ARGUMENT, "return", "return outside function", {}});
         return 1;

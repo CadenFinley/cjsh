@@ -30,6 +30,7 @@
 #define CJSH_CORE_SRC_SHELL_FLAGS_H
 
 #include <cstddef>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -37,7 +38,7 @@
 namespace flags {
 
 struct ParseResult {
-    std::string script_file;
+    std::optional<std::string> script_file;
     std::vector<std::string> script_args;
     std::vector<std::pair<std::string, bool>> shell_options;
     // (shopt namespace, reusable output) for invocation -o/+o/-O/+O without names.

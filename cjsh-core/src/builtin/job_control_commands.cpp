@@ -1021,6 +1021,10 @@ int kill_command(const std::vector<std::string>& args) {
                     const std::string& operand = args[i];
                     int number = 0;
                     if (numeric_utils::parse_int_strict(operand, number)) {
+                        if (number == 0) {
+                            std::cout << "EXIT\n";
+                            continue;
+                        }
                         number = number > 128 ? number - 128 : number;
                         if (SignalHandler::is_valid_signal(number)) {
                             std::cout << SignalHandler::signal_to_name(number, true) << '\n';

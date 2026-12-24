@@ -35,6 +35,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <climits>
+#include <clocale>
 #include <csignal>
 #include <cstddef>
 #include <cstdint>
@@ -458,6 +459,54 @@ bool shell_variable_is_set(const char* name) {
 // write a global scalar through variable management so parser state and the
 // dialect's process-mirroring policy are updated together. this requires a live
 // interpreter; unlike reads, writes do not fall back to bootstrap process state.
+void sync_locale_if_needed(std::string_view name) {
+    if (name != "LC_ALL" && name != "LC_CTYPE" && name != "LC_COLLATE" && name != "LC_NUMERIC" &&
+        name != "LC_TIME" && name != "LANG") {
+        return;
+    }
+    auto lookup_nonempty = [](const char* var_name) -> std::optional<std::string> {
+        if (cjsh_env::shell_variable_is_set(var_name)) {
+            std::string val = cjsh_env::get_shell_variable_value(var_name);
+            if (!val.empty()) {
+                return val;
+            }
+        }
+        if (const char* env_val = getenv(var_name); env_val != nullptr && env_val[0] != '\0') {
+            return std::string(env_val);
+        }
+        return std::nullopt;
+    };
+    const auto lc_all = lookup_nonempty("LC_ALL");
+    const auto lang = lookup_nonempty("LANG");
+    auto apply_category = [&](int category, const char* cat_name) {
+        std::string target;
+        if (lc_all) {
+            target = *lc_all;
+        } else if (auto specific = lookup_nonempty(cat_name)) {
+            target = *specific;
+        } else if (lang) {
+            target = *lang;
+        }
+        if (std::setlocale(category, target.c_str()) == nullptr && !target.empty()) {
+            (void)std::setlocale(category, "C");
+        }
+    };
+    if (name == "LC_ALL" || name == "LANG") {
+        apply_category(LC_CTYPE, "LC_CTYPE");
+        apply_category(LC_COLLATE, "LC_COLLATE");
+        apply_category(LC_NUMERIC, "LC_NUMERIC");
+        apply_category(LC_TIME, "LC_TIME");
+    } else if (name == "LC_CTYPE") {
+        apply_category(LC_CTYPE, "LC_CTYPE");
+    } else if (name == "LC_COLLATE") {
+        apply_category(LC_COLLATE, "LC_COLLATE");
+    } else if (name == "LC_NUMERIC") {
+        apply_category(LC_NUMERIC, "LC_NUMERIC");
+    } else if (name == "LC_TIME") {
+        apply_category(LC_TIME, "LC_TIME");
+    }
+}
+
 bool set_shell_variable_value(const std::string& name, const std::string& value) {
     if (!shell) {
         return false;
@@ -471,6 +520,7 @@ bool set_shell_variable_value(const std::string& name, const std::string& value)
         return false;
     }
     variables.set_environment_variable(name, value);
+    sync_locale_if_needed(name);
     return true;
 }
 
@@ -490,11 +540,17 @@ bool unset_shell_variable_value(const std::string& name) {
     }
 
     mirror_unset_from_process_env(name);
+    sync_locale_if_needed(name);
     return true;
 }
 
 void mark_exported(const std::string& name) {
     exported_names.insert(name);
+}
+
+void unmark_exported(const std::string& name) {
+    (void)exported_names.erase(name);
+    mirror_unset_from_process_env(name);
 }
 
 // merge explicit declarations with inherited environment entries, then sort so
@@ -558,11 +614,13 @@ void mirror_set_to_process_env(const std::string& name, const std::string& value
             exported_names.insert(name);
         }
         (void)cjsh_env::set_process_env(name.c_str(), value.c_str(), 1);
+        sync_locale_if_needed(name);
         return;
     }
     if (!config::is_posix_mode() && is_process_mirrored_shell_var(name)) {
         (void)cjsh_env::set_process_env(name.c_str(), value.c_str(), 1);
     }
+    sync_locale_if_needed(name);
 }
 
 void mirror_unset_from_process_env(const std::string& name) {
@@ -572,6 +630,7 @@ void mirror_unset_from_process_env(const std::string& name) {
     if (process_env_may_have(name) && unsetenv(name.c_str()) == 0) {
         process_env_names().note_env_mutation();
     }
+    sync_locale_if_needed(name);
 }
 
 // prefer an existing local binding rather than accidentally updating a hidden
@@ -696,7 +755,7 @@ std::vector<std::pair<std::string, std::string>> setup_user_system_vars(
     std::string home_value;
     // raw getenv here: HOME bootstrap before shell vars exist.
     if (const char* current_home = getenv("HOME");
-        current_home != nullptr && current_home[0] != '\0') {
+        current_home != nullptr && (current_home[0] != '\0' || config::is_posix_mode())) {
         home_value = current_home;
     } else if (pw != nullptr) {
         home_value = std::string(pw->pw_dir);
@@ -737,7 +796,7 @@ std::vector<std::pair<std::string, std::string>> setup_user_system_vars(
     if (const char* current_shlvl = getenv("SHLVL");
         current_shlvl != nullptr && numeric_utils::parse_int_strict(current_shlvl, shlvl) &&
         shlvl < INT_MAX) {
-        ++shlvl;
+        shlvl = shlvl < 0 ? 1 : shlvl + 1;
     } else {
         shlvl = 1;
     }
@@ -747,14 +806,27 @@ std::vector<std::pair<std::string, std::string>> setup_user_system_vars(
     pipeline_status_utils::set_last_status_env(0);
 
     auto version_str = get_version();
-    (void)env_vars.emplace_back("CJSH_VERSION", version_str);
+    if (getenv("CJSH_VERSION") != nullptr) {
+        (void)env_vars.emplace_back("CJSH_VERSION", version_str);
+    } else {
+        cjsh_env::env_vars().insert_or_assign("CJSH_VERSION", version_str);
+    }
 
-    // raw getenv here: prompts are bootstrapped before shell vars exist. older
-    // shells exported their built-in PS1, so refresh that inherited default while
-    // preserving other values. later startup files may still choose the old template.
+    if (config::is_posix_mode()) {
+        if (getenv("POSIXLY_CORRECT") != nullptr) {
+            (void)env_vars.emplace_back("POSIXLY_CORRECT", "1");
+        } else {
+            cjsh_env::env_vars().insert_or_assign("POSIXLY_CORRECT", "1");
+        }
+    }
+
+    // raw getenv here: prompts are bootstrapped before shell vars exist. Keep default
+    // prompt variables unexported in shell storage unless already exported in the environment.
     const char* inherited_ps1 = getenv("PS1");
     constexpr const char* legacy_default_ps1 = "\\S  [color=#5fd7ff]\\W[/color] \\g";
-    if (inherited_ps1 == nullptr || std::strcmp(inherited_ps1, legacy_default_ps1) == 0) {
+    if (inherited_ps1 == nullptr) {
+        cjsh_env::env_vars().insert_or_assign("PS1", prompt::default_primary_prompt_template());
+    } else if (std::strcmp(inherited_ps1, legacy_default_ps1) == 0) {
         std::string default_ps1 = prompt::default_primary_prompt_template();
         (void)cjsh_env::set_process_env("PS1", default_ps1.c_str(), 1);
     }
@@ -762,12 +834,11 @@ std::vector<std::pair<std::string, std::string>> setup_user_system_vars(
     // only absent secondary and trace prompts get defaults; explicit empty values
     // must remain empty, just as a custom primary prompt is preserved.
     if (getenv("PS2") == nullptr) {
-        std::string default_ps2 = prompt::default_secondary_prompt_template();
-        (void)cjsh_env::set_process_env("PS2", default_ps2.c_str(), 1);
+        cjsh_env::env_vars().insert_or_assign("PS2", prompt::default_secondary_prompt_template());
     }
 
     if (getenv("PS4") == nullptr) {
-        (void)cjsh_env::set_process_env("PS4", "+ ", 1);
+        cjsh_env::env_vars().insert_or_assign("PS4", "+ ");
     }
 
     return env_vars;
@@ -1041,19 +1112,36 @@ bool stack_nearly_exhausted() {
     return used > g_stack_budget;
 }
 
+namespace {
+std::optional<int> g_exit_code;
+}  // namespace
+
 void request_exit() {
     detail::g_exit_flag = true;
 }
 
 void clear_exit_request() {
     detail::g_exit_flag = false;
+    g_exit_code.reset();
+}
+
+void set_exit_code(int status) {
+    g_exit_code = status;
+}
+
+std::optional<int> get_exit_code() {
+    return g_exit_code;
+}
+
+void clear_exit_code() {
+    g_exit_code.reset();
 }
 
 // a fatal script error ends a non-interactive shell in both dialects. request exit
 // rather than terminating here so evaluation can unwind and cleanup can run.
 int script_error_exit(int status) {
     if (status != 0 && !config::interactive_mode) {
-        (void)set_shell_variable_value("EXIT_CODE", std::to_string(status));
+        set_exit_code(status);
         request_exit();
     }
     return status;
@@ -1117,6 +1205,7 @@ void reset_shell_state() {
     read_command_flush_buffer();
     exported_names.clear();
     detail::g_exit_flag = false;
+    g_exit_code.reset();
     invalidate_special_var_cache();
     g_startup_active = true;
     g_command_sequence = 0;
@@ -1165,6 +1254,8 @@ int handle_non_interactive_mode(const std::string& script_file) {
         int status = 0;
         char buffer[4096];
         syntax::CompletenessCheck completeness;
+        size_t line_offset = 0;
+        size_t chunk_lines = 0;
         for (;;) {
             (void)shell->process_pending_signals();
             if (cjsh_env::exit_requested()) {
@@ -1192,6 +1283,7 @@ int handle_non_interactive_mode(const std::string& script_file) {
             if (buffer[0] != '\n') {
                 continue;
             }
+            ++chunk_lines;
             // comment-only and blank input should not replace the last command's
             // status with the success result of executing an empty block.
             // POSIX aliases expand in the text before it runs, so an alias can leave a
@@ -1208,10 +1300,14 @@ int handle_non_interactive_mode(const std::string& script_file) {
             const bool empty = completeness.empty();
             completeness.reset();
             if (empty) {
+                line_offset += chunk_lines;
+                chunk_lines = 0;
                 script_content.clear();
                 continue;
             }
-            status = shell->execute_commands(script_content);
+            status = shell->execute_commands(script_content, line_offset);
+            line_offset += chunk_lines;
+            chunk_lines = 0;
             if (shell_script_interpreter::detail::is_terminating_signal_exit_code(status)) {
                 if (!config::interactive_mode) {
                     return read_exit_code_or(status);
@@ -1223,7 +1319,7 @@ int handle_non_interactive_mode(const std::string& script_file) {
         // submit a final unterminated line at EOF too. the interpreter owns any
         // syntax error for an incomplete construct left in the final buffer.
         if (!script_content.empty()) {
-            status = shell->execute_commands(script_content);
+            status = shell->execute_commands(script_content, line_offset);
         }
         return read_exit_code_or(status);
     }

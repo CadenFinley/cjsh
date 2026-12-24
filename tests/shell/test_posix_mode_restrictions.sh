@@ -212,7 +212,7 @@ run_expect_fail "version builtin disabled" "version" "not available in POSIX mod
 run_expect_fail "history builtin disabled" "history" "not available in POSIX mode"
 run_expect_fail "restart builtin disabled" "restart" "not available in POSIX mode"
 run_expect_literal "XSI type builtin available" 'type echo >/dev/null; echo "$?"' "0"
-run_expect_fail "which builtin disabled" "which echo" "not available in POSIX mode"
+run_expect_fail "which builtin disabled without external binary" "PATH=''; which echo" "not available in POSIX mode"
 run_expect_fail "jobname builtin disabled" "jobname %1 test-name" "not available in POSIX mode"
 run_expect_fail "disown builtin disabled" "disown" "not available in POSIX mode"
 run_expect_fail "coproc builtin disabled" "coproc echo hi" "not available in POSIX mode"

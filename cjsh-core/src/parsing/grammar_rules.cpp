@@ -58,6 +58,7 @@ static GrammarRules enable_native_extensions(GrammarRules rules) {
 
 GrammarRules grammar_rules(config::ShellDialect dialect, bool extended_glob) {
     GrammarRules rules{dialect};
+    rules.arithmetic_subshell_with_separator = true;
     if (dialect == config::ShellDialect::Posix) {
         return rules;
     }
@@ -72,12 +73,17 @@ GrammarRules grammar_rules(config::ShellDialect dialect, bool extended_glob) {
 
 GrammarRules with_runtime_extensions(GrammarRules rules) {
     rules.arithmetic_subshell_with_separator = true;
-    rules.background_separator = true;
+    if (rules.dialect != config::ShellDialect::Posix) {
+        rules.background_separator = true;
+        rules.empty_compound_list = true;
+    }
     rules.time_keyword = true;
     // Execution reads extglob groups in both dialects. Expansion checks the option.
     rules.extended_glob = true;
-    rules.empty_compound_list = true;
     rules = enable_native_extensions(rules);
+    if (rules.dialect == config::ShellDialect::Posix) {
+        rules.repeated_bang = false;
+    }
     rules.array_literal_operand = rules.array_assignment;
     return rules;
 }

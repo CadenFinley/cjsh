@@ -27,10 +27,10 @@
 */
 
 #include "echo_command.h"
-#include "builtin_help.h"
 #include "shell_env.h"
 
 #include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -163,6 +163,37 @@ bool append_with_escapes(std::string& out, const std::string& input) {
                 }
                 break;
             }
+            case 'u':
+            case 'U': {
+                const size_t max_digits = (c == 'u') ? 4U : 8U;
+                uint32_t codepoint = 0;
+                size_t digits = 0;
+                while (digits < max_digits && i + 1 < input.length() &&
+                       is_hex_digit(input[i + 1])) {
+                    ++i;
+                    codepoint = codepoint * 16U + static_cast<uint32_t>(from_hex_digit(input[i]));
+                    ++digits;
+                }
+                if (digits == 0) {
+                    out += '\\';
+                    out += static_cast<char>(c);
+                } else if (codepoint <= 0x7FU) {
+                    out += static_cast<char>(codepoint);
+                } else if (codepoint <= 0x7FFU) {
+                    out += static_cast<char>(0xC0U | (codepoint >> 6U));
+                    out += static_cast<char>(0x80U | (codepoint & 0x3FU));
+                } else if (codepoint <= 0xFFFFU) {
+                    out += static_cast<char>(0xE0U | (codepoint >> 12U));
+                    out += static_cast<char>(0x80U | ((codepoint >> 6U) & 0x3FU));
+                    out += static_cast<char>(0x80U | (codepoint & 0x3FU));
+                } else if (codepoint <= 0x10FFFFU) {
+                    out += static_cast<char>(0xF0U | (codepoint >> 18U));
+                    out += static_cast<char>(0x80U | ((codepoint >> 12U) & 0x3FU));
+                    out += static_cast<char>(0x80U | ((codepoint >> 6U) & 0x3FU));
+                    out += static_cast<char>(0x80U | (codepoint & 0x3FU));
+                }
+                break;
+            }
             case '0': {
                 unsigned int value = consume_octal_digits(input, i, 0U, 3);
                 out += static_cast<char>(static_cast<unsigned char>(value));
@@ -198,31 +229,6 @@ bool append_with_escapes(std::string& out, const std::string& input) {
 }  // namespace
 
 int echo_command(const std::vector<std::string>& args) {
-    if (builtin_handle_help(args, {"Usage: echo [-neE] [STRING ...]",
-                                   "Display the STRING(s) to standard output.",
-                                   "",
-                                   "  -n     do not output the trailing newline",
-                                   "  -e     enable interpretation of backslash escapes",
-                                   "  -E     disable interpretation of backslash escapes (default)",
-                                   "",
-                                   "If -e is in effect, the following sequences are recognized:",
-                                   "",
-                                   "  \\\\      backslash",
-                                   "  \\a      alert (BEL)",
-                                   "  \\b      backspace",
-                                   "  \\c      produce no further output",
-                                   "  \\e      escape",
-                                   "  \\f      form feed",
-                                   "  \\n      new line",
-                                   "  \\r      carriage return",
-                                   "  \\t      horizontal tab",
-                                   "  \\v      vertical tab",
-                                   "  \\0NNN   byte with octal value NNN (1 to 3 digits)",
-                                   "  \\NNN    byte with octal value NNN (1 to 3 digits)",
-                                   "  \\xHH    byte with hexadecimal value HH (1 to 2 digits)"})) {
-        return 0;
-    }
-
     static const std::string kPosixlyCorrect = "POSIXLY_CORRECT";
     bool append_newline = true;
     bool interpret_escapes = false;

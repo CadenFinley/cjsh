@@ -83,6 +83,8 @@ struct Command {
     std::vector<std::string> args;
     // Count only assignment words from the syntax tree.
     size_t assignment_word_count = 0;
+    // Exit status from command substitutions when a simple command expands to no command name.
+    int empty_command_status = 0;
     std::string original_text;
     std::function<int()> tree_action;
     // Expand a downstream stage after its child connects the pipeline input.
@@ -100,6 +102,7 @@ struct Command {
 
     std::vector<CommandRedirection> redirection_order;
     std::vector<ProcessSubstitution> process_substitutions;
+    std::function<void()> rollback_named_fds;
 
     size_t collect_env_assignments(
         std::vector<std::pair<std::string, std::string>>& assignments) const;
@@ -116,6 +119,7 @@ class Parser {
         bool has_error = false;
         bool was_expanded = false;
         bool should_echo = false;
+        bool print_only = false;
         std::string expanded_command;
         std::string error_message;
     };

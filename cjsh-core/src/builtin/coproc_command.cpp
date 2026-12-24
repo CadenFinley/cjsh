@@ -50,6 +50,7 @@
 #include "shell.h"
 #include "shell_dialect.h"
 #include "signal_handler.h"
+#include "trap_command.h"
 
 namespace {
 
@@ -119,6 +120,8 @@ int launch_coprocess(const std::string& variable_name, const std::string& comman
     if (child == 0) {
         (void)setpgid(0, 0);
         reset_child_signals();
+        SignalHandler::enter_subshell();
+        trap_manager_enter_subshell();
         close_fd(input_pipe[1]);
         close_fd(output_pipe[0]);
         // a closed standard stream lets a pipe end take number 0 or 1. move both ends
@@ -192,15 +195,15 @@ int run_coprocess(const std::string& name, const std::string& display, Shell* sh
 }
 
 int coproc_command(const std::vector<std::string>& args, Shell* shell) {
+    if (!check_coprocess_support(shell)) {
+        return 1;
+    }
     if (builtin_handle_help(
             args, {"Usage: coproc COMMAND [ARG ...]", "       coproc [NAME] COMPOUND_COMMAND",
                    "Run a command asynchronously with a two-way pipe.",
                    "Descriptors are NAME[0]/NAME[1] and the process ID is NAME_PID.",
                    "The default NAME is COPROC."})) {
         return 0;
-    }
-    if (!check_coprocess_support(shell)) {
-        return 1;
     }
     if (args.size() < 2) {
         print_error({ErrorType::INVALID_ARGUMENT, "coproc", "missing coprocess command", {}});

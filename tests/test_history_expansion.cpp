@@ -358,8 +358,17 @@ static bool test_lexer_decides_quotes_and_words() {
     const auto after_escaped_backslash = HistoryExpansion::expand("echo \\\\!!", history, false);
     EXPECT_FALSE(after_escaped_backslash.was_expanded, test_name,
                  "a ! after a backslash stays literal, as in bash 5.3");
-    const auto escaped = HistoryExpansion::expand("echo \\!! '!!' \"!!\"", history, false);
-    EXPECT_FALSE(escaped.was_expanded, test_name, "escaped and quoted ! stay literal");
+    const auto escaped = HistoryExpansion::expand("echo \\!! '!!'", history, false);
+    EXPECT_FALSE(escaped.was_expanded, test_name, "escaped and single-quoted ! stay literal");
+    const auto double_quoted = HistoryExpansion::expand("echo \"!!\" \"hello!\"", history, false);
+    EXPECT_TRUE(double_quoted.was_expanded, test_name,
+                "!! expands in double quotes while trailing ! before quote stays literal");
+    EXPECT_FALSE(double_quoted.has_error, test_name,
+                 "double-quoted history expansion should succeed");
+    if (!expect_streq(double_quoted.expanded_command, "echo \"x\" \"hello!\"", test_name,
+                      "double-quoted history expansion matches bash")) {
+        return false;
+    }
     const auto comment = HistoryExpansion::expand("echo x # !!", history, false);
     EXPECT_FALSE(comment.was_expanded, test_name, "a comment is not expanded, as in bash");
 
@@ -456,13 +465,42 @@ static bool test_word_designator_edges_and_ranges() {
         return false;
     }
 
-    const auto fallback_designator = HistoryExpansion::expand("!:x", history, false);
-    EXPECT_FALSE(fallback_designator.has_error, test_name,
-                 "unrecognized designator falls back to the full command");
-    if (!expect_streq(fallback_designator.expanded_command, "git commit -m msg", test_name,
-                      "!:x should expand to the referenced command")) {
+    const auto quote_words_mod = HistoryExpansion::expand("!:x", history, false);
+    EXPECT_FALSE(quote_words_mod.has_error, test_name, ":x modifier should succeed");
+    if (!expect_streq(quote_words_mod.expanded_command, "'git' 'commit' '-m' 'msg'", test_name,
+                      "!:x should quote each word of the referenced command")) {
         return false;
     }
+
+    const auto print_only = HistoryExpansion::expand("!!:p", history, false);
+    EXPECT_TRUE(print_only.was_expanded && print_only.print_only, test_name,
+                "!!:p should mark print_only");
+    EXPECT_FALSE(print_only.has_error, test_name, "!!:p should succeed without error");
+    if (!expect_streq(print_only.expanded_command, "git commit -m msg", test_name,
+                      "!!:p should expand to the referenced command")) {
+        return false;
+    }
+
+    const std::vector<std::string> path_history = {"echo /usr/local/bin/file.tar.gz"};
+    if (!expect_streq(HistoryExpansion::expand("!$:h", path_history, false).expanded_command,
+                      "/usr/local/bin", test_name, ":h returns head directory") ||
+        !expect_streq(HistoryExpansion::expand("!$:t", path_history, false).expanded_command,
+                      "file.tar.gz", test_name, ":t returns tail basename") ||
+        !expect_streq(HistoryExpansion::expand("!$:r", path_history, false).expanded_command,
+                      "/usr/local/bin/file.tar", test_name, ":r strips trailing extension") ||
+        !expect_streq(HistoryExpansion::expand("!$:e", path_history, false).expanded_command, "gz",
+                      test_name, ":e returns trailing extension") ||
+        !expect_streq(
+            HistoryExpansion::expand("!!:s/bin/sbin/", path_history, false).expanded_command,
+            "echo /usr/local/sbin/file.tar.gz", test_name, ":s substitutes first match") ||
+        !expect_streq(HistoryExpansion::expand("!!:gs/l/L/", path_history, false).expanded_command,
+                      "echo /usr/LocaL/bin/fiLe.tar.gz", test_name,
+                      ":gs substitutes all matches")) {
+        return false;
+    }
+
+    const auto unknown_mod = HistoryExpansion::expand("!!:z", history, false);
+    EXPECT_TRUE(unknown_mod.has_error, test_name, "unknown history modifier must fail");
 
     for (const char* bad : {"!:99", "!:0-99", "!:3-1"}) {
         const auto res = HistoryExpansion::expand(bad, history, false);

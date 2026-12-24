@@ -45,22 +45,22 @@
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
+#include "trap_command.h"
 
 int source_command(const std::vector<std::string>& args) {
     const bool invoked_as_source = !args.empty() && args[0] == "source";
     const std::string command_name = invoked_as_source ? "source" : ".";
-    if (builtin_handle_help(args,
-                            {"Usage: " + command_name + " [--] FILE [ARG ...]",
-                             "Execute commands from FILE in the current shell environment."})) {
-        return 0;
-    }
-
     if (config::is_posix_mode() && invoked_as_source) {
         print_error({ErrorType::INVALID_ARGUMENT,
                      "source",
                      "'source' is disabled in POSIX mode. Use '.' instead.",
                      {}});
         return 1;
+    }
+    if (builtin_handle_help(args,
+                            {"Usage: " + command_name + " [--] FILE [ARG ...]",
+                             "Execute commands from FILE in the current shell environment."})) {
+        return 0;
     }
     const size_t file_index = args.size() > 1 && args[1] == "--" ? 2 : 1;
     if (args.size() <= file_index) {
@@ -112,10 +112,16 @@ int source_command(const std::vector<std::string>& args) {
         return posix_special_builtin_error(1);
     }
 
+    int status = 0;
     if (args.size() == file_index + 1) {
-        return shell->execute_script_file(target_path);
+        status = shell->execute_script_file(target_path);
+    } else {
+        flags::ScopedPositionalParameters positional_params(
+            std::vector<std::string>(args.begin() + file_index + 1, args.end()));
+        status = shell->execute_script_file(target_path);
     }
-    flags::ScopedPositionalParameters positional_params(
-        std::vector<std::string>(args.begin() + file_index + 1, args.end()));
-    return shell->execute_script_file(target_path);
+    if (trap_manager_has_active_return_trap()) {
+        trap_manager_execute_return_trap(status, true);
+    }
+    return status;
 }

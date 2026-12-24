@@ -139,7 +139,13 @@ run_expect_fail "declare rejects an unclosed array supplied as operands" "declar
 run_expect_fail "declare rejects invalid array literal index" "declare -a arr= ( [@]=1 )" "unexpected token '('"
 
 run_expect_fail "declare -f reports missing function" "declare -f missing_function_123" "function not found"
-run_expect_fail "declare -F reports missing function" "declare -F missing_function_123" "function not found"
+out=$("$CJSH_PATH" -c "declare -F missing_function_123" 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && [ -z "$out" ]; then
+    pass_test "declare -F returns 1 silently for missing function"
+else
+    fail_test "declare -F reports missing function (status=$status, out=$out)"
+fi
 
 run_expect_posix_fail "declare blocked by POSIX validator" "declare posix_var=1" "POSIX011"
 run_expect_posix_fail "typeset blocked by POSIX validator" "typeset posix_var=1" "POSIX011"

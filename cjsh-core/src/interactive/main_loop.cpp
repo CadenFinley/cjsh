@@ -33,6 +33,7 @@
 #include <signal.h>
 #include <unistd.h>
 #include <algorithm>
+#include <cctype>
 #include <cerrno>
 #include <chrono>
 #include <cstdint>
@@ -77,6 +78,7 @@
 #include "job_control.h"
 #include "keycodes.h"
 #include "parser.h"
+#include "parser_utils.h"
 #include "pattern_matcher.h"
 #include "pipeline_status_utils.h"
 #include "prompt.h"
@@ -169,7 +171,36 @@ void apply_history_size() {
     }
 }
 
+bool is_function_definition_command(std::string_view text) {
+    size_t pos = 0;
+    while (pos < text.size() && std::isspace(static_cast<unsigned char>(text[pos])) != 0) {
+        ++pos;
+    }
+    if (pos >= text.size()) {
+        return false;
+    }
+    if (text.compare(pos, 8, "function") == 0 && pos + 8 < text.size() &&
+        std::isspace(static_cast<unsigned char>(text[pos + 8])) != 0) {
+        return true;
+    }
+    if (!is_valid_identifier_start(text[pos])) {
+        return false;
+    }
+    ++pos;
+    while (pos < text.size() && is_valid_identifier_char(text[pos])) {
+        ++pos;
+    }
+    while (pos < text.size() && std::isspace(static_cast<unsigned char>(text[pos])) != 0) {
+        ++pos;
+    }
+    return pos + 1 < text.size() && text[pos] == '(' && text[pos + 1] == ')';
+}
+
 bool ignore_history_command(std::string_view submitted, const std::string& expanded) {
+    if (shell != nullptr && shell->get_shell_option(ShellOption::Nolog) &&
+        is_function_definition_command(expanded)) {
+        return true;
+    }
     const std::string control = cjsh_env::get_shell_variable_value("HISTCONTROL");
     const bool ignore_space =
         history_control_has(control, "ignorespace") || history_control_has(control, "ignoreboth");
@@ -227,8 +258,27 @@ CommandProcessResult process_command_line(const std::string& command) {
 
         if (expansion_result.was_expanded) {
             expanded_command = expansion_result.expanded_command;
-            if (expansion_result.should_echo) {
+            if (expansion_result.should_echo || expansion_result.print_only) {
                 std::cout << expanded_command << '\n';
+            }
+            if (expansion_result.print_only) {
+                if (config::history_enabled) {
+                    apply_history_size();
+                }
+                if (config::history_enabled && !ignore_history_command(command, expanded_command)) {
+                    const std::string command_directory = history_working_directory();
+                    const ic_history_metadata_t metadata[] = {
+                        {"timestamp", "0"},
+                        {"frequency", "0"},
+                        {"code", "0"},
+                        {"ms", "0"},
+                        {"cwd", command_directory.c_str()},
+                    };
+                    ic_history_add_with_metadata(expanded_command.c_str(), metadata,
+                                                 sizeof(metadata) / sizeof(metadata[0]));
+                }
+                pipeline_status_utils::set_last_status_env(0);
+                return {cjsh_env::exit_requested(), 0};
             }
         }
     }
@@ -249,7 +299,6 @@ CommandProcessResult process_command_line(const std::string& command) {
     if (!config::is_posix_mode()) {
         shell->execute_hooks(HookType::Preexec, {expanded_command});
     }
-    trap_manager_execute_debug_trap();
 
     // time the command after preexec and DEBUG handling, before terminal recovery.
     // capture the starting directory because the command itself may change it.
@@ -468,8 +517,21 @@ std::optional<std::string> get_next_command() {
                 ic_free(input);
             }
             if (shell->get_shell_option(ShellOption::Ignoreeof)) {
-                std::cerr << "Use 'exit' to leave the shell.\n";
-                continue;
+                static int consecutive_eof_count = 0;
+                long max_eof = 10;
+                if (cjsh_env::shell_variable_is_set("IGNOREEOF")) {
+                    const std::string val = cjsh_env::get_shell_variable_value("IGNOREEOF");
+                    long parsed = 10;
+                    if (!val.empty() && numeric_utils::parse_long_strict(val, parsed) &&
+                        parsed >= 0) {
+                        max_eof = parsed;
+                    }
+                }
+                if (++consecutive_eof_count <= max_eof) {
+                    std::cerr << "Use 'exit' to leave the shell.\n";
+                    continue;
+                }
+                consecutive_eof_count = 0;
             }
             cjsh_env::increment_command_sequence();
             (void)exit_command({"exit"});

@@ -103,6 +103,22 @@ void set_shell_dialect(ShellDialect dialect) {
         for (size_t i = 0; i < settings.size(); ++i) {
             *settings[i] = saved_native_settings[i];
         }
+        // Keep security, minimal-mode, and non-interactive invariants intact after leaving POSIX.
+        if (config::secure_mode) {
+            config::smart_cd_override = false;
+            config::history_expansion_enabled = false;
+            config::script_extension_interpreter_enabled = false;
+        }
+        if (config::minimal_mode) {
+            config::source_enabled = false;
+            config::smart_cd_override = false;
+            config::show_title_line = false;
+            config::history_expansion_enabled = false;
+            config::error_suggestions_enabled = false;
+        }
+        if (!config::interactive_mode || !config::history_enabled) {
+            config::history_expansion_enabled = false;
+        }
         // Startup imports POSIXLY_CORRECT into the shell's variable table. Keep
         // that table in sync when a running shell leaves the dialect, too.
         (void)cjsh_env::unset_shell_variable_value("POSIXLY_CORRECT");
@@ -127,11 +143,16 @@ void set_shell_dialect(ShellDialect dialect) {
             cjsh_env::shell_variable_is_set("POSIXLY_CORRECT")
                 ? std::optional<std::string>(cjsh_env::get_shell_variable_value("POSIXLY_CORRECT"))
                 : std::nullopt;
-        (void)cjsh_env::set_process_env("POSIXLY_CORRECT", "1", 1);
+        if (saved_posixly_correct) {
+            (void)cjsh_env::set_process_env("POSIXLY_CORRECT", "1", 1);
+        }
         (void)cjsh_env::set_shell_variable_value("POSIXLY_CORRECT", "1");
     }
     const bool array_changed = is_bash_mode() != (dialect == ShellDialect::Bash);
     current_dialect.store(dialect, std::memory_order_relaxed);
+    if (shell != nullptr) {
+        shell->apply_abbreviations_to_line_editor();
+    }
     if (array_changed && shell) {
         pipeline_status_utils::apply_execution_status_env(pipeline_status_utils::last_status(),
                                                           shell->executor.get());

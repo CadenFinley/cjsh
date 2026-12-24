@@ -969,9 +969,10 @@ else
 fi
 rm -rf "$GEN_TMP"
 
-if OUT=$("$CJSH_PATH" --no-config -c 'readonly unset_ro_var && readonly -p' 2>&1) &&
-    printf '%s\n' "$OUT" | grep -Fqx "readonly unset_ro_var=''"; then
-    pass_test "readonly -p prints empty readonly variables with quotes"
+if OUT=$("$CJSH_PATH" --no-config -c 'readonly unset_ro_var && readonly empty_ro_var="" && readonly -p' 2>&1) &&
+    printf '%s\n' "$OUT" | grep -Fqx "readonly unset_ro_var" &&
+    printf '%s\n' "$OUT" | grep -Fqx "readonly empty_ro_var=''"; then
+    pass_test "readonly -p preserves unset readonly variables and quotes empty ones"
 else
     fail_test "readonly -p empty variable reported '$OUT'"
 fi

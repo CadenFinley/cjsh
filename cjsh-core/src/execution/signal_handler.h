@@ -134,6 +134,7 @@ class SignalHandler {
     static std::vector<std::pair<int, std::string>> trap_signal_names();
     static bool is_valid_signal(int signum);
     static bool is_forked_child();
+    static void enter_subshell();
 
     static void set_signal_disposition(int signum, SignalDisposition disp);
     static void ignore_signal(int signum);
@@ -177,6 +178,7 @@ class SignalHandler {
     static bool has_direct_pending_signal();
     static const std::vector<SignalInfo>& signal_table();
     static pid_t s_main_pid;
+    static pid_t s_handler_pid;
     static volatile sig_atomic_t s_substitution_pid;
     static volatile sig_atomic_t s_termination_signal;
     static volatile sig_atomic_t s_shutting_down;

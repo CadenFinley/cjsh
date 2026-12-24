@@ -126,17 +126,17 @@ check_glob() {
     fi
 }
 
-check_glob '*' '<branch/>
-<leaf/>
+check_glob '*' '<branch>
+<leaf>
 <root.txt>
-<symlink/>' 'globs mark ordinary and symlink directories'
-check_glob '**' '<./>
-<branch/>
-<branch/alpha_dir/>
-<branch/alpha_dir/same/>
-<leaf/>
-<leaf/same/>
-<symlink/>' 'terminal globstar lists symlinks without visiting their targets again'
+<symlink>' 'globs do not append trailing slashes to directories'
+check_glob '**' '<.>
+<branch>
+<branch/alpha_dir>
+<branch/alpha_dir/same>
+<leaf>
+<leaf/same>
+<symlink>' 'terminal globstar lists symlinks without visiting their targets again'
 check_glob '**/same/' '<branch/alpha_dir/same/>
 <leaf/same/>' 'a trailing slash excludes a matching file'
 check_glob '**/*/' '<branch/>

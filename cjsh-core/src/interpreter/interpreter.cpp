@@ -76,6 +76,7 @@
 #include "shell_env.h"
 #include "signal_handler.h"
 #include "string_utils.h"
+#include "trap_command.h"
 #include "variable_manager.h"
 #include "wait_status_utils.h"
 
@@ -140,9 +141,58 @@ bool is_identifier_or_indexed_target(const std::string& lhs) {
 }
 
 bool parse_assignment_token(const std::string& token, ParsedAssignmentToken& parsed) {
+    size_t equals_pos = std::string::npos;
+    if (!token.empty() && is_valid_identifier_start(token[0])) {
+        size_t i = 1;
+        while (i < token.size() && is_valid_identifier_char(token[i])) {
+            ++i;
+        }
+        if (i < token.size() && token[i] == '[') {
+            int depth = 0;
+            char quote = '\0';
+            while (i < token.size()) {
+                const char ch = token[i];
+                if (ch == '\\' && quote != '\'' && i + 1 < token.size()) {
+                    i += 2;
+                    continue;
+                }
+                if (quote != '\0') {
+                    if (ch == quote) {
+                        quote = '\0';
+                    }
+                    ++i;
+                    continue;
+                }
+                if (ch == '\'' || ch == '"') {
+                    quote = ch;
+                    ++i;
+                    continue;
+                }
+                if (ch == '[') {
+                    ++depth;
+                } else if (ch == ']') {
+                    --depth;
+                    if (depth == 0) {
+                        ++i;
+                        break;
+                    }
+                }
+                ++i;
+            }
+        }
+        if (i < token.size() && token[i] == '+') {
+            ++i;
+        }
+        if (i < token.size() && token[i] == '=') {
+            equals_pos = i;
+        }
+    }
     std::string lhs;
     std::string rhs;
-    if (!split_on_first_equals(token, lhs, rhs, true)) {
+    if (equals_pos != std::string::npos) {
+        lhs = token.substr(0, equals_pos);
+        rhs = token.substr(equals_pos + 1);
+    } else if (!split_on_first_equals(token, lhs, rhs, true)) {
         return false;
     }
 
@@ -209,6 +259,8 @@ int ShellScriptInterpreter::handle_runtime_exception(const std::runtime_error& e
          message.find(": parameter not set") != std::string::npos)) {
         g_parameter_expansion_fatal_error = true;
         status = cjsh_env::parameter_error_exit();
+    } else if (message.rfind("no match:", 0) == 0) {
+        status = 1;
     } else if (config::is_posix_mode()) {
         (void)cjsh_env::posix_error_exit(2);
     }
@@ -286,6 +338,8 @@ int ShellScriptInterpreter::execute_subshell_body(cjsh::FunctionRef<int()> body,
             return set_last_status(wait_status_utils::to_exit_code(status, 1));
         }
     }
+    SignalHandler::enter_subshell();
+    trap_manager_enter_subshell();
     int exit_code = 0;
     subshell_tail_exec_allowed_ = true;
     try {
@@ -334,6 +388,7 @@ int ShellScriptInterpreter::execute_function_call(
     const bool saved_tail_exec = std::exchange(subshell_tail_exec_allowed_, false);
 
     variable_manager.push_scope();
+    const size_t active_func_depth = variable_manager.function_scope_depth();
 
     int exit_code;
     {
@@ -350,7 +405,11 @@ int ShellScriptInterpreter::execute_function_call(
     variable_manager.pop_scope();
     subshell_tail_exec_allowed_ = saved_tail_exec;
 
-    return set_last_status(exit_code);
+    (void)set_last_status(exit_code);
+    if (trap_manager_has_active_return_trap()) {
+        trap_manager_execute_return_trap(exit_code, false, active_func_depth);
+    }
+    return exit_code;
 }
 
 int ShellScriptInterpreter::invoke_function(const std::vector<std::string>& args) {
@@ -385,13 +444,14 @@ int ShellScriptInterpreter::assign_array_values(const std::string& name,
 }
 
 // Apply assignment words from the syntax tree. Return -1 for an invalid assignment word.
-int ShellScriptInterpreter::handle_env_assignment(const std::vector<std::string>& expanded_args) {
+int ShellScriptInterpreter::handle_env_assignment(const std::vector<std::string>& expanded_args,
+                                                  int default_status) {
     if (expanded_args.empty()) {
         return -1;
     }
 
-    auto assignment_success_status = [this] {
-        int status = pending_assignment_exit_status.value_or(0);
+    auto assignment_success_status = [this, default_status] {
+        int status = pending_assignment_exit_status.value_or(default_status);
         pending_assignment_exit_status.reset();
         return status;
     };
@@ -438,12 +498,12 @@ int ShellScriptInterpreter::handle_env_assignment(const std::vector<std::string>
 int ShellScriptInterpreter::dispatch_arguments(Command command) {
     auto& args = command.args;
     if (args.empty()) {
-        return 0;
+        return set_last_status(command.empty_command_status);
     }
     if (command.assignment_word_count == args.size()) {
-        const int status = handle_env_assignment(args);
+        const int status = handle_env_assignment(args, command.empty_command_status);
         if (status >= 0) {
-            return status;
+            return set_last_status(status);
         }
     }
 
@@ -774,7 +834,28 @@ long long ShellScriptInterpreter::evaluate_arithmetic_expression(std::string_vie
         (void)self->variable_manager.assign_numeric_variable(name, value);
     };
 
-    ArithmeticEvaluator evaluator(this, read_var, write_var);
+    auto resolve_target = [](void* context, std::string_view name_view) -> std::string {
+        const size_t bracket = name_view.find('[');
+        if (bracket == std::string_view::npos || name_view.back() != ']' ||
+            bracket + 2 >= name_view.size()) {
+            return {};
+        }
+        auto* self = static_cast<ShellScriptInterpreter*>(context);
+        const std::string base(name_view.substr(0, bracket));
+        const std::string resolved_base = self->variable_manager.write_target_name(base);
+        if (self->variable_manager.is_associative_array(resolved_base)) {
+            return {};
+        }
+        const std::string_view subscript_expr =
+            name_view.substr(bracket + 1, name_view.size() - bracket - 2);
+        if (subscript_expr == "@" || subscript_expr == "*") {
+            return {};
+        }
+        const long long index = self->evaluate_arithmetic_expression(subscript_expr);
+        return base + "[" + std::to_string(index) + "]";
+    };
+
+    ArithmeticEvaluator evaluator(this, read_var, write_var, resolve_target);
     return evaluator.evaluate(expr);
 }
 
@@ -833,6 +914,12 @@ std::string ShellScriptInterpreter::expand_parameter_expression(
             (void)variable_manager.assign_variable(name, value, false);
         };
         auto var_checker = [this](const std::string& name) -> bool {
+            if (active_param_context_ != nullptr && active_param_context_->element != nullptr) {
+                return true;
+            }
+            if (name.empty()) {
+                return false;
+            }
             if (config::is_posix_mode() && name == "-") {
                 return true;
             }

@@ -443,10 +443,7 @@ bool test_capture_child_exception_status() {
         const auto result = exec_utils::execute_with_stdout_capture([&]() -> int {
             config::set_shell_dialect(capture.dialect);
             if (capture.requested_status != 0) {
-                const std::string exit_code = std::to_string(capture.requested_status);
-                if (setenv("EXIT_CODE", exit_code.c_str(), 1) != 0) {
-                    return 125;
-                }
+                cjsh_env::set_exit_code(capture.requested_status);
                 cjsh_env::request_exit();
             }
             (void)std::fputs("output before failure", stdout);

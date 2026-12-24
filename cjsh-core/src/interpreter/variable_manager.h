@@ -63,6 +63,18 @@ class VariableManager {
     void pop_scope();
 
     void set_local_variable(const std::string& name, const std::string& value);
+    // Declare a local scalar slot without assigning a value, keeping any current-frame value.
+    void declare_local_unset(const std::string& name);
+    struct TempScalarSnapshot {
+        std::string name;
+        size_t local_frame = static_cast<size_t>(-1);
+        bool had_value = false;
+        std::string old_value;
+        bool had_process_env = false;
+        std::string old_process_env;
+    };
+    TempScalarSnapshot bind_temporary_scalar(const std::string& name, const std::string& value);
+    void restore_temporary_scalar(const TempScalarSnapshot& snapshot);
     void set_environment_variable(const std::string& name, const std::string& value);
     void set_pipeline_status_array(const std::vector<int>& statuses);
     bool assign_variable(const std::string& target, const std::string& value, bool append = false);
@@ -80,7 +92,16 @@ class VariableManager {
     bool assign_global_associative_literal(const std::string& name,
                                            const std::vector<std::string>& words,
                                            bool append = false);
+    // Assign elements 0..N-1 verbatim as an indexed array without [key]=value parsing.
+    bool set_indexed_array_elements(const std::string& name,
+                                    const std::vector<std::string>& elements,
+                                    bool force_global = false);
+    // Declare an indexed or associative array attribute without erasing matching existing elements.
+    bool declare_array_attribute(const std::string& name, bool associative, bool local_scope,
+                                 bool force_global);
     bool set_nameref(const std::string& name, const std::string& target, bool force_global = false);
+    // Remove the nameref attribute while keeping its target string as a plain scalar value.
+    bool clear_nameref_attribute(const std::string& name, bool force_global = false);
     // mark a local readonly until its function scope ends.
     void mark_local_readonly(const std::string& name);
     // the variable that a write to target changes, after nameref resolution.
@@ -88,6 +109,7 @@ class VariableManager {
     bool writable(const std::string& name, const char* command_name = "assignment") const;
     bool is_nameref(const std::string& name) const;
     std::string get_nameref_target(const std::string& name) const;
+    std::string resolve_nameref_reference(const std::string& reference) const;
     bool unset_nameref(const std::string& name);
     bool is_indexed_array(const std::string& name) const;
     bool is_associative_array(const std::string& name) const;
@@ -100,6 +122,9 @@ class VariableManager {
     bool unset_variable(const std::string& target);
     void mark_local_as_exported(const std::string& name);
     bool in_function_scope() const;
+    size_t function_scope_depth() const {
+        return local_variable_stack.size();
+    }
 
     struct ScalarLookupView {
         const std::string* value = nullptr;
@@ -195,7 +220,6 @@ class VariableManager {
     bool assign_associative_words(AssociativeArray& target_array,
                                   const std::vector<std::string>& words);
     std::string normalize_associative_key(std::string_view key) const;
-    std::string resolve_nameref_reference(const std::string& reference) const;
     bool has_global_scalar_binding(const std::string& name) const;
     std::string get_global_scalar_value(const std::string& name) const;
     void remove_global_scalar_binding(const std::string& name);

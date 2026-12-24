@@ -33,6 +33,7 @@
 #include <cstddef>
 #include <iostream>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "builtin_help.h"
@@ -48,11 +49,16 @@ template <typename Mapping>
 void print_named_mapping(const Mapping& mapping, const std::string& command_name,
                          const std::string& empty_message) {
     if (mapping.empty()) {
-        std::cout << empty_message << '\n';
+        if (!empty_message.empty()) {
+            std::cout << empty_message << '\n';
+        }
         return;
     }
 
-    for (const auto& [name, value] : mapping) {
+    std::vector<std::pair<std::string, std::string>> entries(mapping.begin(), mapping.end());
+    std::sort(entries.begin(), entries.end(),
+              [](const auto& lhs, const auto& rhs) { return lhs.first < rhs.first; });
+    for (const auto& [name, value] : entries) {
         std::cout << command_name << " " << name << "=" << cjsh_env::quote_shell_value(value)
                   << '\n';
     }
@@ -139,7 +145,7 @@ int alias_command(const std::vector<std::string>& args, Shell* shell) {
 
     if (start_index >= args.size()) {
         auto& aliases = shell->get_aliases();
-        print_named_mapping(aliases, "alias", "No aliases defined.");
+        print_named_mapping(aliases, "alias", "");
         return 0;
     }
 

@@ -41,8 +41,10 @@
 
 #include "flags.h"
 #include "numeric_utils.h"
+#include "shell_dialect.h"
 #include "shell_env.h"
 #include "signal_handler.h"
+#include "trap_command.h"
 
 namespace {
 enum class ExitWarningState : std::uint8_t {
@@ -72,7 +74,7 @@ int exit_command(const std::vector<std::string>& args) {
                              "Use --force to bypass confirmation and run normal exit cleanup."})) {
         return 0;
     }
-    int exit_code = get_last_command_status();
+    int exit_code = trap_manager_active_exit_status().value_or(get_last_command_status());
     bool force_exit = false;
     std::vector<std::string> operands;
     bool end_of_options = false;
@@ -105,7 +107,7 @@ int exit_command(const std::vector<std::string>& args) {
                          "invalid numeric argument: " + value,
                          {"Use a signed integer exit status."}});
             cjsh_env::request_exit();
-            (void)cjsh_env::set_shell_variable_value("EXIT_CODE", "2");
+            cjsh_env::set_exit_code(2);
             return 2;
         }
         exit_code = static_cast<int>(static_cast<unsigned long>(status) & 0xffUL);
@@ -116,11 +118,11 @@ int exit_command(const std::vector<std::string>& args) {
         std::find(initial_args.begin(), initial_args.end(), "-c") != initial_args.end();
     const bool running_dash_c =
         config::execute_command || !config::cmd_to_execute.empty() || invoked_with_dash_c;
-    // only an interactive top-level shell asks before it leaves jobs behind.
+    // only an interactive top-level native shell asks before it leaves jobs behind.
     const bool should_check_confirmation =
-        config::interactive_mode && !SignalHandler::is_forked_child() && !force_exit &&
-        !running_dash_c && !cjsh_env::startup_active() && !SignalHandler::shutting_down() &&
-        !SignalHandler::executing_trap() &&
+        config::interactive_mode && !config::is_posix_mode() && !SignalHandler::is_forked_child() &&
+        !force_exit && !running_dash_c && !cjsh_env::startup_active() &&
+        !SignalHandler::shutting_down() && !SignalHandler::executing_trap() &&
         config::exit_confirmation_mode != config::ExitConfirmationMode::Never;
     const std::uint64_t current_command_sequence = cjsh_env::command_sequence();
 
@@ -199,7 +201,7 @@ int exit_command(const std::vector<std::string>& args) {
 
     cjsh_env::request_exit();
 
-    (void)cjsh_env::set_shell_variable_value("EXIT_CODE", std::to_string(exit_code));
+    cjsh_env::set_exit_code(exit_code);
 
     // the exit command itself will return 0 on a successful exit request and exit code set. this is
     // not the exit code that the shell returns

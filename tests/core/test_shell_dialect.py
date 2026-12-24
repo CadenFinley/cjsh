@@ -245,6 +245,98 @@ def main():
                 expected = (dialects[dialect] + "\n") * (2 if source == "source" else 1)
                 check(dialect + " " + shebang + " " + source, result[:2], (0, expected))
 
+    # Compatibility audit regression checks across dialects (Waves 1-5).
+    native("posix rejects --posix -E", ":", "", 2, ("--posix", "-E"))
+    native("posix rejects --posix -o errtrace", ":", "", 2, ("--posix", "-o", "errtrace"))
+    native("runtime switch to posix disables errtrace and ERR trap",
+           "set -E; trap 'echo ERR_LEAK' ERR; cjshopt dialect posix\n"
+           "false; echo after", "after\n")
+    native("runtime switch to posix disables DEBUG and RETURN traps",
+           "trap 'echo DBG_LEAK' DEBUG; trap 'echo RET_LEAK' RETURN; "
+           "cjshopt dialect posix >/dev/null\n"
+           "f() { :; }; echo START; f; echo ok",
+           "DBG_LEAK\nDBG_LEAK\nSTART\nok\n")
+    native("runtime switch to posix keeps secure mode invariant",
+           "cjshopt dialect posix\ncjshopt dialect cjsh\n"
+           'printf "%s\\n" "${CJSH_HISTORY_FILE-unset}"', "unset\n",
+           flags=("--secure",))
+    native("EXIT_CODE writable and export -p round-trips",
+           'EXIT_CODE=7; eval "$(export -p)"; printf "%s\\n" "$EXIT_CODE"', "7\n",
+           flags=("--posix",))
+    native("posix builtins do not hijack --help",
+           'false --help; echo "f=$?"; echo --help; : --help', "f=1\n--help\n",
+           flags=("--posix",))
+    native("help topic prints builtin usage",
+           "help shopt | head -n 1", "Usage: shopt [-pqsu] [-o] [OPTNAME ...]\n")
+    native("subshell resets traps while preserving trap inspection",
+           'trap "echo H" USR1; t=$(trap); case "$t" in *USR1*) echo seen;; esac; '
+           '(trap "echo SUB" USR1; sh -c \'kill -USR1 $PPID\')', "seen\nSUB\n",
+           flags=("--posix",))
+    native("empty command preserves command substitution exit status",
+           '$(exit 7); echo $?; a=$(exit 9) >/dev/null; echo $?', "7\n9\n",
+           flags=("--posix",))
+    native("prefix assignments chain left to right",
+           'A=old; A=foo B=$A sh -c \'printf "%s:%s\\n" "$A" "$B"\'; printf "%s\\n" "$A"',
+           "foo:foo\nold\n", flags=("--posix",))
+    native("local without value stays unset and shadows outer",
+           'x=outer; f() { local x; printf "%s|" "${x-UNSET}"; x=inner; printf "%s|" "$x"; }; '
+           'f; printf "%s\\n" "$x"', "UNSET|inner|outer\n", flags=bash)
+    native("declare -a preserves existing array and converts scalar",
+           'a=(x y); declare -a a; s=hello; declare -a s; '
+           'printf "%s:%s:%s\\n" "${a[0]}" "${a[1]}" "${s[0]}"', "x:y:hello\n", flags=bash)
+    native("BASH_REMATCH and read -a store bracket values literally",
+           '[[ "[0]=x" =~ ^(\\[0\\]=x)$ ]]; printf "%s|" "${BASH_REMATCH[1]}"; '
+           'read -a r <<< "[0]=y"; printf "%s\\n" "${r[0]}"', "[0]=x|[0]=y\n", flags=bash)
+    native("DEBUG and RETURN traps preserve status and PIPESTATUS",
+           "d=0; r=0; trap 'd=$((d+1)); true' DEBUG; "
+           "f() { trap 'r=$((r+1)); true' RETURN; (exit 3); }; "
+           'f; s=$?; printf "%s:%s\\n" "$s" "$((d>0 && r>0))"',
+           "3:1\n", flags=bash)
+    native("indirect prefix expansion and nameref array expansion",
+           'PRE_A=1; PRE_B=2; a=(one two); declare -n ra="a[@]"; '
+           'printf "<%s>" "${!PRE_@}" "$ra"; echo', "<PRE_A><PRE_B><one><two>\n", flags=bash)
+    native("array transforms and anchored empty pattern replacement",
+           'a=(x y); printf "<%s>" "${a[@]/#/p_}" "${a[@]/%/_s}" "${a[@]^}"; echo',
+           "<p_x><p_y><x_s><y_s><X><Y>\n", flags=bash)
+    native("input redirection command substitution",
+           'f=$(mktemp); printf "hi\\n" >"$f"; printf "<%s>\\n" "$(< "$f")"; rm -f "$f"',
+           "<hi>\n", flags=bash)
+    native("export -n and += and readonly array/unset",
+           'export V=a; export V+=b; printenv V; export -n V; '
+           'printenv V || echo unexported; readonly RO_UNSET; '
+           'printf "%s\\n" "${RO_UNSET-unset}"',
+           "ab\nunexported\nunset\n", flags=bash)
+    native("shopt glob and match options",
+           'd=$(mktemp -d); cd "$d"; : > .h; : > Alpha; '
+           'shopt -s nullglob dotglob nocaseglob nocasematch; '
+           'set -- *.none; printf "%s|" "$#"; '
+           'printf "%s|" alpha*; '
+           '[[ ABC == +(a|b|c) ]] && echo ok; rm -rf "$d"',
+           "0|Alpha|ok\n", flags=bash)
+    native("array LHS subscript spaces nested brackets and single-eval compound arith",
+           'a[1 + 1]=X; i=(0); a[i[0]]=Y; a[x=3]=Z; arr=(10 20); k=0; '
+           'c=$(( arr[k++] += 5 )); '
+           'printf "%s:%s:%s:%s:%s:%s:%s\\n" "${a[2]}" "${a[0]}" "${a[3]}" "$x" "$c" "$k" "${arr[0]}"',
+           "X:Y:Z:3:15:1:15\n", flags=bash)
+    native("brace expansion with quotes and before tilde",
+           'HOME=/fakehome; printf "<%s>" {a,b}_"c" {\'x\',\'y\'} ~{/a,/b}; echo',
+           "<a_c><b_c><x><y></fakehome/a></fakehome/b>\n", flags=bash)
+    native("named FD redirection open write read close and failure rollback",
+           'f=$(mktemp); exec {fd}>"$f"; echo ok >&$fd; exec {fd}>&-; '
+           'exec {rfd}<"$f"; read line <&$rfd; exec {rfd}<&-; '
+           'unset badfd; exec {badfd}>/nonexistent_cjsh_dir/f 2>/dev/null; '
+           'printf "%s:%s:%s\\n" "$line" "$?" "${badfd-UNSET}"; rm -f "$f"',
+           "ok:1:UNSET\n", flags=bash)
+    native("command -p with readonly PATH and set +h",
+           'PATH=/nonexistent; readonly PATH; command -p ls /dev/null >/dev/null && echo ok',
+           "ok\n", flags=("--posix",))
+    native("LC_ALL=C counts bytes in parameter length",
+           'LC_ALL=C; s=$(printf "\\303\\251"); printf "%s\\n" "${#s}"',
+           "2\n", flags=("--posix",))
+    native("set +o prints reusable options and set -o vi/emacs toggles",
+           'set -o vi; set -o emacs; set +o | grep -q "^set -o emacs$" && echo ok',
+           "ok\n", flags=("--posix",))
+
     print(f"CJSH_TEST_COUNTS passed={total - failures} failed={failures} skipped=0")
     return bool(failures)
 

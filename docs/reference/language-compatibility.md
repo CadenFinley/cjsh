@@ -41,7 +41,13 @@ is the source of truth for the extensions that are intentionally supported.
 | Associative arrays | Supported extension | `declare -A map=([key]=value)`, element assignment/unset, key/value expansion, length expansion, local scope, and reusable `declare -p` output are supported. |
 | Namerefs | Supported extension | `declare -n`/`typeset -n`/`local -n` can reference scalars or array elements. Reads, assignments, `${!ref}`, normal `unset`, and `unset -n` follow Bash-style reference behavior. |
 | Coprocesses | Supported extension | Simple commands, pipelines, unnamed compound commands, and the recommended `coproc NAME { command; }` form run asynchronously. Descriptors are published in `NAME[0]`/`NAME[1]`, the PID in `NAME_PID`, dynamic descriptor redirection is supported, and `read -u` can consume the output. |
-| Extended globs | Supported, opt-in | Run `shopt -s extglob` to enable `?()`, `*()`, `+()`, `@()`, and `!()` in pathname expansion, `[[ … ]]`, `case`, and parameter patterns. It is off by default and forced off in POSIX mode. |
+| Extended globs | Supported, opt-in | Run `shopt -s extglob` to enable `?()`, `*()`, `+()`, `@()`, and `!()` in pathname expansion, `case`, and parameter patterns. Pattern matching in `[[ … ]]` enables extended globs automatically. POSIX mode disables extended globs. |
+| Extended test `[[ … ]]` | Supported extension | Supports `==`, `!=`, `=~` (`BASH_REMATCH`), `-v`, `-o`, tilde expansion, `&&`/`||`, and grouping without word splitting or pathname expansion. Disabled in POSIX mode. |
+| Parameter extensions | Supported extension | Supports substrings `${var:off:len}`, case modification `${var^}`/`${var^^}`/`${var,}`/`${var,,}`, transformations `${var@Q}`/`${var@P}`, indirect expansion `${!var}` and `${!prefix@}`/`${!prefix*}`, and array-wide forms. Disabled in POSIX mode. |
+| Named file descriptors | Supported extension | Supports `{fd}>file`, `{fd}<file`, and `{fd}>&-` to allocate and close descriptors `>= 10` dynamically. Disabled in POSIX mode. |
+| Input redirection substitution | Supported extension | Supports `$(< file)` to read a file without forking `cat`. Disabled in POSIX mode. |
+| `shopt` options | Supported extension | Supports `autocd`, `checkwinsize`, `dotglob`, `expand_aliases`, `extglob`, `failglob`, `globskipdots`, `globstar`, `huponexit`, `inherit_errexit`, `nocaseglob`, `nocasematch`, `nullglob`, and `promptvars`. Disabled in POSIX mode. |
+| `DEBUG` and `RETURN` traps | Supported extension | `trap COMMAND DEBUG` runs before commands and `trap COMMAND RETURN` runs after functions or sourced files in native and `bash` modes. Both preserve `$?` and `PIPESTATUS`. Rejected in POSIX mode. |
 | Case continuation | POSIX.1-2024 and extension | `;&` executes the next clause body without testing its pattern and is available in POSIX mode. `;;&` continues testing subsequent patterns and is rejected in POSIX mode. |
 | ANSI-C quoting | POSIX.1-2024 | `$'…'` decodes escapes such as `\n`, `\t`, `\e`, `\x41`, `\101`, `\u00e9`, `\U0001F600`, `\'`, and `\cA` in the native dialect and in POSIX mode. The `$` that ends `$$` does not start one, so `$$'x'` is the process ID followed by `x`. |
 | Brace range strides | Supported extension | Numeric and character ranges accept `{start..end..stride}`. Direction is inferred, and numeric zero padding is preserved. |
@@ -94,7 +100,16 @@ In a native array literal, `values=(")" "" "two words")` preserves all three ele
 Both dialects set `PPID` to the parent process ID at shell startup. A subshell retains that value.
 `$_` holds the last argument of the previous foreground simple command.
 In native mode, `~+` expands to `PWD` and `~-` expands to `OLDPWD` when those variables exist.
-`RANDOM` and `SECONDS` are ordinary variables. The shell does not generate values for them.
+In `cjsh` and `posix` modes, `RANDOM` and `SECONDS` are ordinary variables.
+In `bash` mode, `RANDOM` generates values from 0 through 32767 until assigned.
+
+In non-POSIX modes, `export` supports `-n`, `NAME+=value`, and `NAME=(...)`.
+`readonly` supports `-a`, `-A`, `NAME+=value`, and `NAME=(...)`.
+`dirs` supports `-c`, `-l`, `-p`, and `-v`.
+`history` supports `-c`, `-d OFFSET`, `-a`, and `-r`.
+`help [BUILTIN ...]` displays usage for named builtins.
+`set -o vi` and `set -o emacs` toggle Vi and Emacs line-editing modes.
+`set +o` prints reusable commands to restore shell options.
 
 In both dialects, `eval` and `unset` succeed with no operands. They accept `--` before their operands.
 The `shift`, `return`, and `exit` builtins accept `--` before an optional numeric operand.
@@ -164,8 +179,8 @@ exit after these errors. It stops the current command line and shows a new promp
 For the two parameter errors above, the child exits with status 1 in native mode and 2
 in `--posix` mode.
 
-`exit` asks for confirmation only in an interactive top-level shell. A script or a
-subshell exits immediately, also when background jobs run.
+`exit` asks for confirmation only in an interactive top-level native or `bash` shell.
+Interactive POSIX shells, scripts, and subshells exit immediately even when background jobs run.
 
 When you invoke a `.cjsh` script as a command, CJSH passes the command arguments
 to a new shell. The script can exit without ending the caller. The command name must
@@ -174,8 +189,9 @@ from the current directory for a bare name such as `setup.cjsh`. A script withou
 the `.cjsh` extension runs in CJSH only when its `#!` line names `cjsh` as the
 interpreter, directly or through `env`.
 
-`fc` reads, edits, and replays history only in an interactive shell. Its explicit
-`-c` and `--command` forms remain available in non-interactive shells.
+`fc` reads, edits, and replays history only in an interactive shell.
+In non-POSIX modes, its explicit `-c` and `--command` forms remain available in non-interactive shells.
+POSIX mode rejects `-c` and `--command`.
 A negative history number counts back from the current entry. Use `fc -e -` to replay without an editor.
 `command -v` reports functions, aliases, builtins, keywords, and executable paths.
 In POSIX mode, special builtins such as `eval` take precedence over functions with the same name.
@@ -297,8 +313,11 @@ the same name until the declaring function returns.
 - Associative-array enumeration is deterministic and key-sorted in CJSH. Scripts should not depend
   on Bash or Zsh producing the same enumeration order.
 - Assigning `"${map[*]}"` to a variable preserves separators for empty associative-array values.
-- The `shopt` registry supports a subset of Bash options. Unknown options fail.
-- Native `printf -v NAME` assigns formatted text to a variable. Native `read -a NAME` assigns fields to an array.
+- `PIPESTATUS` is a space-separated string in native `cjsh` mode and an indexed array in `bash` mode.
+- Native `cjsh` enables `expand_aliases` in non-interactive scripts. The `bash` dialect disables it in scripts by default.
+- The `shopt` registry supports a focused subset of Bash options. Unknown options fail.
+- CJSH uses `cjshopt` and `cjsh-widget` for editor bindings and completions instead of Bash `complete`, `compgen`, and `bind`.
+- Native `printf -v NAME` assigns formatted text to a scalar or array element. Native `read -a NAME` assigns fields to an indexed array.
 - CJSH does not support the Bash integer or case-conversion attributes `declare -i`, `declare -l`, and `declare -u`.
 - Zsh-only parameter modifiers, glob qualifiers, option dialect, modules, and completion language
   are outside the supported extensions listed above.

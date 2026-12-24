@@ -154,9 +154,15 @@ class ShellScriptInterpreter {
     bool unset_local_variable(const std::string& name);
     void mark_local_as_exported(const std::string& name);
     bool in_function_scope() const;
+    size_t function_scope_depth() const {
+        return variable_manager.function_scope_depth();
+    }
     void push_source_scope();
     void pop_source_scope();
     bool in_source_scope() const;
+    size_t source_scope_depth() const {
+        return source_depth;
+    }
 
     ControlFlowState& control_flow_state() {
         return control_flow;
@@ -210,6 +216,7 @@ class ShellScriptInterpreter {
         size_t pipeline_stage = 0;
         size_t pipeline_size = 0;
         std::string assignment_command;
+        int empty_command_status = 0;
     };
 
     void expand_here_document(std::string& body);
@@ -222,7 +229,8 @@ class ShellScriptInterpreter {
                               std::vector<std::string> parameters);
     int assign_array_values(const std::string& name, const std::vector<std::string>& elements,
                             bool append);
-    int handle_env_assignment(const std::vector<std::string>& expanded_args);
+    int handle_env_assignment(const std::vector<std::string>& expanded_args,
+                              int default_status = 0);
     int dispatch_arguments(Command command);
     int with_tree_command(size_t line, cjsh::FunctionRef<int()> action);
     std::optional<int> try_alias_pipeline(const syntax::Pipeline& pipeline, std::string_view source,
@@ -246,6 +254,9 @@ class ShellScriptInterpreter {
     int execute_conditional(const std::vector<syntax::Word>& words, std::string_view source);
     int execute_compound(const syntax::Command& command, std::string_view source, size_t line);
     int execute_subshell_body(cjsh::FunctionRef<int()> body, bool job_child);
+    // Read $(< file) or $(< <(cmd)) directly in non-POSIX modes without an external cat.
+    bool try_input_redirection_substitution(const syntax::List& body, std::string_view source,
+                                            std::string& output, int& status);
     // Run a tiny $(echo ...) or $(printf ...) in this process instead of a forked child.
     // Returns false, having run nothing, unless the body is provably free of side effects.
     bool try_inline_substitution(const syntax::List& body, std::string_view source,
@@ -278,7 +289,8 @@ class ShellScriptInterpreter {
     bool expand_value_part(const syntax::WordPart& part, std::string_view source, bool quoted,
                            std::string& out);
     std::optional<int> try_tree_assignments(const syntax::Command& command, std::string_view source,
-                                            bool redirections_applied = false);
+                                            bool redirections_applied = false,
+                                            int default_status = 0);
     void expand_word_fields(const syntax::Word& word, std::string_view source,
                             std::vector<std::string>& out,
                             std::vector<ProcessSubstitution>* substitutions = nullptr);
@@ -311,6 +323,7 @@ class ShellScriptInterpreter {
     // True after run_tree_node ran a compound command other than a subshell. Its
     // commands applied errexit and the ERR trap, so the status does not again.
     bool tree_status_exempt = false;
+    bool compound_header_failed_ = false;
     // True while a POSIX command runs whose alias the text expansion did not expand.
     bool runtime_aliases = false;
     // True while a pipeline that set -v printed runs on another path.

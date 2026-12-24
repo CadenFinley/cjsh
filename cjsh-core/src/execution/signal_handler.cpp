@@ -125,6 +125,7 @@ volatile sig_atomic_t SignalHandler::s_sigcont_received = 0;
 
 std::atomic<bool> SignalHandler::s_signal_pending(false);
 pid_t SignalHandler::s_main_pid = 0;
+pid_t SignalHandler::s_handler_pid = 0;
 volatile sig_atomic_t SignalHandler::s_termination_signal = 0;
 volatile sig_atomic_t SignalHandler::s_shutting_down = 0;
 bool SignalHandler::s_executing_trap = false;
@@ -250,6 +251,7 @@ SignalHandler::SignalHandler() {
     // children can receive signals before exec resets their handlers. record
     // the owning shell now, before any fork, so those signals keep child defaults.
     s_main_pid = getpid();
+    s_handler_pid = s_main_pid;
     s_startup_interrupt_received = 0;
     s_inherited_actions.clear();
     s_signal_states.clear();
@@ -483,14 +485,12 @@ SignalHandler::~SignalHandler() {
 
 int SignalHandler::name_to_signal(const std::string& name) {
     std::string search_name = name;
-
-    if (search_name.size() > 3 &&
-        (search_name.substr(0, 3) == "SIG" || search_name.substr(0, 3) == "sig")) {
-        search_name = search_name.substr(3);
-    }
-
     for (char& c : search_name) {
         c = static_cast<char>(toupper(static_cast<unsigned char>(c)));
+    }
+
+    if (search_name.size() > 3 && search_name.compare(0, 3, "SIG") == 0) {
+        search_name = search_name.substr(3);
     }
 
     for (const auto& signal : signal_table()) {
@@ -589,9 +589,70 @@ bool SignalHandler::is_forked_child() {
     pid_t current_pid = getpid();
     if (s_main_pid == 0) {
         s_main_pid = current_pid;
+        s_handler_pid = current_pid;
         return false;
     }
     return current_pid != s_main_pid;
+}
+
+void SignalHandler::enter_subshell() {
+    const pid_t pid = getpid();
+    if (s_handler_pid == pid) {
+        return;
+    }
+    sigset_t all_signals{};
+    sigset_t previous_mask{};
+    (void)sigfillset(&all_signals);
+    const bool blocked = sigprocmask(SIG_BLOCK, &all_signals, &previous_mask) == 0;
+
+    s_signal_pending.store(false, std::memory_order_relaxed);
+    s_sigint_received = 0;
+    s_startup_interrupt_received = 0;
+    s_sigchld_received = 0;
+    s_sighup_received = 0;
+    s_sigterm_received = 0;
+    s_sigquit_received = 0;
+    s_sigtstp_received = 0;
+    s_sigusr1_received = 0;
+    s_sigusr2_received = 0;
+    s_sigabrt_received = 0;
+    s_sigalrm_received = 0;
+    s_sigwinch_received = 0;
+    s_sigpipe_received = 0;
+    s_sigttin_received = 0;
+    s_sigttou_received = 0;
+    s_sigcont_received = 0;
+    for (auto& received : s_other_received) {
+        received = 0;
+    }
+    s_termination_signal = 0;
+    s_shutting_down = 0;
+    s_executing_trap = false;
+
+    for (auto& [signum, state] : s_signal_states) {
+        if (state.disposition == SignalDisposition::TRAPPED) {
+            unobserve_signal(signum);
+            if (!child_ignored(signum)) {
+                struct sigaction current{};
+                if (sigaction(signum, nullptr, &current) == 0 && current.sa_handler != SIG_IGN) {
+                    struct sigaction dfl{};
+                    dfl.sa_handler = SIG_DFL;
+                    sigemptyset(&dfl.sa_mask);
+                    (void)sigaction(signum, &dfl, nullptr);
+                }
+            }
+            state.disposition = SignalDisposition::DEFAULT;
+        }
+    }
+    for (auto& observed : s_observed_signals) {
+        observed = 0;
+    }
+
+    s_handler_pid = pid;
+    invalidate_child_policy_cache();
+    if (blocked) {
+        (void)sigprocmask(SIG_SETMASK, &previous_mask, nullptr);
+    }
 }
 
 void SignalHandler::signal_unblock_all() {
@@ -714,6 +775,8 @@ bool SignalHandler::startup_interrupted() {
 
 void SignalHandler::prepare_substitution_child() {
     SignalMask mask({SIGHUP, SIGTERM});
+    enter_subshell();
+    trap_manager_enter_subshell();
     // The parent owns the jobs that existed before the fork.
     shell->executor->abandon_all_child_processes();
     s_substitution_pid = getpid();
@@ -791,8 +854,10 @@ void SignalHandler::signal_handler(int signum) {
         (void)kill(-substitution_owner, signum);
     }
     // a child still carrying this handler must not mutate the parent's copied
-    // shell state. restore the signal's default action and deliver it again.
-    if (is_forked_child() &&
+    // shell state. restore the signal's default action and deliver it again,
+    // unless this subshell explicitly trapped the signal.
+    const bool handled_in_subshell = (getpid() == s_handler_pid) && is_signal_observed(signum);
+    if (is_forked_child() && !handled_in_subshell &&
         ((signum != SIGHUP && signum != SIGTERM) || getpid() != s_substitution_pid)) {
         struct sigaction sa{};
         sa.sa_handler = SIG_DFL;

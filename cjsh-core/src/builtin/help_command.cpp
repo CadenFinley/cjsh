@@ -28,13 +28,18 @@
 
 #include "help_command.h"
 
+#include <cstddef>
 #include <iomanip>
 #include <iostream>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <vector>
 
+#include "builtin.h"
+#include "builtin_help.h"
 #include "cjsh_filesystem.h"
+#include "error_out.h"
 #include "usage.h"
 #include "version_command.h"
 
@@ -91,6 +96,7 @@ std::string get_help() {
 
         // Variables and environment
         {"set", "Adjust shell options or positional parameters"},
+        {"shopt", "Set, unset, or display shell behavior options"},
         {"shift", "Rotate positional parameters to the left"},
         {"export", "Set or display environment variables"},
         {"unset", "Remove environment variables"},
@@ -160,7 +166,7 @@ std::string get_help() {
     for (const auto& item : builtins) {
         output << "  " << std::setw(column_width) << item.name << item.description << "\n";
     }
-    output << "\n  Note: Use '<command> --help' to see detailed usage.\n";
+    output << "\n  Note: Use 'help <command>' to see detailed usage for a builtin.\n";
 
     heading("Shell scripting features");
     output << "  - POSIX-style functions with local variables and return codes.\n";
@@ -211,9 +217,88 @@ std::string get_help() {
     output << "\n" << separator << "\n";
     return output.str();
 }
+bool print_builtin_static_help(std::string_view name) {
+    if (name == ":") {
+        std::cout << "Usage: :\n"
+                     "Null command that does nothing and succeeds.\n"
+                     "Any additional arguments are ignored.\n";
+        return true;
+    }
+    if (name == "true") {
+        std::cout << "Usage: true\n"
+                     "Return a successful status (exit code 0).\n"
+                     "Any additional arguments are ignored.\n";
+        return true;
+    }
+    if (name == "false") {
+        std::cout << "Usage: false\n"
+                     "Return a failing status (exit code 1).\n"
+                     "Any additional arguments are ignored.\n";
+        return true;
+    }
+    if (name == "echo") {
+        std::cout << "Usage: echo [-neE] [STRING ...]\n"
+                     "Display the STRING(s) to standard output.\n\n"
+                     "  -n     do not output the trailing newline\n"
+                     "  -e     enable interpretation of backslash escapes\n"
+                     "  -E     disable interpretation of backslash escapes (default)\n";
+        return true;
+    }
+    if (name == "test" || name == "[") {
+        std::cout << "Usage: test EXPRESSION\n"
+                     "       [ EXPRESSION ]\n"
+                     "Evaluate a POSIX conditional expression and return 0 (true) or 1 (false).\n";
+        return true;
+    }
+    if (name == "[[") {
+        std::cout << "Usage: [[ EXPRESSION ]]\n"
+                     "Evaluate an extended conditional expression without word splitting or "
+                     "pathname expansion.\n";
+        return true;
+    }
+    if (name == "help") {
+        std::cout << "Usage: help [BUILTIN ...]\n"
+                     "Display the CJSH overview or detailed usage for each named BUILTIN.\n";
+        return true;
+    }
+    return false;
+}
 }  // namespace
 
 int help_command() {
     std::cout << get_help();
     return 0;
+}
+
+int help_command(const std::vector<std::string>& args, Built_ins* builtins) {
+    if (builtin_handle_help(
+            args, {"Usage: help [BUILTIN ...]",
+                   "Display the CJSH overview or detailed usage for each named BUILTIN."})) {
+        return 0;
+    }
+    size_t start = 1;
+    if (start < args.size() && args[start] == "--") {
+        ++start;
+    }
+    if (start >= args.size()) {
+        return help_command();
+    }
+
+    int status = 0;
+    for (size_t i = start; i < args.size(); ++i) {
+        const std::string& topic = args[i];
+        if (print_builtin_static_help(topic)) {
+            continue;
+        }
+        if (builtins != nullptr && builtins->is_builtin_command(topic) != 0) {
+            (void)builtins->builtin_command({topic, "--help"});
+            continue;
+        }
+        print_error({ErrorType::INVALID_ARGUMENT,
+                     "help",
+                     "no help topics match '" + topic + "'",
+                     {"Run 'help' with no arguments to list available builtins"}});
+        status = 1;
+    }
+    return status;
 }

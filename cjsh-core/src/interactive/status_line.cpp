@@ -53,6 +53,7 @@
 #include "pipeline_status_utils.h"
 #include "prompt.h"
 #include "shell.h"
+#include "shell_dialect.h"
 #include "shell_env.h"
 #include "suggestion_utils.h"
 #include "validation/command_analysis.h"
@@ -285,7 +286,7 @@ std::string sanitize_status_callback_output(const std::string& raw_output) {
 }
 
 std::string build_user_status_callback_message(Shell* shell, const std::string& input) {
-    if (shell == nullptr || g_user_status_callback_function.empty()) {
+    if (shell == nullptr || g_user_status_callback_function.empty() || config::is_posix_mode()) {
         return {};
     }
 

@@ -36,6 +36,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cctype>
 #include <cerrno>
 #include <cstdio>
 #include <filesystem>
@@ -46,6 +47,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <unordered_map>
 #include <unordered_set>
@@ -63,7 +65,6 @@
 #include "interpreter_utils.h"
 #include "isocline.h"
 #include "job_control.h"
-#include "numeric_utils.h"
 #include "parser.h"
 #include "pipeline_status_utils.h"
 #include "prompt.h"
@@ -104,12 +105,20 @@ constexpr std::array<ShellOptionDescriptor, static_cast<size_t>(ShellOption::Cou
                                 {ShellOption::Notify, 'b', "notify"},
                                 {ShellOption::Ignoreeof, 0, "ignoreeof"},
                                 {ShellOption::Nolog, 0, "nolog"},
+                                {ShellOption::Vi, 0, "vi"},
+                                {ShellOption::Emacs, 0, "emacs"},
                                 {ShellOption::Extglob, 0, "extglob", true},
                                 {ShellOption::ExpandAliases, 0, "expand_aliases", true},
                                 {ShellOption::BraceExpand, 'B', "braceexpand"},
                                 {ShellOption::HistExpand, 'H', "histexpand"},
                                 {ShellOption::Autocd, 0, "autocd", true},
                                 {ShellOption::Errtrace, 'E', "errtrace"},
+                                {ShellOption::Nullglob, 0, "nullglob", true},
+                                {ShellOption::Failglob, 0, "failglob", true},
+                                {ShellOption::Dotglob, 0, "dotglob", true},
+                                {ShellOption::Nocaseglob, 0, "nocaseglob", true},
+                                {ShellOption::Nocasematch, 0, "nocasematch", true},
+                                {ShellOption::Globskipdots, 0, "globskipdots", true},
                                 {ShellOption::InheritErrexit, 0, "inherit_errexit", true, true},
                                 {ShellOption::Promptvars, 0, "promptvars", true, true},
                                 {ShellOption::Checkwinsize, 0, "checkwinsize", true, true}}};
@@ -241,7 +250,7 @@ Shell::~Shell() {
     // -i alone does not imply a prompt session. suppress the farewell unless
     // interactive input actually began and startup has ended. Write it while this
     // shell still owns the terminal.
-    if (interactive_input_started && !cjsh_env::startup_active()) {
+    if (interactive_input_started && !cjsh_env::startup_active() && !config::is_posix_mode()) {
         if (config::login_mode) {
             std::cout << "cjsh logout";
         } else {
@@ -353,7 +362,7 @@ void Shell::run_exit_handlers(int status) {
 // evaluate shell text in the current shell. the interpreter owns control flow
 // and expansion; only commands that need simple dispatch come back through the
 // command entry points below.
-int Shell::execute(const std::string& script, bool skip_validation) {
+int Shell::execute(const std::string& script, bool skip_validation, size_t first_line) {
     mark_terminal_dirty();
     if (script.empty()) {
         return 0;
@@ -366,11 +375,11 @@ int Shell::execute(const std::string& script, bool skip_validation) {
         print_error(ErrorInfo{ErrorType::FATAL_ERROR, "", "shell not initialized properly", {}});
         return 1;
     }
-    return interpreter->execute_source(script, 0, false, skip_validation);
+    return interpreter->execute_source(script, first_line, false, skip_validation);
 }
 
-int Shell::execute_commands(const std::string& script) {
-    return execute(script);
+int Shell::execute_commands(const std::string& script, size_t first_line) {
+    return execute(script, false, first_line);
 }
 
 // noexec reads the text with the syntax tree parser and runs nothing. A pending
@@ -427,7 +436,41 @@ int Shell::execute_prepared_command(cjsh_env::PreparedCommand command) {
     // trace the original words, including assignment prefixes, before noexec can
     // suppress dispatch. the trace prompt is expanded at execution time.
     if (get_shell_option(ShellOption::Xtrace)) {
-        std::cerr << prompt::render_trace_prompt() << string_utils::join_strings(args, " ") << '\n';
+        auto format_trace_token = [](const std::string& token, bool assignment_word) {
+            auto needs_quoting = [](std::string_view text) {
+                if (text.empty()) {
+                    return true;
+                }
+                return std::any_of(text.begin(), text.end(), [](unsigned char ch) {
+                    if (std::isalnum(ch) != 0) {
+                        return false;
+                    }
+                    return std::string_view("_@%+=:,./-").find(static_cast<char>(ch)) ==
+                           std::string_view::npos;
+                });
+            };
+            if (assignment_word) {
+                const size_t eq = token.find('=');
+                if (eq != std::string::npos) {
+                    const std::string_view rhs(token.data() + eq + 1, token.size() - eq - 1);
+                    if (!rhs.empty() && !needs_quoting(rhs)) {
+                        return token;
+                    }
+                    return token.substr(0, eq + 1) +
+                           (rhs.empty() ? std::string()
+                                        : cjsh_env::quote_shell_value(std::string(rhs)));
+                }
+            }
+            return needs_quoting(token) ? cjsh_env::quote_shell_value(token) : token;
+        };
+        std::string trace_line;
+        for (size_t i = 0; i < args.size(); ++i) {
+            if (i > 0) {
+                trace_line.push_back(' ');
+            }
+            trace_line += format_trace_token(args[i], i < command.assignments.size());
+        }
+        std::cerr << prompt::render_trace_prompt() << trace_line << '\n';
     }
 
     if (get_shell_option(ShellOption::Noexec)) {
@@ -538,17 +581,16 @@ int Shell::execute_script_content(const std::string& content, const std::string&
     return exit_code;
 }
 
-// consume a nonempty explicit exit status once. callers use their execution
-// result when no override is present or its value cannot be parsed.
+// consume an explicit exit status once. callers use their execution
+// result when no override is present.
 int read_exit_code_or(int fallback) {
-    std::string exit_code_str = cjsh_env::get_shell_variable_value("EXIT_CODE");
-    if (exit_code_str.empty()) {
+    const std::optional<int> code = cjsh_env::get_exit_code();
+    if (!code.has_value()) {
         return fallback;
     }
 
-    fallback = numeric_utils::parse_exit_status_or(exit_code_str, fallback);
-    (void)cjsh_env::unset_shell_variable_value("EXIT_CODE");
-    return fallback;
+    cjsh_env::clear_exit_code();
+    return *code;
 }
 
 // dispatch recorded signals from normal execution, not from a signal handler.
@@ -897,7 +939,8 @@ std::vector<std::string>& Shell::get_directory_stack() {
 }
 
 void Shell::apply_abbreviations_to_line_editor() {
-    if (!interactive_mode) {
+    if (!interactive_mode || config::is_posix_mode()) {
+        ic_clear_abbreviations();
         return;
     }
 
@@ -941,6 +984,16 @@ void Shell::set_shell_option(ShellOption option, bool value) {
         config::extglob_enabled = value && !config::is_posix_mode();
     } else if (option == ShellOption::HistExpand) {
         config::history_expansion_enabled = value;
+    } else if (option == ShellOption::Vi) {
+        if (value) {
+            shell_options[to_index(ShellOption::Emacs)] = false;
+            explicit_shell_options[to_index(ShellOption::Emacs)] = true;
+        }
+        (void)ic_enable_vi_mode(value);
+    } else if (option == ShellOption::Emacs && value) {
+        shell_options[to_index(ShellOption::Vi)] = false;
+        explicit_shell_options[to_index(ShellOption::Vi)] = true;
+        (void)ic_enable_vi_mode(false);
     }
     if (option == ShellOption::Monitor) {
         (void)set_job_control_enabled(value);
@@ -958,13 +1011,23 @@ bool Shell::get_dynamic_shell_option(ShellOption option) const {
     if (option == ShellOption::HistExpand) {
         return config::history_expansion_enabled;
     }
+    if (option == ShellOption::Globskipdots && config::is_posix_mode()) {
+        return true;
+    }
     if ((option == ShellOption::Globstar || option == ShellOption::BraceExpand ||
-         option == ShellOption::Autocd) &&
+         option == ShellOption::Autocd || option == ShellOption::Errtrace ||
+         option == ShellOption::Nullglob || option == ShellOption::Failglob ||
+         option == ShellOption::Dotglob || option == ShellOption::Nocaseglob ||
+         option == ShellOption::Nocasematch) &&
         config::is_posix_mode()) {
         return false;
     }
     if (!explicit_shell_options[to_index(option)]) {
         switch (option) {
+            case ShellOption::Emacs:
+            case ShellOption::Globskipdots:
+            case ShellOption::Hashall:
+                return true;
             case ShellOption::Promptvars:
             case ShellOption::Checkwinsize:
                 return config::is_bash_mode();
@@ -975,7 +1038,6 @@ bool Shell::get_dynamic_shell_option(ShellOption option) const {
             case ShellOption::Huponexit:
                 return !config::is_bash_mode() && config::interactive_mode;
             case ShellOption::BraceExpand:
-            case ShellOption::Hashall:
                 return !config::is_posix_mode();
             default:
                 break;
@@ -1007,7 +1069,7 @@ bool Shell::should_abort_on_nonzero_exit(int exit_code) const {
     if (!is_errexit_enabled() || errexit_suppression_depth != 0) {
         return false;
     }
-    if (config::is_bash_mode()) {
+    if (config::is_posix_mode() || config::is_bash_mode()) {
         return true;
     }
 

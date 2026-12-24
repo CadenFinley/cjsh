@@ -91,7 +91,7 @@ A few examples:
 cjshopt completion-auto-menu on
 cjshopt line-numbers relative
 cjshopt prompt-newline on
-cjshopt keybind profile set vim
+cjshopt keybind profile set vi        # modal Vi editing (use 'vim' for Emacs + Alt-HJKL)
 cjshopt set-history-max 5000
 ```
 
@@ -108,7 +108,8 @@ cjsh reads the standard prompt variables:
 - `PS4` — the `set -x` trace prefix.
 - `PS5` — the fuzzy history search prompt.
 - `PS6` — the command palette prompt.
-- `PROMPT_COMMAND` — commands run before each prompt.
+- `PROMPT_COMMAND` — commands run before each prompt (disabled in POSIX mode).
+- `TWINPROMPT` — optional second prompt template.
 - `PROMPT_EOL_MARK` — the marker shown when output leaves the cursor mid-line.
 - `PS1_FINAL` / `RPS1_FINAL` — restyle the submitted line after `Enter`.
 
@@ -132,7 +133,7 @@ Escapes are expanded before markup is parsed.
 | `\w` | Working directory with `$HOME` shortened to `~` |
 | `\W` | Basename of the working directory |
 | `\p` | Abbreviated working directory (parents keep their first character) |
-| `\S` | Status arrow: green on success, red on failure |
+| `\S` | Status arrow: green on success, red on failure, yellow when stopped jobs exist |
 | `\g` | `git:(branch)` plus a dirty marker inside a repo |
 | `\t` / `\T` / `\A` / `\@` | Times |
 | `\d` / `\D{fmt}` | Date, or a `strftime` format |
@@ -142,6 +143,7 @@ Escapes are expanded before markup is parsed.
 | `\v` / `\V` | Short / full version |
 | `\$` | `#` for root, otherwise `$` |
 | `\?` | Exit status of the last command |
+| `\a` | ASCII bell character (`\007`) |
 | `\n` / `\r` | Newline / carriage return |
 | `\e` / `\E` | Escape |
 | `\\` | Literal backslash |
@@ -171,7 +173,9 @@ Invalid tags are ignored. Set `ISOCLINE_BBCODE_DEBUG=1` if you need to debug a p
 
 ### Named styles
 
-The highlighter exposes reusable style names that also work as prompt tags:
+The highlighter exposes reusable style names. In `cjshopt style_def`, pass the unprefixed name.
+In `PS1` prompt tags, prefix syntax style names with `cjsh-` (for example `[cjsh-unknown-command]`).
+Use `ic-*` style names directly in both `style_def` and `PS1`.
 
 ```text
 unknown-command  agent-prefix  agent-request  colon  file-argument
@@ -187,10 +191,10 @@ ic-linenumbers  ic-linenumber-current
 `path-not-exists` marks a missing path only where a command needs an existing path. See
 [Syntax highlighting](editing.md#syntax-highlighting).
 
-Use them directly, or redefine them:
+Use them in prompts, or redefine them:
 
 ```bash
-export PS1='[ic-error]\$[/ic-error] '
+export PS1='[ic-error]\$[/ic-error] [cjsh-unknown-command]demo[/cjsh-unknown-command] '
 cjshopt style_def ic-error "bold color=#ff5f5f"
 cjshopt style_def unknown-command "bold color=#ff5f5f"
 ```
@@ -340,7 +344,7 @@ abbr gs='git status --short --branch'
 abbr ll='ls -lah'
 
 # Key bindings
-cjshopt keybind profile set vim
+cjshopt keybind profile set vi        # modal Vi editing (use 'vim' for Emacs + Alt-HJKL)
 ```
 
 ## Turning configuration off

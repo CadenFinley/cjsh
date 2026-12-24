@@ -28,11 +28,17 @@
 
 #include "test_command.h"
 #include "error_out.h"
+#include "interpreter.h"
+#include "shell.h"
 #include "shell_dialect.h"
+#include "shell_env.h"
 #include "test_expression_utils.h"
+
+#include <unistd.h>
 
 #include <algorithm>
 #include <charconv>
+#include <climits>
 #include <cstddef>
 #include <stdexcept>
 #include <string>
@@ -113,6 +119,32 @@ bool evaluate_term(TestContext& ctx);
 bool evaluate_unary(TestContext& ctx);
 bool evaluate_binary(TestContext& ctx);
 
+bool evaluate_unary_op(const std::string& op, const std::string& arg) {
+    if (op == "-t") {
+        const long long fd = parse_required_integer(arg);
+        if (fd < 0 || fd > INT_MAX) {
+            return false;
+        }
+        return isatty(static_cast<int>(fd)) != 0;
+    }
+    if (!config::is_posix_mode()) {
+        if (op == "-v") {
+            if (shell != nullptr && shell->get_interpreter() != nullptr) {
+                return shell->get_interpreter()->get_variable_manager().variable_is_set(arg);
+            }
+            return cjsh_env::shell_variable_is_set(arg);
+        }
+        if (op == "-o") {
+            if (arg == "history") {
+                return config::interactive_mode && config::history_enabled;
+            }
+            const auto option = parse_shell_option(arg);
+            return option.has_value() && shell != nullptr && shell->get_shell_option(*option);
+        }
+    }
+    return test_expression_utils::evaluate_unary_operator(op, arg);
+}
+
 bool evaluate_unary(TestContext& ctx) {
     if (!ctx.has_more()) {
         return false;
@@ -128,11 +160,17 @@ bool evaluate_unary(TestContext& ctx) {
     const std::string& arg = ctx.current();
     ctx.advance();
 
-    return test_expression_utils::evaluate_unary_operator(op, arg);
+    return evaluate_unary_op(op, arg);
 }
 
 bool evaluate_binary_op(const std::string& left, const std::string& op, const std::string& right) {
-    if (op == "=" || op == "==") {
+    if (op == "==") {
+        if (config::is_posix_mode()) {
+            throw TestSyntaxError("'==' is disabled in POSIX mode; use '='");
+        }
+        return left == right;
+    }
+    if (op == "=") {
         return left == right;
     }
     if (op == "!=") {
@@ -195,7 +233,7 @@ bool is_binary_op(const std::string& s) {
         return s[0] == '=' || s[0] == '<' || s[0] == '>';
     }
     if (s.size() == 2) {
-        return s == "==" || s == "!=";
+        return (!config::is_posix_mode() && s == "==") || s == "!=";
     }
     if (s.size() == 3 && s[0] == '-') {
         return s == "-eq" || s == "-ne" || s == "-lt" || s == "-le" || s == "-gt" || s == "-ge" ||
@@ -205,6 +243,9 @@ bool is_binary_op(const std::string& s) {
 }
 
 bool is_unary_op(const std::string& s) {
+    if (!config::is_posix_mode() && (s == "-v" || s == "-o")) {
+        return true;
+    }
     return test_expression_utils::is_unary_operator(s);
 }
 
@@ -296,7 +337,7 @@ bool evaluate_args(const std::vector<std::string>& a, size_t begin, size_t end) 
                 return !evaluate_args(a, begin + 1, end);
             }
             if (is_unary_op(at(0))) {
-                return test_expression_utils::evaluate_unary_operator(at(0), at(1));
+                return evaluate_unary_op(at(0), at(1));
             }
             throw TestSyntaxError(at(0) + ": unary operator expected");
         case 3:

@@ -460,7 +460,7 @@ bool test_parameter_replacement() {
     ok = expect(evaluator.expand("v@Q") == "'a b'", "quote transform quotes a scalar") && ok;
     bool rejected = false;
     try {
-        (void)evaluator.expand("!prefix*");
+        (void)evaluator.expand("v@Z");
     } catch (const std::runtime_error&) {
         rejected = true;
     }

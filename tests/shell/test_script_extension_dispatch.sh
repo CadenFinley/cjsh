@@ -34,6 +34,20 @@ fi
 
 echo "Test: script extension dispatch..."
 
+TESTS_PASSED=0
+TESTS_FAILED=0
+TESTS_SKIPPED=0
+
+pass_case() {
+    echo "PASS: $1"
+    TESTS_PASSED=$((TESTS_PASSED + 1))
+}
+
+skip_case() {
+    echo "SKIP: $1"
+    TESTS_SKIPPED=$((TESTS_SKIPPED + 1))
+}
+
 TMP_DIR="$(mktemp -d)"
 cleanup() {
     rm -rf "$TMP_DIR"
@@ -51,13 +65,13 @@ cat <<'EOF' > "$SCRIPT_SH_NOEXEC"
 echo "sh extension noexec ok"
 EOF
 
-OUT=$("$CJSH_PATH" --no-config --script-extension-interpreter -c "\"$SCRIPT_SH\"")
-if [ "$OUT" != "sh extension ok" ]; then
-    echo "FAIL: .sh without shebang uses sh (got '$OUT')"
-    exit 1
-else
-    echo "PASS: .sh without shebang uses sh"
-fi
+    OUT=$("$CJSH_PATH" --no-config --script-extension-interpreter -c "\"$SCRIPT_SH\"")
+    if [ "$OUT" != "sh extension ok" ]; then
+        echo "FAIL: .sh without shebang uses sh (got '$OUT')"
+        exit 1
+    else
+        pass_case ".sh without shebang uses sh"
+    fi
 
 SCRIPT_SH_UPPER="$TMP_DIR/test_upper_no_shebang.SH"
 cat <<'EOF' > "$SCRIPT_SH_UPPER"
@@ -65,13 +79,13 @@ echo "upper sh extension ok"
 EOF
 chmod +x "$SCRIPT_SH_UPPER"
 
-OUT=$("$CJSH_PATH" --no-config --script-extension-interpreter -c "\"$SCRIPT_SH_UPPER\"")
-if [ "$OUT" != "upper sh extension ok" ]; then
-    echo "FAIL: uppercase .SH without shebang uses sh (got '$OUT')"
-    exit 1
-else
-    echo "PASS: uppercase .SH without shebang uses sh"
-fi
+    OUT=$("$CJSH_PATH" --no-config --script-extension-interpreter -c "\"$SCRIPT_SH_UPPER\"")
+    if [ "$OUT" != "upper sh extension ok" ]; then
+        echo "FAIL: uppercase .SH without shebang uses sh (got '$OUT')"
+        exit 1
+    else
+        pass_case "uppercase .SH without shebang uses sh"
+    fi
 
 for OPTIONS in "" "--script-extension-interpreter" "--no-script-extension-interpreter"; do
     for EXEC in "" "exec "; do
@@ -84,7 +98,7 @@ for OPTIONS in "" "--script-extension-interpreter" "--no-script-extension-interp
         fi
     done
 done
-echo "PASS: script dispatch requires execute permission"
+pass_case "script dispatch requires execute permission"
 
 PATH_BIN="$TMP_DIR/pathbin"
 PATH_HOME="$TMP_DIR/path_home"
@@ -100,7 +114,7 @@ if [ "$OUT" != "path dispatch ok" ]; then
     echo "FAIL: PATH lookup uses extension dispatch (got '$OUT')"
     exit 1
 else
-    echo "PASS: PATH lookup uses extension dispatch"
+    pass_case "PATH lookup uses extension dispatch"
 fi
 
 cat > "$PATH_BIN/sh" <<'EOF'
@@ -121,7 +135,7 @@ for EXEC in "" "exec "; do
         exit 1
     fi
 done
-echo "PASS: extension dispatch is opt-in for normal commands and exec"
+pass_case "extension dispatch is opt-in for normal commands and exec"
 
 TOGGLE_COMMAND='cjshopt script-extension-interpreter on >/dev/null
 path_dispatch.SH
@@ -137,7 +151,7 @@ if [ "$OUT" != "path dispatch ok" ]; then
     echo "FAIL: POSIX mode inferred an interpreter (got '$OUT')"
     exit 1
 fi
-echo "PASS: runtime configuration and POSIX mode control extension dispatch"
+pass_case "runtime configuration and POSIX mode control extension dispatch"
 
 if command -v bash >/dev/null 2>&1; then
     SCRIPT_BASH="$TMP_DIR/test_no_shebang.bash"
@@ -153,7 +167,7 @@ EOF
         echo "FAIL: .bash without shebang uses bash (got '$OUT')"
         exit 1
     else
-        echo "PASS: .bash without shebang uses bash"
+        pass_case ".bash without shebang uses bash"
     fi
 
     SCRIPT_SHEBANG="$TMP_DIR/test_shebang.sh"
@@ -170,7 +184,7 @@ EOF
         echo "FAIL: shebang takes precedence (got '$OUT')"
         exit 1
     else
-        echo "PASS: shebang takes precedence"
+        pass_case "shebang takes precedence"
     fi
 
     OUT=$("$CJSH_PATH" --no-config --script-extension-interpreter -c "exec \"$SCRIPT_SHEBANG\"")
@@ -178,7 +192,7 @@ EOF
         echo "FAIL: exec uses the shebang interpreter (got '$OUT')"
         exit 1
     else
-        echo "PASS: exec uses the shebang interpreter"
+        pass_case "exec uses the shebang interpreter"
     fi
 
     OUT=$("$CJSH_PATH" --no-config --script-extension-interpreter -c "\"$SCRIPT_SHEBANG\" | cat")
@@ -186,10 +200,10 @@ EOF
         echo "FAIL: pipeline uses the shebang interpreter (got '$OUT')"
         exit 1
     else
-        echo "PASS: pipeline uses the shebang interpreter"
+        pass_case "pipeline uses the shebang interpreter"
     fi
 else
-    echo "SKIP: bash not found"
+    skip_case "bash not found"
 fi
 
 if command -v zsh >/dev/null 2>&1; then
@@ -204,10 +218,10 @@ EOF
         echo "FAIL: .zsh without shebang uses zsh (got '$OUT')"
         exit 1
     else
-        echo "PASS: .zsh without shebang uses zsh"
+        pass_case ".zsh without shebang uses zsh"
     fi
 else
-    echo "SKIP: zsh not found"
+    skip_case "zsh not found"
 fi
 
 if command -v ksh >/dev/null 2>&1 && { ksh -c 'printf "%s\n" ok' >/dev/null 2>&1; } 2>/dev/null; then
@@ -224,11 +238,12 @@ EOF
         echo "FAIL: .ksh without shebang uses ksh (got '$OUT')"
         exit 1
     else
-        echo "PASS: .ksh without shebang uses ksh"
+        pass_case ".ksh without shebang uses ksh"
     fi
 else
-    echo "SKIP: ksh not found or unusable"
+    skip_case "ksh not found or unusable"
 fi
 
+echo "CJSH_TEST_COUNTS passed=$TESTS_PASSED failed=$TESTS_FAILED skipped=$TESTS_SKIPPED"
 echo "PASS"
 exit 0

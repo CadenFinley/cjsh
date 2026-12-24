@@ -259,12 +259,15 @@ int handle_function_mode(const std::vector<std::string>& args, size_t operand_st
 
     std::sort(function_names.begin(), function_names.end());
 
+    std::vector<std::string> found_names;
     for (const std::string& function_name : function_names) {
         if (!interpreter->has_function(function_name)) {
-            print_error({ErrorType::INVALID_ARGUMENT,
-                         command_name,
-                         function_name + ": function not found",
-                         {}});
+            if (!opts.function_name_only) {
+                print_error({ErrorType::INVALID_ARGUMENT,
+                             command_name,
+                             function_name + ": function not found",
+                             {}});
+            }
             success = false;
             continue;
         }
@@ -272,12 +275,13 @@ int handle_function_mode(const std::vector<std::string>& args, size_t operand_st
         if (opts.readonly_action == AttributeAction::Set) {
             readonly_function_manager_set(function_name);
         }
+        found_names.push_back(function_name);
     }
 
     if ((operand_start >= args.size() || opts.print_mode || opts.function_name_only ||
          opts.readonly_action == AttributeAction::NoChange) &&
-        !function_names.empty()) {
-        print_function_declarations(function_names, "declare -f ");
+        !found_names.empty()) {
+        print_function_declarations(found_names, "declare -f ");
     }
 
     return success ? 0 : 1;
@@ -298,12 +302,28 @@ std::vector<std::string> collect_printable_variable_names(ShellScriptInterpreter
     return names;
 }
 
-bool variable_matches_print_filter(const std::string& name, const DeclareOptions& opts) {
+bool variable_matches_print_filter(const std::string& name, const DeclareOptions& opts,
+                                   ShellScriptInterpreter* interpreter) {
     if (opts.readonly_action == AttributeAction::Set && !readonly_manager_is(name)) {
         return false;
     }
 
     if (opts.export_action == AttributeAction::Set && std::getenv(name.c_str()) == nullptr) {
+        return false;
+    }
+
+    auto* variable_manager =
+        interpreter == nullptr ? nullptr : &interpreter->get_variable_manager();
+    if (opts.nameref_action == AttributeAction::Set &&
+        (variable_manager == nullptr || !variable_manager->is_nameref(name))) {
+        return false;
+    }
+    if (opts.array_action == AttributeAction::Set &&
+        (variable_manager == nullptr || !variable_manager->is_indexed_array(name))) {
+        return false;
+    }
+    if (opts.associative_action == AttributeAction::Set &&
+        (variable_manager == nullptr || !variable_manager->is_associative_array(name))) {
         return false;
     }
 
@@ -385,7 +405,7 @@ int handle_print_mode(const std::vector<std::string>& args, size_t operand_start
 
     if (operand_start >= args.size()) {
         for (const std::string& name : all_names) {
-            if (!variable_matches_print_filter(name, opts)) {
+            if (!variable_matches_print_filter(name, opts, interpreter)) {
                 continue;
             }
             print_variable_declaration(name, interpreter);
@@ -409,7 +429,7 @@ int handle_print_mode(const std::vector<std::string>& args, size_t operand_start
             continue;
         }
 
-        if (!variable_matches_print_filter(name, opts)) {
+        if (!variable_matches_print_filter(name, opts, interpreter)) {
             continue;
         }
 
@@ -484,6 +504,14 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
     const std::string command_name =
         args.empty() ? std::string("declare") : preferred_command_name(args[0]);
 
+    if (config::is_posix_mode()) {
+        print_error({ErrorType::INVALID_ARGUMENT,
+                     command_name,
+                     "'" + command_name + "' is disabled in POSIX mode",
+                     {"Use assignment, 'export', and 'readonly' instead"}});
+        return 1;
+    }
+
     if (builtin_handle_help(
             args, {"Usage: " + command_name + " [-aAnFfgprx] [NAME[=VALUE] ...]",
                    "Set variable attributes and values.", "-a declare indexed arrays.",
@@ -492,14 +520,6 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
                    "-p print declarations.", "-r mark names readonly.", "-x mark names exported.",
                    "+x remove export attribute."})) {
         return 0;
-    }
-
-    if (config::is_posix_mode()) {
-        print_error({ErrorType::INVALID_ARGUMENT,
-                     command_name,
-                     "'" + command_name + "' is disabled in POSIX mode",
-                     {"Use assignment, 'export', and 'readonly' instead"}});
-        return 1;
     }
 
     if (shell == nullptr || shell->get_interpreter() == nullptr) {
@@ -583,9 +603,23 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
         bool assignment_ok = true;
 
         if (opts.nameref_action == AttributeAction::Set) {
-            assignment_ok = variable_manager.set_nameref(
-                base_name, operand.has_assignment ? operand.value : std::string{},
-                force_global_scope);
+            std::string nameref_target;
+            if (operand.has_assignment) {
+                nameref_target = operand.value;
+            } else if (variable_manager.is_nameref(base_name)) {
+                nameref_target = variable_manager.get_nameref_target(base_name);
+            } else if (variable_manager.variable_is_set(base_name)) {
+                nameref_target = variable_manager.get_variable_value(base_name);
+            }
+            assignment_ok =
+                variable_manager.set_nameref(base_name, nameref_target, force_global_scope);
+            ++i;
+        } else if (opts.nameref_action == AttributeAction::Clear) {
+            assignment_ok = variable_manager.clear_nameref_attribute(base_name, force_global_scope);
+            if (assignment_ok && operand.has_assignment) {
+                assignment_ok = assign_value_for_scope(variable_manager, force_global_scope,
+                                                       normalized_target, operand.value, append);
+            }
             ++i;
         } else
 
@@ -621,44 +655,46 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
         } else if (opts.associative_action == AttributeAction::Set) {
             if (operand.has_assignment && target_has_index(normalized_target)) {
                 if (local_scope && !variable_manager.is_current_local_variable(base_name)) {
-                    interpreter->set_local_variable(base_name, "");
-                    (void)variable_manager.assign_associative_literal(base_name, {}, false);
+                    assignment_ok = variable_manager.declare_array_attribute(
+                        base_name, true, local_scope, force_global_scope);
                 } else if (!variable_manager.is_associative_array(base_name)) {
-                    (void)assign_array_literal_for_scope(ArrayLiteralKind::Associative, interpreter,
-                                                         local_scope, force_global_scope, base_name,
-                                                         {}, false);
+                    assignment_ok = variable_manager.declare_array_attribute(
+                        base_name, true, local_scope, force_global_scope);
                 }
-                assignment_ok = assign_value_for_scope(variable_manager, force_global_scope,
-                                                       normalized_target, operand.value, append);
-            } else {
-                std::vector<std::string> words;
-                if (operand.has_assignment) {
-                    words.push_back(operand.value);
+                if (assignment_ok) {
+                    assignment_ok =
+                        assign_value_for_scope(variable_manager, force_global_scope,
+                                               normalized_target, operand.value, append);
                 }
+            } else if (operand.has_assignment) {
                 assignment_ok = assign_array_literal_for_scope(
                     ArrayLiteralKind::Associative, interpreter, local_scope, force_global_scope,
-                    base_name, words, append);
+                    base_name, {operand.value}, append);
+            } else {
+                assignment_ok = variable_manager.declare_array_attribute(
+                    base_name, true, local_scope, force_global_scope);
             }
             ++i;
         } else if (opts.array_action == AttributeAction::Set) {
             if (operand.has_assignment) {
                 if (target_has_index(normalized_target)) {
                     if (local_scope && !variable_manager.is_current_local_variable(base_name)) {
-                        interpreter->set_local_variable(base_name, "");
+                        assignment_ok = variable_manager.declare_array_attribute(
+                            base_name, false, local_scope, force_global_scope);
                     }
-
-                    assignment_ok =
-                        assign_value_for_scope(variable_manager, force_global_scope,
-                                               normalized_target, operand.value, append);
+                    if (assignment_ok) {
+                        assignment_ok =
+                            assign_value_for_scope(variable_manager, force_global_scope,
+                                                   normalized_target, operand.value, append);
+                    }
                 } else {
                     assignment_ok = assign_array_literal_for_scope(
                         ArrayLiteralKind::Indexed, interpreter, local_scope, force_global_scope,
                         base_name, {operand.value}, append);
                 }
             } else {
-                assignment_ok = assign_array_literal_for_scope(
-                    ArrayLiteralKind::Indexed, interpreter, local_scope, force_global_scope,
-                    base_name, {}, false);
+                assignment_ok = variable_manager.declare_array_attribute(
+                    base_name, false, local_scope, force_global_scope);
             }
             ++i;
         } else {
@@ -671,7 +707,7 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
                                                        normalized_target, operand.value, append);
             } else {
                 if (local_scope) {
-                    interpreter->set_local_variable(base_name, "");
+                    variable_manager.declare_local_unset(base_name);
                 } else if (!cjsh_env::shell_variable_is_set(base_name) &&
                            !cjsh_env::set_shell_variable_value(base_name, "")) {
                     print_error({ErrorType::FATAL_ERROR,

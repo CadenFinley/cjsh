@@ -2022,14 +2022,15 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
         }
         if (cmd_start_idx >= original_arg_count) {
             apply_assignments_to_shell_env(env_assignments);
+            const int empty_status = cmd.empty_command_status;
             if (!cmd.redirection_order.empty() || !cmd.process_substitutions.empty()) {
-                const int status =
-                    run_with_command_redirections(cmd, [] { return 0; }, "assignment", false);
+                const int status = run_with_command_redirections(
+                    cmd, [empty_status] { return empty_status; }, "assignment", false);
                 set_last_pipeline_statuses({status});
                 return finalize_exit(status);
             }
-            set_last_pipeline_statuses({0});
-            return finalize_exit(0);
+            set_last_pipeline_statuses({empty_status});
+            return finalize_exit(empty_status);
         }
 
         const bool has_temporary_env = strip_temporary_env_assignments(
@@ -2491,6 +2492,10 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                 pipeline_descriptors.close_pipes();
 
                 try {
+                    if (cmd.prepare_in_child || cmd.tree_action) {
+                        SignalHandler::enter_subshell();
+                        trap_manager_enter_subshell();
+                    }
                     if (cmd.prepare_in_child) {
                         Command expanded;
                         expanded.source_line = cmd.source_line;
@@ -2560,9 +2565,15 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                         finish_shell_child(cmd.tree_action());
                     }
                     if (interpreter && interpreter->resolves_to_function(cmd.args[0])) {
+                        SignalHandler::enter_subshell();
+                        trap_manager_enter_subshell();
                         finish_shell_child(interpreter->invoke_function(cmd.args));
                     }
                     const auto plan = resolve_command_exec_plan(cmd.args);
+                    if (plan.is_builtin) {
+                        SignalHandler::enter_subshell();
+                        trap_manager_enter_subshell();
+                    }
                     exec_builtin_or_external_child(cmd.args, plan.is_builtin,
                                                    plan.cached_exec_path);
                 } catch (...) {
@@ -2916,6 +2927,9 @@ int Exec::run_with_command_redirections(Command& cmd, const std::function<int()>
                 redirection_error = {type, "", message, {}};
             })) {
             restore_descriptors(true);
+            if (cmd.rollback_named_fds) {
+                cmd.rollback_named_fds();
+            }
             set_error(redirection_error);
             return EXIT_FAILURE;  // a failed redirection is status 1, as in bash
         }
@@ -2941,6 +2955,9 @@ int Exec::run_with_command_redirections(Command& cmd, const std::function<int()>
         return exit_code;
     } catch (const std::exception& e) {
         restore_descriptors(true);
+        if (cmd.rollback_named_fds) {
+            cmd.rollback_named_fds();
+        }
         set_error(ErrorType::RUNTIME_ERROR, command_name, std::string(e.what()));
         return EX_OSERR;
     }

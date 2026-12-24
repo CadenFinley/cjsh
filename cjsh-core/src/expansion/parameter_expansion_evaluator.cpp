@@ -27,9 +27,11 @@
 */
 
 #include "parameter_expansion_evaluator.h"
+#include "interpreter.h"
 #include "parser_utils.h"
 #include "pattern_matcher.h"
 #include "prompt.h"
+#include "readonly_command.h"
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
@@ -120,24 +122,59 @@ std::string ParameterExpansionEvaluator::expand(const std::string& param_expr, s
     }
 
     const bool posix = config::is_posix_mode();
-    if (!posix && param_expr.front() == '!' && param_expr.back() == '*' &&
-        param_expr.find('[') == std::string::npos) {
-        throw std::runtime_error("parameter expansion error: unsupported ${" + param_expr + "}");
-    }
-    if (!posix && param_expr.size() > 2 &&
-        (param_expr.compare(param_expr.size() - 2, 2, "@Q") == 0 ||
-         (config::is_bash_mode() && param_expr.compare(param_expr.size() - 2, 2, "@P") == 0))) {
+    if (!posix && param_expr.size() >= 3 && param_expr[param_expr.size() - 2] == '@') {
         const std::string name = param_expr.substr(0, param_expr.size() - 2);
         if (posix_parameter_name_end(name) == name.size() || name_end == name.size()) {
-            if (is_variable_set(name)) {
-                const auto value = read_variable(name);
-                return param_expr.back() == 'P' ? prompt::decode_bash_prompt(value)
-                                                : cjsh_env::quote_shell_value(value);
+            const char transform = param_expr.back();
+            if (transform == 'Q' || transform == 'P' || transform == 'a') {
+                if (transform == 'a') {
+                    if (!is_valid_identifier(name)) {
+                        return {};
+                    }
+                    if (!is_variable_set(name)) {
+                        if (shell && shell->get_shell_option(ShellOption::Nounset)) {
+                            throw std::runtime_error(name + ": parameter not set");
+                        }
+                        return {};
+                    }
+                    std::string attrs;
+                    if (shell != nullptr && shell->get_interpreter() != nullptr) {
+                        const auto& manager = shell->get_interpreter()->get_variable_manager();
+                        if (manager.is_indexed_array(name)) {
+                            attrs.push_back('a');
+                        } else if (manager.is_associative_array(name)) {
+                            attrs.push_back('A');
+                        }
+                        if (manager.is_nameref(name)) {
+                            attrs.push_back('n');
+                        }
+                    }
+                    if (readonly_manager_is(name)) {
+                        attrs.push_back('r');
+                    }
+                    bool exported = std::getenv(name.c_str()) != nullptr;
+                    if (!exported) {
+                        const auto exported_names = cjsh_env::exported_variable_names();
+                        exported = std::find(exported_names.begin(), exported_names.end(), name) !=
+                                   exported_names.end();
+                    }
+                    if (exported) {
+                        attrs.push_back('x');
+                    }
+                    return attrs;
+                }
+                if (is_variable_set(name)) {
+                    const auto value = read_variable(name);
+                    return transform == 'P' ? prompt::decode_bash_prompt(value)
+                                            : cjsh_env::quote_shell_value(value);
+                }
+                if (shell && shell->get_shell_option(ShellOption::Nounset)) {
+                    throw std::runtime_error(name + ": parameter not set");
+                }
+                return {};
             }
-            if (shell && shell->get_shell_option(ShellOption::Nounset)) {
-                throw std::runtime_error(name + ": parameter not set");
-            }
-            return {};
+            throw std::runtime_error("parameter expansion error: unsupported transformation: ${" +
+                                     param_expr + "}");
         }
     }
 
@@ -169,6 +206,68 @@ std::string ParameterExpansionEvaluator::expand(const std::string& param_expr, s
                     return read_array_keys(array_expr);
                 }
             }
+        }
+
+        if (!posix && param_expr.size() >= 3 &&
+            (param_expr.back() == '@' || param_expr.back() == '*') &&
+            param_expr.find('[') == std::string::npos && shell != nullptr &&
+            shell->get_interpreter() != nullptr) {
+            const std::string prefix = param_expr.substr(1, param_expr.size() - 2);
+            if (is_valid_identifier(prefix)) {
+                const auto& manager = shell->get_interpreter()->get_variable_manager();
+                std::vector<std::string> matches;
+                for (const auto& candidate : manager.get_variable_names()) {
+                    if (candidate.rfind(prefix, 0) == 0 && cjsh_env::is_valid_env_name(candidate) &&
+                        (manager.variable_is_set(candidate) ||
+                         manager.is_indexed_array(candidate) ||
+                         manager.is_associative_array(candidate))) {
+                        matches.push_back(candidate);
+                    }
+                }
+                std::sort(matches.begin(), matches.end());
+                std::string ifs_storage;
+                const std::string_view ifs = cjsh_env::get_ifs_delimiters_view(ifs_storage);
+                const std::string sep =
+                    param_expr.back() == '*'
+                        ? (ifs.empty() ? std::string() : std::string(1, ifs.front()))
+                        : std::string(" ");
+                std::string joined;
+                for (size_t idx = 0; idx < matches.size(); ++idx) {
+                    if (idx > 0) {
+                        joined += sep;
+                    }
+                    joined += matches[idx];
+                }
+                return joined;
+            }
+        }
+
+        size_t ref_end = 1;
+        if (ref_end < param_expr.size()) {
+            if (is_valid_identifier_start(param_expr[ref_end])) {
+                while (ref_end < param_expr.size() &&
+                       is_valid_identifier_char(param_expr[ref_end])) {
+                    ++ref_end;
+                }
+            } else if (std::isdigit(static_cast<unsigned char>(param_expr[ref_end])) != 0) {
+                while (ref_end < param_expr.size() &&
+                       std::isdigit(static_cast<unsigned char>(param_expr[ref_end])) != 0) {
+                    ++ref_end;
+                }
+            } else {
+                ++ref_end;
+            }
+        }
+
+        if (ref_end < param_expr.size() &&
+            std::string_view(":#%/^,-=?+@").find(param_expr[ref_end]) != std::string_view::npos) {
+            const std::string ref_name = param_expr.substr(1, ref_end - 1);
+            const std::string suffix = param_expr.substr(ref_end);
+            const std::string target_name = read_variable(ref_name);
+            if (target_name.empty()) {
+                return expand(suffix, 0);
+            }
+            return expand(target_name + suffix, target_name.size());
         }
 
         std::string var_name = param_expr.substr(1);
@@ -297,7 +396,9 @@ std::string ParameterExpansionEvaluator::expand(const std::string& param_expr, s
     std::string var_value = read_variable(var_name);
 
     if (op == ParamOp::None || op == ParamOp::PrefixShort || op == ParamOp::PrefixLong ||
-        op == ParamOp::SuffixShort || op == ParamOp::SuffixLong) {
+        op == ParamOp::SuffixShort || op == ParamOp::SuffixLong || op == ParamOp::ReplaceFirst ||
+        op == ParamOp::ReplaceAll || op == ParamOp::UpperFirst || op == ParamOp::UpperAll ||
+        op == ParamOp::LowerFirst || op == ParamOp::LowerAll) {
         const bool array_join =
             var_name.size() >= 3 && (var_name.compare(var_name.size() - 3, 3, "[@]") == 0 ||
                                      var_name.compare(var_name.size() - 3, 3, "[*]") == 0);
@@ -624,6 +725,12 @@ std::string ParameterExpansionEvaluator::pattern_substitute(const std::string& v
         (void)pattern.erase(0, 1);
     }
     if (pattern.empty()) {
+        if (anchor_prefix) {
+            return replacement + value;
+        }
+        if (anchor_suffix) {
+            return value + replacement;
+        }
         return value;
     }
 
@@ -799,6 +906,13 @@ bool ParameterExpansionEvaluator::try_evaluate_substring(const std::string& para
     }
 
     std::string var_name = param_expr.substr(0, colon_pos);
+    const bool array_join =
+        var_name.size() >= 3 && (var_name.compare(var_name.size() - 3, 3, "[@]") == 0 ||
+                                 var_name.compare(var_name.size() - 3, 3, "[*]") == 0);
+    if (shell && shell->get_shell_option(ShellOption::Nounset) && var_name != "@" &&
+        var_name != "*" && var_name != "-" && !array_join && !is_variable_set(var_name)) {
+        throw std::runtime_error("parameter expansion error: " + var_name + ": parameter not set");
+    }
     std::string var_value = read_variable(var_name);
 
     int offset_sign = 1;

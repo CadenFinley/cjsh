@@ -87,11 +87,15 @@ expect_output "quote transform quotes a scalar" \
     'x="one two"; printf "%s" "${x@Q}"' \
     "'one two'"
 
-OUT=$("$CJSH_PATH" --no-config -c 'echo "${!prefix*}"' 2>&1)
+expect_output "prefix enumeration lists matching variable names" \
+    'prefix_b=2; prefix_a=1; printf "%s" "${!prefix_*}"' \
+    'prefix_a prefix_b'
+
+OUT=$("$CJSH_PATH" --no-config -c 'x=1; echo "${x@Z}"' 2>&1)
 if [ "$?" -ne 0 ] && printf '%s\n' "$OUT" | grep -q 'unsupported'; then
-    pass_test "unsupported prefix enumeration reports an error"
+    pass_test "unsupported parameter transform reports an error"
 else
-    fail_test "unsupported prefix enumeration (got '$OUT')"
+    fail_test "unsupported parameter transform (got '$OUT')"
 fi
 
 OUT=$("$CJSH_PATH" -c 'unset x; echo ${x:-$(echo hi)}' 2>&1)

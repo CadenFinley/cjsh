@@ -114,15 +114,26 @@ bool parse_unset_target(const std::string& text, std::string& base_name, bool& h
 }  // namespace
 
 int export_command(const std::vector<std::string>& args, Shell* shell) {
-    if (builtin_handle_help(args, {"Usage: export [-p] [NAME[=VALUE] ...]",
+    if (builtin_handle_help(args, {"Usage: export [-np] [NAME[=VALUE] ...]",
                                    "Set environment variables for the shell and subprocesses.",
                                    "Without operands, list exported variables.",
+                                   "-n removes the export attribute from each NAME.",
                                    "-p prints exported variables in reusable form."})) {
         return 0;
     }
+    bool unexport_mode = false;
     size_t start_index = 1;
-    const bool options_ok = builtin_parse_short_options(args, start_index, "export",
-                                                        [&](char option) { return option == 'p'; });
+    const bool options_ok =
+        builtin_parse_short_options(args, start_index, "export", [&](char option) {
+            if (option == 'p') {
+                return true;
+            }
+            if (option == 'n' && !config::is_posix_mode()) {
+                unexport_mode = true;
+                return true;
+            }
+            return false;
+        });
     if (!options_ok) {
         return 2;
     }
@@ -149,19 +160,24 @@ int export_command(const std::vector<std::string>& args, Shell* shell) {
         AssignmentOperand operand;
         (void)parse_assignment_operand(args[i], operand);
 
-        const std::string& name = operand.name;
-        // Bash keeps exported arrays in the shell. The process environment holds scalars only.
-        if (config::is_bash_mode() && operand.has_assignment && operand.value.empty() &&
+        bool append = false;
+        std::string name = operand.name;
+        if (!config::is_posix_mode() && operand.has_assignment && !name.empty() &&
+            name.back() == '+') {
+            append = true;
+            name.pop_back();
+        }
+
+        // Keep exported arrays in the shell. The process environment holds scalars only.
+        if (!config::is_posix_mode() && operand.has_assignment && operand.value.empty() &&
             i + 1 < args.size() && args[i + 1] == "(") {
             const size_t end = find_closing_parenthesis_token(args, i + 1);
             if (end == std::string::npos) {
                 return 1;
             }
             auto& variables = shell->get_interpreter()->get_variable_manager();
-            bool append = false;
-            const auto target = normalize_assignment_target(name, append);
-            if (!is_valid_identifier(target) || !variables.writable(target, "export") ||
-                !variables.assign_array_literal(target, {args.begin() + i + 2, args.begin() + end},
+            if (!is_valid_identifier(name) || !variables.writable(name, "export") ||
+                !variables.assign_array_literal(name, {args.begin() + i + 2, args.begin() + end},
                                                 append)) {
                 all_successful = false;
             }
@@ -181,6 +197,29 @@ int export_command(const std::vector<std::string>& args, Shell* shell) {
         }
 
         auto* interpreter = shell->get_interpreter();
+        if (unexport_mode) {
+            if (operand.has_assignment) {
+                std::string value = operand.value;
+                if (append) {
+                    std::string current = interpreter != nullptr
+                                              ? interpreter->get_variable_value(name)
+                                              : cjsh_env::get_shell_variable_value(name);
+                    current.append(value);
+                    value = std::move(current);
+                }
+                if (interpreter != nullptr && interpreter->is_local_variable(name)) {
+                    (void)interpreter->get_variable_manager().assign_variable(name, value, false);
+                } else {
+                    env_vars[name] = value;
+                }
+            } else if (!cjsh_env::shell_variable_is_set(name)) {
+                if (const char* inherited = getenv(name.c_str()); inherited != nullptr) {
+                    env_vars[name] = inherited;
+                }
+            }
+            cjsh_env::unmark_exported(name);
+            continue;
+        }
         if (interpreter == nullptr || !interpreter->is_local_variable(name)) {
             cjsh_env::mark_exported(name);
         }
@@ -188,8 +227,20 @@ int export_command(const std::vector<std::string>& args, Shell* shell) {
             continue;
         }
         if (operand.has_assignment) {
-            const auto& value = operand.value;
-            env_vars[name] = value;
+            std::string value = operand.value;
+            if (append) {
+                std::string current = interpreter != nullptr
+                                          ? interpreter->get_variable_value(name)
+                                          : cjsh_env::get_shell_variable_value(name);
+                current.append(value);
+                value = std::move(current);
+            }
+            if (interpreter != nullptr && interpreter->is_local_variable(name)) {
+                (void)interpreter->get_variable_manager().assign_variable(name, value, false);
+                interpreter->mark_local_as_exported(name);
+            } else {
+                env_vars[name] = value;
+            }
 
             (void)cjsh_env::set_process_env(name.c_str(), value.c_str(), 1);
         } else {
