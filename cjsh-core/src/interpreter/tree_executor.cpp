@@ -74,7 +74,6 @@
 #include "pipeline_status_utils.h"
 #include "read_command.h"
 #include "readonly_command.h"
-#include "script_dispatch.h"
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
