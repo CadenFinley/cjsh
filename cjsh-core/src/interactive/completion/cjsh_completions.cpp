@@ -2246,6 +2246,51 @@ class TabDocumentationBudget {
     ScopedDocumentationFetchBudget scope_;
 };
 
+bool apply_programmable_completions(ic_completion_env_t* cenv,
+                                    const ProgrammableCompletionResult& prog,
+                                    const char* filename_prefix) {
+    if (!prog.handled) {
+        return false;
+    }
+    const long delete_before = static_cast<long>(prog.replace_len);
+    for (const auto& candidate : prog.candidates) {
+        std::string replacement = candidate;
+        bool is_dir = false;
+        if (prog.filenames) {
+            struct stat st{};
+            if (stat(candidate.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) {
+                is_dir = true;
+            }
+            if (!prog.noquote) {
+                replacement = completion_utils::quote_path_if_needed(candidate);
+            }
+            if (is_dir && (replacement.empty() || replacement.back() != '/')) {
+                replacement.push_back('/');
+            }
+        }
+        if (!prog.nospace && !is_dir && !replacement.empty() && replacement.back() != '/' &&
+            replacement.back() != ' ') {
+            replacement.push_back(' ');
+        }
+        if (!completion_tracker::safe_add_completion_prim_with_source(
+                cenv, replacement.c_str(), candidate.c_str(), nullptr, "complete", delete_before,
+                0)) {
+            break;
+        }
+    }
+    if (prog.plusdirs && !ic_stop_completing(cenv)) {
+        cjsh_filename_completer(cenv, filename_prefix, true);
+    }
+    if (prog.candidates.empty() && prog.dirnames && !ic_stop_completing(cenv)) {
+        cjsh_filename_completer(cenv, filename_prefix, true);
+        return true;
+    }
+    if (prog.candidates.empty() && prog.fallback_default) {
+        return false;
+    }
+    return true;
+}
+
 }  // namespace
 
 void cjsh_default_completer(ic_completion_env_t* cenv, const char* prefix) {
@@ -2291,6 +2336,15 @@ void cjsh_default_completer(ic_completion_env_t* cenv, const char* prefix) {
 
     const char* full_input = raw_input != nullptr ? raw_input : effective_prefix;
     if (string_utils::trim_ascii_whitespace_copy(full_input).empty()) {
+        if (!ic_completion_is_hint(cenv) && shell != nullptr) {
+            const size_t cursor_offset =
+                raw_cursor >= 0 ? static_cast<size_t>(raw_cursor) : std::strlen(full_input);
+            auto prog = bash_try_programmable_completion(shell.get(), full_input, cursor_offset, {},
+                                                         0, true, false);
+            if (apply_programmable_completions(cenv, prog, full_input)) {
+                return;
+            }
+        }
         HistoryCompletionBatch history_matches;
         if (config::history_enabled &&
             collect_history_completion_matches(cenv, "", history_matches, true)) {
@@ -2306,6 +2360,16 @@ void cjsh_default_completer(ic_completion_env_t* cenv, const char* prefix) {
         case CONTEXT_COMMAND: {
             const std::string& command_raw_prefix = command_context.current_raw_prefix;
             const std::string& command_prefix = command_context.current_prefix;
+            if (!ic_completion_is_hint(cenv) && shell != nullptr) {
+                const size_t cursor_offset =
+                    raw_cursor >= 0 ? static_cast<size_t>(raw_cursor) : command_raw_prefix.size();
+                auto prog = bash_try_programmable_completion(
+                    shell.get(), raw_input != nullptr ? std::string(raw_input) : command_raw_prefix,
+                    cursor_offset, {command_prefix}, 0, false, true);
+                if (apply_programmable_completions(cenv, prog, current_line_prefix)) {
+                    break;
+                }
+            }
             HistoryCompletionBatch history_matches;
             const bool has_history_matches =
                 config::history_enabled &&
@@ -2405,25 +2469,8 @@ void cjsh_default_completer(ic_completion_env_t* cenv, const char* prefix) {
                     raw_cursor >= 0 ? static_cast<size_t>(raw_cursor) : prefix_str.size();
                 auto prog = bash_try_programmable_completion(
                     shell.get(), raw_input != nullptr ? std::string(raw_input) : prefix_str,
-                    cursor_offset, comp_words, cword);
-                if (prog.handled && !prog.candidates.empty()) {
-                    const long delete_before =
-                        static_cast<long>(command_context.current_raw_prefix.size());
-                    for (const auto& candidate : prog.candidates) {
-                        std::string replacement = candidate;
-                        if (!prog.nospace && !replacement.empty() && replacement.back() != '/' &&
-                            replacement.back() != ' ') {
-                            replacement.push_back(' ');
-                        }
-                        if (!completion_tracker::safe_add_completion_prim_with_source(
-                                cenv, replacement.c_str(), candidate.c_str(), nullptr, "complete",
-                                delete_before, 0)) {
-                            break;
-                        }
-                    }
-                    break;
-                }
-                if (prog.handled && !prog.fallback_default) {
+                    cursor_offset, comp_words, cword, false, false);
+                if (apply_programmable_completions(cenv, prog, current_line_prefix)) {
                     break;
                 }
             }

@@ -425,6 +425,9 @@ void setup_environment_variables(const char* argv0) {
         if (getenv("MACHTYPE") == nullptr) {
             env_vars().insert_or_assign("MACHTYPE", machtype);
         }
+        if (config::is_bash_mode() && getenv("COMP_WORDBREAKS") == nullptr) {
+            env_vars().insert_or_assign("COMP_WORDBREAKS", " \t\n\"'><=;|&(:");
+        }
     }
     // POSIX: OPTIND is 1 when the shell starts, whatever the environment held.
     if (getenv("OPTIND") != nullptr) {

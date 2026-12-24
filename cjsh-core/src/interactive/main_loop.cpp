@@ -63,6 +63,7 @@
 #endif
 
 #include "agent_mode.h"
+#include "bash_readline_commands.h"
 #include "browser.h"
 #include "cjsh_completions.h"
 #include "cjsh_filesystem.h"
@@ -585,6 +586,7 @@ bool execute_custom_editor_command(const std::string& command) {
     (void)cjsh_env::set_shell_variable_value("CJSH_POINT", original_point);
     (void)cjsh_env::set_shell_variable_value("READLINE_LINE", original_buffer);
     (void)cjsh_env::set_shell_variable_value("READLINE_POINT", original_point);
+    (void)cjsh_env::set_shell_variable_value("READLINE_MARK", "0");
 
     const bool terminal_suspended = ic_suspend_readline_terminal();
     (void)shell->execute(command);
@@ -650,6 +652,7 @@ bool execute_custom_editor_command(const std::string& command) {
     (void)cjsh_env::unset_shell_variable_value("CJSH_POINT");
     (void)cjsh_env::unset_shell_variable_value("READLINE_LINE");
     (void)cjsh_env::unset_shell_variable_value("READLINE_POINT");
+    (void)cjsh_env::unset_shell_variable_value("READLINE_MARK");
     return true;
 }
 
@@ -804,6 +807,10 @@ bool handle_runoff_bind(ic_keycode_t key, void*) {
 
     if (has_custom_keybinding(key)) {
         return execute_custom_keybinding_command(key);
+    }
+
+    if (bash_handle_readline_key(key, shell.get())) {
+        return true;
     }
 
     return agent_mode::handle_runoff_key(key);

@@ -140,8 +140,9 @@ bool is_posix_restricted_builtin(const std::string& name) {
            name == "generate-completions" || name == "firstboot" || name == "hook" ||
            name == "cjsh-widget" || name == "shopt" || name == "builtin" || name == "quit" ||
            name == "bye" || name == "suspend" || name == "[[" || name == "bind" ||
-           name == "caller" || name == "compgen" || name == "complete" || name == "enable" ||
-           name == "let" || name == "logout" || name == "mapfile" || name == "readarray";
+           name == "caller" || name == "compgen" || name == "complete" || name == "compopt" ||
+           name == "enable" || name == "let" || name == "logout" || name == "mapfile" ||
+           name == "readarray";
 }
 
 int reject_posix_restricted_builtin(const std::string& name) {
@@ -252,7 +253,7 @@ int invoke_help_builtin(Built_ins& self, const std::vector<std::string>& args) {
 }
 
 // Sorted lexicographically by name so all entries sharing a first byte are contiguous.
-constexpr std::array<BuiltinEntry, 77> kBuiltins = {{
+constexpr std::array<BuiltinEntry, 78> kBuiltins = {{
     {".", [](Built_ins&, const std::vector<std::string>& a) { return ::source_command(a); },
      kFlagPosixSpecial | kFlagNoSpecialAbort},
     {":", &invoke_colon_builtin, kFlagPosixSpecial},
@@ -310,6 +311,10 @@ constexpr std::array<BuiltinEntry, 77> kBuiltins = {{
     {"complete",
      [](Built_ins& s, const std::vector<std::string>&
                           a) { return ::complete_command(a, BuiltinDispatch::owner_shell(s)); },
+     kFlagPosixRestricted},
+    {"compopt",
+     [](Built_ins& s, const std::vector<std::string>&
+                          a) { return ::compopt_command(a, BuiltinDispatch::owner_shell(s)); },
      kFlagPosixRestricted},
     {"continue",
      [](Built_ins&, const std::vector<std::string>& a) { return ::continue_command(a); },

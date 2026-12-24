@@ -188,6 +188,8 @@ CASES = [
     Case("kill uppercase L and type function", 'kill -L | grep -q "INT" && echo sig_ok; fn() { echo body_ok; }; type fn | grep -q "body_ok" && echo fn_ok'),
     Case("prompt dirtrim expansion", 'mkdir -p p1/p2/p3/p4; cd p1/p2/p3/p4; PROMPT_DIRTRIM=2; w="\\w"; printf "%s\\n" "${w@P}"'),
     Case("complete compgen and bind", 'complete -W "alpha beta" mycmd; complete -p mycmd; compgen -W "alpha beta" -- a; complete -r mycmd; bind -m emacs-standard -x \'"\\C-t": my_w\' 2>/dev/null; bind -X 2>/dev/null | grep -q "my_w" && echo bind_ok'),
+    Case("compopt options and errors", 'compopt -o nospace 2>/dev/null; echo "out=$?"; compopt -o nospace missing 2>/dev/null; echo "miss=$?"; compopt -o bogus missing 2>/dev/null; echo "bad=$?"; complete -W "a b" mycmd; compopt -o nospace -o filenames mycmd; echo "set=$?"; complete -p mycmd; compopt +o nospace mycmd; compopt mycmd; complete -r mycmd'),
+    Case("complete special targets and compgen -C", 'complete -D -W "d1" && complete -E -W "e1" && complete -I -W "i1"; complete -p -D; complete -p -E; complete -p -I; compopt -o nospace -D; complete -p -D; complete -r -D -E -I; compgen -C "printf \'%s\\n\' one two" pre 2>/dev/null; [[ -n $COMP_WORDBREAKS ]] && echo wb_ok'),
 ]
 
 

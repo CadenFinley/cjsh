@@ -33,6 +33,8 @@
 #include <string>
 #include <vector>
 
+using ic_keycode_t = unsigned int;
+
 class Shell;
 
 struct ProgrammableCompletionResult {
@@ -40,16 +42,23 @@ struct ProgrammableCompletionResult {
     bool fallback_default = false;
     bool nospace = false;
     bool filenames = false;
+    bool noquote = false;
+    bool dirnames = false;
+    bool plusdirs = false;
+    bool nosort = false;
+    size_t replace_len = 0;
     std::vector<std::string> candidates;
 };
 
 int bind_command(const std::vector<std::string>& args, Shell* shell);
 int complete_command(const std::vector<std::string>& args, Shell* shell);
 int compgen_command(const std::vector<std::string>& args, Shell* shell);
+int compopt_command(const std::vector<std::string>& args, Shell* shell);
 
-ProgrammableCompletionResult bash_try_programmable_completion(Shell* shell, const std::string& line,
-                                                              size_t cursor_pos,
-                                                              const std::vector<std::string>& words,
-                                                              size_t cword);
+bool bash_handle_readline_key(ic_keycode_t key, Shell* shell);
+
+ProgrammableCompletionResult bash_try_programmable_completion(
+    Shell* shell, const std::string& line, size_t cursor_pos, const std::vector<std::string>& words,
+    size_t cword, bool is_empty_line = false, bool is_command_pos = false);
 
 #endif  // CJSH_CORE_SRC_BUILTIN_BASH_READLINE_COMMANDS_H

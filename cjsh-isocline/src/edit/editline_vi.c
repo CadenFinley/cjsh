@@ -759,6 +759,16 @@ static bool edit_vi_handle_key(ic_env_t* env, editor_t* eb, code_t c) {
         eb->vi_mode = IC_VI_MODE_INSERT;
         return false;
     }
+    if (eb->vi_pending_op == 0 && eb->vi_pending_find == 0 && !eb->vi_waiting_replace &&
+        !eb->vi_waiting_g) {
+        ic_key_action_t bound_action = IC_KEY_ACTION__MAX;
+        if (key_binding_lookup_action(env, c, &bound_action) &&
+            bound_action == IC_KEY_ACTION_RUNOFF && env->unhandled_key_handler != NULL &&
+            env->unhandled_key_handler(c, env->unhandled_key_arg)) {
+            edit_vi_reset_pending(eb);
+            return true;
+        }
+    }
     if (c == KEY_CTRL_L) {
         edit_vi_reset_pending(eb);
         edit_clear_screen(env, eb);

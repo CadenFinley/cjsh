@@ -228,6 +228,18 @@ ic_public bool ic_push_raw_input(const uint8_t* data, size_t length) {
     return tty_replay_typeahead(env->tty, data, length);
 }
 
+ic_public bool ic_read_next_key_timeout(long timeout_ms, ic_keycode_t* out_key) {
+    if (out_key == NULL) {
+        return false;
+    }
+    *out_key = IC_KEY_NONE;
+    ic_env_t* env = ic_get_env();
+    if (env == NULL || env->tty == NULL) {
+        return false;
+    }
+    return tty_read_timeout(env->tty, timeout_ms, out_key);
+}
+
 ic_public void ic_term_done(void) {
     ic_env_t* env = ic_get_env();
     if (env == NULL) {

@@ -55,7 +55,7 @@ All dialects enable `hashall` by default. Use `set +h` to disable automatic comm
 | ANSI-C and locale quoting | POSIX.1-2024 and extension | `$'…'` decodes escapes such as `\n`, `\t`, `\e`, `\x41`, `\101`, `\u00e9`, `\U0001F600`, `\'`, and `\cA` in all dialects. The `$` that ends `$$` does not start one, so `$$'x'` is the process ID followed by `x`. `$"…"` performs double-quoted expansion in non-POSIX modes. |
 | Brace range strides | Supported extension | Numeric and character ranges accept `{start..end..stride}`. Direction is inferred, and numeric zero padding is preserved. |
 | Pattern replacement | Supported extension | `${parameter/pattern/replacement}` uses the leftmost-longest wildcard match. `//` replaces all matches, and `/#` or `/%` anchors one replacement. When `patsub_replacement` is enabled, unquoted `&` expands to the matched text and `\&` emits a literal `&`. Respects `nocasematch`. |
-| Programmable completion and bindings | Supported extension | Supports `bind` (including `bind -x` with `READLINE_LINE` and `READLINE_POINT`), `complete`, and `compgen` with `COMPREPLY`, `COMP_WORDS`, `COMP_CWORD`, `COMP_LINE`, and `COMP_POINT`. Disabled in POSIX mode. |
+| Programmable completion and bindings | Supported extension | Supports `bind` (including keymap-aware `-x` commands with `READLINE_LINE`, `READLINE_POINT`, and `READLINE_MARK`, Readline functions, multi-key chords, macros, and Readline variables), `complete`, `compgen`, and `compopt` with `COMPREPLY`, `COMP_WORDS`, `COMP_CWORD`, `COMP_LINE`, `COMP_POINT`, `COMP_WORDBREAKS`, `COMP_TYPE`, and `COMP_KEY`. Disabled in POSIX mode. |
 | Symbolic `umask` permission copies | Supported in both modes | A source class of `u`, `g`, or `o` supplies the permissions for `=`, `+`, or `-`. For example, `umask g=u` copies the owner's allowed permissions to the group. Later operations use the results of earlier operations in the same operand. |
 
 `for` and `select` require a literal variable name and an unquoted `in` keyword before
@@ -113,7 +113,7 @@ In `bash` mode, cjsh provides dynamic and compatibility variables:
 - `FUNCNAME`, `BASH_SOURCE`, and `BASH_LINENO` track the active call stack.
 
 In non-POSIX modes, `declare`, `typeset`, and `local` support `-i` (integer), `-l` (lowercase), `-u` (uppercase), `-a`, `-A`, `-n`, `-r`, `-x`, `-g`, and `-p`.
-Non-POSIX modes also provide `let`, `mapfile`, `readarray`, `caller`, `logout`, `enable`, `bind`, `complete`, and `compgen`.
+Non-POSIX modes also provide `let`, `mapfile`, `readarray`, `caller`, `logout`, `enable`, `bind`, `complete`, `compgen`, and `compopt`.
 `export` supports `-n`, `NAME+=value`, and `NAME=(...)`.
 `readonly` supports `-a`, `-A`, `NAME+=value`, and `NAME=(...)`.
 `dirs` supports `-c`, `-l`, `-p`, `-v`, `+N`, and `-N`. `pushd` and `popd` support `-n`.

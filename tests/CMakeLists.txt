@@ -317,6 +317,15 @@ if(Python3_Interpreter_FOUND)
                     $<TARGET_FILE:cjsh> "${plugin}")
         set_tests_properties(bash.${plugin} PROPERTIES SKIP_RETURN_CODE 77 LABELS "bash")
     endforeach()
+    if(UNIX)
+        cjsh_add_test(NAME bash.readline_interactive
+            COMMAND "${Python3_EXECUTABLE}"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/bash/test_bash_readline_interactive.py"
+                    $<TARGET_FILE:cjsh>)
+        set_tests_properties(bash.readline_interactive PROPERTIES
+            LABELS "bash"
+            ENVIRONMENT "TERM=xterm-256color")
+    endif()
 
     cjsh_add_test(NAME shell_dialect_tests
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/core/test_shell_dialect.py"

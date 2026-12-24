@@ -17,6 +17,7 @@
 "command": ["command -v cd", "Returns the command's status. With `-v`, returns 0 if the name resolves or nonzero otherwise."]
 "compgen": ["compgen -W 'alpha beta' -- a", "Returns status 0 when at least one match prints. Returns 1 when no match prints."]
 "complete": ["complete -W 'start stop' svc", "Returns status 0 when it updates or prints completion rules. Returns nonzero on an error."]
+"compopt": ["compopt -o nospace svc", "Returns status 0 when it updates completion options. Returns nonzero on an error."]
 "continue": ["for n in 1 2 3; do [ \"$n\" = 2 ] && continue; echo \"$n\"; done", "Returns 0 inside a loop or nonzero for invalid input or use outside a loop."]
 "coproc": ["coproc echo ready", "Returns 0 if the coprocess starts or nonzero if startup fails."]
 "declare": ["declare -a colors=(red blue)", "Returns 0 on success or nonzero on an error."]
