@@ -62,7 +62,8 @@ for dialect in "" --posix; do
 done
 check "native: suffix patterns in array assignments and subscripts" a \
     "x=abc; arr=(\"\${x%\$'b'*}\"); other=(abc); printf '%s' \"\${other[0]%\$'b'*}\"; [ \"\${arr[0]}\" = a ] || echo failed"
-# shortcut: native "$$" before a quote does not expand yet (brief 07); check POSIX only.
-check "posix: \$\$ before a quote" same "x=\$\$'y'; [ \"\$x\" = \"\$\$y\" ] && echo same" --posix
+for dialect in "" --posix; do
+    check "${dialect:-native}: \$\$ before a quote" same "x=\$\$'y'; [ \"\$x\" = \"\$\$y\" ] && echo same" $dialect
+done
 printf 'CJSH_TEST_COUNTS passed=%s failed=%s skipped=0\n' "$passed" "$failed"
 [ "$failed" -eq 0 ]
