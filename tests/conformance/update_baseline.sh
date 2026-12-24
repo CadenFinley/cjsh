@@ -28,20 +28,25 @@
 
 # Rerun every conformance suite and add the new passes to the pass lists in baseline/.
 # A regression stops the update. Check "git diff baseline/": it must contain only added lines.
-# Usage: update_baseline.sh BUILD_DIR OILS_DIR YASH_DIR
+# Omit YASH_DIR to update only the experimental Bash pass list.
 # Environment: CJSH_CONFORMANCE_LOCALE (default en_US.UTF-8), JOBS (Oils parallelism, default 4),
 # CJSH_YASH_HARNESS (yash binary for the yash tests; default is yash in YASH_DIR or in PATH)
 set -eu
-if [ $# -ne 3 ]; then
-    echo "usage: $0 BUILD_DIR OILS_DIR YASH_DIR" >&2
+if [ $# -ne 2 ] && [ $# -ne 3 ]; then
+    echo "usage: $0 BUILD_DIR OILS_DIR [YASH_DIR]" >&2
     exit 2
 fi
 here=$(cd "$(dirname "$0")" && pwd)
 build=$(cd "$1" && pwd)
 oils=$(cd "$2" && pwd)
-yash=$(cd "$3" && pwd)
 locale=${CJSH_CONFORMANCE_LOCALE:-en_US.UTF-8}
 work=${TMPDIR:-/tmp}/cjsh-conformance-update
+python3 -I "$here/run_conformance.py" oils --cjsh "$build/cjsh" --dialect bash \
+    --suite-dir "$oils" --work "$work/oils-bash" --locale "$locale" --update
+if [ $# -eq 2 ]; then
+    exit 0
+fi
+yash=$(cd "$3" && pwd)
 for dialect in native posix; do
     python3 -I "$here/run_conformance.py" oils --cjsh "$build/cjsh" --dialect "$dialect" \
         --suite-dir "$oils" --work "$work/oils-$dialect" --locale "$locale" --update
