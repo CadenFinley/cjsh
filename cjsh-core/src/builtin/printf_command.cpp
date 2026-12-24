@@ -873,7 +873,10 @@ int printf_command(const std::vector<std::string>& args) {
         return format_output();
     }
 
-    FILE* capture = tmpfile();
+    // A memory stream avoids a temporary file per call and works without a writable TMPDIR.
+    char* buffer = nullptr;
+    size_t length = 0;
+    FILE* capture = open_memstream(&buffer, &length);
     if (capture == nullptr) {
         print_error({ErrorType::RUNTIME_ERROR, "printf", "cannot capture formatted output", {}});
         return 1;
@@ -884,28 +887,16 @@ int printf_command(const std::vector<std::string>& args) {
         ScopedPrintfOutput scoped_output(capture);
         status = format_output();
     }
-    if (fflush(capture) != 0 || ferror(capture)) {
-        (void)fclose(capture);
+    const bool capture_failed = fflush(capture) != 0 || ferror(capture) != 0;
+    const bool close_failed = fclose(capture) != 0;
+    if (capture_failed || close_failed || buffer == nullptr) {
+        free(buffer);
         print_error({ErrorType::RUNTIME_ERROR, "printf", "cannot capture formatted output", {}});
         return 1;
     }
-    if (fseek(capture, 0, SEEK_SET) != 0) {
-        (void)fclose(capture);
-        print_error({ErrorType::RUNTIME_ERROR, "printf", "cannot read formatted output", {}});
-        return 1;
-    }
-    std::string value;
-    char buffer[4096];
-    size_t count = 0;
-    while ((count = fread(buffer, 1, sizeof(buffer), capture)) != 0) {
-        value.append(buffer, count);
-    }
-    const bool read_failed = ferror(capture) != 0;
-    (void)fclose(capture);
-    if (read_failed) {
-        print_error({ErrorType::RUNTIME_ERROR, "printf", "cannot read formatted output", {}});
-        return 1;
-    }
+    // Use the length so that embedded NUL bytes stay in the value.
+    std::string value(buffer, length);
+    free(buffer);
     if (!cjsh_env::set_shell_or_local_variable_value(shell.get(), variable, value)) {
         print_error(
             {ErrorType::INVALID_ARGUMENT, "printf", variable + ": cannot assign variable", {}});
