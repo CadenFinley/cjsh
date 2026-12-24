@@ -215,6 +215,17 @@ becomes `cjsh> `.
 In an interactive `PS1`, `\g` shows the branch immediately.
 If cjsh needs a fresh Git status, it adds the dirty marker when Git reports changes.
 
+In both dialects, cjsh expands `$name`, `${name}`, `$(command)`, and `$((expression))` in
+interactive `PS1` once per new prompt. Redraws reuse the results. Secure mode skips these expansions.
+Use only trusted text for `PS1`. To display a path, use `\w` or a single-quoted template such as
+`PS1='$PWD > '`. This keeps command syntax in directory names literal.
+
+For example, this command lets zoxide record the directory before each prompt.
+
+```sh
+eval "$(zoxide init posix --hook prompt)"
+```
+
 ### Partial-line marker
 
 If output does not end in a newline, cjsh preserves the partial line, prints `PROMPT_EOL_MARK`, and

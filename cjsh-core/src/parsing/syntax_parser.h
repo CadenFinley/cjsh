@@ -167,6 +167,9 @@ class Parser {
     // Read one unquoted here-document body after joining its continued lines.
     Word here_document_word();
 
+    // Only dollar expansions in the prompt template contain shell syntax.
+    std::vector<WordPart> prompt_expansions();
+
     // The 1-based line number of a source offset.
     size_t line_of(size_t offset) const;
 

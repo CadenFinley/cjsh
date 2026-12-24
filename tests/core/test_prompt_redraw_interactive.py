@@ -262,6 +262,63 @@ class PromptRedrawTests(unittest.TestCase):
         session.wait_for_normalized(b"status=1 >", start=command_end)
         session.wait_for(b"FALLBACK-RIGHT", start=command_end)
 
+    def test_primary_prompt_expansions(self):
+        for dialect in ("cjsh", "posix"):
+            with self.subTest(dialect=dialect):
+                home = self.root / dialect
+                home.mkdir()
+                session = Session(
+                    self.binary, str(home), cwd=str(home), prompt_vars=True,
+                    shell_args=("--dialect", dialect),
+                )
+                try:
+                    session.wait_for(PROMPT_INPUT_START)
+                    session.run_command(b'__zoxide_hook() { echo visit >> visits; }')
+                    session.run_command(
+                        rb"""PS1='status=$? $(printf "%s" "$(echo ok)") $((2+3))> '; """
+                        rb'PS1="${PS1}\$(__zoxide_hook)"; false'
+                    )
+                    session.wait_for_normalized(b"status=1 ok 5>")
+                    self.assertEqual((home / "visits").read_text(), "visit\n")
+                    session.run_command(b'echo "previous=$?"')
+                    session.wait_for_normalized(b"previous=1")
+                    self.assertEqual((home / "visits").read_text(), "visit\nvisit\n")
+                finally:
+                    session.close()
+
+    def test_secure_prompt_skips_substitutions(self):
+        session = Session(
+            self.binary, str(self.root), cwd=str(self.root), prompt_vars=True,
+            shell_args=("--secure",),
+        )
+        self.addCleanup(session.close)
+        session.wait_for(PROMPT_INPUT_START)
+        session.run_command(b"PS1='$(echo visit > visits)> '")
+        self.assertFalse((self.root / "visits").exists())
+
+    def test_invalid_prompt_expansion_keeps_shell_usable(self):
+        session = Session(self.binary, str(self.root), cwd=str(self.root), prompt_vars=True)
+        self.addCleanup(session.close)
+        session.wait_for(PROMPT_INPUT_START)
+        for text in (b"$(echo incomplete", b"$((1/0))"):
+            session.run_command(b"PS1='" + text + b"> '")
+            end = session.output.rindex(COMMAND_OUTPUT_END)
+            session.wait_for_normalized(text + b">", start=end)
+        session.run_command(b"PS1='$(echo recovered)> '")
+        session.wait_for_normalized(b"recovered>", start=session.output.rindex(COMMAND_OUTPUT_END))
+
+    def test_prompt_expansion_results_stay_literal(self):
+        directory = self.root / "$(touch marker)"
+        directory.mkdir()
+        (self.root / ".cjshrc").write_text(
+            "text='[red]$(touch marker)\\n'\n"
+            r"""PS1='\W|$(printf "%s" "$text")|\$(touch marker)> '""" + "\n"
+        )
+        session = Session(self.binary, str(self.root), cwd=str(directory), prompt_vars=True)
+        self.addCleanup(session.close)
+        session.wait_for_normalized(rb"$(touch marker)|[red]$(touch marker)\n|")
+        self.assertFalse((directory / "marker").exists())
+
     def test_first_prompt_after_command_uses_new_terminal_width(self):
         (self.root / ".cjshrc").write_text("PS1='LEFT> '\nRPROMPT=RIGHT\n")
         session = Session(
@@ -290,7 +347,7 @@ class PromptRedrawTests(unittest.TestCase):
         git.chmod(0o755)
         (self.root / ".cjshrc").write_text(
             'export PATH="$HOME:$PATH"\n'
-            "PS1='LIVE> '\n"
+            "PS1='$(echo sub >> \"$HOME/prompt-ticks\")LIVE> '\n"
             "RPROMPT='right:\\g'\n"
             "PROMPT_COMMAND='printf \"%s\\n\" tick >> \"$HOME/prompt-ticks\"'\n"
             "cjshopt prompt-refresh 1\n"
@@ -308,13 +365,13 @@ class PromptRedrawTests(unittest.TestCase):
         start = len(session.output)
         head.write_text("ref: refs/heads/user/fix/renamed-worktree\n")
         session.wait_for_normalized(b"right:git:(user/fix/renamed-worktree)", start=start)
-        self.assertEqual(ticks.read_text(), "tick\n")
+        self.assertEqual(ticks.read_text(), "tick\nsub\n")
 
         start = len(session.output)
         session.write(b"\r")
         session.wait_for_next_prompt(start)
         session.wait_for_normalized(b"\nretained\n", start=start)
-        self.assertEqual(ticks.read_text(), "tick\ntick\n")
+        self.assertEqual(ticks.read_text(), "tick\nsub\ntick\nsub\n")
 
 
 if __name__ == "__main__":

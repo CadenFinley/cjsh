@@ -55,6 +55,7 @@
 #include "cjsh_filesystem.h"
 #include "exec.h"
 #include "flags.h"
+#include "interpreter.h"
 #include "isocline.h"
 #include "job_control.h"
 #include "keycodes.h"
@@ -79,6 +80,8 @@ thread_local std::string g_transient_final_right_prompt;
 
 // Live refresh renders git status from the cache instead of waiting for a worker.
 bool g_live_render = false;
+std::string g_primary_template;
+std::vector<ShellScriptInterpreter::PromptExpansion> g_primary_expansions;
 std::string g_live_prompt;
 // The editor keeps a pointer to the right prompt, so the previous slot must stay alive.
 std::string g_live_right_slots[2];
@@ -962,7 +965,9 @@ char to_ascii(std::uint8_t value) {
     return static_cast<char>(value);
 }
 
-std::string expand_prompt_string(const std::string& templ, PromptContext context) {
+std::string expand_prompt_string(
+    const std::string& templ, PromptContext context,
+    const std::vector<ShellScriptInterpreter::PromptExpansion>& expansions = {}) {
     std::string result;
     result.reserve(templ.size() + 16);
     const bool trace = context == PromptContext::Trace;
@@ -980,7 +985,14 @@ std::string expand_prompt_string(const std::string& templ, PromptContext context
         }
     };
 
+    auto next = expansions.begin();
     for (size_t i = 0; i < templ.size(); ++i) {
+        if (next != expansions.end() && i == next->span.begin) {
+            append_data(next->value);
+            i = next->span.end - 1;
+            ++next;
+            continue;
+        }
         char ch = templ[i];
         if (ch != '\\') {
             result.push_back(ch);
@@ -1190,10 +1202,19 @@ std::string primary_prompt_template() {
 
 }  // namespace
 
+static std::string render_primary_template() {
+    return expand_prompt_string(g_primary_template, PromptContext::Primary, g_primary_expansions);
+}
+
 std::string render_primary_prompt() {
-    std::string ps1 = primary_prompt_template();
+    g_primary_template = primary_prompt_template();
+    g_primary_expansions.clear();
+    if (!config::secure_mode && g_primary_template.find('$') != std::string::npos && shell &&
+        shell->get_interpreter()) {
+        g_primary_expansions = shell->get_interpreter()->expand_prompt(g_primary_template);
+    }
     git_prompt_async_manager().begin_render();
-    std::string prompt_text = expand_prompt_string(ps1, PromptContext::Primary);
+    std::string prompt_text = render_primary_template();
     git_prompt_async_manager().finalize_render(prompt_text);
     return prompt_text;
 }
@@ -1210,8 +1231,7 @@ void refresh_live_prompt(void*) {
         return;
     }
     g_live_render = true;
-    std::string prompt_text =
-        expand_prompt_string(primary_prompt_template(), PromptContext::Primary);
+    std::string prompt_text = render_primary_template();
     std::string right_text = render_right_prompt();
     g_live_render = false;
 

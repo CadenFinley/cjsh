@@ -766,6 +766,27 @@ Word Parser::here_document_word() {
     return word;
 }
 
+std::vector<WordPart> Parser::prompt_expansions() {
+    std::vector<WordPart> parts;
+    while ((pos_ = source_.find_first_of("$\\", pos_)) != std::string_view::npos) {
+        if (source_[pos_] == '\\') {
+            if (source_.substr(pos_, 3) == "\\D{") {
+                const auto end = source_.find('}', pos_ + 3);
+                if (end != std::string_view::npos) {
+                    pos_ = end + 1;
+                    continue;
+                }
+            }
+            pos_ += 2;
+        } else if (auto part = scan_dollar(true)) {
+            parts.push_back(std::move(*part));
+        } else {
+            ++pos_;
+        }
+    }
+    return parts;
+}
+
 Word Parser::scan_word() {
     Word word;
     word.span.begin = pos_;

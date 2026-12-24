@@ -3082,6 +3082,27 @@ void check_parameter_set(std::string_view name) {
 
 }  // namespace
 
+std::vector<ShellScriptInterpreter::PromptExpansion> ShellScriptInterpreter::expand_prompt(
+    std::string_view text) {
+    std::vector<PromptExpansion> values;
+    const auto saved_status = pending_assignment_exit_status;
+    try {
+        syntax::Parser reader(text,
+                              syntax::with_runtime_extensions(syntax::current_grammar_rules()));
+        for (const auto& part : reader.prompt_expansions()) {
+            std::string value;
+            if (!expand_value_part(part, text, true, value)) {
+                break;
+            }
+            values.push_back({part.span, std::move(value)});
+        }
+    } catch (const std::runtime_error&) {
+        // Keep invalid expressions visible so the user can correct PS1.
+    }
+    pending_assignment_exit_status = saved_status;
+    return values;
+}
+
 void ShellScriptInterpreter::expand_here_document(std::string& body) {
     if (body.find_first_of("$`\\") == std::string::npos) {
         return;

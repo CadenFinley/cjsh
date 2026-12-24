@@ -83,6 +83,12 @@ class ShellScriptInterpreter {
     // subscript is code that the script wrote, so bash expands it on each use.
     std::string expand_nameref_subscript(std::string text);
 
+    struct PromptExpansion {
+        syntax::Span span;
+        std::string value;
+    };
+    std::vector<PromptExpansion> expand_prompt(std::string_view text);
+
     struct ErrorPosition {
         size_t line_number;
         size_t column_start;
