@@ -76,6 +76,18 @@ class ReadPositionTests(unittest.TestCase):
                         'read -t 0.0 line </dev/null; printf "%s:<%s>\\n" "$?" "$line"; /bin/cat',
                         b"0:<old>\n0:<first>\n0:<first>\nsecond\n")
 
+    def test_zero_timeout_accepts_a_descriptor_above_the_select_limit(self):
+        # select has a limit of 1024 descriptors. macOS needs select for a device.
+        probe = subprocess.run([self.binary, "--no-source", "-c",
+                                "ulimit -n 2048 && exec 1500</dev/null"],
+                               capture_output=True, timeout=10)
+        if probe.returncode != 0:
+            self.skipTest("This system does not permit descriptor 1500.")
+        self.check_read(b"",
+                        'ulimit -n 2048; exec 1500</dev/null; read -t 0 -u 9 9</dev/null; low=$?; '
+                        'read -t 0 -u 1500; printf "%s:%s\\n" "$low" "$?"',
+                        b"0:0\n")
+
     def test_duplicated_descriptors_share_position(self):
         self.check_read(b"first\nsecond\nthird\n",
                         'exec 3<input; exec 4<&3; read -u 3 a; read -u 4 b; '

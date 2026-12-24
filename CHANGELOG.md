@@ -84,6 +84,8 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Rejoin hyphen-wrapped words in manual page descriptions (such as `git-status(1)`) while keeping spaces after suspended hyphens (such as `pre- and post-image`).
 - Preserve balanced compound value placeholders (such as `<name>=<value>` and `[<n>][/<m>]`) when scraping manual pages for completions.
 - Search the default path of the system for `command -p` and leave `PATH` unchanged. A readonly `PATH` stopped the search, and the command received the default path as its `PATH` value.
+- End `read` and the rest of the command line when you press Ctrl-C in an interactive shell. `read` continued to wait for input. With a `SIGINT` trap, `read` still continues.
+- Report from `read -t 0` whether a descriptor above 1023 has input on macOS. For a device such as `/dev/null`, the check returned status 1.
 
 ## [2.0.3] - 2026-12-09
 

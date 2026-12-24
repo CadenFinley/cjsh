@@ -520,6 +520,16 @@ os.unlink(sys.argv[1])
         self.assert_prompt_recovered()
 
 
+    def test_interrupt_ends_read_and_the_command_list(self) -> None:
+        start = len(self.session.output)
+        self.session.write(b"read reply; echo after-$((1 + 1))\r")
+        output_start = self.session.wait_for(b"\x1b]133;C", start)
+        self.session.write(b"\x03")
+        self.session.wait_for_prompt(output_start)
+        self.assertNotIn(b"after-2", self.session.output[output_start:])
+        self.assert_prompt_recovered()
+
+
 if __name__ == "__main__":
     TerminalRecoveryTests.binary = str(Path(sys.argv[1]).resolve())
     unittest.main(argv=[sys.argv[0]], verbosity=2)

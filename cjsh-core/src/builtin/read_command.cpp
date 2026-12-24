@@ -65,6 +65,14 @@
 #include "shell_dialect.h"
 #include "shell_env.h"
 #include "signal_handler.h"
+#include "trap_command.h"
+
+#ifdef __APPLE__
+// The standard select rejects a descriptor above FD_SETSIZE. This variant accepts a set of any
+// size. The system headers select it with _DARWIN_UNLIMITED_SELECT.
+extern "C" int select_any_size(int nfds, fd_set* readable, fd_set* writable, fd_set* errors,
+                               struct timeval* timeout) __asm("_select$DARWIN_EXTSN");
+#endif
 
 namespace {
 
@@ -218,9 +226,16 @@ bool parse_read_options(const std::vector<std::string>& args, size_t& start_inde
     return true;
 }
 
+// Ctrl-C ends the read of an interactive shell, as in bash and zsh. A SIGINT trap does not.
+bool interrupt_ends_read() {
+    return config::interactive_mode && SignalHandler::interrupt_pending() &&
+           !trap_manager_has_trap(SIGINT);
+}
+
 bool read_interrupted() {
     return SignalHandler::has_pending_termination_signal() ||
-           (SignalHandler::startup_interrupted() && !SignalHandler::executing_trap());
+           (SignalHandler::startup_interrupted() && !SignalHandler::executing_trap()) ||
+           interrupt_ends_read();
 }
 
 int poll_input_events(int input_fd, int timeout_ms) {
@@ -234,15 +249,17 @@ int poll_input_events(int input_fd, int timeout_ms) {
 
 bool input_is_ready(int input_fd) {
     const int events = poll_input_events(input_fd, 0);
-    // macOS can report POLLNVAL for an open device such as /dev/null.
-    // shortcut: high descriptors use poll only, extend the fallback if a device needs select.
-    if ((events & POLLNVAL) != 0 && input_fd < FD_SETSIZE) {
-        fd_set readable;
-        FD_ZERO(&readable);
-        FD_SET(input_fd, &readable);
+#ifdef __APPLE__
+    // macOS poll reports POLLNVAL for an open device such as /dev/null. select accepts the device.
+    if ((events & POLLNVAL) != 0) {
+        // The set has the size that the descriptor needs. Each word holds 32 descriptors.
+        std::vector<std::uint32_t> readable(static_cast<size_t>(input_fd) / 32 + 1);
+        readable[static_cast<size_t>(input_fd) / 32] |= std::uint32_t{1} << (input_fd % 32);
         struct timeval timeout{};
-        return select(input_fd + 1, &readable, nullptr, nullptr, &timeout) > 0;
+        return select_any_size(input_fd + 1, reinterpret_cast<fd_set*>(readable.data()), nullptr,
+                               nullptr, &timeout) > 0;
     }
+#endif
     return (events & (POLLIN | POLLHUP)) != 0;
 }
 
@@ -642,7 +659,8 @@ int read_command(const std::vector<std::string>& args, Shell* shell) {
 
     std::string input;
     const ReadInputStatus read_status = collect_input(options, input);
-    if (SignalHandler::startup_interrupted() && !SignalHandler::executing_trap()) {
+    if ((SignalHandler::startup_interrupted() && !SignalHandler::executing_trap()) ||
+        interrupt_ends_read()) {
         return 128 + SIGINT;
     }
     if (read_status != ReadInputStatus::Success) {
