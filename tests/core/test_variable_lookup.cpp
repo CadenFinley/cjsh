@@ -231,11 +231,15 @@ bool test_variable_presence_and_scope() {
     auto& variables = shell->get_interpreter()->get_variable_manager();
     bool ok = true;
     const char* name = "__temporary_export";
+    auto exported_value = [name] {
+        const char* value = std::getenv(name);
+        return value ? std::string(value) : std::string();
+    };
     variables.push_scope();
     variables.declare_local_unset(name);
     variables.mark_local_as_exported(name);
     auto temporary = variables.bind_temporary_scalar(name, "first");
-    ok = expect(variables.get_variable_value(name) == "first" && std::getenv(name) != nullptr,
+    ok = expect(variables.get_variable_value(name) == "first" && exported_value() == "first",
                 "a temporary assignment exports an unset local") &&
          ok;
     variables.restore_temporary_scalar(temporary);
@@ -244,12 +248,11 @@ bool test_variable_presence_and_scope() {
          ok;
     variables.set_local_variable(name, "saved");
     temporary = variables.bind_temporary_scalar(name, "second");
-    ok = expect(std::getenv(name) && std::string(std::getenv(name)) == "second",
+    ok = expect(exported_value() == "second",
                 "a temporary assignment replaces the exported value") &&
          ok;
     variables.restore_temporary_scalar(temporary);
-    ok = expect(variables.get_variable_value(name) == "saved" && std::getenv(name) &&
-                    std::string(std::getenv(name)) == "saved",
+    ok = expect(variables.get_variable_value(name) == "saved" && exported_value() == "saved",
                 "restore the local and its exported value together") &&
          ok;
     variables.pop_scope();

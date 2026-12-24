@@ -262,6 +262,8 @@ where `en_US.UTF-8` is not installed). CI checks the existing macOS pass lists o
 Linux CI runs the same pinned suites and reports its own results for each dialect.
 
 A pass list is a ratchet. A case on the list must keep passing, and the list only grows.
+For `background#85`, the harness spaces the three sleep durations 100 ms apart to reduce scheduling failures.
+It checks the original output order and exit statuses.
 A pass-list failure triggers one serial retry of its test file.
 The harness prints `FLAKY` for a case it accepts after a retry.
 A failure that remains prints `REGRESSION` and fails the suite.
