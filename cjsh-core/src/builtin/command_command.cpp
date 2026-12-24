@@ -33,7 +33,6 @@
 
 #include <cstddef>
 #include <iostream>
-#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -42,7 +41,6 @@
 #include "cjsh_filesystem.h"
 #include "command_lookup.h"
 #include "error_out.h"
-#include "readonly_command.h"
 #include "shell.h"
 #include "shell_env.h"
 
@@ -84,11 +82,6 @@ int command_command(const std::vector<std::string>& args, Shell* shell) {
         return 0;
     }
 
-    // -p swaps PATH for the lookup and restores it.
-    // shortcut: a readonly PATH is never swapped, so -p searches it; search the default
-    // path directly if that matters.
-    const bool swap_path = use_default_path && !readonly_manager_is_declared("PATH");
-
     if (describe_command || verbose_description) {
         int status = 0;
         for (size_t i = start_index; i < args.size(); ++i) {
@@ -116,21 +109,9 @@ int command_command(const std::vector<std::string>& args, Shell* shell) {
                 continue;
             }
 
-            std::optional<std::string> saved_path;
-            if (swap_path) {
-                if (cjsh_env::shell_variable_is_set("PATH")) {
-                    saved_path = cjsh_env::get_shell_variable_value("PATH");
-                }
-                (void)cjsh_env::set_shell_variable_value("PATH", "/usr/bin:/bin");
-            }
-            const std::string full_path = cjsh_filesystem::find_executable_in_path(command_name);
-            if (swap_path) {
-                if (saved_path) {
-                    (void)cjsh_env::set_shell_variable_value("PATH", *saved_path);
-                } else {
-                    (void)cjsh_env::unset_shell_variable_value("PATH");
-                }
-            }
+            const std::string full_path =
+                use_default_path ? cjsh_filesystem::find_executable_in_default_path(command_name)
+                                 : cjsh_filesystem::find_executable_in_path(command_name);
             if (full_path.empty()) {
                 status = 1;
                 if (verbose_description) {
@@ -156,27 +137,9 @@ int command_command(const std::vector<std::string>& args, Shell* shell) {
 
     std::vector<std::string> exec_args(args.begin() + static_cast<long>(start_index), args.end());
 
-    std::optional<std::string> saved_path;
-    if (swap_path) {
-        if (cjsh_env::shell_variable_is_set("PATH")) {
-            saved_path = cjsh_env::get_shell_variable_value("PATH");
-        }
-
-        (void)cjsh_env::set_shell_variable_value("PATH", "/usr/bin:/bin");
-    }
-
     RegularBuiltinScope regular_scope(args[start_index]);
     cjsh_env::PreparedCommand prepared;
     prepared.args = std::move(exec_args);
-    int exit_code = shell->execute_prepared_command(std::move(prepared));
-
-    if (swap_path) {
-        if (saved_path) {
-            (void)cjsh_env::set_shell_variable_value("PATH", *saved_path);
-        } else {
-            (void)cjsh_env::unset_shell_variable_value("PATH");
-        }
-    }
-
-    return exit_code;
+    prepared.default_path = use_default_path;
+    return shell->execute_prepared_command(std::move(prepared));
 }

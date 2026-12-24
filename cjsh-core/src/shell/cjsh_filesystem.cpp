@@ -1714,6 +1714,21 @@ std::string find_executable_in_path(const std::string& name) {
     return resolve_command_with_cache(name, CacheUsage::Query);
 }
 
+std::string find_executable_in_default_path(const std::string& name) {
+    if (!is_cacheable_command(name)) {
+        return resolve_explicit_command(name);
+    }
+    static const std::string default_path = [] {
+        std::string value(confstr(_CS_PATH, nullptr, 0), '\0');
+        if (value.empty() || confstr(_CS_PATH, value.data(), value.size()) == 0) {
+            return std::string("/usr/bin:/bin");
+        }
+        value.pop_back();
+        return value;
+    }();
+    return scan_path_for_command(name, default_path);
+}
+
 std::string resolve_executable_for_execution(const std::string& name) {
     return resolve_command_with_cache(name, CacheUsage::Execution);
 }

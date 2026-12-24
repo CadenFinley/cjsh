@@ -151,6 +151,35 @@ else
     fail_test "command -p -v resolution (status=$STATUS, out='$OUT')"
 fi
 
+OUT=$("$CJSH_PATH" -c "PATH='/definitely/not/real'; readonly PATH; command -p sh -c 'printf alive'; command -p -v sh" 2>&1)
+STATUS=$?
+if [ $STATUS -eq 0 ] && { [ "$OUT" = "alive/bin/sh" ] || [ "$OUT" = "alive/usr/bin/sh" ]; }; then
+    pass_test "command -p searches the default path when PATH is readonly"
+else
+    fail_test "command -p with readonly PATH (status=$STATUS, out='$OUT')"
+fi
+
+OUT=$("$CJSH_PATH" -c "PATH='/definitely/not/real:/usr/bin:/bin'; export PATH; command -p sh -c 'printf %s \"\$PATH\"'" 2>&1)
+STATUS=$?
+if [ $STATUS -eq 0 ] && [ "$OUT" = "/definitely/not/real:/usr/bin:/bin" ]; then
+    pass_test "command -p leaves PATH of the command unchanged"
+else
+    fail_test "command -p changed PATH of the command (status=$STATUS, out='$OUT')"
+fi
+
+OUT=$("$CJSH_PATH" -c "PATH=\"$TMP_DIR:\$PATH\"; command -p -- -dashcmd; printf '%s|' \$?; command -p -v -- -dashcmd; printf '%s' \$?" 2>/dev/null)
+if [ "$OUT" = "127|1" ]; then
+    pass_test "command -p does not search PATH"
+else
+    fail_test "command -p found a command outside the default path (out='$OUT')"
+fi
+
+OUT=$("$CJSH_PATH" -c "hash -r; sh -c :; command -p sh -c :; hash" 2>&1)
+case "$OUT" in
+    *sh*) pass_test "command -p keeps the hash table" ;;
+    *) fail_test "command -p cleared the hash table (out='$OUT')" ;;
+esac
+
 OUT=$("$CJSH_PATH" -c "PATH=\"$TMP_DIR:\$PATH\"; command -- -dashcmd" 2>&1)
 STATUS=$?
 if [ $STATUS -eq 0 ] && [ "$OUT" = "dashcmd" ]; then

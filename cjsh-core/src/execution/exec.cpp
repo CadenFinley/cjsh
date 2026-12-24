@@ -418,12 +418,15 @@ bool is_builtin_or_special_command(const std::vector<std::string>& cmd_args) {
 }
 
 CommandExecutionPlan resolve_command_exec_plan(const std::vector<std::string>& cmd_args,
-                                               std::optional<bool> known_builtin = std::nullopt) {
+                                               std::optional<bool> known_builtin = std::nullopt,
+                                               bool default_path = false) {
     CommandExecutionPlan plan;
     plan.is_builtin = known_builtin ? *known_builtin : is_builtin_or_special_command(cmd_args);
 
     if (!cmd_args.empty() && !plan.is_builtin) {
-        plan.cached_exec_path = cjsh_filesystem::resolve_executable_for_execution(cmd_args[0]);
+        plan.cached_exec_path =
+            default_path ? cjsh_filesystem::find_executable_in_default_path(cmd_args[0])
+                         : cjsh_filesystem::resolve_executable_for_execution(cmd_args[0]);
     }
 
     return plan;
@@ -1758,7 +1761,7 @@ int Exec::execute_prepared_command_sync(cjsh_env::PreparedCommand command) {
     auto& cmd_args_value = command.args;
 
     auto [is_builtin, cached_exec_path] =
-        resolve_command_exec_plan(cmd_args_value, command.is_builtin);
+        resolve_command_exec_plan(cmd_args_value, command.is_builtin, command.default_path);
 
     if (auto handler_exit_code = run_command_not_found_handler(cmd_args_value, env_assignments,
                                                                is_builtin, cached_exec_path)) {
@@ -1808,6 +1811,10 @@ int Exec::execute_prepared_command_sync(cjsh_env::PreparedCommand command) {
             monitor_mode, launch_barrier, std::nullopt,
             cmd_args_value.empty() ? "command" : std::string_view(cmd_args_value[0]));
 
+        // The default path does not hold the command. execvp must not search PATH for it.
+        if (command.default_path && !is_builtin && cached_exec_path.empty()) {
+            report_exec_failure(cmd_args_value, ENOENT);
+        }
         exec_builtin_or_external_child(cmd_args_value, is_builtin, cached_exec_path);
     }
 
@@ -2749,8 +2756,8 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
         raw_exit = 0;
     } else {
         put_job_in_foreground(job_id);
-        // shortcut: a background pipeline leaves its process substitutions running, as
-        // bash does, and their FIFO directory stays until the children exit.
+        // Only a foreground pipeline ends its process substitutions here. A background pipeline
+        // keeps them, as bash does, and their FIFO directory stays until the children exit.
         for (auto& substitutions : stage_substitutions) {
             cleanup_process_substitutions(substitutions, false);
         }

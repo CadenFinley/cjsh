@@ -83,6 +83,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Continue an unfinished block when Enter is pressed before an auto-inserted closing delimiter. Enter after `for name in "$@"; do` inside `greet() {` ran the buffer and reported an unexpected `}`. It now adds a line. A complete buffer still runs at any cursor position.
 - Rejoin hyphen-wrapped words in manual page descriptions (such as `git-status(1)`) while keeping spaces after suspended hyphens (such as `pre- and post-image`).
 - Preserve balanced compound value placeholders (such as `<name>=<value>` and `[<n>][/<m>]`) when scraping manual pages for completions.
+- Search the default path of the system for `command -p` and leave `PATH` unchanged. A readonly `PATH` stopped the search, and the command received the default path as its `PATH` value.
 
 ## [2.0.3] - 2026-12-09
 

@@ -196,6 +196,9 @@ bool file_exists(const std::filesystem::path& path);
 bool initialize_cjsh_directories();
 void initialize_history_storage();
 std::string find_executable_in_path(const std::string& name);
+// Search the default path of the system, as `command -p` does. PATH and the hash table do not
+// change.
+std::string find_executable_in_default_path(const std::string& name);
 
 // Reuse PATH lookups while the editor redraws. Execution and explicit queries
 // outside this scope always retain their normal filesystem validation.
