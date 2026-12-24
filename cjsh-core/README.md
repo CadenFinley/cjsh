@@ -69,7 +69,7 @@ Start with these entry points when tracing behavior:
 
 For a language change, inspect the relevant evaluator and parser together. For an editor
 issue, also inspect the isocline implementation and PTY tests. The
-[language compatibility inventory](../docs/reference/language-compatibility.md) is the
+[language compatibility inventory](../docs/src/reference/language-compatibility.md) is the
 user-facing contract; do not assume every Bash behavior is intended cjsh behavior.
 
 ## Constraints to preserve

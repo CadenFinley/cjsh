@@ -1,5 +1,5 @@
 const http = require('node:http')
-const serve = require('sirv')('../../site')
+const serve = require('sirv')('../../docs/site')
 
 // Match the GitHub Pages subdirectory without exposing the repository.
 http.createServer((request, response) => {

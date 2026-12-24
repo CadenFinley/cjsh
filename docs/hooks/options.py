@@ -60,4 +60,4 @@ def render(root):
 
 def on_page_markdown(markdown, page, config, **kwargs):
     if page.file.src_uri == "reference/cjshopt.md":
-        return markdown + "\n\n" + render(Path(config.docs_dir).parent)
+        return markdown + "\n\n" + render(Path(__file__).resolve().parents[2])

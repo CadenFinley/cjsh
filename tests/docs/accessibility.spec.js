@@ -11,7 +11,7 @@ async function checkAccessibility(page, state) {
   expect.soft(findings, state).toEqual([])
 }
 
-for (const file of readdirSync('../../site', { recursive: true })) {
+for (const file of readdirSync('../../docs/site', { recursive: true })) {
   if (!file.endsWith('.html')) continue
   test(file + ' passes axe in both themes', async ({ page }) => {
     await page.goto(file)

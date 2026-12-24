@@ -8,7 +8,7 @@ if ! command -v emcmake > /dev/null; then
         'git config --global --add safe.directory /src && bash .github/scripts/playground/build.sh'
 fi
 glue=$PWD/.github/scripts/playground
-out=docs/assets/playground
+out=docs/src/assets/playground
 
 # Asyncify lets the line editor wait for input. C++ exceptions report shell syntax errors.
 emcmake cmake -S . -B build/playground -DCMAKE_BUILD_TYPE=MinSizeRel -DCJSH_BUILD_TESTS=OFF -DCJSH_STRIP_BINARY=OFF \

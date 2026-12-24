@@ -183,6 +183,8 @@ for suite ownership, test registration, isolation requirements, and failure diag
 
 Update the docs when you change user-visible behavior, builtins, flags, completion behavior, or interactive features.
 
+Edit pages and assets in `docs/src/`. MkDocs writes the generated site to `docs/site/`.
+
 To preview the docs locally:
 
 ```bash

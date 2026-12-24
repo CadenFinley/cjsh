@@ -29,8 +29,8 @@ site_description: 'A POSIX-first shell with built-in completions, syntax highlig
 site_author: 'Caden Finley'
 site_url: 'https://cadenfinley.github.io/cjsh'
 
-docs_dir: '.'
-site_dir: '../site'
+docs_dir: src
+site_dir: site
 watch:
   - ../CHANGELOG.md
   - ../cjsh-core/src/builtin
@@ -47,15 +47,9 @@ validation:
 
 repo_name: 'CadenFinley/cjsh'
 repo_url: 'https://github.com/CadenFinley/cjsh'
-edit_uri: 'edit/master/docs/'
+edit_uri: 'edit/master/docs/src/'
 
 copyright: '© 2026 Caden Finley. Licensed under MIT License.'
-
-exclude_docs: |
-  /overrides/
-  /hooks/
-  /requirements.txt
-  /mkdocs.yml
 
 theme:
   name: material
