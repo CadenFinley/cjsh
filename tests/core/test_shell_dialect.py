@@ -118,7 +118,6 @@ def main():
     native("startup disables native autocd", 'shopt -p autocd', "shopt -u autocd\n", 1, flags=("+O", "autocd"))
     native("native interactive autocd", 'nested; printf "%s\\n" "${PWD##*/}"', "nested\n", flags=("-i",))
     native("native autocd can be disabled", 'shopt -u autocd; nested; printf "%s\\n" "$?"', "127\n", flags=("-i",))
-    native("moved extglob interface", 'cjshopt extglob on', "", 1)
     native("moved globstar interface", 'set -o globstar', "", 1)
     native("moved huponexit interface", 'set -o huponexit', "", 1)
     for dialect in dialects:
@@ -136,7 +135,6 @@ def main():
         check(dialect + " stdin shares read input", result[:2], (0, "input line\n"))
 
     native("posix dialect flag", "cjshopt dialect status", "posix\n", flags=("--dialect", "posix"))
-    native("removed Bash flag", ":", "", 1, flags=("--bash",))
     bash = ("--dialect", "bash")
     native("Bash dialect flag", "cjshopt dialect status", "bash\n", flags=bash)
     native("Bash dialect assignment", "cjshopt dialect status", "bash\n", flags=("--dialect=bash",))

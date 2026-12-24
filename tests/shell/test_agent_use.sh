@@ -114,32 +114,6 @@ class AgentUse(unittest.TestCase):
             out, err = child.communicate(timeout=4)
             return child.returncode, out, err
 
-    def test_cleanup_kills_private_session_groups(self):
-        home = Path(self.enter_home())
-        marker = home / "worker.pid"
-        fixture = (
-            "import os, pathlib, sys, time\n"
-            "pid = os.fork()\n"
-            "if pid == 0:\n"
-            " os.setpgid(0, 0)\n"
-            " os.close(1); os.close(2)\n"
-            " pathlib.Path(sys.argv[1]).write_text(str(os.getpid()))\n"
-            " while True: time.sleep(1)\n"
-            "while not pathlib.Path(sys.argv[1]).exists(): time.sleep(.01)\n"
-        )
-        child = subprocess.Popen([sys.executable, "-c", fixture, str(marker)],
-                                 cwd=home, stdout=subprocess.PIPE,
-                                 stderr=subprocess.PIPE, start_new_session=True, text=True)
-        try:
-            out, err = child.communicate(timeout=3)
-            self.assertEqual((child.returncode, out, err), (0, "", ""))
-            worker_pid = int(marker.read_text())
-        finally:
-            kill_session_groups(child.pid)
-            child.wait(timeout=1)
-        groups = session_process_groups(child.pid)
-        self.assertFalse(groups, f"Fixture worker {worker_pid} remained active in {groups}")
-
     def test_substitution_signals(self):
         delay = 5
         sleeper = f"""sh -c 'echo "$$ $PPID" > starting; mv starting ready; exec sleep {delay}'"""

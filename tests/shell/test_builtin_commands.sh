@@ -920,10 +920,6 @@ else
     fail_test "undefined status-line callback failed (got '$OUT')"
 fi
 
-"$CJSH_PATH" -c "break 2>/dev/null || true" >/dev/null 2>&1
-"$CJSH_PATH" -c "continue 2>/dev/null || true" >/dev/null 2>&1
-"$CJSH_PATH" -c "return 2>/dev/null || true" >/dev/null 2>&1
-pass_test "loop control commands (basic functionality)"
 
 GEN_TMP=$(mktemp -d)
 if OUT=$(HOME="$GEN_TMP" CJSH_CONFIG_HOME="$GEN_TMP/cfg" "$CJSH_PATH" --no-config -c '

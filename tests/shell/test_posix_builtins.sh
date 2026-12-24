@@ -230,12 +230,7 @@ log_test "readonly builtin"
 if [ $? -ne 0 ]; then
     pass
 else
-    "$SHELL_TO_TEST" -c "readonly TEST_VAR=value" >/dev/null 2>&1
-    if [ $? -eq 0 ]; then
-        pass
-    else
-        fail "readonly builtin not working"
-    fi
+    fail "readonly variable accepted a new value"
 fi
 
 log_test "return builtin"
@@ -283,12 +278,7 @@ result=$("$SHELL_TO_TEST" -c "trap 'echo trapped' INT; trap" 2>/dev/null)
 if echo "$result" | grep -q "INT"; then
     pass
 else
-    "$SHELL_TO_TEST" -c "trap 'echo test' USR1" >/dev/null 2>&1
-    if [ $? -eq 0 ]; then
-        pass
-    else
-        fail "trap builtin not working"
-    fi
+    fail "trap did not list the INT trap (got '$result')"
 fi
 
 log_test "unalias builtin"

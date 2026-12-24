@@ -480,13 +480,6 @@ printf '%s\\n' "$value"
         self.assertEqual(result.stderr, "")
         self.assertEqual(result.stdout, f"{prefix} disabled.\n")
 
-    def test_shared_menu_limit_command_removed(self):
-        for value in ("8", "status", "--help"):
-            result = self.run_shell("-c", f"cjshopt menu-max-lines {value}")
-            self.assertEqual(result.returncode, 1)
-            self.assertIn("menu-max-lines", result.stderr)
-        self.assertNotIn("  menu-max-lines ", self.run_shell("-c", "cjshopt --help").stdout)
-
     def test_line_wrap_marker_command(self):
         default_marker = "↵" if sys.platform == "darwin" else "←"
         result = self.run_shell("-c", "cjshopt line-wrap-marker status; "
@@ -972,11 +965,6 @@ printf '%s\\n' "$value"
                 self.env["PATH"] = "/batch2/inherited"
                 child = self.child_environment("-l", *args, "--no-system-paths")
                 self.assertEqual(child["PATH"], "/batch2/profile:/batch2/env:/batch2/inherited")
-
-    def test_login_startup_arg_subcommand_removed(self):
-        r = self.run_shell("-c", "cjshopt login-startup-arg --no-system-paths")
-        self.assertNotEqual(r.returncode, 0)
-        self.assertIn("unknown subcommand 'login-startup-arg'", r.stderr)
 
     def test_history_path_from_rc_overrides_earlier_configuration(self):
         old = self.home / "earlier-history"

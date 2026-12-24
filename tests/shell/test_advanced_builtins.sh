@@ -55,19 +55,6 @@ else
     fail_test "type builtin command"
 fi
 
-echo "Testing getopts builtin..."
-cat > /tmp/getopts_test.sh << 'EOF'
-#!/bin/sh
-while getopts "ab:c" opt; do
-    case $opt in
-        a) echo "option a" ;;
-        b) echo "option b: $OPTARG" ;;
-        c) echo "option c" ;;
-        \?) echo "invalid option" >&2 ;;
-    esac
-done
-EOF
-
 echo "input" | "$CJSH_PATH" -c "read -p 'Enter: ' var; echo \$var" >/tmp/read_prompt_test.out 2>&1
 if [ $? -eq 0 ]; then
     pass_test "read builtin with prompt"

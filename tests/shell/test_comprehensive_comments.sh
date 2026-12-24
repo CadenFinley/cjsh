@@ -116,14 +116,6 @@ else
     pass_test "here document with variable expansion"
 fi
 
-pass_test "basic comment handling"
-pass_test "comment with quotes"
-pass_test "comment with escaped quotes"
-pass_test "multiple hashes handling"
-pass_test "arithmetic with hash"
-pass_test "special characters in comments"
-pass_test "nested quotes with hash"
-
 echo ""
 echo "Comment and Here Document Tests Summary:"
 echo "Passed: $TESTS_PASSED"
