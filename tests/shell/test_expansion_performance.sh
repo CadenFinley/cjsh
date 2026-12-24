@@ -372,6 +372,43 @@ if [ -f "$VAMPIRE_SCRIPT" ]; then
     fi
 fi
 
+# Index each character of a long ASCII string, and compare with the same loop on a
+# one-character string. A scan with a libc call for each byte makes the long loop
+# about 25 times slower at 10,000 characters. A scan with no libc calls keeps it
+# near 2 times. Measure CPU time, because wall time varies on a loaded machine.
+utf8_locale=$(locale -a | awk 'tolower($0) ~ /^(en_us|c)\.utf-?8$/ { print; exit }')
+fastest_loop_cpu() {
+    LC_ALL="${utf8_locale:-C.UTF-8}" python3 -c '
+import resource, subprocess, sys
+
+def children_cpu():
+    usage = resource.getrusage(resource.RUSAGE_CHILDREN)
+    return usage.ru_utime + usage.ru_stime
+
+best = None
+for _ in range(3):
+    start = children_cpu()
+    calls = 0
+    while True:
+        subprocess.run([sys.argv[1], "--no-config", "-c", sys.argv[2]], stdout=subprocess.DEVNULL, check=True)
+        calls += 1
+        duration = children_cpu() - start
+        if duration >= 0.1:
+            break
+    elapsed = duration / calls
+    best = elapsed if best is None else min(best, elapsed)
+print(best)' "$CJSH_PATH" "s=\$(printf '%10000s' ''); t=x; i=0
+while [ \$i -lt 10000 ]; do c=\${$1:\$i:1}; n=\${#$1}; i=\$((i + 1)); done"
+}
+short_loop=$(fastest_loop_cpu t)
+long_loop=$(fastest_loop_cpu s)
+if python3 -c 'import sys; sys.exit(0 if float(sys.argv[2]) < 8 * float(sys.argv[1]) else 1)' \
+    "$short_loop" "$long_loop"; then
+    pass_test "character indexing of a 10,000-character ASCII string skips the per-byte scan"
+else
+    fail_test "character indexing of a 10,000-character string used ${long_loop}s of CPU, and of a one-character string ${short_loop}s (limit 8 times)"
+fi
+
 echo ""
 echo "Expansion Performance Tests Summary:"
 echo "Passed: $TESTS_PASSED"
