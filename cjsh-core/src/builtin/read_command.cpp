@@ -36,6 +36,7 @@
 #include <sys/select.h>  // IWYU pragma: keep
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <termios.h>
 #include <unistd.h>
 #include <algorithm>
 #include <array>
@@ -94,8 +95,12 @@ enum class ReadInputStatus : std::uint8_t {
 
 struct ReadOptions {
     bool raw_mode = false;
+    bool exact_nchars = false;
+    bool silent = false;
+    bool use_readline = false;
     int nchars = -1;
     std::string prompt;
+    std::string initial_text;
     std::optional<std::string> array_name;
     std::string delim = kDefaultDelimiter;
     bool has_timeout = false;
@@ -103,18 +108,57 @@ struct ReadOptions {
     int input_fd = STDIN_FILENO;
 };
 
+class ScopedReadTerminalMode {
+   public:
+    ScopedReadTerminalMode(int fd, bool silent, bool unbuffered) : fd_(fd) {
+        if ((!silent && !unbuffered) || isatty(fd_) == 0 || tcgetattr(fd_, &saved_) != 0) {
+            return;
+        }
+        struct termios updated = saved_;
+        if (silent) {
+            updated.c_lflag &= ~static_cast<tcflag_t>(ECHO);
+        }
+        if (unbuffered) {
+            updated.c_lflag &= ~static_cast<tcflag_t>(ICANON);
+            updated.c_cc[VMIN] = 1;
+            updated.c_cc[VTIME] = 0;
+        }
+        if (tcsetattr(fd_, TCSANOW, &updated) == 0) {
+            active_ = true;
+        }
+    }
+
+    ~ScopedReadTerminalMode() {
+        if (active_) {
+            (void)tcsetattr(fd_, TCSANOW, &saved_);
+        }
+    }
+
+    ScopedReadTerminalMode(const ScopedReadTerminalMode&) = delete;
+    ScopedReadTerminalMode& operator=(const ScopedReadTerminalMode&) = delete;
+
+   private:
+    int fd_{-1};
+    struct termios saved_{};
+    bool active_{false};
+};
+
 const std::vector<std::string>& read_help_lines() {
     static const std::vector<std::string> kHelpLines = {
-        "Usage: read [-r] [-a array] [-p prompt] [-n nchars] [-d delim] [-t timeout] [-u fd] [name "
-        "...]",
+        "Usage: read [-ers] [-a array] [-d delim] [-i text] [-n nchars] [-N nchars] [-p prompt] "
+        "[-t timeout] [-u fd] [name ...]",
         "Read a line from standard input and split it into fields.",
         "With no name or array, assign the record to REPLY without splitting it.",
         "",
         "Options:",
         "  -r            do not allow backslashes to escape any characters",
+        "  -s            do not echo input coming from a terminal",
+        "  -e            use interactive line editing when reading from a terminal",
+        "  -i text       use TEXT as initial text for interactive editing",
         "  -a array      assign each field to an array element",
         "  -p prompt     output PROMPT without a trailing newline before reading",
         "  -n nchars     read up to NCHARS characters before the delimiter",
+        "  -N nchars     read exactly NCHARS characters, ignoring the delimiter",
         "  -d delim      continue until the first character of DELIM is read, rather than "
         "newline",
         "  -t timeout    time out after TIMEOUT seconds (fractional allowed)",
@@ -134,12 +178,13 @@ bool parse_read_options(const std::vector<std::string>& args, size_t& start_inde
     const bool options_ok = builtin_parse_short_options_ex(
         args, start_index, kReadCommandName,
         [](char option) {
-            return option == 'r' || option == 'a' || option == 'n' || option == 'p' ||
+            return option == 'r' || option == 's' || option == 'e' || option == 'i' ||
+                   option == 'a' || option == 'n' || option == 'N' || option == 'p' ||
                    option == 'd' || option == 't' || option == 'u';
         },
         [](char option) {
-            return option == 'a' || option == 'n' || option == 'p' || option == 'd' ||
-                   option == 't' || option == 'u';
+            return option == 'a' || option == 'i' || option == 'n' || option == 'N' ||
+                   option == 'p' || option == 'd' || option == 't' || option == 'u';
         },
         parsed_options);
     if (!options_ok) {
@@ -169,7 +214,17 @@ bool parse_read_options(const std::vector<std::string>& args, size_t& start_inde
             case 'r':
                 options.raw_mode = true;
                 break;
+            case 's':
+                options.silent = true;
+                break;
+            case 'e':
+                options.use_readline = true;
+                break;
+            case 'i':
+                options.initial_text = option_value;
+                break;
             case 'n':
+            case 'N':
                 if (!numeric_utils::parse_int_strict(option_value, options.nchars) ||
                     options.nchars < 0) {
                     print_error({ErrorType::INVALID_ARGUMENT,
@@ -178,6 +233,7 @@ bool parse_read_options(const std::vector<std::string>& args, size_t& start_inde
                                  {}});
                     return false;
                 }
+                options.exact_nchars = (option.option == 'N');
                 break;
             case 'p':
                 options.prompt = option_value;
@@ -311,6 +367,8 @@ ReadInputStatus collect_input(const ReadOptions& options, std::string& input) {
         read_command_flush_buffer();
     }
 
+    ScopedReadTerminalMode terminal_mode(options.input_fd, options.silent, options.nchars > 0);
+
     bool timed_out = false;
     bool reached_eof = false;
     int read_error = 0;
@@ -409,7 +467,7 @@ ReadInputStatus collect_input(const ReadOptions& options, std::string& input) {
         int remaining = options.nchars;
         bool escaped = false;
         while (remaining != 0 && read_char(c)) {
-            if (!escaped && options.delim.find(c) != std::string::npos) {
+            if (!options.exact_nchars && !escaped && options.delim.find(c) != std::string::npos) {
                 break;
             }
             input += c;
@@ -490,6 +548,15 @@ bool assign_read_fields(const std::vector<std::string>& args, size_t var_begin, 
     if (var_count == 0 && !options.array_name) {
         static const std::string kReplyVar(kDefaultReplyVariable);
         return assign_single_variable(kReplyVar, input, shell);
+    }
+    if (options.exact_nchars && !options.array_name) {
+        for (size_t i = 0; i < var_count; ++i) {
+            const std::string& val = (i == 0) ? input : std::string{};
+            if (!assign_single_variable(args[var_begin + i], val, shell)) {
+                return false;
+            }
+        }
+        return true;
     }
     std::string ifs_storage;
     const std::string_view ifs = cjsh_env::get_ifs_delimiters_view(ifs_storage);

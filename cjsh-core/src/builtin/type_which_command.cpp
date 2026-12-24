@@ -45,7 +45,9 @@
 #include "cjsh_filesystem.h"
 #include "command_lookup.h"
 #include "error_out.h"
+#include "interpreter.h"
 #include "shell.h"
+#include "shell_dialect.h"
 
 namespace {
 
@@ -187,11 +189,20 @@ int type_command(const std::vector<std::string>& args, Shell* shell) {
             }
         }
 
-        if ((!found || show_all) && (!force_path && !inhibit_functions &&
-                                     emit_type_match(entries, ResolutionKind::Function, "function",
-                                                     show_type_only, [&](const std::string&) {
-                                                         std::cout << name << " is a function\n";
-                                                     }))) {
+        if ((!found || show_all) &&
+            (!force_path && !inhibit_functions &&
+             emit_type_match(entries, ResolutionKind::Function, "function", show_type_only,
+                             [&](const std::string&) {
+                                 std::cout << name << " is a function\n";
+                                 if (!config::is_posix_mode() && shell != nullptr &&
+                                     shell->get_interpreter() != nullptr) {
+                                     if (auto body =
+                                             shell->get_interpreter()->get_function_definition_text(
+                                                 name)) {
+                                         std::cout << *body << '\n';
+                                     }
+                                 }
+                             }))) {
             found = true;
             if (!show_all) {
                 continue;

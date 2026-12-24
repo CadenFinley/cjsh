@@ -908,7 +908,9 @@ Word Parser::scan_word() {
             const bool after_literal = !word.parts.empty() &&
                                        word.parts.back().kind == WordPartKind::Literal &&
                                        word.parts.back().span.end == pos_;
-            if (rules_.extended_glob && after_literal &&
+            const bool test_negated_group = in_double_bracket_ && !expect_test_pattern_ &&
+                                            word.span.begin + 1 == pos_ && source_[pos_ - 1] == '!';
+            if (!test_negated_group && rules_.extended_glob && after_literal &&
                 std::string_view("?*+@!").find(source_[pos_ - 1]) != std::string_view::npos) {
                 word.parts.push_back(scan_extended_glob(pos_));
                 continue;
@@ -1060,7 +1062,9 @@ void Parser::scan_word_discard_ast(Token& token) {
                 break;
             }
             const bool after_literal = literal_count > 0 && last_literal.end == pos_;
-            if (rules_.extended_glob && after_literal &&
+            const bool test_negated_group = in_double_bracket_ && !expect_test_pattern_ &&
+                                            word_begin + 1 == pos_ && data[pos_ - 1] == '!';
+            if (!test_negated_group && rules_.extended_glob && after_literal &&
                 std::string_view("?*+@!").find(data[pos_ - 1]) != std::string_view::npos) {
                 all_literal = false;
                 (void)scan_extended_glob(pos_);
@@ -1271,8 +1275,19 @@ std::optional<WordPart> Parser::scan_dollar(bool in_double_quotes) {
         return scan_nested_list(begin, after + 1, WordPartKind::CommandSubstitution);
     }
     if (ch == '{') {
+        const size_t body_start = skip_continuations(after + 1);
+        if (rules_.dialect != config::ShellDialect::Posix && body_start < source_.size()) {
+            const char lead = source_[body_start];
+            if (lead == ' ' || lead == '\t' || lead == '\n' || lead == '|') {
+                return scan_nofork_substitution(begin, body_start + 1, lead == '|');
+            }
+        }
         const DepthGuard guard = enter(begin);
         return scan_braced_parameter(begin, after + 1, in_double_quotes);
+    }
+    if (ch == '"' && !in_double_quotes && rules_.dialect != config::ShellDialect::Posix) {
+        pos_ = after;
+        return scan_double_quoted();
     }
     if (ch == '\'' && !in_double_quotes) {
         pos_ = after;
@@ -1592,6 +1607,79 @@ WordPart Parser::scan_nested_list(size_t begin, size_t body_begin, WordPartKind 
     in_double_bracket_ = in_double_bracket;
     // A here-document on the last line of the substitution has its body after
     // the enclosing line, too.
+    enclosing.append(pending_here_documents_);
+    pending_here_documents_ = std::move(enclosing);
+    return part;
+}
+
+WordPart Parser::scan_nofork_substitution(size_t begin, size_t body_begin, bool reply_capture) {
+    const DepthGuard guard = enter(begin);
+    const bool in_double_bracket = std::exchange(in_double_bracket_, false);
+    auto enclosing = std::exchange(pending_here_documents_, {});
+    const size_t regions = scan_ != nullptr ? scan_->regions.size() : 0;
+    pos_ = body_begin;
+    WordPart part;
+    part.kind = WordPartKind::CommandSubstitution;
+    auto& substitution = part.payload.emplace<WordPart::Substitution>();
+    substitution.body = std::make_shared<List>();
+    substitution.no_fork = true;
+    substitution.reply_capture = reply_capture;
+    bool closed = true;
+    try {
+        if (scan_ == nullptr || not_list_.count(begin) == 0) {
+            struct RestoreDiscardAst {
+                bool& flag;
+                bool previous;
+                ~RestoreDiscardAst() {
+                    flag = previous;
+                }
+            } restore_discard{discard_ast_, std::exchange(discard_ast_, false)};
+            try {
+                *substitution.body = parse_list(false);
+                part.span = {begin, expect_keyword("}")};
+            } catch (const SyntaxError&) {
+                if (scan_ == nullptr || too_deep_) {
+                    throw;
+                }
+                not_list_.insert(begin);
+            }
+        }
+        if (scan_ != nullptr && not_list_.count(begin) != 0) {
+            peeked_.reset();
+            scan_->regions.resize(regions);
+            pending_here_documents_.clear();
+            pos_ = body_begin;
+            size_t brace_depth = 1;
+            closed = false;
+            while (pos_ < source_.size()) {
+                const char ch = source_[pos_];
+                if (ch == '\\') {
+                    pos_ = std::min(pos_ + 2, source_.size());
+                } else if (ch == '\'') {
+                    (void)scan_single_quoted(pos_, WordPartKind::SingleQuoted);
+                } else if (ch == '"') {
+                    (void)scan_double_quoted();
+                } else if (ch == '{') {
+                    ++brace_depth;
+                    ++pos_;
+                } else if (ch == '}') {
+                    ++pos_;
+                    if (--brace_depth == 0) {
+                        closed = true;
+                        break;
+                    }
+                } else {
+                    ++pos_;
+                }
+            }
+            part.span = {begin, pos_};
+        }
+    } catch (...) {
+        pending_here_documents_ = std::move(enclosing);
+        throw;
+    }
+    record(RegionKind::CommandSubstitution, part.span, closed);
+    in_double_bracket_ = in_double_bracket;
     enclosing.append(pending_here_documents_);
     pending_here_documents_ = std::move(enclosing);
     return part;
@@ -2212,14 +2300,50 @@ Command Parser::parse_command() {
                     unexpected(token);
                 }
                 break;
-            case 's':
-                if (word == "select") {
+            case 's': {
+                bool is_select_loop = (word == "select");
+                if (is_select_loop && rules_.dialect == config::ShellDialect::Posix) {
+                    size_t look = token.span.end;
+                    while (look < source_.size() &&
+                           (source_[look] == ' ' || source_[look] == '\t')) {
+                        ++look;
+                    }
+                    is_select_loop = false;
+                    if (look < source_.size() && is_valid_identifier_start(source_[look])) {
+                        ++look;
+                        while (look < source_.size() && is_valid_identifier_char(source_[look])) {
+                            ++look;
+                        }
+                        while (look < source_.size() &&
+                               (source_[look] == ' ' || source_[look] == '\t')) {
+                            ++look;
+                        }
+                        if (look + 2 <= source_.size() && source_.compare(look, 2, "in") == 0 &&
+                            (look + 2 == source_.size() || is_metachar(source_[look + 2]))) {
+                            is_select_loop = true;
+                        } else if (look < source_.size() &&
+                                   (source_[look] == ';' || source_[look] == '\n')) {
+                            ++look;
+                            while (look < source_.size() &&
+                                   (source_[look] == ' ' || source_[look] == '\t' ||
+                                    source_[look] == '\n')) {
+                                ++look;
+                            }
+                            if (look + 2 <= source_.size() && source_.compare(look, 2, "do") == 0 &&
+                                (look + 2 == source_.size() || is_metachar(source_[look + 2]))) {
+                                is_select_loop = true;
+                            }
+                        }
+                    }
+                }
+                if (is_select_loop) {
                     if (!rules_.select_loop) {
                         not_available("'select'", token.span.begin);
                     }
                     command = parse_for(CommandKind::Select);
                 }
                 break;
+            }
             case '[':
                 if (word == "[[") {
                     if (!rules_.double_bracket_test) {
@@ -2502,7 +2626,8 @@ Command Parser::parse_function(size_t begin, const Token& name, bool keyword) {
     function.name = std::string(name.text);  // without line continuations
     skip_newlines();
     const Token& body = peek();
-    const bool compact_brace = body.kind == TokenKind::Word && body.literal &&
+    const bool compact_brace = rules_.dialect == config::ShellDialect::Cjsh &&
+                               body.kind == TokenKind::Word && body.literal &&
                                body.text.size() > 1 && body.text.front() == '{';
     const bool compound = compact_brace || (body.kind == TokenKind::Operator && body.text == "(") ||
                           (body.kind == TokenKind::Word && body.literal &&
@@ -2824,7 +2949,24 @@ Command Parser::parse_test() {
     command.kind = CommandKind::Test;
     command.span.begin = next().span.begin;
     // In [[ ]], a=(x) is a word or a regular expression, not an array.
-    in_double_bracket_ = true;
+    struct DoubleBracketScope {
+        bool& in_bracket;
+        bool& expect_pattern;
+        bool prev_in_bracket;
+        bool prev_expect_pattern;
+        DoubleBracketScope(bool& bracket, bool& pattern)
+            : in_bracket(bracket),
+              expect_pattern(pattern),
+              prev_in_bracket(bracket),
+              prev_expect_pattern(pattern) {
+            in_bracket = true;
+            expect_pattern = false;
+        }
+        ~DoubleBracketScope() {
+            in_bracket = prev_in_bracket;
+            expect_pattern = prev_expect_pattern;
+        }
+    } scope(in_double_bracket_, expect_test_pattern_);
     size_t depth = 0;  // open parentheses, which must balance, as in bash
     for (;;) {
         Token token = next();
@@ -2845,11 +2987,13 @@ Command Parser::parse_test() {
             if (depth != 0) {
                 unexpected(token, "')'");
             }
-            in_double_bracket_ = false;
             command.span.end = token.span.end;
             return command;
         }
         if (token.kind != TokenKind::Newline) {
+            expect_test_pattern_ = token.kind == TokenKind::Word && token.literal &&
+                                   (token.text == "==" || token.text == "=" || token.text == "!=" ||
+                                    token.text == "=~");
             // Operator spans distinguish shell syntax from equal text in an operand.
             token.word.span = token.span;
             command.words.push_back(std::move(token.word));

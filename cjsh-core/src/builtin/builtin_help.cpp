@@ -72,7 +72,7 @@ void print_help_lines(const Lines& help_lines) {
 template <typename Lines>
 bool handle_help(const std::vector<std::string>& args, const Lines& help_lines,
                  BuiltinHelpScanMode scan_mode, bool startup_guard) {
-    if (!startup_guard && config::is_posix_mode()) {
+    if (!startup_guard && (config::is_posix_mode() || config::is_bash_mode())) {
         return false;
     }
     if (!is_help_requested(args, scan_mode)) {

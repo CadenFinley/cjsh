@@ -579,9 +579,12 @@ bool execute_custom_editor_command(const std::string& command) {
     (void)ic_get_cursor_pos(&cursor_pos);
 
     std::string original_buffer = buffer ? buffer : "";
+    const std::string original_point = std::to_string(cursor_pos);
 
     (void)cjsh_env::set_shell_variable_value("CJSH_LINE", original_buffer);
-    (void)cjsh_env::set_shell_variable_value("CJSH_POINT", std::to_string(cursor_pos));
+    (void)cjsh_env::set_shell_variable_value("CJSH_POINT", original_point);
+    (void)cjsh_env::set_shell_variable_value("READLINE_LINE", original_buffer);
+    (void)cjsh_env::set_shell_variable_value("READLINE_POINT", original_point);
 
     const bool terminal_suspended = ic_suspend_readline_terminal();
     (void)shell->execute(command);
@@ -589,26 +592,64 @@ bool execute_custom_editor_command(const std::string& command) {
         (void)ic_resume_readline_terminal();
     }
 
-    // bindings may leave either value unchanged or unset it to skip that update.
-    // isocline owns the actual buffer replacement and cursor positioning.
-    if (cjsh_env::shell_variable_is_set("CJSH_LINE")) {
-        std::string new_buffer_env = cjsh_env::get_shell_variable_value("CJSH_LINE");
-        if (original_buffer != new_buffer_env) {
-            (void)ic_set_buffer(new_buffer_env.c_str());
+    // Bindings may edit READLINE_LINE/READLINE_POINT (Bash style) or CJSH_LINE/CJSH_POINT.
+    std::string final_buffer = original_buffer;
+    bool buffer_updated = false;
+    if (cjsh_env::shell_variable_is_set("READLINE_LINE")) {
+        std::string new_readline = cjsh_env::get_shell_variable_value("READLINE_LINE");
+        if (new_readline != original_buffer) {
+            final_buffer = std::move(new_readline);
+            buffer_updated = true;
         }
     }
+    if (!buffer_updated && cjsh_env::shell_variable_is_set("CJSH_LINE")) {
+        std::string new_buffer_env = cjsh_env::get_shell_variable_value("CJSH_LINE");
+        if (original_buffer != new_buffer_env) {
+            final_buffer = std::move(new_buffer_env);
+            buffer_updated = true;
+        }
+    }
+    if (buffer_updated) {
+        (void)ic_set_buffer(final_buffer.c_str());
+    }
 
-    if (cjsh_env::shell_variable_is_set("CJSH_POINT")) {
+    auto parse_point_value = [&](const std::string& raw, size_t& out) -> bool {
+        if (raw.empty()) {
+            return false;
+        }
+        char* end_ptr = nullptr;
+        errno = 0;
+        long long parsed = std::strtoll(raw.c_str(), &end_ptr, 0);
+        if (errno != 0 || end_ptr == raw.c_str() || *end_ptr != '\0' || parsed < 0) {
+            return false;
+        }
+        const size_t clamped = std::min<size_t>(static_cast<size_t>(parsed), final_buffer.size());
+        out = clamped;
+        return true;
+    };
+
+    bool point_updated = false;
+    if (cjsh_env::shell_variable_is_set("READLINE_POINT")) {
+        const std::string raw_rl_point = cjsh_env::get_shell_variable_value("READLINE_POINT");
+        size_t new_pos = 0;
+        if (raw_rl_point != original_point && parse_point_value(raw_rl_point, new_pos)) {
+            (void)ic_set_cursor_pos(new_pos);
+            point_updated = true;
+        }
+    }
+    if (!point_updated && cjsh_env::shell_variable_is_set("CJSH_POINT")) {
         long new_pos = 0;
         if (numeric_utils::parse_long_strict(cjsh_env::get_shell_variable_value("CJSH_POINT"),
                                              new_pos) &&
             new_pos >= 0 && static_cast<size_t>(new_pos) != cursor_pos) {
-            (void)ic_set_cursor_pos((size_t)new_pos);
+            (void)ic_set_cursor_pos(static_cast<size_t>(new_pos));
         }
     }
 
     (void)cjsh_env::unset_shell_variable_value("CJSH_LINE");
     (void)cjsh_env::unset_shell_variable_value("CJSH_POINT");
+    (void)cjsh_env::unset_shell_variable_value("READLINE_LINE");
+    (void)cjsh_env::unset_shell_variable_value("READLINE_POINT");
     return true;
 }
 
@@ -937,8 +978,9 @@ void start_interactive_process() {
     completion_history::apply_pending_history_limit();
     const bool first_boot = cjsh_filesystem::is_first_boot();
     const char* term = std::getenv("TERM");
-    const bool show_first_boot_banner =
-        first_boot && (term == nullptr || std::strcmp(term, "dumb") != 0);
+    const bool show_first_boot_banner = first_boot && !config::is_posix_mode() &&
+                                        !config::no_config && !config::is_bash_mode() &&
+                                        (term == nullptr || std::strcmp(term, "dumb") != 0);
 
     // stop timing before printing banners so their output is not part of the duration.
     std::chrono::microseconds startup_duration(0);

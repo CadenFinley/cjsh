@@ -417,16 +417,32 @@ bool is_builtin_or_special_command(const std::vector<std::string>& cmd_args) {
     return builtins != nullptr && (builtins->is_builtin_or_runtime_command(cmd_args[0]) != 0);
 }
 
-CommandExecutionPlan resolve_command_exec_plan(const std::vector<std::string>& cmd_args,
-                                               std::optional<bool> known_builtin = std::nullopt,
-                                               bool default_path = false) {
+std::optional<std::string_view> find_path_assignment_override(
+    const std::vector<std::pair<std::string, std::string>>& env_assignments) {
+    std::optional<std::string_view> override_path;
+    for (const auto& [name, value] : env_assignments) {
+        if (name == "PATH") {
+            override_path = value;
+        }
+    }
+    return override_path;
+}
+
+CommandExecutionPlan resolve_command_exec_plan(
+    const std::vector<std::string>& cmd_args, std::optional<bool> known_builtin = std::nullopt,
+    bool default_path = false, std::optional<std::string_view> path_override = std::nullopt) {
     CommandExecutionPlan plan;
     plan.is_builtin = known_builtin ? *known_builtin : is_builtin_or_special_command(cmd_args);
 
     if (!cmd_args.empty() && !plan.is_builtin) {
-        plan.cached_exec_path =
-            default_path ? cjsh_filesystem::find_executable_in_default_path(cmd_args[0])
-                         : cjsh_filesystem::resolve_executable_for_execution(cmd_args[0]);
+        if (default_path) {
+            plan.cached_exec_path = cjsh_filesystem::find_executable_in_default_path(cmd_args[0]);
+        } else if (path_override.has_value()) {
+            plan.cached_exec_path =
+                cjsh_filesystem::find_executable_in_path_string(cmd_args[0], *path_override);
+        } else {
+            plan.cached_exec_path = cjsh_filesystem::resolve_executable_for_execution(cmd_args[0]);
+        }
     }
 
     return plan;
@@ -488,6 +504,9 @@ void apply_assignments_to_shell_env(
     for (const auto& env : assignments) {
         env_vars[env.first] = env.second;
         cjsh_env::mirror_set_to_process_env(env.first, env.second);
+        if (env.first == "PATH") {
+            cjsh_filesystem::reset_path_hash();
+        }
     }
 }
 
@@ -1760,8 +1779,9 @@ int Exec::execute_prepared_command_sync(cjsh_env::PreparedCommand command) {
     const auto& env_assignments = command.assignments;
     auto& cmd_args_value = command.args;
 
-    auto [is_builtin, cached_exec_path] =
-        resolve_command_exec_plan(cmd_args_value, command.is_builtin, command.default_path);
+    const auto path_override = find_path_assignment_override(env_assignments);
+    auto [is_builtin, cached_exec_path] = resolve_command_exec_plan(
+        cmd_args_value, command.is_builtin, command.default_path, path_override);
 
     if (auto handler_exit_code = run_command_not_found_handler(cmd_args_value, env_assignments,
                                                                is_builtin, cached_exec_path)) {
@@ -1811,8 +1831,9 @@ int Exec::execute_prepared_command_sync(cjsh_env::PreparedCommand command) {
             monitor_mode, launch_barrier, std::nullopt,
             cmd_args_value.empty() ? "command" : std::string_view(cmd_args_value[0]));
 
-        // The default path does not hold the command. execvp must not search PATH for it.
-        if (command.default_path && !is_builtin && cached_exec_path.empty()) {
+        // The default or overridden path does not hold the command. execvp must not search PATH.
+        if ((command.default_path || path_override.has_value()) && !is_builtin &&
+            cached_exec_path.empty()) {
             report_exec_failure(cmd_args_value, ENOENT);
         }
         exec_builtin_or_external_child(cmd_args_value, is_builtin, cached_exec_path);
@@ -2036,7 +2057,8 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
         const bool has_temporary_env = strip_temporary_env_assignments(
             cmd, cmd_start_idx, original_arg_count, env_assignments);
         const bool assignments_persist = has_temporary_env && !cmd.background &&
-                                         !cmd.args.empty() && is_posix_special_builtin(cmd.args[0]);
+                                         !cmd.args.empty() && !config::is_bash_mode() &&
+                                         is_posix_special_builtin(cmd.args[0]);
 
         if (assignments_persist) {
             apply_assignments_to_shell_env(env_assignments);
@@ -2093,9 +2115,14 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
             return finalize_exit(EX_OSERR);
         }
 
+        const auto path_override =
+            has_temporary_env ? find_path_assignment_override(env_assignments) : std::nullopt;
         std::string cached_exec_path;
         if (!cmd.args.empty()) {
-            cached_exec_path = cjsh_filesystem::resolve_executable_for_execution(cmd.args[0]);
+            cached_exec_path =
+                path_override.has_value()
+                    ? cjsh_filesystem::find_executable_in_path_string(cmd.args[0], *path_override)
+                    : cjsh_filesystem::resolve_executable_for_execution(cmd.args[0]);
         }
 
         if (auto handler_exit_code =
@@ -2167,6 +2194,9 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
 
             apply_child_redirections(cmd);
 
+            if (path_override.has_value() && cached_exec_path.empty()) {
+                report_exec_failure(cmd.args, ENOENT);
+            }
             const char* exec_override =
                 cached_exec_path.empty() ? nullptr : cached_exec_path.c_str();
             exec_external_child(cmd.args, exec_override);
@@ -2371,6 +2401,13 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
         return finalize_exit(status);
     };
 
+    const bool run_lastpipe_in_shell = direct_nonmonitor_pipeline && !shell_is_interactive &&
+                                       commands.size() >= 2 && !commands.back().background &&
+                                       !output_pty.has_value() && shell != nullptr &&
+                                       shell->get_shell_option(ShellOption::Lastpipe);
+    int lastpipe_stdin_fd = -1;
+    std::optional<Command> lastpipe_command;
+
     try {
         stage_substitutions.reserve(commands.size());
         for (size_t i = 0; i < commands.size() - 1; i++) {
@@ -2390,6 +2427,12 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                 stage_substitutions.push_back(
                     setup_process_substitutions(cmd, &pipeline_descriptors));
                 cmd.process_substitutions.clear();
+            }
+
+            if (run_lastpipe_in_shell && i + 1 == commands.size()) {
+                lastpipe_stdin_fd = std::exchange(pipes[i - 1][0], -1);
+                lastpipe_command = std::move(cmd);
+                break;
             }
 
             if (direct_nonmonitor_pipeline && !shell_is_interactive && i == 0 &&
@@ -2569,10 +2612,16 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                         trap_manager_enter_subshell();
                         finish_shell_child(interpreter->invoke_function(cmd.args));
                     }
-                    const auto plan = resolve_command_exec_plan(cmd.args);
+                    const auto path_override = has_temporary_env
+                                                   ? find_path_assignment_override(env_assignments)
+                                                   : std::nullopt;
+                    const auto plan =
+                        resolve_command_exec_plan(cmd.args, std::nullopt, false, path_override);
                     if (plan.is_builtin) {
                         SignalHandler::enter_subshell();
                         trap_manager_enter_subshell();
+                    } else if (path_override.has_value() && plan.cached_exec_path.empty()) {
+                        report_exec_failure(cmd.args, ENOENT);
                     }
                     exec_builtin_or_external_child(cmd.args, plan.is_builtin,
                                                    plan.cached_exec_path);
@@ -2608,6 +2657,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
         }
 
     } catch (const std::exception& e) {
+        cjsh_filesystem::safe_close(std::exchange(lastpipe_stdin_fd, -1));
         set_error(ErrorType::RUNTIME_ERROR, "pipeline",
                   "Error executing pipeline: " + std::string(e.what()));
         print_last_error();
@@ -2616,6 +2666,45 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
 
     if (direct_nonmonitor_pipeline) {
         cjsh_filesystem::safe_close(std::exchange(launch_barrier[1], -1));
+        if (lastpipe_command.has_value()) {
+            const int saved_stdin = dup(STDIN_FILENO);
+            if (lastpipe_stdin_fd >= 0) {
+                (void)dup2(lastpipe_stdin_fd, STDIN_FILENO);
+                cjsh_filesystem::safe_close(std::exchange(lastpipe_stdin_fd, -1));
+            }
+            int last_status = 0;
+            try {
+                Command stage = std::move(*lastpipe_command);
+                lastpipe_command.reset();
+                bool ready = true;
+                if (stage.prepare_in_child) {
+                    Command expanded;
+                    expanded.source_line = stage.source_line;
+                    const int prep_status = stage.prepare_in_child(expanded);
+                    if (prep_status != 0) {
+                        last_status = prep_status;
+                        ready = false;
+                    } else {
+                        stage = std::move(expanded);
+                    }
+                }
+                if (ready) {
+                    stage.negate_pipeline = false;
+                    last_status = execute_pipeline({std::move(stage)});
+                }
+            } catch (...) {
+                if (saved_stdin >= 0) {
+                    (void)dup2(saved_stdin, STDIN_FILENO);
+                    cjsh_filesystem::safe_close(saved_stdin);
+                }
+                throw;
+            }
+            if (saved_stdin >= 0) {
+                (void)dup2(saved_stdin, STDIN_FILENO);
+                cjsh_filesystem::safe_close(saved_stdin);
+            }
+            stage_statuses.back() = last_status;
+        }
         last_foreground_sigint = false;
         const std::string job_name =
             commands[0].args.empty() ? commands[0].original_text : commands[0].args.front();

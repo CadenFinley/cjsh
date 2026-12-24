@@ -41,13 +41,14 @@
 #include "error_out.h"
 #include "parser_utils.h"
 #include "shell.h"
+#include "shell_dialect.h"
 #include "shell_env.h"
 
 namespace {
 
 template <typename Mapping>
 void print_named_mapping(const Mapping& mapping, const std::string& command_name,
-                         const std::string& empty_message) {
+                         const std::string& empty_message, bool omit_prefix = false) {
     if (mapping.empty()) {
         if (!empty_message.empty()) {
             std::cout << empty_message << '\n';
@@ -59,8 +60,10 @@ void print_named_mapping(const Mapping& mapping, const std::string& command_name
     std::sort(entries.begin(), entries.end(),
               [](const auto& lhs, const auto& rhs) { return lhs.first < rhs.first; });
     for (const auto& [name, value] : entries) {
-        std::cout << command_name << " " << name << "=" << cjsh_env::quote_shell_value(value)
-                  << '\n';
+        if (!omit_prefix) {
+            std::cout << command_name << " ";
+        }
+        std::cout << name << "=" << cjsh_env::quote_shell_value(value) << '\n';
     }
 }
 
@@ -68,7 +71,7 @@ template <typename Mapping, typename NameValidator>
 bool assign_or_print_named_entries(const std::vector<std::string>& args, size_t start_index,
                                    Mapping& mapping, const std::string& command_name,
                                    const std::vector<std::string>& not_found_hints,
-                                   NameValidator&& validate_name) {
+                                   NameValidator&& validate_name, bool omit_prefix = false) {
     bool all_successful = true;
 
     for (size_t i = start_index; i < args.size(); ++i) {
@@ -85,8 +88,10 @@ bool assign_or_print_named_entries(const std::vector<std::string>& args, size_t 
 
         auto it = mapping.find(args[i]);
         if (it != mapping.end()) {
-            std::cout << command_name << " " << it->first << "="
-                      << cjsh_env::quote_shell_value(it->second) << '\n';
+            if (!omit_prefix) {
+                std::cout << command_name << " ";
+            }
+            std::cout << it->first << "=" << cjsh_env::quote_shell_value(it->second) << '\n';
         } else {
             print_error(
                 {ErrorType::UNKNOWN_ERROR, command_name, args[i] + ": not found", not_found_hints});
@@ -143,9 +148,11 @@ int alias_command(const std::vector<std::string>& args, Shell* shell) {
         return 1;
     }
 
+    const bool posix_format = config::is_posix_mode() && !print_mode;
+
     if (start_index >= args.size()) {
         auto& aliases = shell->get_aliases();
-        print_named_mapping(aliases, "alias", "");
+        print_named_mapping(aliases, "alias", "", posix_format);
         return 0;
     }
 
@@ -166,8 +173,9 @@ int alias_command(const std::vector<std::string>& args, Shell* shell) {
         return all_successful ? 0 : 1;
     }
 
-    bool all_successful = assign_or_print_named_entries(args, start_index, aliases, "alias", {},
-                                                        [](const std::string&) { return true; });
+    bool all_successful = assign_or_print_named_entries(
+        args, start_index, aliases, "alias", {}, [](const std::string&) { return true; },
+        posix_format);
 
     return all_successful ? 0 : 1;
 }

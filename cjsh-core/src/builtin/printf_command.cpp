@@ -30,6 +30,7 @@
 
 #include "builtin_help.h"
 
+#include <algorithm>
 #include <array>
 #include <cctype>
 #include <cerrno>
@@ -38,6 +39,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <cwchar>
 #include <optional>
 #include <string>
@@ -78,6 +80,11 @@ static int printf_putchar(int value) {
 constexpr long long kMaxPrintfFieldWidth = 1'000'000;
 constexpr long long kMaxPrintfPrecision = 1'000'000;
 constexpr long long kMaxPrintfPositionalIndex = 1024;
+
+std::time_t shell_start_time() {
+    static const std::time_t kStart = std::time(nullptr);
+    return kStart;
+}
 
 static void report_format_error(const std::string& message) {
     print_error({ErrorType::INVALID_ARGUMENT, "printf", message, {}});
@@ -719,6 +726,61 @@ static int print_formatted(const char* format, int argc, char** argv) {
                 ac.f++;
             }
 
+            if (!config::is_posix_mode() && *ac.f == '(') {
+                const char* fmt_start = ac.f + 1;
+                const char* close_paren = std::strchr(fmt_start, ')');
+                if (close_paren == nullptr || close_paren[1] != 'T') {
+                    print_error({ErrorType::INVALID_ARGUMENT,
+                                 "printf",
+                                 "invalid conversion specification",
+                                 {}});
+                    return -1;
+                }
+                const std::string time_fmt =
+                    (close_paren == fmt_start)
+                        ? std::string("%X")
+                        : std::string(fmt_start, static_cast<size_t>(close_paren - fmt_start));
+                ac.f = close_paren + 1;
+                get_curr_arg(3, ac);
+                if (ac.error) {
+                    report_format_error(ac.error_msg);
+                    return -1;
+                }
+                std::time_t epoch = 0;
+                if (ac.curr_arg < 0 || ac.curr_arg >= argc || argv[ac.curr_arg][0] == '\0') {
+                    epoch = std::time(nullptr);
+                } else {
+                    const long long raw_val = vstrtoimax(argv[ac.curr_arg]);
+                    if (raw_val == -1) {
+                        epoch = std::time(nullptr);
+                    } else if (raw_val == -2) {
+                        epoch = shell_start_time();
+                    } else {
+                        epoch = static_cast<std::time_t>(raw_val);
+                    }
+                }
+                tzset();
+                std::tm local_tm{};
+                std::string formatted;
+                if (localtime_r(&epoch, &local_tm) != nullptr) {
+                    // Guard against empty strftime output so a valid empty format does not loop.
+                    const std::string guarded_fmt = time_fmt + "\x01";
+                    size_t cap = std::max<size_t>(64, guarded_fmt.size() * 4);
+                    for (int attempt = 0; attempt < 8; ++attempt) {
+                        std::string buf(cap, '\0');
+                        const size_t n =
+                            std::strftime(buf.data(), buf.size(), guarded_fmt.c_str(), &local_tm);
+                        if (n > 0) {
+                            formatted.assign(buf.data(), n - 1);
+                            break;
+                        }
+                        cap *= 2;
+                    }
+                }
+                print_direc(flags, 's', field_width, precision, formatted.c_str());
+                continue;
+            }
+
             unsigned char conversion = static_cast<unsigned char>(*ac.f);
             if (!ok[conversion]) {
                 print_error({ErrorType::INVALID_ARGUMENT,
@@ -826,7 +888,7 @@ int printf_command(const std::vector<std::string>& args) {
     }
     if (args.size() <= format_index) {
         print_error({ErrorType::INVALID_ARGUMENT, "printf", "missing operand", {}});
-        return 1;
+        return config::is_bash_mode() ? 2 : 1;
     }
 
     const auto format_output = [&] {

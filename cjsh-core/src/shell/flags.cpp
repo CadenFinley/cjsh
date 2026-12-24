@@ -179,6 +179,7 @@ ParseResult parse_arguments(int argc, char* argv[]) {
         print_error(error);
     };
     bool read_stdin = false;
+    bool has_c_option = false;
 
     static struct option long_options[] = {
         {"login", no_argument, nullptr, 'l'},
@@ -233,7 +234,6 @@ ParseResult parse_arguments(int argc, char* argv[]) {
             if (arg.size() > 1 && (arg[0] == '+' || (arg[0] == '-' && arg[1] != '-'))) {
                 ++optind;
                 const bool enable = arg[0] == '-';
-                bool command_operand = false;
                 for (std::size_t j = 1; j < arg.size(); ++j) {
                     const char flag = arg[j];
                     if (flag == 'c') {
@@ -247,9 +247,9 @@ ParseResult parse_arguments(int argc, char* argv[]) {
                                 selected_dialect == config::ShellDialect::Cjsh ? 1 : 2;
                             return result;
                         }
-                        // finish this bundle before consuming the next argv entry
-                        // as command text, allowing invocation forms such as -ic.
-                        command_operand = true;
+                        // POSIX sh: -c is a boolean option; its command string is the
+                        // first operand after all options and any '--' or '-' terminator.
+                        has_c_option = true;
                     } else if (flag == 'o' || flag == 'O') {
                         std::string operand = arg.substr(j + 1);
                         // with no attached name and no following operand, defer
@@ -338,24 +338,6 @@ ParseResult parse_arguments(int argc, char* argv[]) {
                         result.exit_code = selected_dialect == config::ShellDialect::Cjsh ? 1 : 2;
                         return result;
                     }
-                }
-                // once command text is consumed, all remaining words belong to
-                // its $0 and positional arguments, even if they look like options.
-                if (command_operand) {
-                    if (optind >= argc) {
-                        parse_error({ErrorType::INVALID_ARGUMENT,
-                                     "startup",
-                                     "option requires an argument: -c",
-                                     {get_usage()}});
-                        result.should_exit = true;
-                        result.exit_code = selected_dialect == config::ShellDialect::Cjsh ? 1 : 2;
-                        return result;
-                    }
-                    config::execute_command = true;
-                    config::cmd_to_execute = argv[optind++];
-                    config::interactive_mode = false;
-                    config::history_expansion_enabled = false;
-                    break;
                 }
                 continue;
             }
@@ -510,6 +492,22 @@ ParseResult parse_arguments(int argc, char* argv[]) {
         if (config::execute_command) {
             break;
         }
+    }
+
+    if (has_c_option && !config::execute_command) {
+        if (optind >= argc) {
+            parse_error({ErrorType::INVALID_ARGUMENT,
+                         "startup",
+                         "option requires an argument: -c",
+                         {get_usage()}});
+            result.should_exit = true;
+            result.exit_code = selected_dialect == config::ShellDialect::Cjsh ? 1 : 2;
+            return result;
+        }
+        config::execute_command = true;
+        config::cmd_to_execute = argv[optind++];
+        config::interactive_mode = false;
+        config::history_expansion_enabled = false;
     }
 
     // -s makes remaining operands positional parameters, not a script filename.

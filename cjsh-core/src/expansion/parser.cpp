@@ -167,6 +167,11 @@ std::string Parser::expand_aliases(const std::string& source) const {
     bool command_start = true;
     bool next_alias = false;
     bool redirection_operand = false;
+    // Track for/case header states so POSIX keyword-position aliases (in/do/esac) expand.
+    // for_state: 0 = none, 1 = saw 'for' (expect var name), 2 = saw 'for var' (expect 'in'/'do').
+    int for_state = 0;
+    // case state stack: 0 = saw 'case' (expect word), 1 = saw 'case word' (expect 'in'),
+    // 2 = expecting pattern/esac, 3 = inside case body.
     std::vector<int> cases;
     const syntax::GrammarRules rules = syntax::current_grammar_rules();
     std::function<std::string(const std::string&)> expand = [&](const std::string& input) {
@@ -203,6 +208,9 @@ std::string Parser::expand_aliases(const std::string& source) const {
                 ++i;
                 if (c == '\n') {
                     command_start = true;
+                    if (for_state == 2) {
+                        for_state = 0;
+                    }
                 }
                 continue;
             }
@@ -225,14 +233,19 @@ std::string Parser::expand_aliases(const std::string& source) const {
                     }
                     redirection_operand = true;
                 } else if (c == ';' && i < input.size() && input[i] == ';' && !cases.empty()) {
-                    cases.back() = 1;
+                    cases.back() = 2;
                     output += input[i++];
                     command_start = true;
-                } else if (c == ')' && !cases.empty() && cases.back() == 1) {
-                    cases.back() = 2;
+                } else if (c == ')' && !cases.empty() && cases.back() == 2) {
+                    cases.back() = 3;
+                    command_start = true;
+                } else if ((c == '(' || c == '|') && !cases.empty() && cases.back() == 2) {
                     command_start = true;
                 } else {
                     command_start = true;
+                    if (for_state == 2) {
+                        for_state = 0;
+                    }
                 }
                 next_alias = false;
                 continue;
@@ -297,11 +310,15 @@ std::string Parser::expand_aliases(const std::string& source) const {
                     }
                 }
             }
-            const bool pattern = !cases.empty() && cases.back() == 1;
+            const bool expect_case_in = !cases.empty() && cases.back() == 1;
+            const bool expect_case_pattern = !cases.empty() && cases.back() == 2;
+            const bool expect_for_in_or_do = (for_state == 2);
             const bool reserved = !quoted && syntax::is_reserved_word(word, rules);
             auto alias = aliases.find(word);
-            const bool eligible = !quoted && !redirection_operand && !pattern && !reserved &&
-                                  (command_start || next_alias) && alias != aliases.end() &&
+            const bool keyword_pos =
+                command_start || expect_for_in_or_do || expect_case_in || expect_case_pattern;
+            const bool eligible = !quoted && !redirection_operand && !reserved &&
+                                  (keyword_pos || next_alias) && alias != aliases.end() &&
                                   !active.count(word);
             next_alias = false;
             if (eligible) {
@@ -323,12 +340,41 @@ std::string Parser::expand_aliases(const std::string& source) const {
                 word.find_first_not_of("0123456789") == std::string::npos) {
                 continue;
             }
+            if (for_state == 1) {
+                for_state = 2;
+                command_start = false;
+                continue;
+            }
+            if (for_state == 2) {
+                for_state = 0;
+                command_start = !quoted && word == "do";
+                continue;
+            }
+            if (!cases.empty() && cases.back() == 0) {
+                cases.back() = 1;
+                command_start = false;
+                continue;
+            }
+            if (!cases.empty() && cases.back() == 1 && !quoted && word == "in") {
+                cases.back() = 2;
+                command_start = true;
+                continue;
+            }
+            if (!cases.empty() && !quoted && word == "esac" &&
+                (command_start || expect_case_pattern)) {
+                cases.pop_back();
+                command_start = false;
+                continue;
+            }
+            if (!quoted && word == "for" && command_start) {
+                for_state = 1;
+                command_start = false;
+                continue;
+            }
             if (!quoted && word == "case" && command_start) {
                 cases.push_back(0);
-            } else if (!cases.empty() && !quoted && word == "in" && cases.back() == 0) {
-                cases.back() = 1;
-            } else if (!cases.empty() && !quoted && word == "esac" && (command_start || pattern)) {
-                cases.pop_back();
+                command_start = false;
+                continue;
             }
             if (command_start && looks_like_assignment(word)) {
                 continue;

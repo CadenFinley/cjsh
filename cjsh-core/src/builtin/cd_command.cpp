@@ -89,7 +89,7 @@ int cd_command(const std::vector<std::string>& args, std::string& current_direct
         return 0;
     }
 
-    bool logical_mode = true;
+    bool logical_mode = shell == nullptr || !shell->get_shell_option(ShellOption::Physical);
     bool check_physical_path = false;
     size_t operand_index = 1;
 

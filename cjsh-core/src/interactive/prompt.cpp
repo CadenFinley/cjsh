@@ -387,7 +387,46 @@ std::string format_time(const char* fmt) {
 }
 
 std::string get_cwd(bool abbreviate_home, bool basename_only) {
-    return cjsh_filesystem::formatted_current_directory(abbreviate_home, basename_only);
+    std::string dir = cjsh_filesystem::formatted_current_directory(abbreviate_home, basename_only);
+    if (!basename_only && !config::is_posix_mode() &&
+        cjsh_env::shell_variable_is_set("PROMPT_DIRTRIM")) {
+        const std::string raw_trim = cjsh_env::get_shell_variable_value("PROMPT_DIRTRIM");
+        long trim_count = 0;
+        if (!raw_trim.empty() && numeric_utils::parse_long_strict(raw_trim, trim_count) &&
+            trim_count > 0) {
+            std::string prefix;
+            size_t scan_start = 0;
+            if (dir.rfind("~/", 0) == 0) {
+                prefix = "~/";
+                scan_start = 2;
+            } else if (!dir.empty() && dir[0] == '/') {
+                scan_start = 1;
+            }
+            std::vector<std::string_view> parts;
+            size_t pos = scan_start;
+            while (pos < dir.size()) {
+                const size_t slash = dir.find('/', pos);
+                if (slash == std::string::npos) {
+                    parts.emplace_back(dir.data() + pos, dir.size() - pos);
+                    break;
+                }
+                if (slash > pos) {
+                    parts.emplace_back(dir.data() + pos, slash - pos);
+                }
+                pos = slash + 1;
+            }
+            if (parts.size() > static_cast<size_t>(trim_count)) {
+                std::string trimmed = prefix + "...";
+                const size_t first_keep = parts.size() - static_cast<size_t>(trim_count);
+                for (size_t i = first_keep; i < parts.size(); ++i) {
+                    trimmed.push_back('/');
+                    trimmed.append(parts[i]);
+                }
+                return trimmed;
+            }
+        }
+    }
+    return dir;
 }
 
 std::string get_abbreviated_cwd() {
@@ -1118,6 +1157,10 @@ std::string expand_prompt_string(
                 break;
             case '$':
                 result.push_back(prompt_dollar());
+                break;
+            case '!':
+            case '#':
+                result += std::to_string(cjsh_env::command_sequence() + 1);
                 break;
             case '?':
                 result += get_exit_status();

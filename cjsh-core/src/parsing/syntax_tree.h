@@ -71,6 +71,8 @@ struct WordPart {
         std::shared_ptr<List> body;
         // Backquote body spans index this text.
         std::string text;
+        bool no_fork = false;
+        bool reply_capture = false;
     };
 
     WordPartKind kind = WordPartKind::Literal;

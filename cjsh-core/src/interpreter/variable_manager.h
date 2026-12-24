@@ -29,12 +29,15 @@
 #ifndef CJSH_CORE_SRC_INTERPRETER_VARIABLE_MANAGER_H
 #define CJSH_CORE_SRC_INTERPRETER_VARIABLE_MANAGER_H
 
+#include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <map>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -51,6 +54,15 @@ class VariableManager {
     using NamerefMap = std::unordered_map<std::string, std::string>;
     using NamerefStack = std::vector<NamerefMap>;
     using ExportedLocalsStack = std::vector<std::vector<std::string>>;
+    using AttributeMap = std::unordered_map<std::string, std::uint8_t>;
+    using AttributeStack = std::vector<AttributeMap>;
+
+    enum VariableAttr : std::uint8_t {
+        AttrNone = 0,
+        AttrInteger = 1U << 0U,
+        AttrLowercase = 1U << 1U,
+        AttrUppercase = 1U << 2U,
+    };
 
     VariableManager() = default;
 
@@ -65,6 +77,21 @@ class VariableManager {
     void set_local_variable(const std::string& name, const std::string& value);
     // Declare a local scalar slot without assigning a value, keeping any current-frame value.
     void declare_local_unset(const std::string& name);
+    // Declare a global scalar slot without assigning a value, keeping any existing value.
+    void declare_global_unset(const std::string& name);
+    bool is_declared_unset(const std::string& name, bool force_global = false) const;
+    void set_variable_attribute(const std::string& name, std::uint8_t mask, bool enable,
+                                bool local_scope, bool force_global);
+    std::uint8_t get_variable_attributes(const std::string& name, bool force_global = false) const;
+    bool is_global_nameref(const std::string& name) const;
+    std::string get_global_nameref_target(const std::string& name) const;
+    bool is_global_indexed_array(const std::string& name) const;
+    bool is_global_associative_array(const std::string& name) const;
+    std::vector<std::pair<std::string, std::string>> get_global_array_entries(
+        const std::string& name) const;
+    bool has_global_value(const std::string& name) const;
+    std::string get_global_value(const std::string& name) const;
+    std::vector<std::string> get_global_variable_names() const;
     struct TempScalarSnapshot {
         std::string name;
         size_t local_frame = static_cast<size_t>(-1);
@@ -109,7 +136,8 @@ class VariableManager {
     bool writable(const std::string& name, const char* command_name = "assignment") const;
     bool is_nameref(const std::string& name) const;
     std::string get_nameref_target(const std::string& name) const;
-    std::string resolve_nameref_reference(const std::string& reference) const;
+    std::string resolve_nameref_reference(const std::string& reference,
+                                          bool* circular = nullptr) const;
     bool unset_nameref(const std::string& name);
     bool is_indexed_array(const std::string& name) const;
     bool is_associative_array(const std::string& name) const;
@@ -118,8 +146,10 @@ class VariableManager {
         const std::string& name) const;
     bool is_local_variable(const std::string& name) const;
     bool is_current_local_variable(const std::string& name) const;
+    std::vector<std::pair<std::string, std::optional<std::string>>> get_current_local_variables()
+        const;
     bool unset_local_variable(const std::string& name);
-    bool unset_variable(const std::string& target);
+    bool unset_variable(const std::string& target, bool* invalid_subscript = nullptr);
     void mark_local_as_exported(const std::string& name);
     bool in_function_scope() const;
     size_t function_scope_depth() const {
@@ -177,18 +207,25 @@ class VariableManager {
     AssociativeArrayStack local_associative_array_stack;
     AssociativeArrayMap global_associative_array_variables;
     NamerefStack local_nameref_stack;
+    AttributeStack local_attribute_stack;
+    AttributeMap global_variable_attributes;
+    std::unordered_set<std::string> global_declared_unset;
     std::vector<std::vector<std::string>> local_readonly_stack;
     mutable size_t lookup_depth_ = 0;
     NamerefMap global_nameref_variables;
     ExportedLocalsStack exported_locals_stack;
+    std::chrono::steady_clock::time_point seconds_origin_ = std::chrono::steady_clock::now();
+    long long seconds_offset_ = 0;
+    bool seconds_unset_ = false;
 
     std::vector<std::vector<std::pair<std::string, std::optional<std::string>>>> saved_env_stack;
 
     bool parse_array_reference(const std::string& target, ParsedArrayReference& parsed) const;
     static bool parse_array_reference_view(std::string_view target, std::string_view& name,
                                            std::string_view& index, bool& has_index);
-    std::optional<long long> evaluate_array_index_expression(
-        std::string_view expr, const IndexedArray* array = nullptr) const;
+    std::optional<long long> evaluate_array_index_expression(std::string_view expr,
+                                                             const IndexedArray* array = nullptr,
+                                                             bool* out_of_bounds = nullptr) const;
 
     std::string join_array_values(const IndexedArray& array) const;
     std::string join_array_keys(const IndexedArray& array) const;
@@ -197,6 +234,14 @@ class VariableManager {
 
     size_t find_local_frame(const std::string& name) const;
     bool has_any_nameref() const;
+    std::uint8_t attributes_for_frame(const std::string& name, size_t frame) const;
+    std::string transform_assigned_value(const std::string& name, size_t frame,
+                                         const std::string& current, const std::string& value,
+                                         bool append) const;
+    bool is_dynamic_bash_scalar(std::string_view name) const;
+    bool is_dynamic_bash_array(std::string_view name) const;
+    std::optional<std::string> read_dynamic_bash_scalar(std::string_view name) const;
+    std::vector<std::string> read_dynamic_bash_array(std::string_view name) const;
     bool assign_scalar_in_frame(const std::string& name, const std::string& value, bool append,
                                 size_t frame);
 

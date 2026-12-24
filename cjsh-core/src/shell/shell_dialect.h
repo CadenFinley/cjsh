@@ -43,6 +43,7 @@ enum class ShellDialect : std::uint8_t {
 
 ShellDialect shell_dialect();
 void set_shell_dialect(ShellDialect dialect);
+void set_posix_mode(bool enabled);
 std::optional<ShellDialect> parse_shell_dialect(std::string_view name);
 const char* shell_dialect_name();
 bool is_posix_mode();

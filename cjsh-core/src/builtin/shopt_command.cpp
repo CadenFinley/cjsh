@@ -92,7 +92,26 @@ int shopt_command(const std::vector<std::string>& args, Shell* shell) {
         }
     }
 
-    std::vector<const ShellOptionDescriptor*> selected;
+    auto print_option_line = [&](std::string_view name, bool enabled) {
+        if (quiet) {
+            return;
+        }
+        if (reusable) {
+            std::cout << (set_options ? "set " : "shopt ")
+                      << (set_options ? (enabled ? "-o " : "+o ") : (enabled ? "-s " : "-u "))
+                      << name << '\n';
+        } else {
+            std::cout << std::left << std::setw(20) << name << '\t' << (enabled ? "on" : "off")
+                      << '\n';
+        }
+    };
+
+    struct SelectedOption {
+        std::string_view name;
+        std::optional<ShellOption> option;
+        bool is_posix_pseudo = false;
+    };
+    std::vector<SelectedOption> selected;
     const auto available = [set_options](const ShellOptionDescriptor& descriptor) {
         return descriptor.shopt == !set_options &&
                (!descriptor.bash_only || config::is_bash_mode());
@@ -102,16 +121,21 @@ int shopt_command(const std::vector<std::string>& args, Shell* shell) {
         for (const auto& descriptor : get_shell_option_descriptors()) {
             if (available(descriptor) &&
                 (!change || shell->get_shell_option(descriptor.option) == *change)) {
-                selected.push_back(&descriptor);
+                selected.push_back({descriptor.name, descriptor.option, false});
             }
         }
-        std::sort(selected.begin(), selected.end(), [](const auto* a, const auto* b) {
-            return std::string_view(a->name) < std::string_view(b->name);
-        });
+        if (set_options) {
+            const bool posix_enabled = config::is_posix_mode();
+            if (!change || posix_enabled == *change) {
+                selected.push_back({"posix", std::nullopt, true});
+            }
+        }
+        std::sort(selected.begin(), selected.end(),
+                  [](const auto& a, const auto& b) { return a.name < b.name; });
     } else {
         for (size_t i = first; i < args.size(); ++i) {
-            if (config::is_bash_mode() && set_options && quiet && !change && args[i] == "posix") {
-                status = 1;
+            if (set_options && args[i] == "posix") {
+                selected.push_back({"posix", std::nullopt, true});
                 continue;
             }
             const auto& descriptors = get_shell_option_descriptors();
@@ -122,30 +146,32 @@ int shopt_command(const std::vector<std::string>& args, Shell* shell) {
                 std::cerr << "cjsh: shopt: " << args[i] << ": invalid shell option name\n";
                 status = 1;
             } else {
-                selected.push_back(&*found);
+                selected.push_back({found->name, found->option, false});
             }
         }
     }
-    for (const auto* descriptor : selected) {
-        if (change && first < args.size()) {
-            shell->set_shell_option(descriptor->option, *change);
+    for (const auto& entry : selected) {
+        if (entry.is_posix_pseudo) {
+            if (change && first < args.size()) {
+                config::set_posix_mode(*change);
+                continue;
+            }
+            const bool enabled = config::is_posix_mode();
+            if (first < args.size() && !enabled) {
+                status = 1;
+            }
+            print_option_line("posix", enabled);
             continue;
         }
-        const bool enabled = shell->get_shell_option(descriptor->option);
+        if (change && first < args.size()) {
+            shell->set_shell_option(*entry.option, *change);
+            continue;
+        }
+        const bool enabled = shell->get_shell_option(*entry.option);
         if (first < args.size() && !enabled) {
             status = 1;
         }
-        if (quiet) {
-            continue;
-        }
-        if (reusable) {
-            std::cout << (set_options ? "set " : "shopt ")
-                      << (set_options ? (enabled ? "-o " : "+o ") : (enabled ? "-s " : "-u "))
-                      << descriptor->name << '\n';
-        } else {
-            std::cout << std::left << std::setw(20) << descriptor->name << '\t'
-                      << (enabled ? "on" : "off") << '\n';
-        }
+        print_option_line(entry.name, enabled);
     }
     return status;
 }

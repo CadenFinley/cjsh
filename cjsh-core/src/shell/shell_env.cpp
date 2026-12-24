@@ -33,6 +33,7 @@
 #include <sys/ioctl.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
+#include <sys/utsname.h>
 #include <unistd.h>
 #include <climits>
 #include <clocale>
@@ -394,6 +395,37 @@ void setup_environment_variables(const char* argv0) {
     } else {
         env_vars().insert_or_assign("PPID", parent_pid);
     }
+    if (!config::is_posix_mode()) {
+        env_vars().insert_or_assign("UID", std::to_string(getuid()));
+        env_vars().insert_or_assign("EUID", std::to_string(geteuid()));
+
+        struct utsname uts{};
+        std::string hosttype = "unknown";
+        std::string ostype = "unknown";
+        std::string machtype = "unknown";
+        if (uname(&uts) == 0) {
+            hosttype = uts.machine;
+#if defined(__APPLE__)
+            ostype = std::string("darwin") + uts.release;
+            machtype = hosttype + "-apple-" + ostype;
+#elif defined(__linux__)
+            ostype = "linux-gnu";
+            machtype = hosttype + "-pc-" + ostype;
+#else
+            ostype = string_utils::to_lower_copy(uts.sysname);
+            machtype = hosttype + "-unknown-" + ostype;
+#endif
+        }
+        if (getenv("HOSTTYPE") == nullptr) {
+            env_vars().insert_or_assign("HOSTTYPE", hosttype);
+        }
+        if (getenv("OSTYPE") == nullptr) {
+            env_vars().insert_or_assign("OSTYPE", ostype);
+        }
+        if (getenv("MACHTYPE") == nullptr) {
+            env_vars().insert_or_assign("MACHTYPE", machtype);
+        }
+    }
     // POSIX: OPTIND is 1 when the shell starts, whatever the environment held.
     if (getenv("OPTIND") != nullptr) {
         (void)cjsh_env::set_process_env("OPTIND", "1", 1);
@@ -401,11 +433,13 @@ void setup_environment_variables(const char* argv0) {
         env_vars().insert_or_assign("OPTIND", "1");
     }
 
-    // account lookup only supplies missing identity fields. inherited empty user
-    // labels are intentional, while an empty HOME still needs the account default.
+    // Account lookup supplies missing USER/LOGNAME fields and, in native cjsh
+    // mode, a missing or empty HOME. POSIX and Bash modes leave HOME untouched.
     const char* inherited_home = getenv("HOME");
-    const bool needs_account = getenv("USER") == nullptr || getenv("LOGNAME") == nullptr ||
-                               inherited_home == nullptr || inherited_home[0] == '\0';
+    const bool synthesize_home = !config::is_posix_mode() && !config::is_bash_mode() &&
+                                 (inherited_home == nullptr || inherited_home[0] == '\0');
+    const bool needs_account =
+        getenv("USER") == nullptr || getenv("LOGNAME") == nullptr || synthesize_home;
     const struct passwd* pw = needs_account ? getpwuid(getuid()) : nullptr;
 
     if (!needs_account || pw != nullptr) {
@@ -535,6 +569,9 @@ bool unset_shell_variable_value(const std::string& name) {
         return false;
     }
     (void)env_vars().erase(name);
+    if (name == "PATH") {
+        cjsh_filesystem::reset_path_hash();
+    }
     if (name == "PIPESTATUS" || name == "_") {
         invalidate_special_var_cache();
     }
@@ -752,16 +789,17 @@ std::vector<std::pair<std::string, std::string>> setup_user_system_vars(
         (void)env_vars.emplace_back("LOGNAME", std::string(pw->pw_name));
     }
 
-    std::string home_value;
     // raw getenv here: HOME bootstrap before shell vars exist.
+    // Native cjsh fills missing/empty HOME from passwd; POSIX and Bash preserve it.
     if (const char* current_home = getenv("HOME");
-        current_home != nullptr && (current_home[0] != '\0' || config::is_posix_mode())) {
-        home_value = current_home;
-    } else if (pw != nullptr) {
-        home_value = std::string(pw->pw_dir);
+        current_home != nullptr &&
+        (current_home[0] != '\0' || config::is_posix_mode() || config::is_bash_mode())) {
+        (void)env_vars.emplace_back("HOME", std::string(current_home));
+    } else if (!config::is_posix_mode() && !config::is_bash_mode() && pw != nullptr) {
+        const std::string home_value(pw->pw_dir);
         (void)cjsh_env::set_process_env("HOME", home_value.c_str(), 1);
+        (void)env_vars.emplace_back("HOME", home_value);
     }
-    (void)env_vars.emplace_back("HOME", home_value);
 
     // a truncated name need not end in a zero byte, so keep one in reserve.
     char hostname[256] = {0};
@@ -1326,7 +1364,21 @@ int handle_non_interactive_mode(const std::string& script_file) {
 
     // An explicit exit in a script file takes precedence over the last command status.
     if (!script_content.empty()) {
-        int code = shell ? shell->execute_commands(script_content) : 1;
+        int code = 1;
+        if (shell) {
+            auto* interpreter = shell->get_interpreter();
+            std::string previous_error_source;
+            if (interpreter != nullptr && !script_file.empty()) {
+                previous_error_source = interpreter->get_error_source();
+                interpreter->set_error_source(script_file);
+                interpreter->push_call_frame("main", script_file, 0);
+            }
+            code = shell->execute_commands(script_content);
+            if (interpreter != nullptr && !script_file.empty()) {
+                interpreter->pop_call_frame();
+                interpreter->set_error_source(previous_error_source);
+            }
+        }
         return read_exit_code_or(code);
     }
 

@@ -53,7 +53,7 @@ ctest --test-dir build/release -L posix --output-on-failure
 ```
 
 Keep portable positive cases separate from extension rejection. POSIX.1-2024
-includes `pipefail`, dollar-single-quotes, and `;&`; `;;&` remains an extension.
-The XSI `type` utility is supported. The optional User Portability Utilities `vi`
-editing mode is outside the implemented profile. Native extensions continue to
-be checked by the existing shell suites.
+includes `pipefail`, dollar-single-quotes, and `;&`. `;;&` remains an extension.
+The XSI `type` utility is supported. `set -o vi` and `set -o emacs` toggle
+line-editing modes. Native extensions continue to be checked by the existing
+shell suites.

@@ -39,6 +39,7 @@
 #include <iostream>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -72,6 +73,7 @@ struct TrapManagerState {
     pid_t err_trap_pid = 0;
     pid_t exit_trap_pid = 0;
     pid_t debug_trap_pid = 0;
+    size_t debug_trap_func_depth = 0;
     pid_t return_trap_pid = 0;
     size_t return_trap_func_depth = 0;
     pid_t subshell_reset_pid = 0;
@@ -94,12 +96,14 @@ int read_current_shell_status() {
     return last_status.empty() ? 0 : numeric_utils::parse_exit_status_or(last_status, 0);
 }
 
-void execute_trap_body(Shell& owner, const std::string& command, int entry_status,
-                       size_t first_line = 0) {
+int execute_trap_body(Shell& owner, std::string_view command, int entry_status,
+                      size_t first_line = 0) {
     auto* interpreter = owner.get_interpreter();
     if (!interpreter) {
-        return;
+        return 0;
     }
+    // Copy command text so subshell reset or re-trapping cannot free active source text.
+    const std::string owned_command(command);
     auto& state = trap_manager_state();
     state.active_trap_frames.push_back(
         {entry_status, interpreter->function_scope_depth(), interpreter->source_scope_depth()});
@@ -124,7 +128,7 @@ void execute_trap_body(Shell& owner, const std::string& command, int entry_statu
     } restore{control, std::exchange(control, {})};
     // A trap may run between a return/break and its enclosing boundary. Give
     // the trap a fresh context, then preserve that interrupted unwind request.
-    (void)owner.execute(command, false, first_line);
+    return owner.execute(owned_command, false, first_line);
 }
 
 }  // namespace
@@ -192,6 +196,9 @@ void trap_manager_set_trap(int signal, const std::string& command) {
         state.err_trap_pid = getpid();
     } else if (signal == -3) {
         state.debug_trap_pid = getpid();
+        auto* interpreter = state.shell != nullptr ? state.shell->get_interpreter() : nullptr;
+        state.debug_trap_func_depth =
+            interpreter != nullptr ? interpreter->function_scope_depth() : 0;
         g_has_debug_trap.store(!command.empty() && command != "-", std::memory_order_relaxed);
     } else if (signal == -4) {
         state.return_trap_pid = getpid();
@@ -225,8 +232,14 @@ void trap_manager_remove_trap(int signal) {
     (void)state.traps.erase(signal);
     auto original = state.original_actions.find(signal);
     if (original != state.original_actions.end()) {
-        SignalHandler::restore_signal_disposition(signal, original->second);
+        if (signal > 0 && config::interactive_mode && original->second.sa_handler == SIG_IGN) {
+            SignalHandler::set_signal_disposition(signal, SignalDisposition::DEFAULT);
+        } else {
+            SignalHandler::restore_signal_disposition(signal, original->second);
+        }
         state.original_actions.erase(original);
+    } else if (signal > 0 && config::interactive_mode && SignalHandler::inherited_ignored(signal)) {
+        SignalHandler::set_signal_disposition(signal, SignalDisposition::DEFAULT);
     }
 
     if (signal == 0) {
@@ -365,10 +378,21 @@ bool trap_manager_has_active_debug_trap() {
     }
     auto& state = trap_manager_state();
     auto it = state.traps.find(-3);
-    return it != state.traps.end() && !it->second.empty() && it->second != "-" &&
-           state.shell != nullptr && !state.executing_debug_trap && !state.executing_err_trap &&
-           !state.executing_return_trap && !state.debug_trap_suppressed &&
-           !SignalHandler::executing_trap() && getpid() == state.debug_trap_pid;
+    if (it == state.traps.end() || it->second.empty() || it->second == "-" ||
+        state.shell == nullptr || state.executing_debug_trap || state.executing_err_trap ||
+        state.executing_return_trap || state.debug_trap_suppressed ||
+        SignalHandler::executing_trap() || getpid() != state.debug_trap_pid) {
+        return false;
+    }
+    if (!state.shell->get_shell_option(ShellOption::Functrace)) {
+        auto* interpreter = state.shell->get_interpreter();
+        const size_t current_depth =
+            interpreter != nullptr ? interpreter->function_scope_depth() : 0;
+        if (current_depth > state.debug_trap_func_depth) {
+            return false;
+        }
+    }
+    return true;
 }
 
 bool trap_manager_has_active_return_trap() {
@@ -383,14 +407,14 @@ bool trap_manager_has_active_return_trap() {
            getpid() == state.return_trap_pid;
 }
 
-void trap_manager_execute_debug_trap() {
+int trap_manager_execute_debug_trap() {
     if (!trap_manager_has_active_debug_trap()) {
-        return;
+        return 0;
     }
     auto& state = trap_manager_state();
     auto it = state.traps.find(-3);
     if (it == state.traps.end() || state.shell == nullptr) {
-        return;
+        return 0;
     }
     const int entry_status = read_current_shell_status();
     const pipeline_status_utils::ScopedStatus saved_status;
@@ -403,7 +427,7 @@ void trap_manager_execute_debug_trap() {
             flag = false;
         }
     } reset_debug{state.executing_debug_trap};
-    execute_trap_body(*state.shell, it->second, entry_status, trap_first_line);
+    return execute_trap_body(*state.shell, it->second, entry_status, trap_first_line);
 }
 
 void trap_manager_execute_return_trap(int status, bool from_source, size_t finished_func_depth) {
@@ -411,7 +435,9 @@ void trap_manager_execute_return_trap(int status, bool from_source, size_t finis
         return;
     }
     auto& state = trap_manager_state();
-    if (!from_source && config::is_bash_mode() &&
+    const bool functrace =
+        state.shell != nullptr && state.shell->get_shell_option(ShellOption::Functrace);
+    if (!from_source && !functrace &&
         (state.return_trap_func_depth == 0 ||
          state.return_trap_func_depth != finished_func_depth)) {
         return;
@@ -480,7 +506,11 @@ std::string signal_number_to_name(int signal_number) {
             break;
     }
 
-    return SignalHandler::signal_to_name(signal_number, true);
+    std::string name = SignalHandler::signal_to_name(signal_number, true);
+    if (config::is_bash_mode() && signal_number > 0 && !name.empty() && name.rfind("SIG", 0) != 0) {
+        return "SIG" + name;
+    }
+    return name;
 }
 
 void print_trap_list(const std::vector<std::pair<int, std::string>>& traps) {
@@ -586,7 +616,9 @@ int trap_command(const std::vector<std::string>& args) {
     const bool numeric_reset =
         !args[operand].empty() && std::all_of(args[operand].begin(), args[operand].end(),
                                               [](unsigned char c) { return std::isdigit(c) != 0; });
-    const std::string command = numeric_reset ? "-" : args[operand++];
+    const bool single_name_reset = !config::is_posix_mode() && (operand + 1 == args.size()) &&
+                                   signal_name_to_number(args[operand]) != -1;
+    const std::string command = (numeric_reset || single_name_reset) ? "-" : args[operand++];
     if (operand == args.size()) {
         print_error({ErrorType::INVALID_ARGUMENT, "trap", "missing signal operand", help_lines});
         return 2;

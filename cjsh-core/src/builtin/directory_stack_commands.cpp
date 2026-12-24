@@ -28,13 +28,14 @@
 
 #include "directory_stack_commands.h"
 
+#include <algorithm>
+#include <cctype>
 #include <cstddef>
 #include <iostream>
 #include <string>
 #include <vector>
 
 #include "builtin_help.h"
-#include "builtin_option_parser.h"
 #include "cd_command.h"
 #include "error_out.h"
 #include "shell.h"
@@ -43,9 +44,11 @@
 int dirs_command(const std::vector<std::string>& args, const std::string& current_directory,
                  Shell* shell) {
     if (builtin_handle_help(
-            args, {"Usage: dirs [-clpv]", "Display or manage the directory stack.",
+            args, {"Usage: dirs [-clpv] [+N] [-N]", "Display or manage the directory stack.",
                    "  -c  clear the directory stack", "  -l  do not abbreviate HOME with ~",
-                   "  -p  print one entry per line", "  -v  print one numbered entry per line"})) {
+                   "  -p  print one entry per line", "  -v  print one numbered entry per line",
+                   "  +N  display the Nth entry from the left (zero-based)",
+                   "  -N  display the Nth entry from the right (zero-based)"})) {
         return 0;
     }
 
@@ -53,34 +56,74 @@ int dirs_command(const std::vector<std::string>& args, const std::string& curren
     bool long_format = false;
     bool one_per_line = false;
     bool numbered_lines = false;
-    size_t start_index = 1;
-    const bool options_ok =
-        builtin_parse_short_options(args, start_index, "dirs", [&](char option) {
-            switch (option) {
-                case 'c':
-                    clear_stack = true;
-                    return true;
-                case 'l':
-                    long_format = true;
-                    return true;
-                case 'p':
-                    one_per_line = true;
-                    return true;
-                case 'v':
-                    numbered_lines = true;
-                    one_per_line = true;
-                    return true;
-                default:
-                    return false;
-            }
-        });
-    if (!options_ok) {
-        return 2;
-    }
+    bool has_index = false;
+    bool from_right = false;
+    size_t requested_index = 0;
 
-    if (start_index < args.size()) {
-        ErrorInfo error = {
-            ErrorType::INVALID_ARGUMENT, "dirs", "too many arguments", {"Usage: dirs [-clpv]"}};
+    bool parsing_options = true;
+    for (size_t i = 1; i < args.size(); ++i) {
+        const std::string& arg = args[i];
+        if (parsing_options && arg == "--") {
+            parsing_options = false;
+            continue;
+        }
+        if (arg.size() >= 2 && (arg[0] == '+' || arg[0] == '-') &&
+            std::all_of(arg.begin() + 1, arg.end(),
+                        [](unsigned char ch) { return std::isdigit(ch) != 0; })) {
+            if (has_index) {
+                ErrorInfo error = {ErrorType::INVALID_ARGUMENT,
+                                   "dirs",
+                                   "too many arguments",
+                                   {"Usage: dirs [-clpv] [+N] [-N]"}};
+                print_error(error);
+                return 2;
+            }
+            try {
+                requested_index = std::stoull(arg.substr(1));
+            } catch (...) {
+                ErrorInfo error = {ErrorType::INVALID_ARGUMENT,
+                                   "dirs",
+                                   arg + ": directory stack index out of range",
+                                   {}};
+                print_error(error);
+                return 1;
+            }
+            has_index = true;
+            from_right = (arg[0] == '-');
+            continue;
+        }
+        if (parsing_options && arg.size() >= 2 && arg[0] == '-') {
+            for (size_t j = 1; j < arg.size(); ++j) {
+                switch (arg[j]) {
+                    case 'c':
+                        clear_stack = true;
+                        break;
+                    case 'l':
+                        long_format = true;
+                        break;
+                    case 'p':
+                        one_per_line = true;
+                        break;
+                    case 'v':
+                        numbered_lines = true;
+                        one_per_line = true;
+                        break;
+                    default: {
+                        ErrorInfo error = {ErrorType::INVALID_ARGUMENT,
+                                           "dirs",
+                                           std::string("invalid option: -") + arg[j],
+                                           {"Usage: dirs [-clpv] [+N] [-N]"}};
+                        print_error(error);
+                        return 2;
+                    }
+                }
+            }
+            continue;
+        }
+        ErrorInfo error = {ErrorType::INVALID_ARGUMENT,
+                           "dirs",
+                           "invalid argument: " + arg,
+                           {"Usage: dirs [-clpv] [+N] [-N]"}};
         print_error(error);
         return 2;
     }
@@ -115,6 +158,25 @@ int dirs_command(const std::vector<std::string>& args, const std::string& curren
         return dir;
     };
 
+    if (has_index) {
+        if (requested_index >= entries.size()) {
+            const std::string spec =
+                std::string(1, from_right ? '-' : '+') + std::to_string(requested_index);
+            ErrorInfo error = {ErrorType::INVALID_ARGUMENT,
+                               "dirs",
+                               spec + ": directory stack index out of range",
+                               {}};
+            print_error(error);
+            return 1;
+        }
+        const size_t idx = from_right ? (entries.size() - 1 - requested_index) : requested_index;
+        if (numbered_lines) {
+            std::cout << ' ' << idx << "  ";
+        }
+        std::cout << format_dir(entries[idx]) << '\n';
+        return 0;
+    }
+
     if (one_per_line) {
         for (size_t i = 0; i < entries.size(); ++i) {
             if (numbered_lines) {
@@ -129,7 +191,7 @@ int dirs_command(const std::vector<std::string>& args, const std::string& curren
         if (i > 0) {
             std::cout << ' ';
         }
-        std::cout << (long_format ? entries[i] : entries[i]);
+        std::cout << format_dir(entries[i]);
     }
     std::cout << '\n';
     return 0;
@@ -137,18 +199,29 @@ int dirs_command(const std::vector<std::string>& args, const std::string& curren
 
 int pushd_command(const std::vector<std::string>& args, std::string& current_directory,
                   std::string& previous_directory, Shell* shell) {
-    if (builtin_handle_help(args,
-                            {"Usage: pushd [DIR]", "Push the current directory on a stack.",
-                             "With no arguments, swap the current directory with the top of the "
-                             "stack."})) {
+    if (builtin_handle_help(
+            args, {"Usage: pushd [-n] [DIR | +N | -N]", "Push the current directory on a stack.",
+                   "  -n  suppress the normal change of directory when adding entries",
+                   "With no arguments, swap the current directory with the top of the "
+                   "stack."})) {
         return 0;
     }
 
-    if (args.size() > 2) {
+    bool no_cd = false;
+    size_t arg_index = 1;
+    if (arg_index < args.size() && args[arg_index] == "-n") {
+        no_cd = true;
+        ++arg_index;
+    }
+    if (arg_index < args.size() && args[arg_index] == "--") {
+        ++arg_index;
+    }
+
+    if (args.size() > arg_index + 1) {
         ErrorInfo error = {ErrorType::INVALID_ARGUMENT,
                            "pushd",
                            "too many arguments",
-                           {"Usage: pushd [directory]"}};
+                           {"Usage: pushd [-n] [directory]"}};
         print_error(error);
         return 2;
     }
@@ -161,11 +234,14 @@ int pushd_command(const std::vector<std::string>& args, std::string& current_dir
 
     auto& stack = shell->get_directory_stack();
 
-    if (args.size() == 1) {
+    if (arg_index >= args.size()) {
         if (stack.empty()) {
             ErrorInfo error = {ErrorType::RUNTIME_ERROR, "pushd", "directory stack empty", {}};
             print_error(error);
             return 1;
+        }
+        if (no_cd) {
+            return 0;
         }
 
         std::string target = stack.back();
@@ -177,7 +253,12 @@ int pushd_command(const std::vector<std::string>& args, std::string& current_dir
         return status;
     }
 
-    const std::string& target = args[1];
+    const std::string& target = args[arg_index];
+    if (no_cd) {
+        stack.push_back(target);
+        return 0;
+    }
+
     stack.push_back(current_directory);
     int status = change_directory(target, current_directory, previous_directory, shell);
     if (status != 0) {
@@ -188,15 +269,41 @@ int pushd_command(const std::vector<std::string>& args, std::string& current_dir
 
 int popd_command(const std::vector<std::string>& args, std::string& current_directory,
                  std::string& previous_directory, Shell* shell) {
-    if (builtin_handle_help(args, {"Usage: popd", "Pop the top entry from the directory stack."})) {
+    if (builtin_handle_help(
+            args, {"Usage: popd [-n] [+N | -N]", "Pop the top entry from the directory stack.",
+                   "  -n  suppress the normal change of directory when removing entries"})) {
         return 0;
     }
 
-    if (args.size() > 1) {
+    bool no_cd = false;
+    size_t arg_index = 1;
+    if (arg_index < args.size() && args[arg_index] == "-n") {
+        no_cd = true;
+        ++arg_index;
+    }
+    if (arg_index < args.size() && args[arg_index] == "--") {
+        ++arg_index;
+    }
+
+    if (args.size() > arg_index + 1) {
         ErrorInfo error = {
-            ErrorType::INVALID_ARGUMENT, "popd", "too many arguments", {"Usage: popd"}};
+            ErrorType::INVALID_ARGUMENT, "popd", "too many arguments", {"Usage: popd [-n]"}};
         print_error(error);
         return 2;
+    }
+
+    if (arg_index < args.size()) {
+        const std::string& spec = args[arg_index];
+        if (spec.size() < 2 || (spec[0] != '+' && spec[0] != '-') ||
+            !std::all_of(spec.begin() + 1, spec.end(),
+                         [](unsigned char ch) { return std::isdigit(ch) != 0; })) {
+            ErrorInfo error = {ErrorType::INVALID_ARGUMENT,
+                               "popd",
+                               "invalid argument: " + spec,
+                               {"Usage: popd [-n] [+N | -N]"}};
+            print_error(error);
+            return 2;
+        }
     }
 
     if (!shell) {
@@ -212,8 +319,36 @@ int popd_command(const std::vector<std::string>& args, std::string& current_dire
         return 1;
     }
 
+    if (arg_index < args.size()) {
+        const std::string& spec = args[arg_index];
+        size_t total = stack.size() + 1;
+        size_t requested = 0;
+        try {
+            requested = std::stoull(spec.substr(1));
+        } catch (...) {
+            requested = total;
+        }
+        if (requested >= total) {
+            ErrorInfo error = {ErrorType::INVALID_ARGUMENT,
+                               "popd",
+                               spec + ": directory stack index out of range",
+                               {}};
+            print_error(error);
+            return 1;
+        }
+        const size_t entry_idx = (spec[0] == '-') ? (total - 1 - requested) : requested;
+        if (entry_idx > 0) {
+            const size_t vec_idx = stack.size() - entry_idx;
+            stack.erase(stack.begin() + static_cast<std::ptrdiff_t>(vec_idx));
+            return 0;
+        }
+    }
+
     std::string target = stack.back();
     stack.pop_back();
+    if (no_cd) {
+        return 0;
+    }
     int status = change_directory(target, current_directory, previous_directory, shell);
     if (status != 0) {
         stack.push_back(target);

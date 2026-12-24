@@ -57,6 +57,7 @@
 #include "numeric_utils.h"
 #include "readonly_command.h"
 #include "shell.h"
+#include "shell_dialect.h"
 #include "shell_env.h"
 #include "signal_handler.h"
 #include "string_utils.h"
@@ -182,6 +183,17 @@ int bg_command(const std::vector<std::string>& args) {
         auto job = resolved_job->job;
         const int job_id = resolved_job->job_id;
         if (job->state.load(std::memory_order_relaxed) != JobState::STOPPED) {
+            if (config::is_posix_mode() &&
+                job->state.load(std::memory_order_relaxed) == JobState::RUNNING) {
+                job_manager.set_current_job(job_id);
+                job_manager.set_last_background_pid(job->pgid);
+                print_error({ErrorType::INVALID_ARGUMENT,
+                             ErrorSeverity::WARNING,
+                             "bg",
+                             std::to_string(job_id) + ": job already running",
+                             {}});
+                continue;
+            }
             print_error({ErrorType::INVALID_ARGUMENT,
                          "bg",
                          std::to_string(job_id) + ": job already running",
@@ -203,6 +215,7 @@ int bg_command(const std::vector<std::string>& args) {
         job->background.store(true, std::memory_order_relaxed);
         job->notified = false;
         job_manager.set_current_job(job_id);
+        job_manager.set_last_background_pid(job->pgid);
         std::cout << "[" << job_id << "]+ " << job->display_command() << " &" << '\n';
     }
 
@@ -1009,6 +1022,14 @@ int kill_command(const std::vector<std::string>& args) {
         size_t start_index = 1;
 
         if (!args[1].empty() && args[1][0] == '-') {
+            if (args[1] == "-L" && !config::is_posix_mode()) {
+                for (const auto& pair : SignalHandler::trap_signal_names()) {
+                    if (pair.first > 0) {
+                        std::cout << std::setw(2) << pair.first << ") SIG" << pair.second << '\n';
+                    }
+                }
+                return 0;
+            }
             if (args[1] == "-l") {
                 if (args.size() == 2) {
                     std::cout << kill_signal_list_text() << '\n';

@@ -53,6 +53,7 @@
 #include <utility>
 #include <vector>
 
+#include "bash_readline_commands.h"
 #include "builtin.h"
 #include "builtins_completions_handler.h"
 #include "cjsh_filesystem.h"
@@ -2393,6 +2394,39 @@ void cjsh_default_completer(ic_completion_env_t* cenv, const char* prefix) {
             }
 
             bool ends_with_space = command_context.at_word_boundary;
+
+            if (!ic_completion_is_hint(cenv) && !tokens.empty() && shell != nullptr) {
+                std::vector<std::string> comp_words = tokens;
+                if (ends_with_space) {
+                    comp_words.emplace_back();
+                }
+                const size_t cword = comp_words.size() - 1;
+                const size_t cursor_offset =
+                    raw_cursor >= 0 ? static_cast<size_t>(raw_cursor) : prefix_str.size();
+                auto prog = bash_try_programmable_completion(
+                    shell.get(), raw_input != nullptr ? std::string(raw_input) : prefix_str,
+                    cursor_offset, comp_words, cword);
+                if (prog.handled && !prog.candidates.empty()) {
+                    const long delete_before =
+                        static_cast<long>(command_context.current_raw_prefix.size());
+                    for (const auto& candidate : prog.candidates) {
+                        std::string replacement = candidate;
+                        if (!prog.nospace && !replacement.empty() && replacement.back() != '/' &&
+                            replacement.back() != ' ') {
+                            replacement.push_back(' ');
+                        }
+                        if (!completion_tracker::safe_add_completion_prim_with_source(
+                                cenv, replacement.c_str(), candidate.c_str(), nullptr, "complete",
+                                delete_before, 0)) {
+                            break;
+                        }
+                    }
+                    break;
+                }
+                if (prog.handled && !prog.fallback_default) {
+                    break;
+                }
+            }
 
             HistoryCompletionBatch history_matches;
             const bool has_history_matches =

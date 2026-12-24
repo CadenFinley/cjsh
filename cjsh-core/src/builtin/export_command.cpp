@@ -33,6 +33,7 @@
 #include "builtin_option_parser.h"
 
 #include <cerrno>
+#include <cstdlib>
 #include <cstring>
 #include <iostream>
 #include <string>
@@ -281,11 +282,15 @@ int unset_command(const std::vector<std::string>& args, Shell* shell) {
     auto* interpreter = shell->get_interpreter();
     bool nameref_only = false;
     bool functions_only = false;
+    bool variables_only = false;
     size_t operand_start = 1;
     if (args.size() > 1 && args[1] == "-n") {
         nameref_only = true;
         operand_start = 2;
-    } else if (args.size() > 1 && (args[1] == "-v" || args[1] == "--")) {
+    } else if (args.size() > 1 && args[1] == "-v") {
+        variables_only = true;
+        operand_start = 2;
+    } else if (args.size() > 1 && args[1] == "--") {
         operand_start = 2;
     } else if (args.size() > 1 && args[1] == "-f") {
         functions_only = true;
@@ -320,12 +325,18 @@ int unset_command(const std::vector<std::string>& args, Shell* shell) {
             continue;
         }
 
+        bool removed = false;
         if (interpreter != nullptr) {
             if (nameref_only) {
                 (void)interpreter->get_variable_manager().unset_nameref(base_name);
                 continue;
             }
-            bool removed = interpreter->get_variable_manager().unset_variable(name);
+            bool invalid_subscript = false;
+            removed = interpreter->get_variable_manager().unset_variable(name, &invalid_subscript);
+            if (invalid_subscript) {
+                success = false;
+                continue;
+            }
             if (removed || has_index) {
                 continue;
             }
@@ -335,13 +346,21 @@ int unset_command(const std::vector<std::string>& args, Shell* shell) {
             continue;
         }
 
-        (void)env_vars.erase(base_name);
+        const bool had_env =
+            env_vars.erase(base_name) > 0 || std::getenv(base_name.c_str()) != nullptr;
 
         if (unsetenv(base_name.c_str()) != 0) {
             print_error({ErrorType::RUNTIME_ERROR,
                          "unset",
                          std::string("error unsetting ") + base_name + ": " + strerror(errno),
                          {}});
+            success = false;
+            continue;
+        }
+
+        if (!removed && !had_env && !variables_only && config::is_bash_mode() &&
+            interpreter != nullptr && interpreter->has_function(base_name) &&
+            !interpreter->unset_function(base_name)) {
             success = false;
         }
     }

@@ -28,6 +28,8 @@
 
 #include "local_command.h"
 #include <cstddef>
+#include <cstdint>
+#include <iostream>
 #include <string>
 #include <vector>
 
@@ -65,20 +67,64 @@ int local_command(const std::vector<std::string>& args, Shell* shell) {
         return 1;
     }
 
-    if (args.size() == 1) {
+    auto print_current_locals = [&]() -> int {
+        auto& vm = interpreter->get_variable_manager();
+        const auto locals = vm.get_current_local_variables();
+        for (const auto& [name, value] : locals) {
+            if (!value.has_value()) {
+                continue;
+            }
+            if (config::is_bash_mode()) {
+                const std::uint8_t attrs = vm.get_variable_attributes(name);
+                std::string flags;
+                if ((attrs & VariableManager::AttrInteger) != 0) {
+                    flags.push_back('i');
+                }
+                if ((attrs & VariableManager::AttrLowercase) != 0) {
+                    flags.push_back('l');
+                }
+                if ((attrs & VariableManager::AttrUppercase) != 0) {
+                    flags.push_back('u');
+                }
+                if (readonly_manager_is_declared(name)) {
+                    flags.push_back('r');
+                }
+                std::string escaped;
+                escaped.reserve(value->size() + 2);
+                for (char ch : *value) {
+                    if (ch == '"' || ch == '\\' || ch == '$' || ch == '`') {
+                        escaped.push_back('\\');
+                    }
+                    escaped.push_back(ch);
+                }
+                std::cout << "declare " << (flags.empty() ? "--" : ("-" + flags)) << ' ' << name
+                          << "=\"" << escaped << "\"\n";
+            } else {
+                std::cout << name << '=' << *value << '\n';
+            }
+        }
         return 0;
+    };
+
+    if (args.size() == 1) {
+        return print_current_locals();
     }
 
-    if (args[1].size() > 1 && args[1].front() == '-' &&
-        args[1].find_first_not_of("-aAnrx") == std::string::npos) {
+    if (args[1].size() > 1 && (args[1].front() == '-' || args[1].front() == '+') &&
+        args[1] != "--") {
         std::vector<std::string> declare_args = args;
         declare_args[0] = "declare";
         return declare_command(declare_args, shell);
     }
 
+    size_t start_index = (args[1] == "--") ? 2 : 1;
+    if (start_index >= args.size()) {
+        return print_current_locals();
+    }
+
     bool all_successful = true;
 
-    for (size_t i = 1; i < args.size();) {
+    for (size_t i = start_index; i < args.size();) {
         const std::string& arg = args[i];
 
         AssignmentOperand operand;

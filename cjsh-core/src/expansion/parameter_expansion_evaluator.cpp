@@ -97,6 +97,169 @@ bool is_ascii_safe_for_byte_glob(std::string_view text) {
     return std::all_of(text.begin(), text.end(),
                        [](char ch) { return ch != '\0' && static_cast<unsigned char>(ch) < 128; });
 }
+
+void append_utf8_codepoint(std::string& out, unsigned int cp) {
+    if (cp <= 0x7FU) {
+        out.push_back(static_cast<char>(cp));
+    } else if (cp <= 0x7FFU) {
+        out.push_back(static_cast<char>(0xC0U | (cp >> 6U)));
+        out.push_back(static_cast<char>(0x80U | (cp & 0x3FU)));
+    } else if (cp <= 0xFFFFU) {
+        out.push_back(static_cast<char>(0xE0U | (cp >> 12U)));
+        out.push_back(static_cast<char>(0x80U | ((cp >> 6U) & 0x3FU)));
+        out.push_back(static_cast<char>(0x80U | (cp & 0x3FU)));
+    } else if (cp <= 0x10FFFFU) {
+        out.push_back(static_cast<char>(0xF0U | (cp >> 18U)));
+        out.push_back(static_cast<char>(0x80U | ((cp >> 12U) & 0x3FU)));
+        out.push_back(static_cast<char>(0x80U | ((cp >> 6U) & 0x3FU)));
+        out.push_back(static_cast<char>(0x80U | (cp & 0x3FU)));
+    }
+}
+
+std::string decode_ansi_c_escapes(std::string_view text) {
+    std::string out;
+    out.reserve(text.size());
+    auto hex_value = [](char ch) -> int {
+        if (ch >= '0' && ch <= '9') {
+            return ch - '0';
+        }
+        if (ch >= 'a' && ch <= 'f') {
+            return 10 + (ch - 'a');
+        }
+        if (ch >= 'A' && ch <= 'F') {
+            return 10 + (ch - 'A');
+        }
+        return -1;
+    };
+    for (size_t i = 0; i < text.size(); ++i) {
+        if (text[i] != '\\' || i + 1 >= text.size()) {
+            out.push_back(text[i]);
+            continue;
+        }
+        const char next = text[++i];
+        switch (next) {
+            case 'a':
+                out.push_back('\a');
+                break;
+            case 'b':
+                out.push_back('\b');
+                break;
+            case 'e':
+            case 'E':
+                out.push_back('\x1B');
+                break;
+            case 'f':
+                out.push_back('\f');
+                break;
+            case 'n':
+                out.push_back('\n');
+                break;
+            case 'r':
+                out.push_back('\r');
+                break;
+            case 't':
+                out.push_back('\t');
+                break;
+            case 'v':
+                out.push_back('\v');
+                break;
+            case '\\':
+            case '\'':
+            case '"':
+            case '?':
+                out.push_back(next);
+                break;
+            case 'c':
+                if (i + 1 < text.size()) {
+                    const unsigned char ctrl = static_cast<unsigned char>(text[++i]);
+                    out.push_back(static_cast<char>(ctrl == '?' ? 0x7F : (ctrl & 0x1FU)));
+                }
+                break;
+            case 'x': {
+                unsigned int val = 0;
+                int digits = 0;
+                while (digits < 2 && i + 1 < text.size()) {
+                    const int hv = hex_value(text[i + 1]);
+                    if (hv < 0) {
+                        break;
+                    }
+                    val = (val << 4U) | static_cast<unsigned int>(hv);
+                    ++i;
+                    ++digits;
+                }
+                if (digits > 0) {
+                    out.push_back(static_cast<char>(val & 0xFFU));
+                } else {
+                    out.append("\\x");
+                }
+                break;
+            }
+            case 'u':
+            case 'U': {
+                const int max_digits = next == 'u' ? 4 : 8;
+                unsigned int cp = 0;
+                int digits = 0;
+                while (digits < max_digits && i + 1 < text.size()) {
+                    const int hv = hex_value(text[i + 1]);
+                    if (hv < 0) {
+                        break;
+                    }
+                    cp = (cp << 4U) | static_cast<unsigned int>(hv);
+                    ++i;
+                    ++digits;
+                }
+                if (digits > 0) {
+                    append_utf8_codepoint(out, cp);
+                } else {
+                    out.push_back('\\');
+                    out.push_back(next);
+                }
+                break;
+            }
+            default:
+                if (next >= '0' && next <= '7') {
+                    unsigned int val = static_cast<unsigned int>(next - '0');
+                    for (int d = 1; d < 3 && i + 1 < text.size(); ++d) {
+                        const char oct = text[i + 1];
+                        if (oct < '0' || oct > '7') {
+                            break;
+                        }
+                        val = (val << 3U) | static_cast<unsigned int>(oct - '0');
+                        ++i;
+                    }
+                    out.push_back(static_cast<char>(val & 0xFFU));
+                } else {
+                    out.push_back('\\');
+                    out.push_back(next);
+                }
+                break;
+        }
+    }
+    return out;
+}
+
+std::string render_patsub_replacement(const std::string& replacement, std::string_view matched,
+                                      bool patsub_enabled) {
+    if (!patsub_enabled) {
+        return replacement;
+    }
+    if (replacement.find('&') == std::string::npos &&
+        replacement.find('\x1F') == std::string::npos) {
+        return replacement;
+    }
+    std::string out;
+    out.reserve(replacement.size() + matched.size());
+    for (size_t i = 0; i < replacement.size(); ++i) {
+        if (replacement[i] == '\x1F' && i + 1 < replacement.size()) {
+            out.push_back(replacement[++i]);
+        } else if (replacement[i] == '&') {
+            out.append(matched);
+        } else {
+            out.push_back(replacement[i]);
+        }
+    }
+    return out;
+}
 }  // namespace
 
 ParameterExpansionEvaluator::ParameterExpansionEvaluator(
@@ -124,9 +287,50 @@ std::string ParameterExpansionEvaluator::expand(const std::string& param_expr, s
     const bool posix = config::is_posix_mode();
     if (!posix && param_expr.size() >= 3 && param_expr[param_expr.size() - 2] == '@') {
         const std::string name = param_expr.substr(0, param_expr.size() - 2);
-        if (posix_parameter_name_end(name) == name.size() || name_end == name.size()) {
+        const bool is_length_prefix = name.size() > 1 && name[0] == '#';
+        if (!is_length_prefix &&
+            (posix_parameter_name_end(name) == name.size() || name_end == name.size())) {
             const char transform = param_expr.back();
-            if (transform == 'Q' || transform == 'P' || transform == 'a') {
+            if (transform == 'Q' || transform == 'P' || transform == 'a' || transform == 'U' ||
+                transform == 'u' || transform == 'L' || transform == 'E' || transform == 'A' ||
+                transform == 'K' || transform == 'k') {
+                auto collect_attributes = [&](const std::string& var_name) {
+                    std::string attrs;
+                    if (shell != nullptr && shell->get_interpreter() != nullptr) {
+                        const auto& manager = shell->get_interpreter()->get_variable_manager();
+                        if (manager.is_indexed_array(var_name)) {
+                            attrs.push_back('a');
+                        } else if (manager.is_associative_array(var_name)) {
+                            attrs.push_back('A');
+                        }
+                        const std::uint8_t var_attrs = manager.get_variable_attributes(var_name);
+                        if ((var_attrs & VariableManager::AttrInteger) != 0) {
+                            attrs.push_back('i');
+                        }
+                        if ((var_attrs & VariableManager::AttrLowercase) != 0) {
+                            attrs.push_back('l');
+                        }
+                        if (manager.is_nameref(var_name)) {
+                            attrs.push_back('n');
+                        }
+                        if ((var_attrs & VariableManager::AttrUppercase) != 0) {
+                            attrs.push_back('u');
+                        }
+                    }
+                    if (readonly_manager_is(var_name)) {
+                        attrs.push_back('r');
+                    }
+                    bool exported = std::getenv(var_name.c_str()) != nullptr;
+                    if (!exported) {
+                        const auto exported_names = cjsh_env::exported_variable_names();
+                        exported = std::find(exported_names.begin(), exported_names.end(),
+                                             var_name) != exported_names.end();
+                    }
+                    if (exported) {
+                        attrs.push_back('x');
+                    }
+                    return attrs;
+                };
                 if (transform == 'a') {
                     if (!is_valid_identifier(name)) {
                         return {};
@@ -137,36 +341,39 @@ std::string ParameterExpansionEvaluator::expand(const std::string& param_expr, s
                         }
                         return {};
                     }
-                    std::string attrs;
-                    if (shell != nullptr && shell->get_interpreter() != nullptr) {
-                        const auto& manager = shell->get_interpreter()->get_variable_manager();
-                        if (manager.is_indexed_array(name)) {
-                            attrs.push_back('a');
-                        } else if (manager.is_associative_array(name)) {
-                            attrs.push_back('A');
-                        }
-                        if (manager.is_nameref(name)) {
-                            attrs.push_back('n');
-                        }
-                    }
-                    if (readonly_manager_is(name)) {
-                        attrs.push_back('r');
-                    }
-                    bool exported = std::getenv(name.c_str()) != nullptr;
-                    if (!exported) {
-                        const auto exported_names = cjsh_env::exported_variable_names();
-                        exported = std::find(exported_names.begin(), exported_names.end(), name) !=
-                                   exported_names.end();
-                    }
-                    if (exported) {
-                        attrs.push_back('x');
-                    }
-                    return attrs;
+                    return collect_attributes(name);
                 }
                 if (is_variable_set(name)) {
                     const auto value = read_variable(name);
-                    return transform == 'P' ? prompt::decode_bash_prompt(value)
-                                            : cjsh_env::quote_shell_value(value);
+                    switch (transform) {
+                        case 'P':
+                            return prompt::decode_bash_prompt(value);
+                        case 'Q':
+                        case 'K':
+                        case 'k':
+                            return cjsh_env::quote_shell_value(value);
+                        case 'U':
+                            return case_convert(value, "", true, true);
+                        case 'u':
+                            return case_convert(value, "", true, false);
+                        case 'L':
+                            return case_convert(value, "", false, true);
+                        case 'E':
+                            return decode_ansi_c_escapes(value);
+                        case 'A': {
+                            if (!is_valid_identifier(name)) {
+                                return {};
+                            }
+                            const std::string attrs = collect_attributes(name);
+                            const std::string quoted_val = cjsh_env::quote_shell_value(value);
+                            if (attrs.empty()) {
+                                return name + "=" + quoted_val;
+                            }
+                            return "declare -" + attrs + " " + name + "=" + quoted_val;
+                        }
+                        default:
+                            break;
+                    }
                 }
                 if (shell && shell->get_shell_option(ShellOption::Nounset)) {
                     throw std::runtime_error(name + ": parameter not set");
@@ -280,6 +487,47 @@ std::string ParameterExpansionEvaluator::expand(const std::string& param_expr, s
 
     if (length) {
         std::string var_name = param_expr.substr(1);
+        bool valid_length_target = (end == param_expr.size());
+        if (!valid_length_target && !posix) {
+            const size_t lb = var_name.find('[');
+            if (lb != std::string::npos && lb > 0 && var_name.back() == ']' &&
+                lb + 2 <= var_name.size() && is_valid_identifier(var_name.substr(0, lb))) {
+                size_t depth = 0;
+                char quote = '\0';
+                bool escaped = false;
+                size_t close_pos = std::string::npos;
+                for (size_t i = lb; i < var_name.size(); ++i) {
+                    const char ch = var_name[i];
+                    if (escaped) {
+                        escaped = false;
+                        continue;
+                    }
+                    if (ch == '\\' && quote != '\'') {
+                        escaped = true;
+                        continue;
+                    }
+                    if (quote != '\0') {
+                        if (ch == quote) {
+                            quote = '\0';
+                        }
+                        continue;
+                    }
+                    if (ch == '\'' || ch == '"') {
+                        quote = ch;
+                    } else if (ch == '[') {
+                        ++depth;
+                    } else if (ch == ']' && --depth == 0) {
+                        close_pos = i;
+                        break;
+                    }
+                }
+                valid_length_target = (close_pos == var_name.size() - 1);
+            }
+        }
+        if (!valid_length_target) {
+            throw std::runtime_error("parameter expansion error: bad substitution: ${" +
+                                     param_expr + "}");
+        }
         if (read_array_length) {
             std::optional<size_t> array_length = read_array_length(var_name);
             if (array_length.has_value()) {
@@ -633,7 +881,6 @@ std::string ParameterExpansionEvaluator::pattern_substitute(const std::string& v
     char quote = '\0';
     size_t parentheses = 0;
     size_t braces = 0;
-    size_t brackets = 0;
     for (size_t i = 0; i < replacement_expr.size(); ++i) {
         const char ch = replacement_expr[i];
         if (escaped) {
@@ -672,12 +919,8 @@ std::string ParameterExpansionEvaluator::pattern_substitute(const std::string& v
             ++braces;
         } else if (ch == '}' && braces > 0) {
             --braces;
-        } else if (ch == '[') {
-            ++brackets;
-        } else if (ch == ']' && brackets > 0) {
-            --brackets;
         }
-        if (ch == '/' && parentheses == 0 && braces == 0 && brackets == 0) {
+        if (ch == '/' && parentheses == 0 && braces == 0) {
             slash_pos = i;
             break;
         }
@@ -687,6 +930,10 @@ std::string ParameterExpansionEvaluator::pattern_substitute(const std::string& v
     std::string replacement =
         slash_pos == std::string::npos ? std::string{} : replacement_expr.substr(slash_pos + 1);
 
+    const bool patsub_enabled = !config::is_posix_mode() && shell != nullptr &&
+                                shell->get_shell_option(ShellOption::PatsubReplacement);
+    const bool nocasematch = !config::is_posix_mode() && shell != nullptr &&
+                             shell->get_shell_option(ShellOption::Nocasematch);
     auto unescape_slashes = [](std::string text) {
         size_t position = text.find("\\/");
         if (position == std::string::npos) {
@@ -698,10 +945,28 @@ std::string ParameterExpansionEvaluator::pattern_substitute(const std::string& v
         } while ((position = text.find("\\/", position)) != std::string::npos);
         return text;
     };
-    if (expand_word && replacement.find_first_of(R"($`\"'~)") != std::string::npos) {
+    if (expand_word &&
+        (patsub_enabled || replacement.find_first_of(R"($`\"'~)") != std::string::npos)) {
         replacement = expand_word(replacement);
     } else if (replacement.find('\\') != std::string::npos) {
-        replacement = unescape_slashes(std::move(replacement));
+        if (patsub_enabled) {
+            std::string normalized;
+            normalized.reserve(replacement.size());
+            for (size_t i = 0; i < replacement.size(); ++i) {
+                if (replacement[i] == '\\' && i + 1 < replacement.size()) {
+                    const char escaped_ch = replacement[++i];
+                    if (escaped_ch == '&' || escaped_ch == '\x1F') {
+                        normalized.push_back('\x1F');
+                    }
+                    normalized.push_back(escaped_ch);
+                } else {
+                    normalized.push_back(replacement[i]);
+                }
+            }
+            replacement = std::move(normalized);
+        } else {
+            replacement = unescape_slashes(std::move(replacement));
+        }
     }
 
     if (pattern.empty()) {
@@ -725,32 +990,42 @@ std::string ParameterExpansionEvaluator::pattern_substitute(const std::string& v
         (void)pattern.erase(0, 1);
     }
     if (pattern.empty()) {
+        const std::string rendered = render_patsub_replacement(replacement, "", patsub_enabled);
         if (anchor_prefix) {
-            return replacement + value;
+            return rendered + value;
         }
         if (anchor_suffix) {
-            return value + replacement;
+            return value + rendered;
         }
         return value;
     }
 
-    const bool literal_pattern = is_literal_pattern(pattern);
-    if (!literal_pattern && !::PatternMatcher::can_match_substitution(pattern)) {
+    const std::string match_value = nocasematch ? string_utils::to_lower_copy(value) : value;
+    const std::string match_pattern = nocasematch ? string_utils::to_lower_copy(pattern) : pattern;
+    const bool literal_pattern = is_literal_pattern(match_pattern);
+    if (!literal_pattern && !::PatternMatcher::can_match_substitution(match_pattern)) {
         return value;
     }
 
     if (anchor_prefix) {
-        std::string remainder = pattern_match_prefix(value, pattern, true);
-        if (remainder.length() != value.length()) {
-            return replacement + remainder;
+        std::string remainder = pattern_match_prefix(match_value, match_pattern, true);
+        if (remainder.length() != match_value.length()) {
+            const size_t matched_len = match_value.length() - remainder.length();
+            return render_patsub_replacement(replacement,
+                                             std::string_view(value).substr(0, matched_len),
+                                             patsub_enabled) +
+                   value.substr(matched_len);
         }
         return value;
     }
 
     if (anchor_suffix) {
-        std::string prefix = pattern_match_suffix(value, pattern, true);
-        if (prefix.length() != value.length()) {
-            return prefix + replacement;
+        std::string prefix = pattern_match_suffix(match_value, match_pattern, true);
+        if (prefix.length() != match_value.length()) {
+            const size_t prefix_len = prefix.length();
+            return value.substr(0, prefix_len) +
+                   render_patsub_replacement(
+                       replacement, std::string_view(value).substr(prefix_len), patsub_enabled);
         }
         return value;
     }
@@ -758,7 +1033,7 @@ std::string ParameterExpansionEvaluator::pattern_substitute(const std::string& v
     // Quoted, escaped and glob patterns still use the matcher. A plain literal
     // has only one possible match length, so there is no need to try substrings.
     if (literal_pattern) {
-        if (global && pattern.size() == 1) {
+        if (!nocasematch && !patsub_enabled && global && pattern.size() == 1) {
             const char target = pattern[0];
             size_t first = value.find(target);
             if (first == std::string::npos) {
@@ -786,7 +1061,7 @@ std::string ParameterExpansionEvaluator::pattern_substitute(const std::string& v
                 return replaced;
             }
         }
-        size_t pos = value.find(pattern);
+        size_t pos = match_value.find(match_pattern);
         if (pos == std::string::npos) {
             return value;
         }
@@ -795,12 +1070,14 @@ std::string ParameterExpansionEvaluator::pattern_substitute(const std::string& v
         size_t cursor = 0;
         do {
             result.append(value, cursor, pos - cursor);
-            result += replacement;
-            cursor = pos + pattern.size();
+            result += render_patsub_replacement(
+                replacement, std::string_view(value).substr(pos, match_pattern.size()),
+                patsub_enabled);
+            cursor = pos + match_pattern.size();
             if (!global) {
                 break;
             }
-            pos = value.find(pattern, cursor);
+            pos = match_value.find(match_pattern, cursor);
         } while (pos != std::string::npos);
         result.append(value, cursor, std::string::npos);
         return result;
@@ -814,31 +1091,31 @@ std::string ParameterExpansionEvaluator::pattern_substitute(const std::string& v
     if (!literal_pattern && find_pattern_endpoints) {
         // Preserve the cheap common case where the first candidate consumes the
         // whole value. Otherwise reuse endpoints across every replacement.
-        if (matches_pattern(value, pattern)) {
-            return replacement;
+        if (matches_pattern(match_value, match_pattern)) {
+            return render_patsub_replacement(replacement, value, patsub_enabled);
         }
-        endpoints = find_pattern_endpoints(value, pattern, true);
+        endpoints = find_pattern_endpoints(match_value, match_pattern, true);
     }
     auto find_leftmost_longest = [&](size_t search_begin) -> std::optional<MatchSpan> {
         if (literal_pattern) {
-            const size_t begin = value.find(pattern, search_begin);
+            const size_t begin = match_value.find(match_pattern, search_begin);
             if (begin == std::string::npos) {
                 return std::nullopt;
             }
-            return MatchSpan{begin, begin + pattern.size()};
+            return MatchSpan{begin, begin + match_pattern.size()};
         }
         if (endpoints) {
-            for (size_t begin = search_begin; begin <= value.size(); ++begin) {
+            for (size_t begin = search_begin; begin <= match_value.size(); ++begin) {
                 if ((*endpoints)[begin] != std::string::npos) {
                     return MatchSpan{begin, (*endpoints)[begin]};
                 }
             }
             return std::nullopt;
         }
-        for (size_t begin = search_begin; begin <= value.size(); ++begin) {
-            std::string candidate = value.substr(begin);
+        for (size_t begin = search_begin; begin <= match_value.size(); ++begin) {
+            std::string candidate = match_value.substr(begin);
             for (;;) {
-                if (matches_pattern(candidate, pattern)) {
+                if (matches_pattern(candidate, match_pattern)) {
                     return MatchSpan{begin, begin + candidate.size()};
                 }
                 if (candidate.empty()) {
@@ -862,7 +1139,9 @@ std::string ParameterExpansionEvaluator::pattern_substitute(const std::string& v
         }
 
         result.append(value, cursor, match->begin - cursor);
-        result += replacement;
+        result += render_patsub_replacement(
+            replacement, std::string_view(value).substr(match->begin, match->end - match->begin),
+            patsub_enabled);
 
         if (!global) {
             result.append(value, match->end, std::string::npos);

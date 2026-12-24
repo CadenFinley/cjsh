@@ -245,6 +245,7 @@ class Parser {
     bool scan_arithmetic(std::vector<WordPart>* parts = nullptr, bool substitution = false);
     WordPart scan_backquote(bool in_double_quotes);
     WordPart scan_nested_list(size_t begin, size_t body_begin, WordPartKind kind);
+    WordPart scan_nofork_substitution(size_t begin, size_t body_begin, bool reply_capture);
     WordPart scan_array_literal(size_t begin);
     WordPart scan_extended_glob(size_t begin);
     void read_here_documents();
@@ -296,6 +297,7 @@ class Parser {
     std::string_view source_;
     GrammarRules rules_;
     bool in_double_bracket_ = false;
+    bool expect_test_pattern_ = false;
     bool allow_assignment_subscript_spaces_ = false;
     bool compact_function_brace_body_ = false;
     bool function_body_group_ = false;

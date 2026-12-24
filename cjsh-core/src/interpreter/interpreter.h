@@ -36,6 +36,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "control_flow.h"
@@ -136,6 +137,7 @@ class ShellScriptInterpreter {
     bool resolves_to_function(const std::string& name) const;
     bool unset_function(const std::string& name);
     std::vector<std::string> get_function_names() const;
+    std::optional<std::string> get_function_definition_text(const std::string& name) const;
     int invoke_function(const std::vector<std::string>& args);
 
     std::string expand_parameter_expression(
@@ -162,6 +164,23 @@ class ShellScriptInterpreter {
     bool in_source_scope() const;
     size_t source_scope_depth() const {
         return source_depth;
+    }
+
+    struct CallFrame {
+        std::string funcname;
+        std::string source;
+        size_t call_line = 0;
+    };
+    void push_call_frame(std::string funcname, std::string source, size_t call_line) {
+        call_stack_.push_back({std::move(funcname), std::move(source), call_line});
+    }
+    void pop_call_frame() {
+        if (!call_stack_.empty()) {
+            call_stack_.pop_back();
+        }
+    }
+    const std::vector<CallFrame>& get_call_stack() const {
+        return call_stack_;
     }
 
     ControlFlowState& control_flow_state() {
@@ -250,7 +269,7 @@ class ShellScriptInterpreter {
                           size_t line, bool source_command = false);
     // Run a compound command without its redirections. LINE counts the source
     // lines before the command.
-    static int handle_runtime_exception(const std::runtime_error& error);
+    int handle_runtime_exception(const std::runtime_error& error);
     int execute_conditional(const std::vector<syntax::Word>& words, std::string_view source);
     int execute_compound(const syntax::Command& command, std::string_view source, size_t line);
     int execute_subshell_body(cjsh::FunctionRef<int()> body, bool job_child);
@@ -281,7 +300,7 @@ class ShellScriptInterpreter {
         const syntax::WordPart& part, std::string_view source, bool quoted, syntax::Span span,
         const std::function<void(const syntax::Word&, const std::optional<std::string>&)>&
             emit_default,
-        bool pattern = false);
+        bool pattern = false, bool unescape_all_backslashes = false);
     bool expand_word_value(const syntax::Word& word, std::string_view source, size_t begin,
                            std::string& out);
     bool evaluate_arithmetic_part(const syntax::WordPart& part, std::string_view source,
@@ -294,6 +313,9 @@ class ShellScriptInterpreter {
     void expand_word_fields(const syntax::Word& word, std::string_view source,
                             std::vector<std::string>& out,
                             std::vector<ProcessSubstitution>* substitutions = nullptr);
+    void expand_array_element_fields(const syntax::Word& element, std::string_view source,
+                                     std::vector<std::string>& out,
+                                     std::vector<ProcessSubstitution>* substitutions = nullptr);
     int run_tree_node(const TreeNode& node);
     int stop_input(int status);
 
@@ -307,6 +329,7 @@ class ShellScriptInterpreter {
     size_t eval_execution_depth = 0;
     size_t sourced_file_depth = 0;
     std::string error_source;
+    std::vector<CallFrame> call_stack_;
     function_evaluator::FunctionMap functions;
     VariableManager variable_manager;
     int loop_depth = 0;
@@ -324,6 +347,7 @@ class ShellScriptInterpreter {
     // commands applied errexit and the ERR trap, so the status does not again.
     bool tree_status_exempt = false;
     bool compound_header_failed_ = false;
+    bool list_abort_ = false;
     // True while a POSIX command runs whose alias the text expansion did not expand.
     bool runtime_aliases = false;
     // True while a pipeline that set -v printed runs on another path.

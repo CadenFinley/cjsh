@@ -899,21 +899,23 @@ check_timed_tree() {
 }
 
 check_missing_let() {
-    for dialect in native posix; do
-        [ "$dialect" = posix ] && dialect=--posix || dialect=
+    actual=$("$CJSH_PATH" --no-config -c 'let "x = 1 + 2"; printf "%s\n" "$x"' 2>&1 < /dev/null)
+    status=$?
+    if [ "$status" -eq 0 ] && [ "$actual" = "3" ]; then
+        PASSED=$((PASSED + 1))
+    else
+        printf 'FAIL: native let builtin (status=%s): <%s>\n' "$status" "$actual"
+        FAILED=$((FAILED + 1))
+    fi
 
-        actual=$("$CJSH_PATH" --no-config $dialect \
-            -c 'let x=$((1+2))' 2>&1 < /dev/null)
-        status=$?
-
-        if [ "$status" -eq 127 ] && printf '%s\n' "$actual" | grep -qF 'let: command not found'; then
-            PASSED=$((PASSED + 1))
-        else
-            printf 'FAIL: missing let command (%s, status=%s): <%s>\n' \
-                "${dialect:-native}" "$status" "$actual"
-            FAILED=$((FAILED + 1))
-        fi
-    done
+    actual=$("$CJSH_PATH" --no-config --posix -c 'let "x = 1 + 2"' 2>&1 < /dev/null)
+    status=$?
+    if [ "$status" -ne 0 ] && printf '%s\n' "$actual" | grep -qF 'POSIX'; then
+        PASSED=$((PASSED + 1))
+    else
+        printf 'FAIL: posix rejects let builtin (status=%s): <%s>\n' "$status" "$actual"
+        FAILED=$((FAILED + 1))
+    fi
 }
 
 # C3b: groups and subshells run from the tree.
@@ -1136,8 +1138,8 @@ fi
 
 # Runtime validation accepts this function name. POSIX mode permits the loop variable in.
 
-actual=$("$CJSH_PATH" --no-config --posix -c 'foo-bar() { for in in d; do echo "$in"; done; }
-foo-bar
+actual=$("$CJSH_PATH" --no-config --posix -c 'foo_bar() { for in in d; do echo "$in"; done; }
+foo_bar
 echo a; [[ x == x ]] && echo no' 2>&1)
 case $actual in
     "d
@@ -1622,7 +1624,7 @@ else
     FAILED=$((FAILED + 1))
 fi
 
-check_timed_tree "empty time keywords" "" 'time; time -p' none "native posix"
+check_timed_tree "empty time keywords" "" 'time; time -p' none native
 check_timed_tree "negated empty time status" "1" '! time; echo $?' default native
 check_timed_tree "empty time followed by negation" "literal !" 'time !' default native
 check_timed_tree "empty POSIX time followed by negation" "literal !" 'time -p !' posix native
@@ -1635,9 +1637,9 @@ check_timed_tree "timed pipeline output and status" "hi
 0" 'time -p printf "hi\\n" | cat; echo $?' posix "native posix"
 check_timed_tree "timed pipeline final status" "1" 'time -p true | false; echo $?' posix "native posix"
 check_timed_tree "timed brace group reports unsupported" "cjsh: line 1: time: invalid argument: timed compound commands are not supported
-127" 'time -p { echo hi; }; echo $?' none "native posix"
+127" 'time -p { echo hi; }; echo $?' none native
 check_timed_tree "timed subshell reports unsupported" "cjsh: line 1: time: invalid argument: timed compound commands are not supported
-127" 'time -p ( echo hi ); echo $?' none "native posix"
+127" 'time -p ( echo hi ); echo $?' none native
 check_missing_let
 check_tree "POSIX coproc reaches restricted-name dispatch" \
     "cjsh: line 1: coproc: invalid argument: 'coproc' is not available in POSIX mode" \

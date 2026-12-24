@@ -91,6 +91,19 @@ enum class ShellOption : std::uint8_t {
     InheritErrexit,
     Promptvars,
     Checkwinsize,
+    Functrace,
+    Physical,
+    History,
+    PatsubReplacement,
+    Globasciiranges,
+    Lastpipe,
+    Cmdhist,
+    Histappend,
+    InteractiveComments,
+    Sourcepath,
+    Progcomp,
+    AssocExpandOnce,
+    Extdebug,
     Count
 };
 

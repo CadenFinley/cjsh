@@ -44,6 +44,7 @@ namespace {
 // The SIGTERM handler reads the active dialect.
 static_assert(std::atomic<ShellDialect>::is_always_lock_free);
 std::atomic<ShellDialect> current_dialect{ShellDialect::Cjsh};
+std::atomic<ShellDialect> pre_posix_dialect{ShellDialect::Cjsh};
 std::array<bool, 6> saved_native_settings{};
 std::optional<std::string> saved_posixly_correct;
 std::optional<std::string> saved_posixly_correct_variable;
@@ -67,6 +68,15 @@ bool is_posix_mode() {
 
 bool is_bash_mode() {
     return shell_dialect() == ShellDialect::Bash;
+}
+
+void set_posix_mode(bool enabled) {
+    if (enabled) {
+        set_shell_dialect(ShellDialect::Posix);
+    } else if (is_posix_mode()) {
+        const ShellDialect target = pre_posix_dialect.load(std::memory_order_relaxed);
+        set_shell_dialect(target == ShellDialect::Posix ? ShellDialect::Cjsh : target);
+    }
 }
 
 std::optional<ShellDialect> parse_shell_dialect(std::string_view name) {
@@ -97,6 +107,9 @@ const char* shell_dialect_name() {
 void set_shell_dialect(ShellDialect dialect) {
     if (dialect == shell_dialect()) {
         return;
+    }
+    if (dialect == ShellDialect::Posix) {
+        pre_posix_dialect.store(shell_dialect(), std::memory_order_relaxed);
     }
     const auto settings = posix_settings();
     if (is_posix_mode()) {

@@ -261,6 +261,15 @@ int ShellScriptInterpreter::handle_runtime_exception(const std::runtime_error& e
         status = cjsh_env::parameter_error_exit();
     } else if (message.rfind("no match:", 0) == 0) {
         status = 1;
+        if (config::is_bash_mode()) {
+            list_abort_ = true;
+        }
+    } else if (config::is_bash_mode() &&
+               (message.find("division by zero") != std::string::npos ||
+                message.find("modulo by zero") != std::string::npos ||
+                message.find("while evaluating $((") != std::string::npos)) {
+        status = 1;
+        list_abort_ = true;
     } else if (config::is_posix_mode()) {
         (void)cjsh_env::posix_error_exit(2);
     }
@@ -389,6 +398,17 @@ int ShellScriptInterpreter::execute_function_call(
 
     variable_manager.push_scope();
     const size_t active_func_depth = variable_manager.function_scope_depth();
+    const std::string call_source =
+        !function_definition->defined_source.empty()
+            ? function_definition->defined_source
+            : (!error_source.empty() ? error_source : variable_manager.get_variable_value("0"));
+    push_call_frame(function->first, call_source, ActiveLineScope::current_line());
+    struct PopCallFrame {
+        ShellScriptInterpreter& interp;
+        ~PopCallFrame() {
+            interp.pop_call_frame();
+        }
+    } pop_call_frame_guard{*this};
 
     int exit_code;
     {
@@ -1042,6 +1062,15 @@ bool ShellScriptInterpreter::unset_function(const std::string& name) {
 
 std::vector<std::string> ShellScriptInterpreter::get_function_names() const {
     return function_evaluator::get_function_names(functions);
+}
+
+std::optional<std::string> ShellScriptInterpreter::get_function_definition_text(
+    const std::string& name) const {
+    const auto it = functions.find(name);
+    if (it == functions.end() || !it->second || !it->second->tree_source) {
+        return std::nullopt;
+    }
+    return name + " () \n" + *it->second->tree_source;
 }
 
 void ShellScriptInterpreter::set_local_variable(const std::string& name, const std::string& value) {

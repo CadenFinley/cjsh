@@ -62,7 +62,7 @@ GrammarRules grammar_rules(config::ShellDialect dialect, bool extended_glob) {
     if (dialect == config::ShellDialect::Posix) {
         return rules;
     }
-    rules.reject_in_loop_variable = true;
+    rules.reject_in_loop_variable = (dialect == config::ShellDialect::Cjsh);
     rules.extended_glob = extended_glob;
     rules.time_keyword = true;
     rules.named_descriptor = true;
@@ -73,16 +73,18 @@ GrammarRules grammar_rules(config::ShellDialect dialect, bool extended_glob) {
 
 GrammarRules with_runtime_extensions(GrammarRules rules) {
     rules.arithmetic_subshell_with_separator = true;
-    if (rules.dialect != config::ShellDialect::Posix) {
+    if (rules.dialect == config::ShellDialect::Cjsh) {
         rules.background_separator = true;
         rules.empty_compound_list = true;
     }
-    rules.time_keyword = true;
+    rules.time_keyword = rules.dialect != config::ShellDialect::Posix;
     // Execution reads extglob groups in both dialects. Expansion checks the option.
     rules.extended_glob = true;
     rules = enable_native_extensions(rules);
     if (rules.dialect == config::ShellDialect::Posix) {
         rules.repeated_bang = false;
+        rules.any_function_name = false;
+        rules.coprocess = false;
     }
     rules.array_literal_operand = rules.array_assignment;
     return rules;
@@ -103,12 +105,12 @@ bool is_reserved_word(std::string_view word, const GrammarRules& rules) {
     }
     return (rules.double_bracket_test && (word == "[[" || word == "]]")) ||
            (rules.function_keyword && word == "function") ||
-           (rules.select_loop && word == "select");
+           (rules.select_loop && rules.dialect != config::ShellDialect::Posix && word == "select");
 }
 
 bool is_keyword(std::string_view word, const GrammarRules& rules) {
-    // Execution reads time in both dialects. See with_runtime_extensions.
-    return is_reserved_word(word, rules) || word == "time" || (rules.coprocess && word == "coproc");
+    return is_reserved_word(word, rules) || (rules.time_keyword && word == "time") ||
+           (rules.coprocess && word == "coproc");
 }
 
 }  // namespace syntax
