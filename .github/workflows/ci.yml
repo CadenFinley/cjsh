@@ -258,19 +258,15 @@ jobs:
           if-no-files-found: ignore
 
   conformance:
-    name: ${{ matrix.title }} (${{ matrix.dialect }})
+    name: Linux conformance report (${{ matrix.dialect }})
+    # The macOS coverage job runs every conformance test against the macOS pass lists.
     strategy:
       fail-fast: false
       matrix:
-        runner: [macos-15, ubuntu-24.04]
+        runner: [ubuntu-24.04]
         dialect: [native, posix]
+        locale: [C.UTF-8]
         include:
-          - runner: macos-15
-            locale: en_US.UTF-8
-            title: Conformance ratchet
-          - runner: ubuntu-24.04
-            locale: C.UTF-8
-            title: Linux conformance report
           - dialect: native
             ctest_args: '-R \.native$'
           - dialect: posix
