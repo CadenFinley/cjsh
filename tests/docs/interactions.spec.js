@@ -125,6 +125,18 @@ test('playground runs commands, reports a missing process, and restarts', async 
   await run('./hello.sh', 'failed to fork process')
   await run('read -r reply; echo "got $reply"', 'got')
   await run('answer', 'got answer')
+  // The terminal edits the line that read waits for: Ctrl-U removes the line and Ctrl-W a word.
+  await run('echo "r$((1 + 1))"; read -r reply; echo "edited [$reply]"', 'r2')
+  await page.keyboard.type('wrong')
+  await page.keyboard.press('Control+u')
+  await page.keyboard.type('two words')
+  await page.keyboard.press('Control+w')
+  await run('right', 'edited [two right]')
+  // Ctrl-C ends read. The prompt returns and the rest of the line does not run.
+  await run('echo "r$((1 + 2))"; read -r reply; echo "not $((40 + 2))"', 'r3')
+  await page.keyboard.press('Control+c')
+  await run('echo "interrupted $((6 * 7))"', 'interrupted 42')
+  await expect(screen).not.toContainText('not 42')
   // A busy loop must not stop the page from starting a new session.
   await page.keyboard.type('while true; do :; done')
   await page.keyboard.press('Enter')

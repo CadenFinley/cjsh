@@ -41,7 +41,7 @@ The playground also differs from a local session in these ways:
 
 - A script file cannot run as a program. Run it with `source`, for example `source hello.sh`.
 - `ls`, `cat`, and `clear` are shell functions from the startup file, because the browser has no such programs.
-- ++ctrl+c++ cannot interrupt a running command. Select **Restart** to stop it.
+- ++ctrl+c++ interrupts only a command that waits for input, such as `read`. Select **Restart** to stop other commands.
 - The terminal ignores keys that you press before the shell starts.
 - Unbounded recursion, such as `f() { f; }; f`, stops the session.
 - **Restart** and a page reload discard the files and the history of the session.

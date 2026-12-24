@@ -9,10 +9,15 @@ addToLibrary({
   },
 
   // A terminal read waits for input. The stock fd_read fails with EAGAIN instead.
+  // A signal from the terminal ends the wait with EINTR, as a kernel does.
   fd_read__deps: ['$SYSCALLS', '$doReadv', '$FS'],
   fd_read__async: 'auto',
   fd_read: (fd, iov, iovcnt, pnum) => {
     var read = () => {
+      if (stream?.tty && Module.signalInterrupt) {
+        Module.signalInterrupt = false;
+        return {{{ cDefs.EINTR }}};
+      }
       try {
         var num = doReadv(SYSCALLS.getStreamFromFD(fd), iov, iovcnt);
         {{{ makeSetValue('pnum', 0, 'num', SIZE_TYPE) }}};
@@ -23,7 +28,7 @@ addToLibrary({
       }
     };
     var stream = FS.getStream(fd);
-    if (!stream?.tty || stream.flags & {{{ cDefs.O_NONBLOCK }}} ||
+    if (!stream?.tty || stream.flags & {{{ cDefs.O_NONBLOCK }}} || Module.signalInterrupt ||
         stream.stream_ops.poll(stream) & {{{ cDefs.POLLIN }}}) {
       return read();
     }
