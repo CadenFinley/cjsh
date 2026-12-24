@@ -114,6 +114,8 @@ endforeach()
 
 # Regressions exercise loop termination as well as status propagation.
 set_tests_properties(shell.test_control_flow_status PROPERTIES TIMEOUT 120)
+# This suite runs its cases in parallel, one per online CPU.
+set_tests_properties(shell.test_script_control_flow PROPERTIES PROCESSORS 4)
 # Normally about 35 seconds; each cjsh in it also has a 120-second watchdog.
 set_tests_properties(shell.test_tree_execution PROPERTIES TIMEOUT 600)
 
