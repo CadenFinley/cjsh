@@ -319,7 +319,7 @@ int trap_command(const std::vector<std::string>& args) {
         });
         if (it != active.end()) {
             print_trap_list({*it});
-        } else {
+        } else if (!config::is_bash_mode()) {
             std::cout << "trap -- - " << signal_number_to_name(condition) << '\n';
         }
     };

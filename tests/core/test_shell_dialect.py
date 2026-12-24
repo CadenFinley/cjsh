@@ -26,7 +26,7 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-"""Native and POSIX dialect selection, option behavior, and script dispatch."""
+"""Shell dialect selection, option behavior, and script dispatch."""
 
 import os
 from pathlib import Path
@@ -36,12 +36,17 @@ import sys
 import tempfile
 
 
-def run(shell, prefix, script, source="command", extra=()):
+def run(shell, prefix, script, source="command", extra=(), argv0=None):
     with tempfile.TemporaryDirectory(prefix="cjsh-dialect-test-") as tmp:
         root = Path(tmp)
         (root / "nested").mkdir()
         env = {"HOME": tmp, "PATH": "/usr/bin:/bin", "LC_ALL": "C", "TERM": "dumb"}
-        argv = [shell, *prefix, *extra]
+        if "--no-config" not in prefix:
+            (root / ".cjshenv").write_text("echo native-startup\n")
+            for name in (".bashrc", ".bash_profile", "bash_env"):
+                (root / name).write_text("echo bash-startup\n")
+            env["BASH_ENV"] = str(root / "bash_env")
+        argv = [argv0 or shell, *prefix, *extra]
         data = None
         if source == "command":
             argv += ["-c", script]
@@ -58,7 +63,7 @@ def run(shell, prefix, script, source="command", extra=()):
                 argv += ["-c", "./script.cjsh" + ("; :" if source == "cjsh_compound" else "")]
         # The dialect cases supply the script and flags for the selected binary.
         # nosemgrep: dangerous-subprocess-use-tainted-env-args
-        proc = subprocess.Popen(argv, cwd=tmp, env=env, stdin=subprocess.PIPE,
+        proc = subprocess.Popen(argv, executable=shell, cwd=tmp, env=env, stdin=subprocess.PIPE,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                 text=True, start_new_session=True)
         try:
@@ -72,6 +77,7 @@ def run(shell, prefix, script, source="command", extra=()):
 
 def main():
     cjsh = str(Path(sys.argv[1]).resolve())
+    dialects = {"cjsh": "cjsh", "posix": "posix", "sh": "posix", "bash": "bash"}
     failures = total = 0
 
     def check(name, actual, expected):
@@ -115,7 +121,7 @@ def main():
     native("moved extglob interface", 'cjshopt extglob on', "", 1)
     native("moved globstar interface", 'set -o globstar', "", 1)
     native("moved huponexit interface", 'set -o huponexit', "", 1)
-    for dialect in ("cjsh", "posix"):
+    for dialect in dialects:
         flags = ("--dialect", dialect)
         native(dialect + " -e", 'false; echo bad', "", 1, (*flags, "-e"))
         native(dialect + " -C", 'echo one > artifact; echo two > artifact; cat artifact', "one\n", flags=(*flags, "-C"))
@@ -123,25 +129,120 @@ def main():
         native(dialect + " -h", 'echo yes', "yes\n", flags=(*flags, "-h"))
     native("invocation shopt", 'shopt -q globstar', "", flags=("-O", "globstar"))
     native("command payload is data", 'printf "%s\\n" --bash', "--bash\n")
-    for dialect in ("cjsh", "posix"):
+    for dialect in dialects:
         result = run(cjsh, ["--no-config", "--dialect", dialect],
                      'read -r value\ninput line\nprintf "%s\\n" "$value"\n', "stdin", ("-s",))
         check(dialect + " stdin shares read input", result[:2], (0, "input line\n"))
 
     native("posix dialect flag", "cjshopt dialect status", "posix\n", flags=("--dialect", "posix"))
     native("removed Bash flag", ":", "", 1, flags=("--bash",))
-    native("removed Bash dialect flag", ":", "", 2, flags=("--dialect", "bash"))
-    native("removed Bash dialect assignment", ":", "", 2, flags=("--dialect=bash",))
-    native("removed runtime Bash dialect", "cjshopt dialect bash", "", 2)
-    native("rejected Bash dialect preserves selection", "cjshopt dialect bash 2>/dev/null; cjshopt dialect status", "cjsh\n")
-    native("removed substitution option", "shopt -s inherit_errexit", "", 1)
-    for dialect in ("cjsh", "posix"):
+    bash = ("--dialect", "bash")
+    native("Bash dialect flag", "cjshopt dialect status", "bash\n", flags=bash)
+    native("Bash dialect assignment", "cjshopt dialect status", "bash\n", flags=("--dialect=bash",))
+    native("runtime Bash dialect", "cjshopt dialect bash; cjshopt dialect status", "bash\n")
+    native("invalid dialect preserves Bash", "cjshopt dialect typo 2>/dev/null; cjshopt dialect status", "bash\n", flags=bash)
+    native("native rejects inherit_errexit", "shopt -s inherit_errexit", "", 1)
+    for option in ("checkwinsize", "promptvars"):
+        native(f"native rejects {option}", f"shopt -s {option}", "", 1)
+        native(f"native startup rejects {option}", ":", "", 2, ("-O", option))
+        native(f"Bash enables {option}", f"shopt -q {option}", "", flags=bash)
+        native(f"Bash disables {option} at startup", f"shopt -q {option}", "", 1, (*bash, "+O", option))
+        native(f"preserve {option} across switches",
+               f"shopt -u {option}; cjshopt dialect cjsh; cjshopt dialect bash; shopt -q {option}",
+               "", 1, bash)
+    native("native trap listing", "trap -p DEBUG", "trap -- - DEBUG\n")
+    native("Bash unset traps", "trap -p DEBUG RETURN EXIT", "", flags=bash)
+    native("Bash scalar and array snapshot", 'false | true; rc=$? pipes=("${PIPESTATUS[@]}"); '
+           'echo "$rc:${pipes[*]}"', "0:1 0\n", flags=bash)
+    native("Bash exported pipeline snapshot", 'true | false; export rc=$? pipes=("${PIPESTATUS[@]}"); '
+           'echo "$rc:${pipes[*]}"', "1:0 1\n", flags=bash)
+    native("Bash prompt status after builtin", 'false | true; cd .; echo "${PIPESTATUS[*]}"', "0\n", flags=bash)
+    native("Bash prompt status after assignment", 'true | false; a=1; echo "${PIPESTATUS[*]}"', "0\n", flags=bash)
+    native("Bash prompt escapes", r"""shopt -u promptvars; p='a\nb'; echo "${p@P}" """, "a\nb\n", flags=bash)
+    native("Bash option condition", "[[ -o history ]] && exit 1; set -o pipefail; [[ -o pipefail ]]", "", flags=bash)
+    native("Bash random values", 'n=$RANDOM; [[ -n $n && $n -ge 0 && $n -le 32767 ]]', "", flags=bash)
+    native("native RANDOM stays unset", 'echo "${RANDOM-unset}"', "unset\n")
+
+    native("Bash wins after POSIX", "cjshopt dialect status", "bash\n", flags=("--posix", *bash))
+    native("POSIX wins after Bash", "cjshopt dialect status", "posix\n", flags=(*bash, "--posix"))
+    for args, message in (
+        (("-Z",), "invalid option: -Z"),
+        (("-c",), "option requires an argument: -c"),
+        (("--dialect", "nope"), "invalid dialect: nope"),
+    ):
+        for name, flags in (("cjsh", ("--posix",)), ("sh", ())):
+            result = run(cjsh, [*flags, *args], "", "stdin", argv0=name)
+            check(f"{name} {args} POSIX diagnostic", result,
+                  (2, "", f"cjsh: startup: invalid argument: {message}\n"))
+    for flags in ((), ("--posix", "--dialect=cjsh")):
+        status, out, err = run(cjsh, [*flags, "-Z"], "", "stdin")
+        check(f"{flags} native diagnostic", (status, out, "Usage: cjsh" in err), (1, "", True))
+
+    for name in ("sh", "bash"):
+        result = run(cjsh, ["--no-config"], "cjshopt dialect status", argv0=name)
+        check("invocation " + name, result[:2], (0, dialects[name] + "\n"))
+        result = run(cjsh, ["--no-config", "--dialect=cjsh"], "cjshopt dialect status", argv0=name)
+        check("override " + name, result[:2], (0, "cjsh\n"))
+
+    result = run(cjsh, [*bash, "--login"], "cjshopt dialect sh; cjshopt dialect bash; cjshopt dialect status")
+    check("only native startup, once", result[:2], (0, "native-startup\nbash\n"))
+    native("Bash identity", 'echo "${BASH-unset} ${BASH_VERSION-unset} ${BASH_VERSINFO-unset}"',
+           "unset unset unset\n", flags=bash)
+    native("Bash defaults", "shopt -p autocd extglob expand_aliases huponexit inherit_errexit",
+           "shopt -u autocd\nshopt -u extglob\nshopt -u expand_aliases\nshopt -u huponexit\nshopt -u inherit_errexit\n", 1, bash)
+    native("Bash cd and dispatch", "cjshopt smart-cd status; cjshopt script-extension-interpreter status",
+           "Smart cd is currently disabled.\nScript extension interpreter is currently disabled.\n", flags=bash)
+    native("Bash subshell", "(cjshopt dialect status; cjshopt dialect sh; cjshopt dialect status); cjshopt dialect status",
+           "bash\nposix\nbash\n", flags=bash)
+    native("Bash substitution", 'v=$(cjshopt dialect status; cjshopt dialect cjsh; cjshopt dialect status); echo "$v"; cjshopt dialect status',
+           "bash\ncjsh\nbash\n", flags=bash)
+    native("pipeline switches", 'false | true; printf "<%s>\\n" "${PIPESTATUS[@]}"\n'
+           'cjshopt dialect bash; false | true; printf "<%s>\\n" "${PIPESTATUS[@]}"\n'
+           'cjshopt dialect sh; cjshopt dialect cjsh; false | true; printf "<%s>\\n" "${PIPESTATUS[@]}"',
+           "<1 0>\n<1>\n<0>\n<1 0>\n")
+    native("explicit options survive", "set -o pipefail; shopt -s autocd extglob expand_aliases huponexit; "
+           "cjshopt dialect sh; cjshopt dialect bash; shopt -q autocd extglob expand_aliases huponexit && shopt -qo pipefail", "")
+    native("explicit Bash options survive", "shopt -s inherit_errexit extglob; shopt -u expand_aliases; "
+           "cjshopt dialect cjsh; cjshopt dialect posix; cjshopt dialect bash; "
+           "shopt -q inherit_errexit extglob && ! shopt -q expand_aliases", "", flags=bash)
+    native("deferred Bash shopt", "shopt -q inherit_errexit", "", flags=("-O", "inherit_errexit", *bash))
+    native("final native rejects Bash shopt", ":", "", 2, (*bash, "-O", "inherit_errexit", "--dialect=cjsh"))
+    severity = "set -o errexit_severity critical; set -e; cjshopt dialect bash; "
+    native("Bash ignores native severity", severity + "false; echo bad", "", 1)
+    native("native severity survives", severity + "cjshopt dialect cjsh; false; echo kept", "kept\n")
+    native("Bash retains explicit dispatch", "cjshopt script-extension-interpreter status",
+           "Script extension interpreter is currently enabled.\n",
+           flags=("--posix", "--script-extension-interpreter", *bash))
+    native("Bash restores the POSIX environment", 'export POSIXLY_CORRECT=original; cjshopt dialect sh; '
+           'printenv POSIXLY_CORRECT; cjshopt dialect bash; printenv POSIXLY_CORRECT', "1\noriginal\n")
+    for option in ("set -o posix", "set -o invalid", "set -z", "shopt -z",
+                   "set -o errexit_severity critical", "set --errexit-severity=critical"):
+        native("Bash rejects " + option, option, "", 2, bash)
+    for op in ("&^", "&^!"):
+        native("native accepts " + op, "true " + op, "")
+        native("Bash rejects " + op, "true " + op, "", 2, bash)
+        native("Bash syntax check rejects " + op, "true " + op, "", 2, (*bash, "-n"))
+        native("next command rejects " + op, "cjshopt dialect bash\ntrue " + op, "", 2)
+        native("next command accepts " + op, "cjshopt dialect cjsh\ntrue " + op, "", flags=bash)
+        native("quoted " + op, "echo '" + op + "'", op + "\n", flags=bash)
+
+    for target, canonical in dialects.items():
+        probe = 'cjshopt dialect status; echo "${POSIXLY_CORRECT-unset}"'
+        if canonical != "posix":
+            probe += "; cjshopt smart-cd status; shopt -p autocd extglob expand_aliases huponexit; :"
+        direct = run(cjsh, ["--no-config", "--dialect", target], probe)
+        check(target + " direct status", direct[1].splitlines()[:2],
+              [canonical, "1" if canonical == "posix" else "unset"])
+        for start in dialects:
+            switched = run(cjsh, ["--no-config", "--dialect", start], "cjshopt dialect " + target + "\n" + probe)
+            check(start + " to " + target, switched, direct)
+    for dialect in dialects:
         for shebang in ("#!/bin/bash", "#!/usr/bin/env bash", "#!/usr/bin/env -S bash -e"):
             sources = ("file", "source", "cjsh", "cjsh_compound") if dialect == "cjsh" else ("file", "source")
             for source in sources:
                 result = run(cjsh, ["--no-config", "--dialect", dialect],
                              shebang + "\ncjshopt dialect status\n", source)
-                expected = (dialect + "\n") * (2 if source == "source" else 1)
+                expected = (dialects[dialect] + "\n") * (2 if source == "source" else 1)
                 check(dialect + " " + shebang + " " + source, result[:2], (0, expected))
 
     print(f"CJSH_TEST_COUNTS passed={total - failures} failed={failures} skipped=0")

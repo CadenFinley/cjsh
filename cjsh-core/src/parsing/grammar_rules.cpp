@@ -49,14 +49,15 @@ static GrammarRules enable_native_extensions(GrammarRules rules) {
     rules.case_continue_matching = true;
     rules.repeated_bang = true;
     rules.any_function_name = true;
-    rules.auto_background = true;
+    // The POSIX runtime validator needs the operator to report POSIX012.
+    rules.auto_background = rules.dialect != config::ShellDialect::Bash;
     rules.bash_parameter_operators = true;
     rules.reject_special_builtin_function = false;
     return rules;
 }
 
 GrammarRules grammar_rules(config::ShellDialect dialect, bool extended_glob) {
-    GrammarRules rules;
+    GrammarRules rules{dialect};
     if (dialect == config::ShellDialect::Posix) {
         return rules;
     }

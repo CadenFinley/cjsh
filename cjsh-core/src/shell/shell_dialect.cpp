@@ -35,6 +35,8 @@
 #include <string>
 #include <string_view>
 
+#include "pipeline_status_utils.h"
+#include "shell.h"
 #include "shell_env.h"
 
 namespace config {
@@ -42,13 +44,16 @@ namespace {
 // The SIGTERM handler reads the active dialect.
 static_assert(std::atomic<ShellDialect>::is_always_lock_free);
 std::atomic<ShellDialect> current_dialect{ShellDialect::Cjsh};
-std::array<bool, 7> saved_native_settings{};
+std::array<bool, 6> saved_native_settings{};
 std::optional<std::string> saved_posixly_correct;
 std::optional<std::string> saved_posixly_correct_variable;
 
-std::array<bool*, 7> posix_settings() {
-    return {&extglob_enabled,          &smart_cd_enabled, &script_extension_interpreter_enabled,
-            &source_enabled,           &show_title_line,  &error_suggestions_enabled,
+std::array<bool*, 6> posix_settings() {
+    return {&extglob_enabled,
+            &script_extension_interpreter_enabled,
+            &source_enabled,
+            &show_title_line,
+            &error_suggestions_enabled,
             &history_expansion_enabled};
 }
 }  // namespace
@@ -60,12 +65,19 @@ bool is_posix_mode() {
     return shell_dialect() == ShellDialect::Posix;
 }
 
+bool is_bash_mode() {
+    return shell_dialect() == ShellDialect::Bash;
+}
+
 std::optional<ShellDialect> parse_shell_dialect(std::string_view name) {
     if (name == "cjsh") {
         return ShellDialect::Cjsh;
     }
-    if (name == "posix") {
+    if (name == "posix" || name == "sh") {
         return ShellDialect::Posix;
+    }
+    if (name == "bash") {
+        return ShellDialect::Bash;
     }
     return std::nullopt;
 }
@@ -76,6 +88,8 @@ const char* shell_dialect_name() {
             return "cjsh";
         case ShellDialect::Posix:
             return "posix";
+        case ShellDialect::Bash:
+            return "bash";
     }
     return "cjsh";
 }
@@ -116,7 +130,12 @@ void set_shell_dialect(ShellDialect dialect) {
         (void)cjsh_env::set_process_env("POSIXLY_CORRECT", "1", 1);
         (void)cjsh_env::set_shell_variable_value("POSIXLY_CORRECT", "1");
     }
+    const bool array_changed = is_bash_mode() != (dialect == ShellDialect::Bash);
     current_dialect.store(dialect, std::memory_order_relaxed);
+    if (array_changed && shell) {
+        pipeline_status_utils::apply_execution_status_env(pipeline_status_utils::last_status(),
+                                                          shell->executor.get());
+    }
 }
 
 }  // namespace config

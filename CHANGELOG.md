@@ -41,6 +41,8 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ### Added
 
+- Support Bash initialization scripts for Starship, Oh My Posh, and zoxide in the experimental `bash` dialect.
+- Add the experimental `bash` dialect for GNU Bash 5.3 scripts. Select it with `--dialect bash`, `cjshopt dialect bash`, or the invocation name `bash`. The `sh` alias selects `posix`.
 - Add the opt-in `vi` key binding profile for modal Vi editing with insert and normal modes. The `emacs` and `vim` profiles keep their existing behavior.
 
 ### Changed

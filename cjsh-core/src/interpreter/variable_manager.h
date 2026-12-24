@@ -64,6 +64,7 @@ class VariableManager {
 
     void set_local_variable(const std::string& name, const std::string& value);
     void set_environment_variable(const std::string& name, const std::string& value);
+    void set_pipeline_status_array(const std::vector<int>& statuses);
     bool assign_variable(const std::string& target, const std::string& value, bool append = false);
     // Append suffix to the scalar value of target, as assign_variable with append.
     // A global scalar grows in place, so the time does not depend on its length.

@@ -79,9 +79,8 @@ class ShellScriptInterpreter {
                        bool aliases_expanded = false, bool skip_validation = false,
                        bool sourced_file = false);
     int execute_eval(const std::string& source);
-    // Expand $ and ` forms in text, as in a here-document body. A nameref target's
-    // subscript is code that the script wrote, so bash expands it on each use.
-    std::string expand_nameref_subscript(std::string text);
+    // Expand shell substitutions without word splitting or pathname expansion.
+    std::string expand_substitutions(std::string text);
 
     struct PromptExpansion {
         syntax::Span span;

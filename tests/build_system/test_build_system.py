@@ -572,7 +572,8 @@ class BuildSystemConfigurationTests(unittest.TestCase):
             capture_output=True, text=True,
         )
         self.assertNotEqual(result.returncode, 0, result.stdout)
-        self.assertIn("5 tests failed out of 5", result.stdout)
+        self.assertIn("6 tests failed out of 6", result.stdout)
+        self.assertIn("conformance.oils.bash", result.stdout)
         self.assertIn("-DCJSH_OILS_SPEC_DIR=", result.stdout)
         self.assertIn("-DCJSH_YASH_SRC_DIR=", result.stdout)
 

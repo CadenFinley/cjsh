@@ -334,6 +334,16 @@ class PromptRedrawTests(unittest.TestCase):
         self.assertTrue(first.endswith(b"LEFT>".ljust(60 - len(b"RIGHT"))), first)
 
     def test_live_right_prompt_updates_after_worktree_head_changes(self):
+        self.check_live_prompt("PS1='$(echo sub >> \"$HOME/prompt-ticks\")LIVE> '\n")
+
+    def test_bash_redraw_reuses_prompt_callback(self):
+        self.check_live_prompt(
+            'render() { echo sub >> "$HOME/prompt-ticks"; printf "LIVE> "; }\n'
+            "PS1='$(render)'\n",
+            shell_args=("--dialect", "bash"),
+        )
+
+    def check_live_prompt(self, setup, shell_args=()):
         worktree = self.root / "worktree"
         worktree.mkdir()
         metadata = self.root / "git-metadata"
@@ -347,14 +357,15 @@ class PromptRedrawTests(unittest.TestCase):
         git.chmod(0o755)
         (self.root / ".cjshrc").write_text(
             'export PATH="$HOME:$PATH"\n'
-            "PS1='$(echo sub >> \"$HOME/prompt-ticks\")LIVE> '\n"
-            "RPROMPT='right:\\g'\n"
+            + setup
+            + "RPROMPT='right:\\g'\n"
             "PROMPT_COMMAND='printf \"%s\\n\" tick >> \"$HOME/prompt-ticks\"'\n"
             "cjshopt prompt-refresh 1\n"
         )
         ticks = self.root / "prompt-ticks"
         session = Session(
-            self.binary, str(self.root), cwd=str(worktree), prompt_vars=True, columns=100
+            self.binary, str(self.root), cwd=str(worktree), prompt_vars=True, columns=100,
+            shell_args=shell_args,
         )
         self.addCleanup(session.close)
         session.wait_for(PROMPT_INPUT_START)

@@ -63,7 +63,8 @@ extern bool colors_enabled;
 extern bool source_enabled;
 extern bool completions_enabled;
 extern bool completion_learning_enabled;
-extern bool smart_cd_enabled;
+extern std::optional<bool> smart_cd_override;
+bool smart_cd_enabled();
 extern bool extglob_enabled;
 extern bool syntax_highlighting_enabled;
 extern bool show_version;
@@ -102,6 +103,7 @@ bool set_shell_or_local_variable_value(Shell* shell, const std::string& name,
                                        const std::string& value);
 bool unset_shell_or_local_variable_value(Shell* shell, const std::string& name);
 
+std::string pre_execution_prompt();
 bool update_terminal_dimensions();
 void sync_env_vars_from_system(Shell& shell);
 std::unordered_map<std::string, std::string>& env_vars();

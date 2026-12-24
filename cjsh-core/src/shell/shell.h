@@ -80,6 +80,9 @@ enum class ShellOption : std::uint8_t {
     HistExpand,
     Autocd,
     Errtrace,
+    InheritErrexit,
+    Promptvars,
+    Checkwinsize,
     Count
 };
 
@@ -88,6 +91,7 @@ struct ShellOptionDescriptor {
     char short_flag;
     const char* name;
     bool shopt = false;
+    bool bash_only = false;
 };
 
 const std::array<ShellOptionDescriptor, static_cast<size_t>(ShellOption::Count)>&

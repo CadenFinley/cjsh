@@ -36,9 +36,7 @@
 #include <vector>
 
 #include "interpreter.h"
-#include "numeric_utils.h"
 #include "pipeline_status_utils.h"
-#include "shell_env.h"
 
 // keep native hook registration and dispatch separate from signal traps and exit
 // handlers. callers choose when a hook type applies; this layer preserves command
@@ -109,22 +107,9 @@ void Shell::execute_hooks(HookType hook_type, const std::vector<std::string>& ar
         return;
     }
 
-    // preserve whether PIPESTATUS existed as well as its value; restoring an empty
-    // binding would not be equivalent to leaving an originally unset variable unset.
-    const std::string saved_status = cjsh_env::get_shell_variable_value("?");
-    const int saved_status_code = numeric_utils::parse_exit_status_or(saved_status, 0);
-    const bool had_pipe_status = cjsh_env::shell_variable_is_set("PIPESTATUS");
-    const std::string saved_pipe_status = cjsh_env::get_shell_variable_value("PIPESTATUS");
-
-    // reset status before every entry so each sees the triggering command's result,
-    // not the return value of the preceding hook.
+    const pipeline_status_utils::ScopedStatus saved_status;
     for (const auto& function_name : hook_list) {
-        pipeline_status_utils::set_last_status_env(saved_status_code);
-        if (had_pipe_status) {
-            (void)cjsh_env::set_shell_variable_value("PIPESTATUS", saved_pipe_status);
-        } else {
-            (void)cjsh_env::unset_shell_variable_value("PIPESTATUS");
-        }
+        saved_status.restore();
         // defined functions receive event arguments as distinct words. otherwise
         // evaluate the registered text as shell code without appending arguments.
         if (interpreter != nullptr && interpreter->has_function(function_name)) {
@@ -136,13 +121,5 @@ void Shell::execute_hooks(HookType hook_type, const std::vector<std::string>& ar
         } else {
             (void)execute(function_name);
         }
-    }
-
-    // leave the caller with the same status bindings after the final hook returns.
-    pipeline_status_utils::set_last_status_env(saved_status_code);
-    if (had_pipe_status) {
-        (void)cjsh_env::set_shell_variable_value("PIPESTATUS", saved_pipe_status);
-    } else {
-        (void)cjsh_env::unset_shell_variable_value("PIPESTATUS");
     }
 }

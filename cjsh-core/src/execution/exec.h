@@ -100,8 +100,6 @@ class Exec {
     void resume_job(Job& job);
     void report_missing_job(int job_id);
 
-    void set_last_pipeline_statuses(std::vector<int> statuses);
-
    public:
     Exec();
     ~Exec();
@@ -116,6 +114,7 @@ class Exec {
 
     void print_error_if_needed(int exit_code);
     void set_last_single_pipeline_status(int status);
+    void set_last_pipeline_statuses(std::vector<int> statuses);
     const std::vector<int>& get_last_pipeline_statuses() const;
     std::uint64_t get_pipeline_status_seq() const {
         return pipeline_status_seq;

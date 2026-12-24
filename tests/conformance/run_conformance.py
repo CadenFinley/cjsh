@@ -29,7 +29,7 @@
 """Run one conformance suite on cjsh, then compare the result with its pass list.
 
 Usage:
-  run_conformance.py oils|yash --cjsh PATH --dialect native|posix --suite-dir DIR
+  run_conformance.py oils|yash --cjsh PATH --dialect native|posix|bash --suite-dir DIR
                      --work DIR --locale LOCALE [--update]
 
 The command exits with status 1 when a case on the pass list fails (a regression).
@@ -207,7 +207,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('suite', choices=['oils', 'yash'])
     ap.add_argument('--cjsh', required=True)
-    ap.add_argument('--dialect', choices=['native', 'posix'], required=True)
+    ap.add_argument('--dialect', choices=['native', 'posix', 'bash'], required=True)
     ap.add_argument('--suite-dir', required=True)
     ap.add_argument('--work', required=True)
     ap.add_argument('--locale', default='en_US.UTF-8')
@@ -216,12 +216,14 @@ def main():
     ap.add_argument('--report-only', action='store_true',
                     default=os.environ.get('CJSH_CONFORMANCE_REPORT_ONLY') == '1')
     a = ap.parse_args()
+    if a.suite == 'yash' and a.dialect == 'bash':
+        ap.error('Only Oils supports --dialect bash.')
     if a.report_only and a.update:
         ap.error('--report-only cannot be combined with --update')
 
     check_pin(a.suite, a.suite_dir)
-    label = 'cjsh' if a.dialect == 'native' else 'cjsh_posix'
-    extra = [] if a.dialect == 'native' else ['--posix']
+    label = 'cjsh' if a.dialect == 'native' else 'cjsh_' + a.dialect
+    extra = {'native': [], 'posix': ['--posix'], 'bash': ['--dialect', 'bash']}[a.dialect]
     shutil.rmtree(a.work, ignore_errors=True)
     os.makedirs(a.work)
 

@@ -484,7 +484,7 @@ int dialect_command(const std::vector<std::string>& args) {
     print_error({ErrorType::INVALID_ARGUMENT,
                  "cjshopt dialect",
                  "invalid dialect",
-                 {"Usage: cjshopt dialect <cjsh|posix|status>"}});
+                 {"Usage: cjshopt dialect <cjsh|posix|sh|bash|status>"}});
     return 2;
 }
 

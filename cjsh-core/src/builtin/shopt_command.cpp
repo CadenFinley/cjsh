@@ -38,6 +38,7 @@
 #include <vector>
 
 #include "shell.h"
+#include "shell_dialect.h"
 
 int shopt_command(const std::vector<std::string>& args, Shell* shell) {
     if (!shell) {
@@ -83,10 +84,14 @@ int shopt_command(const std::vector<std::string>& args, Shell* shell) {
     }
 
     std::vector<const ShellOptionDescriptor*> selected;
+    const auto available = [set_options](const ShellOptionDescriptor& descriptor) {
+        return descriptor.shopt == !set_options &&
+               (!descriptor.bash_only || config::is_bash_mode());
+    };
     int status = 0;
     if (first == args.size()) {
         for (const auto& descriptor : get_shell_option_descriptors()) {
-            if (descriptor.shopt == !set_options &&
+            if (available(descriptor) &&
                 (!change || shell->get_shell_option(descriptor.option) == *change)) {
                 selected.push_back(&descriptor);
             }
@@ -96,10 +101,14 @@ int shopt_command(const std::vector<std::string>& args, Shell* shell) {
         });
     } else {
         for (size_t i = first; i < args.size(); ++i) {
+            if (config::is_bash_mode() && set_options && quiet && !change && args[i] == "posix") {
+                status = 1;
+                continue;
+            }
             const auto& descriptors = get_shell_option_descriptors();
-            const auto found = std::find_if(
-                descriptors.begin(), descriptors.end(),
-                [&](const auto& d) { return d.shopt == !set_options && args[i] == d.name; });
+            const auto found =
+                std::find_if(descriptors.begin(), descriptors.end(),
+                             [&](const auto& d) { return available(d) && args[i] == d.name; });
             if (found == descriptors.end()) {
                 std::cerr << "cjsh: shopt: " << args[i] << ": invalid shell option name\n";
                 status = 1;

@@ -329,7 +329,7 @@ Disable it again with `--no-script-extension-interpreter` or
 
 ## Known boundaries
 
-cjsh supports its native dialect and strict POSIX mode. It does not provide a Bash compatibility
-mode, and the Zsh-only parameter modifiers, glob qualifiers, modules, and completion language are
-out of scope. The [language compatibility inventory](../reference/language-compatibility.md) is the
-source of truth for the supported extension set and the remaining differences.
+Use `cjsh --dialect bash script` to try the experimental dialect for GNU Bash 5.3 scripts.
+The [language compatibility inventory](../reference/language-compatibility.md#experimental-bash-dialect)
+describes the differences and limits. cjsh does not support Zsh-only parameter modifiers,
+glob qualifiers, modules, or the Zsh completion language.

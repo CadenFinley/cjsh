@@ -919,6 +919,10 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
                 if (const auto status = try_tree_assignments(pipeline.commands.front(), source)) {
                     cjsh_env::set_underscore_variable("");
                     last_code = *status;
+                    if (config::is_bash_mode()) {
+                        shell->executor->set_last_single_pipeline_status(last_code);
+                        (void)set_last_status(last_code);
+                    }
                     if (last_code != 0 && !control_flow.pending()) {
                         shell_script_interpreter::detail::run_err_trap(last_code);
                         if (shell->should_abort_on_nonzero_exit(last_code)) {
@@ -1893,6 +1897,9 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
     const int status =
         direct ? dispatch_arguments(std::move(single_stage)) : run_pipeline(pipeline_stages);
 
+    if (direct && config::is_bash_mode()) {
+        shell->executor->set_last_single_pipeline_status(status);
+    }
     if (last_argument) {
         cjsh_env::set_underscore_variable(*last_argument);
     }
@@ -2135,7 +2142,7 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
             parameter_expansion_failed()) {
             return status;
         }
-        // A command such as set -o posix or shopt -s extglob changes the grammar.
+        // cjshopt dialect and shopt can change the grammar for the next command.
         const syntax::GrammarRules current = syntax::current_grammar_rules();
         if (std::memcmp(&current, &rules, sizeof(rules)) != 0) {
             rules = current;
@@ -2264,7 +2271,7 @@ int ShellScriptInterpreter::execute_conditional(const std::vector<syntax::Word>&
     return evaluate(evaluate, 0, words.size(), 0);
 }
 
-std::string ShellScriptInterpreter::expand_nameref_subscript(std::string text) {
+std::string ShellScriptInterpreter::expand_substitutions(std::string text) {
     expand_here_document(text);
     return text;
 }
@@ -4197,6 +4204,9 @@ bool ShellScriptInterpreter::expand_value_part(const syntax::WordPart& part,
                         shell->set_shell_option(ShellOption::Verbose, false);
                         if (config::is_posix_mode()) {
                             shell->set_shell_option(ShellOption::ExpandAliases, true);
+                        } else if (config::is_bash_mode() &&
+                                   !shell->get_shell_option(ShellOption::InheritErrexit)) {
+                            shell->set_shell_option(ShellOption::Errexit, false);
                         }
                         subshell_tail_exec_allowed_ = true;
                         const int status =
@@ -4380,34 +4390,42 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(const syntax::Co
         !command.words.empty() || (!command.redirections.empty() && !redirections_applied)) {
         return std::nullopt;
     }
-    const auto& parts = command.assignments.front().parts;
-    if (!config::is_posix_mode() && command.assignments.size() == 1 && parts.size() == 2 &&
-        parts.front().kind == syntax::WordPartKind::Literal &&
-        parts.back().kind == syntax::WordPartKind::ArrayLiteral) {
-        const auto prefix = parts.front().span;
-        const auto target = source.substr(prefix.begin, prefix.end - prefix.begin);
-        if (target.empty() || target.back() != '=') {
-            return std::nullopt;
-        }
-        bool append = false;
-        const auto name =
-            normalize_assignment_target(std::string(target.substr(0, target.size() - 1)), append);
-        const auto& elements = std::get<syntax::WordPart::Elements>(parts.back().payload);
-        if (!is_valid_identifier(name) ||
-            !std::all_of(elements.begin(), elements.end(), [&](const auto& element) {
-                return word_fields_supported(element, source);
-            })) {
-            return std::nullopt;
-        }
-        pending_assignment_exit_status.reset();
+    const auto expand_array = [&](const syntax::WordPart& array) {
         std::vector<std::string> values;
-        for (const auto& element : elements) {
+        for (const auto& element : std::get<syntax::WordPart::Elements>(array.payload)) {
             expand_word_fields(element, source, values);
         }
         check_expansion_signals();
-        return set_last_status(assign_array_values(name, values, append));
-    }
+        return values;
+    };
     for (const auto& word : command.assignments) {
+        const auto& parts = word.parts;
+        if (!config::is_posix_mode() &&
+            (command.assignments.size() == 1 || config::is_bash_mode()) && parts.size() == 2 &&
+            parts.front().kind == syntax::WordPartKind::Literal &&
+            parts.back().kind == syntax::WordPartKind::ArrayLiteral) {
+            const auto prefix = parts.front().span;
+            const auto target = source.substr(prefix.begin, prefix.end - prefix.begin);
+            if (target.empty() || target.back() != '=') {
+                return std::nullopt;
+            }
+            bool append = false;
+            const auto name = normalize_assignment_target(
+                std::string(target.substr(0, target.size() - 1)), append);
+            const auto& elements = std::get<syntax::WordPart::Elements>(parts.back().payload);
+            if (!is_valid_identifier(name) ||
+                !std::all_of(elements.begin(), elements.end(), [&](const auto& element) {
+                    return word_fields_supported(element, source);
+                })) {
+                return std::nullopt;
+            }
+            if (command.assignments.size() == 1) {
+                pending_assignment_exit_status.reset();
+                return set_last_status(
+                    assign_array_values(name, expand_array(parts.back()), append));
+            }
+            continue;
+        }
         for (const auto& part : word.parts) {
             if (!value_part_supported(part, source, false)) {
                 return std::nullopt;
@@ -4627,6 +4645,17 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(const syntax::Co
         const std::string normalized_target = variable_manager.quote_associative_subscript(
             normalize_assignment_target(expanded_target, append));
         const std::string name = assignment_target_base_name(normalized_target);
+        if (word.parts.back().kind == syntax::WordPartKind::ArrayLiteral) {
+            const auto values = expand_array(word.parts.back());
+            if (pending_assignment_exit_status) {
+                substitution_status = std::exchange(pending_assignment_exit_status, std::nullopt);
+            }
+            const int status = assign_array_values(normalized_target, values, append);
+            if (status != 0) {
+                return set_last_status(status);
+            }
+            continue;
+        }
         if (!expand_word_value(word, source, value_offsets[i], assignments[i]) ||
             parameter_expansion_failed()) {
             return set_last_status(1);

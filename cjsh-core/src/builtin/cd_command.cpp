@@ -281,9 +281,9 @@ int change_directory(const std::string& dir, std::string& current_directory,
 
         if (logical_mode && !logical_components_exist(dir_path)) {
             std::vector<std::string> suggestions;
-            if (shell && shell->get_interactive_mode() && config::smart_cd_enabled &&
+            if (shell && shell->get_interactive_mode() && config::smart_cd_enabled() &&
                 config::error_suggestions_enabled && !config::minimal_mode &&
-                !config::secure_mode && !config::is_posix_mode()) {
+                !config::secure_mode) {
                 suggestions =
                     suggestion_utils::generate_cd_suggestions(requested_dir, current_directory);
             }
@@ -298,9 +298,9 @@ int change_directory(const std::string& dir, std::string& current_directory,
 
         if (!std::filesystem::exists(dir_path)) {
             std::vector<std::string> suggestions;
-            if (shell && shell->get_interactive_mode() && config::smart_cd_enabled &&
+            if (shell && shell->get_interactive_mode() && config::smart_cd_enabled() &&
                 config::error_suggestions_enabled && !config::minimal_mode &&
-                !config::secure_mode && !config::is_posix_mode()) {
+                !config::secure_mode) {
                 suggestions =
                     suggestion_utils::generate_cd_suggestions(requested_dir, current_directory);
             }

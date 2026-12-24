@@ -29,6 +29,7 @@
 #include "parameter_expansion_evaluator.h"
 #include "parser_utils.h"
 #include "pattern_matcher.h"
+#include "prompt.h"
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
@@ -124,11 +125,14 @@ std::string ParameterExpansionEvaluator::expand(const std::string& param_expr, s
         throw std::runtime_error("parameter expansion error: unsupported ${" + param_expr + "}");
     }
     if (!posix && param_expr.size() > 2 &&
-        param_expr.compare(param_expr.size() - 2, 2, "@Q") == 0) {
+        (param_expr.compare(param_expr.size() - 2, 2, "@Q") == 0 ||
+         (config::is_bash_mode() && param_expr.compare(param_expr.size() - 2, 2, "@P") == 0))) {
         const std::string name = param_expr.substr(0, param_expr.size() - 2);
         if (posix_parameter_name_end(name) == name.size() || name_end == name.size()) {
             if (is_variable_set(name)) {
-                return cjsh_env::quote_shell_value(read_variable(name));
+                const auto value = read_variable(name);
+                return param_expr.back() == 'P' ? prompt::decode_bash_prompt(value)
+                                                : cjsh_env::quote_shell_value(value);
             }
             if (shell && shell->get_shell_option(ShellOption::Nounset)) {
                 throw std::runtime_error(name + ": parameter not set");

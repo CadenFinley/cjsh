@@ -224,6 +224,50 @@ inherit the ERR trap only when `set -E` (`set -o errtrace`) is on.
 as dash does. The script continues. `--posix` mode also rejects `set -E` and
 `set -o errtrace`. When `set` rejects an option, it changes no options.
 
+## Experimental Bash dialect
+
+Use `cjsh --dialect bash script` for experimental support for GNU Bash 5.3 scripts.
+All dialects share the cjsh parser, executor, and builtins.
+
+- The default dialect is `cjsh`. The invocation names `sh` and `bash` select `posix` and `bash`, respectively.
+- The last `--dialect NAME` or `--posix` flag wins. The alias `sh` selects `posix`. The status command prints `posix` for either name.
+- `cjshopt dialect bash` changes the dialect for the next command that cjsh parses. A switch preserves explicit shell options and reads no startup files.
+- Subshells and command substitutions inherit the dialect. Their changes stay local.
+
+The `bash` dialect disables automatic and smart `cd`, extension dispatch, `huponexit`, and `extglob` by default.
+It also disables alias expansion by default in scripts. Only POSIX mode sets `POSIXLY_CORRECT`.
+
+`PIPESTATUS` holds an indexed array in `bash` and a space-separated string in `cjsh`.
+Command substitutions clear `errexit` unless you run `shopt -s inherit_errexit` in `bash`.
+The `bash` dialect rejects cjsh's errexit severity options and the `&^` and `&^!` operators.
+
+cjsh keeps its own startup files. It ignores Bash shebangs for dialect selection and does not read `.bashrc`, `.bash_profile`, or `BASH_ENV`.
+It does not define `BASH_VERSION`, `BASH_VERSINFO`, or `BASH`. Scripts that check these names can select another code path.
+The dialect still accepts some cjsh extensions. It uses the cjsh editor and does not implement Bash Readline completion.
+
+### Bash prompt and directory tools
+
+Start an interactive shell with `cjsh --dialect bash`. Use one prompt renderer per session.
+For Starship and zoxide, add this block to `~/.cjshrc`.
+
+```bash
+if [[ $(cjshopt dialect status) == bash ]]; then
+    eval "$(starship init bash)"
+    eval "$(zoxide init bash)"
+fi
+```
+
+For Oh My Posh, replace the Starship line with `eval "$(oh-my-posh init bash)"`.
+Use `--config` to select a local theme. Keep zoxide last.
+Only use initialization commands from tools you trust.
+
+- `PROMPT_COMMAND` accepts a command string or an indexed array. Each array entry sees the last command status.
+- `PS0` supports shell substitutions before each command. cjsh ignores the initial value from the parent environment.
+- `PS1` and `PS2` accept a single function call such as `PS1='$(render)'`. cjsh treats the function output as data.
+- `shopt -u promptvars` disables these prompt substitutions. `${value@P}` decodes prompt escapes.
+- `shopt -u checkwinsize` disables the size check before each prompt. Resize signals still update the terminal size.
+- `RANDOM` supplies values from 0 through 32767 by default. Assignments store ordinary values and do not seed a generator.
+
 ## Configuration
 
 Language options use `shopt`; editor configuration and dialect selection use `cjshopt`:
@@ -253,8 +297,7 @@ the same name until the declaring function returns.
 - Associative-array enumeration is deterministic and key-sorted in CJSH. Scripts should not depend
   on Bash or Zsh producing the same enumeration order.
 - Assigning `"${map[*]}"` to a variable preserves separators for empty associative-array values.
-- cjsh supports its native dialect and strict POSIX mode. It does not provide a Bash
-  compatibility mode. The `shopt` registry is deliberately limited; unknown options fail.
+- The `shopt` registry supports a subset of Bash options. Unknown options fail.
 - Native `printf -v NAME` assigns formatted text to a variable. Native `read -a NAME` assigns fields to an array.
 - CJSH does not support the Bash integer or case-conversion attributes `declare -i`, `declare -l`, and `declare -u`.
 - Zsh-only parameter modifiers, glob qualifiers, option dialect, modules, and completion language

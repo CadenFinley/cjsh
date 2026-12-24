@@ -78,7 +78,7 @@ void print_option_status(Shell* shell, bool reusable = false) {
         std::cout << pad_option_name(opt.name) << '\t'
                   << (shell->get_shell_option(opt.option) ? "on" : "off") << '\n';
     }
-    if (!config::is_posix_mode() && !reusable) {
+    if (config::shell_dialect() == config::ShellDialect::Cjsh && !reusable) {
         std::cout << pad_option_name("errexit_severity") << '\t' << shell->get_errexit_severity()
                   << '\n';
     }
@@ -179,8 +179,9 @@ bool handle_long_errexit_severity(const std::vector<std::string>& args, size_t& 
     return matches_prefix(hyphenated_prefix) || matches_prefix(underscored_prefix);
 }
 
-void report_invalid_option(const std::string& context) {
+int report_invalid_option(const std::string& context) {
     print_error({ErrorType::INVALID_ARGUMENT, "set", "option '" + context + "' not supported", {}});
+    return config::is_bash_mode() ? 2 : 1;
 }
 
 bool option_is_non_posix(ShellOption option) {
@@ -260,13 +261,15 @@ int set_command(const std::vector<std::string>& args, Shell* shell) {
     auto handle_o = [&](const std::string& option_name, const std::string& context,
                         bool enable_option, size_t& i) -> int {
         if (option_name.empty()) {
-            report_invalid_option(context);
-            return 1;
+            return report_invalid_option(context);
         }
 
         std::string normalized_key = normalize_option_key(option_name);
         bool inline_value = option_name.find('=') != std::string::npos;
 
+        if (config::is_bash_mode() && normalized_key.rfind("errexit_severity", 0) == 0) {
+            return report_invalid_option(option_name);
+        }
         if (config::is_posix_mode()) {
             if (normalized_key.rfind("errexit_severity", 0) == 0) {
                 print_error({ErrorType::INVALID_ARGUMENT,
@@ -296,8 +299,7 @@ int set_command(const std::vector<std::string>& args, Shell* shell) {
         }
 
         if (!handle_named_option(option_name, enable_option, shell, changes)) {
-            report_invalid_option(option_name);
-            return 1;
+            return report_invalid_option(option_name);
         }
         return 0;
     };
@@ -329,14 +331,13 @@ int set_command(const std::vector<std::string>& args, Shell* shell) {
                              {}});
                 return 2;
             }
-            if (!arg.empty() && arg[0] == '-' &&
+            if (!config::is_bash_mode() && !arg.empty() && arg[0] == '-' &&
                 handle_long_errexit_severity(args, i, shell, changes)) {
                 continue;
             }
 
             if (arg.rfind("--", 0) == 0) {
-                report_invalid_option(arg);
-                return 1;
+                return report_invalid_option(arg);
             }
 
             if (arg.size() > 1 && (arg[0] == '-' || arg[0] == '+')) {
@@ -351,8 +352,7 @@ int set_command(const std::vector<std::string>& args, Shell* shell) {
                 for (char flag : arg.substr(1)) {
                     if (flag != 'o') {
                         if (!add_short_flag(flag, enable, shell, changes)) {
-                            report_invalid_option(std::string(1, arg[0]) + flag);
-                            return 1;
+                            return report_invalid_option(std::string(1, arg[0]) + flag);
                         }
                     } else if (i + 1 >= args.size()) {
                         apply_changes();

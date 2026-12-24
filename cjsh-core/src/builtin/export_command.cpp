@@ -45,6 +45,7 @@
 #include "parser_utils.h"
 #include "readonly_command.h"
 #include "shell.h"
+#include "shell_dialect.h"
 #include "shell_env.h"
 
 namespace {
@@ -149,6 +150,24 @@ int export_command(const std::vector<std::string>& args, Shell* shell) {
         (void)parse_assignment_operand(args[i], operand);
 
         const std::string& name = operand.name;
+        // Bash keeps exported arrays in the shell. The process environment holds scalars only.
+        if (config::is_bash_mode() && operand.has_assignment && operand.value.empty() &&
+            i + 1 < args.size() && args[i + 1] == "(") {
+            const size_t end = find_closing_parenthesis_token(args, i + 1);
+            if (end == std::string::npos) {
+                return 1;
+            }
+            auto& variables = shell->get_interpreter()->get_variable_manager();
+            bool append = false;
+            const auto target = normalize_assignment_target(name, append);
+            if (!is_valid_identifier(target) || !variables.writable(target, "export") ||
+                !variables.assign_array_literal(target, {args.begin() + i + 2, args.begin() + end},
+                                                append)) {
+                all_successful = false;
+            }
+            i = end;
+            continue;
+        }
         bool is_readonly = false;
         // export RO without a value exports a readonly variable, as POSIX allows.
         const bool export_readonly =

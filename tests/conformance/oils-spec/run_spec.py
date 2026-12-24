@@ -28,9 +28,8 @@
 
 """Run Oils spec files against several shells with one rule for all shells.
 
-A case passes when stdout, stderr, and status match the unqualified (default)
-Use the default expectations from each spec. Use the annotated dash output
-for four native CJSH cases that check the scope of unset local names.
+Use the default expectations from each spec. Native cjsh and GNU Bash 5.3
+match the annotated dash output for four cases that unset local names.
 """
 import concurrent.futures as cf
 import json
@@ -44,7 +43,7 @@ KV = re.compile(r'##\s+(?:(OK(?:-\d)?|BUG(?:-\d)?|N-I)\s+([\w+/]+)\s+)?([\w\-]+)
 END = re.compile(r'##\s+END')
 
 
-NATIVE_LOCAL_UNSET_CASES = {
+LOCAL_UNSET_CASES = {
     ('assign', 281),
     ('assign', 373),
     ('assign', 397),
@@ -114,7 +113,7 @@ def run_case(sh_label, argv, case, idx, spec, tmp_root, home, path_env):
     }
     code = case['code']
     expected_stdout = case.get('stdout')
-    if sh_label == 'cjsh' and (spec, case['line']) in NATIVE_LOCAL_UNSET_CASES:
+    if sh_label in ('cjsh', 'cjsh_bash') and (spec, case['line']) in LOCAL_UNSET_CASES:
         expected_stdout = case['dash_stdout']
     if spec == 'builtin-type-bash' and 'touch /tmp/{mv,tar,grep}\n' in code:
         # Both type cases need three executables. POSIX shells keep the fixture braces literal.

@@ -80,7 +80,7 @@ Run `cjshopt --help` for the full list. The options used most often:
 | `exit-confirmation` | When `exit` asks for confirmation |
 | `keybind` | Key bindings and profiles |
 | `style_def` | Syntax and prompt styles |
-| `dialect` | Language dialect at runtime (`cjsh` or `posix`) |
+| `dialect` | Select `cjsh`, `posix` (alias `sh`), or experimental `bash` at runtime. |
 
 Add `cjshopt title-line off` to `~/.cjshrc` to hide the startup title line.
 Use `cjshopt title-line status` to check the current setting.
@@ -215,7 +215,7 @@ becomes `cjsh> `.
 In an interactive `PS1`, `\g` shows the branch immediately.
 If cjsh needs a fresh Git status, it adds the dirty marker when Git reports changes.
 
-In both dialects, cjsh expands `$name`, `${name}`, `$(command)`, and `$((expression))` in
+In the native and POSIX dialects, cjsh expands `$name`, `${name}`, `$(command)`, and `$((expression))` in
 interactive `PS1` once per new prompt. Redraws reuse the results. Secure mode skips these expansions.
 Use only trusted text for `PS1`. To display a path, use `\w` or a single-quoted template such as
 `PS1='$PWD > '`. This keeps command syntax in directory names literal.

@@ -61,6 +61,8 @@
 #include "keycodes.h"
 #include "numeric_utils.h"
 #include "parser.h"
+#include "parser_utils.h"
+#include "pipeline_status_utils.h"
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
@@ -81,6 +83,7 @@ thread_local std::string g_transient_final_right_prompt;
 // Live refresh renders git status from the cache instead of waiting for a worker.
 bool g_live_render = false;
 std::string g_primary_template;
+std::optional<std::string> g_primary_callback;
 std::vector<ShellScriptInterpreter::PromptExpansion> g_primary_expansions;
 std::string g_live_prompt;
 // The editor keeps a pointer to the right prompt, so the previous slot must stay alive.
@@ -1202,15 +1205,38 @@ std::string primary_prompt_template() {
 
 }  // namespace
 
+std::string decode_bash_prompt(const std::string& text) {
+    return expand_prompt_string(text, PromptContext::Primary);
+}
+
+static std::optional<std::string> bash_prompt_callback(const std::string& text) {
+    // Only accept a complete function call. Never parse a rendered path as shell code.
+    if (config::is_bash_mode() && !config::secure_mode && shell &&
+        shell->get_shell_option(ShellOption::Promptvars) && text.size() > 3 &&
+        text.compare(0, 2, "$(") == 0 && text.back() == ')') {
+        const auto name = text.substr(2, text.size() - 3);
+        auto* interpreter = shell->get_interpreter();
+        if (is_valid_identifier(name) && interpreter && interpreter->has_function(name)) {
+            const pipeline_status_utils::ScopedStatus saved_status;
+            return interpreter->expand_substitutions(text);
+        }
+    }
+    return std::nullopt;
+}
+
 static std::string render_primary_template() {
+    if (g_primary_callback) {
+        return *g_primary_callback;
+    }
     return expand_prompt_string(g_primary_template, PromptContext::Primary, g_primary_expansions);
 }
 
 std::string render_primary_prompt() {
     g_primary_template = primary_prompt_template();
+    g_primary_callback = bash_prompt_callback(g_primary_template);
     g_primary_expansions.clear();
-    if (!config::secure_mode && g_primary_template.find('$') != std::string::npos && shell &&
-        shell->get_interpreter()) {
+    if (!config::is_bash_mode() && !config::secure_mode &&
+        g_primary_template.find('$') != std::string::npos && shell && shell->get_interpreter()) {
         g_primary_expansions = shell->get_interpreter()->expand_prompt(g_primary_template);
     }
     git_prompt_async_manager().begin_render();
@@ -1302,6 +1328,9 @@ std::string render_secondary_prompt() {
     if (ps2.empty()) {
         return {};
     }
+    if (auto callback = bash_prompt_callback(ps2)) {
+        return *callback;
+    }
     return expand_prompt_string(ps2, PromptContext::Secondary);
 }
 
@@ -1377,6 +1406,21 @@ void execute_prompt_command() {
         return;
     }
     if (config::secure_mode || config::is_posix_mode()) {
+        return;
+    }
+    if (config::is_bash_mode() && shell->get_interpreter()) {
+        const auto& variables = shell->get_interpreter()->get_variable_manager();
+        const pipeline_status_utils::ScopedStatus saved_status;
+        if (variables.is_indexed_array("PROMPT_COMMAND")) {
+            for (const auto& entry : variables.get_array_entries("PROMPT_COMMAND")) {
+                if (!entry.second.empty()) {
+                    saved_status.restore();
+                    (void)shell->execute(entry.second);
+                }
+            }
+        } else {
+            (void)shell->execute(get_env("PROMPT_COMMAND"));
+        }
         return;
     }
     std::string command = get_env("PROMPT_COMMAND");
