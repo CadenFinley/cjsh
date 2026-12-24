@@ -344,6 +344,54 @@ else
 fi
 rm -f /tmp/test_cd_braces.sh
 
+# A subshell that ends with an external command becomes that command.
+TAIL_TMPDIR=$(mktemp -d)
+for mode in '' --posix; do
+    OUT=$("$CJSH_PATH" $mode -c "
+        p=\$\$
+        a=\$( (cd /tmp && /bin/sh -c 'echo \$PPID') )
+        (cd /tmp && /bin/sh -c 'echo \$PPID' >'$TAIL_TMPDIR/ppid.txt')
+        b=\$(/bin/cat '$TAIL_TMPDIR/ppid.txt')
+        c=\$( (if true; then /bin/sh -c 'echo \$PPID'; fi) )
+        d=\$( ({ /bin/sh -c 'echo \$PPID'; }) )
+        [ \"\$b\" = \"\$p\" ] && [ -n \"\$a\" ] && [ -n \"\$c\" ] && [ -n \"\$d\" ] && echo ok
+    ")
+    if [ "$OUT" = "ok" ]; then
+        pass_test "subshell tail-call exec replaces subshell process (${mode:-native})"
+    else
+        fail_test "subshell tail-call exec failed (${mode:-native}, got '$OUT')"
+    fi
+done
+rm -rf "$TAIL_TMPDIR"
+
+OUT=$("$CJSH_PATH" -c "(trap 'echo exit_ran' EXIT; /bin/sh -c :)")
+if [ "$OUT" = "exit_ran" ]; then
+    pass_test "subshell EXIT trap disables tail-call exec and runs"
+else
+    fail_test "subshell EXIT trap got '$OUT'"
+fi
+
+OUT=$("$CJSH_PATH" --posix -c "(trap 'echo posix_exit_ran' EXIT; /bin/sh -c :)")
+if [ "$OUT" = "posix_exit_ran" ]; then
+    pass_test "POSIX subshell EXIT trap disables tail-call exec and runs"
+else
+    fail_test "POSIX subshell EXIT trap got '$OUT'"
+fi
+
+OUT=$("$CJSH_PATH" -c "(set -E; trap 'echo err_ran' ERR; /bin/sh -c 'exit 1')")
+if [ "$OUT" = "err_ran" ]; then
+    pass_test "subshell ERR trap disables tail-call exec and runs"
+else
+    fail_test "subshell ERR trap got '$OUT'"
+fi
+
+OUT=$("$CJSH_PATH" -c "(cjshexit() { echo hook_ran; }; /bin/sh -c :)")
+if [ "$OUT" = "hook_ran" ]; then
+    pass_test "subshell cjshexit hook disables tail-call exec and runs"
+else
+    fail_test "subshell cjshexit hook got '$OUT'"
+fi
+
 echo ""
 echo "Subshells and Command Grouping Tests Summary:"
 echo "Passed: $TESTS_PASSED"
