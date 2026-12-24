@@ -158,6 +158,7 @@ def main():
            'echo "$rc:${pipes[*]}"', "1:0 1\n", flags=bash)
     native("Bash prompt status after builtin", 'false | true; cd .; echo "${PIPESTATUS[*]}"', "0\n", flags=bash)
     native("Bash prompt status after assignment", 'true | false; a=1; echo "${PIPESTATUS[*]}"', "0\n", flags=bash)
+    native("Bash prompt escapes", r"""shopt -u promptvars; p='a\nb'; echo "${p@P}" """, "a\nb\n", flags=bash)
     native("Bash option condition", "[[ -o history ]] && exit 1; set -o pipefail; [[ -o pipefail ]]", "", flags=bash)
     native("Bash random values", 'n=$RANDOM; [[ -n $n && $n -ge 0 && $n -le 32767 ]]', "", flags=bash)
     native("native RANDOM stays unset", 'echo "${RANDOM-unset}"', "unset\n")

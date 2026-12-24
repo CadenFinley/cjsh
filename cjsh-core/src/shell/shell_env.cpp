@@ -288,6 +288,7 @@ std::unordered_map<std::string, std::string> g_env_vars;
 // signal handling reads startup state, so keep it separate from ordinary shell flags.
 volatile sig_atomic_t g_startup_active = 1;
 std::uint64_t g_command_sequence = 0;
+std::string g_inherited_ps0;
 
 }  // namespace
 
@@ -315,6 +316,9 @@ void set_underscore_variable(std::string_view value) {
 // parser. account defaults fill gaps without replacing deliberate caller identity.
 void setup_environment_variables(const char* argv0) {
     setup_path_variables();
+    // An exported PS0 can change after startup. Only expand a new shell template.
+    const char* ps0 = getenv("PS0");
+    g_inherited_ps0 = ps0 ? ps0 : "";
 
     std::string shell_value = "cjsh";
     std::string existing_shell_value;
@@ -873,6 +877,14 @@ std::vector<char*> build_exec_argv(const std::vector<std::string>& args) {
     }
     c_args.push_back(nullptr);
     return c_args;
+}
+
+std::string pre_execution_prompt() {
+    auto value = get_shell_variable_value("PS0");
+    if (value == g_inherited_ps0) {
+        return {};
+    }
+    return value;
 }
 
 // probe standard descriptors in order because stdin may be redirected while

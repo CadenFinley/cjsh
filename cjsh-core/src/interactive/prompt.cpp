@@ -55,11 +55,14 @@
 #include "cjsh_filesystem.h"
 #include "exec.h"
 #include "flags.h"
+#include "interpreter.h"
 #include "isocline.h"
 #include "job_control.h"
 #include "keycodes.h"
 #include "numeric_utils.h"
 #include "parser.h"
+#include "parser_utils.h"
+#include "pipeline_status_utils.h"
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
@@ -1190,10 +1193,29 @@ std::string primary_prompt_template() {
 
 }  // namespace
 
+std::string decode_bash_prompt(const std::string& text) {
+    return expand_prompt_string(text, PromptContext::Primary);
+}
+
+static std::string render_shell_prompt(const std::string& text, PromptContext context) {
+    // Only accept a complete function call. Never parse a rendered path as shell code.
+    if (config::is_bash_mode() && !config::secure_mode && shell &&
+        shell->get_shell_option(ShellOption::Promptvars) && text.size() > 3 &&
+        text.compare(0, 2, "$(") == 0 && text.back() == ')') {
+        const auto name = text.substr(2, text.size() - 3);
+        auto* interpreter = shell->get_interpreter();
+        if (is_valid_identifier(name) && interpreter && interpreter->has_function(name)) {
+            const pipeline_status_utils::ScopedStatus saved_status;
+            return interpreter->expand_substitutions(text);
+        }
+    }
+    return expand_prompt_string(text, context);
+}
+
 std::string render_primary_prompt() {
     std::string ps1 = primary_prompt_template();
     git_prompt_async_manager().begin_render();
-    std::string prompt_text = expand_prompt_string(ps1, PromptContext::Primary);
+    std::string prompt_text = render_shell_prompt(ps1, PromptContext::Primary);
     git_prompt_async_manager().finalize_render(prompt_text);
     return prompt_text;
 }
@@ -1282,7 +1304,7 @@ std::string render_secondary_prompt() {
     if (ps2.empty()) {
         return {};
     }
-    return expand_prompt_string(ps2, PromptContext::Secondary);
+    return render_shell_prompt(ps2, PromptContext::Secondary);
 }
 
 std::string render_history_search_prompt() {
@@ -1357,6 +1379,21 @@ void execute_prompt_command() {
         return;
     }
     if (config::secure_mode || config::is_posix_mode()) {
+        return;
+    }
+    if (config::is_bash_mode() && shell->get_interpreter()) {
+        const auto& variables = shell->get_interpreter()->get_variable_manager();
+        const pipeline_status_utils::ScopedStatus saved_status;
+        if (variables.is_indexed_array("PROMPT_COMMAND")) {
+            for (const auto& entry : variables.get_array_entries("PROMPT_COMMAND")) {
+                if (!entry.second.empty()) {
+                    saved_status.restore();
+                    (void)shell->execute(entry.second);
+                }
+            }
+        } else {
+            (void)shell->execute(get_env("PROMPT_COMMAND"));
+        }
         return;
     }
     std::string command = get_env("PROMPT_COMMAND");

@@ -39,6 +39,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <exception>
 #include <filesystem>
 #include <iostream>
 #include <optional>
@@ -71,6 +72,7 @@
 #include "exit_command.h"
 #include "external_sub_completions.h"
 #include "grammar_rules.h"
+#include "interpreter.h"
 #include "interpreter_utils.h"
 #include "job_control.h"
 #include "keycodes.h"
@@ -231,6 +233,19 @@ CommandProcessResult process_command_line(const std::string& command) {
         }
     }
 
+    if (config::is_bash_mode() && config::prompt_vars_enabled && !config::secure_mode) {
+        const auto ps0 = cjsh_env::pre_execution_prompt();
+        if (!ps0.empty()) {
+            const pipeline_status_utils::ScopedStatus saved_status;
+            try {
+                std::cerr << (shell->get_shell_option(ShellOption::Promptvars)
+                                  ? shell->get_interpreter()->expand_substitutions(ps0)
+                                  : ps0);
+            } catch (const std::exception& error) {
+                print_error({ErrorType::RUNTIME_ERROR, "PS0", error.what(), {}});
+            }
+        }
+    }
     if (!config::is_posix_mode()) {
         shell->execute_hooks(HookType::Preexec, {expanded_command});
     }
@@ -327,7 +342,9 @@ ReadlinePromptState prepare_readline_prompt() {
         recover_prompt_terminal();
         prompt::apply_terminal_window_title();
     }
-    (void)cjsh_env::update_terminal_dimensions();
+    if (!config::is_bash_mode() || shell->get_shell_option(ShellOption::Checkwinsize)) {
+        (void)cjsh_env::update_terminal_dimensions();
+    }
 
     ReadlinePromptState state;
     state.prompt_text = generate_prompt();

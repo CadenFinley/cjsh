@@ -34,6 +34,8 @@
 
 namespace prompt {
 
+std::string decode_bash_prompt(const std::string& text);
+
 std::string render_primary_prompt();
 
 std::string render_right_prompt();

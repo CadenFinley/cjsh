@@ -103,6 +103,7 @@ bool set_shell_or_local_variable_value(Shell* shell, const std::string& name,
                                        const std::string& value);
 bool unset_shell_or_local_variable_value(Shell* shell, const std::string& name);
 
+std::string pre_execution_prompt();
 bool update_terminal_dimensions();
 void sync_env_vars_from_system(Shell& shell);
 std::unordered_map<std::string, std::string>& env_vars();
