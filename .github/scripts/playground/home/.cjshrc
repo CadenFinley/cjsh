@@ -16,3 +16,8 @@ cat() {
 clear() {
     printf '\033[H\033[2J\033[3J'
 }
+
+# Status 127 makes the shell print its "command not found" message before it tries to start a process.
+command_not_found_handler() {
+    return 127
+}

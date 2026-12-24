@@ -39,7 +39,7 @@ Use a [local session](how-to/quick-start.md) for them:
 
 The playground also differs from a local session in these ways:
 
-- A mistyped command name gives the `failed to fork process` error, not a "command not found" message.
+- A script file cannot run as a program. Run it with `source`, for example `source hello.sh`.
 - `ls`, `cat`, and `clear` are shell functions from the startup file, because the browser has no such programs.
 - ++ctrl+c++ cannot interrupt a running command. Select **Restart** to stop it.
 - The terminal ignores keys that you press before the shell starts.

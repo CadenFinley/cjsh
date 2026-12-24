@@ -121,6 +121,8 @@ test('playground runs commands, reports a missing process, and restarts', async 
   await run('echo "$((6 * 7)) $(echo nested)"', '42 nested')
   await run('source hello.sh', 'Hello, WebAssembly')
   await run('echo one | cat', 'failed to create process')
+  await run('nosuchcommand', 'command not found')
+  await run('./hello.sh', 'failed to fork process')
   await run('read -r reply; echo "got $reply"', 'got')
   await run('answer', 'got answer')
   // A busy loop must not stop the page from starting a new session.
