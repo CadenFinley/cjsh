@@ -499,8 +499,19 @@ static bool test_word_designator_edges_and_ranges() {
         return false;
     }
 
-    const auto unknown_mod = HistoryExpansion::expand("!!:z", history, false);
-    EXPECT_TRUE(unknown_mod.has_error, test_name, "unknown history modifier must fail");
+    for (const char* bad : {"!!:z", "!!:g", "!!:s", "!!:s/foo", "!!:s//x/", "!!:s/missing/x/"}) {
+        const auto result = HistoryExpansion::expand(bad, history, false);
+        EXPECT_TRUE(result.has_error, test_name, bad);
+        EXPECT_FALSE(result.was_expanded, test_name, bad);
+    }
+    if (!expect_streq(
+            HistoryExpansion::expand("!!:s/bin/sbin next", path_history, false).expanded_command,
+            "echo /usr/local/sbin/file.tar.gz next", test_name,
+            "whitespace ends a substitution without a final delimiter")) {
+        return false;
+    }
+    EXPECT_TRUE(HistoryExpansion::expand("!$:e", history, false).expanded_command.empty(),
+                test_name, "a name without a suffix has an empty extension");
 
     for (const char* bad : {"!:99", "!:0-99", "!:3-1"}) {
         const auto res = HistoryExpansion::expand(bad, history, false);

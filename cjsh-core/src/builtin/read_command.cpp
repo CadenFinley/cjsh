@@ -455,8 +455,10 @@ bool assign_single_variable(const std::string& var_name, const std::string& valu
         return false;
     }
     if (!cjsh_env::set_shell_or_local_variable_value(shell, var_name, value)) {
-        print_error(
-            {ErrorType::FATAL_ERROR, kReadCommandName, "shell not initialized properly", {}});
+        print_error({ErrorType::INVALID_ARGUMENT,
+                     kReadCommandName,
+                     var_name + ": cannot assign variable",
+                     {}});
         return false;
     }
     return true;
@@ -662,9 +664,6 @@ bool assign_read_fields(const std::vector<std::string>& args, size_t var_begin, 
     std::string field_value;
     for (size_t i = 0; i < var_count; ++i) {
         const std::string& var_name = args[var_begin + i];
-        if (!readonly_manager_can_assign(var_name, kReadCommandName)) {
-            return false;
-        }
         if (i < field_count) {
             const auto [begin, field_stop] = get_field(i);
             const size_t slice_end = (i + 1 == var_count && i + 1 < field_count) ? end : field_stop;
@@ -672,9 +671,7 @@ bool assign_read_fields(const std::vector<std::string>& args, size_t var_begin, 
         } else {
             field_value.clear();
         }
-        if (!cjsh_env::set_shell_or_local_variable_value(shell, var_name, field_value)) {
-            print_error(
-                {ErrorType::FATAL_ERROR, kReadCommandName, "shell not initialized properly", {}});
+        if (!assign_single_variable(var_name, field_value, shell)) {
             return false;
         }
     }

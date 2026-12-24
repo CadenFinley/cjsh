@@ -203,6 +203,12 @@ bool test_scalar_and_nameref_transitions() {
                 "retarget local nameref to an array") &&
          ok;
     check("__transition_ref[2]", "two", true);
+    variables.set_local_variable("__transition_ref[2]", "updated");
+    check("__transition_array[2]", "updated", true);
+    ok = expect(variables.clear_nameref_attribute("__transition_ref"),
+                "remove the local reference attribute") &&
+         ok;
+    check("__transition_ref", "__transition_array", true);
     variables.pop_scope();
     check("__transition_ref", "", false);
     ok = expect(variables.set_nameref("__transition_ref", "__transition_empty", true),
@@ -224,6 +230,29 @@ bool test_scalar_and_nameref_transitions() {
 bool test_variable_presence_and_scope() {
     auto& variables = shell->get_interpreter()->get_variable_manager();
     bool ok = true;
+    const char* name = "__temporary_export";
+    variables.push_scope();
+    variables.declare_local_unset(name);
+    variables.mark_local_as_exported(name);
+    auto temporary = variables.bind_temporary_scalar(name, "first");
+    ok = expect(variables.get_variable_value(name) == "first" && std::getenv(name) != nullptr,
+                "a temporary assignment exports an unset local") &&
+         ok;
+    variables.restore_temporary_scalar(temporary);
+    ok = expect(!variables.variable_is_set(name) && std::getenv(name) == nullptr,
+                "restore the unset local and remove its environment entry") &&
+         ok;
+    variables.set_local_variable(name, "saved");
+    temporary = variables.bind_temporary_scalar(name, "second");
+    ok = expect(std::getenv(name) && std::string(std::getenv(name)) == "second",
+                "a temporary assignment replaces the exported value") &&
+         ok;
+    variables.restore_temporary_scalar(temporary);
+    ok = expect(variables.get_variable_value(name) == "saved" && std::getenv(name) &&
+                    std::string(std::getenv(name)) == "saved",
+                "restore the local and its exported value together") &&
+         ok;
+    variables.pop_scope();
     auto check = [&](const std::string& name, const std::string& value, bool present) {
         ok = expect(variables.get_variable_value(name) == value, (name + " value").c_str()) && ok;
         ok = expect(variables.variable_is_set(name) == present, (name + " presence").c_str()) && ok;
@@ -359,6 +388,21 @@ bool test_parameter_expansion_work() {
          ok;
     present = false;
     ok = expect(evaluator.expand("v-fallback") == "fallback", "unset binding uses default") && ok;
+    auto& variables = shell->get_interpreter()->get_variable_manager();
+    variables.push_scope();
+    variables.set_local_variable("__prefix_z", "value");
+    variables.declare_local_unset("__prefix_missing");
+    variables.declare_array_attribute("__prefix_a", false, true, false);
+    variables.declare_array_attribute("__prefix_m", true, true, false);
+    variables.set_nameref("__prefix_ref", "__prefix_z");
+    ok = expect(evaluator.expand("!__prefix_@") == "__prefix_a __prefix_m __prefix_ref __prefix_z",
+                "prefix expansion sorts local names and omits unset scalars") &&
+         ok;
+    variables.set_local_variable("IFS", ":");
+    ok = expect(evaluator.expand("!__prefix_*") == "__prefix_a:__prefix_m:__prefix_ref:__prefix_z",
+                "prefix expansion joins names with the first IFS character") &&
+         ok;
+    variables.pop_scope();
     return ok;
 }
 

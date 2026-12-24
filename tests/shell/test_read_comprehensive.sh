@@ -453,6 +453,39 @@ else
     fail_test "read -a changes field bytes (got '$OUT')"
 fi
 
+utf8_locale=$(locale -a | awk 'tolower($0) ~ /^(en_us|c)\.utf-?8$/ { print; exit }')
+OUT=$(printf '  café § naïve§ a\\§b§§end  \n' | LC_ALL="${utf8_locale:-C.UTF-8}" "$CJSH_PATH" -c '
+    IFS=" §" read -a fields && printf "<%s>" "${fields[@]}"
+')
+if [ "$OUT" = "<café><naïve><a§b><><end>" ]; then
+    pass_test "read preserves escaped UTF-8 delimiters and empty fields"
+else
+    fail_test "read with a UTF-8 delimiter (got '$OUT')"
+fi
+
+OUT=$(printf 'first\nsecond\n' | "$CJSH_PATH" -c '
+    exec 3<&0
+    read -u 3 "values[1]" && read -u 3 "values[2]" && printf "<%s>" "${values[@]}"
+')
+if [ "$OUT" = "<first><second>" ]; then
+    pass_test "read assigns successive records from a descriptor to array elements"
+else
+    fail_test "read into array elements (got '$OUT')"
+fi
+
+OUT=$("$CJSH_PATH" -c '
+    declare -A map
+    IFS= read "map[key]" <<< "two words" || exit 1
+    readonly -a fixed=(original)
+    read "fixed[0]" <<< replacement 2>/dev/null
+    printf "%s:%s:%s" "${map[key]}" "$?" "${fixed[0]}"
+')
+if [ "$OUT" = "two words:1:original" ]; then
+    pass_test "read assigns associative elements and protects readonly arrays"
+else
+    fail_test "read with associative and readonly elements (got '$OUT')"
+fi
+
 echo ""
 echo "Read Command Comprehensive Tests Summary:"
 echo "Passed: $TESTS_PASSED"

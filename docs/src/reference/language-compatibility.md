@@ -126,6 +126,7 @@ Numbered arguments can supply both width and precision. For example, `printf '[%
 In both dialects, `read -d` accepts a single-byte delimiter. An empty delimiter argument selects the NUL byte.
 For example, `IFS= read -r -d '' path` reads one NUL-terminated pathname, including any embedded newlines.
 When you omit the variable name and the `-a` option, `read` assigns the record to `REPLY` without field splitting.
+Native and Bash modes accept array elements as targets, as in `read 'values[1]'`.
 In native mode, `read -n` stops at the delimiter or the input limit.
 It counts escaped input once and excludes backslash-newline pairs, unless you use `-r`.
 In native mode, `read -t 0` checks whether input or EOF is ready.

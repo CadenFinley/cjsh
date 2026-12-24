@@ -31,6 +31,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import shlex
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -236,6 +237,45 @@ def run(binary: str) -> None:
 class DirectoryHistoryTests(unittest.TestCase):
     def test_history_across_sessions(self):
         run(self.binary)
+
+    def test_history_options_update_saved_entries(self):
+        with tempfile.TemporaryDirectory(prefix="cjsh-history-options-") as home:
+            path = Path(home, ".cache", "cjsh", "history.txt")
+            path.parent.mkdir(parents=True)
+            path.write_text("# cwd=/tmp code=0\necho first\nmalformed\n# cwd=/tmp code=1\necho second\n")
+            env = {"HOME": home, "PATH": "/usr/bin:/bin", "LC_ALL": "C"}
+
+            def invoke(command: str) -> subprocess.CompletedProcess[str]:
+                return subprocess.run([self.binary, "--no-config", "-c", command],
+                                      env=env, capture_output=True, text=True, check=False)
+
+            self.assertEqual(invoke("history -d").returncode, 2)
+            self.assertEqual(invoke("history -d -1").returncode, 1)
+            self.assertEqual(invoke("history -d invalid").returncode, 1)
+            self.assertEqual(invoke("history -d 99").returncode, 1)
+            for option in ("-a", "-w", "-r"):
+                self.assertEqual(invoke("history " + option).returncode, 0)
+            result = invoke("history 1")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("echo second", result.stdout)
+            result = invoke("history nope")
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("invalid history count: nope", result.stderr)
+            result = invoke("history 1 extra")
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("too many arguments", result.stderr)
+            result = invoke("history --bad")
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("invalid option: --bad", result.stderr)
+            result = invoke("history -d 0")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            kept = path.read_text().splitlines()
+            self.assertEqual(kept[1:], ["malformed", "# cwd=%2Ftmp code=1", "echo second"])
+            self.assertIn("frequency=1", kept[0])
+            result = invoke("history -c")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(path.read_text(), "")
+            self.assertEqual(invoke("history -c extra").returncode, 2)
 
 
 if __name__ == "__main__":

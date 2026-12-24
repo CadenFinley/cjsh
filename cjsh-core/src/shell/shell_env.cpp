@@ -633,13 +633,13 @@ void mirror_unset_from_process_env(const std::string& name) {
     sync_locale_if_needed(name);
 }
 
-// prefer an existing local binding rather than accidentally updating a hidden
-// global of the same name. names without a local binding use the global helper.
+// The variable manager resolves subscripts and local bindings before assignment.
 bool set_shell_or_local_variable_value(Shell* shell, const std::string& name,
                                        const std::string& value) {
     if (shell != nullptr) {
         if (auto* interpreter = shell->get_interpreter();
-            interpreter && interpreter->is_local_variable(name)) {
+            interpreter &&
+            (name.find('[') != std::string::npos || interpreter->is_local_variable(name))) {
             return interpreter->get_variable_manager().assign_variable(name, value);
         }
     }

@@ -269,6 +269,11 @@ def main():
            flags=("--posix",))
     native("help topic prints builtin usage",
            "help shopt | head -n 1", "Usage: shopt [-pqsu] [-o] [OPTNAME ...]\n")
+    native("help lists commands that treat --help as data",
+           'help -- : true false echo test "[[" | grep "^Usage:"',
+           "Usage: :\nUsage: true\nUsage: false\nUsage: echo [-neE] [STRING ...]\n"
+           "Usage: test EXPRESSION\nUsage: [[ EXPRESSION ]]\n")
+    native("help describes its own arguments", "help --help | head -n 1", "Usage: help [BUILTIN ...]\n")
     native("subshell resets traps while preserving trap inspection",
            'trap "echo H" USR1; t=$(trap); case "$t" in *USR1*) echo seen;; esac; '
            '(trap "echo SUB" USR1; sh -c \'kill -USR1 $PPID\')', "seen\nSUB\n",
@@ -285,6 +290,24 @@ def main():
     native("declare -a preserves existing array and converts scalar",
            'a=(x y); declare -a a; s=hello; declare -a s; '
            'printf "%s:%s:%s\\n" "${a[0]}" "${a[1]}" "${s[0]}"', "x:y:hello\n", flags=bash)
+    native("local arrays keep element zero and reject changes of type",
+           'f(){ local x=foo y=bar; declare -a x; declare -A y; declare -a x; declare -A y; '
+           'declare -A x; echo $?; declare -a y; echo $?; echo "${x[0]}:${y[0]}"; }; f',
+           "1\n1\nfoo:bar\n", flags=bash)
+    native("a local nameref retains its target name after declare +n",
+           'f(){ local v=one; local -n n=v; echo "${n@a}"; declare +n n; echo "$n"; }; f',
+           "n\nv\n", flags=bash)
+    native("readonly accepts scalar and compound array values",
+           'readonly -a x=one; readonly -A y="[k]=two"; readonly -A m=([k]=three); '
+           'readonly -a a=(four five); echo "${x[0]}:${y[k]}:${m[k]}:${a[1]}"; '
+           'readonly -a a=(other); echo $?; export a=(other); echo $?; echo "${a[0]}"',
+           "one:two:three:five\n1\n1\nfour\n", flags=bash)
+    native("readonly rejects incompatible array types",
+           'declare -A m; readonly -a m; echo $?; declare -a a; readonly -A a; echo $?',
+           "1\n1\n", flags=bash)
+    native("export -n appends to a local without exporting it",
+           'f(){ local V=old; export V=local; printenv V; export -n V+=new; '
+           'echo "$V"; printenv V || echo absent; }; f', "local\nlocalnew\nabsent\n", flags=bash)
     native("BASH_REMATCH and read -a store bracket values literally",
            '[[ "[0]=x" =~ ^(\\[0\\]=x)$ ]]; printf "%s|" "${BASH_REMATCH[1]}"; '
            'read -a r <<< "[0]=y"; printf "%s\\n" "${r[0]}"', "[0]=x|[0]=y\n", flags=bash)

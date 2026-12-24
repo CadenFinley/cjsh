@@ -46,7 +46,6 @@
 #include <vector>
 
 #include "error_out.h"
-#include "interpreter.h"
 #include "parser_utils.h"
 #include "readonly_command.h"
 #include "shell.h"
@@ -907,15 +906,7 @@ int printf_command(const std::vector<std::string>& args) {
         print_error({ErrorType::RUNTIME_ERROR, "printf", "cannot read formatted output", {}});
         return 1;
     }
-    bool assigned = false;
-    if (variable.find('[') != std::string::npos && shell != nullptr &&
-        shell->get_interpreter() != nullptr) {
-        assigned = shell->get_interpreter()->get_variable_manager().assign_variable(variable, value,
-                                                                                    false);
-    } else {
-        assigned = cjsh_env::set_shell_or_local_variable_value(shell.get(), variable, value);
-    }
-    if (!assigned) {
+    if (!cjsh_env::set_shell_or_local_variable_value(shell.get(), variable, value)) {
         print_error(
             {ErrorType::INVALID_ARGUMENT, "printf", variable + ": cannot assign variable", {}});
         return 1;
