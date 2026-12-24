@@ -64,9 +64,11 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Evaluate `$((name + 1))` and other one-operator expressions of names and decimal numbers without the full arithmetic parser.
 - Run a single `name=value` assignment, and expand a word that is only `$name` or `"$name"`, without the general expansion path.
 - Pause `cjshopt prompt-refresh` while the terminal reports that cjsh does not have focus. In tmux, set `focus-events on` so that only the active pane refreshes.
+- Copy only the selected elements for `${name[@]:offset:length}` and `${@:offset:length}`. A slice of one element from a 100,000-element array took about 40M instructions and now takes about 3,400.
 
 ### Fixed
 
+- Run the offset and length expressions of an array slice before the shell reads the array, as bash does. `${a[@]:(a[5]=9,0)}` now includes the new element.
 - Prevent duplicate prompts when the terminal narrows during a command and the right prompt wraps.
 - Redraw the completion menu once when you type a matching character. Reuse script headers from unchanged files when you complete paths such as `./`.
 - Use the parser's reserved words for `type`, `command -V`, highlighting, and alias expansion. `type :` reports a builtin, not a keyword. In POSIX mode, `type select` reports that `select` is not found. Native mode does not expand an alias named `function`, `select`, or `[[`.

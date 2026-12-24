@@ -45,6 +45,7 @@
 #include <exception>
 #include <functional>
 #include <iostream>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -3048,6 +3049,11 @@ bool is_array_transform(std::string_view operation) {
            operation.substr(0, 2) != ":+" && operation.substr(0, 2) != ":-";
 }
 
+// A slice reads only the elements it selects, so its callers skip array_values.
+bool is_array_slice(std::string_view operation) {
+    return is_array_transform(operation) && operation.front() == ':';
+}
+
 std::vector<std::string> array_values(const VariableManager& variables, const ArrayFields& array) {
     if (array.prefix_names) {
         std::vector<std::string> matches;
@@ -3650,40 +3656,40 @@ void ShellScriptInterpreter::transform_array_fields(const syntax::WordPart& part
     const std::string range = expand_parameter_operand(part, source, false, {begin, end}, {});
     const size_t separator = arithmetic_slice_separator(range);
     long long start = evaluate_arithmetic_expression(range.substr(0, separator));
-    if (positional_values && start == 0) {
-        values.insert(values.begin(), variable_manager.get_variable_value("0"));
-    } else if (positional_values && start > 0) {
-        --start;
-    }
-    const auto size = static_cast<long long>(values.size());
-    if (!positional_values && variable_manager.is_indexed_array(name)) {
-        const auto entries = variable_manager.get_array_entries(name);
-        if (start < 0 && !entries.empty()) {
-            start = std::stoll(entries.back().first) + (start + 1);
-        }
-        if (start >= 0) {
-            const auto entry = std::lower_bound(
-                entries.begin(), entries.end(), start,
-                [](const auto& item, long long index) { return std::stoll(item.first) < index; });
-            start = static_cast<long long>(entry - entries.begin());
-        }
-    } else if (start < 0) {
-        start += size;
-    }
-    long long length = size;
+    long long length = std::numeric_limits<long long>::max();
     if (separator != std::string::npos) {
         length = evaluate_arithmetic_expression(range.substr(separator + 1));
         if (length < 0) {
             throw std::runtime_error("negative array slice length");
         }
     }
-    if (start < 0 || start >= size) {
-        values.clear();
-    } else {
-        values.erase(values.begin(), values.begin() + start);
-        if (length < static_cast<long long>(values.size())) {
-            values.resize(static_cast<size_t>(length));
+    // Read the elements after the offset and length expressions run, as bash does,
+    // and copy only the selected elements.
+    values.clear();
+    if (!positional_values && variable_manager.is_indexed_array(name)) {
+        values = variable_manager.get_indexed_array_slice(name, start, length);
+        return;
+    }
+    std::vector<std::string> all;
+    if (!positional_values) {
+        all = array_values(variable_manager, ArrayFields{name});
+    }
+    const auto size = static_cast<long long>(
+        positional_values ? flags::get_positional_parameter_count() : all.size());
+    if (positional_values && start == 0) {
+        if (length > 0) {
+            values.push_back(variable_manager.get_variable_value("0"));
+            --length;
         }
+    } else if (positional_values && start > 0) {
+        --start;
+    } else if (start < 0) {
+        start += size;
+    }
+    for (; start >= 0 && start < size && length > 0; ++start, --length) {
+        const auto index = static_cast<size_t>(start);
+        values.push_back(positional_values ? flags::get_positional_parameter(index)
+                                           : std::move(all[index]));
     }
 }
 
@@ -4450,7 +4456,9 @@ bool ShellScriptInterpreter::expand_value_part(const syntax::WordPart& part,
             const std::string_view name = parameter_name(logical_text);
             if (const auto array = array_fields(logical_text);
                 array && is_array_transform(array->operation)) {
-                auto values = array_values(variable_manager, *array);
+                auto values = is_array_slice(array->operation)
+                                  ? std::vector<std::string>{}
+                                  : array_values(variable_manager, *array);
                 transform_array_fields(part, source, quoted, array->name, array->operation, values);
                 const std::string ifs = cjsh_env::get_ifs_delimiters();
                 out += string_utils::join_strings(values, string_utils::first_character(ifs));
@@ -5913,9 +5921,10 @@ void ShellScriptInterpreter::expand_word_fields(const syntax::Word& word, std::s
                     array = nameref_array_fields(variable_manager, name);
                 }
                 if (name == "@" || name == "*" || array) {
-                    auto values = array ? array_values(variable_manager, *array)
-                                        : flags::get_positional_parameters();
                     const auto operation = array ? array->operation : std::string_view();
+                    auto values = is_array_slice(operation) ? std::vector<std::string>{}
+                                  : array                   ? array_values(variable_manager, *array)
+                                                            : flags::get_positional_parameters();
                     if (!operation.empty() && !is_array_transform(operation)) {
                         auto operand = operation;
                         const bool check_null = operand.front() == ':';

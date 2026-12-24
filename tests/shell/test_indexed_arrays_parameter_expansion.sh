@@ -189,6 +189,62 @@ expect_output "positional slices keep each parameter" \
     'set -- first "two words" third; printf "<%s>" "${@:2:2}"' \
     '<two words><third>'
 
+expect_output "sparse slices start at the first index at or after the offset" \
+    'a=([1]=one [5]=five [9]=nine); printf "<%s>" "${a[@]:0}" "|" "${a[@]:2}" "|" "${a[@]:5:1}" "|" "${a[@]:6:5}" "|" "${a[@]:10}"' \
+    '<one><five><nine><|><five><nine><|><five><|><nine><|>'
+
+expect_output "negative slice offsets count back from the highest index plus one" \
+    'a=([1]=one [5]=five [9]=nine); printf "<%s>" "${a[@]: -1}" "|" "${a[@]: -5}" "|" "${a[@]: -9:2}" "|" "${a[@]: -10}" "|" "${a[@]: -11}"' \
+    '<nine><|><five><nine><|><one><five><|><one><five><nine><|>'
+
+expect_output "slices of an array with a very large index" \
+    'a=([1000000000000]=big [3]=small); printf "<%s>" "${a[@]:4}" "|" "${a[@]: -1}" "|" "${a[@]: -2:1}" "|" "${a[@]:999999999999}"' \
+    '<big><|><big><|><big><|><big>'
+
+expect_output "zero lengths and offsets past the end give no elements" \
+    'a=(x y z); printf "<%s>" "${a[@]:1:0}" "|" "${a[@]:3}" "|" "${a[@]:100:2}" "|" "${a[@]:1:100}"' \
+    '<|><|><|><y><z>'
+
+expect_output "a negative slice length is an error" \
+    'a=(x y z); if out=$( { echo "${a[@]:1:-1}"; } 2>/dev/null); then echo "ok|$out"; else echo "error|$out"; fi' \
+    'error|'
+
+expect_output "positional slices include \$0 only at offset zero" \
+    'set -- p1 "p 2" p3; printf "<%s>" "${@:0:0}" "|" "${@:1}" "|" "${@:2:1}" "|" "${@:3:5}" "|" "${@:4}" "|" "${@: -1}" "|" "${@: -3:2}" "|" "${*:2}"; [ "${@:0:1}" = "$0" ] && echo " zero"' \
+    '<|><p1><p 2><p3><|><p 2><|><p3><|><|><p3><|><p1><p 2><|><p 2 p3> zero'
+
+expect_output "positional slices after shift" \
+    'set -- a b c d; shift; echo "${@:1:2}|${@:2}"' \
+    'b c|c d'
+
+expect_output "star slices join with the first IFS character" \
+    'set -- p1 "p 2" p3; IFS=:; printf "<%s>" "${*:1:2}"; x="${@:2}"; printf "<%s>" "$x"; a=(a "b c" d); IFS=-; printf "<%s>" "${a[*]:1}" "|" ${a[@]:1} "|" "${a[@]:1}"' \
+    '<p1:p 2><p 2:p3><b c-d><|><b c><d><|><b c><d>'
+
+expect_output "unquoted slices split fields" \
+    'a=(a "b c" d); printf "<%s>" ${a[@]:1} "|" ${a[*]:1}; a=(x "" z); printf "<%s>" "${a[@]:1}" "|" ${a[@]:1}; IFS=:; printf "<%s>" ${a[@]:1}' \
+    '<b><c><d><|><b><c><d><><z><|><z><><z>'
+
+expect_output "slices of empty, unset, and scalar names" \
+    'a=(); unset u; s=scalar; printf "<%s>" "${a[@]:0}" "|" "${a[@]: -1}" "|" "${a[*]:0:1}" "|" "${u[@]:0}" "|" "${u[@]: -1}" "|" "${s[@]:0}"' \
+    '<|><|><><|><|><|><scalar>'
+
+expect_output "set -u allows slices of unset arrays" \
+    'set -u; unset u; a=(1 2 3); printf "<%s>" "${u[@]:0:1}" "|" "${a[@]:1:1}"; echo " $?"' \
+    '<|><2> 0'
+
+expect_output "associative slices use the sorted key order" \
+    'declare -A m=([z]=3 [x]=1 [y]=2); printf "<%s>" "${m[@]:0:1}" "|" "${m[@]:1}" "|" "${m[@]:5}"' \
+    '<1><|><2><3><|>'
+
+expect_output "slices through a nameref and of local arrays" \
+    'a=(10 20 30 40); declare -n r=a; printf "<%s>" "${r[@]:1:2}" "|" "${r[@]: -1}"; f() { local -a a=(L0 L1 L2 L3); printf "<%s>" "${a[@]:2}" "|" "${a[@]: -3:1}"; }; f; printf "<%s>" "${a[@]:3}"' \
+    '<20><30><|><40><L2><L3><|><L1><40>'
+
+expect_output "slices read the array after the offset and length expressions" \
+    'a=(1 2 3); b=(1 2 3); i=1; n=2; echo "${a[@]:(a[5]=9,0)}|${b[@]:0:(b[5]=9,9)}|${a[@]:i:n}|${a[@]:i+1}"' \
+    '1 2 3 9|1 2 3 9|2 3|3 9'
+
 expect_output "negative index counts from the last occupied index" \
     'arr=([1]=one [5]=five); printf "%s:" "${arr[-1]}"; arr[-1]=last; printf "%s" "${arr[5]}"' \
     'five:last'
