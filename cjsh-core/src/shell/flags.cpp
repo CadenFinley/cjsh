@@ -83,11 +83,10 @@ std::vector<std::string> positional_parameters;
 bool login_shell_invocation = false;
 bool sh_invocation = false;
 
-// recognize sh by basename, including a login-style -sh, rather than by the
-// executable's resolved path. symlink invocation can intentionally select a dialect.
-bool invoked_via_sh(const char* arg0) {
+// Use the invocation name so symlinks and login names select the same dialect.
+std::string_view invocation_name(const char* arg0) {
     if (arg0 == nullptr) {
-        return false;
+        return {};
     }
 
     std::string_view shell_name(arg0);
@@ -99,7 +98,7 @@ bool invoked_via_sh(const char* arg0) {
         shell_name.remove_prefix(1);
     }
 
-    return shell_name == "sh";
+    return shell_name;
 }
 
 void detect_login_mode(char* argv[]) {
@@ -118,7 +117,7 @@ void apply_minimal_mode() {
     config::source_enabled = false;
     config::completions_enabled = false;
     config::completion_learning_enabled = false;
-    config::smart_cd_enabled = false;
+    config::smart_cd_override = false;
     config::syntax_highlighting_enabled = false;
     config::show_startup_time = false;
     config::show_title_line = false;
@@ -165,12 +164,20 @@ ParseResult parse_arguments(int argc, char* argv[]) {
 
     detect_login_mode(argv);
 
-    // invocation identity supplies the initial dialect; later explicit dialect
-    // flags can replace it before the final option compatibility checks.
-    sh_invocation = invoked_via_sh(argc > 0 ? argv[0] : nullptr);
+    const auto invocation = invocation_name(argc > 0 ? argv[0] : nullptr);
+    sh_invocation = invocation == "sh";
+    auto selected_dialect = config::ShellDialect::Cjsh;
     if (sh_invocation) {
-        config::set_shell_dialect(config::ShellDialect::Posix);
+        selected_dialect = config::ShellDialect::Posix;
+    } else if (invocation == "bash") {
+        selected_dialect = config::ShellDialect::Bash;
     }
+
+    // Early diagnostics use the last selector. Successful startup collects all flags first.
+    const auto parse_error = [&selected_dialect](const ErrorInfo& error) {
+        config::set_shell_dialect(selected_dialect);
+        print_error(error);
+    };
     bool read_stdin = false;
 
     static struct option long_options[] = {
@@ -241,7 +248,7 @@ ParseResult parse_arguments(int argc, char* argv[]) {
                             operand = argv[optind++];
                         }
                         if (operand.empty() && flag == 'o') {
-                            print_error({ErrorType::INVALID_ARGUMENT,
+                            parse_error({ErrorType::INVALID_ARGUMENT,
                                          "startup",
                                          "-o requires an option",
                                          {}});
@@ -259,7 +266,7 @@ ParseResult parse_arguments(int argc, char* argv[]) {
                                 config::no_exec = enable;
                             }
                         } else {
-                            print_error({ErrorType::INVALID_ARGUMENT,
+                            parse_error({ErrorType::INVALID_ARGUMENT,
                                          "startup",
                                          "invalid shell option: " + operand,
                                          {}});
@@ -294,13 +301,12 @@ ParseResult parse_arguments(int argc, char* argv[]) {
                     } else if (flag == 'W') {
                         config::suppress_sh_warning = enable;
                     } else {
-                        print_error({ErrorType::INVALID_ARGUMENT,
+                        parse_error({ErrorType::INVALID_ARGUMENT,
                                      "startup",
                                      "invalid option: -" + std::string(1, flag),
                                      {get_usage()}});
                         result.should_exit = true;
-                        result.exit_code =
-                            config::shell_dialect() == config::ShellDialect::Cjsh ? 1 : 2;
+                        result.exit_code = selected_dialect == config::ShellDialect::Cjsh ? 1 : 2;
                         return result;
                     }
                 }
@@ -308,13 +314,12 @@ ParseResult parse_arguments(int argc, char* argv[]) {
                 // its $0 and positional arguments, even if they look like options.
                 if (command_operand) {
                     if (optind >= argc) {
-                        print_error({ErrorType::INVALID_ARGUMENT,
+                        parse_error({ErrorType::INVALID_ARGUMENT,
                                      "startup",
                                      "option requires an argument: -c",
                                      {get_usage()}});
                         result.should_exit = true;
-                        result.exit_code =
-                            config::shell_dialect() == config::ShellDialect::Cjsh ? 1 : 2;
+                        result.exit_code = selected_dialect == config::ShellDialect::Cjsh ? 1 : 2;
                         return result;
                     }
                     config::execute_command = true;
@@ -356,7 +361,7 @@ ParseResult parse_arguments(int argc, char* argv[]) {
                 // retain the raw override here; cjsh.cpp normalizes it after HOME
                 // is initialized and before startup files can change directories.
                 if (optarg[0] == '\0') {
-                    print_error({ErrorType::INVALID_ARGUMENT,
+                    parse_error({ErrorType::INVALID_ARGUMENT,
                                  "startup",
                                  "--config-dir requires a nonempty directory",
                                  {get_usage()}});
@@ -370,20 +375,20 @@ ParseResult parse_arguments(int argc, char* argv[]) {
                 config::no_system_paths = true;
                 break;
             case kOptPosix:
-                config::set_shell_dialect(config::ShellDialect::Posix);
+                selected_dialect = config::ShellDialect::Posix;
                 break;
             case kOptDialect: {
                 auto dialect = config::parse_shell_dialect(optarg);
                 if (!dialect) {
-                    print_error({ErrorType::INVALID_ARGUMENT,
+                    parse_error({ErrorType::INVALID_ARGUMENT,
                                  "startup",
                                  "invalid dialect: " + std::string(optarg),
-                                 {"Use cjsh or posix"}});
+                                 {"Use cjsh, posix, sh, or bash"}});
                     result.should_exit = true;
                     result.exit_code = 2;
                     return result;
                 }
-                config::set_shell_dialect(*dialect);
+                selected_dialect = *dialect;
                 break;
             }
             case kOptVersion:
@@ -413,7 +418,7 @@ ParseResult parse_arguments(int argc, char* argv[]) {
                 config::completion_learning_enabled = false;
                 break;
             case kOptNoSmartCd:
-                config::smart_cd_enabled = false;
+                config::smart_cd_override = false;
                 break;
             case kOptNoScriptExtensionInterpreter:
                 config::script_extension_interpreter_enabled = false;
@@ -442,7 +447,7 @@ ParseResult parse_arguments(int argc, char* argv[]) {
                 break;
             case kOptSecure:
                 config::secure_mode = true;
-                config::smart_cd_enabled = false;
+                config::smart_cd_override = false;
                 config::completion_learning_enabled = false;
                 config::history_enabled = false;
                 config::history_expansion_enabled = false;
@@ -459,13 +464,13 @@ ParseResult parse_arguments(int argc, char* argv[]) {
                     (argument_index > 0 && argument_index < argc) ? argv[argument_index] : "";
                 const std::string message = c == ':' ? "option requires an argument: " + option
                                                      : "invalid option: " + option;
-                print_error({ErrorType::INVALID_ARGUMENT, "startup", message, {get_usage()}});
+                parse_error({ErrorType::INVALID_ARGUMENT, "startup", message, {get_usage()}});
                 result.exit_code = 1;
                 result.should_exit = true;
                 return result;
             }
             default:
-                print_error({ErrorType::INVALID_ARGUMENT,
+                parse_error({ErrorType::INVALID_ARGUMENT,
                              std::string(1, static_cast<char>(c)),
                              "Unrecognized option",
                              {"Check command line arguments"}});
@@ -518,9 +523,8 @@ ParseResult parse_arguments(int argc, char* argv[]) {
         config::interactive_mode = true;
     }
 
-    // validate deferred options against the final dialect, not the dialect in
-    // effect when each option was parsed. native-only requests must not reach
-    // startup merely because they preceded --posix or --dialect.
+    // Save the final startup settings before a dialect masks them.
+    config::set_shell_dialect(selected_dialect);
     if (config::is_posix_mode()) {
         for (const auto& [shopt, reusable] : result.option_queries) {
             (void)reusable;
@@ -534,17 +538,23 @@ ParseResult parse_arguments(int argc, char* argv[]) {
                 return result;
             }
         }
-        for (const auto& [name, enabled] : result.shell_options) {
-            (void)enabled;
-            if (parse_shopt_option(name) || name == "braceexpand" || name == "histexpand") {
-                print_error({ErrorType::INVALID_ARGUMENT,
-                             "startup",
-                             "option '" + name + "' is not available in POSIX mode",
-                             {}});
-                result.should_exit = true;
-                result.exit_code = 2;
-                break;
-            }
+    }
+    for (const auto& [name, enabled] : result.shell_options) {
+        (void)enabled;
+        const auto option = parse_shopt_option(name);
+        if ((config::is_posix_mode() &&
+             (option || name == "braceexpand" || name == "histexpand")) ||
+            (!config::is_bash_mode() && option &&
+             get_shell_option_descriptors()[static_cast<size_t>(*option)].bash_only)) {
+            print_error({ErrorType::INVALID_ARGUMENT,
+                         "startup",
+                         config::is_posix_mode()
+                             ? "option '" + name + "' is not available in POSIX mode"
+                             : "invalid shell option: " + name,
+                         {}});
+            result.should_exit = true;
+            result.exit_code = 2;
+            break;
         }
     }
 

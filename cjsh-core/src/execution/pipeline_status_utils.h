@@ -29,6 +29,10 @@
 #ifndef CJSH_CORE_SRC_EXECUTION_PIPELINE_STATUS_UTILS_H
 #define CJSH_CORE_SRC_EXECUTION_PIPELINE_STATUS_UTILS_H
 
+#include <optional>
+#include <string>
+#include <vector>
+
 class Exec;
 
 namespace pipeline_status_utils {
@@ -37,6 +41,18 @@ int last_status();
 void set_last_status_env(int status_code);
 
 void apply_execution_status_env(int status_code, Exec* executor);
+
+class ScopedStatus {
+   public:
+    ScopedStatus();
+    ~ScopedStatus();
+    void restore() const;
+
+   private:
+    int code = last_status();
+    std::optional<std::string> scalar;
+    std::vector<int> pipeline;
+};
 
 }  // namespace pipeline_status_utils
 

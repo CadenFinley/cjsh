@@ -300,13 +300,7 @@ std::string build_user_status_callback_message(Shell* shell, const std::string& 
 
     ScopedShellVariableRestore input_restore(kStatusCallbackInputVar);
     ScopedShellVariableRestore output_restore(kStatusCallbackOutputVar);
-    ScopedShellVariableRestore pipe_status_restore("PIPESTATUS");
-    struct StatusRestore {
-        int code = pipeline_status_utils::last_status();
-        ~StatusRestore() {
-            pipeline_status_utils::set_last_status_env(code);
-        }
-    } status_restore;
+    const pipeline_status_utils::ScopedStatus saved_status;
 
     (void)cjsh_env::set_shell_variable_value(kStatusCallbackInputVar, input);
     (void)cjsh_env::set_shell_variable_value(kStatusCallbackOutputVar, "");

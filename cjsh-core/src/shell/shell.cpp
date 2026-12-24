@@ -109,7 +109,10 @@ constexpr std::array<ShellOptionDescriptor, static_cast<size_t>(ShellOption::Cou
                                 {ShellOption::BraceExpand, 'B', "braceexpand"},
                                 {ShellOption::HistExpand, 'H', "histexpand"},
                                 {ShellOption::Autocd, 0, "autocd", true},
-                                {ShellOption::Errtrace, 'E', "errtrace"}}};
+                                {ShellOption::Errtrace, 'E', "errtrace"},
+                                {ShellOption::InheritErrexit, 0, "inherit_errexit", true, true},
+                                {ShellOption::Promptvars, 0, "promptvars", true, true},
+                                {ShellOption::Checkwinsize, 0, "checkwinsize", true, true}}};
 
 struct ErrexitSeverityDescriptor {
     ErrorSeverity severity;
@@ -962,12 +965,15 @@ bool Shell::get_dynamic_shell_option(ShellOption option) const {
     }
     if (!explicit_shell_options[to_index(option)]) {
         switch (option) {
+            case ShellOption::Promptvars:
+            case ShellOption::Checkwinsize:
+                return config::is_bash_mode();
             case ShellOption::Autocd:
-                return !config::is_posix_mode();
+                return config::shell_dialect() == config::ShellDialect::Cjsh;
             case ShellOption::ExpandAliases:
-                return true;
+                return !config::is_bash_mode() || config::interactive_mode;
             case ShellOption::Huponexit:
-                return config::interactive_mode;
+                return !config::is_bash_mode() && config::interactive_mode;
             case ShellOption::BraceExpand:
             case ShellOption::Hashall:
                 return !config::is_posix_mode();
@@ -1000,6 +1006,9 @@ std::string Shell::get_errexit_severity() const {
 bool Shell::should_abort_on_nonzero_exit(int exit_code) const {
     if (!is_errexit_enabled() || errexit_suppression_depth != 0) {
         return false;
+    }
+    if (config::is_bash_mode()) {
+        return true;
     }
 
     ErrorSeverity error_severity = ErrorSeverity::ERROR;  // default

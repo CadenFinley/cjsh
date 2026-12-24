@@ -103,7 +103,10 @@ bool colors_enabled = true;
 bool source_enabled = true;
 bool completions_enabled = true;
 bool completion_learning_enabled = true;
-bool smart_cd_enabled = true;
+std::optional<bool> smart_cd_override;
+bool smart_cd_enabled() {
+    return !is_posix_mode() && smart_cd_override.value_or(!is_bash_mode());
+}
 bool extglob_enabled = false;
 bool syntax_highlighting_enabled = true;
 bool show_version = false;

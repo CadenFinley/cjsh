@@ -87,6 +87,22 @@ int main() {
     pipeline_status_utils::apply_execution_status_env(0, &executor);
     check(cjsh_env::get_shell_variable_value("PIPESTATUS") == "0",
           "unset invalidates PIPESTATUS cache and recreates the variable");
+    executor.set_last_pipeline_statuses({7, 0});
+    pipeline_status_utils::apply_execution_status_env(0, &executor);
+    config::set_shell_dialect(config::ShellDialect::Bash);
+    check(cjsh_env::get_shell_variable_value("PIPESTATUS[1]") == "0",
+          "Bash exposes each pipeline status by index");
+    shell->register_hook(HookType::Precmd, "false");
+    shell->execute_hooks(HookType::Precmd);
+    shell->clear_hooks(HookType::Precmd);
+    check(pipeline_status_utils::last_status() == 0 &&
+              cjsh_env::get_shell_variable_value("PIPESTATUS[0]") == "7" &&
+              cjsh_env::get_shell_variable_value("PIPESTATUS[1]") == "0",
+          "hooks preserve the pipeline status array");
+    config::set_shell_dialect(config::ShellDialect::Cjsh);
+    check(cjsh_env::get_shell_variable_value("PIPESTATUS") == "7 0" &&
+              !cjsh_env::shell_variable_is_set("PIPESTATUS[1]"),
+          "native mode restores scalar PIPESTATUS after a hook");
     check(executor.execute_pipeline({}) == EX_USAGE, "an empty pipeline reports a usage error");
     check(executor.get_last_pipeline_statuses() == std::vector<int>{EX_USAGE},
           "the empty pipeline records its error status");

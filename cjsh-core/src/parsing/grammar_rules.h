@@ -35,11 +35,9 @@
 
 namespace syntax {
 
-// The grammar differences between the native and POSIX dialects. Keep each
-// dialect rule here. The parser reads these flags and does not check the dialect.
-// When the flag for an extension is off, the parser finds the extension and reports
-// that it is not available in POSIX mode.
+// The parser uses the same extension flags for syntax checks and execution.
 struct GrammarRules {
+    config::ShellDialect dialect = config::ShellDialect::Posix;
     bool double_bracket_test = false;        // [[ expression ]]
     bool function_keyword = false;           // function name { list; }
     bool arithmetic_command = false;         // (( expression )) and for (( ...; ...; ... ))

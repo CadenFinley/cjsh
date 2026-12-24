@@ -35,6 +35,7 @@
 #include <exception>
 #include <limits>
 #include <optional>
+#include <random>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -51,6 +52,7 @@
 #include "parser_utils.h"
 #include "readonly_command.h"
 #include "shell.h"
+#include "shell_dialect.h"
 #include "shell_env.h"
 
 namespace {
@@ -230,6 +232,23 @@ void VariableManager::set_environment_variable(const std::string& name, const st
         if (!global_nameref_variables.empty()) {
             (void)global_nameref_variables.erase(name);
         }
+    }
+}
+
+void VariableManager::set_pipeline_status_array(const std::vector<int>& statuses) {
+    // Internal status updates must never follow a user nameref.
+    static const std::string name = "PIPESTATUS";
+    global_nameref_variables.erase(name);
+    global_associative_array_variables.erase(name);
+    if (statuses.empty()) {
+        global_array_variables.erase(name);
+        remove_global_scalar_binding(name);
+        return;
+    }
+    auto& array = prepare_indexed_array(name, false, false);
+    long long index = 0;
+    for (int status : statuses) {
+        array.emplace(index++, std::to_string(status));
     }
 }
 
@@ -732,7 +751,7 @@ bool VariableManager::in_function_scope() const {
 
 VariableManager::ScalarLookupView VariableManager::find_plain_scalar_ptr(
     const std::string& name) const {
-    if (name == "LINENO" || has_any_nameref()) {
+    if (name == "LINENO" || (name == "RANDOM" && config::is_bash_mode()) || has_any_nameref()) {
         return {};
     }
     for (size_t depth = local_variable_stack.size(); depth > 0; --depth) {
@@ -891,7 +910,8 @@ VariableManager::VariableLookup VariableManager::lookup_variable(const std::stri
         return {include_value ? std::to_string(ActiveLineScope::current_line()) : std::string{},
                 true};
     }
-    if (!has_any_nameref() && is_valid_identifier(name)) {
+    if (!has_any_nameref() && is_valid_identifier(name) &&
+        !(name == "RANDOM" && config::is_bash_mode())) {
         for (size_t depth = local_variable_stack.size(); depth > 0; --depth) {
             const size_t frame = depth - 1;
             const auto& scalars = local_variable_stack[frame];
@@ -1642,6 +1662,13 @@ VariableManager::VariableLookup VariableManager::lookup_global_scalar(const std:
     }
     // Raw getenv here: variable manager mirrors process env.
     const char* value = cjsh_env::process_env_may_have(name) ? getenv(name.c_str()) : nullptr;
+    if (!value && name == "RANDOM" && config::is_bash_mode()) {
+        if (!include_value) {
+            return {{}, true};
+        }
+        static thread_local std::random_device random;
+        return {std::to_string(random() & 32767U), true};
+    }
     return {include_value && value != nullptr ? value : "", value != nullptr};
 }
 
@@ -1745,14 +1772,12 @@ std::string VariableManager::resolve_nameref_reference(const std::string& refere
                     index = index.substr(1, index.size() - 2);
                 }
                 if (index.size() < 2 || index.front() != '\'' || index.back() != '\'') {
-                    target =
-                        name + '[' +
-                        cjsh_env::quote_shell_value(interpreter->expand_nameref_subscript(index)) +
-                        ']';
+                    target = name + '[' +
+                             cjsh_env::quote_shell_value(interpreter->expand_substitutions(index)) +
+                             ']';
                 }
             } else {
-                const std::string suffix =
-                    interpreter->expand_nameref_subscript(target.substr(open));
+                const std::string suffix = interpreter->expand_substitutions(target.substr(open));
                 target.resize(open);
                 target += suffix;
             }

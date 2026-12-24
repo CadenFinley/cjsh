@@ -32,6 +32,7 @@
 #include "interpreter.h"
 #include "pattern_matcher.h"
 #include "shell.h"
+#include "shell_dialect.h"
 #include "shell_env.h"
 #include "test_expression_utils.h"
 
@@ -69,6 +70,13 @@ int evaluate_expression(const std::vector<std::string>& tokens) {
         const std::string& op = tokens[0];
         const std::string& arg = tokens[1];
 
+        if (op == "-o" && config::is_bash_mode()) {
+            if (arg == "history") {
+                return config::interactive_mode && config::history_enabled ? 0 : 1;
+            }
+            const auto option = parse_shell_option(arg);
+            return option && shell && shell->get_shell_option(*option) ? 0 : 1;
+        }
         if (op == "-v") {
             return cjsh_env::shell_variable_is_set(arg) ? 0 : 1;
         }
@@ -118,6 +126,10 @@ int evaluate_expression(const std::vector<std::string>& tokens) {
                 }
             } regex;
             if (regcomp(&regex.value, arg2.c_str(), REG_EXTENDED) != 0) {
+                if (config::is_bash_mode()) {
+                    print_error(
+                        {ErrorType::INVALID_ARGUMENT, "[[", "invalid regular expression", {}});
+                }
                 return 2;
             }
             regex.compiled = true;

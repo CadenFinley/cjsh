@@ -45,6 +45,7 @@
 
 #include "grammar_rules.h"
 #include "parser_utils.h"
+#include "shell_dialect.h"
 #include "syntax_tree.h"
 
 namespace syntax {
@@ -308,6 +309,9 @@ void Parser::fail(const std::string& message, size_t offset) const {
 }
 
 void Parser::not_available(const std::string& what, size_t offset) const {
+    if (rules_.dialect == config::ShellDialect::Bash) {
+        fail("Bash mode does not support " + what, offset);
+    }
     fail(what + " is not available in POSIX mode", offset);
 }
 

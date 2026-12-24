@@ -36,6 +36,9 @@
 #include <vector>
 
 #include "exec.h"
+#include "interpreter.h"
+#include "shell.h"
+#include "shell_dialect.h"
 #include "shell_env.h"
 
 namespace {
@@ -78,6 +81,35 @@ void set_last_status_env(int status_code) {
     current_status = status_code;
 }
 
+ScopedStatus::ScopedStatus() {
+    if (!cjsh_env::shell_variable_is_set("PIPESTATUS")) {
+        return;
+    }
+    if (shell && shell->executor) {
+        pipeline = shell->executor->get_last_pipeline_statuses();
+    }
+    scalar = config::is_bash_mode() ? build_status_string(pipeline)
+                                    : cjsh_env::get_shell_variable_value("PIPESTATUS");
+}
+
+ScopedStatus::~ScopedStatus() {
+    restore();
+}
+
+void ScopedStatus::restore() const {
+    set_last_status_env(code);
+    if (shell && shell->executor && !pipeline.empty()) {
+        shell->executor->set_last_pipeline_statuses(pipeline);
+    }
+    if (config::is_bash_mode() && shell && shell->get_interpreter()) {
+        shell->get_interpreter()->get_variable_manager().set_pipeline_status_array(pipeline);
+    } else if (scalar) {
+        (void)cjsh_env::set_shell_variable_value("PIPESTATUS", *scalar);
+    } else {
+        (void)cjsh_env::unset_shell_variable_value("PIPESTATUS");
+    }
+}
+
 void apply_execution_status_env(int status_code, Exec* executor) {
     set_last_status_env(status_code);
     static const std::string pipestatus_name = "PIPESTATUS";
@@ -85,6 +117,17 @@ void apply_execution_status_env(int status_code, Exec* executor) {
     static std::uint64_t cached_seq = 0;
     static std::uint64_t cached_epoch = 0;
     static std::string* cached_slot = nullptr;
+
+    if (config::is_bash_mode() && shell && shell->get_interpreter()) {
+        cached_slot = nullptr;
+        auto& variables = shell->get_interpreter()->get_variable_manager();
+        if (executor) {
+            variables.set_pipeline_status_array(executor->get_last_pipeline_statuses());
+        } else {
+            variables.set_pipeline_status_array({});
+        }
+        return;
+    }
 
     if (!executor || executor->get_last_pipeline_statuses().empty()) {
         cached_executor = nullptr;
