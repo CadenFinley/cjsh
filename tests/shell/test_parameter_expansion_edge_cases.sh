@@ -214,6 +214,37 @@ else
     fail_test "native tilde expansion produced '$OUT'"
 fi
 
+# Length and substring expansions count characters. ASCII runs take a fast path,
+# so check each byte class: ASCII, UTF-8, ESC, invalid bytes, and the C locale.
+utf8_locale=$(locale -a | awk 'tolower($0) ~ /^(en_us|c)\.utf-?8$/ { print; exit }')
+expect_locale_output() {
+    name=$1
+    actual=$(LC_ALL=$2 "$CJSH_PATH" --no-config -c "$3")
+    if [ "$?" -eq 0 ] && [ "$actual" = "$4" ]; then
+        pass_test "$name"
+    else
+        fail_test "$name (expected '$4', got '$actual')"
+    fi
+}
+index_script='printf "%s|" "${#s}" "${s:1:4}" "${s: -3}" "${s:7}" "${s:8:5}" "${s:13}"'
+expect_locale_output "character index expansions on ASCII" "${utf8_locale:-C.UTF-8}" \
+    "s=abcdefghijklmn; $index_script" '14|bcde|lmn|hijklmn|ijklm|n|'
+expect_locale_output "character index expansions on UTF-8" "${utf8_locale:-C.UTF-8}" \
+    "s='héllo wörld ✓'; $index_script" '13|éllo|d ✓|örld ✓|rld ✓||'
+expect_locale_output "character index expansions on bytes of the C locale" C \
+    "s='héllo wörld'; $index_script" '13|éll|rld|wörld|örld||'
+expect_locale_output "character index expansions count ESC as one character" \
+    "${utf8_locale:-C.UTF-8}" "s=\$(printf 'a\\033[1m\\303\\251\\033bcdefgh'); $index_script" \
+    "$(printf '14|\033[1m|fgh|bcdefgh|cdefg|h|')"
+expect_locale_output "character index expansions count each invalid byte as one character" \
+    "${utf8_locale:-C.UTF-8}" "s=\$(printf 'ab\\377cdefg\\303hijk\\303'); $index_script" \
+    "$(printf '14|b\377cd|jk\303|g\303hijk\303|\303hijk|\303|')"
+# ASCII runs of 16 bytes or more take the block check. End such runs with UTF-8 and ESC.
+expect_locale_output "character index expansions on long ASCII runs" "${utf8_locale:-C.UTF-8}" \
+    "s=\$(printf 'abcdefghijklmnopqrstuvwxyz\\303\\2510123456789ABCDEFGHIJ\\033XYZ')
+printf '%s|' \"\${#s}\" \"\${s:24:4}\" \"\${s:46:3}\" \"\${s: -3}\" \"\${s:27}\"" \
+    "$(printf '51|yz\303\2510|J\033X|XYZ|0123456789ABCDEFGHIJ\033XYZ|')"
+
 echo ""
 echo "Parameter Expansion Edge Cases Summary:"
 echo "Passed: $TESTS_PASSED"

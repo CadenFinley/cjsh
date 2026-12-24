@@ -966,9 +966,12 @@ bool ParameterExpansionEvaluator::try_evaluate_substring(const std::string& para
         std::mbstate_t state{};
         size_t byte_offset = 0;
         const auto advance = [&](long count) {
-            for (long i = 0; i < count && byte_offset < var_value.size(); ++i) {
-                byte_offset += string_utils::character_length(
-                    std::string_view(var_value).substr(byte_offset), state);
+            while (count > 0 && byte_offset < var_value.size()) {
+                const std::string_view rest = std::string_view(var_value).substr(byte_offset);
+                const size_t run = string_utils::single_byte_run(
+                    rest.substr(0, static_cast<size_t>(count)), state);
+                byte_offset += run > 0 ? run : string_utils::character_length(rest, state);
+                count -= run > 0 ? static_cast<long>(run) : 1;
             }
             return byte_offset;
         };
