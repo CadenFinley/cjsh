@@ -543,6 +543,11 @@ if(Python3_Interpreter_FOUND)
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/core/test_terminal_recovery.py"
                 $<TARGET_FILE:cjsh>
     )
+    cjsh_add_test(
+        NAME substitution_terminal_tests
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/core/test_substitution_terminal.py"
+                $<TARGET_FILE:cjsh>
+    )
     # Without CTestCostData.txt (as on CI), CTest runs tests in declaration order.
     # COST starts the slowest suites first so they do not run alone at the end.
     # Values are approximate CI seconds. Local cost data takes priority.

@@ -74,6 +74,7 @@
 #include "pipeline_status_utils.h"
 #include "read_command.h"
 #include "readonly_command.h"
+#include "script_dispatch.h"
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
@@ -3560,9 +3561,10 @@ bool inline_safe_quoted_text(std::string_view text) {
 
 }  // namespace
 
-// shortcut: only literal words, quoted "$name", and simple unquoted $name without IFS or glob
-// bytes, for echo and printf with at most 200 bytes of arguments. Widen it only with a test that
-// compares it to the forked path.
+// Run echo or printf in the shell when a fork cannot change the result. This path accepts only
+// literal words, quoted "$name", and simple unquoted $name without IFS or glob bytes, with at
+// most 200 bytes of arguments. All other bodies use the forked path. Widen this path only with a
+// test that compares it to the forked path.
 bool ShellScriptInterpreter::try_inline_substitution(const syntax::List& body,
                                                      std::string_view source, std::string& output,
                                                      int& status) {
@@ -3740,6 +3742,256 @@ bool ShellScriptInterpreter::try_inline_substitution(const syntax::List& body,
         }
     }
     auto captured = exec_utils::run_builtin_with_stdout_capture(args);
+    if (!captured) {
+        return false;
+    }
+    output = std::move(captured->output);
+    status = captured->exit_code;
+    return true;
+}
+
+bool ShellScriptInterpreter::try_spawn_substitution(const syntax::List& body,
+                                                    std::string_view source, std::string& output,
+                                                    int& status) {
+    if (body.items.size() != 1 || shell->get_shell_option(ShellOption::Xtrace) ||
+        shell->get_shell_option(ShellOption::Noexec)) {
+        return false;
+    }
+    const auto& item = body.items.front();
+    if (item.background || item.and_or.pipelines.size() != 1) {
+        return false;
+    }
+    const auto& pipeline = item.and_or.pipelines.front();
+    if (pipeline.negated || pipeline.timed || pipeline.commands.size() != 1 ||
+        pipeline.auto_background != syntax::AutoBackground::None) {
+        return false;
+    }
+    const auto& command = pipeline.commands.front();
+    if (command.kind != syntax::CommandKind::Simple || !command.assignments.empty() ||
+        command.words.empty()) {
+        return false;
+    }
+    if (config::is_posix_mode() && !skip_validation_mode &&
+        (posix_tree_issue(body, source, false).has_value() ||
+         posix_pipeline_issue(pipeline, source, true, true).has_value())) {
+        return false;
+    }
+
+    // Without job control and without a terminal, a forked worker stays in the group of the
+    // shell and relays signals to a group that holds the command and its descendants. A spawned
+    // command cannot be in both groups, so only the forked path is correct there.
+    if (!shell->get_shell_option(ShellOption::Monitor) &&
+        !SignalHandler::has_controlling_terminal()) {
+        return false;
+    }
+
+    const bool nounset = shell->get_shell_option(ShellOption::Nounset);
+    const auto expand_simple_param = [&](const syntax::WordPart& part, bool quoted,
+                                         std::string& value) -> bool {
+        std::string_view name;
+        if (!extract_plain_param_name(part, source, name) || name == "_" ||
+            is_bash_dynamic_variable(name)) {
+            return false;
+        }
+        const std::string var_name(name);
+        const auto lookup = variable_manager.find_plain_scalar_ptr(var_name);
+        if (!lookup.resolved) {
+            return false;
+        }
+        if (lookup.value == nullptr) {
+            if (nounset || !quoted) {
+                return false;
+            }
+            value.clear();
+            return true;
+        }
+        value = *lookup.value;
+        return true;
+    };
+
+    std::string ifs_storage;
+    std::optional<std::string_view> ifs;
+    const auto expand_pure_word = [&](const syntax::Word& word, bool split_and_glob,
+                                      std::string& out) -> bool {
+        if (word.parts.empty()) {
+            return false;
+        }
+        out.clear();
+        for (size_t part_idx = 0; part_idx < word.parts.size(); ++part_idx) {
+            const auto& part = word.parts[part_idx];
+            if (!part.generated_text().empty()) {
+                return false;
+            }
+            const std::string_view raw =
+                source.substr(part.span.begin, part.span.end - part.span.begin);
+            switch (part.kind) {
+                case syntax::WordPartKind::Literal:
+                    if (part_idx == 0 && !raw.empty() && raw.front() == '~') {
+                        return false;
+                    }
+                    if (split_and_glob && raw.find_first_of("*?[{}") != std::string_view::npos) {
+                        return false;
+                    }
+                    out.append(raw);
+                    break;
+                case syntax::WordPartKind::Escape:
+                    if (raw.size() == 2 && raw[1] != '\n') {
+                        out.push_back(raw[1]);
+                    }
+                    break;
+                case syntax::WordPartKind::SingleQuoted:
+                    if (raw.size() < 2 || raw.front() != '\'' || raw.back() != '\'') {
+                        return false;
+                    }
+                    out.append(raw.substr(1, raw.size() - 2));
+                    break;
+                case syntax::WordPartKind::Parameter: {
+                    if (!part.parts().empty()) {
+                        return false;
+                    }
+                    std::string value;
+                    if (!expand_simple_param(part, !split_and_glob, value)) {
+                        return false;
+                    }
+                    if (split_and_glob) {
+                        if (value.empty()) {
+                            return false;
+                        }
+                        if (!ifs) {
+                            ifs = cjsh_env::get_ifs_delimiters_view(ifs_storage);
+                        }
+                        if (!ifs->empty() && value.find_first_of(*ifs) != std::string::npos) {
+                            return false;
+                        }
+                        if (value.find_first_of("*?[\\(") != std::string::npos) {
+                            return false;
+                        }
+                    }
+                    out.append(value);
+                    break;
+                }
+                case syntax::WordPartKind::DoubleQuoted: {
+                    if (raw.size() < 2 || raw.front() != '"' || raw.back() != '"') {
+                        return false;
+                    }
+                    size_t pos = part.span.begin + 1;
+                    const size_t end = part.span.end - 1;
+                    for (const auto& child : part.parts()) {
+                        if (child.kind != syntax::WordPartKind::Parameter ||
+                            !child.parts().empty() || child.span.begin < pos ||
+                            child.span.end > end) {
+                            return false;
+                        }
+                        const std::string_view gap = source.substr(pos, child.span.begin - pos);
+                        if (!inline_safe_quoted_text(gap)) {
+                            return false;
+                        }
+                        out.append(gap);
+                        std::string value;
+                        if (!expand_simple_param(child, true, value)) {
+                            return false;
+                        }
+                        out.append(value);
+                        pos = child.span.end;
+                    }
+                    const std::string_view tail = source.substr(pos, end - pos);
+                    if (!inline_safe_quoted_text(tail)) {
+                        return false;
+                    }
+                    out.append(tail);
+                    break;
+                }
+                default:
+                    return false;
+            }
+        }
+        return true;
+    };
+
+    std::vector<std::string> args;
+    args.reserve(command.words.size());
+    for (const auto& word : command.words) {
+        std::string expanded;
+        if (!expand_pure_word(word, true, expanded)) {
+            return false;
+        }
+        args.push_back(std::move(expanded));
+    }
+    if (args.empty() || args.front().empty()) {
+        return false;
+    }
+
+    const std::string& name = args.front();
+    if (shell->get_aliases().count(name) != 0 || has_function(name)) {
+        return false;
+    }
+    Built_ins* builtins = shell->get_builtins();
+    if (builtins != nullptr && builtins->is_builtin_or_runtime_command(name) != 0) {
+        return false;
+    }
+    if (should_interpret_as_cjsh_script(name)) {
+        return false;
+    }
+
+    Command prepared_redirs;
+    for (const auto& redirect : command.redirections) {
+        if (redirect.here_document || !redirect.fd_variable.empty() || redirect.op == "<<<") {
+            return false;
+        }
+        std::string value;
+        if (!expand_pure_word(redirect.target, false, value)) {
+            return false;
+        }
+        CommandRedirectionType type = CommandRedirectionType::Output;
+        try {
+            type = tree_redirection_type(redirect);
+        } catch (...) {
+            return false;
+        }
+        int fd = redirect.fd;
+        int target = -1;
+        if (type == CommandRedirectionType::Duplicate) {
+            if (fd < 0) {
+                fd = redirect.op == ">&" ? STDOUT_FILENO : STDIN_FILENO;
+            }
+            const bool move = value.size() > 1 && value.back() == '-';
+            const auto number = std::string_view(value).substr(0, value.size() - (move ? 1 : 0));
+            const bool digits =
+                !number.empty() && number.find_first_not_of("0123456789") == std::string_view::npos;
+            if (value == "-") {
+                type = CommandRedirectionType::Close;
+            } else if (digits && numeric_utils::parse_int_strict(number, target)) {
+                if (move) {
+                    if (target != fd) {
+                        prepared_redirs.add_redirection(type, "", fd, target);
+                    }
+                    prepared_redirs.add_redirection(CommandRedirectionType::Close, "", target);
+                    continue;
+                }
+            } else if (!digits && redirect.op == ">&" && redirect.fd == -1 &&
+                       !config::is_posix_mode()) {
+                type = CommandRedirectionType::BothOutput;
+            } else {
+                return false;
+            }
+        } else if (type == CommandRedirectionType::ReadWrite && fd < 0) {
+            fd = STDIN_FILENO;
+        }
+        prepared_redirs.add_redirection(type, std::move(value), fd, target);
+        if (redirect.op == "&>>") {
+            prepared_redirs.add_redirection(CommandRedirectionType::Duplicate, "", STDERR_FILENO,
+                                            STDOUT_FILENO);
+        }
+    }
+
+    const std::string exec_path = cjsh_filesystem::resolve_executable_readonly(name);
+    if (exec_path.empty() ||
+        script_dispatch::build_extension_interpreter_args(args, exec_path.c_str()).has_value()) {
+        return false;
+    }
+
+    auto captured = exec_utils::spawn_external_with_stdout_capture(
+        args, exec_path, prepared_redirs.redirection_order);
     if (!captured) {
         return false;
     }
@@ -3933,11 +4185,10 @@ bool ShellScriptInterpreter::expand_value_part(const syntax::WordPart& part,
             const size_t body_begin = backquote ? 0 : part.span.begin;
             const size_t active_line = ActiveLineScope::line_at(source, part.span.begin);
             exec_utils::CommandOutput captured{"", -1, false, ""};
-            // shortcut: no direct spawn of a single external command. Commit 9b5c3ffd had one, but
-            // nothing signaled its descendants when SIGTERM or SIGHUP ended the shell. Restore it
-            // from that commit with a signal relay.
-            if (!backquote && try_inline_substitution(*substitution->body, body_source,
-                                                      captured.output, captured.exit_code)) {
+            if (!backquote && (try_inline_substitution(*substitution->body, body_source,
+                                                       captured.output, captured.exit_code) ||
+                               try_spawn_substitution(*substitution->body, body_source,
+                                                      captured.output, captured.exit_code))) {
                 captured.success = true;
             } else {
                 captured = exec_utils::execute_with_stdout_capture(

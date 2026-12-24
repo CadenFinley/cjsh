@@ -90,15 +90,23 @@ namespace {
 // from the capture child has another pid, so the check does not apply to it.
 pid_t g_capture_parent = 0;
 
-pid_t wait_for_substitution(pid_t pid, int* status) {
+// A child that shares the group of the shell gets a pending exit signal one time. The shell
+// then waits a short time and leaves a child that ignores the signal, as a forked worker does.
+pid_t wait_for_substitution(pid_t pid, int* status, bool owns_group = true) {
     ForegroundWait foreground_wait;
     SignalMask mask({SIGCHLD, SIGHUP, SIGTERM});
     int forwarded = 0;
     long wait_ns = 100'000;
+    std::optional<std::chrono::steady_clock::time_point> give_up;
     for (;;) {
         if (const int signum = SignalHandler::pending_exit_signal();
             signum && signum != forwarded) {
-            signal_substitutions({pid}, signum);
+            if (owns_group) {
+                signal_substitutions({pid}, signum);
+            } else {
+                (void)kill(pid, signum);
+                give_up = std::chrono::steady_clock::now() + std::chrono::milliseconds(100);
+            }
             forwarded = signum;
         }
         const pid_t waited = waitpid(pid, status, WNOHANG);
@@ -108,6 +116,9 @@ pid_t wait_for_substitution(pid_t pid, int* status) {
         }
         if (waited < 0 && errno != EINTR) {
             return waited;
+        }
+        if (give_up && std::chrono::steady_clock::now() >= *give_up) {
+            return -1;
         }
         // Unblock signals atomically with the wait. A child can close stdout before it exits.
         // Some forked shells use the default SIGCHLD disposition and need the timeout.
@@ -546,7 +557,7 @@ std::optional<CommandOutput> spawn_external_with_stdout_capture(
     cjsh_filesystem::safe_close(pipefd[0]);
 
     int status = 0;
-    if (wait_for_substitution(pid, &status) == -1) {
+    if (wait_for_substitution(pid, &status, private_group) == -1) {
         return result;
     }
     result.exit_code = extract_exit_code(status);

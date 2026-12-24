@@ -253,6 +253,8 @@ class ShellScriptInterpreter {
                                  std::string& output, int& status);
     // Spawn a simple external $(cmd ...) directly with posix_spawn and stdout capture.
     // Returns false without running the command when the forked shell path is required.
+    bool try_spawn_substitution(const syntax::List& body, std::string_view source,
+                                std::string& output, int& status);
     // Expand word parts after begin without field splitting or pathname expansion.
     // Return false when the tree does not support a part.
     std::string expand_match_word(const syntax::Word& word, std::string_view source, bool pattern,

@@ -101,6 +101,7 @@ class SignalHandler {
     static bool has_pending_termination_signal();
     static int pending_exit_signal();
     static void prepare_substitution_child();
+    static bool has_controlling_terminal();
     static pid_t fork_substitution_member(bool background = false);
 #if defined(__APPLE__) || defined(__linux__)
     static sigset_t child_default_signals();

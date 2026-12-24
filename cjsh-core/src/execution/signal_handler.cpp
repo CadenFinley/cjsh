@@ -735,18 +735,23 @@ bool SignalHandler::owns_substitution_group() {
            getpgrp() != substitution_owner;
 }
 
+bool SignalHandler::has_controlling_terminal() {
+    const int tty = open("/dev/tty", O_RDONLY | O_NOCTTY | O_CLOEXEC);
+    if (tty < 0) {
+        return false;
+    }
+    (void)close(tty);
+    return true;
+}
+
 pid_t SignalHandler::fork_substitution_member(bool background) {
     read_command_flush_buffer();
     if (!owns_substitution_group()) {
         return fork();
     }
     // Keep foreground commands with other readers of the controlling terminal.
-    if (!background) {
-        const int tty = open("/dev/tty", O_RDONLY | O_NOCTTY | O_CLOEXEC);
-        if (tty >= 0) {
-            (void)close(tty);
-            return fork();
-        }
+    if (!background && has_controlling_terminal()) {
+        return fork();
     }
     const pid_t original_group = getpgrp();
     SignalMask mask({SIGINT, SIGQUIT, SIGHUP, SIGTERM});

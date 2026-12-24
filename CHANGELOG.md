@@ -51,6 +51,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Start side-effect-free external pipeline stages with `posix_spawn` in non-interactive shells to reduce pipeline overhead.
 
 - Run small `$(echo ...)` and `$(printf ...)` substitutions in the shell process instead of a forked child. Backquote substitutions still fork.
+- Start one external command in `$(...)` without a fork of the shell when the shell has job control or a controlling terminal. Without both, the shell still forks. Backquote substitutions still fork.
 - Run a background or pipeline `( ... )` stage in its own forked child. It no longer forks a second time.
 - Load only the `LC_CTYPE`, `LC_COLLATE`, `LC_NUMERIC`, and `LC_TIME` locale categories at startup.
 - Match ASCII text against `case` and other patterns without `fnmatch` in a UTF-8 locale when the pattern has no bracket expression.
