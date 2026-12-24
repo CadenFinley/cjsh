@@ -127,6 +127,7 @@ def main():
         native(dialect + " -C", 'echo one > artifact; echo two > artifact; cat artifact', "one\n", flags=(*flags, "-C"))
         native(dialect + " -v", 'echo yes', "yes\n", flags=(*flags, "-v"))
         native(dialect + " -h", 'echo yes', "yes\n", flags=(*flags, "-h"))
+        native(dialect + " +i cancels -i", 'case $- in *i*) exit 1;; esac', "", flags=(*flags, "-i", "+i"))
     native("invocation shopt", 'shopt -q globstar', "", flags=("-O", "globstar"))
     native("command payload is data", 'printf "%s\\n" --bash', "--bash\n")
     for dialect in dialects:

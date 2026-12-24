@@ -34,6 +34,9 @@ is the source of truth for the extensions that are intentionally supported.
 
 ## Current support
 
+`+i` cancels an earlier `-i` at startup. The shell then detects interactive mode from its input and error streams.
+All dialects enable `hashall` by default. Use `set +h` to disable automatic command caching.
+
 | Area | Status | CJSH behavior |
 | --- | --- | --- |
 | Portable shell syntax | Broad support | Functions, pipelines, redirections, substitutions, control flow, traps, job control, and the standard parameter operators are covered by the shell test suite. `--posix` disables or rejects CJSH extensions where practical. |

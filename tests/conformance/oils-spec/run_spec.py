@@ -26,11 +26,7 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-"""Run Oils spec files against several shells with one rule for all shells.
-
-Use the default expectations from each spec. Native cjsh and GNU Bash 5.3
-match the annotated dash output for four cases that unset local names.
-"""
+"""Run Oils specs with the dialect expectations in tests/README.md."""
 import concurrent.futures as cf
 import json
 import os
@@ -83,8 +79,16 @@ def parse(path):
             state = 'meta'
             if key in ('STDOUT', 'STDERR'):
                 buf, buf_key = [], key.lower() if qual is None else None
-                if key == 'STDOUT' and qual == 'OK' and 'dash' in shells.split('/'):
-                    buf_key = 'dash_stdout'
+                if key == 'STDOUT' and qual == 'OK':
+                    for shell in ('dash', 'bash'):
+                        if shell in shells.split('/'):
+                            buf_key = shell + '_stdout'
+                            break
+            elif qual == 'OK' and 'dash' in shells.split('/'):
+                if key == 'stdout-json':
+                    cur['dash_stdout'] = json.loads(val)
+                elif key == 'status':
+                    cur['dash_status'] = int(val)
             elif qual is None:
                 if key in ('stdout', 'stderr'):
                     cur[key] = val + '\n'
@@ -113,8 +117,19 @@ def run_case(sh_label, argv, case, idx, spec, tmp_root, home, path_env):
     }
     code = case['code']
     expected_stdout = case.get('stdout')
-    if sh_label in ('cjsh', 'cjsh_bash') and (spec, case['line']) in LOCAL_UNSET_CASES:
-        expected_stdout = case['dash_stdout']
+    expected_status = case.get('status', 0)
+    if sh_label in ('cjsh', 'cjsh_bash'):
+        if (spec, case['line']) in LOCAL_UNSET_CASES:
+            expected_stdout = case['dash_stdout']
+        elif (spec, case['line']) == ('builtin-vars', 56):
+            expected_stdout = case['bash_stdout']
+    elif sh_label == 'cjsh_posix':
+        if spec == 'empty-bodies' and case['line'] in (3, 17):
+            expected_stdout = case['dash_stdout']
+            expected_status = case['dash_status']
+        elif (spec, case['line']) == ('sh-options', 15):
+            # cjsh enables hashall by default, including in POSIX mode.
+            expected_stdout = 'h' + expected_stdout
     if spec == 'builtin-type-bash' and 'touch /tmp/{mv,tar,grep}\n' in code:
         # Both type cases need three executables. POSIX shells keep the fixture braces literal.
         code = code.replace('/tmp/{mv,tar,grep}', '"$TMP/mv" "$TMP/tar" "$TMP/grep"')
@@ -138,7 +153,7 @@ def run_case(sh_label, argv, case, idx, spec, tmp_root, home, path_env):
         ok = False
     if 'stderr' in case and err != case['stderr']:
         ok = False
-    if status != case.get('status', 0):
+    if status != expected_status:
         ok = False
     if status < 0:
         return 'CRASH', {'status': status, 'stdout': out[-300:], 'stderr': err[-300:]}

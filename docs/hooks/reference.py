@@ -21,7 +21,7 @@ def on_config(config):
     config.extra["release_anchor"] = slugify(f"{version} - {date}", "-")
 
 
-def builtin_help():
+def builtin_help(builtins):
     # C++ and Python both join adjacent string literals in these help arrays.
     quoted = r'"(?:[^"\\]|\\.)*"'
     array = re.compile(r'\{\s*("Usage: (?:[^"\\]|\\.)*"(?:[\s,]*' + quoted + r')+,?)\s*\}')
@@ -33,11 +33,21 @@ def builtin_help():
         # The two abbreviation handlers share a file and accept long aliases.
         names = ["abbr", "unabbr"] if path.stem == "alias_abbr_commands" else [path.stem.removesuffix("_command")]
         for name in names:
-            source = source.replace('" + command_name + "', name, 1)
+            source = source.replace('"Usage: " + command_name + "', '"Usage: ' + name, 1)
         for literals in array.findall(source):
             lines = ast.literal_eval("(" + literals + ")")
             name = lines[0].split()[1]
             help_text.setdefault(name, "\n".join(lines))
+
+    # The help command also prints usage for shell syntax such as [[.
+    source = (BUILTINS / "help_command.cpp").read_text()
+    for literals in re.findall(r'std::cout\s*<<\s*((?:' + quoted + r'\s*)+);', source):
+        usage = ast.literal_eval("(" + literals + ")").rstrip("\n")
+        if not usage.startswith("Usage: "):
+            continue
+        name = usage.split()[1]
+        if name in builtins:
+            help_text.setdefault(name, usage)
 
     for alias, name in {".": "source", "bye": "exit", "quit": "exit", "typeset": "declare",
                         "abbreviate": "abbr", "unabbreviate": "unabbr"}.items():
@@ -97,7 +107,7 @@ def on_page_markdown(markdown, page, **kwargs):
     if len(set(names)) != int(registry[1]):
         raise ValueError("Check the builtin count and names.")
     examples = yaml.safe_load(Path(__file__).with_name("builtin-examples.yml").read_text())
-    help_text = builtin_help()
+    help_text = builtin_help(names)
     if set(names) != examples.keys() or set(names) != help_text.keys():
         raise ValueError(f"Check builtin examples {set(names) ^ examples.keys()} and help {set(names) ^ help_text.keys()}.")
     parts = [markdown]

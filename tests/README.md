@@ -280,6 +280,12 @@ Native cjsh and GNU Bash 5.3 keep an unset name local until its declaring functi
 Both dialects use the annotated dash output for `assign#281`, `assign#373`, `assign#397`, and `builtin-vars#378`.
 GNU Bash 5.3.20 matches that output in all four cases. The default Oils expectations differ.
 
+Native and Bash modes use the annotated Bash output for `builtin-vars#56`.
+`export -n foo=new` assigns the value and removes the export attribute.
+POSIX mode uses the annotated dash output and status for `empty-bodies#3` and `empty-bodies#17`.
+It rejects empty `do` and `then` bodies with status 2.
+For `sh-options#15`, POSIX mode expects `hu` because cjsh enables `hashall` by default and the case enables `nounset`.
+
 Run `tests/conformance/update_baseline.sh <build-dir> <oils-dir>` to update only the Bash pass list.
 The `bash.differential` suite returns 77 if `CJSH_BASH_REFERENCE` does not name a GNU Bash 5.3 executable.
 The `bash.hooks` suite tests prompt functions and hook arrays without external plugins.

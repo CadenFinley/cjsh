@@ -292,7 +292,9 @@ ParseResult parse_arguments(int argc, char* argv[]) {
                             return result;
                         }
                         break;
-                    } else if (flag == 's' || flag == 'i' || flag == 'l') {
+                    } else if (flag == 'i') {
+                        config::force_interactive = enable;
+                    } else if (flag == 's' || flag == 'l') {
                         if (!enable) {
                             parse_error({ErrorType::INVALID_ARGUMENT,
                                          "startup",
@@ -305,8 +307,6 @@ ParseResult parse_arguments(int argc, char* argv[]) {
                         }
                         if (flag == 's') {
                             read_stdin = true;
-                        } else if (flag == 'i') {
-                            config::force_interactive = true;
                         } else {
                             config::login_mode = true;
                         }
