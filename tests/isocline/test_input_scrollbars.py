@@ -84,6 +84,9 @@ def check_scrollbars(binary: str) -> None:
         startup = [("wait_until", initial_viewport_ready)]
         if suffix.endswith(("_mouse", "_smart")):
             startup.append(("wait", b"\x1b[?1000h"))
+            # The editor queries the cursor position when it is idle. It ignores wheel
+            # input until it has the reply, so let the query finish before the first input.
+            startup.append(("idle", 0.05))
         return pty_tests.run_resize_case(
             binary, "input_scrollbar_" + suffix,
             startup + actions, initial_rows=rows, initial_cols=cols,

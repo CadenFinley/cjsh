@@ -84,10 +84,13 @@ def main():
         write_new = args[i + 1]
         del args[i:i + 2]
     incomplete = 0
+    details = {}
     if args[0] == 'oils':
         _, results, label, baseline = args
         with open(results) as stream:
             cases = json.load(stream)
+        details = {'%s#%d\t%s' % (case['spec'], case['line'], case['desc']): case['shells'][label]
+                   for case in cases.values()}
         now, passed, failed, skipped, interrupted = oils_results(cases, label)
         if baseline == '--report-only':
             incomplete = sum(case['shells'][label]['verdict'] in ('CRASH', 'TIMEOUT')
@@ -112,6 +115,9 @@ def main():
     print('baseline=%d now=%d regressions=%d new_passes=%d' % (len(base), len(now), len(lost), len(gained)))
     for l in lost:
         print('REGRESSION\t' + l)
+        if l in details:
+            # The result shows why a case that passes on other machines fails here.
+            print('RESULT\t' + json.dumps(details[l]))
     for l in gained:
         print('NEW_PASS\t' + l)
     if write_new:

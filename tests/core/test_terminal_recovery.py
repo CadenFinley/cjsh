@@ -62,6 +62,11 @@ class TerminalRecoveryTests(unittest.TestCase):
 
     def assert_prompt_recovered(self) -> None:
         self.assertEqual(os.tcgetpgrp(self.session.fd), self.session.pid)
+        # The terminal modes can change a moment after the prompt text arrives.
+        deadline = time.monotonic() + 2
+        while (termios.tcgetattr(self.session.fd) != self.editor_modes
+               and time.monotonic() < deadline):
+            self.session.pump(0.01)
         self.assertEqual(termios.tcgetattr(self.session.fd), self.editor_modes)
         start = len(self.session.output)
         # Exercise ordinary typing, Backspace, Left and Delete after recovery.

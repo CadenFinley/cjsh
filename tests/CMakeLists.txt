@@ -114,9 +114,10 @@ endforeach()
 
 # Regressions exercise loop termination as well as status propagation.
 set_tests_properties(shell.test_control_flow_status PROPERTIES TIMEOUT 120)
-set_tests_properties(shell.test_script_control_flow PROPERTIES PROCESSORS 2)
+# PROCESSORS equals the worker count of a suite, so CTest does not run timing tests on a busy runner.
+set_tests_properties(shell.test_script_control_flow PROPERTIES PROCESSORS 4)
 # Each cjsh invocation in this suite also has a 120-second watchdog.
-set_tests_properties(shell.test_tree_execution PROPERTIES TIMEOUT 600 PROCESSORS 2)
+set_tests_properties(shell.test_tree_execution PROPERTIES TIMEOUT 600 PROCESSORS 4)
 
 # Sanitizer runtimes add memory overhead unrelated to the release RSS budget.
 set_property(
@@ -309,7 +310,7 @@ if(Python3_Interpreter_FOUND)
         cjsh_add_test(NAME posix.${category}
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/posix/test_posix_mode.py"
                     $<TARGET_FILE:cjsh> "${category}")
-        set_tests_properties(posix.${category} PROPERTIES LABELS "posix" PROCESSORS 2)
+        set_tests_properties(posix.${category} PROPERTIES LABELS "posix" PROCESSORS 4)
     endforeach()
     cjsh_add_test(NAME posix.interactive
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/posix/test_posix_interactive.py"
@@ -383,7 +384,7 @@ if(Python3_Interpreter_FOUND)
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/isocline/test_isocline_pty.py"
                 $<TARGET_FILE:isocline_pty_driver>
     )
-    set_tests_properties(isocline_pty_integration_tests PROPERTIES PROCESSORS 2)
+    set_tests_properties(isocline_pty_integration_tests PROPERTIES PROCESSORS 4)
 
     cjsh_add_test(
         NAME isocline_optimization_pty_tests
@@ -396,7 +397,7 @@ if(Python3_Interpreter_FOUND)
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/isocline/test_menu_scrollbars.py"
                 $<TARGET_FILE:isocline_pty_driver>
     )
-    set_tests_properties(isocline_menu_scrollbar_tests PROPERTIES PROCESSORS 2)
+    set_tests_properties(isocline_menu_scrollbar_tests PROPERTIES PROCESSORS 4)
 
     cjsh_add_test(
         NAME isocline_input_scrollbar_tests
