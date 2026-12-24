@@ -394,11 +394,19 @@ if(Python3_Interpreter_FOUND)
                 $<TARGET_FILE:cjsh>
     )
 
-    cjsh_add_test(
-        NAME isocline_pty_integration_tests
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/isocline/test_isocline_pty.py"
-                $<TARGET_FILE:isocline_pty_driver>
-    )
+    # The PTY cases mostly wait for output, so six parts run in parallel.
+    # Keep the count equal to len(PARTS) in test_isocline_pty.py. The script rejects another count.
+    set(_pty_parts 6)
+    set(_pty_tests)
+    foreach(_part RANGE 1 ${_pty_parts})
+        cjsh_add_test(
+            NAME isocline_pty_integration_tests.${_part}
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/isocline/test_isocline_pty.py"
+                    $<TARGET_FILE:isocline_pty_driver> ${_part}/${_pty_parts}
+        )
+        set_tests_properties(isocline_pty_integration_tests.${_part} PROPERTIES COST 40)
+        list(APPEND _pty_tests isocline_pty_integration_tests.${_part})
+    endforeach()
 
     cjsh_add_test(
         NAME isocline_optimization_pty_tests
@@ -433,7 +441,7 @@ if(Python3_Interpreter_FOUND)
 
     # These suites require the control sequences that TERM=dumb disables.
     set_tests_properties(
-        isocline_pty_integration_tests isocline_optimization_pty_tests
+        ${_pty_tests} isocline_optimization_pty_tests
         isocline_menu_scrollbar_tests isocline_input_scrollbar_tests
         interactive_shutdown_hangup_tests
         PROPERTIES ENVIRONMENT "TERM=xterm-256color"
@@ -564,7 +572,6 @@ if(Python3_Interpreter_FOUND)
     # Values are approximate CI seconds. Local cost data takes priority.
     foreach(_slow_test IN ITEMS
             build_system_configuration_tests:380
-            isocline_pty_integration_tests:275
             shell.test_script_control_flow:265
             completion_tests:70
             agent_mode_interactive_tests:60
