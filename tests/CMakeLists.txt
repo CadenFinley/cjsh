@@ -302,6 +302,10 @@ if(Python3_Interpreter_FOUND)
     set_tests_properties(lint_tooling_tests release_notice_tests release_version_tests
                          PROPERTIES LABELS "tooling")
 
+    cjsh_add_test(NAME bash.differential
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/bash/test_bash_mode.py"
+                $<TARGET_FILE:cjsh>)
+    set_tests_properties(bash.differential PROPERTIES SKIP_RETURN_CODE 77 LABELS "bash")
     foreach(plugin hooks starship oh-my-posh zoxide starship+zoxide oh-my-posh+zoxide)
         cjsh_add_test(NAME bash.${plugin}
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/bash/test_bash_plugins.py"
