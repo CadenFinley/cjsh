@@ -68,10 +68,15 @@ foreach(_suite oils yash)
             set(_checkout CJSH_OILS_SPEC_DIR)
             set(_label "conformance")
             set(_timeout 1800)
+            set(_cost 30)
         else()
             set(_checkout CJSH_YASH_SRC_DIR)
             set(_label "conformance-slow")
             set(_timeout 3600)
+            # The lock runs the conformance tests one at a time. Without CTestCostData.txt,
+            # CTest starts them last, and the chain of about 500 CI seconds runs alone at the end.
+            # This cost starts the chain first.
+            set(_cost 500)
         endif()
         cjsh_add_external_test("${_name}" ${_checkout}
             "${_conf_dir}/run_conformance.py" ${_suite}
@@ -83,6 +88,7 @@ foreach(_suite oils yash)
             LABELS "${_label}"
             TIMEOUT ${_timeout}
             RESOURCE_LOCK "cjsh_conformance"
+            COST ${_cost}
         )
     endforeach()
 endforeach()
