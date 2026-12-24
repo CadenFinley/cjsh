@@ -29,8 +29,10 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <array>
 #include <cstdio>
 #include <cstdlib>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -151,6 +153,74 @@ bool test_suggestions(const fs::path& root) {
          ok;
     shell->set_aliases({});
     shell->set_abbreviations({});
+    return ok;
+}
+
+// Each key in the editor asks for the same word. Repeated words must reuse the result, and
+// every change that can alter the result must still show at once.
+bool test_suggestion_reuse(const fs::path& root) {
+    const fs::path names = root / "suggestion-names";
+    const fs::path other = root / "suggestion-other";
+    fs::create_directory(names);
+    fs::create_directory(other);
+    // Spell matching reads only names, so plain files are enough to make the scan costly.
+    for (int i = 0; i < 6000; ++i) {
+        std::ofstream(names / ("memoname" + std::to_string(10000 + i)));
+    }
+    executable(names / "memotool");
+    executable(other / "memoother");
+    (void)cjsh_env::set_shell_variable_value("PATH", names.string());
+    cjsh_filesystem::reset_path_hash();
+    (void)suggestion_utils::generate_command_suggestions("warmup");
+
+    std::array<double, 5> ratios{};
+    for (size_t i = 0; i < ratios.size(); ++i) {
+        const std::string word = "memonamq" + std::to_string(10000 + i);
+        const auto cost = [&] {
+            const std::clock_t start = std::clock();
+            (void)suggestion_utils::generate_command_suggestions(word);
+            return std::max<std::clock_t>(std::clock() - start, 1);
+        };
+        const std::clock_t first = cost();
+        ratios[i] = static_cast<double>(first) / static_cast<double>(cost());
+    }
+    std::sort(ratios.begin(), ratios.end());
+    bool ok = expect(ratios[ratios.size() / 2] > 5,
+                     "a repeated word reuses its suggestions instead of a new PATH scan");
+
+    ok = expect(suggests("memotol", "memotool"), "suggest a PATH name") && ok;
+    executable(names / "memotoal");
+    ok = expect(!suggests("memotoxl", "memotoal"),
+                "a new PATH file stays hidden until the prompt refreshes, as before") &&
+         ok;
+    ok = expect(shell->execute("hash -r") == 0 && suggests("memotoxl", "memotoal"),
+                "hash -r shows a new PATH file for a repeated word") &&
+         ok;
+    executable(names / "memotoel");
+    cjsh_filesystem::reset_interactive_path_cache();
+    ok = expect(suggests("memotoxl", "memotoel"),
+                "a prompt refresh shows a new PATH file for a repeated word") &&
+         ok;
+    (void)cjsh_env::set_shell_variable_value("PATH", other.string());
+    ok = expect(!suggests("memotol", "memotool") && suggests("memoothr", "memoother"),
+                "a PATH change replaces the suggestions for a repeated word") &&
+         ok;
+    (void)cjsh_env::set_shell_variable_value("PATH", names.string());
+    ok = expect(!suggests("memoalias", "memoalia") && !suggests("memoalias", "memofunc"),
+                "no shell name matches before the definitions") &&
+         ok;
+    shell->set_aliases({{"memoalia", "echo alias"}});
+    ok = expect(suggests("memoalias", "memoalia"), "an alias shows for a repeated word") && ok;
+    shell->set_aliases({});
+    ok = expect(!suggests("memoalias", "memoalia"), "a removed alias leaves the suggestions") && ok;
+    ok = expect(shell->execute("memoaliaz() { :; }") == 0 && suggests("memoalias", "memoaliaz"),
+                "a function shows for a repeated word") &&
+         ok;
+    ok = expect(shell->execute("unset -f memoaliaz") == 0 && !suggests("memoalias", "memoaliaz"),
+                "a removed function leaves the suggestions") &&
+         ok;
+    (void)cjsh_env::set_shell_variable_value("PATH", root.string());
+    cjsh_filesystem::reset_path_hash();
     return ok;
 }
 
@@ -680,6 +750,7 @@ int main() {
 
     const bool invocation = test_invocation_name();
     const bool suggestions = test_suggestions(root);
+    const bool suggestion_reuse = test_suggestion_reuse(root);
     const bool builtins = test_builtin_resolution(root);
     const bool default_path = test_default_path_queries(root);
     const bool status = test_status_lookup_scope(root);
@@ -691,10 +762,11 @@ int main() {
     const bool agent_status = test_agent_request_status();
     shell.reset();
     fs::remove_all(root);
-    if (!(suggestions && builtins && default_path && status && case_status && function_status &&
-          cursor_path && shell_hints && invocation && heredoc_status && agent_status)) {
+    if (!(suggestions && suggestion_reuse && builtins && default_path && status && case_status &&
+          function_status && cursor_path && shell_hints && invocation && heredoc_status &&
+          agent_status)) {
         return 1;
     }
-    (void)std::printf("All 11 command lookup tests passed\n");
+    (void)std::printf("All 12 command lookup tests passed\n");
     return 0;
 }

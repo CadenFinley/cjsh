@@ -211,6 +211,8 @@ class ScopedInteractivePathLookup {
 };
 
 void reset_interactive_path_cache();
+// Changes when a PATH lookup or the candidate list can give a different result.
+std::uint64_t path_lookup_generation();
 
 // Names only: callers must check executability after matching a candidate.
 std::vector<std::string> get_path_completion_candidates();

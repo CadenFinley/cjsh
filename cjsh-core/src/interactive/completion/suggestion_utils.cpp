@@ -30,8 +30,10 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <optional>
 #include <string>
 #include <system_error>
 #include <unordered_map>
@@ -39,6 +41,7 @@
 #include <utility>
 #include <vector>
 #include "builtin.h"
+#include "cjsh_completions.h"
 #include "cjsh_filesystem.h"
 #include "completion_spell.h"
 #include "completion_utils.h"
@@ -113,6 +116,42 @@ CdLookupContext build_cd_lookup_context(const std::string& target_dir,
     return context;
 }
 
+std::vector<std::string> collect_command_suggestions(
+    const std::string& normalized_command, const std::unordered_set<std::string>& shell_commands) {
+    std::vector<std::string> suggestions;
+    auto all_commands = cjsh_filesystem::get_path_completion_candidates();
+    all_commands.insert(all_commands.end(), shell_commands.begin(), shell_commands.end());
+
+    if (all_commands.empty()) {
+        return suggestions;
+    }
+
+    std::unordered_map<std::string, completion_spell::SpellCorrectionMatch> spell_matches;
+    completion_spell::collect_spell_correction_candidates(
+        all_commands, [](const std::string& value) { return value; },
+        [&](const std::string& candidate) {
+            // Spell matching runs before this filter, so unrelated PATH files need no metadata
+            // lookup. Shell commands remain valid even if a nonexecutable file shares the name.
+            return shell_commands.count(candidate) != 0 ||
+                   !cjsh_filesystem::find_executable_in_path(candidate).empty();
+        },
+        normalized_command, spell_matches);
+
+    if (spell_matches.empty()) {
+        return suggestions;
+    }
+
+    auto ordered_matches = completion_spell::order_spell_correction_matches(spell_matches);
+    for (const auto& match : ordered_matches) {
+        if (match.distance > 1 || suggestions.size() == 5) {
+            break;
+        }
+        suggestions.push_back("Did you mean '" + match.candidate + "'?");
+    }
+
+    return suggestions;
+}
+
 }  // namespace
 
 std::vector<std::string> generate_command_suggestions(const std::string& command) {
@@ -158,36 +197,27 @@ std::vector<std::string> generate_command_suggestions(const std::string& command
         }
     }
 
-    auto all_commands = cjsh_filesystem::get_path_completion_candidates();
-    all_commands.insert(all_commands.end(), shell_commands.begin(), shell_commands.end());
-
-    if (all_commands.empty()) {
-        return suggestions;
+    // The editor asks again on each key for the same word. Reuse the result while
+    // the word, the shell names, and the PATH lookup state stay the same.
+    struct SuggestionMemo {
+        std::string command;
+        bool case_sensitive{false};
+        std::uint64_t path_generation{0};
+        std::unordered_set<std::string> shell_commands;
+        std::vector<std::string> suggestions;
+    };
+    static std::optional<SuggestionMemo> memo;
+    const bool case_sensitive = is_completion_case_sensitive();
+    if (memo && memo->command == command && memo->case_sensitive == case_sensitive &&
+        memo->path_generation == cjsh_filesystem::path_lookup_generation() &&
+        memo->shell_commands == shell_commands) {
+        return memo->suggestions;
     }
 
-    std::unordered_map<std::string, completion_spell::SpellCorrectionMatch> spell_matches;
-    completion_spell::collect_spell_correction_candidates(
-        all_commands, [](const std::string& value) { return value; },
-        [&](const std::string& candidate) {
-            // Spell matching runs before this filter, so unrelated PATH files need no metadata
-            // lookup. Shell commands remain valid even if a nonexecutable file shares the name.
-            return shell_commands.count(candidate) != 0 ||
-                   !cjsh_filesystem::find_executable_in_path(candidate).empty();
-        },
-        normalized_command, spell_matches);
-
-    if (spell_matches.empty()) {
-        return suggestions;
-    }
-
-    auto ordered_matches = completion_spell::order_spell_correction_matches(spell_matches);
-    for (const auto& match : ordered_matches) {
-        if (match.distance > 1 || suggestions.size() == 5) {
-            break;
-        }
-        suggestions.push_back("Did you mean '" + match.candidate + "'?");
-    }
-
+    suggestions = collect_command_suggestions(normalized_command, shell_commands);
+    // Read the generation after the lookups because they can hash new names.
+    memo = SuggestionMemo{command, case_sensitive, cjsh_filesystem::path_lookup_generation(),
+                          std::move(shell_commands), suggestions};
     return suggestions;
 }
 
