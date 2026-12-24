@@ -47,10 +47,7 @@ fail_test() {
     TESTS_FAILED=$((TESTS_FAILED + 1))
 }
 
-TEST_TMPDIR=$(mktemp -d "${TMPDIR:-/tmp}/cjsh_getopts.XXXXXX") || exit 1
-trap 'rm -rf "$TEST_TMPDIR"' EXIT HUP INT TERM
-
-cat > "$TEST_TMPDIR/test_getopts1.sh" << 'EOF'
+cat > /tmp/test_getopts1.sh << 'EOF'
 #!/bin/sh
 while getopts "a:b:c" opt; do
     case $opt in
@@ -61,9 +58,9 @@ while getopts "a:b:c" opt; do
     esac
 done
 EOF
-chmod +x "$TEST_TMPDIR/test_getopts1.sh"
+chmod +x /tmp/test_getopts1.sh
 
-OUT=$("$CJSH_PATH" "$TEST_TMPDIR/test_getopts1.sh" -a value1 -b value2 -c)
+OUT=$("$CJSH_PATH" /tmp/test_getopts1.sh -a value1 -b value2 -c)
 EXPECTED="opt_a=value1
 opt_b=value2
 opt_c"
@@ -72,8 +69,9 @@ if [ "$OUT" != "$EXPECTED" ]; then
 else
     pass_test "getopts basic parsing"
 fi
+rm -f /tmp/test_getopts1.sh
 
-cat > "$TEST_TMPDIR/test_getopts2.sh" << 'EOF'
+cat > /tmp/test_getopts2.sh << 'EOF'
 #!/bin/sh
 count=0
 while getopts "abc" opt; do
@@ -81,24 +79,25 @@ while getopts "abc" opt; do
 done
 echo "$count"
 EOF
-chmod +x "$TEST_TMPDIR/test_getopts2.sh"
+chmod +x /tmp/test_getopts2.sh
 
-OUT=$("$CJSH_PATH" "$TEST_TMPDIR/test_getopts2.sh")
+OUT=$("$CJSH_PATH" /tmp/test_getopts2.sh)
 if [ "$OUT" != "0" ]; then
     fail_test "getopts with no arguments (got '$OUT', expected '0')"
 else
     pass_test "getopts with no arguments"
 fi
+rm -f /tmp/test_getopts2.sh
 
-cat > "$TEST_TMPDIR/test_getopts3.sh" << 'EOF'
+cat > /tmp/test_getopts3.sh << 'EOF'
 #!/bin/sh
 while getopts "abc" opt; do
     echo "opt=$opt"
 done
 EOF
-chmod +x "$TEST_TMPDIR/test_getopts3.sh"
+chmod +x /tmp/test_getopts3.sh
 
-OUT=$("$CJSH_PATH" "$TEST_TMPDIR/test_getopts3.sh" -abc)
+OUT=$("$CJSH_PATH" /tmp/test_getopts3.sh -abc)
 EXPECTED="opt=a
 opt=b
 opt=c"
@@ -107,24 +106,26 @@ if [ "$OUT" != "$EXPECTED" ]; then
 else
     pass_test "getopts combined short options"
 fi
+rm -f /tmp/test_getopts3.sh
 
-cat > "$TEST_TMPDIR/test_getopts4.sh" << 'EOF'
+cat > /tmp/test_getopts4.sh << 'EOF'
 #!/bin/sh
 while getopts "a" opt; do
     :
 done
 echo "$OPTIND"
 EOF
-chmod +x "$TEST_TMPDIR/test_getopts4.sh"
+chmod +x /tmp/test_getopts4.sh
 
-OUT=$("$CJSH_PATH" "$TEST_TMPDIR/test_getopts4.sh" -a -a)
+OUT=$("$CJSH_PATH" /tmp/test_getopts4.sh -a -a)
 if [ "$OUT" != "3" ]; then
     fail_test "getopts OPTIND tracking (got '$OUT', expected '3')"
 else
     pass_test "getopts OPTIND tracking"
 fi
+rm -f /tmp/test_getopts4.sh
 
-cat > "$TEST_TMPDIR/test_getopts5.sh" << 'EOF'
+cat > /tmp/test_getopts5.sh << 'EOF'
 #!/bin/sh
 while getopts "a:" opt; do
     case $opt in
@@ -133,16 +134,17 @@ while getopts "a:" opt; do
     esac
 done
 EOF
-chmod +x "$TEST_TMPDIR/test_getopts5.sh"
+chmod +x /tmp/test_getopts5.sh
 
-OUT=$("$CJSH_PATH" "$TEST_TMPDIR/test_getopts5.sh" -a 2>&1)
+OUT=$("$CJSH_PATH" /tmp/test_getopts5.sh -a 2>&1)
 if echo "$OUT" | grep -q "error"; then
     pass_test "getopts missing required argument"
 else
     fail_test "getopts missing required argument (expected error)"
 fi
+rm -f /tmp/test_getopts5.sh
 
-cat > "$TEST_TMPDIR/test_getopts6.sh" << 'EOF'
+cat > /tmp/test_getopts6.sh << 'EOF'
 #!/bin/sh
 while getopts "a" opt; do
     echo "opt=$opt"
@@ -150,9 +152,9 @@ done
 shift $((OPTIND-1))
 echo "remaining=$*"
 EOF
-chmod +x "$TEST_TMPDIR/test_getopts6.sh"
+chmod +x /tmp/test_getopts6.sh
 
-OUT=$("$CJSH_PATH" "$TEST_TMPDIR/test_getopts6.sh" -a file1 file2)
+OUT=$("$CJSH_PATH" /tmp/test_getopts6.sh -a file1 file2)
 EXPECTED="opt=a
 remaining=file1 file2"
 if [ "$OUT" != "$EXPECTED" ]; then
@@ -160,8 +162,9 @@ if [ "$OUT" != "$EXPECTED" ]; then
 else
     pass_test "getopts with non-option arguments"
 fi
+rm -f /tmp/test_getopts6.sh
 
-cat > "$TEST_TMPDIR/test_getopts7.sh" << 'EOF'
+cat > /tmp/test_getopts7.sh << 'EOF'
 #!/bin/sh
 while getopts ":a:b" opt; do
     case $opt in
@@ -172,16 +175,17 @@ while getopts ":a:b" opt; do
     esac
 done
 EOF
-chmod +x "$TEST_TMPDIR/test_getopts7.sh"
+chmod +x /tmp/test_getopts7.sh
 
-OUT=$("$CJSH_PATH" "$TEST_TMPDIR/test_getopts7.sh" -a)
+OUT=$("$CJSH_PATH" /tmp/test_getopts7.sh -a)
 if echo "$OUT" | grep -q "missing_arg"; then
     pass_test "getopts silent error mode"
 else
     fail_test "getopts silent error mode (implementation dependent)"
 fi
+rm -f /tmp/test_getopts7.sh
 
-cat > "$TEST_TMPDIR/test_getopts8.sh" << 'EOF'
+cat > /tmp/test_getopts8.sh << 'EOF'
 #!/bin/sh
 parse_opts() {
     while getopts "x:y" opt; do
@@ -193,9 +197,9 @@ parse_opts() {
 }
 parse_opts -x value -y
 EOF
-chmod +x "$TEST_TMPDIR/test_getopts8.sh"
+chmod +x /tmp/test_getopts8.sh
 
-OUT=$("$CJSH_PATH" "$TEST_TMPDIR/test_getopts8.sh")
+OUT=$("$CJSH_PATH" /tmp/test_getopts8.sh)
 EXPECTED="x=value
 y"
 if [ "$OUT" != "$EXPECTED" ]; then
@@ -203,8 +207,9 @@ if [ "$OUT" != "$EXPECTED" ]; then
 else
     pass_test "getopts in function"
 fi
+rm -f /tmp/test_getopts8.sh
 
-cat > "$TEST_TMPDIR/test_getopts9.sh" << 'EOF'
+cat > /tmp/test_getopts9.sh << 'EOF'
 #!/bin/sh
 while getopts "a:" opt; do
     case $opt in
@@ -212,16 +217,17 @@ while getopts "a:" opt; do
     esac
 done
 EOF
-chmod +x "$TEST_TMPDIR/test_getopts9.sh"
+chmod +x /tmp/test_getopts9.sh
 
-OUT=$("$CJSH_PATH" "$TEST_TMPDIR/test_getopts9.sh" -a "hello world")
+OUT=$("$CJSH_PATH" /tmp/test_getopts9.sh -a "hello world")
 if [ "$OUT" = "opt_a='hello world'" ]; then
     pass_test "getopts option argument with spaces"
 else
     fail_test "getopts option argument with spaces (got '$OUT')"
 fi
+rm -f /tmp/test_getopts9.sh
 
-cat > "$TEST_TMPDIR/test_getopts10.sh" << 'EOF'
+cat > /tmp/test_getopts10.sh << 'EOF'
 #!/bin/sh
 parse1() {
     OPTIND=1
@@ -238,9 +244,9 @@ parse2() {
 parse1 -a
 parse2 -b
 EOF
-chmod +x "$TEST_TMPDIR/test_getopts10.sh"
+chmod +x /tmp/test_getopts10.sh
 
-OUT=$("$CJSH_PATH" "$TEST_TMPDIR/test_getopts10.sh")
+OUT=$("$CJSH_PATH" /tmp/test_getopts10.sh)
 EXPECTED="parse1: a
 parse2: b"
 if [ "$OUT" != "$EXPECTED" ]; then
@@ -248,8 +254,9 @@ if [ "$OUT" != "$EXPECTED" ]; then
 else
     pass_test "getopts reset between calls"
 fi
+rm -f /tmp/test_getopts10.sh
 
-cat > "$TEST_TMPDIR/test_getopts11.sh" << 'EOF'
+cat > /tmp/test_getopts11.sh << 'EOF'
 #!/bin/sh
 while getopts "o:" opt; do
     case $opt in
@@ -257,16 +264,17 @@ while getopts "o:" opt; do
     esac
 done
 EOF
-chmod +x "$TEST_TMPDIR/test_getopts11.sh"
+chmod +x /tmp/test_getopts11.sh
 
-OUT=$("$CJSH_PATH" "$TEST_TMPDIR/test_getopts11.sh" -o key=value)
+OUT=$("$CJSH_PATH" /tmp/test_getopts11.sh -o key=value)
 if [ "$OUT" = "option=key=value" ]; then
     pass_test "getopts argument with equals sign"
 else
     fail_test "getopts argument with equals sign (got '$OUT')"
 fi
+rm -f /tmp/test_getopts11.sh
 
-cat > "$TEST_TMPDIR/test_getopts12.sh" << 'EOF'
+cat > /tmp/test_getopts12.sh << 'EOF'
 #!/bin/sh
 while getopts "1:2" opt; do
     case $opt in
@@ -275,9 +283,9 @@ while getopts "1:2" opt; do
     esac
 done
 EOF
-chmod +x "$TEST_TMPDIR/test_getopts12.sh"
+chmod +x /tmp/test_getopts12.sh
 
-OUT=$("$CJSH_PATH" "$TEST_TMPDIR/test_getopts12.sh" -1 arg -2)
+OUT=$("$CJSH_PATH" /tmp/test_getopts12.sh -1 arg -2)
 EXPECTED="one=arg
 two"
 if [ "$OUT" != "$EXPECTED" ]; then
@@ -285,6 +293,7 @@ if [ "$OUT" != "$EXPECTED" ]; then
 else
     pass_test "getopts numeric options"
 fi
+rm -f /tmp/test_getopts12.sh
 
 OUT=$("$CJSH_PATH" -c 'GETOPTS_POS=-1; getopts a opt -a && echo "$opt"')
 if [ "$OUT" = a ]; then

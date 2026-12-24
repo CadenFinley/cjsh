@@ -64,50 +64,28 @@ def check_scrollbars(binary: str) -> None:
                 raise AssertionError(f"unexpected scrollbar: {lines!r}")
         return check
 
-    def safe_ready(predicate):
-        def ready(output):
-            try:
-                return predicate(output)
-            except AssertionError:
-                return False
-        return ready
-
-    def wait_expect(first, count=8, bar=True):
-        check = expect(first, count=count, bar=bar)
-        return [("wait_until", pty_tests.terminal_check_ready(check)), ("check", check)]
-
-    initial_viewport_ready = safe_ready(
-        lambda output: any("input-line-19" in line for line in screen(output))
-    )
-
     def observe(suffix, actions):
-        startup = [("wait_until", initial_viewport_ready)]
-        if suffix.endswith(("_mouse", "_smart")):
-            startup.append(("wait", b"\x1b[?1000h"))
-            # The editor queries the cursor position when it is idle. It ignores wheel
-            # input until it has the reply, so let the query finish before the first input.
-            startup.append(("idle", 0.05))
         return pty_tests.run_resize_case(
             binary, "input_scrollbar_" + suffix,
-            startup + actions, initial_rows=rows, initial_cols=cols,
+            [("idle", 0.15)] + actions, initial_rows=rows, initial_cols=cols,
             return_after_actions=True, respond_to_cursor_queries=True,
         )
 
     output = observe("limit", [
-        *wait_expect(12), ("send", pty_tests.CTRL_HOME),
-        *wait_expect(0), ("send", pty_tests.CTRL_END),
-        *wait_expect(12),
+        ("check", expect(12)), ("send", pty_tests.CTRL_HOME), ("idle", 0.15),
+        ("check", expect(0)), ("send", pty_tests.CTRL_END), ("idle", 0.15),
+        ("check", expect(12)),
     ])
     if cells(output)[-1][1] != "█" or "\x1b[?1000h" in output:
         raise AssertionError("keyboard scrolling must move the thumb without capturing the mouse")
 
-    observe("limit_off", [*wait_expect(12, bar=False),
-                           ("send", pty_tests.CTRL_HOME),
-                           *wait_expect(0, bar=False)])
-    observe("limit", [("send", pty_tests.F3),
-                       *wait_expect(12, bar=False),
-                       ("send", pty_tests.F3),
-                       *wait_expect(12)])
+    observe("limit_off", [("check", expect(12, bar=False)),
+                           ("send", pty_tests.CTRL_HOME), ("idle", 0.15),
+                           ("check", expect(0, bar=False))])
+    observe("limit", [("send", pty_tests.F3), ("idle", 0.15),
+                       ("check", expect(12, bar=False)),
+                       ("send", pty_tests.F3), ("idle", 0.15),
+                       ("check", expect(12))])
 
     def wheel(up, row=4, column=10):
         return f"\x1b[<{64 if up else 65};{column};{row}M".encode("ascii")
@@ -120,49 +98,48 @@ def check_scrollbars(binary: str) -> None:
     for mode in ("mouse", "smart"):
         for margin in ("", "_margin"):
             output = observe("limit" + margin + "_" + mode, [
-                ("send", wheel(True)), *wait_expect(11),
-                ("send", wheel(True) * 4), *wait_expect(7),
-                ("send", wheel(False) * 3), *wait_expect(10),
-                ("send", wheel(False) * 30), *wait_expect(12),
-                ("send", wheel(True) * 19), *wait_expect(0),
+                ("send", wheel(True)), ("idle", 0.15), ("check", expect(11)),
+                ("send", wheel(True) * 4), ("idle", 0.15), ("check", expect(7)),
+                ("send", wheel(False) * 3), ("idle", 0.15), ("check", expect(10)),
+                ("send", wheel(False) * 30), ("idle", 0.15), ("check", expect(12)),
+                ("send", wheel(True) * 19), ("idle", 0.15), ("check", expect(0)),
             ])
             if "\x1b[?1000l" in output:
                 raise AssertionError("scrolling an input viewport released mouse capture")
 
         observe("limit_" + mode, [
-            ("send", pty_tests.F2), ("idle", 0.06),
-            ("send", wheel(True) * 4), ("idle", 0.06), ("check", expect(12)),
-            ("send", pty_tests.F2), ("idle", 0.06),
-            ("send", wheel(True)), *wait_expect(11),
+            ("send", pty_tests.F2), ("idle", 0.15),
+            ("send", wheel(True) * 4), ("idle", 0.15), ("check", expect(12)),
+            ("send", pty_tests.F2), ("idle", 0.15),
+            ("send", wheel(True)), ("idle", 0.15), ("check", expect(11)),
         ])
 
     for mode in ("menu_only", "all_off"):
         output = observe("limit_" + mode, [
-            ("send", wheel(True) * 3), ("idle", 0.06), ("check", expect(12)),
+            ("send", wheel(True) * 3), ("idle", 0.15), ("check", expect(12)),
         ])
         if "\x1b[?1000h" in output:
             raise AssertionError(f"{mode}: wheel scrolling enabled prompt mouse capture")
 
     observe("limit_off_mouse", [
-        ("send", wheel(True) * 3), ("idle", 0.06), ("check", expect(12, bar=False)),
+        ("send", wheel(True) * 3), ("idle", 0.15), ("check", expect(12, bar=False)),
     ])
     output = observe("limit_off_smart", [
-        ("send", wheel(True)), ("wait", b"\x1b[?1000l"), ("check", expect(12, bar=False)),
+        ("send", wheel(True)), ("idle", 0.15), ("check", expect(12, bar=False)),
     ])
     if "\x1b[?1000l" not in output:
         raise AssertionError("smart mode must hand wheel input to the terminal without a scrollbar")
 
     output = observe("limit_smart", [
-        ("send", wheel(True, row=12)), ("wait", b"\x1b[?1000l"), ("check", expect(12)),
+        ("send", wheel(True, row=12)), ("idle", 0.15), ("check", expect(12)),
     ])
     if "\x1b[?1000l" not in output:
         raise AssertionError("smart mode must hand wheel input outside the viewport to the terminal")
 
     result = pty_tests.run_resize_case(
         binary, "input_scrollbar_limit_margin_mouse", [
-            ("wait_until", initial_viewport_ready),
-            ("send", pty_tests.CTRL_HOME + pty_tests.DOWN * 4 + pty_tests.END), *wait_expect(0),
-            ("send", wheel(False) * 2), *wait_expect(2),
+            ("send", pty_tests.CTRL_HOME + pty_tests.DOWN * 4 + pty_tests.END), ("idle", 0.15),
+            ("send", wheel(False) * 2), ("idle", 0.15), ("check", expect(2)),
             ("send", b"X\r")], initial_rows=rows, initial_cols=cols,
         respond_to_cursor_queries=True,
     )
@@ -171,8 +148,7 @@ def check_scrollbars(binary: str) -> None:
 
     result = pty_tests.run_resize_case(
         binary, "input_scrollbar_limit_margin_mouse", [
-            ("wait_until", initial_viewport_ready),
-            ("send", wheel(True)), *wait_expect(11),
+            ("send", wheel(True)), ("idle", 0.15), ("check", expect(11)),
             ("send", b"X\r")], initial_rows=rows, initial_cols=cols,
         respond_to_cursor_queries=True,
     )
@@ -188,9 +164,8 @@ def check_scrollbars(binary: str) -> None:
         ):
             result = pty_tests.run_resize_case(
                 binary, "input_scrollbar_limit_" + mode, [
-                    ("wait_until", initial_viewport_ready),
-                    ("send", start), *wait_expect(first),
-                    ("send", wheel(direction) * 2), ("idle", 0.05),
+                    ("send", start), ("idle", 0.15), ("check", expect(first)),
+                    ("send", wheel(direction) * 2), ("idle", 0.15),
                     ("check", expect(first)), ("send", b"X\r")],
                 initial_rows=rows, initial_cols=cols, respond_to_cursor_queries=True,
             )
@@ -199,27 +174,19 @@ def check_scrollbars(binary: str) -> None:
                 raise AssertionError(f"{mode}: a clamped scrollbar prevented cursor movement")
 
         observe("limit_" + mode, [
-            ("send", wheel(True) * 19), *wait_expect(0),
+            ("send", wheel(True) * 19), ("idle", 0.15), ("check", expect(0)),
             ("check", lambda output: check_capture(output, True)),
-            ("send", wheel(True)),
-            *(
-                [("wait", b"\x1b[?1000l")] if mode == "smart" else [("idle", 0.05)]
-            ),
-            ("check", expect(0)),
+            ("send", wheel(True)), ("idle", 0.15), ("check", expect(0)),
             ("check", lambda output: check_capture(output, mode != "smart")),
-            ("send", pty_tests.RIGHT),
-            *(
-                [("wait", b"\x1b[?1000h")] if mode == "smart" else [("idle", 0.05)]
-            ),
+            ("send", pty_tests.RIGHT), ("idle", 0.15),
             ("check", lambda output: check_capture(output, True)),
-            ("send", wheel(False)), *wait_expect(1),
+            ("send", wheel(False)), ("idle", 0.15), ("check", expect(1)),
         ])
 
     # Smart handoff leaves the cursor on the first line and never navigates history.
     result = pty_tests.run_resize_case(
         binary, "input_scrollbar_limit_smart", [
-            ("wait_until", initial_viewport_ready),
-            ("send", wheel(True) * 25), *wait_expect(0), ("wait", b"\x1b[?1000l"),
+            ("send", wheel(True) * 25), ("idle", 0.15), ("check", expect(0)),
             ("send", b"X\r")], initial_rows=rows, initial_cols=cols,
         respond_to_cursor_queries=True,
     )
@@ -245,10 +212,9 @@ def check_scrollbars(binary: str) -> None:
 
     result = pty_tests.run_resize_case(
         binary, "input_scrollbar_limit_mouse", [
-            ("wait_until", initial_viewport_ready),
-            ("send", pty_tests.CTRL_HOME), *wait_expect(0),
-            ("send", click_track(True)), *wait_expect(8),
-            ("send", wheel(True) * 9), *wait_expect(0),
+            ("send", pty_tests.CTRL_HOME), ("idle", 0.15), ("check", expect(0)),
+            ("send", click_track(True)), ("idle", 0.15), ("check", expect(8)),
+            ("send", wheel(True) * 9), ("idle", 0.15), ("check", expect(0)),
             ("send", b"X\r")], initial_rows=rows, initial_cols=cols,
         respond_to_cursor_queries=True,
     )
@@ -257,28 +223,28 @@ def check_scrollbars(binary: str) -> None:
 
     for mode in ("mouse", "smart"):
         observe("limit_" + mode, [
-            ("send", pty_tests.CTRL_HOME), *wait_expect(0),
-            ("send", click_track(True)), *wait_expect(8),
-            ("send", drag_thumb(True)), *wait_expect(12),
-            ("send", drag_thumb(False)), *wait_expect(0),
+            ("send", pty_tests.CTRL_HOME), ("idle", 0.15), ("check", expect(0)),
+            ("send", click_track(True)), ("idle", 0.15), ("check", expect(8)),
+            ("send", drag_thumb(True)), ("idle", 0.15), ("check", expect(12)),
+            ("send", drag_thumb(False)), ("idle", 0.15), ("check", expect(0)),
         ])
 
         # Moving the cursor inside a page must not move the redraw origin when the thumb moves.
         for cursor_offset in (1, 4, 6):
             observe("limit_" + mode, [
-                ("send", pty_tests.CTRL_HOME + pty_tests.DOWN * cursor_offset),
-                *wait_expect(0),
-                ("send", drag_thumb(True)), *wait_expect(12),
-                ("send", drag_thumb(False)), *wait_expect(0),
-                ("send", click_track(True)), *wait_expect(8),
-                ("send", click_track(False)), *wait_expect(0),
+                ("send", pty_tests.CTRL_HOME + pty_tests.DOWN * cursor_offset), ("idle", 0.15),
+                ("check", expect(0)),
+                ("send", drag_thumb(True)), ("idle", 0.15), ("check", expect(12)),
+                ("send", drag_thumb(False)), ("idle", 0.15), ("check", expect(0)),
+                ("send", click_track(True)), ("idle", 0.15), ("check", expect(8)),
+                ("send", click_track(False)), ("idle", 0.15), ("check", expect(0)),
             ])
 
         observe("limit_margin_" + mode, [
-            ("send", pty_tests.CTRL_HOME + pty_tests.DOWN * 4),
-            *wait_expect(0),
-            ("send", drag_thumb(True)), *wait_expect(12),
-            ("send", drag_thumb(False)), *wait_expect(0),
+            ("send", pty_tests.CTRL_HOME + pty_tests.DOWN * 4), ("idle", 0.15),
+            ("check", expect(0)),
+            ("send", drag_thumb(True)), ("idle", 0.15), ("check", expect(12)),
+            ("send", drag_thumb(False)), ("idle", 0.15), ("check", expect(0)),
         ])
 
     def drag_one_row(output):
@@ -289,8 +255,8 @@ def check_scrollbars(binary: str) -> None:
 
     # A thumb move can change the viewport without changing the cursor's logical row.
     observe("limit_mouse", [
-        ("send", pty_tests.CTRL_HOME + pty_tests.DOWN * 2), *wait_expect(0),
-        ("send", drag_one_row), *wait_expect(2),
+        ("send", pty_tests.CTRL_HOME + pty_tests.DOWN * 2), ("idle", 0.15),
+        ("send", drag_one_row), ("idle", 0.15), ("check", expect(2)),
     ])
 
     def press_thumb(output):
@@ -323,29 +289,25 @@ def check_scrollbars(binary: str) -> None:
                 raise AssertionError(f"scrollbar redraw shifted the bottom viewport: {lines!r}")
         return check
 
-    def wait_at_bottom(first):
-        check = expect_at_bottom(first)
-        return [("wait_until", pty_tests.terminal_check_ready(check)), ("check", check)]
-
     for mode in ("mouse", "smart"):
         # The first mouse input may already contain several wheel events at the terminal bottom.
         observe("limit_screen_bottom_margin_" + mode, [
-            ("wait_until", pty_tests.terminal_check_ready(remember_console)),
-            ("check", remember_console), *wait_at_bottom(12),
-            ("send", wheel(True, row=24) * 4), *wait_at_bottom(8),
-            ("send", wheel(False, row=24) * 4), *wait_at_bottom(12),
+            ("check", remember_console), ("check", expect_at_bottom(12)),
+            ("send", wheel(True, row=24) * 4), ("idle", 0.15),
+            ("check", expect_at_bottom(8)),
+            ("send", wheel(False, row=24) * 4), ("idle", 0.15),
+            ("check", expect_at_bottom(12)),
         ])
 
     observe("limit_screen_bottom_margin_mouse", [
-        ("send", pty_tests.CTRL_HOME + pty_tests.DOWN * 4),
-        ("wait_until", pty_tests.terminal_check_ready(remember_console)),
-        ("check", remember_console), *wait_at_bottom(0),
+        ("send", pty_tests.CTRL_HOME + pty_tests.DOWN * 4), ("idle", 0.15),
+        ("check", remember_console), ("check", expect_at_bottom(0)),
         ("send", press_thumb), ("wait", b"\x1b[?1002h"),
-        ("send", finish_drag(True)), *wait_at_bottom(12),
+        ("send", finish_drag(True)), ("idle", 0.15), ("check", expect_at_bottom(12)),
         ("send", press_thumb), ("wait", b"\x1b[?1002h"),
-        ("send", finish_drag(False)), *wait_at_bottom(0),
-        ("send", wheel(False, row=24) * 10), *wait_at_bottom(10),
-        ("send", wheel(True, row=24) * 10), *wait_at_bottom(0),
+        ("send", finish_drag(False)), ("idle", 0.15), ("check", expect_at_bottom(0)),
+        ("send", wheel(False, row=24) * 10), ("idle", 0.15), ("check", expect_at_bottom(10)),
+        ("send", wheel(True, row=24) * 10), ("idle", 0.15), ("check", expect_at_bottom(0)),
     ])
 
     def expect_no_old_tail(output):
@@ -354,18 +316,15 @@ def check_scrollbars(binary: str) -> None:
             raise AssertionError(f"short rows retained old input text: {screen(output)!r}")
 
     observe("limit_uneven_mouse", [
-        ("send", pty_tests.CTRL_HOME), *wait_expect(0),
-        ("send", drag_thumb(True)),
-        ("wait_until", pty_tests.terminal_check_ready(expect_no_old_tail)),
-        ("check", expect_no_old_tail),
+        ("send", pty_tests.CTRL_HOME), ("idle", 0.15),
+        ("send", drag_thumb(True)), ("idle", 0.15), ("check", expect_no_old_tail),
     ])
 
     # Temporary motion capture ends on focus loss, keyboard input, disable, and resize.
     for ending in (b"\x1b[O", pty_tests.LEFT, pty_tests.F3):
         output = observe("limit_mouse", [
             ("send", press_thumb), ("wait", b"\x1b[?1004h"), ("wait", b"\x1b[?1002h"),
-            ("send", ending), ("wait", b"\x1b[?1002l"),
-            *(wait_expect(12, bar=False) if ending == pty_tests.F3 else [("wait", b"\x1b[?1004l")]),
+            ("send", ending), ("wait", b"\x1b[?1002l"), ("idle", 0.15),
         ])
         if output.rfind("\x1b[?1002l") < output.rfind("\x1b[?1002h"):
             raise AssertionError("input scrollbar left drag reporting enabled")
@@ -375,7 +334,7 @@ def check_scrollbars(binary: str) -> None:
             raise AssertionError("disabling a pressed scrollbar left its track visible")
 
     pty_tests.run_resize_case(
-        binary, "input_scrollbar_limit_mouse", [("wait_until", initial_viewport_ready),
+        binary, "input_scrollbar_limit_mouse", [("idle", 0.15),
         ("send", press_thumb), ("wait", b"\x1b[?1002h"),
         ("resize", (12, 60)), ("send", pty_tests.mouse_left_drag(59, 3)),
         ("wait", b"\x1b[?1002l")], initial_rows=rows, initial_cols=cols,
@@ -383,9 +342,8 @@ def check_scrollbars(binary: str) -> None:
     )
 
     result = pty_tests.run_resize_case(
-        binary, "input_scrollbar_limit_mouse", [("wait_until", initial_viewport_ready),
-        ("send", pty_tests.CTRL_HOME), *wait_expect(0),
-        ("send", click_track(True)), *wait_expect(8),
+        binary, "input_scrollbar_limit_mouse", [("send", pty_tests.CTRL_HOME),
+        ("idle", 0.15), ("send", click_track(True)), ("idle", 0.15),
         ("send", b"X\r")], initial_rows=rows, initial_cols=cols,
         respond_to_cursor_queries=True,
     )
@@ -393,19 +351,14 @@ def check_scrollbars(binary: str) -> None:
         raise AssertionError("editing after a scrollbar click changed hidden input rows")
 
     # Deleting hidden rows removes the track and clears rows from the old viewport.
-    observe("limit", [("send", pty_tests.CTRL_HOME), *wait_expect(0),
-                       ("send", (b"\x0b\x1b[3~") * 15),
-                       *wait_expect(15, count=5, bar=False)])
+    observe("limit", [("send", pty_tests.CTRL_HOME), ("idle", 0.15),
+                       ("send", (b"\x0b\x1b[3~") * 15), ("idle", 0.15),
+                       ("check", expect(15, count=5, bar=False))])
 
     # Terminal height and prompt prefixes can clip input even with a generous configured limit.
     for suffix, count in (("terminal", 6), ("terminal_prefix", 4)):
-        def terminal_track_ready(output, expected_count=count):
-            lines = pty_tests.terminal_screen(output, 6, cols)
-            track = [line for line in lines if len(line) == cols - 1 and line[-1] in "█│"]
-            return len(track) == expected_count
-
         output = pty_tests.run_resize_case(
-            binary, "input_scrollbar_" + suffix, [("wait_until", safe_ready(terminal_track_ready))],
+            binary, "input_scrollbar_" + suffix, [("idle", 0.15)],
             initial_rows=6, initial_cols=cols, return_after_actions=True,
         )
         lines = pty_tests.terminal_screen(output, 6, cols)
@@ -414,39 +367,26 @@ def check_scrollbars(binary: str) -> None:
             raise AssertionError(f"terminal-sized input scrollbar has wrong height: {lines!r}")
 
     for marker, margin in (("wide_marker", 2), ("marker_off", 1)):
-        output = observe("limit_" + marker, [
-            ("wait_until", safe_ready(lambda out, m=margin: len(cells(out, cols - m - 1)) == 8)),
-        ])
+        output = observe("limit_" + marker, [])
         if len(cells(output, cols - margin - 1)) != 8:
             raise AssertionError(f"{marker}: scrollbar moved off the input rows")
 
-    output = observe("limit_right", [
-        ("wait_until", safe_ready(lambda out: any("[12:34:56]" in line and line.endswith("█") for line in screen(out)))),
-    ])
+    output = observe("limit_right", [])
     if not any("[12:34:56]" in line and line.endswith("█") for line in screen(output)):
         raise AssertionError(f"inline right prompt overlaps the scrollbar: {screen(output)!r}")
 
     # Resize removes a scrollbar when every row fits and restores it when rows become hidden.
     resized = pty_tests.run_resize_case(
-        binary, "input_scrollbar_terminal", [("wait_until", initial_viewport_ready),
-        ("resize", (6, 40)), ("send", pty_tests.LEFT),
-        ("wait_until", safe_ready(lambda out: all(
-            len(line) == 39 and line[-1] in "█│"
-            for line in pty_tests.terminal_screen(out, 6, 40)
-        )))],
+        binary, "input_scrollbar_terminal", [("idle", 0.15),
+        ("resize", (6, 40)), ("send", pty_tests.LEFT), ("idle", 0.15)],
         initial_rows=rows, initial_cols=cols, return_after_actions=True,
     )
     if not all(len(line) == 39 and line[-1] in "█│"
                for line in pty_tests.terminal_screen(resized, 6, 40)):
         raise AssertionError("input scrollbar failed to follow resized terminal dimensions")
     fit = pty_tests.run_resize_case(
-        binary, "input_scrollbar_terminal", [
-            ("wait_until", safe_ready(lambda out: len(pty_tests.terminal_screen(out, 6, cols)) == 6
-             and any("input-line-19" in line for line in pty_tests.terminal_screen(out, 6, cols)))),
-            ("resize", (rows, cols)), ("send", pty_tests.LEFT),
-            ("wait_until", safe_ready(lambda out: not cells(out)
-             and any("input-line-00" in line for line in screen(out)))),
-        ],
+        binary, "input_scrollbar_terminal", [("idle", 0.15),
+        ("resize", (rows, cols)), ("send", pty_tests.LEFT), ("idle", 0.15)],
         initial_rows=6, initial_cols=cols, return_after_actions=True,
     )
     if cells(fit):

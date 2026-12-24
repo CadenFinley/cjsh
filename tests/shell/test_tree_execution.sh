@@ -59,15 +59,28 @@ CJSH_PATH="$work/cjsh"
 
 PASSED=0
 FAILED=0
-QUEUED_CASES="$work/queued_cases.bin"
-: > "$QUEUED_CASES"
 
-# check NAME EXPECTED SCRIPT MODES: queue SCRIPT to run in both dialects from
-# each mode (file, stdin, command). Standard error goes to the output.
+# check NAME EXPECTED SCRIPT MODES: run SCRIPT in both dialects from each mode
+# (file, stdin, command). Standard error goes to the output.
 check() {
-    printf '%s\000%s\000%s\000%s\000%s\000%s\000%s\000%s\000' \
-        check "$1" "$2" "$3" "$4" "native posix" \
-        "${XDG_CONFIG_HOME:-}" "${XDG_CACHE_HOME:-}" >> "$QUEUED_CASES"
+    name=$1 expected=$2 script=$3 modes=$4
+    printf '%s\n' "$script" > "$work/script.sh"
+    for dialect in "" --posix; do
+        for mode in $modes; do
+            case $mode in
+                file) actual=$("$CJSH_PATH" --no-config $dialect "$work/script.sh" 2>&1) ;;
+                stdin) actual=$("$CJSH_PATH" --no-config $dialect < "$work/script.sh" 2>&1) ;;
+                command) actual=$("$CJSH_PATH" --no-config $dialect -c "$script" 2>&1) ;;
+            esac
+            if [ "$actual" = "$expected" ]; then
+                PASSED=$((PASSED + 1))
+            else
+                printf 'FAIL: %s (%s %s)\nexpected: <%s>\nactual: <%s>\n' "$name" \
+                    "${dialect:-native}" "$mode" "$expected" "$actual"
+                FAILED=$((FAILED + 1))
+            fi
+        done
+    done
 }
 
 # Assignments come only from words that the parser reads as assignments, never
@@ -292,6 +305,45 @@ for dialect in "" --posix; do
         FAILED=$((FAILED + 1))
     fi
 done
+# Short-lived children can report zero CPU time on WSL. Measure batches with a monotonic clock.
+# With "file" as the second argument, cjsh reads FILE as a script instead.
+fastest_stdin_run() {
+    python3 -c '
+import subprocess, sys, time
+
+best = None
+for _ in range(3):
+    start = time.perf_counter()
+    calls = 0
+    while True:
+        with open(sys.argv[2], "rb") as source:
+            if sys.argv[3] == "file":
+                subprocess.run([sys.argv[1], "--no-config", sys.argv[2]], stdout=subprocess.DEVNULL, check=True)
+            else:
+                subprocess.run([sys.argv[1], "--no-config"], stdin=source, stdout=subprocess.DEVNULL, check=True)
+        calls += 1
+        duration = time.perf_counter() - start
+        if duration >= 0.05:
+            break
+    elapsed = duration / calls
+    best = elapsed if best is None else min(best, elapsed)
+print(best)' "$CJSH_PATH" "$1" "${2:-stdin}"
+}
+
+# Write a script to FILE that defines a function of LINES lines and calls it.
+write_function_script() {
+    {
+        echo 'big() {'
+        i=0
+        while [ "$i" -lt "$2" ]; do
+            echo "  x=$i"
+            i=$((i + 1))
+        done
+        echo '}'
+        echo 'big; echo "$x"'
+    } > "$1"
+}
+
 # Standard input: the tree decides when the text holds a complete command.
 check "a command reads the line after a here-document" "body
 [next]" 'cat <<E; read y; echo "[$y]"
@@ -317,6 +369,23 @@ b" 'case a in
 a) echo a;&
 b) echo b;;
 esac' stdin
+
+# The completeness check reads each line of an open function a constant number
+# of times. A new parse of the whole text after each line takes about 16 times
+# as long for 4 times the lines.
+for lines in 250 1000; do
+    write_function_script "$work/big$lines.sh" "$lines"
+done
+small=$(fastest_stdin_run "$work/big250.sh")
+large=$(fastest_stdin_run "$work/big1000.sh")
+if python3 -c 'import sys; sys.exit(0 if float(sys.argv[2]) < 8 * float(sys.argv[1]) else 1)' \
+    "$small" "$large"; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: a piped function of 1,000 lines took %s s, and 250 lines %s s (limit 8 times)\n' \
+        "$large" "$small"
+    FAILED=$((FAILED + 1))
+fi
 
 # -c runs one complete command at a time, as bash and dash do. The commands
 # before a syntax error run, and the error names its line in the source.
@@ -625,6 +694,21 @@ ee\
 e\
 e ok' "file stdin"
 
+# The legacy path finds the end of a function definition with one scan. A scan
+# after each added line took about 50 times as long for 8 times the lines.
+write_function_script "$work/def1000.sh" 1000
+write_function_script "$work/def8000.sh" 8000
+small=$(fastest_stdin_run "$work/def1000.sh" file)
+large=$(fastest_stdin_run "$work/def8000.sh" file)
+if python3 -c 'import sys; sys.exit(0 if float(sys.argv[2]) < 24 * float(sys.argv[1]) else 1)' \
+    "$small" "$large"; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: a function file of 8,000 lines took %s s, and 1,000 lines %s s (limit 24 times)\n' \
+        "$large" "$small"
+    FAILED=$((FAILED + 1))
+fi
+
 # A syntax error inside eval, a sourced file, a trap, or a function stops only
 # that text. The caller continues, as on the legacy path and in bash 5.3.
 printf 'if\n' > "$work/bad.sh"
@@ -755,12 +839,22 @@ else
     FAILED=$((FAILED + 1))
 fi
 
-# check_tree NAME EXPECTED SCRIPT [DIALECTS]: queue SCRIPT with -c in each dialect.
+# check_tree NAME EXPECTED SCRIPT [DIALECTS]: run SCRIPT with -c in each dialect,
 # The default dialects are native and POSIX.
 check_tree() {
-    printf '%s\000%s\000%s\000%s\000%s\000%s\000%s\000%s\000' \
-        check_tree "$1" "$2" "$3" "command" "${4:-native posix}" \
-        "${XDG_CONFIG_HOME:-}" "${XDG_CACHE_HOME:-}" >> "$QUEUED_CASES"
+    for dialect in ${4:-native posix}; do
+        [ "$dialect" = posix ] && dialect=--posix || dialect=
+
+        actual=$("$CJSH_PATH" --no-config $dialect -c "$3" 2>&1 < /dev/null)
+
+        if [ "$actual" = "$2" ]; then
+            PASSED=$((PASSED + 1))
+        else
+            printf 'FAIL: %s (%s)\nexpected: <%s>\nactual: <%s>\n' "$1" \
+                "${dialect:-native}" "$2" "$actual"
+            FAILED=$((FAILED + 1))
+        fi
+    done
 }
 
 mkdir "$work/timer" || exit 1
@@ -1686,123 +1780,32 @@ else
     FAILED=$((FAILED + 1))
 fi
 
-python3 - "$CJSH_BIN" "$work" "$QUEUED_CASES" "$PASSED" "$FAILED" <<'PY'
-import concurrent.futures
-import os
-from pathlib import Path
-import shutil
-import signal
-import subprocess
-import sys
+# C4: appending to a long string takes a time in proportion to the suffix. The
+# legacy expansion copied the whole value several times for each append: twice the
+# appends took about 3.5 times as long. Compare two runs on this machine.
+ratio=$(python3 -c '
+import resource, subprocess, sys
+def child_cpu_seconds():
+    usage = resource.getrusage(resource.RUSAGE_CHILDREN)
+    return usage.ru_utime + usage.ru_stime
+def run(count):
+    script = "s=; i=0; while [ $i -lt %d ]; do s=\"${s}x\"; i=$((i+1)); done; echo ${#s}" % count
+    best = None
+    for _ in range(3):
+        start = child_cpu_seconds()
+        out = subprocess.run([sys.argv[1], "--no-config", "-c", script], check=True, capture_output=True, text=True).stdout
+        elapsed = child_cpu_seconds() - start
+        if out.strip() != str(count):
+            sys.exit("wrong length " + out)
+        best = elapsed if best is None else min(best, elapsed)
+    return best
+print("%.2f" % (run(40000) / run(20000)))' "$CJSH_BIN")
+if python3 -c 'import sys; sys.exit(0 if float(sys.argv[1]) <= 2.5 else 1)' "$ratio"; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: 40,000 appends take %s times as long as 20,000 (limit 2.5)\n' "$ratio"
+    FAILED=$((FAILED + 1))
+fi
 
-cjsh_bin = sys.argv[1]
-orig_home = sys.argv[2]
-work = Path(orig_home)
-raw = Path(sys.argv[3]).read_bytes().split(b"\x00")
-if raw and raw[-1] == b"":
-    raw.pop()
-if len(raw) % 8 != 0:
-    raise SystemExit(f"Malformed queued cases: {len(raw)} fields")
-
-fields = [item.decode("utf-8", errors="surrogateescape") for item in raw]
-timeout_s = int(os.environ.get("CJSH_TEST_COMMAND_TIMEOUT") or "120")
-
-tasks = []
-for i in range(0, len(fields), 8):
-    kind, name, expected, script, modes_str, dialects_str, xdg_cfg, xdg_cache = fields[i : i + 8]
-    for dialect in dialects_str.split():
-        for mode in modes_str.split():
-            tasks.append((len(tasks), kind, name, expected, script, dialect, mode, xdg_cfg, xdg_cache))
-
-# Start the heaviest process-substitution loop first so it overlaps with short cases.
-heavy_names = {
-    "unused output substitutions send EOF to their consumers": 0,
-    "one pipeline process substitution closes inherited endpoints": 1,
-    "two pipeline process substitutions close inherited endpoints": 2,
-    "an early pipeline stage releases process-substitution endpoints": 3,
-    "process-substitution FIFO opens survive completed helpers": 4,
-}
-ordered_tasks = sorted(tasks, key=lambda t: (heavy_names.get(t[2], 10), t[0]))
-
-
-def run_task(task):
-    idx, kind, name, expected, script, dialect, mode, xdg_cfg, xdg_cache = task
-    case_dir = work / f"qcase_{idx}"
-    case_home = case_dir / "home"
-    case_home.mkdir(parents=True)
-    script_file = case_dir / "script.sh"
-    if mode in ("file", "stdin"):
-        script_file.write_text(script + "\n", encoding="utf-8", errors="surrogateescape")
-
-    argv = [cjsh_bin, "--no-config"]
-    if dialect == "posix":
-        argv.append("--posix")
-    if mode == "file":
-        argv.append(str(script_file))
-    elif mode == "command":
-        argv.extend(["-c", script])
-
-    env = os.environ.copy()
-    env["HOME"] = orig_home if orig_home in expected else str(case_home)
-    env["CJSH_HISTORY_FILE"] = str(case_home / "history")
-    if xdg_cfg:
-        env["XDG_CONFIG_HOME"] = xdg_cfg
-    if xdg_cache:
-        env["XDG_CACHE_HOME"] = xdg_cache
-
-    stdin_handle = script_file.open("rb") if mode == "stdin" else None
-    try:
-        proc = subprocess.Popen(
-            argv,
-            stdin=stdin_handle if stdin_handle is not None else subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            env=env,
-            start_new_session=True,
-        )
-        try:
-            out_bytes, _ = proc.communicate(timeout=timeout_s)
-        except subprocess.TimeoutExpired:
-            os.killpg(proc.pid, signal.SIGKILL)
-            out_bytes, _ = proc.communicate()
-            out_bytes += f"\nwatchdog: cjsh ran longer than {timeout_s}s: {name}\n".encode()
-        finally:
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except OSError:
-                pass
-    finally:
-        if stdin_handle is not None:
-            stdin_handle.close()
-        shutil.rmtree(case_dir, ignore_errors=True)
-
-    actual = out_bytes.decode("utf-8", errors="surrogateescape").rstrip("\n")
-    if actual == expected:
-        return idx, True, None
-    label = f"{dialect} {mode}" if kind == "check" else dialect
-    return (
-        idx,
-        False,
-        f"FAIL: {name} ({label})\nexpected: <{expected}>\nactual: <{actual}>",
-    )
-
-
-passed = int(sys.argv[4])
-failed = int(sys.argv[5])
-max_workers = min(4, os.cpu_count() or 2)
-results = {}
-with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:
-    for idx, ok, message in pool.map(run_task, ordered_tasks):
-        results[idx] = (ok, message)
-
-for idx in range(len(tasks)):
-    ok, message = results[idx]
-    if ok:
-        passed += 1
-    else:
-        print(message)
-        failed += 1
-
-print(f"CJSH_TEST_COUNTS passed={passed} failed={failed} skipped=0")
-raise SystemExit(0 if failed == 0 else 1)
-PY
+printf 'CJSH_TEST_COUNTS passed=%s failed=%s skipped=0\n' "$PASSED" "$FAILED"
+[ "$FAILED" -eq 0 ]

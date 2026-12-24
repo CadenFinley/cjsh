@@ -34,7 +34,6 @@ import subprocess
 import sys
 import tempfile
 import termios
-import time
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "core"))
@@ -216,10 +215,6 @@ class TerminalContractTests(unittest.TestCase):
                         session.pump(0.1)
                     else:
                         session.wait_for(b"HANDLED\r\n")
-                        # The handler prints before returning to raw input restoration.
-                        deadline = time.monotonic() + 2.0
-                        while termios.tcgetattr(session.fd) != original and time.monotonic() < deadline:
-                            time.sleep(0.002)
                     self.assertEqual(termios.tcgetattr(session.fd), original)
                     session.write(b"\r")
                     self.assertEqual(session.wait_for_exit(), 0)

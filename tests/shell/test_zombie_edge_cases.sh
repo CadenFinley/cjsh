@@ -103,10 +103,7 @@ else
     exit 1
 fi
 
-TEST_TMPDIR=$(mktemp -d "${TMPDIR:-/tmp}/cjsh_zombie_edge.XXXXXX") || exit 1
-trap 'rm -rf "$TEST_TMPDIR"' EXIT HUP INT TERM
-
-"$CJSH_PATH" -c "echo background > '$TEST_TMPDIR/zombie_bg.txt' & wait; cat '$TEST_TMPDIR/zombie_bg.txt' > /dev/null; rm -f '$TEST_TMPDIR/zombie_bg.txt'"
+"$CJSH_PATH" -c 'echo background > /tmp/cjsh_zombie_test_bg.txt & wait; cat /tmp/cjsh_zombie_test_bg.txt > /dev/null; rm -f /tmp/cjsh_zombie_test_bg.txt'
 if [ $? -eq 0 ]; then
     echo "PASS: background job with I/O redirection"
 else

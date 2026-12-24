@@ -722,6 +722,13 @@ def run_background_shell_startup_case(
 def run_injected_foreground_race_case(
     binary: str, injector: str
 ) -> tuple[JobControlResult, bool, bool]:
+    unique_suffix = f"{os.getpid()}-{time.monotonic_ns()}"
+    target_file = f"/tmp/cjsh-fg-race-target-{unique_suffix}"
+    arm_file = f"/tmp/cjsh-fg-race-arm-{unique_suffix}"
+    result_file = f"/tmp/cjsh-fg-race-result-{unique_suffix}"
+    preload_leak_file = f"/tmp/cjsh-fg-race-preload-leak-{unique_suffix}"
+    paths = (target_file, arm_file, result_file, preload_leak_file)
+
     preload_variable = (
         "DYLD_INSERT_LIBRARIES" if sys.platform == "darwin" else "LD_PRELOAD"
     )
@@ -730,29 +737,38 @@ def run_injected_foreground_race_case(
     if existing_preload:
         preload_value += os.pathsep + existing_preload
 
-    with tempfile.TemporaryDirectory(prefix="cjsh-fg-race-") as directory:
-        target_file = os.path.join(directory, "target")
-        arm_file = os.path.join(directory, "arm")
-        result_file = os.path.join(directory, "result")
-        preload_leak_file = os.path.join(directory, "preload-leak")
-        env = {
-            preload_variable: preload_value,
-            "CJSH_TEST_FG_RACE_TARGET_FILE": target_file,
-            "CJSH_TEST_FG_RACE_ARM_FILE": arm_file,
-            "CJSH_TEST_FG_RACE_RESULT_FILE": result_file,
-        }
+    env = {
+        preload_variable: preload_value,
+        "CJSH_TEST_FG_RACE_TARGET_FILE": target_file,
+        "CJSH_TEST_FG_RACE_ARM_FILE": arm_file,
+        "CJSH_TEST_FG_RACE_RESULT_FILE": result_file,
+    }
+
+    for path in paths:
+        try:
+            os.unlink(path)
+        except FileNotFoundError:
+            pass
+
+    try:
         result = run_controlling_terminal_case(
             binary,
             "sh -c 'if [ -n "
             '"${DYLD_INSERT_LIBRARIES-}${LD_PRELOAD-}"'
-            f" ]; then touch {shlex.quote(preload_leak_file)}; fi; "
-            f"echo $$ > {shlex.quote(target_file)}; kill -TSTP $$; sleep 30'; "
-            f"touch {shlex.quote(arm_file)}; fg; fg_status=$?; "
+            f" ]; then touch {preload_leak_file}; fi; "
+            f"echo $$ > {target_file}; kill -TSTP $$; sleep 30'; "
+            f"touch {arm_file}; fg; fg_status=$?; "
             "printf 'jobs-count=%s\\n' \"$(jobs | wc -l | tr -d ' ')\"; exit $fg_status",
             env,
         )
         injection_triggered = os.path.exists(result_file)
         child_preload_clean = not os.path.exists(preload_leak_file)
+    finally:
+        for path in paths:
+            try:
+                os.unlink(path)
+            except FileNotFoundError:
+                pass
 
     return result, injection_triggered, child_preload_clean
 
@@ -875,8 +891,12 @@ def main(argv: list[str]) -> int:
         login_startup_result = run_background_shell_startup_case(
             argv[0], login_shell=True
         )
-        with tempfile.TemporaryDirectory(prefix="cjsh-termios-state-") as state_dir:
-            termios_state_file = shlex.quote(os.path.join(state_dir, "state"))
+        termios_state_file = f"/tmp/cjsh-termios-state-{os.getpid()}-{time.monotonic_ns()}"
+        try:
+            os.unlink(termios_state_file)
+        except FileNotFoundError:
+            pass
+        try:
             termios_result = run_controlling_terminal_case(
                 argv[0],
                 "initial=$(stty -g); "
@@ -892,11 +912,20 @@ def main(argv: list[str]) -> int:
                 "if [ \"$initial\" = \"$final\" ]; then "
                 "echo final-mode-restored; else echo final-mode-lost; fi; exit 0",
             )
+        finally:
+            try:
+                os.unlink(termios_state_file)
+            except FileNotFoundError:
+                pass
         resumed_termination_result = run_controlling_terminal_case(
             argv[0], "sh -c 'kill -TSTP $$; kill -INT $$'; fg"
         )
-        with tempfile.TemporaryDirectory(prefix="cjsh-fg-termination-") as marker_dir:
-            termination_marker = shlex.quote(os.path.join(marker_dir, "marker"))
+        termination_marker = f"/tmp/cjsh-fg-termination-{os.getpid()}"
+        try:
+            os.unlink(termination_marker)
+        except FileNotFoundError:
+            pass
+        try:
             externally_terminated_result = run_controlling_terminal_case(
                 argv[0],
                 "sh -c 'target=$$; "
@@ -904,6 +933,11 @@ def main(argv: list[str]) -> int:
                 "kill -TERM $target) & kill -TSTP $$'; "
                 f"jobs -l; touch {termination_marker}; sleep 0.1; fg",
             )
+        finally:
+            try:
+                os.unlink(termination_marker)
+            except FileNotFoundError:
+                pass
         skip_preload_injection = (
             os.environ.get("CJSH_TEST_SKIP_PRELOAD_INJECTION") == "1"
         )

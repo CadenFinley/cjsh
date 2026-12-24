@@ -77,14 +77,11 @@ if [ ! -x "$SHELL_TO_TEST" ]; then
     exit 1
 fi
 
-TEST_TMPDIR=$(mktemp -d "${TMPDIR:-/tmp}/cjsh_posix_signals.XXXXXX") || exit 1
-trap 'rm -rf "$TEST_TMPDIR"' EXIT HUP INT TERM
-
 echo "Testing POSIX Signal Handling and Job Control for: $SHELL_TO_TEST"
 echo "================================================================="
 
 log_test "Background job execution"
-"$SHELL_TO_TEST" -c "sleep 0.02 &" >/dev/null 2>&1
+"$SHELL_TO_TEST" -c "sleep 0.1 &" 2>/dev/null
 if [ $? -eq 0 ]; then
     pass
 else
@@ -92,7 +89,7 @@ else
 fi
 
 log_test "Wait for specific job PID"
-"$SHELL_TO_TEST" -c "sleep 0.02 & PID=\$!; wait \$PID" 2>/dev/null
+"$SHELL_TO_TEST" -c "sleep 0.1 & PID=\$!; wait \$PID" 2>/dev/null
 if [ $? -eq 0 ]; then
     pass
 else
@@ -100,7 +97,7 @@ else
 fi
 
 log_test "Jobs builtin"
-result=$("$SHELL_TO_TEST" -i -c "sleep 2 & PID=\$!; jobs; kill \$PID 2>/dev/null; wait \$PID 2>/dev/null" 2>/dev/null)
+result=$("$SHELL_TO_TEST" -i -c "sleep 1 & jobs" 2>/dev/null)
 if echo "$result" | grep -q "sleep"; then
     pass
 else
@@ -117,7 +114,7 @@ else
 fi
 
 log_test "Signal trapping with trap (SIGUSR1)"
-result=$("$SHELL_TO_TEST" -c "trap 'echo caught' USR1; kill -USR1 \$\$; sleep 0.01" 2>/dev/null)
+result=$("$SHELL_TO_TEST" -c "trap 'echo caught' USR1; kill -USR1 \$\$; sleep 0.1" 2>/dev/null)
 if echo "$result" | grep -q "caught"; then
     pass
 else
@@ -125,7 +122,7 @@ else
 fi
 
 log_test "Signal trapping with trap (SIGUSR2)"
-result=$("$SHELL_TO_TEST" -c "trap 'echo usr2caught' USR2; kill -USR2 \$\$; sleep 0.01" 2>/dev/null)
+result=$("$SHELL_TO_TEST" -c "trap 'echo usr2caught' USR2; kill -USR2 \$\$; sleep 0.1" 2>/dev/null)
 if echo "$result" | grep -q "usr2caught"; then
     pass
 else
@@ -133,7 +130,7 @@ else
 fi
 
 log_test "Signal trapping with trap (SIGALRM)"
-result=$("$SHELL_TO_TEST" -c "trap 'echo alarm' ALRM; kill -ALRM \$\$; sleep 0.01" 2>/dev/null)
+result=$("$SHELL_TO_TEST" -c "trap 'echo alarm' ALRM; kill -ALRM \$\$; sleep 0.1" 2>/dev/null)
 if echo "$result" | grep -q "alarm"; then
     SIGALRM_SUPPORTED=1
     pass
@@ -142,7 +139,7 @@ else
 fi
 
 log_test "Signal trapping with trap (SIGINT)"
-result=$("$SHELL_TO_TEST" -c "trap 'echo intcaught' INT; kill -INT \$\$; sleep 0.01" 2>/dev/null)
+result=$("$SHELL_TO_TEST" -c "trap 'echo intcaught' INT; kill -INT \$\$; sleep 0.1" 2>/dev/null)
 if echo "$result" | grep -q "intcaught"; then
     pass
 else
@@ -150,7 +147,7 @@ else
 fi
 
 log_test "Signal trapping with trap (SIGQUIT)"
-result=$("$SHELL_TO_TEST" -c "trap 'echo quitcaught' QUIT; kill -QUIT \$\$; sleep 0.01" 2>/dev/null)
+result=$("$SHELL_TO_TEST" -c "trap 'echo quitcaught' QUIT; kill -QUIT \$\$; sleep 0.1" 2>/dev/null)
 if echo "$result" | grep -q "quitcaught"; then
     pass
 else
@@ -158,7 +155,7 @@ else
 fi
 
 log_test "Signal trapping with trap (SIGABRT)"
-result=$("$SHELL_TO_TEST" -c "trap 'echo abrtcaught' ABRT; kill -ABRT \$\$; sleep 0.01" 2>/dev/null)
+result=$("$SHELL_TO_TEST" -c "trap 'echo abrtcaught' ABRT; kill -ABRT \$\$; sleep 0.1" 2>/dev/null)
 if echo "$result" | grep -q "abrtcaught"; then
     SIGABRT_SUPPORTED=1
     pass
@@ -247,7 +244,7 @@ else
 fi
 
 log_test "Pipeline signal propagation"
-"$SHELL_TO_TEST" -c "sleep 2 | sleep 2 & PID=\$!; kill \$PID; wait \$PID 2>/dev/null || true" >/dev/null 2>&1
+"$SHELL_TO_TEST" -c "sleep 2 | sleep 2 & PID=\$!; kill \$PID" 2>/dev/null
 if [ $? -eq 0 ]; then
     pass
 else
@@ -264,7 +261,7 @@ else
 fi
 
 log_test "Multiple background jobs"
-"$SHELL_TO_TEST" -c "sleep 0.02 & sleep 0.02 & wait" 2>/dev/null
+"$SHELL_TO_TEST" -c "sleep 0.1 & sleep 0.1 & wait" 2>/dev/null
 if [ $? -eq 0 ]; then
     pass
 else
@@ -285,16 +282,15 @@ else
 fi
 
 log_test "Process group handling"
-shell_pid_file="$TEST_TMPDIR/shell_pid"
-bg_pid_file="$TEST_TMPDIR/bg_pid"
-result=$("$SHELL_TO_TEST" -c "echo \$\$ > '$shell_pid_file'; sleep 0.02 & echo \$! > '$bg_pid_file'; wait" 2>/dev/null)
-shell_pid=$(cat "$shell_pid_file" 2>/dev/null)
-bg_pid=$(cat "$bg_pid_file" 2>/dev/null)
+result=$("$SHELL_TO_TEST" -c "echo \$\$ > /tmp/shell_pid_$$; sleep 0.1 & echo \$! > /tmp/bg_pid_$$; wait" 2>/dev/null)
+shell_pid=$(cat "/tmp/shell_pid_$$" 2>/dev/null)
+bg_pid=$(cat "/tmp/bg_pid_$$" 2>/dev/null)
 if [ -n "$shell_pid" ] && [ -n "$bg_pid" ] && [ "$shell_pid" != "$bg_pid" ]; then
     pass
 else
     fail "Process group handling complex to verify"
 fi
+rm -f "/tmp/shell_pid_$$" "/tmp/bg_pid_$$"
 
 log_test "Background subshell signals the parent shell"
 result=$("$SHELL_TO_TEST" -c '
@@ -309,7 +305,7 @@ else
 fi
 
 log_test "Child process cleanup"
-"$SHELL_TO_TEST" -c "sleep 0.02 & exit" >/dev/null 2>&1
+"$SHELL_TO_TEST" -c "sleep 0.1 & exit" 2>/dev/null
 if [ $? -eq 0 ]; then
     pass
 else
@@ -317,7 +313,7 @@ else
 fi
 
 log_test "Pipeline process group"
-test_script="$TEST_TMPDIR/pgid_test.sh"
+test_script="/tmp/pgid_test_$$"
 cat > "$test_script" << 'EOF'
 #!/bin/sh
 if command -v ps >/dev/null 2>&1; then
@@ -330,7 +326,7 @@ if command -v ps >/dev/null 2>&1; then
 else
     echo "PID:$$ PGID:unavailable"
 fi
-exec sleep "${1:-0.05}"
+sleep "${1:-0.2}"
 EOF
 chmod +x "$test_script"
 
@@ -344,10 +340,10 @@ if [ -n "$result" ]; then
             "$SHELL_TO_TEST" -c "
                 $test_script 2 | $test_script 2 | $test_script 2 &
                 PIPELINE_PID=\$!
-                sleep 0.05
+                sleep 0.1
                 kill \$PIPELINE_PID 2>/dev/null
                 wait \$PIPELINE_PID 2>/dev/null
-            " >/dev/null 2>&1
+            " 2>/dev/null
             if [ $? -ne 0 ]; then
                 pass  # Pipeline was properly terminated
             else
@@ -360,10 +356,10 @@ if [ -n "$result" ]; then
         "$SHELL_TO_TEST" -c "
             sleep 2 | cat | cat &
             PIPELINE_PID=\$!
-            sleep 0.05
+            sleep 0.1
             kill \$PIPELINE_PID 2>/dev/null
             wait \$PIPELINE_PID 2>/dev/null
-        " >/dev/null 2>&1
+        " 2>/dev/null
         if [ $? -ne 0 ]; then
             pass  # Basic pipeline signal handling works
         else
@@ -373,13 +369,14 @@ if [ -n "$result" ]; then
 else
     fail "Pipeline process group test requires process inspection"
 fi
+rm -f "$test_script"
 
 log_test "Background pipeline process group isolation"
-bg_test_script="$TEST_TMPDIR/bg_pgid_test.sh"
+bg_test_script="/tmp/bg_pgid_test_$$"
 cat > "$bg_test_script" << 'EOF'
 #!/bin/sh
 trap 'echo "TERMINATED" && exit 1' TERM
-sleep 0.2
+sleep 2
 echo "COMPLETED"
 EOF
 chmod +x "$bg_test_script"
@@ -388,7 +385,7 @@ result=$("$SHELL_TO_TEST" -c "
     $bg_test_script | cat &
     BG_PID=\$!
     kill -TERM \$\$ 2>/dev/null || true
-    sleep 0.05
+    sleep 0.1
     wait \$BG_PID 2>/dev/null
     echo \$?
 " 2>/dev/null)
@@ -403,6 +400,7 @@ else
         fail "Background pipeline process group isolation complex"
     fi
 fi
+rm -f "$bg_test_script"
 
 log_test "Exit status preservation after signal"
 "$SHELL_TO_TEST" -c "sh -c 'exit 42' & wait \$!" 2>/dev/null
@@ -430,11 +428,11 @@ else
 fi
 
 log_test "Job table management"
-result=$("$SHELL_TO_TEST" -i -c "sleep 2 & P1=\$!; sleep 2 & P2=\$!; jobs; kill \$P1 \$P2 2>/dev/null; wait \$P1 \$P2 2>/dev/null" 2>/dev/null)
+result=$("$SHELL_TO_TEST" -i -c "sleep 1 & sleep 1 & jobs; wait" 2>/dev/null)
 if echo "$result" | grep -c "sleep" | grep -q "2"; then
     pass  # Should show 2 sleep jobs
 else
-    result=$("$SHELL_TO_TEST" -i -c "sleep 2 & P1=\$!; jobs; kill \$P1 2>/dev/null; wait \$P1 2>/dev/null" 2>/dev/null)
+    result=$("$SHELL_TO_TEST" -i -c "sleep 0.5 & jobs" 2>/dev/null)
     if echo "$result" | grep -q "sleep"; then
         pass  # Basic job table is working
     else
@@ -443,40 +441,36 @@ else
 fi
 
 log_test "SIGHUP propagation to child processes"
-test_hup_script="$TEST_TMPDIR/hup_test.sh"
-hup_caught="$TEST_TMPDIR/hup_caught"
-hup_ready="$TEST_TMPDIR/hup_ready"
-child_pid_file="$TEST_TMPDIR/child_pid"
+test_hup_script="/tmp/hup_test_$$.sh"
 cat > "$test_hup_script" << 'EOF'
 #!/bin/sh
-sleeper=
-trap 'echo "child_hup" > "$1"; [ -n "$sleeper" ] && kill "$sleeper" 2>/dev/null; exit' HUP
-sleep 5 &
-sleeper=$!
+trap 'echo "child_hup" > "$1"; exit' HUP
 echo ready > "$2"
-wait "$sleeper"
+sleep 2
 EOF
 chmod +x "$test_hup_script"
 
-"$SHELL_TO_TEST" -c "$test_hup_script '$hup_caught' '$hup_ready' & echo \$! > '$child_pid_file'; sleep 1" >/dev/null 2>&1 &
+"$SHELL_TO_TEST" -c "$test_hup_script /tmp/hup_caught_$$ /tmp/hup_ready_$$ & echo \$! > /tmp/child_pid_$$; sleep 1" &
 shell_pid=$!
 ready_attempt=0
-while [ ! -f "$hup_ready" ] && [ "$ready_attempt" -lt 100 ]; do
+while [ ! -f "/tmp/hup_ready_$$" ] && [ "$ready_attempt" -lt 100 ]; do
     sleep 0.02
     ready_attempt=$((ready_attempt + 1))
 done
 
-if [ -f "$child_pid_file" ]; then
-    child_pid=$(cat "$child_pid_file")
+if [ -f "/tmp/child_pid_$$" ]; then
+    child_pid=$(cat "/tmp/child_pid_$$")
     kill -HUP $shell_pid 2>/dev/null
 
     hup_ok=0
-    for _ in $(seq 1 100); do
-        if [ -f "$hup_caught" ]; then
+    # /bin/sh may defer its trap until sleep returns. Require the handler's
+    # marker, rather than treating a killed child as proof of graceful delivery.
+    for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+        if [ -f "/tmp/hup_caught_$$" ]; then
             hup_ok=1
             break
         fi
-        sleep 0.02
+        sleep 0.2
     done
 
     if [ $hup_ok -eq 1 ]; then
@@ -489,42 +483,30 @@ else
     fail "Could not track child process for HUP test"
 fi
 wait "$shell_pid" 2>/dev/null || :
+rm -f "$test_hup_script" "/tmp/child_pid_$$" "/tmp/hup_caught_$$" "/tmp/hup_ready_$$"
 
 log_test "SIGCONT resumes stopped process"
 if command -v ps >/dev/null 2>&1; then
-    sigcont_pid_file="$TEST_TMPDIR/sigcont_pid"
-    "$SHELL_TO_TEST" -c "sleep 10 & echo \$! > '$sigcont_pid_file'; wait" >/dev/null 2>&1 &
+    "$SHELL_TO_TEST" -c "sleep 10 & echo \$! > /tmp/sigcont_pid_$$; wait" 2>/dev/null &
     shell_pid=$!
-    pid_attempt=0
-    while [ ! -s "$sigcont_pid_file" ] && [ "$pid_attempt" -lt 100 ]; do
-        sleep 0.01
-        pid_attempt=$((pid_attempt + 1))
-    done
-
-    if [ -s "$sigcont_pid_file" ]; then
-        test_pid=$(cat "$sigcont_pid_file")
+    sleep 0.3  # Give it time to start and write the PID
+    
+    if [ -f "/tmp/sigcont_pid_$$" ]; then
+        test_pid=$(cat "/tmp/sigcont_pid_$$")
         if kill -0 $test_pid 2>/dev/null; then
             kill -STOP $test_pid 2>/dev/null
-            state=""
-            stop_attempt=0
-            while [ "$stop_attempt" -lt 100 ]; do
-                state=$(ps -o state= -p $test_pid 2>/dev/null | tr -d ' ')
-                case "$state" in *T*) break ;; esac
-                sleep 0.01
-                stop_attempt=$((stop_attempt + 1))
-            done
-
+            sleep 0.2
+            
+            # Check if stopped (T state)
+            state=$(ps -o state= -p $test_pid 2>/dev/null | tr -d ' ')
             if echo "$state" | grep -q "T"; then
                 kill -CONT $test_pid 2>/dev/null
-                cont_attempt=0
-                while [ "$cont_attempt" -lt 100 ]; do
-                    state=$(ps -o state= -p $test_pid 2>/dev/null | tr -d ' ')
-                    case "$state" in *T*) ;; *) break ;; esac
-                    sleep 0.01
-                    cont_attempt=$((cont_attempt + 1))
-                done
+                sleep 0.2
+                
+                # Check if running again
+                state=$(ps -o state= -p $test_pid 2>/dev/null | tr -d ' ')
                 kill -9 $test_pid 2>/dev/null
-
+                
                 if ! echo "$state" | grep -q "T"; then
                     pass
                 else
@@ -535,23 +517,20 @@ if command -v ps >/dev/null 2>&1; then
                 fail "Could not verify process stopped state"
             fi
             kill -9 $shell_pid 2>/dev/null
-            wait "$shell_pid" 2>/dev/null || :
         else
             kill -9 $shell_pid 2>/dev/null
-            wait "$shell_pid" 2>/dev/null || :
             fail "Test process not running"
         fi
     else
-        kill -9 $shell_pid 2>/dev/null
-        wait "$shell_pid" 2>/dev/null || :
         fail "Could not create test process"
     fi
+    rm -f /tmp/sigcont_pid_$$
 else
     fail "ps command not available"
 fi
 
 log_test "SIGTSTP handling in background jobs"
-result=$("$SHELL_TO_TEST" -c "trap 'echo tstp' TSTP; kill -TSTP \$\$; sleep 0.01; echo done" 2>/dev/null)
+result=$("$SHELL_TO_TEST" -c "trap 'echo tstp' TSTP; kill -TSTP \$\$; sleep 0.1; echo done" 2>/dev/null)
 if echo "$result" | grep -q "tstp\|done"; then
     pass
 else
@@ -560,12 +539,13 @@ fi
 
 log_test "Ctrl+Z stop notification"
 if command -v pgrep >/dev/null 2>&1; then
-    ctrlz_output="$TEST_TMPDIR/cjsh_ctrlz"
+    ctrlz_output="/tmp/cjsh_ctrlz_$$"
     "$SHELL_TO_TEST" -i -c "sleep 30" >"$ctrlz_output" 2>&1 &
     shell_pid=$!
     child_pid=""
 
-    for _ in $(seq 1 50); do
+    for _ in 1 2 3 4 5; do
+        sleep 0.2
         for candidate in $(pgrep -P "$shell_pid" 2>/dev/null); do
             cmd_name=$(ps -p "$candidate" -o comm= 2>/dev/null | tr -d ' ')
             if [ "$cmd_name" = "sleep" ]; then
@@ -573,15 +553,11 @@ if command -v pgrep >/dev/null 2>&1; then
                 break 2
             fi
         done
-        sleep 0.02
     done
 
     if [ -n "$child_pid" ]; then
         kill -TSTP "$child_pid" 2>/dev/null
-        for _ in $(seq 1 50); do
-            grep -q "Stopped" "$ctrlz_output" 2>/dev/null && break
-            sleep 0.02
-        done
+        sleep 0.3
         kill -KILL "$child_pid" 2>/dev/null
         wait "$shell_pid" 2>/dev/null
         if grep -q "Stopped" "$ctrlz_output"; then
@@ -591,9 +567,9 @@ if command -v pgrep >/dev/null 2>&1; then
         fi
     else
         kill -9 "$shell_pid" 2>/dev/null
-        wait "$shell_pid" 2>/dev/null || :
         fail "Could not identify child process for Ctrl+Z test"
     fi
+    rm -f "$ctrlz_output"
 else
     fail "pgrep not available for Ctrl+Z test"
 fi
@@ -603,7 +579,7 @@ jobs_output=$("$SHELL_TO_TEST" -i <<'EOF' 2>&1
 sleep 1000 &
 job=$!
 kill -STOP "$job"
-sleep 0.05
+sleep 0.2
 jobs
 kill -KILL "$job" 2>/dev/null
 wait "$job" 2>/dev/null
@@ -617,7 +593,7 @@ else
 fi
 
 log_test "SIGWINCH signal (window change)"
-result=$("$SHELL_TO_TEST" -c "trap 'echo winch' WINCH; kill -WINCH \$\$; sleep 0.01; echo done" 2>/dev/null)
+result=$("$SHELL_TO_TEST" -c "trap 'echo winch' WINCH; kill -WINCH \$\$; sleep 0.1; echo done" 2>/dev/null)
 if echo "$result" | grep -q "done"; then
     pass
 else
@@ -625,7 +601,7 @@ else
 fi
 
 log_test "SIGTTIN handling"
-result=$("$SHELL_TO_TEST" -c "trap 'echo ttin' TTIN; kill -TTIN \$\$; sleep 0.01; echo done" 2>/dev/null)
+result=$("$SHELL_TO_TEST" -c "trap 'echo ttin' TTIN; kill -TTIN \$\$; sleep 0.1; echo done" 2>/dev/null)
 if echo "$result" | grep -q "done"; then
     pass
 else
@@ -633,7 +609,7 @@ else
 fi
 
 log_test "SIGTTOU handling"
-result=$("$SHELL_TO_TEST" -c "trap 'echo ttou' TTOU; kill -TTOU \$\$; sleep 0.01; echo done" 2>/dev/null)
+result=$("$SHELL_TO_TEST" -c "trap 'echo ttou' TTOU; kill -TTOU \$\$; sleep 0.1; echo done" 2>/dev/null)
 if echo "$result" | grep -q "done"; then
     pass
 else
@@ -649,7 +625,7 @@ else
 fi
 
 log_test "Signal mask inheritance"
-result=$("$SHELL_TO_TEST" -c "trap 'echo parent_sig' USR1; sh -c 'trap \"echo child_sig\" USR1; kill -USR1 \$\$; sleep 0.01'; echo parent_done" 2>/dev/null)
+result=$("$SHELL_TO_TEST" -c "trap 'echo parent_sig' USR1; sh -c 'trap \"echo child_sig\" USR1; kill -USR1 \$\$; sleep 0.1'; echo parent_done" 2>/dev/null)
 if echo "$result" | grep -q "parent_done"; then
     pass
 else
@@ -659,9 +635,9 @@ fi
 log_test "Nested signal handlers"
 result=$("$SHELL_TO_TEST" -c "
 trap 'echo outer' USR1
-trap 'trap \"echo inner\" USR1; kill -USR1 \$\$; sleep 0.01' USR2
+trap 'trap \"echo inner\" USR1; kill -USR1 \$\$; sleep 0.1' USR2
 kill -USR2 \$\$
-sleep 0.02
+sleep 0.2
 echo done
 " 2>/dev/null)
 if echo "$result" | grep -q "done"; then
@@ -674,7 +650,7 @@ log_test "Trap reset with trap - SIGNAL"
 result=$("$SHELL_TO_TEST" -c "
 trap 'echo first' USR1
 kill -USR1 \$\$
-sleep 0.01
+sleep 0.1
 trap - USR1
 kill -USR1 \$\$ 2>/dev/null || echo reset_worked
 " 2>/dev/null)
@@ -697,7 +673,7 @@ result=$("$SHELL_TO_TEST" -c "
 trap 'echo first' USR1
 trap 'echo second' USR1
 kill -USR1 \$\$
-sleep 0.01
+sleep 0.1
 " 2>/dev/null)
 if echo "$result" | grep -q "second"; then
     pass  # Second trap should override first
@@ -709,7 +685,7 @@ log_test "Parent trap survives a foreground subshell"
 result=$("$SHELL_TO_TEST" -c '
     trap "echo trapped" USR1
     parent=$$
-    (kill -USR1 "$parent"; sleep 0.01)
+    (kill -USR1 "$parent"; sleep 0.1)
     echo done
 ' 2>/dev/null)
 if [ "$result" = "$(printf 'trapped\ndone')" ]; then

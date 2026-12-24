@@ -37,16 +37,65 @@ case $CJSH_PATH in
 esac
 WORK_DIR=$(mktemp -d "${TMPDIR:-/tmp}/cjsh-script-flow.XXXXXX") || exit 1
 trap 'rm -rf "$WORK_DIR"' EXIT HUP INT TERM
-CASES_FILE="$WORK_DIR/cases.bin"
-: >"$CASES_FILE"
+PASSED=0
+FAILED=0
 
 # check DIALECT DESCRIPTION SCRIPT STATUS STDOUT [STDERR [FILES [C_STATUS]]]
 # An empty STDERR requires empty stderr. '*' accepts any stderr. Otherwise stderr
 # must contain STDERR.
 # FILES, when given, is the sorted list of new files in the work directory.
 check() {
-    printf '%s\000%s\000%s\000%s\000%s\000%s\000%s\000%s\000' \
-        "$1" "$2" "$3" "$4" "$5" "${6:-}" "${7:-}" "${8:-$4}" >>"$CASES_FILE"
+    dialect=$1 description=$2 script=$3 expected_status=$4 expected_output=$5
+    expected_error=${6:-} expected_files=${7:-}
+    expected_c_status=${8:-$expected_status}
+    for mode in c file stdin; do
+        dir="$WORK_DIR/case"
+        rm -rf "$dir"
+        mkdir -p "$dir/.home"
+        printf '%s\n' "$script" >"$WORK_DIR/script"
+        set -- --no-source
+        [ "$dialect" = posix ] && set -- "$@" --posix
+        # a watchdog ends a case that hangs. perl exits with status 142 then.
+        case $mode in
+            c) output=$(cd "$dir" && HOME="$dir/.home" perl -e 'alarm 10; exec @ARGV' \
+                   "$CJSH_PATH" "$@" -c "$script" 2>"$WORK_DIR/stderr" </dev/null) ;;
+            file) output=$(cd "$dir" && HOME="$dir/.home" perl -e 'alarm 10; exec @ARGV' \
+                   "$CJSH_PATH" "$@" "$WORK_DIR/script" 2>"$WORK_DIR/stderr" </dev/null) ;;
+            stdin) output=$(cd "$dir" && HOME="$dir/.home" perl -e 'alarm 10; exec @ARGV' \
+                   "$CJSH_PATH" "$@" 2>"$WORK_DIR/stderr" <"$WORK_DIR/script") ;;
+        esac
+        status=$?
+        mode_status=$expected_status
+        [ "$mode" = c ] && mode_status=$expected_c_status
+        diagnostic=$(cat "$WORK_DIR/stderr")
+        files=$(cd "$dir" && ls | tr '\n' ' ')
+        ok=true
+        [ "$status" -eq "$mode_status" ] || ok=false
+        [ "$output" = "$expected_output" ] || ok=false
+        if [ "$expected_error" = '*' ]; then
+            :
+        elif [ -z "$expected_error" ]; then
+            [ -z "$diagnostic" ] || ok=false
+        else
+            case $diagnostic in
+                *"$expected_error"*) ;;
+                *) ok=false ;;
+            esac
+        fi
+        if [ -n "$expected_files" ] && [ "$files" != "$expected_files" ]; then
+            ok=false
+        fi
+        if $ok; then
+            PASSED=$((PASSED + 1))
+            printf 'PASS: %s %s: %s\n' "$dialect" "$mode" "$description"
+        else
+            FAILED=$((FAILED + 1))
+            printf 'FAIL: %s %s: %s (status %s, expected %s)\n' "$dialect" "$mode" \
+                "$description" "$status" "$mode_status"
+            printf 'Expected stdout: <%s>\nActual stdout: <%s>\nStderr: <%s>\nFiles: <%s>\n' \
+                "$expected_output" "$output" "$diagnostic" "$files"
+        fi
+    done
 }
 
 for dialect in native posix; do
@@ -338,149 +387,5 @@ after'
         'f() { kill -INT $$; echo in-f; }; f; echo after' 130 ''
 done
 
-python3 - "$CJSH_PATH" "$WORK_DIR" "$CASES_FILE" <<'PY'
-import concurrent.futures
-import os
-from pathlib import Path
-import shutil
-import signal
-import subprocess
-import sys
-
-cjsh_path = sys.argv[1]
-work_dir = Path(sys.argv[2])
-raw_fields = Path(sys.argv[3]).read_bytes().split(b"\x00")
-if raw_fields and raw_fields[-1] == b"":
-    raw_fields.pop()
-if len(raw_fields) % 8 != 0:
-    raise SystemExit(f"Malformed case manifest: {len(raw_fields)} fields")
-
-fields = [item.decode("utf-8", errors="surrogateescape") for item in raw_fields]
-tasks = []
-for case_index in range(0, len(fields), 8):
-    dialect, desc, script, exp_status, exp_out, exp_err, exp_files, exp_c_status = (
-        fields[case_index : case_index + 8]
-    )
-    for mode in ("c", "file", "stdin"):
-        tasks.append(
-            (
-                len(tasks),
-                dialect,
-                mode,
-                desc,
-                script,
-                int(exp_c_status if mode == "c" else exp_status),
-                exp_out,
-                exp_err,
-                exp_files,
-            )
-        )
-
-
-def run_task(task):
-    (
-        idx,
-        dialect,
-        mode,
-        desc,
-        script,
-        mode_status,
-        expected_output,
-        expected_error,
-        expected_files,
-    ) = task
-    case_root = work_dir / f"case_{idx}"
-    case_dir = case_root / "cwd"
-    home_dir = case_dir / ".home"
-    home_dir.mkdir(parents=True)
-    script_file = case_root / "script"
-    script_file.write_text(script + "\n", encoding="utf-8", errors="surrogateescape")
-    stdout_file = case_root / "stdout"
-    stderr_file = case_root / "stderr"
-
-    argv = [cjsh_path, "--no-source"]
-    if dialect == "posix":
-        argv.append("--posix")
-    if mode == "c":
-        argv.extend(["-c", script])
-    elif mode == "file":
-        argv.append(str(script_file))
-
-    env = os.environ.copy()
-    env["HOME"] = str(home_dir)
-
-    stdin_handle = (
-        script_file.open("rb") if mode == "stdin" else None
-    )
-    try:
-        with stdout_file.open("wb") as out_f, stderr_file.open("wb") as err_f:
-            process = subprocess.Popen(
-                argv,
-                cwd=case_dir,
-                env=env,
-                stdin=stdin_handle if stdin_handle is not None else subprocess.DEVNULL,
-                stdout=out_f,
-                stderr=err_f,
-                start_new_session=True,
-            )
-            try:
-                rc = process.wait(timeout=10)
-                status = 128 - rc if rc < 0 else rc
-            except subprocess.TimeoutExpired:
-                status = 142
-            finally:
-                try:
-                    os.killpg(process.pid, signal.SIGKILL)
-                except OSError:
-                    pass
-                if process.poll() is None:
-                    process.wait()
-    finally:
-        if stdin_handle is not None:
-            stdin_handle.close()
-
-    output = stdout_file.read_text(encoding="utf-8", errors="surrogateescape").rstrip("\n")
-    diagnostic = stderr_file.read_text(encoding="utf-8", errors="surrogateescape").rstrip("\n")
-    files = "".join(
-        f"{name} " for name in sorted(os.listdir(case_dir)) if not name.startswith(".")
-    )
-    shutil.rmtree(case_root, ignore_errors=True)
-
-    ok = status == mode_status and output == expected_output
-    if expected_error == "*":
-        pass
-    elif expected_error == "":
-        if diagnostic != "":
-            ok = False
-    elif expected_error not in diagnostic:
-        ok = False
-    if expected_files and files != expected_files:
-        ok = False
-
-    if ok:
-        return True, f"PASS: {dialect} {mode}: {desc}"
-    return (
-        False,
-        f"FAIL: {dialect} {mode}: {desc} (status {status}, expected {mode_status})\n"
-        f"Expected stdout: <{expected_output}>\n"
-        f"Actual stdout: <{output}>\n"
-        f"Stderr: <{diagnostic}>\n"
-        f"Files: <{files}>",
-    )
-
-
-max_workers = min(4, os.cpu_count() or 2)
-passed = 0
-failed = 0
-with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:
-    for ok, message in pool.map(run_task, tasks):
-        print(message)
-        if ok:
-            passed += 1
-        else:
-            failed += 1
-
-print(f"Passed: {passed}")
-print(f"Failed: {failed}")
-raise SystemExit(0 if failed == 0 else 1)
-PY
+printf 'Passed: %s\nFailed: %s\n' "$PASSED" "$FAILED"
+[ "$FAILED" -eq 0 ]

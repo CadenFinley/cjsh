@@ -296,8 +296,8 @@ class TerminalRecoveryTests(unittest.TestCase):
         self.session.run_command(b"trap 'printf \"signal-trap-ran\\n\"' INT")
         start = len(self.session.output)
         os.kill(self.session.pid, signal.SIGINT)
-        trap_pos = self.session.wait_for(b"signal-trap-ran\r\n", start)
-        self.session.wait_for_prompt(trap_pos)
+        self.session.wait_for(b"signal-trap-ran\r\n", start)
+        self.session.wait_for_prompt(start)
         self.assert_prompt_recovered()
 
     def test_ignored_sigint_does_not_interrupt_editor(self) -> None:

@@ -47,10 +47,7 @@ fail_test() {
     TESTS_FAILED=$((TESTS_FAILED + 1))
 }
 
-TEST_TMPDIR=$(mktemp -d "${TMPDIR:-/tmp}/cjsh_local_scoping.XXXXXX") || exit 1
-trap 'rm -rf "$TEST_TMPDIR"' EXIT HUP INT TERM
-
-cat > "$TEST_TMPDIR/test_local1.sh" << 'EOF'
+cat > /tmp/test_local1.sh << 'EOF'
 #!/bin/sh
 test_func() {
     local VAR=inside
@@ -60,9 +57,9 @@ VAR=outside
 test_func
 echo "$VAR"
 EOF
-chmod +x "$TEST_TMPDIR/test_local1.sh"
+chmod +x /tmp/test_local1.sh
 
-OUT=$("$CJSH_PATH" "$TEST_TMPDIR/test_local1.sh")
+OUT=$("$CJSH_PATH" /tmp/test_local1.sh)
 EXPECTED="inside
 outside"
 if [ "$OUT" = "$EXPECTED" ]; then
@@ -70,8 +67,9 @@ if [ "$OUT" = "$EXPECTED" ]; then
 else
     fail_test "local variable scoping (got '$OUT')"
 fi
+rm -f /tmp/test_local1.sh
 
-cat > "$TEST_TMPDIR/test_local2.sh" << 'EOF'
+cat > /tmp/test_local2.sh << 'EOF'
 #!/bin/sh
 GLOBAL=global_value
 test_func() {
@@ -81,9 +79,9 @@ test_func() {
 test_func
 echo "$GLOBAL"
 EOF
-chmod +x "$TEST_TMPDIR/test_local2.sh"
+chmod +x /tmp/test_local2.sh
 
-OUT=$("$CJSH_PATH" "$TEST_TMPDIR/test_local2.sh")
+OUT=$("$CJSH_PATH" /tmp/test_local2.sh)
 EXPECTED="local_value
 global_value"
 if [ "$OUT" = "$EXPECTED" ]; then
@@ -91,8 +89,9 @@ if [ "$OUT" = "$EXPECTED" ]; then
 else
     fail_test "local variable shadowing (got '$OUT')"
 fi
+rm -f /tmp/test_local2.sh
 
-cat > "$TEST_TMPDIR/test_local3.sh" << 'EOF'
+cat > /tmp/test_local3.sh << 'EOF'
 #!/bin/sh
 test_func() {
     local VAR1=one VAR2=two VAR3=three
@@ -100,16 +99,17 @@ test_func() {
 }
 test_func
 EOF
-chmod +x "$TEST_TMPDIR/test_local3.sh"
+chmod +x /tmp/test_local3.sh
 
-OUT=$("$CJSH_PATH" "$TEST_TMPDIR/test_local3.sh")
+OUT=$("$CJSH_PATH" /tmp/test_local3.sh)
 if [ "$OUT" = "one two three" ]; then
     pass_test "multiple local variables in one declaration"
 else
     fail_test "multiple local variables (got '$OUT')"
 fi
+rm -f /tmp/test_local3.sh
 
-cat > "$TEST_TMPDIR/test_local4.sh" << 'EOF'
+cat > /tmp/test_local4.sh << 'EOF'
 #!/bin/sh
 OUTER=outer_value
 test_func() {
@@ -120,9 +120,9 @@ test_func() {
 test_func
 echo "$OUTER"
 EOF
-chmod +x "$TEST_TMPDIR/test_local4.sh"
+chmod +x /tmp/test_local4.sh
 
-OUT=$("$CJSH_PATH" "$TEST_TMPDIR/test_local4.sh")
+OUT=$("$CJSH_PATH" /tmp/test_local4.sh)
 EXPECTED="inner_value
 outer_value"
 if [ "$OUT" = "$EXPECTED" ]; then
@@ -130,8 +130,9 @@ if [ "$OUT" = "$EXPECTED" ]; then
 else
     fail_test "local without assignment (got '$OUT')"
 fi
+rm -f /tmp/test_local4.sh
 
-cat > "$TEST_TMPDIR/test_local5.sh" << 'EOF'
+cat > /tmp/test_local5.sh << 'EOF'
 #!/bin/sh
 outer_func() {
     local VAR=outer
@@ -146,9 +147,9 @@ VAR=global
 outer_func
 echo "global: $VAR"
 EOF
-chmod +x "$TEST_TMPDIR/test_local5.sh"
+chmod +x /tmp/test_local5.sh
 
-OUT=$("$CJSH_PATH" "$TEST_TMPDIR/test_local5.sh")
+OUT=$("$CJSH_PATH" /tmp/test_local5.sh)
 EXPECTED="inner: inner
 outer: outer
 global: global"
@@ -157,8 +158,9 @@ if [ "$OUT" = "$EXPECTED" ]; then
 else
     fail_test "nested function locals (got '$OUT')"
 fi
+rm -f /tmp/test_local5.sh
 
-cat > "$TEST_TMPDIR/test_local6.sh" << 'EOF'
+cat > /tmp/test_local6.sh << 'EOF'
 #!/bin/sh
 test_func() {
     local COUNT=0
@@ -168,9 +170,9 @@ test_func() {
 test_func
 test_func
 EOF
-chmod +x "$TEST_TMPDIR/test_local6.sh"
+chmod +x /tmp/test_local6.sh
 
-OUT=$("$CJSH_PATH" "$TEST_TMPDIR/test_local6.sh")
+OUT=$("$CJSH_PATH" /tmp/test_local6.sh)
 EXPECTED="1
 1"
 if [ "$OUT" = "$EXPECTED" ]; then
@@ -178,6 +180,7 @@ if [ "$OUT" = "$EXPECTED" ]; then
 else
     fail_test "local variable persistence (got '$OUT')"
 fi
+rm -f /tmp/test_local6.sh
 
 OUT=$("$CJSH_PATH" -c "local VAR=value" 2>&1)
 if [ $? -ne 0 ]; then
@@ -186,7 +189,7 @@ else
     fail_test "local should fail outside function"
 fi
 
-cat > "$TEST_TMPDIR/test_local7.sh" << 'EOF'
+cat > /tmp/test_local7.sh << 'EOF'
 #!/bin/sh
 test_func() {
     local VAR=local_val
@@ -195,16 +198,17 @@ test_func() {
 }
 test_func
 EOF
-chmod +x "$TEST_TMPDIR/test_local7.sh"
+chmod +x /tmp/test_local7.sh
 
-OUT=$("$CJSH_PATH" "$TEST_TMPDIR/test_local7.sh" 2>&1)
+OUT=$("$CJSH_PATH" /tmp/test_local7.sh 2>&1)
 if [ "$OUT" = "local_val" ]; then
     pass_test "local variable can be exported to subshells"
 else
     fail_test "local with export (got '$OUT', expected 'local_val')"
 fi
+rm -f /tmp/test_local7.sh
 
-cat > "$TEST_TMPDIR/test_local7b.sh" << 'EOF'
+cat > /tmp/test_local7b.sh << 'EOF'
 #!/bin/sh
 test_func() {
     local VAR=local_val
@@ -214,16 +218,17 @@ VAR=global_val
 test_func
 echo "$VAR"
 EOF
-chmod +x "$TEST_TMPDIR/test_local7b.sh"
+chmod +x /tmp/test_local7b.sh
 
-OUT=$("$CJSH_PATH" "$TEST_TMPDIR/test_local7b.sh" 2>&1)
+OUT=$("$CJSH_PATH" /tmp/test_local7b.sh 2>&1)
 if [ "$OUT" = "global_val" ]; then
     pass_test "exported local doesn't persist after function"
 else
     fail_test "exported local persistence (got '$OUT', expected 'global_val')"
 fi
+rm -f /tmp/test_local7b.sh
 
-cat > "$TEST_TMPDIR/test_local8.sh" << 'EOF'
+cat > /tmp/test_local8.sh << 'EOF'
 #!/bin/sh
 test_func() {
     local VAR='hello world $TEST'
@@ -231,16 +236,17 @@ test_func() {
 }
 test_func
 EOF
-chmod +x "$TEST_TMPDIR/test_local8.sh"
+chmod +x /tmp/test_local8.sh
 
-OUT=$("$CJSH_PATH" "$TEST_TMPDIR/test_local8.sh")
+OUT=$("$CJSH_PATH" /tmp/test_local8.sh)
 if [ "$OUT" = 'hello world $TEST' ]; then
     pass_test "local variable with special characters"
 else
     fail_test "local with special chars (got '$OUT')"
 fi
+rm -f /tmp/test_local8.sh
 
-cat > "$TEST_TMPDIR/test_local9.sh" << 'EOF'
+cat > /tmp/test_local9.sh << 'EOF'
 #!/bin/sh
 factorial() {
     local n=$1
@@ -253,14 +259,15 @@ factorial() {
 }
 factorial 5
 EOF
-chmod +x "$TEST_TMPDIR/test_local9.sh"
+chmod +x /tmp/test_local9.sh
 
-OUT=$("$CJSH_PATH" "$TEST_TMPDIR/test_local9.sh")
+OUT=$("$CJSH_PATH" /tmp/test_local9.sh)
 if [ "$OUT" = "120" ]; then
     pass_test "local variables in recursive function"
 else
     fail_test "recursive function locals (got '$OUT', expected 120)"
 fi
+rm -f /tmp/test_local9.sh
 
 # An empty name must not stop the loop over operands.
 OUT=$(perl -e 'alarm 5; exec @ARGV' "$CJSH_PATH" -c 'f() { local "" "=foo" ok=1; echo "rc=$? ok=$ok"; }; f' 2>/dev/null)
@@ -270,7 +277,7 @@ else
     fail_test "local with an empty name (got '$OUT')"
 fi
 
-cat > "$TEST_TMPDIR/test_local10.sh" << 'EOF'
+cat > /tmp/test_local10.sh << 'EOF'
 #!/bin/sh
 readonly GLOBAL=readonly_val
 test_func() {
@@ -280,10 +287,10 @@ test_func() {
 test_func 2>/dev/null
 echo "$GLOBAL"
 EOF
-chmod +x "$TEST_TMPDIR/test_local10.sh"
+chmod +x /tmp/test_local10.sh
 
 # bash and dash refuse to shadow a readonly variable with local.
-OUT=$("$CJSH_PATH" "$TEST_TMPDIR/test_local10.sh" 2>/dev/null)
+OUT=$("$CJSH_PATH" /tmp/test_local10.sh 2>/dev/null)
 EXPECTED="readonly_val
 readonly_val"
 if [ "$OUT" = "$EXPECTED" ]; then
@@ -291,8 +298,9 @@ if [ "$OUT" = "$EXPECTED" ]; then
 else
     fail_test "local readonly shadowing (got '$OUT', expected '$EXPECTED')"
 fi
+rm -f /tmp/test_local10.sh
 
-cat > "$TEST_TMPDIR/test_local11.sh" << 'EOF'
+cat > /tmp/test_local11.sh << 'EOF'
 #!/bin/sh
 test_func() {
     local VAR=value
@@ -302,9 +310,9 @@ test_func() {
 }
 test_func
 EOF
-chmod +x "$TEST_TMPDIR/test_local11.sh"
+chmod +x /tmp/test_local11.sh
 
-OUT=$("$CJSH_PATH" "$TEST_TMPDIR/test_local11.sh")
+OUT=$("$CJSH_PATH" /tmp/test_local11.sh)
 EXPECTED="before: value
 after: "
 if [ "$OUT" = "$EXPECTED" ]; then
@@ -312,8 +320,9 @@ if [ "$OUT" = "$EXPECTED" ]; then
 else
     fail_test "local unset (got '$OUT')"
 fi
+rm -f /tmp/test_local11.sh
 
-cat > "$TEST_TMPDIR/test_local12.sh" << 'EOF'
+cat > /tmp/test_local12.sh << 'EOF'
 #!/bin/sh
 test_func() {
     local VAR=
@@ -321,14 +330,15 @@ test_func() {
 }
 test_func
 EOF
-chmod +x "$TEST_TMPDIR/test_local12.sh"
+chmod +x /tmp/test_local12.sh
 
-OUT=$("$CJSH_PATH" "$TEST_TMPDIR/test_local12.sh")
+OUT=$("$CJSH_PATH" /tmp/test_local12.sh)
 if [ "$OUT" = "empty: ''" ]; then
     pass_test "local variable with empty value"
 else
     fail_test "local empty value (got '$OUT')"
 fi
+rm -f /tmp/test_local12.sh
 
 OUT=$("$CJSH_PATH" --no-config -c '
     readonly ro_arr=keep

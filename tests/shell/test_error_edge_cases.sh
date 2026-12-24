@@ -128,13 +128,11 @@ else
     fail_test "recursive alias should error"
 fi
 
-TEST_TMPDIR=$(mktemp -d "${TMPDIR:-/tmp}/cjsh_error_edge_cases.XXXXXX") || exit 1
-trap 'rm -rf "$TEST_TMPDIR"' EXIT HUP INT TERM
-
-echo -e '\x7fELF' > "$TEST_TMPDIR/fake_binary"
-chmod +x "$TEST_TMPDIR/fake_binary"
-"$CJSH_PATH" -c "'$TEST_TMPDIR/fake_binary'" 2>/dev/null
+echo -e '\x7fELF' > /tmp/fake_binary
+chmod +x /tmp/fake_binary
+"$CJSH_PATH" -c "/tmp/fake_binary" 2>/dev/null
 EXIT_CODE=$?
+rm -f /tmp/fake_binary
 if [ $EXIT_CODE -ne 0 ]; then
     pass_test "binary file execution attempt should error"
 else

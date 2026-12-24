@@ -108,19 +108,16 @@ else
     fail_test "command execution speed (${avg_time}ms avg, may be system dependent)"
 fi
 
-TEST_TMPDIR=$(mktemp -d "${TMPDIR:-/tmp}/cjsh_perf_advanced.XXXXXX") || exit 1
-trap 'rm -rf "$TEST_TMPDIR"' EXIT HUP INT TERM
-
 echo "Testing concurrent shell instances..."
 for i in 1 2 3 4 5; do
-    "$CJSH_PATH" -c "sleep 0.5; echo concurrent $i" >"$TEST_TMPDIR/concurrent_$i.out" 2>&1 &
+    "$CJSH_PATH" -c "sleep 0.5; echo concurrent $i" >/tmp/concurrent_$i.out 2>&1 &
 done
 
 wait
 
 concurrent_pass=0
 for i in 1 2 3 4 5; do
-    if [ -f "$TEST_TMPDIR/concurrent_$i.out" ] && grep -q "concurrent $i" "$TEST_TMPDIR/concurrent_$i.out"; then
+    if [ -f /tmp/concurrent_$i.out ] && grep -q "concurrent $i" /tmp/concurrent_$i.out; then
         concurrent_pass=$((concurrent_pass + 1))
     fi
 done
@@ -132,18 +129,18 @@ else
 fi
 
 echo "Testing file handling performance..."
-mkdir -p "$TEST_TMPDIR/file_test"
+mkdir -p /tmp/file_test
 for i in $(seq 1 100); do
-    echo "file content $i" > "$TEST_TMPDIR/file_test/file$i.txt"
+    echo "file content $i" > /tmp/file_test/file$i.txt
 done
 
 start_time=$(date +%s%N)
-"$CJSH_PATH" -c "ls '$TEST_TMPDIR/file_test'/*.txt | wc -l" >"$TEST_TMPDIR/file_count.out" 2>&1
+"$CJSH_PATH" -c "ls /tmp/file_test/*.txt | wc -l" >/tmp/file_count.out 2>&1
 end_time=$(date +%s%N)
 file_time=$((($end_time - $start_time) / 1000000))
 
 if [ $? -eq 0 ]; then
-    file_count=$(cat "$TEST_TMPDIR/file_count.out" | tr -d ' ')
+    file_count=$(cat /tmp/file_count.out | tr -d ' ')
     if [ "$file_count" -eq 100 ]; then
         pass_test "file handling performance (${file_time}ms)"
     else
@@ -175,9 +172,9 @@ echo "Testing resource cleanup..."
         VAR\$i=value\$i
     done
     echo cleanup test
-" >"$TEST_TMPDIR/cleanup_test.out" 2>&1
+" >/tmp/cleanup_test.out 2>&1
 
-if [ $? -eq 0 ] && grep -q "cleanup test" "$TEST_TMPDIR/cleanup_test.out"; then
+if [ $? -eq 0 ] && grep -q "cleanup test" /tmp/cleanup_test.out; then
     pass_test "resource cleanup"
 else
     fail_test "resource cleanup"
@@ -191,11 +188,11 @@ start_time=$(date +%s%N)
         count=\$((count + 1))
     done
     echo \$count
-" >"$TEST_TMPDIR/stress_test.out" 2>&1
+" >/tmp/stress_test.out 2>&1
 end_time=$(date +%s%N)
 stress_time=$((($end_time - $start_time) / 1000000))
 
-if [ $? -eq 0 ] && grep -q "1000" "$TEST_TMPDIR/stress_test.out"; then
+if [ $? -eq 0 ] && grep -q "1000" /tmp/stress_test.out; then
     if [ $stress_time -lt 5000 ]; then  # Less than 5 seconds
         pass_test "stress test with loops (${stress_time}ms)"
     else
@@ -204,6 +201,11 @@ if [ $? -eq 0 ] && grep -q "1000" "$TEST_TMPDIR/stress_test.out"; then
 else
     fail_test "stress test with loops"
 fi
+
+rm -f /tmp/concurrent_*.out /tmp/file_count.out
+rm -f /tmp/cleanup_test.out
+rm -f /tmp/stress_test.out
+rm -rf /tmp/file_test
 
 echo ""
 echo "Performance and Resource Usage Tests Summary:"

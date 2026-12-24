@@ -40,12 +40,10 @@
 #include "keycodes.h"
 
 #if !defined(_WIN32)
-#include <dirent.h>
 #include <errno.h>
 #include <pthread.h>
 #include <sys/select.h>  // IWYU pragma: keep
-#include <sys/stat.h>
-#include <sys/time.h>  // IWYU pragma: keep
+#include <sys/time.h>    // IWYU pragma: keep
 #include <unistd.h>
 #endif
 
@@ -75,81 +73,6 @@ static bool g_flatten_completion_display = false;
 static bool g_wrap_completion_input = false;
 static bool g_current_loop_advance_called = false;
 static bool g_current_loop_advance_succeeded = false;
-#if !defined(_WIN32)
-static char g_temp_history_dir[256] = {0};
-static char g_temp_history_path[320] = {0};
-
-static void cleanup_temp_history_dir(void) {
-    if (g_temp_history_dir[0] == '\0') {
-        return;
-    }
-    DIR* dir = opendir(g_temp_history_dir);
-    if (dir != NULL) {
-        struct dirent* entry = NULL;
-        while ((entry = readdir(dir)) != NULL) {
-            if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) {
-                continue;
-            }
-            char child_path[512];
-            const int written = snprintf(child_path, sizeof(child_path), "%s/%s",
-                                         g_temp_history_dir, entry->d_name);
-            if (written > 0 && (size_t)written < sizeof(child_path)) {
-                (void)remove(child_path);
-            }
-        }
-        (void)closedir(dir);
-    }
-    (void)rmdir(g_temp_history_dir);
-    g_temp_history_dir[0] = '\0';
-    g_temp_history_path[0] = '\0';
-}
-
-static const char* prepare_private_history_path(void) {
-    if (g_temp_history_path[0] == '\0') {
-        const char* tmpdir = getenv("TMPDIR");
-        if (tmpdir == NULL || tmpdir[0] == '\0') {
-            tmpdir = "/tmp";
-        }
-        size_t tmp_len = strlen(tmpdir);
-        while (tmp_len > 1 && tmpdir[tmp_len - 1] == '/') {
-            tmp_len -= 1;
-        }
-        bool created = false;
-        for (unsigned attempt = 0; attempt < 64; ++attempt) {
-            const int dir_len =
-                snprintf(g_temp_history_dir, sizeof(g_temp_history_dir), "%.*s/cjsh_ic_pty_%ld_%u",
-                         (int)tmp_len, tmpdir, (long)getpid(), attempt);
-            if (dir_len <= 0 || (size_t)dir_len >= sizeof(g_temp_history_dir)) {
-                break;
-            }
-            if (mkdir(g_temp_history_dir, 0700) == 0) {
-                created = true;
-                break;
-            }
-            if (errno != EEXIST) {
-                break;
-            }
-        }
-        if (!created) {
-            g_temp_history_dir[0] = '\0';
-            (void)snprintf(g_temp_history_path, sizeof(g_temp_history_path),
-                           "/tmp/cjsh_isocline_pty_history_%ld.tmp", (long)getpid());
-        } else {
-            (void)atexit(cleanup_temp_history_dir);
-            (void)snprintf(g_temp_history_path, sizeof(g_temp_history_path), "%s/history.tmp",
-                           g_temp_history_dir);
-        }
-    }
-    (void)remove(g_temp_history_path);
-    return g_temp_history_path;
-}
-#else
-static const char* prepare_private_history_path(void) {
-    const char* path = "cjsh_isocline_pty_history.tmp";
-    (void)remove(path);
-    return path;
-}
-#endif
 
 static bool current_loop_advance_prompt_handler(ic_keycode_t key, void* arg) {
     (void)arg;
@@ -638,7 +561,12 @@ static int run_readline_status_case(const char* scenario) {
             g_completion_mode = COMPLETION_MODE_MANY;
             ic_set_default_completer(pty_completion_dispatcher, NULL);
         } else if (idle_history_menu) {
-            const char* history_path = prepare_private_history_path();
+#if defined(_WIN32)
+            const char* history_path = "cjsh_isocline_pty_idle_history.tmp";
+#else
+            const char* history_path = "/tmp/cjsh_isocline_pty_idle_history.tmp";
+#endif
+            (void)remove(history_path);
             ic_set_history(history_path, 20);
             ic_history_clear();
             ic_history_add("keep history");
@@ -701,7 +629,14 @@ static int run_readline_status_case(const char* scenario) {
 }
 
 static int run_history_probe_case(const char* scenario) {
-    const char* history_path = prepare_private_history_path();
+#if defined(_WIN32)
+    const char* history_path = "cjsh_isocline_pty_history.tmp";
+#else
+    char history_path[128];
+    (void)snprintf(history_path, sizeof(history_path), "/tmp/cjsh_isocline_pty_history_%ld.tmp",
+                   (long)getpid());
+#endif
+    (void)remove(history_path);
     ic_set_history(history_path, 200);
     ic_env_t* env = ic_get_env();
     if (env == NULL || env->history == NULL) {
@@ -982,7 +917,14 @@ static int run_case(const char* scenario) {
     if (!ic_set_key_binding_profile(use_vim_profile ? "vim" : "emacs")) {
         return 5;
     }
-    const char* history_path = prepare_private_history_path();
+#if defined(_WIN32)
+    const char* history_path = "cjsh_isocline_pty_history.tmp";
+#else
+    char history_path[128];
+    (void)snprintf(history_path, sizeof(history_path), "/tmp/cjsh_isocline_pty_history_%ld.tmp",
+                   (long)getpid());
+#endif
+    (void)remove(history_path);
     ic_set_history(history_path, 200);
     g_completion_mode = COMPLETION_MODE_NONE;
     ic_set_default_completer(NULL, NULL);

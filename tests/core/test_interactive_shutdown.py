@@ -39,7 +39,7 @@ import tempfile
 import time
 from typing import Callable
 
-from pty_support import pump_pty_output, wait_pty_io
+from pty_support import pump_pty_output
 
 COMMAND_OUTPUT_END = b"\x1b]133;D;"
 PROMPT_INPUT_START = b"\x1b]133;B\x1b\\"
@@ -125,55 +125,26 @@ class InteractiveSession:
             self.master_fd, self.output, duration_s, self._query_tail
         )
 
-    def poll_io(self, timeout_s: float = 0.02) -> tuple[bool, bool]:
-        self._query_tail, received, closed = wait_pty_io(
-            self.master_fd, self.output, timeout_s, self._query_tail
-        )
-        return received, closed
-
     def write(self, data: bytes) -> None:
         if self.master_fd < 0:
             raise AssertionError(f"{self.label}: PTY master is closed")
         os.write(self.master_fd, data)
 
-    def wait_for(self, needle: bytes, after: int = 0, timeout_s: float = 3.0) -> int:
-        deadline = time.monotonic() + timeout_s
-        while True:
-            self.poll_io(0.0)
-            index = self.output.find(needle, after)
-            if index >= 0:
-                return index
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                break
-            self.poll_io(min(0.02, remaining))
-        raise AssertionError(
-            f"{self.label}: missing {needle!r} within {timeout_s:.1f}s: "
-            f"{bytes(self.output[after:])!r}"
-        )
-
     def wait_for_prompt(self, after: int, timeout_s: float, command_completed: bool) -> None:
         deadline = time.monotonic() + timeout_s
-        while True:
-            self.poll_io(0.0)
+        while time.monotonic() < deadline:
             search_from = after
             if command_completed:
                 command_end = self.output.find(COMMAND_OUTPUT_END, after)
                 if command_end < 0:
-                    remaining = deadline - time.monotonic()
-                    if remaining <= 0:
-                        break
-                    self.poll_io(min(0.02, remaining))
+                    self.pump(0.05)
                     continue
                 search_from = command_end + len(COMMAND_OUTPUT_END)
 
             if self.output.find(PROMPT_INPUT_START, search_from) >= 0:
                 return
 
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                break
-            self.poll_io(min(0.02, remaining))
+            self.pump(0.05)
 
         raise AssertionError(
             f"{self.label}: prompt was not ready within {timeout_s:.1f}s: "
@@ -195,18 +166,12 @@ class InteractiveSession:
             raise AssertionError(f"{self.label}: failed to start cjsh process")
 
         deadline = time.monotonic() + timeout_s
-        while True:
-            self.poll_io(0.0)
+        while time.monotonic() < deadline:
+            self.pump(0.05)
             return_code = self.process.poll()
             if return_code is not None:
-                self.pump(0.05)
+                self.pump(0.1)
                 return return_code
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                break
-            _, closed = self.poll_io(min(0.01, remaining))
-            if closed:
-                time.sleep(0.002)
 
         raise AssertionError(
             f"{self.label}: cjsh did not exit within {timeout_s:.1f}s: "
@@ -216,7 +181,7 @@ class InteractiveSession:
     def assert_running(self) -> None:
         if self.process is None:
             raise AssertionError(f"{self.label}: failed to start cjsh process")
-        self.poll_io(0.0)
+        self.pump(0.1)
         if self.process.poll() is not None:
             raise AssertionError(
                 f"{self.label}: cjsh exited unexpectedly with {self.process.returncode}"
@@ -225,7 +190,7 @@ class InteractiveSession:
 
 def run_hangup_iteration(binary: str, iteration: int) -> None:
     with InteractiveSession(binary, f"hangup iteration {iteration}") as session:
-        session.wait_for_prompt(after=0, timeout_s=3.0, command_completed=False)
+        session.pump(duration_s=0.6)
         session.close_master()
 
         if session.process is None:
@@ -241,7 +206,7 @@ def run_hangup_iteration(binary: str, iteration: int) -> None:
 
 def run_ctrl_d_exits(binary: str) -> None:
     with InteractiveSession(binary, "ctrl-d eof") as session:
-        session.wait_for_prompt(after=0, timeout_s=3.0, command_completed=False)
+        session.pump(duration_s=0.6)
         session.write(b"\x04")
 
         return_code = session.wait_for_exit(timeout_s=3.0)
@@ -251,7 +216,7 @@ def run_ctrl_d_exits(binary: str) -> None:
 
 def run_exit_status_command(binary: str) -> None:
     with InteractiveSession(binary, "exit status") as session:
-        session.wait_for_prompt(after=0, timeout_s=3.0, command_completed=False)
+        session.pump(duration_s=0.6)
         session.write(b"exit 37\r")
 
         return_code = session.wait_for_exit(timeout_s=3.0)
@@ -261,13 +226,17 @@ def run_exit_status_command(binary: str) -> None:
 
 def run_always_confirm_exit(binary: str) -> None:
     with InteractiveSession(binary, "always confirm exit") as session:
-        session.wait_for_prompt(after=0, timeout_s=3.0, command_completed=False)
-        session.run_command(b"cjshopt exit-confirmation always")
-        mark = len(session.output)
+        session.pump(duration_s=0.6)
+        session.write(b"cjshopt exit-confirmation always\r")
+        session.pump(duration_s=0.4)
         session.write(b"exit 31\r")
-        warning = session.wait_for(b"Exit confirmation is required", after=mark)
-        session.wait_for_prompt(after=warning, timeout_s=3.0, command_completed=False)
+        session.pump(duration_s=0.4)
         session.assert_running()
+
+        if b"Exit confirmation is required" not in session.output:
+            raise AssertionError(
+                f"first exit did not request confirmation: {bytes(session.output)!r}"
+            )
 
         session.write(b"exit 32\r")
         return_code = session.wait_for_exit(timeout_s=3.0)
@@ -279,14 +248,19 @@ def run_always_confirm_exit(binary: str) -> None:
 
 def run_active_job_warning_satisfies_always_confirmation(binary: str) -> None:
     with InteractiveSession(binary, "active job satisfies always confirmation") as session:
-        session.wait_for_prompt(after=0, timeout_s=3.0, command_completed=False)
-        session.run_command(b"cjshopt exit-confirmation always")
-        session.run_command(b"sleep 3 &")
-        mark = len(session.output)
+        session.pump(duration_s=0.6)
+        session.write(b"cjshopt exit-confirmation always\r")
+        session.pump(duration_s=0.4)
+        session.write(b"sleep 3 &\r")
+        session.pump(duration_s=0.4)
         session.write(b"exit 41\r")
-        warning = session.wait_for(b"There are running jobs", after=mark)
-        session.wait_for_prompt(after=warning, timeout_s=3.0, command_completed=False)
+        session.pump(duration_s=0.4)
         session.assert_running()
+
+        if b"There are running jobs" not in session.output:
+            raise AssertionError(
+                f"first exit did not report the active job: {bytes(session.output)!r}"
+            )
 
         session.write(b"exit 42\r")
         return_code = session.wait_for_exit(timeout_s=3.0)
@@ -368,8 +342,9 @@ def run_dot_slash_directory_is_execution_error(binary: str) -> None:
 
 def run_terminal_region_marking(binary: str) -> None:
     with InteractiveSession(binary, "terminal region marking") as session:
-        session.wait_for_prompt(after=0, timeout_s=3.0, command_completed=False)
-        session.run_command(b"false")
+        session.pump(duration_s=0.6)
+        session.write(b"false\r")
+        session.pump(duration_s=0.8)
         session.assert_running()
 
         prompt_start = b"\x1b]133;A\x1b\\"
@@ -437,7 +412,7 @@ def run_interrupt_with_queued_exit(binary: str) -> None:
 
 def run_sigterm_at_prompt(binary: str) -> None:
     with InteractiveSession(binary, "sigterm at prompt") as session:
-        session.wait_for_prompt(after=0, timeout_s=3.0, command_completed=False)
+        session.pump(duration_s=0.6)
         session.assert_running()
 
         if session.process is None:
@@ -466,10 +441,9 @@ def run_posix_sigterm_at_prompt(binary: str) -> None:
         deadline = time.monotonic() + 3.0
         while PROMPT_INPUT_START + b"exit 37" not in session.output[mark:]:
             session.assert_running()
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
+            if time.monotonic() >= deadline:
                 raise AssertionError(f"POSIX prompt did not redraw: {bytes(session.output[mark:])!r}")
-            session.poll_io(min(0.02, remaining))
+            session.pump(0.05)
         session.write(b"\r")
         status = session.wait_for_exit(timeout_s=3.0)
         if status != 37:
