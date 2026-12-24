@@ -177,7 +177,7 @@ fi
 OUT=$("$CJSH_PATH" -c '
     echo -n hello | /bin/cat
     echo ""
-    echo hi | /usr/bin/false
+    echo hi | /bin/sh -c "exit 1"
     printf "%s\n" "$PIPESTATUS"
     echo() { printf "fn:%s\n" "$1"; }
     echo over | /bin/cat

@@ -219,7 +219,7 @@ int main() {
               "direct posix_spawn capture collects stdout and zero status");
 
         const auto spawned_fail =
-            exec_utils::spawn_external_with_stdout_capture({"/usr/bin/false"}, "/usr/bin/false");
+            exec_utils::spawn_external_with_stdout_capture({"/bin/sh", "-c", "exit 1"}, "/bin/sh");
         check(spawned_fail.has_value() && !spawned_fail->success && spawned_fail->exit_code == 1 &&
                   spawned_fail->output.empty(),
               "direct posix_spawn capture preserves nonzero exit status");
@@ -268,7 +268,7 @@ int main() {
               "non-monitor pipeline with inline echo and redirected stage reports zero statuses");
 
         Command false_stage;
-        false_stage.args = {"/usr/bin/false"};
+        false_stage.args = {"/bin/sh", "-c", "exit 1"};
         false_stage.add_redirection(CommandRedirectionType::Output, "/dev/null", STDOUT_FILENO);
         shell->set_shell_option(ShellOption::Pipefail, true);
         const int pipefail_status = executor.execute_pipeline({echo_stage, false_stage});

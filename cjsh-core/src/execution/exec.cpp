@@ -1890,7 +1890,7 @@ int Exec::execute_prepared_command_sync(cjsh_env::PreparedCommand command) {
         return exit_code;
     }
 
-    if (set_process_group(pid, pid) < 0) {
+    if (monitor_mode && set_process_group(pid, pid) < 0) {
         warn_parent_setpgid_failure();
     }
 

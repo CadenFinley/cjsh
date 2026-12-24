@@ -4155,10 +4155,10 @@ bool ShellScriptInterpreter::expand_value_part(const syntax::WordPart& part,
             const size_t body_begin = backquote ? 0 : part.span.begin;
             const size_t active_line = ActiveLineScope::line_at(source, part.span.begin);
             exec_utils::CommandOutput captured{"", -1, false, ""};
-            if (!backquote && (try_inline_substitution(*substitution->body, body_source,
-                                                       captured.output, captured.exit_code) ||
-                               try_spawn_substitution(*substitution->body, body_source,
-                                                      captured.output, captured.exit_code))) {
+            // shortcut: try_spawn_substitution is not called. Its child has no worker to signal
+            // the descendants when SIGTERM or SIGHUP ends the shell. Call it when it does that.
+            if (!backquote && try_inline_substitution(*substitution->body, body_source,
+                                                      captured.output, captured.exit_code)) {
                 captured.success = true;
             } else {
                 captured = exec_utils::execute_with_stdout_capture(

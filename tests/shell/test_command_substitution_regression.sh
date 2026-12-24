@@ -587,7 +587,7 @@ fi
 
 # Direct posix_spawn external $(...) must match backquotes, preserve stderr, and isolate hash state.
 SPAWN_SUB_SCRIPT='x="a  b"; n=42
-for body in "/bin/echo hi" "/bin/echo \"\$x\"" "/bin/echo \$n" "/usr/bin/false" "/bin/echo hidden >/dev/null" "/bin/sh -c '\''echo o; echo e >&2'\'' 2>&1" "/bin/sh -c '\''echo o; echo e >&2'\'' 2>/dev/null"; do
+for body in "/bin/echo hi" "/bin/echo \"\$x\"" "/bin/echo \$n" "/bin/sh -c '\''exit 1'\''" "/bin/echo hidden >/dev/null" "/bin/sh -c '\''echo o; echo e >&2'\'' 2>&1" "/bin/sh -c '\''echo o; echo e >&2'\'' 2>/dev/null"; do
   eval "a=\$($body); sa=\$?"
   eval "b=\`$body\`; sb=\$?"
   [ "$a/$sa" = "$b/$sb" ] || echo "mismatch: $body: [$a/$sa] [$b/$sb]"
@@ -601,7 +601,7 @@ else
   echo "PASS: direct posix_spawn command substitution matches forked path"
 fi
 
-HASH_ISOLATED=$("$CJSH_PATH" -c 'hash -r; u=$(uname -s); [ -n "$u" ] && [ -z "$(hash)" ] && echo isolated' 2>&1)
+HASH_ISOLATED=$("$CJSH_PATH" -c 'hash -r; u=$(uname -s); [ -n "$u" ] && [ "$(hash)" = "hash: no cached commands" ] && echo isolated' 2>&1)
 if [ "$HASH_ISOLATED" != "isolated" ]; then
   echo "FAIL: external command substitution mutated parent hash table (got: $HASH_ISOLATED)"
   exit 1
