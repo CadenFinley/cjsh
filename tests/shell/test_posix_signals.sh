@@ -444,16 +444,20 @@ log_test "SIGHUP propagation to child processes"
 test_hup_script="/tmp/hup_test_$$.sh"
 cat > "$test_hup_script" << 'EOF'
 #!/bin/sh
-trap 'echo "child_hup" > "$1"; exit' HUP
+# wait returns when a trapped signal arrives, so the handler runs at once.
+trap 'echo "child_hup" > "$1"; kill "$sleeper" 2>/dev/null; exit' HUP
+sleep 10 &
+sleeper=$!
 echo ready > "$2"
-sleep 2
+wait "$sleeper"
 EOF
 chmod +x "$test_hup_script"
 
-"$SHELL_TO_TEST" -c "$test_hup_script /tmp/hup_caught_$$ /tmp/hup_ready_$$ & echo \$! > /tmp/child_pid_$$; sleep 1" &
+# The parent waits for its child, so it still runs when the HUP arrives.
+"$SHELL_TO_TEST" -c "$test_hup_script /tmp/hup_caught_$$ /tmp/hup_ready_$$ & echo \$! > /tmp/child_pid_$$; wait" &
 shell_pid=$!
 ready_attempt=0
-while [ ! -f "/tmp/hup_ready_$$" ] && [ "$ready_attempt" -lt 100 ]; do
+while [ ! -f "/tmp/hup_ready_$$" ] && [ "$ready_attempt" -lt 500 ]; do
     sleep 0.02
     ready_attempt=$((ready_attempt + 1))
 done
