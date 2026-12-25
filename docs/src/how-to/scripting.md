@@ -180,6 +180,16 @@ while read -r line; do
 done < <(generate-output)
 ```
 
+With `exec`, a process substitution runs until its input ends. This line also copies all later output
+to a file:
+
+```bash
+exec > >(tee build.log)
+```
+
+The command receives a path such as `/dev/fd/63`. A program that closes inherited descriptors, such as
+`sudo`, cannot open that path. Pass a temporary file to such a program.
+
 ### Coprocesses
 
 ```bash
