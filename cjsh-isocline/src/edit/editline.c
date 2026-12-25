@@ -33,7 +33,7 @@
 #endif
 
 #include <assert.h>
-#include <ctype.h>
+#include <ctype.h>  // IWYU pragma: keep
 #include <limits.h>
 #include <stdint.h>
 #include <stdio.h>
