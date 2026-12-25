@@ -34,12 +34,13 @@ fi
 
 echo "Test: advanced zombie process scenarios..."
 
+. "$(dirname "$0")/process_cleanup_helpers.sh"
+
+TEST_TMPDIR=$(mktemp -d "${TMPDIR:-/tmp}/cjsh-zombie-edge.XXXXXX")
+trap 'rm -rf "$TEST_TMPDIR"' EXIT INT TERM
+
 count_zombies() {
-    if command -v ps >/dev/null 2>&1; then
-        ps axo stat 2>/dev/null | awk '$1 ~ /^Z/ { count++ } END { print count+0 }'
-    else
-        echo 0
-    fi
+    count_scoped_zombies "$$"
 }
 
 wait_for_zombie_cleanup() {
@@ -103,7 +104,7 @@ else
     exit 1
 fi
 
-"$CJSH_PATH" -c 'echo background > /tmp/cjsh_zombie_test_bg.txt & wait; cat /tmp/cjsh_zombie_test_bg.txt > /dev/null; rm -f /tmp/cjsh_zombie_test_bg.txt'
+"$CJSH_PATH" -c 'echo background > "$1" & wait; cat "$1" > /dev/null; rm -f "$1"' cjsh "$TEST_TMPDIR/cjsh_zombie_test_bg.txt"
 if [ $? -eq 0 ]; then
     echo "PASS: background job with I/O redirection"
 else
@@ -158,7 +159,7 @@ else
     ZOMBIE_INCREASE=$((ZOMBIE_COUNT - BASELINE_ZOMBIES))
     echo "FAIL: found $ZOMBIE_INCREASE new zombie processes after tests (baseline: $BASELINE_ZOMBIES, current: $ZOMBIE_COUNT)"
     echo "All zombie processes found:"
-    ps axo stat,pid,ppid,command 2>/dev/null | awk '$1 ~ /^Z/ { print }'
+    list_scoped_zombies "$$"
     exit 1
 fi
 
