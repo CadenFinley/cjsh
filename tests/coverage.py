@@ -33,7 +33,6 @@ import json
 import math
 import os
 from pathlib import Path
-from statistics import median
 import subprocess
 import sys
 import tempfile
@@ -55,6 +54,7 @@ TIMING_SUITES = (
     "variable_lookup_tests",
 )
 MAX_RETRY_RATIO = 1.25
+RETRY_SAMPLES = 5
 
 
 def coverage_error(covered: int, count: int, floor: int) -> str:
@@ -144,6 +144,11 @@ def sample_timings(build: Path, env: dict[str, str]):
     return parse_timings(rows)
 
 
+def fastest_ratio(before: list[float], after: list[float]) -> float:
+    # Other work on the runner can only add time, so the fastest run is the most exact.
+    return min(after) / min(before)
+
+
 def paired_timing_ratios(base: str, keys: set[tuple[str, str]]):
     print("Comparing timing overruns with the base commit on this runner.", flush=True)
     with tempfile.TemporaryDirectory(prefix="cjsh-timing-") as scratch:
@@ -166,14 +171,17 @@ def paired_timing_ratios(base: str, keys: set[tuple[str, str]]):
             env = dict(os.environ, LLVM_PROFILE_FILE=str(profiles / "%m%c.profraw"),
                        TERM="xterm-256color")
             env.pop("NO_COLOR", None)
-            ratios = {key: [] for key in keys}
-            # Reverse the order in the second pair to reduce bias from runner load.
-            for order in ((base_build, BUILD), (BUILD, base_build), (base_build, BUILD)):
-                samples = {build: sample_timings(build, env) for build in order}
-                before, after = samples[base_build], samples[BUILD]
-                for key in keys & before.keys() & after.keys():
-                    ratios[key].append(after[key] / before[key])
-            return {key: median(values) for key, values in ratios.items() if len(values) == 3}
+            samples = {base_build: [], BUILD: []}
+            for index in range(RETRY_SAMPLES):
+                # Alternate the order to reduce bias from runner load.
+                for build in (base_build, BUILD) if index % 2 == 0 else (BUILD, base_build):
+                    samples[build].append(sample_timings(build, env))
+            return {
+                key: fastest_ratio(*([run[key] for run in samples[build]]
+                                     for build in (base_build, BUILD)))
+                for key in keys
+                if all(key in run for runs in samples.values() for run in runs)
+            }
         finally:
             subprocess.run(["git", "worktree", "remove", "--force", checkout], cwd=ROOT, check=True)
 
@@ -291,6 +299,9 @@ def main() -> int:
         assert timing_errors(relaxed, {key: 100}, {key: 100}, {key: 1.26}) == [
             "parse / short took 1.260 times the base time (limit 1.25)."
         ]
+        # A slow period can cover most runs of one build. A real regression slows every run.
+        assert fastest_ratio([10, 10, 10, 10, 10], [15, 16, 15, 10, 14]) == 1
+        assert fastest_ratio([10, 18, 11, 19, 12], [14, 25, 15, 26, 17]) > MAX_RETRY_RATIO
         for rows in ([], ["parse,short,nan"], ["parse,short,1", "parse,short,2"]):
             try:
                 parse_timings(rows)
