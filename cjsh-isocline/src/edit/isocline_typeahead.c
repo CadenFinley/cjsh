@@ -289,14 +289,14 @@ ic_private bool ic_typeahead_ingest_raw_input(const uint8_t* data, size_t length
         return false;
     }
 
-    (void)sbuf_append_n(env->typeahead_pending_raw_bytes, (const char*)data, (ssize_t)length);
+    (void)sbuf_append_bytes(env->typeahead_pending_raw_bytes, data, length);
 
     const ssize_t existing_len = sbuf_len(env->typeahead_input_buffer);
     const char* existing = sbuf_string(env->typeahead_input_buffer);
     if (existing != NULL && existing_len > 0) {
         (void)sbuf_append_n(combined, existing, existing_len);
     }
-    (void)sbuf_append_n(combined, (const char*)data, (ssize_t)length);
+    (void)sbuf_append_bytes(combined, data, length);
 
     const char* combined_data = sbuf_string(combined);
     ssize_t combined_len = sbuf_len(combined);

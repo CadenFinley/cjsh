@@ -240,6 +240,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Complete files after `ls` and `dir`. Only `cd` and `rmdir` show directories only. Completion and the unknown-command hint now find the command after a subshell `(` and after `NAME+=value` and `NAME[i]=value` prefix assignments. `(cd` no longer shows "Unknown command: (cd".
 - Show long entries in the fuzzy history search and long descriptions in the command palette. A real match with a negative score was treated as no match, so `make` did not find `docker run ... make test`. In a case-insensitive search, a match with the same letter case as the query now ranks first.
 - Close every inner style when a BBCode close tag skips them, so `[b][i]x[/b]y` shows `y` without bold or italic. Read all letters in style values: `[bold=OFF]` no longer turns bold on, and `[bgcolor=Navy]` no longer sets the text color. Turn off line editing only when `TERM` is the whole name `dumb`, `cons25`, or `emacs`. An empty `TERM` or a part of a name, such as `TERM=e`, turned it off.
+- Keep all typed input that follows a Ctrl+Space or Ctrl+@ that you type while a command runs. The editor dropped the rest of that input.
 
 ## [2.0.3] - 2026-12-09
 

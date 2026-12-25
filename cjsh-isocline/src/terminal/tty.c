@@ -912,7 +912,7 @@ ic_private bool tty_capture_pending_raw(tty_t* tty, stringbuf_t* out) {
                     }
                 }
             }
-            (void)sbuf_append_n(out, buffer, bytes_read);
+            (void)sbuf_append_bytes(out, (const uint8_t*)buffer, (size_t)bytes_read);
             if (bytes_read < (ssize_t)sizeof(buffer)) {
                 break;
             }

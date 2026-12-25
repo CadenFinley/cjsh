@@ -2466,6 +2466,52 @@ static bool open_test_pty(int* primary, int* secondary) {
     return *secondary >= 0;
 }
 
+static bool test_tty_capture_pending_raw_keeps_zero_bytes(void) {
+    int primary = -1;
+    int secondary = -1;
+    EXPECT_TRUE(open_test_pty(&primary, &secondary), "open a test terminal");
+    // Ctrl+Space sends a zero byte. The bytes after it are part of the same read.
+    const char typed[] = {'a', 0, 'b', 'c'};
+    EXPECT_TRUE(write(primary, typed, sizeof(typed)) == (ssize_t)sizeof(typed),
+                "queue input on the test terminal");
+    struct tty_s tty_probe;
+    memset(&tty_probe, 0, sizeof(tty_probe));
+    tty_probe.fd_in = secondary;
+    stringbuf_t* out = new_stringbuf();
+    EXPECT_TRUE(out != NULL, "test string buffer allocation should succeed");
+    bool captured = false;
+    for (int attempt = 0; attempt < 200 && sbuf_len(out) < (ssize_t)sizeof(typed); attempt++) {
+        stringbuf_t* chunk = new_stringbuf();
+        captured = chunk != NULL && tty_capture_pending_raw((tty_t*)&tty_probe, chunk);
+        if (captured) {
+            (void)sbuf_append_bytes(out, (const uint8_t*)sbuf_string(chunk),
+                                    (size_t)sbuf_len(chunk));
+        }
+        sbuf_free(chunk);
+        if (sbuf_len(out) < (ssize_t)sizeof(typed)) {
+            (void)usleep(5000);
+        }
+    }
+    const bool all_bytes = sbuf_len(out) == (ssize_t)sizeof(typed) &&
+                           memcmp(sbuf_string(out), typed, sizeof(typed)) == 0;
+    sbuf_free(out);
+    (void)close(secondary);
+    (void)close(primary);
+    EXPECT_TRUE(all_bytes, "pending raw capture should keep the bytes after a zero byte");
+
+    ic_env_t* env = ensure_env();
+    if (env == NULL) {
+        return false;
+    }
+    reset_typeahead_test_state(true);
+    EXPECT_TRUE(ic_typeahead_ingest_raw_input((const uint8_t*)typed, sizeof(typed)),
+                "enabled typeahead should ingest raw bytes");
+    const bool raw_kept = ic_typeahead_pending_raw_byte_count(env) == (ssize_t)sizeof(typed);
+    reset_typeahead_test_state(false);
+    EXPECT_TRUE(raw_kept, "typeahead should keep the raw bytes after a zero byte");
+    return true;
+}
+
 static bool test_term_interactive_matches_whole_term_names(void) {
     int primary = -1;
     int secondary = -1;
@@ -6529,6 +6575,7 @@ static const test_case_t kTests[] = {
     {"tty_discards_both_pushback_queues", test_tty_discards_both_pushback_queues},
     {"push_raw_input_null_pointer_rejected", test_push_raw_input_null_pointer_rejected},
     {"tty_capture_pending_raw_preconditions", test_tty_capture_pending_raw_preconditions},
+    {"tty_capture_pending_raw_keeps_zero_bytes", test_tty_capture_pending_raw_keeps_zero_bytes},
     {"term_interactive_matches_whole_term_names", test_term_interactive_matches_whole_term_names},
     {"escape_skip_charset_sequence_length", test_escape_skip_charset_sequence_length},
     {"typeahead_toggle_lifecycle", test_typeahead_toggle_lifecycle},
