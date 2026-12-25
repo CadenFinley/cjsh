@@ -28,7 +28,6 @@
 
 import os
 import platform
-import pty
 import re
 import select
 import signal
@@ -361,6 +360,18 @@ def terminal_state(
 
 def terminal_screen(output: str, rows: int, cols: int) -> list[str]:
     return terminal_state(output, rows, cols)[0]
+
+
+def fork_pty() -> tuple[int, int, int]:
+    # Keep a slave descriptor in the parent: macOS can discard unread output
+    # when the last slave descriptor closes.
+    master_fd, slave_fd = os.openpty()
+    pid = os.fork()
+    if pid == 0:
+        os.close(master_fd)
+        os.login_tty(slave_fd)
+        return 0, -1, -1
+    return pid, master_fd, slave_fd
 
 
 def read_pending_output(fd: int, output: bytearray) -> bool:
@@ -1260,7 +1271,7 @@ def run_case(
     global PTY_CASE_COUNT
     PTY_CASE_COUNT += 1
 
-    pid, fd = pty.fork()
+    pid, fd, slave_fd = fork_pty()
     if pid == 0:
         # CTest supplies the locally built driver, and scenarios are fixed below.
         # execv receives an argument vector directly; no shell parses these values.
@@ -1326,10 +1337,11 @@ def run_case(
 
             time.sleep(0.01)
     finally:
-        try:
-            os.close(fd)
-        except OSError:
-            pass
+        for descriptor in (fd, slave_fd):
+            try:
+                os.close(descriptor)
+            except OSError:
+                pass
         try:
             os.kill(pid, signal.SIGKILL)
         except OSError:
@@ -1356,7 +1368,7 @@ def run_case_timed(
     global PTY_CASE_COUNT
     PTY_CASE_COUNT += 1
 
-    pid, fd = pty.fork()
+    pid, fd, slave_fd = fork_pty()
     if pid == 0:
         # CTest supplies the locally built driver, and scenarios are fixed below.
         # execv receives an argument vector directly; no shell parses these values.
@@ -1432,10 +1444,11 @@ def run_case_timed(
 
             time.sleep(poll_interval_s)
     finally:
-        try:
-            os.close(fd)
-        except OSError:
-            pass
+        for descriptor in (fd, slave_fd):
+            try:
+                os.close(descriptor)
+            except OSError:
+                pass
         try:
             os.kill(pid, signal.SIGKILL)
         except OSError:
@@ -1469,7 +1482,7 @@ def run_resize_case(
     global PTY_CASE_COUNT
     PTY_CASE_COUNT += 1
 
-    pid, fd = pty.fork()
+    pid, fd, slave_fd = fork_pty()
     if pid == 0:
         if block_resize_signal:
             signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGWINCH})
@@ -1586,10 +1599,11 @@ def run_resize_case(
             # not throttle long menu navigation sequences on macOS.
             select.select([fd], [], [], poll_interval_s)
     finally:
-        try:
-            os.close(fd)
-        except OSError:
-            pass
+        for descriptor in (fd, slave_fd):
+            try:
+                os.close(descriptor)
+            except OSError:
+                pass
         try:
             os.kill(pid, signal.SIGKILL)
         except OSError:
