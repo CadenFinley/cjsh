@@ -94,8 +94,16 @@ jobs:
       - name: Prepare pinned conformance suites
         run: sh .github/scripts/setup-conformance.sh
 
+      - name: Set up the compiler cache
+        uses: ./.github/actions/ccache
+        with:
+          key: coverage
+
+      # Pass the launcher to this build only. The build system tests run their own CMake builds.
       - name: Configure coverage build
-        run: cmake --preset coverage
+        run: >-
+          cmake --preset coverage
+          -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
 
       - name: Build coverage binaries
         run: cmake --build --preset coverage --parallel 4
@@ -374,6 +382,11 @@ jobs:
         with:
           python-version: "3.13"
 
+      - name: Set up the compiler cache
+        uses: ./.github/actions/ccache
+        with:
+          key: ${{ matrix.target }}
+
       - name: Configure
         env:
           OSX_ARCHITECTURES: ${{ matrix.architectures }}
@@ -381,7 +394,8 @@ jobs:
         run: |
           cmake --preset release-artifact \
             -DCMAKE_OSX_ARCHITECTURES="$OSX_ARCHITECTURES" \
-            -DCMAKE_OSX_DEPLOYMENT_TARGET="$OSX_DEPLOYMENT_TARGET"
+            -DCMAKE_OSX_DEPLOYMENT_TARGET="$OSX_DEPLOYMENT_TARGET" \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
 
       - name: Build
         run: cmake --build --preset release-artifact --parallel
