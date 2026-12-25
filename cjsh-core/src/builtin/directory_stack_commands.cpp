@@ -30,9 +30,12 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <cstddef>
 #include <iostream>
 #include <string>
+#include <system_error>
+#include <utility>
 #include <vector>
 
 #include "builtin_help.h"
@@ -260,12 +263,10 @@ int pushd_command(const std::vector<std::string>& args, std::string& current_dir
         // Entry 0 is the current directory, and the stack keeps the other entries in reverse.
         std::vector<std::string> entries = stack;
         entries.push_back(current_directory);
-        size_t position = entries.size();
-        try {
-            position = std::stoull(target.substr(1));
-        } catch (...) {
-        }
-        if (position >= entries.size()) {
+        size_t position = 0;
+        const auto parsed =
+            std::from_chars(target.data() + 1, target.data() + target.size(), position);
+        if (parsed.ec != std::errc{} || position >= entries.size()) {
             print_error({ErrorType::INVALID_ARGUMENT,
                          "pushd",
                          target + ": directory stack index out of range",

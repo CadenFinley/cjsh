@@ -2200,7 +2200,7 @@ y
 mkdir a b c; R=$PWD; d() { dirs -l -p | while read -r p; do printf '[%s]' "${p#"$R"}"; done; echo; }
 pushd a >/dev/null; pushd ../b >/dev/null; pushd ../c >/dev/null; d
 for i in +1 -0 -1 +0 +3 -3 -2; do pushd $i >/dev/null; echo $?; d; done
-pushd +4 2>/dev/null; echo $?; pushd -4 2>/dev/null; echo $?; pushd -n +1 >/dev/null; echo $?; d; echo "${PWD#"$R"}"
+pushd +4 2>/dev/null; echo $?; pushd +99999999999999999999999 2>/dev/null; echo $?; pushd -4 2>/dev/null; echo $?; pushd -n +1 >/dev/null; echo $?; d; echo "${PWD#"$R"}"
 --- 0
 [/c][/b][/a][]
 0
@@ -2218,6 +2218,7 @@ pushd +4 2>/dev/null; echo $?; pushd -4 2>/dev/null; echo $?; pushd -n +1 >/dev/
 0
 [/a][][/c][/b]
 1
+2
 1
 0
 [/a][/c][/b][/a]

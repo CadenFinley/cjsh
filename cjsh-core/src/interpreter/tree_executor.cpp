@@ -4579,7 +4579,7 @@ int ShellScriptInterpreter::execute_nofork_substitution(
     struct Capture {
         int file;
         int saved_stdout;
-        void restore_stdout() {
+        void restore_stdout() const {
             std::cout.flush();
             (void)std::fflush(stdout);
             if (saved_stdout >= 0) {
