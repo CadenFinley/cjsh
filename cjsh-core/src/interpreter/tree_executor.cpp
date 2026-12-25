@@ -93,6 +93,7 @@
 #include "test_expression_utils.h"
 #include "trap_command.h"
 #include "variable_manager.h"
+#include "word_scanner.h"
 
 namespace {
 
@@ -2583,6 +2584,135 @@ ShellScriptInterpreter::BashCommandScope::BashCommandScope(ShellScriptInterprete
 
 ShellScriptInterpreter::BashCommandScope::~BashCommandScope() {
     interpreter_.variable_manager.set_bash_command(std::move(saved_));
+}
+
+namespace {
+
+// Return TEXT as the source of one word. Each character outside quotes and expansions
+// becomes literal. With TILDE_PREFIX, a ~ at the start stays a tilde prefix.
+std::string literal_word_source(std::string_view text, bool tilde_prefix) {
+    std::string word;
+    size_t pos = 0;
+    const auto append_literal = [&](size_t end) {
+        for (; pos < end; ++pos) {
+            const auto ch = static_cast<unsigned char>(text[pos]);
+            if (ch == '\n') {
+                word += "'\n'";
+            } else if (std::isalnum(ch) != 0 || ch >= 0x80 ||
+                       (ch == '~' && pos == 0 && tilde_prefix)) {
+                word += static_cast<char>(ch);
+            } else {
+                word += '\\';
+                word += static_cast<char>(ch);
+            }
+        }
+    };
+    for (const auto& region : syntax::scan_words(text).regions) {
+        if (region.span.begin < pos) {
+            continue;
+        }
+        switch (region.kind) {
+            case syntax::RegionKind::Escape:
+            case syntax::RegionKind::SingleQuoted:
+            case syntax::RegionKind::DollarSingleQuoted:
+            case syntax::RegionKind::DoubleQuoted:
+            case syntax::RegionKind::Parameter:
+            case syntax::RegionKind::CommandSubstitution:
+            case syntax::RegionKind::Backquote:
+            case syntax::RegionKind::ProcessSubstitution:
+                break;
+            case syntax::RegionKind::Arithmetic:
+                // The (( )) command is literal text. Only $(( )) expands.
+                if (text[region.span.begin] != '$') {
+                    continue;
+                }
+                break;
+            case syntax::RegionKind::Comment:
+                // In one word, # is literal and the rest of the comment expands.
+                append_literal(region.span.begin + 1);
+                word += literal_word_source(text.substr(pos, region.span.end - pos), false);
+                pos = region.span.end;
+                continue;
+            default:
+                // The inner regions of the other constructs still expand.
+                continue;
+        }
+        append_literal(region.span.begin);
+        word.append(text.substr(region.span.begin, region.span.end - region.span.begin));
+        pos = region.span.end;
+    }
+    append_literal(text.size());
+    return word;
+}
+
+}  // namespace
+
+std::optional<std::string> ShellScriptInterpreter::expand_line_as_word(std::string_view line) {
+    const std::string source = ": " + literal_word_source(line, true);
+    syntax::List list;
+    try {
+        list = syntax::parse_program(source, syntax::current_grammar_rules());
+    } catch (const syntax::SyntaxError&) {
+        return std::nullopt;
+    }
+    if (list.items.size() != 1 || list.items.front().and_or.pipelines.size() != 1 ||
+        list.items.front().and_or.pipelines.front().commands.size() != 1) {
+        return std::nullopt;
+    }
+    const syntax::Command& command = list.items.front().and_or.pipelines.front().commands.front();
+    if (command.kind != syntax::CommandKind::Simple || command.words.size() != 2 ||
+        !command.assignments.empty() || !command.redirections.empty()) {
+        return std::nullopt;
+    }
+
+    // The printf arguments give each process substitution the path of its pipe.
+    Command printf_command;
+    printf_command.args = {"builtin", "printf", "%s\\0"};
+    const size_t first_field = printf_command.args.size();
+    {
+        struct NoglobScope {
+            bool previous;
+            ~NoglobScope() {
+                shell->set_shell_option(ShellOption::Noglob, previous);
+            }
+        } noglob{shell->get_shell_option(ShellOption::Noglob)};
+        shell->set_shell_option(ShellOption::Noglob, true);
+        try {
+            expand_word_fields(command.words[1], source, printf_command.args,
+                               &printf_command.process_substitutions);
+        } catch (const std::runtime_error& error) {
+            print_error({ErrorType::RUNTIME_ERROR, "shell-expand-line", error.what(), {}});
+            return std::nullopt;
+        }
+    }
+
+    std::vector<std::string> fields(printf_command.args.begin() + first_field,
+                                    printf_command.args.end());
+    if (!printf_command.process_substitutions.empty()) {
+        // As in bash, each process substitution runs, and its path replaces it.
+        const auto captured = exec_utils::execute_with_stdout_capture(
+            [&] { return shell->executor->execute_pipeline({printf_command}); }, false);
+        if (captured.exit_code != 0) {
+            return std::nullopt;
+        }
+        fields.clear();
+        for (size_t begin = 0; begin < captured.output.size();) {
+            const size_t end = captured.output.find('\0', begin);
+            if (end == std::string::npos) {
+                break;
+            }
+            fields.push_back(captured.output.substr(begin, end - begin));
+            begin = end + 1;
+        }
+    }
+    std::string expanded;
+    for (const auto& field : fields) {
+        if (&field != &fields.front()) {
+            expanded += ' ';
+        }
+        expanded += field;
+    }
+    return expanded;
 }
 
 int ShellScriptInterpreter::execute_eval(const std::string& source) {
@@ -7357,7 +7487,7 @@ void ShellScriptInterpreter::expand_complex_word(const syntax::Word& word, std::
                 break;
             }
             case syntax::WordPartKind::ProcessSubstitution:
-                // The pipeline replaces this text with the path of its FIFO.
+                // The pipeline replaces this text with the path of its pipe.
                 fields.process_substitution(prepare_process_substitution(part, source));
                 break;
             case syntax::WordPartKind::Arithmetic:

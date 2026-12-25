@@ -160,6 +160,15 @@ def run_interactive_suite(binary: str, home: Path) -> tuple[int, int]:
         "broken() { printf 'B:%s\\n' \"$*\"; }",
         "complete -D -W 'fallback_word'",
         "anycmd() { printf 'A:%s\\n' \"$*\"; }",
+        "x='a   b'",
+        "alias ll='echo LL'",
+        "dump_line() {",
+        '  printf \'%s|%s\' "$READLINE_POINT" "$READLINE_LINE" >"$HOME/expanded"',
+        "  READLINE_LINE='echo DUMPED'",
+        "  READLINE_POINT=11",
+        "}",
+        "bind -m emacs -x '\"\\C-x\\C-d\": dump_line'",
+        "bind -m emacs '\"\\ee\": shell-expand-line'",
     ]
     (home / ".cjshrc").write_text("\n".join(rc_lines) + "\n")
 
@@ -352,7 +361,28 @@ def run_interactive_suite(binary: str, home: Path) -> tuple[int, int]:
         ):
             send_keys_and_wait(keys, expected, label)
 
-        # 18. Real-world fzf --bash integration (when fzf is available).
+        # 18. shell-expand-line expands the line as one word, as bash does. It expands
+        # aliases and does not run the commands or redirections of the line.
+        def check_expand_line(keys: bytes, expected: str, label: str) -> None:
+            nonlocal passed
+            send_keys_and_wait(keys + b"\x1be\x18\x04\r", b"DUMPED", label)
+            dumped = (home / "expanded").read_text()
+            if dumped != expected or (home / "CANARY").exists():
+                raise AssertionError(f"{label}: expected {expected!r}, got {dumped!r}")
+            passed += 1
+
+        line = "echo a b a   b ~ hi g*; : > CANARY && echo LL | cat # a b"
+        check_expand_line(
+            b'echo $x "$x" ~ $(echo hi) g*; : > CANARY && ll | cat # $x',
+            f"{len(line)}|{line}",
+            "shell-expand-line at the end of the line",
+        )
+        check_expand_line(
+            b"echo $x tail\x01" + b"\x06" * 6, "6|echo a b tail", "shell-expand-line cursor"
+        )
+        check_expand_line(b"echo $x tail\x01" + b"\x06" * 5, "6|echo a b tail", "shell-expand-line word")
+
+        # 19. Real-world fzf --bash integration (when fzf is available).
         if shutil.which("fzf"):
             start = len(session.output)
             session.run_command(

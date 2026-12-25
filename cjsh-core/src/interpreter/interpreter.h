@@ -86,6 +86,11 @@ class ShellScriptInterpreter {
     // Expand shell substitutions without word splitting or pathname expansion.
     std::string expand_substitutions(std::string text);
     std::string expand_subscript(std::string_view text, bool quoted);
+    // Expand LINE as one word, as the Readline function shell-expand-line does in bash.
+    // Characters outside quotes and expansions stay literal, so the commands and
+    // redirections of the line do not run. Return the fields joined with spaces, or
+    // nullopt after an error. There is no pathname expansion.
+    std::optional<std::string> expand_line_as_word(std::string_view line);
 
     // Split TEXT at IFS characters and expand each word, except for pathname expansion.
     // Quotes in TEXT keep their meaning. An open quote ends with the text.
