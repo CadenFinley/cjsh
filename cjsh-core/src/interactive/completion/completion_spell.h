@@ -126,9 +126,10 @@ void collect_spell_correction_candidates(
     }
 }
 
+// The filter runs in rank order and stops with the last shown match.
 void add_spell_correction_matches(
     ic_completion_env_t* cenv, const std::unordered_map<std::string, SpellCorrectionMatch>& matches,
-    size_t prefix_length);
+    size_t prefix_length, const std::function<bool(const std::string&)>& filter = {});
 
 std::vector<SpellCorrectionMatch> order_spell_correction_matches(
     const std::unordered_map<std::string, SpellCorrectionMatch>& matches);

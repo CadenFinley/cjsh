@@ -35,6 +35,7 @@
 #include <cerrno>
 #include <charconv>
 #include <clocale>
+#include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -657,15 +658,20 @@ void add_command_spell_corrections(ic_completion_env_t* cenv,
         std::function<bool(const std::string&)>{}, normalized_prefix, spell_matches,
         high_confidence_only);
 
+    // Rank PATH names before the executable check. Only the names that can be shown cost a
+    // lookup. A shell command stays valid when a nonexecutable PATH file has the same name.
+    auto matches = spell_matches;
     completion_spell::collect_spell_correction_candidates(
         sources.executables_in_path, [](const std::string& value) { return value; },
-        [&](const std::string& candidate) {
-            return !cjsh_filesystem::find_executable_in_path(candidate).empty();
-        },
-        normalized_prefix, spell_matches, high_confidence_only);
+        std::function<bool(const std::string&)>{}, normalized_prefix, matches,
+        high_confidence_only);
 
-    if (!spell_matches.empty()) {
-        completion_spell::add_spell_correction_matches(cenv, spell_matches, delete_before_length);
+    if (!matches.empty()) {
+        completion_spell::add_spell_correction_matches(
+            cenv, matches, delete_before_length, [&](const std::string& candidate) {
+                return spell_matches.count(candidate) != 0 ||
+                       !cjsh_filesystem::find_executable_in_path(candidate).empty();
+            });
     }
 }
 
@@ -729,6 +735,7 @@ void add_command_name_completions(ic_completion_env_t* cenv,
         const CandidateGroup* group;
         std::string sort_key;
         bool preferred;
+        size_t index;
     };
     std::vector<Candidate> candidates;
     for (const auto& group : groups) {
@@ -737,28 +744,41 @@ void add_command_name_completions(ic_completion_env_t* cenv,
                 candidates.push_back({&name, &group,
                                       completion_utils::normalize_for_comparison(name),
                                       completion_tracker::is_completion_preferred(
-                                          name.c_str(), delete_before_length)});
+                                          name.c_str(), delete_before_length),
+                                      candidates.size()});
             }
         }
     }
-    // Rank all matching command names before spending the result budget. A
-    // two-result hint must see the same leading candidates as a full menu.
-    // Stability preserves source precedence when the same name occurs twice.
-    std::stable_sort(candidates.begin(), candidates.end(),
-                     [](const Candidate& lhs, const Candidate& rhs) {
-                         if (lhs.preferred != rhs.preferred) {
-                             return lhs.preferred;
-                         }
-                         if (lhs.name->size() != rhs.name->size()) {
-                             return lhs.name->size() < rhs.name->size();
-                         }
-                         return lhs.sort_key == rhs.sort_key ? *lhs.name < *rhs.name
-                                                             : lhs.sort_key < rhs.sort_key;
-                     });
-    for (const auto& candidate : candidates) {
+    // A two-result hint must see the same leading candidates as a full menu. The index
+    // keeps source precedence when the same name occurs twice, as a stable sort would.
+    const auto ranks_before = [](const Candidate& lhs, const Candidate& rhs) {
+        if (lhs.preferred != rhs.preferred) {
+            return lhs.preferred;
+        }
+        if (lhs.name->size() != rhs.name->size()) {
+            return lhs.name->size() < rhs.name->size();
+        }
+        if (lhs.sort_key != rhs.sort_key) {
+            return lhs.sort_key < rhs.sort_key;
+        }
+        if (*lhs.name != *rhs.name) {
+            return *lhs.name < *rhs.name;
+        }
+        return lhs.index < rhs.index;
+    };
+    // Rank in blocks that double in size, so a short hint does not sort every match.
+    size_t ranked = 0;
+    for (size_t i = 0; i < candidates.size(); ++i) {
         if (completion_tracker::completion_limit_hit() || ic_stop_completing(cenv)) {
             break;
         }
+        if (i == ranked) {
+            ranked = std::min(candidates.size(), std::max<size_t>(16, ranked * 2));
+            std::partial_sort(candidates.begin() + static_cast<std::ptrdiff_t>(i),
+                              candidates.begin() + static_cast<std::ptrdiff_t>(ranked),
+                              candidates.end(), ranks_before);
+        }
+        const auto& candidate = candidates[i];
         const auto& group = *candidate.group;
         const auto& name = *candidate.name;
         // Validate only candidates we can emit; ranking must not stat every

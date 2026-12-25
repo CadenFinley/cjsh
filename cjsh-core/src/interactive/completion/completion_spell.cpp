@@ -30,6 +30,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <functional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -105,7 +106,7 @@ std::vector<SpellCorrectionMatch> order_spell_correction_matches(
 
 void add_spell_correction_matches(
     ic_completion_env_t* cenv, const std::unordered_map<std::string, SpellCorrectionMatch>& matches,
-    size_t prefix_length) {
+    size_t prefix_length, const std::function<bool(const std::string&)>& filter) {
     auto ordered_matches = order_spell_correction_matches(matches);
 
     const size_t kMaxSpellMatches = 10;
@@ -114,6 +115,9 @@ void add_spell_correction_matches(
     for (const auto& match : ordered_matches) {
         if (completion_tracker::completion_limit_hit()) {
             return;
+        }
+        if (filter && !filter(match.candidate)) {
+            continue;
         }
         long delete_before = static_cast<long>(prefix_length);
         if (!completion_tracker::safe_add_completion_prim_with_source(

@@ -168,13 +168,7 @@ std::vector<std::string> generate_command_suggestions(const std::string& command
     std::unordered_map<std::string, completion_spell::SpellCorrectionMatch> spell_matches;
     completion_spell::collect_spell_correction_candidates(
         all_commands, [](const std::string& value) { return value; },
-        [&](const std::string& candidate) {
-            // Spell matching runs before this filter, so unrelated PATH files need no metadata
-            // lookup. Shell commands remain valid even if a nonexecutable file shares the name.
-            return shell_commands.count(candidate) != 0 ||
-                   !cjsh_filesystem::find_executable_in_path(candidate).empty();
-        },
-        normalized_command, spell_matches);
+        std::function<bool(const std::string&)>{}, normalized_command, spell_matches);
 
     if (spell_matches.empty()) {
         return suggestions;
@@ -184,6 +178,12 @@ std::vector<std::string> generate_command_suggestions(const std::string& command
     for (const auto& match : ordered_matches) {
         if (match.distance > 1 || suggestions.size() == 5) {
             break;
+        }
+        // Check only the names that can be suggested, in rank order. Shell commands remain
+        // valid even if a nonexecutable file shares the name.
+        if (shell_commands.count(match.candidate) == 0 &&
+            cjsh_filesystem::find_executable_in_path(match.candidate).empty()) {
+            continue;
         }
         suggestions.push_back("Did you mean '" + match.candidate + "'?");
     }
