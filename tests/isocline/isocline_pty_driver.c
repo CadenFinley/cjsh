@@ -44,6 +44,7 @@
 #include <pthread.h>
 #include <sys/select.h>  // IWYU pragma: keep
 #include <sys/time.h>    // IWYU pragma: keep
+#include <termios.h>
 #include <unistd.h>
 #endif
 
@@ -1999,5 +2000,12 @@ int main(int argc, char** argv) {
         (void)fprintf(stderr, "usage: %s <scenario>\n", argv[0]);
         return 2;
     }
-    return run_case(argv[1]);
+    int rc = run_case(argv[1]);
+#if !defined(_WIN32)
+    // macOS can drop unread PTY output when the driver exits first.
+    // Wait until the test harness reads all output.
+    (void)fflush(stdout);
+    (void)tcdrain(STDOUT_FILENO);
+#endif
+    return rc;
 }
