@@ -63,10 +63,11 @@ bool is_builtin_readonly_var(const std::string& name) {
     if (config::is_posix_mode()) {
         return false;
     }
-    if (name.size() < 10 || name.size() > 12) {
-        return false;
+    if (name == "UID" || name == "EUID" || name == "SHELLOPTS" || name == "BASHOPTS" ||
+        name == "BASH_VERSINFO" || name == "PIPESTATUS" || name == "CJSH_VERSION") {
+        return true;
     }
-    return name == "PIPESTATUS" || name == "CJSH_VERSION";
+    return config::is_bash_mode() && name == "PPID";
 }
 
 ReadonlyState& readonly_state() {

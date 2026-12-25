@@ -322,12 +322,28 @@ if(Python3_Interpreter_FOUND)
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/bash/test_bash_mode.py"
                 $<TARGET_FILE:cjsh>)
     set_tests_properties(bash.differential PROPERTIES SKIP_RETURN_CODE 77 LABELS "bash")
+    cjsh_add_test(NAME bash.recorded
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/bash/test_recorded_cases.py"
+                $<TARGET_FILE:cjsh> "${CMAKE_CURRENT_SOURCE_DIR}/bash/bash_cases.txt" --dialect bash)
+    cjsh_add_test(NAME native.recorded
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/bash/test_recorded_cases.py"
+                $<TARGET_FILE:cjsh> "${CMAKE_CURRENT_SOURCE_DIR}/bash/cjsh_cases.txt")
+    set_tests_properties(bash.recorded PROPERTIES LABELS "bash")
     foreach(plugin hooks starship oh-my-posh zoxide starship+zoxide oh-my-posh+zoxide)
         cjsh_add_test(NAME bash.${plugin}
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/bash/test_bash_plugins.py"
                     $<TARGET_FILE:cjsh> "${plugin}")
         set_tests_properties(bash.${plugin} PROPERTIES SKIP_RETURN_CODE 77 LABELS "bash")
     endforeach()
+    if(UNIX)
+        cjsh_add_test(NAME bash.readline_interactive
+            COMMAND "${Python3_EXECUTABLE}"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/bash/test_bash_readline_interactive.py"
+                    $<TARGET_FILE:cjsh>)
+        set_tests_properties(bash.readline_interactive PROPERTIES
+            LABELS "bash"
+            ENVIRONMENT "TERM=xterm-256color")
+    endif()
 
     cjsh_add_test(NAME shell_dialect_tests
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/core/test_shell_dialect.py"
@@ -357,6 +373,9 @@ if(Python3_Interpreter_FOUND)
                     $<TARGET_FILE:history_concurrency_driver>)
         cjsh_add_test(NAME batch2_interactive_tests
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/core/test_batch2_interactive.py"
+                    $<TARGET_FILE:cjsh>)
+        cjsh_add_test(NAME editor_session_interactive_tests
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/core/test_editor_session_interactive.py"
                     $<TARGET_FILE:cjsh>)
         cjsh_add_test(NAME batch2_startup_tests
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/core/test_batch2_startup.py"

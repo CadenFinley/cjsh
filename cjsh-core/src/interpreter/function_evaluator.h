@@ -59,6 +59,7 @@ struct FunctionDefinition {
     std::shared_ptr<const std::string> tree_source;
     std::shared_ptr<const syntax::List> tree_list;
     size_t tree_line = 0;
+    std::string defined_source;
 };
 
 using FunctionMap = std::unordered_map<std::string, std::shared_ptr<FunctionDefinition>>;

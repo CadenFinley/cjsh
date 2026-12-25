@@ -43,6 +43,7 @@
 #include <utility>
 #include <vector>
 
+#include "shell.h"
 #include "shell_env.h"
 
 namespace {
@@ -470,6 +471,7 @@ struct CompiledAlternative {
     bool has_extended_group = false;
     bool has_character_class = false;
     bool has_locale_sensitive_class = false;
+    bool has_non_ascii_bitmap_class = false;
     bool has_any_string = false;
 };
 
@@ -523,6 +525,9 @@ CompiledAlternative compile_alternative(std::vector<PatternNode> nodes) {
                 break;
             case PatternNodeKind::CharacterClass:
                 alt.has_character_class = true;
+                if (!node.has_class_bitmap) {
+                    alt.has_non_ascii_bitmap_class = true;
+                }
                 if (!node.has_class_bitmap || node.has_class_range) {
                     alt.has_locale_sensitive_class = true;
                 }
@@ -758,9 +763,14 @@ bool PatternMatcher::matches_pattern(const std::string& text, const std::string&
                 case SimplePatternKind::General: {
                     // In a multibyte locale, nonzero ASCII bytes are whole characters, so the
                     // byte matcher agrees with fnmatch unless a bracket has a locale range.
+                    // With globasciiranges enabled, ASCII bracket ranges use C/ASCII byte order.
+                    const bool ascii_ranges =
+                        shell != nullptr && shell->get_shell_option(ShellOption::Globasciiranges);
+                    const bool needs_locale_class = ascii_ranges
+                                                        ? alternative.has_non_ascii_bitmap_class
+                                                        : alternative.has_locale_sensitive_class;
                     const bool byte_match =
-                        !is_multibyte() ||
-                        (!alternative.has_locale_sensitive_class && is_ascii_text());
+                        !is_multibyte() || (!needs_locale_class && is_ascii_text());
                     if (!byte_match) {
                         if (fnmatch(alternative.locale_pattern.c_str(), text.c_str(), 0) == 0) {
                             return true;

@@ -370,6 +370,10 @@ bool ic_push_key_sequence(const ic_keycode_t* keys, size_t count);
 /// On `false`, no bytes are queued.
 bool ic_push_raw_input(const uint8_t* data, size_t length);
 
+/// Read the next decoded key event from the terminal within `timeout_ms` milliseconds.
+/// Return `true` and store the key in `out_key` when a key arrives before timeout.
+bool ic_read_next_key_timeout(long timeout_ms, ic_keycode_t* out_key);
+
 /// Callback that decides if isocline may opportunistically capture currently
 /// queued terminal input for typeahead.
 /// Return true to allow capture, or false to leave stdin untouched.
