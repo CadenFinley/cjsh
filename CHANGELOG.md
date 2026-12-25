@@ -231,6 +231,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Hide an exported variable from child processes when a function-local array has the same name, as bash does. `unset`, `export -n`, and `declare +x` on an exported local now restore the value of the hidden variable for child processes. They removed the exported variable from the environment of the shell.
 - Read the `select` reply as bash does, with the `read` builtin. `select` read ahead from standard input and took the lines of a later `read` or child command. The reply now also gets the backslash processing of `read`.
 - Keep the saved standard input of a `lastpipe` stage out of child processes. The stage saved it on a low descriptor without close-on-exec, so `exec 4<file` in the stage replaced it and the shell then read from the file.
+- End brace ranges at the limits of the integer type. `{-2147483648..-2147483648}` did not end and used memory without limit. Ranges now accept 64-bit endpoints and steps, and a range whose distance overflows stays literal, as in bash. A letter range with a step such as 256 gives only its first letter. A zero-padded range counts the sign in the width, so `{-01..1}` gives `-01 000 001`.
 
 ## [2.0.3] - 2026-12-09
 

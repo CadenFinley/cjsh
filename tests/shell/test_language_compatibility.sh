@@ -74,13 +74,17 @@ G E C A'
 
 run_expect_output "brace ranges preserve signed padding and treat a zero stride as one" \
     'echo {-02..02}; echo {1..3..0}; echo {a..c..0}' \
-    '-02 -01 00 01 02
+    '-02 -01 000 001 002
 1 2 3
 a b c'
 
 run_expect_output "invalid brace endpoints and strides remain literal" \
-    'echo {1..2..bad} {1..9999999999} {a..c..9999999999} {a..B}' \
-    '{1..2..bad} {1..9999999999} {a..c..9999999999} {a..B}'
+    'echo {1..2..bad} {1..9999999999} {a..B}' \
+    '{1..2..bad} {1..9999999999} {a..B}'
+
+run_expect_output "a letter range takes a stride past the last letter" \
+    'echo {a..c..9999999999}' \
+    'a'
 
 run_expect_output "brace ranges expand before unquoted parameter suffixes" \
     'v=x; echo {1..3}$v' \

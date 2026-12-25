@@ -39,11 +39,10 @@
 #include <cstring>
 #include <exception>
 #include <filesystem>
-#include <iomanip>
 #include <iterator>
+#include <limits>
 #include <memory>
 #include <optional>
-#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -583,43 +582,47 @@ std::vector<std::string> ExpansionEngine::expand_braces(const std::string& patte
         bool is_numeric_range = is_numeric(start_str) && is_numeric(end_str);
 
         if (is_numeric_range) {
-            int start_int = 0;
-            int end_int = 0;
-            int stride = 1;
+            long long start_value = 0;
+            long long end_value = 0;
+            long long stride = 1;
             try {
-                start_int = std::stoi(start_str);
-                end_int = std::stoi(end_str);
+                start_value = std::stoll(start_str);
+                end_value = std::stoll(end_str);
                 if (!stride_str.empty()) {
-                    stride = std::stoi(stride_str);
+                    stride = std::stoll(stride_str);
                 }
             } catch (const std::exception&) {
+                result.push_back(pattern);
+                return result;
+            }
+            // bash leaves the word unchanged when the step or the distance overflows.
+            long long distance = 0;
+            if (stride == std::numeric_limits<long long>::min() ||
+                __builtin_sub_overflow(end_value, start_value, &distance) ||
+                distance < std::numeric_limits<long long>::min() + 3 ||
+                distance > std::numeric_limits<long long>::max() - 2) {
                 result.push_back(pattern);
                 return result;
             }
             if (stride == 0) {
                 stride = 1;
             }
-            stride = std::abs(stride);
-            const long long distance =
-                std::llabs(static_cast<long long>(end_int) - static_cast<long long>(start_int));
-            size_t range_size = static_cast<size_t>(distance / stride) + 1U;
+            stride = std::llabs(stride);
+            size_t range_size = static_cast<size_t>(std::llabs(distance) / stride) + 1U;
             if (range_size > MAX_EXPANSION_SIZE) {
                 result.push_back(pattern);
                 return result;
             }
-            auto digit_width = [](const std::string& value) {
-                size_t offset = (!value.empty() && (value.front() == '-' || value.front() == '+'));
-                return value.size() - offset;
+            // as in bash, a leading zero pads every value to the longer endpoint, sign included.
+            auto zero_padded = [](const std::string& value) {
+                const size_t sign = value.front() == '-' ? 1U : 0U;
+                return value.size() > sign + 1 && value[sign] == '0';
             };
-            const bool preserve_width =
-                (digit_width(start_str) > 1 &&
-                 start_str[start_str.front() == '-' || start_str.front() == '+'] == '0') ||
-                (digit_width(end_str) > 1 &&
-                 end_str[end_str.front() == '-' || end_str.front() == '+'] == '0');
-            const size_t numeric_width =
-                preserve_width ? std::max(digit_width(start_str), digit_width(end_str)) : 0;
+            const size_t numeric_width = zero_padded(start_str) || zero_padded(end_str)
+                                             ? std::max(start_str.size(), end_str.size())
+                                             : 0;
             result.reserve(range_size);
-            expand_range(start_int, end_int, prefix, suffix, result, stride, numeric_width);
+            expand_range(start_value, end_value, prefix, suffix, result, stride, numeric_width);
             return result;
         }
 
@@ -632,24 +635,27 @@ std::vector<std::string> ExpansionEngine::expand_braces(const std::string& patte
             bool both_upper = std::isupper(start_char) && std::isupper(end_char);
 
             if (both_lower || both_upper) {
-                int stride = 1;
+                long long stride = 1;
                 if (!stride_str.empty()) {
                     try {
-                        stride = std::stoi(stride_str);
+                        stride = std::stoll(stride_str);
                     } catch (const std::exception&) {
                         result.push_back(pattern);
                         return result;
                     }
                 }
+                if (stride == std::numeric_limits<long long>::min()) {
+                    result.push_back(pattern);
+                    return result;
+                }
                 if (stride == 0) {
                     stride = 1;
                 }
-                stride = std::abs(stride);
+                stride = std::llabs(stride);
                 int char_diff = end_char - start_char;
                 size_t char_range_size = static_cast<size_t>(std::abs(char_diff) / stride) + 1U;
                 result.reserve(char_range_size);
-                expand_range(start_char, end_char, prefix, suffix, result,
-                             static_cast<char>(stride));
+                expand_range(start_char, end_char, prefix, suffix, result, stride);
                 return result;
             }
         }
@@ -868,23 +874,17 @@ void ExpansionEngine::expand_and_append_results(const std::string& combined,
 template <typename T>
 void ExpansionEngine::expand_range(T start, T end, const std::string& prefix,
                                    const std::string& suffix, std::vector<std::string>& result,
-                                   T stride, size_t numeric_width) {
+                                   long long stride, size_t numeric_width) {
     auto append_value = [&](T value) {
         std::string combined;
-        if constexpr (std::is_same_v<T, int>) {
-            combined.reserve(prefix.size() + 12 + suffix.size());
+        if constexpr (std::is_same_v<T, long long>) {
+            combined.reserve(prefix.size() + 21 + suffix.size());
             combined = prefix;
-            if (numeric_width > 0) {
-                std::ostringstream formatted;
-                if (value < 0) {
-                    formatted << '-';
-                }
-                formatted << std::setw(static_cast<int>(numeric_width)) << std::setfill('0')
-                          << std::abs(value);
-                combined += formatted.str();
-            } else {
-                combined += std::to_string(value);
+            std::string digits = std::to_string(value);
+            if (digits.size() < numeric_width) {
+                (void)digits.insert(value < 0 ? 1U : 0U, numeric_width - digits.size(), '0');
             }
+            combined += digits;
             combined += suffix;
         } else if constexpr (std::is_same_v<T, char>) {
             combined.reserve(prefix.size() + 1 + suffix.size());
@@ -895,42 +895,20 @@ void ExpansionEngine::expand_range(T start, T end, const std::string& prefix,
         expand_and_append_results(combined, result);
     };
 
-    if constexpr (std::is_same_v<T, int>) {
-        const int magnitude = std::max(1, std::abs(stride));
-        if (start <= end) {
-            for (T i = start; i <= end;) {
-                append_value(i);
-                if (i > end - magnitude) {
-                    break;
-                }
-                i += magnitude;
-            }
-        } else {
-            for (T i = start; i >= end;) {
-                append_value(i);
-                if (i < end + magnitude) {
-                    break;
-                }
-                i -= magnitude;
+    // compare the remaining distance with the step, so no value passes the limits of T.
+    const long long magnitude = std::max(1LL, stride);
+    if (start <= end) {
+        for (long long i = start;; i += magnitude) {
+            append_value(static_cast<T>(i));
+            if (end - i < magnitude) {
+                break;
             }
         }
-    } else if constexpr (std::is_same_v<T, char>) {
-        const int magnitude = std::max(1, std::abs(static_cast<int>(stride)));
-        if (start <= end) {
-            for (T c = start; c <= end;) {
-                append_value(c);
-                if (static_cast<int>(c) > static_cast<int>(end) - magnitude) {
-                    break;
-                }
-                c = static_cast<T>(static_cast<int>(c) + magnitude);
-            }
-        } else {
-            for (T c = start; c >= end;) {
-                append_value(c);
-                if (static_cast<int>(c) < static_cast<int>(end) + magnitude) {
-                    break;
-                }
-                c = static_cast<T>(static_cast<int>(c) - magnitude);
+    } else {
+        for (long long i = start;; i -= magnitude) {
+            append_value(static_cast<T>(i));
+            if (i - end < magnitude) {
+                break;
             }
         }
     }

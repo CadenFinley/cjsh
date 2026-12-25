@@ -272,6 +272,41 @@ else
     fail_test "escaped braces are literal (got: '$OUT')"
 fi
 
+# Ranges at the limits of the integer type must end. Stop a runaway expansion.
+BRACE_OUT=$(mktemp "${TMPDIR:-/tmp}/cjsh-brace.XXXXXX")
+"$CJSH_PATH" -c 'printf "<%s>" {-2147483648..-2147483648} {-2147483648..-2147483647..5} {2147483646..2147483647} {1..5..-2147483648} {1..10..2147483648} {2147483648..2147483649} {-02147483648..-2147483647} {9223372036854775806..9223372036854775807} {-9223372036854775807..9223372036854775807..9223372036854775807} {1..3..-9223372036854775808} {1..3..9223372036854775808}' >"$BRACE_OUT" 2>&1 &
+BRACE_PID=$!
+WAITED=0
+while kill -0 "$BRACE_PID" 2>/dev/null && [ "$WAITED" -lt 300 ]; do
+    sleep 0.1
+    WAITED=$((WAITED + 1))
+done
+kill -9 "$BRACE_PID" 2>/dev/null
+wait "$BRACE_PID" 2>/dev/null
+OUT=$(head -c 2000 "$BRACE_OUT")
+rm -f "$BRACE_OUT"
+if [ "$OUT" = "<-2147483648><-2147483648><2147483646><2147483647><1><1><2147483648><2147483649><-02147483648><-02147483647><9223372036854775806><9223372036854775807><{-9223372036854775807..9223372036854775807..9223372036854775807}><{1..3..-9223372036854775808}><{1..3..9223372036854775808}>" ]; then
+    pass_test "numeric ranges at the integer limits"
+else
+    fail_test "numeric ranges at the integer limits (got: '$OUT')"
+fi
+
+# A leading zero pads each value to the longer endpoint, and the sign counts.
+OUT=$("$CJSH_PATH" -c 'echo {-05..5..5} {05..-3..4} {+05..7} {-0..2} {-01..1} {-1..02}' 2>&1)
+if [ "$OUT" = "-05 000 005 05 01 -3 5 6 7 0 1 2 -01 000 001 -1 00 01 02" ]; then
+    pass_test "zero-padded ranges count the sign in the width"
+else
+    fail_test "zero-padded ranges count the sign in the width (got: '$OUT')"
+fi
+
+# A step larger than the letter range gives only the first letter.
+OUT=$("$CJSH_PATH" -c 'printf "<%s>" {a..z..256} {z..a..-30} {a..e..9223372036854775807} {a..e..-9223372036854775808}' 2>&1)
+if [ "$OUT" = "<a><z><a><{a..e..-9223372036854775808}>" ]; then
+    pass_test "letter ranges with a large step"
+else
+    fail_test "letter ranges with a large step (got: '$OUT')"
+fi
+
 echo ""
 echo "Brace Expansion Tests Summary:"
 echo "Passed: $TESTS_PASSED"
