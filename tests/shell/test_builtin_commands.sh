@@ -345,6 +345,22 @@ else
     pass_test "help command"
 fi
 
+# help NAME prints the usage of each builtin and does not run it, in every dialect
+# that has help. help exit must not exit, and help cd must not change directory.
+HELP_DIR=$(cd "$(mktemp -d "${TMPDIR:-/tmp}/cjsh-help.XXXXXX")" && pwd)
+for dialect in cjsh bash; do
+    for name in $("$CJSH_PATH" --no-config -c 'compgen -b'); do
+        OUT=$(cd "$HELP_DIR" && "$CJSH_PATH" --no-config --dialect "$dialect" \
+            -c 'help "$1" </dev/null; echo "alive=$? $PWD"' cjsh "$name" 2>&1)
+        case $OUT in
+            Usage:*"alive=0 $HELP_DIR") ;;
+            *) fail_test "$dialect help $name printed '$(printf '%s' "$OUT" | tail -n 3)'" ;;
+        esac
+    done
+done
+pass_test "help NAME prints usage without running the builtin"
+rm -rf "$HELP_DIR"
+
 OUT=$("$CJSH_PATH" -c "CMD='echo hello'; eval \$CMD")
 if [ "$OUT" != "hello" ]; then
     fail_test "eval builtin (got '$OUT')"

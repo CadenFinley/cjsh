@@ -57,4 +57,17 @@ bool builtin_handle_help_with_startup_guard(
     const std::vector<std::string>& args, std::initializer_list<std::string_view> help_lines,
     BuiltinHelpScanMode scan_mode = BuiltinHelpScanMode::FirstArgument);
 
+// While an instance exists, builtins print their help for --help in every dialect.
+// The help builtin uses it so that help NAME prints the usage and does not run NAME.
+class ScopedBuiltinHelpRequest {
+   public:
+    ScopedBuiltinHelpRequest();
+    ~ScopedBuiltinHelpRequest();
+    ScopedBuiltinHelpRequest(const ScopedBuiltinHelpRequest&) = delete;
+    ScopedBuiltinHelpRequest& operator=(const ScopedBuiltinHelpRequest&) = delete;
+
+   private:
+    bool previous;
+};
+
 #endif  // CJSH_CORE_SRC_BUILTIN_BUILTIN_HELP_H
