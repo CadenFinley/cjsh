@@ -359,7 +359,9 @@ jobs:
             verify_architectures: "x86_64 arm64"
             architecture_count: 2
             deployment_target: "12.0"
-            ctest_args: "-E ^build_system_configuration_tests$"
+            # The arm64 slice runs on the same runner as macos-arm64, so this
+            # target only builds and checks the binary.
+            skip_tests: true
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     steps:
@@ -387,6 +389,7 @@ jobs:
         run: cmake --build --preset release-artifact --parallel
 
       - name: Run all tests in parallel
+        if: ${{ !matrix.skip_tests }}
         env:
           CTEST_ARGS: ${{ matrix.ctest_args }}
         # Only one Linux and one macOS target run the slow build-system suite.

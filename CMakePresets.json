@@ -327,6 +327,11 @@
       "environment": {
         "TERM": "xterm-256color"
       },
+      "filter": {
+        "exclude": {
+          "name": "^build_system_configuration_tests$"
+        }
+      },
       "output": {
         "outputOnFailure": true
       },
