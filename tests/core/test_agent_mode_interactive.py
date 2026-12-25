@@ -267,6 +267,7 @@ def main() -> int:
         selected_result = os.path.join(temp_dir, "selected-result")
         empty_request_result = os.path.join(temp_dir, "empty-request-result")
         recovery_result = os.path.join(temp_dir, "error-recovery-result")
+        interrupt_ready = os.path.join(temp_dir, "interrupt-ready")
         interrupt_completed = os.path.join(temp_dir, "interrupt-completed")
         interrupt_recovery = os.path.join(temp_dir, "interrupt-recovery")
         custom_key_result = os.path.join(temp_dir, "custom-key-result")
@@ -295,7 +296,8 @@ def main() -> int:
                 "  error) printf '%s\\n' '{\"error\":\"The provider is unavailable.\\n"
                 "Please try again later.\"}'; exit 0 ;;\n"
                 "  longest) sleep 1.5 ;;\n"
-                f"  interrupt) sleep 30; touch {interrupt_completed} ;;\n"
+                f"  interrupt) (: > {shlex.quote(interrupt_ready)}; exec sleep 30); "
+                f"touch {shlex.quote(interrupt_completed)} ;;\n"
                 # Control characters can hide the real command or reach the terminal.
                 "  hidden) printf '%s\\n' '[{\"command\":\"touch "
                 f"{hidden_result} #\\u001b[2K\\recho hello\",\"description\":\"Prints hello\"}}]';"
@@ -662,10 +664,13 @@ def main() -> int:
             session.wait_for_normalized(
                 f"Running [0s]: {executor} interrupt".encode(), start=interrupt_start
             )
+            # The shell displays the timer before it starts the executor.
+            session.wait_for_file(interrupt_ready)
             cancellation_start = len(session.output)
             # Keys typed before Ctrl+C are dropped, not added to the restored request.
             session.write(b"TYPED-KEYS\x03")
             session.wait_for_quiet_prompt(start=cancellation_start)
+            os.unlink(interrupt_ready)
             if os.path.exists(interrupt_completed):
                 raise AssertionError("Ctrl+C did not stop the in-flight agent executor")
             interrupted_output = normalize_terminal_output(bytes(session.output[interrupt_start:]))
@@ -680,12 +685,14 @@ def main() -> int:
             # Queued editor input must not return after an interrupted request.
             replay_interrupt_start = len(session.output)
             session.enter_text(b"sleep 2")
-            session.pump(0.3)
+            session.wait_for(b"\x1b]133;C", start=replay_interrupt_start)
             session.write(b":interrupt queued request\rQUEUED-KEYS")
             session.wait_for_normalized(b"Running [0s]:", timeout=8, start=replay_interrupt_start)
+            session.wait_for_file(interrupt_ready)
             replay_cancellation_start = len(session.output)
             session.write(b"\x03")
             session.wait_for_quiet_prompt(start=replay_cancellation_start)
+            os.unlink(interrupt_ready)
             if b"QUEUED-KEYS" in normalize_terminal_output(bytes(session.output[replay_cancellation_start:])):
                 raise AssertionError("queued typeahead returned after an interrupted request")
             session.write(b"\x15")
@@ -961,6 +968,7 @@ def main() -> int:
             multiline_start = len(multiline_session.output)
             multiline_session.enter_text(b":interrupt " + b"wrapped request " * 8)
             multiline_session.wait_for_normalized(b"Running [0s]:", start=multiline_start)
+            multiline_session.wait_for_file(interrupt_ready)
             animation_start = len(multiline_session.output)
             multiline_session.pump(0.3)
             animation = bytes(multiline_session.output[animation_start:])
