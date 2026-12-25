@@ -158,3 +158,40 @@ mkdir a b; cd a; pushd ../b >/dev/null; dirs +1 +0; echo $?; dirs +9999999999999
 2
 1
 Usage: dirs [-clpv] [+N] [-N]
+=== a closed standard output in a substitution
+"$SELF" --dialect bash -c '( exec >&-; x=${ echo hi; }; echo "$x" >&2 ) 2>&1; echo $?'
+--- 0
+hi
+0
+=== no alias in a case pattern in any dialect
+for d in cjsh posix bash; do "$SELF" --dialect $d -c 'shopt -s expand_aliases 2>/dev/null
+alias x=y
+case x in x) echo literal;; y) echo alias;; esac
+case y in
+x) echo alias;; *) echo literal;; esac'; done
+--- 0
+literal
+literal
+literal
+literal
+literal
+literal
+=== an empty PATH entry names the working directory in any dialect
+printf '#!/bin/sh\necho here\n' > prog; chmod +x prog
+for d in cjsh posix bash; do "$SELF" --dialect $d -c 'PATH= prog; PATH=:/usr/bin prog; PATH=/usr/bin: prog; PATH=/usr/bin::/bin prog; PATH=/usr/bin prog 2>/dev/null; echo $?'; done
+--- 0
+here
+here
+here
+here
+127
+here
+here
+here
+here
+127
+here
+here
+here
+here
+127

@@ -85,14 +85,6 @@ std::string_view trim_ascii_view(std::string_view text) {
     return text.substr(begin, end - begin);
 }
 
-void assign_string_value(std::string& target, const std::string& value, bool append) {
-    if (append) {
-        target += value;
-    } else {
-        target = value;
-    }
-}
-
 }  // namespace
 
 void VariableManager::push_scope() {
@@ -336,20 +328,23 @@ std::string VariableManager::transform_assigned_value(const std::string& name, s
     }
     std::string out;
     if ((attrs & AttrInteger) != 0 && shell != nullptr && shell->get_interpreter() != nullptr) {
-        auto* interp = shell->get_interpreter();
-        long long rhs = 0;
-        if (!value.empty()) {
-            rhs = interp->evaluate_arithmetic_expression(value);
-        }
-        if (append) {
-            long long lhs = 0;
-            if (!current.empty()) {
-                lhs = interp->evaluate_arithmetic_expression(current);
+        const auto evaluate = [](const std::string& text) -> long long {
+            if (text.empty()) {
+                return 0;
             }
-            out = std::to_string(lhs + rhs);
-        } else {
-            out = std::to_string(rhs);
-        }
+            try {
+                return shell->get_interpreter()->evaluate_arithmetic_expression(text);
+            } catch (const std::runtime_error& error) {
+                throw std::runtime_error(std::string(error.what()) + " while evaluating $((" +
+                                         text + "))");
+            }
+        };
+        const long long rhs = evaluate(value);
+        // Arithmetic wraps on overflow, as in $(( )).
+        out = std::to_string(
+            append ? static_cast<long long>(static_cast<unsigned long long>(evaluate(current)) +
+                                            static_cast<unsigned long long>(rhs))
+                   : rhs);
     } else {
         out = append ? (current + value) : value;
     }
@@ -445,7 +440,7 @@ bool VariableManager::is_dynamic_bash_scalar(std::string_view name) const {
         return false;
     }
     if (name == "SECONDS") {
-        return !seconds_unset_;
+        return !seconds_unset_ && find_local_frame("SECONDS") >= local_variable_stack.size();
     }
     return name == "BASHPID" || name == "EPOCHSECONDS" || name == "EPOCHREALTIME" ||
            name == "SHELLOPTS" || name == "BASHOPTS" || name == "HISTCMD";
@@ -656,15 +651,22 @@ void VariableManager::set_environment_variable(const std::string& name, const st
     }
     if (shell) {
         (void)global_declared_unset.erase(name);
+        std::string transformed;
+        // read, printf -v, and loops write here without a transformation of the value.
+        const std::string& stored =
+            global_variable_attributes.empty()
+                ? value
+                : (transformed = transform_assigned_value(name, local_variable_stack.size(), {},
+                                                          value, false));
         auto& env_vars = cjsh_env::env_vars();
-        env_vars[name] = value;
+        env_vars[name] = stored;
         if (name == "PATH") {
             cjsh_filesystem::reset_path_hash();
         }
         if (name == "PIPESTATUS" || name == "_") {
             cjsh_env::invalidate_special_var_cache();
         }
-        cjsh_env::mirror_set_to_process_env(name, value);
+        cjsh_env::mirror_set_to_process_env(name, stored);
 
         // A scalar replaces any array or nameref of the same name. Most scripts have none.
         if (!global_array_variables.empty()) {
@@ -826,7 +828,9 @@ bool VariableManager::assign_array_literal_impl(const std::string& name,
     }
 
     const bool local_scope = !force_global && is_local_variable(name);
-    return assign_array_words(prepare_indexed_array(name, local_scope, append), words, append);
+    const size_t frame = local_scope ? find_local_frame(name) : local_variable_stack.size();
+    return assign_array_words(prepare_indexed_array(name, local_scope, append), name, frame, words,
+                              append);
 }
 
 bool VariableManager::assign_associative_literal(const std::string& name,
@@ -886,10 +890,11 @@ bool VariableManager::assign_associative_literal_impl(const std::string& name,
         (void)global_array_variables.erase(name);
         (void)global_nameref_variables.erase(name);
     }
-    return target_array != nullptr && assign_associative_words(*target_array, words);
+    return target_array != nullptr && assign_associative_words(*target_array, name, frame, words);
 }
 
 bool VariableManager::assign_associative_words(AssociativeArray& target_array,
+                                               const std::string& name, size_t frame,
                                                const std::vector<std::string>& words) {
     for (size_t idx = 0; idx < words.size(); ++idx) {
         const std::string& word = words[idx];
@@ -927,7 +932,8 @@ bool VariableManager::assign_associative_words(AssociativeArray& target_array,
         if (key.empty()) {
             return false;
         }
-        assign_string_value(target_array[key], value, element_append);
+        auto& element = target_array[key];
+        element = transform_assigned_value(name, frame, element, value, element_append);
     }
     return true;
 }
@@ -955,7 +961,8 @@ bool VariableManager::set_indexed_array_elements(const std::string& name,
 
     IndexedArray& target = prepare_indexed_array(name, local_scope, false);
     for (size_t i = 0; i < elements.size(); ++i) {
-        target[static_cast<long long>(i)] = elements[i];
+        target[static_cast<long long>(i)] =
+            transform_assigned_value(name, frame, {}, elements[i], false);
     }
     return true;
 }
@@ -1201,8 +1208,9 @@ std::vector<std::pair<std::string, std::string>> VariableManager::get_array_entr
     return entries;
 }
 
-bool VariableManager::assign_array_words(IndexedArray& target_array,
-                                         const std::vector<std::string>& words, bool append) {
+bool VariableManager::assign_array_words(IndexedArray& target_array, const std::string& name,
+                                         size_t frame, const std::vector<std::string>& words,
+                                         bool append) {
     // the next implicit index. after the maximum index there is none, as in bash.
     long long cursor = 0;
     bool cursor_exhausted = false;
@@ -1247,11 +1255,8 @@ bool VariableManager::assign_array_words(IndexedArray& target_array,
                 return false;
             }
 
-            if (element_append) {
-                target_array[*index] += element_value;
-            } else {
-                target_array[*index] = element_value;
-            }
+            auto& element = target_array[*index];
+            element = transform_assigned_value(name, frame, element, element_value, element_append);
             advance_after(*index);
             continue;
         }
@@ -1259,7 +1264,7 @@ bool VariableManager::assign_array_words(IndexedArray& target_array,
         if (cursor_exhausted) {
             return false;
         }
-        target_array[cursor] = word;
+        target_array[cursor] = transform_assigned_value(name, frame, {}, word, false);
         advance_after(cursor);
     }
 
@@ -1526,7 +1531,8 @@ bool VariableManager::assign_numeric_variable(const std::string& name, long long
     const auto [ptr, ec] = std::to_chars(buffer, buffer + sizeof(buffer), value);
     const size_t length =
         (ec == std::errc{}) ? static_cast<size_t>(ptr - buffer) : static_cast<size_t>(0);
-    if (ec == std::errc{} && !has_any_nameref() && is_valid_identifier(name)) {
+    if (ec == std::errc{} && !has_any_nameref() && is_valid_identifier(name) &&
+        !is_dynamic_bash_scalar(name)) {
         if (!local_variable_stack.empty()) {
             const size_t frame = find_local_frame(name);
             if (frame < local_variable_stack.size()) {
@@ -1588,6 +1594,7 @@ bool VariableManager::assign_numeric_variable(const std::string& name, long long
                     return true;
                 }
             }
+            (void)global_declared_unset.erase(name);
             auto& slot = env_vars[name];
             slot.assign(buffer, length);
             if (name == "PIPESTATUS" || name == "_") {

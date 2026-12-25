@@ -221,7 +221,7 @@ int pushd_command(const std::vector<std::string>& args, std::string& current_dir
         ErrorInfo error = {ErrorType::INVALID_ARGUMENT,
                            "pushd",
                            "too many arguments",
-                           {"Usage: pushd [-n] [directory]"}};
+                           {"Usage: pushd [-n] [DIR | +N | -N]"}};
         print_error(error);
         return 2;
     }
@@ -254,6 +254,39 @@ int pushd_command(const std::vector<std::string>& args, std::string& current_dir
     }
 
     const std::string& target = args[arg_index];
+    if (target.size() >= 2 && (target[0] == '+' || target[0] == '-') &&
+        std::all_of(target.begin() + 1, target.end(),
+                    [](unsigned char ch) { return std::isdigit(ch) != 0; })) {
+        // Entry 0 is the current directory, and the stack keeps the other entries in reverse.
+        std::vector<std::string> entries = stack;
+        entries.push_back(current_directory);
+        size_t position = entries.size();
+        try {
+            position = std::stoull(target.substr(1));
+        } catch (...) {
+        }
+        if (position >= entries.size()) {
+            print_error({ErrorType::INVALID_ARGUMENT,
+                         "pushd",
+                         target + ": directory stack index out of range",
+                         {}});
+            return 1;
+        }
+        const size_t top = target[0] == '+' ? entries.size() - position : position + 1;
+        std::rotate(entries.begin(), entries.begin() + static_cast<std::ptrdiff_t>(top),
+                    entries.end());
+        const std::string directory = entries.back();
+        entries.pop_back();
+        if (!no_cd) {
+            const int status =
+                change_directory(directory, current_directory, previous_directory, shell);
+            if (status != 0) {
+                return status;
+            }
+        }
+        stack = std::move(entries);
+        return 0;
+    }
     if (no_cd) {
         stack.push_back(target);
         return 0;

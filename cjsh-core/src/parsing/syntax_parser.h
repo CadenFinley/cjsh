@@ -305,6 +305,8 @@ class Parser {
     bool allow_assignment_subscript_spaces_ = false;
     bool compact_function_brace_body_ = false;
     bool function_body_group_ = false;
+    bool nofork_body_ = false;        // the list of ${ command; } is open
+    bool reserved_position_ = false;  // the previous token lets a reserved word follow
     bool open_group_ = false;
     bool too_deep_ = false;            // the input passed the nesting limit
     bool open_here_document_ = false;  // a here-document body ended at the end of the source

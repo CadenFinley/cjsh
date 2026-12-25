@@ -265,8 +265,8 @@ int ShellScriptInterpreter::handle_runtime_exception(const std::runtime_error& e
             list_abort_ = true;
         }
     } else if (config::is_bash_mode() &&
-               (message.find("division by zero") != std::string::npos ||
-                message.find("modulo by zero") != std::string::npos ||
+               (message.find("ivision by zero") != std::string::npos ||
+                message.find("odulo by zero") != std::string::npos ||
                 message.find("while evaluating $((") != std::string::npos)) {
         status = 1;
         list_abort_ = true;

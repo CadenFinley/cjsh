@@ -153,8 +153,8 @@ const std::vector<std::string>& read_help_lines() {
         "Options:",
         "  -r            do not allow backslashes to escape any characters",
         "  -s            do not echo input coming from a terminal",
-        "  -e            use interactive line editing when reading from a terminal",
-        "  -i text       use TEXT as initial text for interactive editing",
+        "  -e            accept for Bash scripts, the terminal supplies the line editing",
+        "  -i text       accept for Bash scripts, but fail with -e on a terminal",
         "  -a array      assign each field to an array element",
         "  -p prompt     output PROMPT without a trailing newline before reading",
         "  -n nchars     read up to NCHARS characters before the delimiter",
@@ -281,6 +281,15 @@ bool parse_read_options(const std::vector<std::string>& args, size_t& start_inde
             default:
                 break;
         }
+    }
+
+    // Without the editor, the result would silently lose the initial text.
+    if (options.use_readline && !options.initial_text.empty() && isatty(options.input_fd) != 0) {
+        print_error({ErrorType::INVALID_ARGUMENT,
+                     kReadCommandName,
+                     "-i: initial text is not supported on a terminal",
+                     {}});
+        return false;
     }
 
     return true;

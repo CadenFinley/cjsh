@@ -2246,6 +2246,33 @@ class TabDocumentationBudget {
     ScopedDocumentationFetchBudget scope_;
 };
 
+// The simple command at the cursor, from its first word after the assignments to its end. As in
+// Bash, a completion function sees only this part of the line.
+std::pair<std::string, size_t> command_at_cursor(const std::string& line, size_t cursor) {
+    const auto context = completion_context::parse(line, cursor);
+    cursor = context.cursor;
+    size_t start = context.segment_start;
+    const auto skip_spaces = [&] {
+        while (start < cursor && std::isspace(static_cast<unsigned char>(line[start])) != 0) {
+            ++start;
+        }
+    };
+    skip_spaces();
+    for (size_t i = 0; i < context.words.size() && context.words[i].assignment; ++i) {
+        if (i + 1 == context.words.size() && !context.at_word_boundary) {
+            break;
+        }
+        start += context.words[i].raw.size();
+        skip_spaces();
+    }
+    size_t end = line.find_first_of(";|&\r\n", cursor);
+    while (end != std::string::npos &&
+           completion_context::parse(line, end + 1).segment_start <= cursor) {
+        end = line.find_first_of(";|&\r\n", end + 1);
+    }
+    return {line.substr(start, end == std::string::npos ? end : end - start), cursor - start};
+}
+
 bool apply_programmable_completions(ic_completion_env_t* cenv,
                                     const ProgrammableCompletionResult& prog,
                                     const char* filename_prefix) {
@@ -2339,8 +2366,8 @@ void cjsh_default_completer(ic_completion_env_t* cenv, const char* prefix) {
         if (!ic_completion_is_hint(cenv) && shell != nullptr) {
             const size_t cursor_offset =
                 raw_cursor >= 0 ? static_cast<size_t>(raw_cursor) : std::strlen(full_input);
-            auto prog = bash_try_programmable_completion(shell.get(), full_input, cursor_offset, {},
-                                                         0, true, false);
+            auto prog = bash_try_programmable_completion(shell.get(), full_input, cursor_offset,
+                                                         true, false);
             if (apply_programmable_completions(cenv, prog, full_input)) {
                 return;
             }
@@ -2355,17 +2382,17 @@ void cjsh_default_completer(ic_completion_env_t* cenv, const char* prefix) {
     }
 
     CompletionContext context = detect_completion_context(command_context);
+    const auto [command_line, command_cursor] =
+        context_reusable ? command_at_cursor(raw_input, command_context.cursor)
+                         : command_at_cursor(completion_scope_prefix, std::string::npos);
 
     switch (context) {
         case CONTEXT_COMMAND: {
             const std::string& command_raw_prefix = command_context.current_raw_prefix;
             const std::string& command_prefix = command_context.current_prefix;
             if (!ic_completion_is_hint(cenv) && shell != nullptr) {
-                const size_t cursor_offset =
-                    raw_cursor >= 0 ? static_cast<size_t>(raw_cursor) : command_raw_prefix.size();
-                auto prog = bash_try_programmable_completion(
-                    shell.get(), raw_input != nullptr ? std::string(raw_input) : command_raw_prefix,
-                    cursor_offset, {command_prefix}, 0, false, true);
+                auto prog = bash_try_programmable_completion(shell.get(), command_line,
+                                                             command_cursor, false, true);
                 if (apply_programmable_completions(cenv, prog, current_line_prefix)) {
                     break;
                 }
@@ -2460,16 +2487,8 @@ void cjsh_default_completer(ic_completion_env_t* cenv, const char* prefix) {
             bool ends_with_space = command_context.at_word_boundary;
 
             if (!ic_completion_is_hint(cenv) && !tokens.empty() && shell != nullptr) {
-                std::vector<std::string> comp_words = tokens;
-                if (ends_with_space) {
-                    comp_words.emplace_back();
-                }
-                const size_t cword = comp_words.size() - 1;
-                const size_t cursor_offset =
-                    raw_cursor >= 0 ? static_cast<size_t>(raw_cursor) : prefix_str.size();
-                auto prog = bash_try_programmable_completion(
-                    shell.get(), raw_input != nullptr ? std::string(raw_input) : prefix_str,
-                    cursor_offset, comp_words, cword, false, false);
+                auto prog = bash_try_programmable_completion(shell.get(), command_line,
+                                                             command_cursor, false, false);
                 if (apply_programmable_completions(cenv, prog, current_line_prefix)) {
                     break;
                 }

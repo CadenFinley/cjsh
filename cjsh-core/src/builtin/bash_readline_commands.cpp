@@ -483,7 +483,7 @@ bool decode_csi_sequence(const std::string& bytes, size_t& pos, ic_keycode_t& ou
 
     int num1 = 0;
     bool has_num1 = false;
-    while (i < bytes.size() && bytes[i] >= '0' && bytes[i] <= '9') {
+    while (i < bytes.size() && bytes[i] >= '0' && bytes[i] <= '9' && num1 < 1000) {
         num1 = num1 * 10 + (bytes[i] - '0');
         has_num1 = true;
         ++i;
@@ -493,7 +493,7 @@ bool decode_csi_sequence(const std::string& bytes, size_t& pos, ic_keycode_t& ou
     bool has_num2 = false;
     if (i < bytes.size() && bytes[i] == ';') {
         ++i;
-        while (i < bytes.size() && bytes[i] >= '0' && bytes[i] <= '9') {
+        while (i < bytes.size() && bytes[i] >= '0' && bytes[i] <= '9' && num2 < 1000) {
             num2 = num2 * 10 + (bytes[i] - '0');
             has_num2 = true;
             ++i;
@@ -1141,16 +1141,21 @@ bool execute_shell_expand_line(Shell* shell) {
         return true;
     }
     const std::string original(buffer);
+    // Expand the words only. The line stays in the editor, so its commands must not run.
+    std::string expanded;
     const bool terminal_suspended = ic_suspend_readline_terminal();
-    const std::string expand_cmd = "builtin printf '%s' " + original;
-    auto captured = exec_utils::execute_with_stdout_capture(
-        [&]() -> int { return shell->execute(expand_cmd); }, true);
+    try {
+        for (const auto& word : shell->get_interpreter()->expand_word_list(original)) {
+            expanded += (expanded.empty() ? "" : " ") + word;
+        }
+    } catch (const std::runtime_error& error) {
+        print_error({ErrorType::RUNTIME_ERROR, "shell-expand-line", error.what(), {}});
+        expanded = original;
+    }
     if (terminal_suspended) {
         (void)ic_resume_readline_terminal();
     }
-    if (captured.exit_code == 0) {
-        (void)ic_set_buffer(captured.output.c_str());
-    }
+    (void)ic_set_buffer(expanded.c_str());
     return true;
 }
 
@@ -2199,7 +2204,9 @@ bool bash_handle_readline_key(ic_keycode_t key, Shell* shell) {
             (void)ic_push_key_sequence(sequence.data() + exact_match_len,
                                        sequence.size() - exact_match_len);
         }
-        return execute_decoded_binding(*exact_match, state, shell);
+        // The command can call bind, which replaces the stored bindings.
+        const DecodedBinding binding = *exact_match;
+        return execute_decoded_binding(binding, state, shell);
     }
 
     if (sequence.size() > 1) {
@@ -2845,9 +2852,7 @@ int compopt_command(const std::vector<std::string>& args, Shell*) {
 }
 
 ProgrammableCompletionResult bash_try_programmable_completion(Shell* shell, const std::string& line,
-                                                              size_t cursor_pos,
-                                                              const std::vector<std::string>& words,
-                                                              size_t cword, bool is_empty_line,
+                                                              size_t cursor_pos, bool is_empty_line,
                                                               bool is_command_pos) {
     ProgrammableCompletionResult result;
     if (shell == nullptr || shell->get_interpreter() == nullptr ||
@@ -2860,19 +2865,9 @@ ProgrammableCompletionResult bash_try_programmable_completion(Shell* shell, cons
                                        : std::string(kDefaultCompWordbreaks);
 
     std::vector<std::string> comp_words;
-    size_t comp_cword = cword;
-    size_t cur_start = std::min(cursor_pos, line.size());
-    if (!line.empty()) {
-        split_comp_line_words(line, cursor_pos, wordbreaks, comp_words, comp_cword, cur_start);
-    } else if (!words.empty()) {
-        comp_words = words;
-        comp_cword = std::min(cword, comp_words.size() - 1);
-        cur_start = 0;
-    } else {
-        comp_words.emplace_back();
-        comp_cword = 0;
-        cur_start = 0;
-    }
+    size_t comp_cword = 0;
+    size_t cur_start = 0;
+    split_comp_line_words(line, cursor_pos, wordbreaks, comp_words, comp_cword, cur_start);
 
     const auto& reg = completion_registry();
     auto& vm = shell->get_interpreter()->get_variable_manager();

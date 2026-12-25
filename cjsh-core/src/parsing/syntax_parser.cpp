@@ -501,6 +501,8 @@ const Parser::Token& Parser::peek() {
 Parser::Token Parser::next() {
     Token token = peeked_ ? std::move(*peeked_) : lex();
     peeked_.reset();
+    reserved_position_ = token.kind == TokenKind::Newline || (token.kind == TokenKind::Operator &&
+                                                              !is_redirection_operator(token.text));
     tick();
     return token;
 }
@@ -713,7 +715,8 @@ Parser::Token Parser::lex() {
         return token;
     }
 
-    if (compact_function_brace_body_ && ch == '}') {
+    // Text can follow the brace that closes ${ command; }, as in ${ command; }text.
+    if ((compact_function_brace_body_ || (nofork_body_ && reserved_position_)) && ch == '}') {
         token.kind = TokenKind::Word;
         token.text = source_.substr(pos_, 1);
         token.literal = true;
@@ -1620,13 +1623,14 @@ WordPart Parser::scan_nested_list(size_t begin, size_t body_begin, WordPartKind 
         // not end the substitution. Without the grammar, it reads tokens up to
         // the ) that closes the substitution. A failed offset is not tried again.
         if (scan_ == nullptr || not_list_.count(begin) == 0) {
-            struct RestoreDiscardAst {
+            struct RestoreFlag {
                 bool& flag;
                 bool previous;
-                ~RestoreDiscardAst() {
+                ~RestoreFlag() {
                     flag = previous;
                 }
-            } restore_discard{discard_ast_, std::exchange(discard_ast_, false)};
+            } restore_discard{discard_ast_, std::exchange(discard_ast_, false)},
+                restore_body{nofork_body_, std::exchange(nofork_body_, false)};
             try {
                 *substitution.body = parse_list(false);
                 part.span = {begin, expect_operator(")")};
@@ -1675,13 +1679,15 @@ WordPart Parser::scan_nofork_substitution(size_t begin, size_t body_begin, bool 
     bool closed = true;
     try {
         if (scan_ == nullptr || not_list_.count(begin) == 0) {
-            struct RestoreDiscardAst {
+            struct RestoreFlag {
                 bool& flag;
                 bool previous;
-                ~RestoreDiscardAst() {
+                ~RestoreFlag() {
                     flag = previous;
                 }
-            } restore_discard{discard_ast_, std::exchange(discard_ast_, false)};
+            } restore_discard{discard_ast_, std::exchange(discard_ast_, false)},
+                restore_body{nofork_body_, std::exchange(nofork_body_, true)};
+            reserved_position_ = true;
             try {
                 *substitution.body = parse_list(false);
                 part.span = {begin, expect_keyword("}")};
@@ -2062,7 +2068,9 @@ size_t Parser::expect_keyword(std::string_view keyword) {
     if (!peek_keyword(keyword)) {
         unexpected(peek(), "'" + std::string(keyword) + "'");
     }
-    return next().span.end;
+    const size_t end = next().span.end;
+    reserved_position_ = true;
+    return end;
 }
 
 size_t Parser::expect_operator(std::string_view op) {
@@ -2987,7 +2995,7 @@ Command Parser::parse_case() {
         }
         command.items.push_back(std::move(item));
     }
-    command.span.end = next().span.end;
+    command.span.end = expect_keyword("esac");
     opener_offsets_.resize(opener_count);
     return command;
 }

@@ -1767,10 +1767,17 @@ std::string find_executable_in_path_string(const std::string& name, std::string_
     if (!is_cacheable_command(name)) {
         return resolve_explicit_command(name);
     }
-    if (path_value.empty()) {
-        return {};
+    // POSIX: an empty PATH entry is the working directory.
+    for (size_t begin = 0; begin <= path_value.size();) {
+        const size_t end = std::min(path_value.find(':', begin), path_value.size());
+        const std::string_view entry = path_value.substr(begin, end - begin);
+        std::string resolved = scan_path_for_command(name, entry.empty() ? "." : entry);
+        if (!resolved.empty()) {
+            return resolved;
+        }
+        begin = end + 1;
     }
-    return scan_path_for_command(name, path_value);
+    return {};
 }
 
 std::string resolve_executable_for_execution(const std::string& name) {

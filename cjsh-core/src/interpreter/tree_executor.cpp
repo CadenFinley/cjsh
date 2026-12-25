@@ -2442,7 +2442,7 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
     };
     // True when the command must not go on after a list returned status.
     const auto stopped = [&](int status) {
-        return control_flow.pending() || cjsh_env::exit_requested() ||
+        return control_flow.pending() || cjsh_env::exit_requested() || list_abort_ ||
                input_stop_depth == block_depth() + 1 ||
                shell_script_interpreter::detail::is_terminating_signal_exit_code(status) ||
                parameter_expansion_failed();
@@ -2787,7 +2787,16 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
     }
 } catch (const std::runtime_error& error) {
     compound_header_failed_ = true;
-    return handle_runtime_exception(error);
+    const int status = handle_runtime_exception(error);
+    // In bash, an arithmetic error of (( )) or [[ ]] is a false result. Only an error in an
+    // expansion such as $(( )) discards the rest of the line.
+    if (config::is_bash_mode() && list_abort_ &&
+        (command.kind == syntax::CommandKind::Arithmetic ||
+         (command.kind == syntax::CommandKind::Test &&
+          std::string_view(error.what()).find("while evaluating $((") == std::string_view::npos))) {
+        list_abort_ = false;
+    }
+    return status;
 }
 
 namespace {
@@ -4515,6 +4524,109 @@ bool ShellScriptInterpreter::evaluate_arithmetic_part(const syntax::WordPart& pa
     return true;
 }
 
+// Run ${ command; } or ${| command; } in this shell. As in bash, the body has the
+// scope of a function: return ends it, and local and declare stay inside it.
+int ShellScriptInterpreter::execute_nofork_substitution(
+    const syntax::WordPart::Substitution& substitution, std::string_view source, size_t begin,
+    size_t line, std::string& value) {
+    constexpr int kFirstPrivateDescriptor = 10;
+    const auto run_body = [&] {
+        variable_manager.push_scope();
+        struct Scope {
+            ShellScriptInterpreter& self;
+            bool errexit;
+            ~Scope() {
+                self.variable_manager.pop_scope();
+                shell->set_shell_option(ShellOption::Errexit, errexit);
+            }
+        } scope{*this, shell->get_shell_option(ShellOption::Errexit)};
+        if (config::is_bash_mode() && !shell->get_shell_option(ShellOption::InheritErrexit)) {
+            shell->set_shell_option(ShellOption::Errexit, false);
+        }
+        if (substitution.reply_capture) {
+            variable_manager.declare_local_unset("REPLY");
+        }
+        int status = execute_tree_list(*substitution.body, source, begin, line, true);
+        if (const auto returned = control_flow.consume_return()) {
+            status = *returned;
+        }
+        if (substitution.reply_capture && variable_manager.is_current_local_variable("REPLY")) {
+            value = variable_manager.get_variable_value("REPLY");
+        }
+        return status;
+    };
+    if (substitution.reply_capture) {
+        return run_body();
+    }
+
+    char path[] = "/tmp/cjsh_nofork_XXXXXX";
+    const int file = mkstemp(path);
+    if (file < 0) {
+        throw std::runtime_error("failed to create temporary file for command substitution");
+    }
+    (void)unlink(path);
+    std::cout.flush();
+    (void)std::fflush(stdout);
+    // The commands run in this shell, so keep these descriptors away from the ones they use.
+    const int capture = fcntl(file, F_DUPFD_CLOEXEC, kFirstPrivateDescriptor);
+    const int saved_stdout =
+        file == STDOUT_FILENO ? -1 : fcntl(STDOUT_FILENO, F_DUPFD_CLOEXEC, kFirstPrivateDescriptor);
+    cjsh_filesystem::safe_close(file);
+    if (capture < 0) {
+        cjsh_filesystem::safe_close(saved_stdout);
+        throw std::runtime_error("failed to redirect stdout for command substitution");
+    }
+    struct Capture {
+        int file;
+        int saved_stdout;
+        void restore_stdout() {
+            std::cout.flush();
+            (void)std::fflush(stdout);
+            if (saved_stdout >= 0) {
+                (void)dup2(saved_stdout, STDOUT_FILENO);
+            } else {
+                (void)close(STDOUT_FILENO);
+            }
+            cjsh_filesystem::safe_close(saved_stdout);
+        }
+        ~Capture() {
+            if (file >= 0) {
+                restore_stdout();
+                cjsh_filesystem::safe_close(file);
+            }
+        }
+    } guard{capture, saved_stdout};
+    if (dup2(capture, STDOUT_FILENO) < 0) {
+        throw std::runtime_error("failed to redirect stdout for command substitution");
+    }
+    const int status = run_body();
+    guard.file = -1;
+    guard.restore_stdout();
+
+    (void)lseek(capture, 0, SEEK_SET);
+    char buffer[4096];
+    for (;;) {
+        const ssize_t count = read(capture, buffer, sizeof(buffer));
+        if (count > 0) {
+            value.append(buffer, static_cast<size_t>(count));
+        } else if (count == 0 || errno != EINTR) {
+            break;
+        }
+    }
+    cjsh_filesystem::safe_close(capture);
+    const auto nul = std::remove(value.begin(), value.end(), '\0');
+    if (nul != value.end()) {
+        value.erase(nul, value.end());
+        print_error({ErrorType::UNKNOWN_ERROR,
+                     ErrorSeverity::WARNING,
+                     "warning",
+                     "command substitution: ignored null byte in input",
+                     {}});
+    }
+    value = string_utils::trim_trailing_line_endings_copy(std::move(value));
+    return status;
+}
+
 bool ShellScriptInterpreter::expand_value_part(const syntax::WordPart& part,
                                                std::string_view source, bool quoted,
                                                std::string& out) {
@@ -4648,74 +4760,13 @@ bool ShellScriptInterpreter::expand_value_part(const syntax::WordPart& part,
             const size_t body_begin = backquote ? 0 : part.span.begin;
             const size_t active_line = ActiveLineScope::line_at(source, part.span.begin);
             if (!backquote && substitution->no_fork) {
-                if (substitution->reply_capture) {
-                    const auto saved_reply = variable_manager.bind_temporary_scalar("REPLY", "");
-                    (void)variable_manager.unset_variable("REPLY");
-                    const int status =
-                        execute_tree_list(*substitution->body, body_source, body_begin,
-                                          active_line ? active_line - 1 : 0, true);
-                    std::string captured_reply = variable_manager.get_variable_value("REPLY");
-                    variable_manager.restore_temporary_scalar(saved_reply);
-                    check_expansion_signals();
-                    pending_assignment_exit_status = status;
-                    out += captured_reply;
-                    return true;
-                }
-                char tmpl[] = "/tmp/cjsh_nofork_XXXXXX";
-                const int tmp_fd = mkstemp(tmpl);
-                if (tmp_fd < 0) {
-                    throw std::runtime_error(
-                        "failed to create temporary file for command substitution");
-                }
-                (void)unlink(tmpl);
-                std::cout.flush();
-                (void)std::fflush(stdout);
-                const int saved_stdout = dup(STDOUT_FILENO);
-                if (saved_stdout < 0) {
-                    (void)close(tmp_fd);
-                    throw std::runtime_error("failed to duplicate stdout for command substitution");
-                }
-                if (dup2(tmp_fd, STDOUT_FILENO) < 0) {
-                    (void)close(saved_stdout);
-                    (void)close(tmp_fd);
-                    throw std::runtime_error("failed to redirect stdout for command substitution");
-                }
-                int status = 0;
-                try {
-                    status = execute_tree_list(*substitution->body, body_source, body_begin,
-                                               active_line ? active_line - 1 : 0, true);
-                } catch (...) {
-                    std::cout.flush();
-                    (void)std::fflush(stdout);
-                    (void)dup2(saved_stdout, STDOUT_FILENO);
-                    (void)close(saved_stdout);
-                    (void)close(tmp_fd);
-                    throw;
-                }
-                std::cout.flush();
-                (void)std::fflush(stdout);
-                (void)dup2(saved_stdout, STDOUT_FILENO);
-                (void)close(saved_stdout);
-                std::string captured_output;
-                (void)lseek(tmp_fd, 0, SEEK_SET);
-                char read_buf[4096];
-                ssize_t nread = 0;
-                while ((nread = read(tmp_fd, read_buf, sizeof(read_buf))) > 0) {
-                    captured_output.append(read_buf, static_cast<size_t>(nread));
-                }
-                (void)close(tmp_fd);
+                std::string value;
+                const int status =
+                    execute_nofork_substitution(*substitution, body_source, body_begin,
+                                                active_line ? active_line - 1 : 0, value);
                 check_expansion_signals();
                 pending_assignment_exit_status = status;
-                const auto nul = std::remove(captured_output.begin(), captured_output.end(), '\0');
-                if (nul != captured_output.end()) {
-                    captured_output.erase(nul, captured_output.end());
-                    print_error({ErrorType::UNKNOWN_ERROR,
-                                 ErrorSeverity::WARNING,
-                                 "warning",
-                                 "command substitution: ignored null byte in input",
-                                 {}});
-                }
-                out += string_utils::trim_trailing_line_endings_copy(std::move(captured_output));
+                out += value;
                 return true;
             }
             exec_utils::CommandOutput captured{"", -1, false, ""};

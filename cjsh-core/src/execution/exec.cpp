@@ -2678,7 +2678,16 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
     if (direct_nonmonitor_pipeline) {
         cjsh_filesystem::safe_close(std::exchange(launch_barrier[1], -1));
         if (lastpipe_command.has_value()) {
-            const int saved_stdin = dup(STDIN_FILENO);
+            // The last command runs in this shell, so keep this descriptor away from its own.
+            const int saved_stdin = fcntl(STDIN_FILENO, F_DUPFD_CLOEXEC, 10);
+            const auto restore_stdin = [&] {
+                if (saved_stdin >= 0) {
+                    (void)dup2(saved_stdin, STDIN_FILENO);
+                    cjsh_filesystem::safe_close(saved_stdin);
+                } else {
+                    (void)close(STDIN_FILENO);
+                }
+            };
             if (lastpipe_stdin_fd >= 0) {
                 (void)dup2(lastpipe_stdin_fd, STDIN_FILENO);
                 cjsh_filesystem::safe_close(std::exchange(lastpipe_stdin_fd, -1));
@@ -2704,16 +2713,10 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                     last_status = execute_pipeline({std::move(stage)});
                 }
             } catch (...) {
-                if (saved_stdin >= 0) {
-                    (void)dup2(saved_stdin, STDIN_FILENO);
-                    cjsh_filesystem::safe_close(saved_stdin);
-                }
+                restore_stdin();
                 throw;
             }
-            if (saved_stdin >= 0) {
-                (void)dup2(saved_stdin, STDIN_FILENO);
-                cjsh_filesystem::safe_close(saved_stdin);
-            }
+            restore_stdin();
             stage_statuses.back() = last_status;
         }
         last_foreground_sigint = false;

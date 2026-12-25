@@ -57,8 +57,8 @@ int compopt_command(const std::vector<std::string>& args, Shell* shell);
 
 bool bash_handle_readline_key(ic_keycode_t key, Shell* shell);
 
-ProgrammableCompletionResult bash_try_programmable_completion(
-    Shell* shell, const std::string& line, size_t cursor_pos, const std::vector<std::string>& words,
-    size_t cword, bool is_empty_line = false, bool is_command_pos = false);
+ProgrammableCompletionResult bash_try_programmable_completion(Shell* shell, const std::string& line,
+                                                              size_t cursor_pos, bool is_empty_line,
+                                                              bool is_command_pos);
 
 #endif  // CJSH_CORE_SRC_BUILTIN_BASH_READLINE_COMMANDS_H

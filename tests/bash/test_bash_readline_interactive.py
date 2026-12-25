@@ -143,6 +143,7 @@ def run_interactive_suite(binary: str, home: Path) -> tuple[int, int]:
         "bind -x '\"\\C-x1\": CJSH_LINE=\"echo native\" CJSH_POINT=6'",
         "bind -x '\"\\C-x2\": READLINE_POINT=junk'",
         "bind -x '\"\\C-x3\": READLINE_POINT=5'",
+        "bind -x '\"\\C-x4\": bind -r \"\\C-x4\"; READLINE_LINE=\"echo rebound_$((1+1))\"'",
         "words() { printf 'N:%s\\n' \"$#:$*\"; }",
         "_words() { COMPREPLY=(\"n$COMP_CWORD/${#COMP_WORDS[@]}/$COMP_POINT/$2/$3\"); compopt; }",
         "complete -o noquote -F _words words",
@@ -281,6 +282,11 @@ def run_interactive_suite(binary: str, home: Path) -> tuple[int, int]:
             (b"echo one two" + x + b"B" + x + b"Dx\r", b"onex", "kill-word"),
             (b"echo undone" + x + b"u" + x + b"z\r", b"undone", "undo"),
             (b"echo $((40+2))_$PS4" + x + b"x\r", b"42_+", "shell-expand-line"),
+            (b"echo $((40+2)) > ran; touch ran | tee ran & touch ran" + x + b"x\x15"
+             b"wait; ls ran || echo NOT\"\"_RUN\r", b"NOT_RUN", "expansion runs no command"),
+            (b"echo ${unset_name?no value}" + x + b"x\x15echo sti\"\"ll\r", b"still",
+             "expansion with an error"),
+            (x + b"4\r", b"rebound_2", "a command that removes its own binding"),
             (x + b"x" + b"echo empty\r", b"empty", "expand an empty line"),
             (b"cho mid" + x + b"Ae" + x + b"E_end\r", b"mid_end", "input ends"),
             (x + b"rlast_arg_2\r\r", b"last_arg_2", "history search"),
@@ -307,6 +313,9 @@ def run_interactive_suite(binary: str, home: Path) -> tuple[int, int]:
             (b"words a\\ b \"c d\" 'e f' \t\r", b"n4/5/23//e f", "quoted words"),
             (b"words x=\t\r", b"n3/4/8//=", "cursor after a word break"),
             (b"words ab cd\x1b[D\x1b[D\x1b[D\t\r", b"n1/3/8/ab/words", "cursor in a word"),
+            (b"true; A=1 words ab\t\r", b"n1/2/8/ab/words", "command after a separator"),
+            (b"echo $(words ab\t)\r", b"n1/2/8/ab/words", "command in a substitution"),
+            (b"words ab | cat" + b"\x1b[D" * 6 + b"\t\r", b"n1/2/8/ab/words", "command before a pipe"),
             (b"sorted sub\t\r", b"S:subd", "default files"),
             (b"looping a\tb\r", b"L:ab", "completion that always retries"),
             (b"broken a\tb\r", b"B:ab", "completion with an expansion error"),
@@ -317,7 +326,24 @@ def run_interactive_suite(binary: str, home: Path) -> tuple[int, int]:
         ):
             send_keys_and_wait(keys, expected, label)
 
-        # 17. Real-world fzf --bash integration (when fzf is available).
+        # 17. The history builtin uses the entries of the editor and keeps the saved file.
+        for keys, expected, label in (
+            (b"echo hist_a\r", b"hist_a", "history entry"),
+            (b"history 1 | sed 's/hist/HIST/'\r", b"echo HIST_a", "history lists typed lines"),
+            (b"history -w; history | sed -n 's/echo hist_a/KE&/p'\r", b"KEecho hist_a",
+             "history -w keeps the entries"),
+            (b"history -w saved; sed -n 's/^echo hist_a/SA&/p' saved\r", b"SAecho hist_a",
+             "history -w FILE"),
+            (b"echo 'echo from_file' > extra; history -r extra; history | sed -n 's/from_f/FROM_F/p'\r",
+             b"FROM_File", "history -r FILE"),
+            (b"history -a saved; echo st$?\r", b"st1", "history -a FILE"),
+            (b"history -s gone1; history -s gone2; history -d -2--1;"
+             b" history | grep -c '  gone' | sed 's/^/left/'\r", b"left0", "history -d with a range"),
+            (b"read -e -i text v; echo st$?\r", b"st1", "read with initial text"),
+        ):
+            send_keys_and_wait(keys, expected, label)
+
+        # 18. Real-world fzf --bash integration (when fzf is available).
         if shutil.which("fzf"):
             start = len(session.output)
             session.run_command(

@@ -260,10 +260,10 @@ class VariableManager {
                                         bool keep_existing_values);
     bool assign_array_element_value(const std::string& name, const std::string& index_expr,
                                     const std::string& value, bool append, bool local_scope);
-    bool assign_array_words(IndexedArray& target_array, const std::vector<std::string>& words,
-                            bool append);
-    bool assign_associative_words(AssociativeArray& target_array,
-                                  const std::vector<std::string>& words);
+    bool assign_array_words(IndexedArray& target_array, const std::string& name, size_t frame,
+                            const std::vector<std::string>& words, bool append);
+    bool assign_associative_words(AssociativeArray& target_array, const std::string& name,
+                                  size_t frame, const std::vector<std::string>& words);
     std::string normalize_associative_key(std::string_view key) const;
     bool has_global_scalar_binding(const std::string& name) const;
     std::string get_global_scalar_value(const std::string& name) const;

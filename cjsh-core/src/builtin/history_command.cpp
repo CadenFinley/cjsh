@@ -54,11 +54,12 @@
 
 namespace {
 
+// The history list of a Bash script. It starts empty, and only HISTFILE or an operand names a
+// file for it. An interactive shell uses the history file that the line editor keeps.
 struct SessionHistoryState {
     std::vector<std::string> entries;
     size_t appended_count = 0;
     size_t read_file_lines = 0;
-    bool loaded_initial = false;
 };
 
 SessionHistoryState& session_history() {
@@ -75,10 +76,6 @@ std::string resolve_history_file_path(const std::optional<std::string>& explicit
         if (!env_hist.empty()) {
             return env_hist;
         }
-    }
-    if (config::history_enabled && !cjsh_filesystem::g_user_home_path().empty()) {
-        cjsh_filesystem::initialize_history_storage();
-        return cjsh_filesystem::g_cjsh_history_path().string();
     }
     return {};
 }
@@ -103,29 +100,46 @@ std::vector<std::string> load_entries_from_path(const std::string& path) {
     if (read_result.is_error()) {
         return {};
     }
-    return history_file_utils::parse_history_entries(read_result.value());
+    // These files have the format of bash: plain lines, with an optional #TIME line before each.
+    std::vector<std::string> entries;
+    std::istringstream stream(read_result.value());
+    for (std::string line; std::getline(stream, line);) {
+        const bool timestamp = line.size() > 1 && line[0] == '#' &&
+                               std::isdigit(static_cast<unsigned char>(line[1])) != 0;
+        if (!line.empty() && !timestamp) {
+            entries.push_back(std::move(line));
+        }
+    }
+    return entries;
 }
 
-void ensure_session_loaded() {
-    auto& state = session_history();
-    if (state.loaded_initial) {
-        return;
+// Read the operand of history -d in Bash mode: N, -N, or a range of them. An operand below zero
+// counts from the end of the list. The results are indexes from zero.
+std::optional<std::pair<size_t, size_t>> parse_delete_range(const std::string& text, size_t count) {
+    const auto position = [count](const std::string& number) -> std::optional<size_t> {
+        int value = 0;
+        if (!numeric_utils::parse_int_strict(number, value)) {
+            return std::nullopt;
+        }
+        const long long index =
+            value < 0 ? static_cast<long long>(count) + value : static_cast<long long>(value) - 1;
+        if (index < 0 || index >= static_cast<long long>(count)) {
+            return std::nullopt;
+        }
+        return static_cast<size_t>(index);
+    };
+    const size_t dash = text.find('-', 1);
+    const auto first = position(text.substr(0, dash));
+    const auto last = dash == std::string::npos ? first : position(text.substr(dash + 1));
+    if (!first || !last || *first > *last) {
+        return std::nullopt;
     }
-    state.loaded_initial = true;
-    if (config::history_enabled && completion_history::get_history_max_entries() > 0 &&
-        !cjsh_filesystem::g_user_home_path().empty()) {
-        const std::string path = resolve_history_file_path(std::nullopt);
-        auto loaded = load_entries_from_path(path);
-        state.entries.insert(state.entries.end(), loaded.begin(), loaded.end());
-        state.appended_count = state.entries.size();
-        state.read_file_lines = state.entries.size();
-    }
+    return std::make_pair(*first, *last);
 }
 
 }  // namespace
 
 std::vector<std::string> history_command_get_entries() {
-    ensure_session_loaded();
     return session_history().entries;
 }
 
@@ -146,7 +160,8 @@ int history_command(const std::vector<std::string>& args) {
             return 0;
         }
 
-        if (!config::is_bash_mode()) {
+        if (!config::is_bash_mode() || config::interactive_mode) {
+            const int first_number = config::is_bash_mode() ? 1 : 0;
             if (args.size() >= 2 && !args[1].empty() && args[1][0] == '-' &&
                 (args[1].size() == 1 ||
                  std::isdigit(static_cast<unsigned char>(args[1][1])) == 0)) {
@@ -184,6 +199,40 @@ int history_command(const std::vector<std::string>& args) {
                     }
                     return 0;
                 }
+                const bool file_option = opt == "-a" || opt == "-w" || opt == "-r" || opt == "-n";
+                if (file_option && args.size() > 3) {
+                    print_error({ErrorType::INVALID_ARGUMENT, "history", "too many arguments", {}});
+                    return 2;
+                }
+                if (file_option && args.size() == 3) {
+                    if (opt == "-w") {
+                        std::string payload;
+                        for (const auto& entry : history_file_utils::read_history_entries(
+                                 cjsh_filesystem::g_cjsh_history_path().string())) {
+                            payload += entry + '\n';
+                        }
+                        if (write_history_file(args[2], payload)) {
+                            return 0;
+                        }
+                        print_error({ErrorType::RUNTIME_ERROR,
+                                     "history",
+                                     "cannot write history file: " + args[2],
+                                     {}});
+                        return 1;
+                    }
+                    if (opt == "-r") {
+                        for (const auto& entry : load_entries_from_path(args[2])) {
+                            ic_history_add(entry.c_str());
+                        }
+                        return 0;
+                    }
+                    // The editor saves each line at once, so no line of this list is new.
+                    print_error({ErrorType::INVALID_ARGUMENT,
+                                 "history",
+                                 opt + ": an interactive shell does not accept a file here",
+                                 {}});
+                    return 1;
+                }
                 if (opt == "-a" || opt == "-w") {
                     return 0;
                 }
@@ -207,7 +256,8 @@ int history_command(const std::vector<std::string>& args) {
                         return 2;
                     }
                     int offset = -1;
-                    if (!numeric_utils::parse_int_strict(args[2], offset) || offset < 0) {
+                    if (!config::is_bash_mode() &&
+                        (!numeric_utils::parse_int_strict(args[2], offset) || offset < 0)) {
                         print_error({ErrorType::INVALID_ARGUMENT,
                                      "history",
                                      "history position out of range: " + args[2],
@@ -219,6 +269,15 @@ int history_command(const std::vector<std::string>& args) {
                         const auto& path = cjsh_filesystem::g_cjsh_history_path();
                         auto read_result = cjsh_filesystem::read_file_content(path.string(), true);
                         if (read_result.is_ok()) {
+                            std::optional<std::pair<size_t, size_t>> range(
+                                std::in_place, static_cast<size_t>(offset),
+                                static_cast<size_t>(offset));
+                            if (config::is_bash_mode()) {
+                                range = parse_delete_range(
+                                    args[2],
+                                    history_file_utils::parse_history_entries(read_result.value())
+                                        .size());
+                            }
                             std::istringstream stream(read_result.value());
                             std::vector<std::string> kept_lines;
                             std::vector<std::string> pending_comments;
@@ -243,7 +302,8 @@ int history_command(const std::vector<std::string>& args) {
                                     kept_lines.push_back(raw_line);
                                     continue;
                                 }
-                                if (entry_index == static_cast<size_t>(offset)) {
+                                if (range && entry_index >= range->first &&
+                                    entry_index <= range->second) {
                                     pending_comments.clear();
                                     deleted = true;
                                 } else {
@@ -325,13 +385,13 @@ int history_command(const std::vector<std::string>& args) {
             }
             const int start = static_cast<int>(entries.size()) - limit;
             for (int i = start; i < static_cast<int>(entries.size()); ++i) {
-                std::cout << std::setw(5) << i << "  " << entries[static_cast<size_t>(i)] << '\n';
+                std::cout << std::setw(5) << (i + first_number) << "  "
+                          << entries[static_cast<size_t>(i)] << '\n';
             }
             return 0;
         }
 
         auto& state = session_history();
-        ensure_session_loaded();
 
         if (args.size() >= 2 && !args[1].empty() && args[1][0] == '-' &&
             (args[1].size() == 1 || !std::isdigit(static_cast<unsigned char>(args[1][1])))) {
@@ -394,6 +454,9 @@ int history_command(const std::vector<std::string>& args) {
                                  {}});
                     return 1;
                 }
+                // history -n does not read these lines again.
+                state.read_file_lines =
+                    (append_mode ? state.read_file_lines : 0) + state.entries.size() - begin_idx;
                 state.appended_count = state.entries.size();
                 return 0;
             }
@@ -426,25 +489,20 @@ int history_command(const std::vector<std::string>& args) {
                                  {}});
                     return 2;
                 }
-                int offset = -1;
-                if (!numeric_utils::parse_int_strict(args[2], offset)) {
+                const auto range = parse_delete_range(args[2], state.entries.size());
+                if (!range) {
                     print_error({ErrorType::INVALID_ARGUMENT,
                                  "history",
                                  "history position out of range: " + args[2],
                                  {}});
                     return 1;
                 }
-                const int idx = offset - 1;
-                if (idx < 0 || static_cast<size_t>(idx) >= state.entries.size()) {
-                    print_error({ErrorType::INVALID_ARGUMENT,
-                                 "history",
-                                 "history position out of range: " + args[2],
-                                 {}});
-                    return 1;
-                }
-                state.entries.erase(state.entries.begin() + idx);
-                if (state.appended_count > static_cast<size_t>(idx)) {
-                    --state.appended_count;
+                const auto begin = state.entries.begin();
+                state.entries.erase(begin + static_cast<std::ptrdiff_t>(range->first),
+                                    begin + static_cast<std::ptrdiff_t>(range->second) + 1);
+                if (state.appended_count > range->first) {
+                    state.appended_count -=
+                        std::min(state.appended_count, range->second + 1) - range->first;
                 }
                 return 0;
             }

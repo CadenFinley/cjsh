@@ -2145,3 +2145,110 @@ hi
 
 end
 0
+=== a brace group in the current shell next to other text
+echo "a${ echo b; }d"; echo ${ echo x; }y; x=1; echo "${ x=2; echo in; }-$x"; echo "${
+echo two
+}"; echo "${ echo ${ echo deep; }er; }"
+--- 0
+abd
+xy
+in-2
+two
+deeper
+=== a substitution in the current shell has the scope of a function
+v=out; f() { echo "${ local v=in; echo $v; return 3; echo no; }:$?:$v"; }; f; REPLY=keep; echo "${| REPLY=new; }:$REPLY"; set -e; echo "${ false; echo after; }"; [[ $- == *e* ]]; echo $?
+--- 0
+in:3:out
+new:keep
+after
+0
+=== a local SECONDS and arithmetic on SECONDS
+f() { local SECONDS=abc; echo $SECONDS; }; f; SECONDS=100; ((SECONDS+=2)); ((SECONDS>=102 && SECONDS<110)) && echo ok
+--- 0
+abc
+ok
+=== attributes apply to every assignment
+declare -i n; declare -u u; declare -l l; read n <<< 2+3; read u <<< abc; printf -v l %s XYZ; echo $n $u $l; for n in 1+1 4*2; do echo $n; done; for u in q r; do echo $u; done
+declare -ia a=(1+1 2+2); a+=(3+3); a[5]=4+4; echo "${a[@]}"; declare -uA m=([k]=v); m[j]=w; echo ${m[k]}${m[j]}; declare -ia r; read -a r <<< '1+2 3+4'; echo ${r[@]}
+--- 0
+5 ABC xyz
+2
+8
+Q
+R
+2 4 6 8
+VW
+3 7
+=== integer overflow wraps
+declare -i i=9223372036854775807; i+=1; echo $i; echo $((9223372036854775807+1)); ((i=9223372036854775807, i++)); echo $i
+--- 0
+-9223372036854775808
+-9223372036854775808
+-9223372036854775808
+=== an arithmetic error in a command does not end the line
+((1/0)) 2>/dev/null; echo "a$?"; [[ 1/0 -eq 1 ]] 2>/dev/null; echo "b$?"
+--- 0
+a1
+b1
+=== lastpipe keeps the state of standard input
+shopt -s lastpipe; echo x | read v; echo "$v"; exec 0<&-; echo y | read v; echo "$v"; read z 2>/dev/null; echo $?
+--- 0
+x
+y
+1
+=== rotate the directory stack
+mkdir a b c; R=$PWD; d() { dirs -l -p | while read -r p; do printf '[%s]' "${p#"$R"}"; done; echo; }
+pushd a >/dev/null; pushd ../b >/dev/null; pushd ../c >/dev/null; d
+for i in +1 -0 -1 +0 +3 -3 -2; do pushd $i >/dev/null; echo $?; d; done
+pushd +4 2>/dev/null; echo $?; pushd -4 2>/dev/null; echo $?; pushd -n +1 >/dev/null; echo $?; d; echo "${PWD#"$R"}"
+--- 0
+[/c][/b][/a][]
+0
+[/b][/a][][/c]
+0
+[/c][/b][/a][]
+0
+[/a][][/c][/b]
+0
+[/a][][/c][/b]
+0
+[/b][/a][][/c]
+0
+[/b][/a][][/c]
+0
+[/a][][/c][/b]
+1
+1
+0
+[/a][/c][/b][/a]
+/a
+=== delete ranges of history
+history -c; for i in 1 2 3 4 5 6; do history -s c$i; done
+history -d -1; history; history -d 2-3; history; history -d -2--1; history
+for i in 9 2-9 3-1 x 0 1-x -9; do history -d $i 2>/dev/null; echo $?; done
+--- 0
+    1  c1
+    2  c2
+    3  c3
+    4  c4
+    5  c5
+    1  c1
+    2  c4
+    3  c5
+    1  c1
+1
+1
+1
+1
+1
+1
+1
+=== a history file holds plain lines
+history -c; history -s 'echo "a\nb\\c"'; history -w h; cat h; history -c; history -r h; history; printf '#1700000000\nold\n' > h2; HISTFILE=h2; history -r; history; history -w; echo "$(<h2)"
+--- 0
+echo "a\nb\\c"
+    1  echo "a\nb\\c"
+    1  echo "a\nb\\c"
+    2  old
+echo "a\nb\\c"
+old

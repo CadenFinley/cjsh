@@ -315,11 +315,11 @@ std::string Parser::expand_aliases(const std::string& source) const {
             const bool expect_for_in_or_do = (for_state == 2);
             const bool reserved = !quoted && syntax::is_reserved_word(word, rules);
             auto alias = aliases.find(word);
-            const bool keyword_pos =
-                command_start || expect_for_in_or_do || expect_case_in || expect_case_pattern;
+            const bool keyword_pos = command_start || expect_for_in_or_do || expect_case_in;
+            // No shell expands an alias in a case pattern.
             const bool eligible = !quoted && !redirection_operand && !reserved &&
-                                  (keyword_pos || next_alias) && alias != aliases.end() &&
-                                  !active.count(word);
+                                  !expect_case_pattern && (keyword_pos || next_alias) &&
+                                  alias != aliases.end() && !active.count(word);
             next_alias = false;
             if (eligible) {
                 active.insert(word);

@@ -116,11 +116,15 @@ In non-POSIX modes, `declare`, `typeset`, and `local` support `-i` (integer), `-
 Non-POSIX modes also provide `let`, `mapfile`, `readarray`, `caller`, `logout`, `enable`, `bind`, `complete`, `compgen`, and `compopt`.
 `export` supports `-n`, `NAME+=value`, and `NAME=(...)`.
 `readonly` supports `-a`, `-A`, `NAME+=value`, and `NAME=(...)`.
-`dirs` supports `-c`, `-l`, `-p`, `-v`, `+N`, and `-N`. `pushd` and `popd` support `-n`.
+`dirs` supports `-c`, `-l`, `-p`, `-v`, `+N`, and `-N`. `pushd` and `popd` support `-n`, `+N`, and `-N`.
 `history` supports `-c`, `-d OFFSET`, `-a`, `-w`, `-r`, `-n`, `-s`, and `-p`.
+In `bash` mode, `history -d` also accepts a negative offset and a range, such as `-d -1` and `-d 2-4`.
+An interactive shell saves each line at once. There, `-a` and `-n` do not accept a file.
 `hash` supports `-r`, `-d`, `-l`, `-p PATHNAME`, and `-t`.
 `printf` supports `%(fmt)T` date formatting in non-POSIX modes.
-`read` supports `-N`, `-s`, `-e`, and `-i` in non-POSIX modes.
+`read` supports `-N` and `-s` in non-POSIX modes.
+`read` accepts `-e`, but the terminal supplies the line editing.
+`read` ignores `-i` as Bash does without `-e` or without a terminal. With both, `read` reports an error.
 `kill -L` prints a numbered signal table.
 `help [BUILTIN ...]` displays usage for named builtins.
 `set -o vi` and `set -o emacs` toggle Vi and Emacs line-editing modes.

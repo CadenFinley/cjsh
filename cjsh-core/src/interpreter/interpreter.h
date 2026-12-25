@@ -255,6 +255,9 @@ class ShellScriptInterpreter {
     int handle_env_assignment(const std::vector<std::string>& expanded_args,
                               int default_status = 0);
     int dispatch_arguments(Command command);
+    int execute_nofork_substitution(const syntax::WordPart::Substitution& substitution,
+                                    std::string_view source, size_t begin, size_t line,
+                                    std::string& value);
     int with_tree_command(size_t line, cjsh::FunctionRef<int()> action);
     std::optional<int> try_alias_pipeline(const syntax::Pipeline& pipeline, std::string_view source,
                                           std::string_view terminator, size_t line);
