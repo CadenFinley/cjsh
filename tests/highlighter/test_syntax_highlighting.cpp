@@ -27,17 +27,17 @@
 */
 
 #include <sys/types.h>
-#include <unistd.h>
+#include <unistd.h>  // IWYU pragma: keep
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
-#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <ios>
 #include <iterator>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <unordered_set>
 #include <utility>
@@ -52,6 +52,7 @@ extern "C" {
 #include "isocline.h"
 }
 
+#include "../core/test_support.h"
 #include "agent_mode.h"
 #include "cjsh_filesystem.h"
 #include "cjsh_syntax_highlighter.h"
@@ -1937,30 +1938,6 @@ static bool test_lexer_quotes_and_substitutions() {
 
 // Each argument reads only the regions inside it. 4 times as many arguments must
 // take less than 8 times as long. A walk over all regions takes about 14 times as long.
-// The shortest of three highlights of input, in seconds, or a negative value when
-// the highlight fails. One highlight of 10,000 arguments takes more than 10 ms.
-static double fastest_highlight(const std::string& input, const char* test_name) {
-    double best = 0;
-    for (int run = 0; run < 3; ++run) {
-        // Evict the cached analysis, so each run scans the input again.
-        (void)input_analysis::analyze("", input_analysis::Slot::Other);
-        // Measure CPU work so other processes do not distort the scaling ratio.
-        const std::clock_t start = std::clock();
-        attrbuf_t* attrs = highlight_input(input, test_name);
-        const std::clock_t stop = std::clock();
-        if (attrs == nullptr) {
-            return -1;
-        }
-        attrbuf_free(attrs);
-        if (start == std::clock_t(-1) || stop == std::clock_t(-1)) {
-            return -1;
-        }
-        const double seconds = static_cast<double>(stop - start) / CLOCKS_PER_SEC;
-        best = run == 0 ? seconds : std::min(best, seconds);
-    }
-    return best;
-}
-
 static bool test_many_variable_arguments() {
     const char* test_name = "many_variable_arguments";
     const auto arguments = [](int count) {
@@ -1970,17 +1947,20 @@ static bool test_many_variable_arguments() {
         }
         return input;
     };
-    const double few = fastest_highlight(arguments(10000), test_name);
-    const double many = fastest_highlight(arguments(40000), test_name);
-    if (few < 0 || many < 0) {
-        return false;
+    bool highlighted = true;
+    const double ratio = test_support::paired_growth(
+        arguments(10000), arguments(40000), [&](std::string_view input) {
+            // Evict the cached analysis, so each run scans the input again.
+            (void)input_analysis::analyze("", input_analysis::Slot::Other);
+            attrbuf_t* attrs = highlight_input(std::string(input), test_name);
+            highlighted = highlighted && attrs != nullptr;
+            attrbuf_free(attrs);
+        });
+    if (highlighted && ratio >= 8) {
+        (void)std::fprintf(stderr, "[FAIL] %s: 40,000 arguments take %f times as long as 10,000\n",
+                           test_name, ratio);
     }
-    if (many >= 8 * few) {
-        (void)std::fprintf(stderr, "[FAIL] %s: 10,000 arguments took %f s, 40,000 took %f s\n",
-                           test_name, few, many);
-        return false;
-    }
-    return true;
+    return highlighted && ratio < 8;
 }
 
 // The highlighter and the status line share one analysis cache. Neither keeps a

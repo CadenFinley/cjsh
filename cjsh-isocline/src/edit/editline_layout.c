@@ -60,7 +60,6 @@ static void edit_get_prompt_width(ic_env_t* env, editor_t* eb, bool in_extra, ss
         *promptw = 0;
         *cpromptw = 0;
     } else {
-        // todo: cache prompt widths
         ssize_t textw = bbcode_column_width(env->bbcode, eb->prompt_text);
         ssize_t markerw = bbcode_column_width(env->bbcode, env->prompt_marker);
         ssize_t base_promptw = markerw + textw;

@@ -96,7 +96,9 @@
 // execution-side job transitions after launch. parser expansion must not be
 // repeated from display text.
 
+#if !defined(__GLIBC__) || !defined(_GNU_SOURCE)
 extern "C" char** environ;
+#endif
 
 using exec_internal::exec_external_child;
 using exec_internal::extract_exit_code;
@@ -1085,13 +1087,23 @@ void cleanup_process_substitutions(ProcessSubstitutionResources& resources,
     }
 
     SignalMask mask({SIGCHLD, SIGHUP, SIGTERM});
-    for (pid_t pid : resources.child_pids) {
+    for (size_t i = 0; i < resources.child_pids.size(); ++i) {
+        const pid_t pid = resources.child_pids[i];
         int status = 0;
         while (pid > 0) {
             (void)cancel_if_pending();
             const pid_t waited = waitpid(pid, &status, WNOHANG);
             if (waited == pid || (waited < 0 && errno != EINTR)) {
                 break;
+            }
+            // macOS can lose the end-of-file of a FIFO, and the consumer then blocks in
+            // read forever. Each open and close of the write end supplies it again.
+            if (!resources.inputs[i]) {
+                const int fd =
+                    open(resources.fifo_paths[i].c_str(), O_WRONLY | O_NONBLOCK | O_CLOEXEC);
+                if (fd >= 0) {
+                    (void)close(fd);
+                }
             }
             const timespec interval{0, 10'000'000};
             (void)pselect(0, nullptr, nullptr, nullptr, &interval, mask.previous_mask());

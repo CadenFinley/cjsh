@@ -27,10 +27,8 @@
 */
 
 #include <algorithm>
-#include <array>
 #include <chrono>
 #include <cstdio>
-#include <ctime>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -51,6 +49,7 @@ namespace {
 // The time of one call of function, in seconds. A time check compares two inputs
 // on the same machine, so that a slow test machine does not change the result.
 using test_support::fastest_run;
+using test_support::paired_growth;
 
 test_support::Counts counts;
 
@@ -485,23 +484,6 @@ void test_dialect_rules() {
     expect(!error_of("echo @(a|b)", native()).empty(), "no extglob groups without the option");
 }
 
-// Alternate input sizes so both measurements sample similar runner conditions.
-template <typename Measure>
-double paired_growth(std::string_view small, std::string_view large, Measure measure) {
-    std::array<double, 5> ratios{};
-    for (double& ratio : ratios) {
-        std::clock_t small_ticks = 0;
-        std::clock_t large_ticks = 0;
-        do {
-            small_ticks += measure(small);
-            large_ticks += measure(large);
-        } while (small_ticks < CLOCKS_PER_SEC / 1000);
-        ratio = static_cast<double>(large_ticks) / static_cast<double>(small_ticks);
-    }
-    std::sort(ratios.begin(), ratios.end());
-    return ratios[ratios.size() / 2];
-}
-
 // After an arithmetic parse fails, the parser reads the input as a command substitution.
 // Repeated retries once made 24 levels take about 20 seconds.
 void test_nested_arithmetic_retries() {
@@ -519,9 +501,7 @@ void test_nested_arithmetic_retries() {
     expect(error.empty(), "nested $(( command substitutions parse (" + error + ")");
     const auto rules = native();
     const double ratio = paired_growth(shallow, deep, [&](std::string_view source) {
-        const auto start = std::clock();
         (void)syntax::parse_program(source, rules);
-        return std::clock() - start;
     });
     expect(ratio < 8, "24 nested $(( retries take " + std::to_string(ratio) +
                           " times as long as 12 (limit 8)");
@@ -543,11 +523,11 @@ void test_nested_arithmetic_retries() {
     const std::string many_error = error_of(many, native());
     expect(many_error.empty(),
            "30,000 here-documents and $(( on one line parse (" + many_error + ")");
-    const double many_seconds = fastest_run([&] { (void)error_of(many, native()); });
-    const double few_seconds = fastest_run([&] { (void)error_of(few, native()); });
-    expect(many_seconds < few_seconds * 16, "30,000 here-documents and $(( take " +
-                                                std::to_string(many_seconds / few_seconds) +
-                                                " times as long as 3,750 (limit 16)");
+    const double document_ratio = paired_growth(
+        few, many, [&](std::string_view source) { (void)error_of(source, native()); });
+    expect(document_ratio < 16, "30,000 here-documents and $(( take " +
+                                    std::to_string(document_ratio) +
+                                    " times as long as 3,750 (limit 16)");
 
     // Arithmetic has no comments or here-documents. A quote in either one ends
     // the attempt, and the text is read again as subshells, as in dash.
@@ -642,12 +622,9 @@ double completeness_growth(std::string_view small, std::string_view large) {
     const auto rules = native();
     bool complete_at_end = true;
     const auto measure = [&](std::string_view source) {
-        const auto start = std::clock();
         const std::string result = verdicts(source, rules);
-        const auto elapsed = std::clock() - start;
         complete_at_end =
             complete_at_end && !result.empty() && result.find('C') == result.size() - 1;
-        return elapsed;
     };
 
     const double ratio = paired_growth(small, large, measure);
@@ -981,11 +958,11 @@ void test_word_scanner() {
     };
     const std::string few = operators(5000);
     const std::string many = operators(20000);
-    const double few_seconds = fastest_run([&] { (void)syntax::QuoteMap(few, native()); });
-    const double many_seconds = fastest_run([&] { (void)syntax::QuoteMap(many, native()); });
-    expect(many_seconds < 8 * few_seconds, "here-document operators scan in linear time (" +
-                                               std::to_string(few_seconds) + " s, " +
-                                               std::to_string(many_seconds) + " s)");
+    const double operator_ratio = paired_growth(
+        few, many, [&](std::string_view source) { (void)syntax::QuoteMap(source, native()); });
+    expect(operator_ratio < 8, "20,000 here-document operators take " +
+                                   std::to_string(operator_ratio) +
+                                   " times as long as 5,000 (limit 8)");
 }
 
 }  // namespace

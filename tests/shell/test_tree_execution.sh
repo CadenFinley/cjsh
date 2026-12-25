@@ -1356,6 +1356,18 @@ check_tree "an early process-substitution reader closes its producer" "xdone" \
     'head -c 1 <(while :; do printf xxxxxxxxxx; done); printf done' native
 check_tree "unused output substitutions send EOF to their consumers" "2000" \
     'i=0; while [ "$i" -lt 2000 ]; do : >(read line; printf x >> "$HOME/after-eof"); i=$((i+1)); done; wc -c < "$HOME/after-eof" | tr -d " "' native
+# macOS can lose the end-of-file of a FIFO. The second open waits for a new writer, as a
+# consumer does after such a loss, so it ends only when the shell supplies the end again.
+mkdir -p "$work/procsub-eof"
+actual=$(TMPDIR="$work/procsub-eof" CJSH_TEST_COMMAND_TIMEOUT=20 "$CJSH_PATH" --no-config -c \
+    ': >(read line; for fifo in "$TMPDIR"/cjsh_procsub_*/fifo_0; do read line < "$fifo"; done; echo woke); echo done' 2>&1)
+if [ "$actual" = "woke
+done" ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: a consumer that missed the end of its input produced <%s>\n' "$actual"
+    FAILED=$((FAILED + 1))
+fi
 check_tree "an opened process-substitution consumer can finish later" "finished" \
     'printf data > >(cat >/dev/null; exec 0<&-; sleep 0.5; echo finished)' native
 check_tree "an unused output substitution connects to its first reader" "finished" \
@@ -1790,24 +1802,21 @@ fi
 
 # C4: appending to a long string takes a time in proportion to the suffix. The
 # legacy expansion copied the whole value several times for each append: twice the
-# appends took about 3.5 times as long. Compare two runs on this machine.
+# appends took about 3.5 times as long. Pair the runs to limit the effect of speed changes.
 ratio=$(python3 -c '
-import resource, subprocess, sys
+import resource, statistics, subprocess, sys
 def child_cpu_seconds():
     usage = resource.getrusage(resource.RUSAGE_CHILDREN)
     return usage.ru_utime + usage.ru_stime
 def run(count):
     script = "s=; i=0; while [ $i -lt %d ]; do s=\"${s}x\"; i=$((i+1)); done; echo ${#s}" % count
-    best = None
-    for _ in range(3):
-        start = child_cpu_seconds()
-        out = subprocess.run([sys.argv[1], "--no-config", "-c", script], check=True, capture_output=True, text=True).stdout
-        elapsed = child_cpu_seconds() - start
-        if out.strip() != str(count):
-            sys.exit("wrong length " + out)
-        best = elapsed if best is None else min(best, elapsed)
-    return best
-print("%.2f" % (run(40000) / run(20000)))' "$CJSH_BIN")
+    start = child_cpu_seconds()
+    out = subprocess.run([sys.argv[1], "--no-config", "-c", script], check=True, capture_output=True, text=True).stdout
+    elapsed = child_cpu_seconds() - start
+    if out.strip() != str(count):
+        sys.exit("wrong length " + out)
+    return elapsed
+print("%.2f" % statistics.median(run(40000) / run(20000) for _ in range(3)))' "$CJSH_BIN")
 if python3 -c 'import sys; sys.exit(0 if float(sys.argv[1]) <= 2.5 else 1)' "$ratio"; then
     PASSED=$((PASSED + 1))
 else

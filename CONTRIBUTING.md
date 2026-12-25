@@ -130,6 +130,8 @@ C implementation fragments are analyzed through their owning compilation units.
 Sources missing from the compilation database are errors, not silent skips; configure
 with `CJSH_BUILD_TESTS=ON` and `CJSH_GENERATE_COMPILE_COMMANDS=ON` (the `release` defaults).
 The script does not modify sources or the build's compilation database.
+It also rejects deferral markers (`todo:`, `fixme:`, `shortcut:`, `ponytail:`, `TODO`, `FIXME`) in those files.
+Implement the complete behavior and do not record a known limit in a comment.
 
 It supplies the macOS SDK paths when using Homebrew LLVM. Use `--build-dir build/debug`
 to analyze the debug configuration, and `--jobs 4` to limit parallel workers.
@@ -230,12 +232,30 @@ When opening a pull request:
 
 Pull requests and pushes to `master` run the GitHub Actions workflows in `.github/workflows/`. Keep local verification aligned with the parts of CI your change is expected to affect.
 
-The **C/C++ Lint (LLVM 23)** job checks formatting and static analysis on macOS, using
-the same `tests/lint.py` command as local development. Any reported project warning,
-formatting violation, tool failure, or timeout fails the job. Linux portability is
-still exercised by the existing build/test jobs; this is not a Linux static-analysis run.
-Repository administrators should make the lint job and build/test jobs required checks
-in the branch ruleset; workflow files alone cannot enforce merge protection.
+The **C/C++ Lint (LLVM 23)** job runs `tests/lint.py` on Ubuntu 24.04.
+The job fails if a tool reports a warning or a formatting error. Tool failures and timeouts also fail the job.
+To reproduce the job with LLVM 23 from apt.llvm.org, configure the release preset first.
+
+```bash
+python3 tests/lint.py --jobs 4 --clang-format clang-format-23 --clang-tidy clang-tidy-23
+```
+
+CI skips compilation, lint, and runtime tests when all changes affect only these paths.
+
+- `docs/**`
+- `README.md`
+- `CHANGELOG.md`
+- `CONTRIBUTING.md`
+- `SECURITY.md`
+
+GitHub still reports all required checks. Linux runners report the matrix results. These changes use no macOS or Windows runners.
+The documentation workflow uses its own path filters.
+Manual runs and changes that remove the regular `README.md` file run full CI.
+CI also runs all checks if Git cannot compare the checkout with its base.
+
+The branch ruleset accepts changes to `master` only through a pull request.
+It requires the lint, build and test, coverage, sanitizer, and fuzzing jobs to pass, and the administrator role cannot bypass it. The branch must contain the latest `master`.
+Use a squash merge. GitHub signs the squash commit, so the commits of the pull request do not need a signature.
 
 Administrators must also enable **Private vulnerability reporting** in GitHub's
 repository security settings so the reporting link in [SECURITY.md](SECURITY.md) works.

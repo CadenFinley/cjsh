@@ -44,6 +44,15 @@ cjsh_collect_include_dirs(ROOT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src" OUT_VAR CJS
 
 add_library(cjsh_core STATIC)
 target_sources(cjsh_core PRIVATE ${CJSH_CORE_SOURCES} ${CJSH_ALL_HEADERS})
+# Limit volatile build metadata (timestamp and git hash) to version_command.cpp
+# so other translation units keep identical compile commands across commits and worktrees.
+get_target_property(_cjsh_metadata_defs cjsh_build_metadata INTERFACE_COMPILE_DEFINITIONS)
+if(_cjsh_metadata_defs)
+    set_source_files_properties(
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/builtin/version_command.cpp"
+        PROPERTIES COMPILE_DEFINITIONS "${_cjsh_metadata_defs}"
+    )
+endif()
 target_include_directories(cjsh_core PUBLIC ${CJSH_INCLUDE_DIRS})
 target_link_libraries(cjsh_core PUBLIC cjsh_build_settings cjsh_isocline)
 if(CJSH_BUILD_FUZZERS)
