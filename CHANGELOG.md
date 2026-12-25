@@ -68,6 +68,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Run a single `name=value` assignment, and expand a word that is only `$name` or `"$name"`, without the general expansion path.
 - Pause `cjshopt prompt-refresh` while the terminal reports that cjsh does not have focus. In tmux, set `focus-events on` so that only the active pane refreshes.
 - Copy only the selected elements for `${name[@]:offset:length}` and `${@:offset:length}`. A slice of one element from a 100,000-element array took about 40M instructions and now takes about 3,400.
+- Read `mapfile` and `readarray` input in blocks instead of one byte for each system call. A pipe or other input that cannot seek still gets one-byte reads when `-n` or `-C` is set, so the next reader gets the remaining input. `mapfile` after `read` on the same file, and a `-C` callback that reads the same file, now get the correct records.
 
 ### Fixed
 
