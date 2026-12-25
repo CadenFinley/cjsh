@@ -204,6 +204,13 @@ function(cjsh_apply_build_profile)
             endforeach()
 
             if(APPLE)
+                # The macOS unwinder crashes when an exception crosses some x86_64 frames
+                # that have no frame pointer.
+                target_compile_options(
+                    ${CJSH_PROFILE_TARGET}
+                    INTERFACE
+                        "$<$<NOT:$<CONFIG:Debug>>:SHELL:-Xarch_x86_64 -fno-omit-frame-pointer>"
+                )
                 target_link_options(
                     ${CJSH_PROFILE_TARGET}
                     INTERFACE
