@@ -194,6 +194,7 @@ python3 tests/coverage.py
 
 Use the paths to your local checkouts in the configure command.
 The script starts with fresh profiles and runs CTest.
+The coverage test preset skips `build_system_configuration_tests`. Its builds are not instrumented, so it adds no line coverage.
 Open `build/coverage/html/index.html` to find lines the tests missed.
 The CI job saves the same report in the `macos-line-coverage` artifact.
 

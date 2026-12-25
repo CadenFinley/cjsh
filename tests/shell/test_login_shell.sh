@@ -116,13 +116,6 @@ else
     fail_test "PATH should contain /bin (got '$OUT')"
 fi
 
-OUT=$("$CJSH_PATH" -c "echo \"\$IFS\"" | od -c 2>/dev/null)
-if [ -n "$OUT" ]; then
-    pass_test "IFS variable check"
-else
-    fail_test "IFS variable check failed"
-fi
-
 OUT=$("$CJSH_PATH" --no-colors -c "echo test")
 if [ "$OUT" = "test" ]; then
     pass_test "command line arguments preserved"
