@@ -228,6 +228,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Expand the `case` subject one time. An `unset` or an assignment in a `;;&` body, or an assignment in a pattern, changed the subject of later patterns. The `unset` form read freed memory.
 - Give the correct result for an arithmetic expression that a variable value nests more than 255 levels deep. A different expression at that depth replaced the code that outer levels still ran.
 - Apply `set -u` to a name in the subscript of an array assignment or of `unset`. `set -u; a[name]=x` used index 0 when `name` was not set. As in bash, it is now an error.
+- Hide an exported variable from child processes when a function-local array has the same name, as bash does. `unset`, `export -n`, and `declare +x` on an exported local now restore the value of the hidden variable for child processes. They removed the exported variable from the environment of the shell.
 
 ## [2.0.3] - 2026-12-09
 

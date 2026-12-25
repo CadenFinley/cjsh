@@ -119,6 +119,7 @@ int set_process_env(const char* name, const char* value, int overwrite);
 bool process_env_may_have(const std::string& name);
 void mirror_unset_from_process_env(const std::string& name);
 void mark_exported(const std::string& name);
+void forget_exported(const std::string& name);  // Leaves the environment unchanged.
 void unmark_exported(const std::string& name);
 bool is_marked_exported(const std::string& name);
 std::vector<std::string> exported_variable_names();

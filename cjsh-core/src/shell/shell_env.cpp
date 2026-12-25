@@ -627,8 +627,12 @@ bool is_marked_exported(const std::string& name) {
     return !exported_names.empty() && exported_names.count(name) != 0;
 }
 
-void unmark_exported(const std::string& name) {
+void forget_exported(const std::string& name) {
     (void)exported_names.erase(name);
+}
+
+void unmark_exported(const std::string& name) {
+    forget_exported(name);
     mirror_unset_from_process_env(name);
 }
 

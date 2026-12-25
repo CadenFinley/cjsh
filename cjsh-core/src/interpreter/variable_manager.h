@@ -191,7 +191,7 @@ class VariableManager {
     void correct_saved_export(const std::string& name, size_t first,
                               const std::optional<std::string>& previous);
     bool is_exported(const std::string& name) const;
-    void clear_export(const std::string& name);
+    void clear_export(const std::string& name, bool force_global = false);
     bool in_function_scope() const;
     size_t function_scope_depth() const {
         return local_variable_stack.size();
@@ -288,6 +288,7 @@ class VariableManager {
     std::string join_associative_keys(const AssociativeArray& array) const;
 
     size_t find_local_frame(const std::string& name) const;
+    size_t find_local_frame(const std::string& name, size_t limit) const;
     std::uint8_t attributes_for_frame(const std::string& name, size_t frame) const;
     std::string transform_assigned_value(const std::string& name, size_t frame,
                                          const std::string& current, const std::string& value,
@@ -329,6 +330,10 @@ class VariableManager {
     std::string get_global_scalar_value(const std::string& name) const;
     // A new local variable is exported when the variable that it hides is exported.
     void inherit_export(const std::string& name);
+    void mark_local_as_exported(const std::string& name, size_t frame);
+    bool is_exported_local(const std::string& name, size_t frame) const;
+    void hide_exported_array(const std::string& name, size_t frame) const;
+    void unexport_local(const std::string& name, size_t frame);
     void remove_global_scalar_binding(const std::string& name);
     // An array keeps the export mark of the scalar that it replaces.
     void replace_global_scalar_with_array(const std::string& name);
