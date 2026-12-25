@@ -403,6 +403,26 @@ c" ]; then
     fi
 done
 
+# A builtin writes its output before the next command starts, also when stdout is a pipe.
+for dialect in "" --posix; do
+    for case in 'umask; /bin/echo x|0022 x' 'umask; (/bin/echo x)|0022 x' 'umask; (:)|0022' \
+        'umask; exec /bin/echo x|0022 x' 'umask; kill -KILL $$|0022' \
+        'command umask; /bin/echo x|0022 x' 'umask; /bin/echo x & wait|0022 x'; do
+        script=${case%|*}
+        OUT=$(umask 022; "$CJSH_PATH" $dialect -c "$script" 2>/dev/null | tr '\n' ' ')
+        if [ "$OUT" = "${case##*|} " ]; then
+            pass_test "builtin output order of '$script' $dialect"
+        else
+            fail_test "builtin output order of '$script' $dialect (got '$OUT')"
+        fi
+    done
+    OUT=$("$CJSH_PATH" $dialect -c 'umask; echo "rc=$?" >&2' 2>&1 >&-)
+    case $OUT in
+        *umask*"write error"*"rc=1") pass_test "a builtin reports a failed write $dialect" ;;
+        *) fail_test "a builtin reports a failed write $dialect (got '$OUT')" ;;
+    esac
+done
+
 # A failed redirection gives status 1, as in bash, for builtins and functions too.
 for dialect in "" --posix; do
     OUT=$("$CJSH_PATH" $dialect -c 'command : < /nonexistent; a=$?; f() { :; }; f < /nonexistent; echo "$a $?"' 2>/dev/null)
