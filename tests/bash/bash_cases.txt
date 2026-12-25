@@ -81,7 +81,7 @@ ab
 ac
 1
 === file and directory actions
-mkdir d1 d2; touch f1 f2 .hid; compgen -f | sort; echo --; compgen -d | sort; echo --; compgen -f f; compgen -A directory d1; compgen -f d1/; echo $?; touch d1/in; compgen -f d1/i; compgen -f .h; compgen -G 'f*'; compgen -f nodir/x; echo $?
+mkdir d1 d2; touch f1 f2 .hid; compgen -f | sort; echo --; compgen -d | sort; echo --; compgen -f f | sort; compgen -A directory d1; compgen -f d1/; echo $?; touch d1/in; compgen -f d1/i; compgen -f .h; compgen -G 'f*' | sort; compgen -f nodir/x; echo $?
 --- 0
 .hid
 d1
@@ -92,8 +92,8 @@ f2
 d1
 d2
 --
-f2
 f1
+f2
 d1
 1
 d1/in
@@ -325,7 +325,7 @@ bind -X; bind -x '"\C-xq": echo "a b"'; bind -X; bind -x '"\C-xq":echo c'; bind 
 "\C-xq" "echo c"
 "\C-xq" "echo d"
 === default files and directories
-compgen -o default nof; echo $?; mkdir -p dd/x; touch dd/y; compgen -o default dd/; compgen -o dirnames -W 'q' dd; compgen -o plusdirs dd; compgen -d dd/
+compgen -o default nof; echo $?; mkdir -p dd/x; touch dd/y; compgen -o default dd/ | sort; compgen -o dirnames -W 'q' dd; compgen -o plusdirs dd; compgen -d dd/
 --- 0
 1
 dd/x
@@ -801,7 +801,7 @@ errexit             	off
 1
 1
 === test operators
-t() { test "$@"; printf '%s ' $?; }; touch f; mkdir d; ln -s f l; t; t a; t ''; t ! a; t -n a; t -z a; t a = a; t a != a; t a == a; t 1 -eq 1; t 1 -ne 1; t 1 -lt 2; t 1 -le 1; t 2 -gt 1; t 2 -ge 3; t -f f; t -d d; t -e nosuch; t -L l; t -h f; t -s f; t -r f; t -w f; t -x f; t -p f; t -S f; t -b f; t -c /dev/null; t -g f; t -u f; t -k d; t -O f; t -G f; t -N f; t f -nt d; t f -ot d; t f -ef l; t -t 0; t a -a b; t a -o ''; t \( a \); t ! \( a \); t -v PATH; t -v nosuch; t -o errexit; t a \< b; t b \< a; t a \> b; t x -eq 1; t a b; t a b c; t -Z a; t 1 -eq; [ a; echo $?; [ a ]; echo $?
+t() { test "$@"; printf '%s ' $?; }; touch -t 202001010000 f; mkdir d; ln -s f l; t; t a; t ''; t ! a; t -n a; t -z a; t a = a; t a != a; t a == a; t 1 -eq 1; t 1 -ne 1; t 1 -lt 2; t 1 -le 1; t 2 -gt 1; t 2 -ge 3; t -f f; t -d d; t -e nosuch; t -L l; t -h f; t -s f; t -r f; t -w f; t -x f; t -p f; t -S f; t -b f; t -c /dev/null; t -g f; t -u f; t -k d; t -O f; t -G f; t -N f; t f -nt d; t f -ot d; t f -ef l; t -t 0; t a -a b; t a -o ''; t \( a \); t ! \( a \); t -v PATH; t -v nosuch; t -o errexit; t a \< b; t b \< a; t a \> b; t x -eq 1; t a b; t a b c; t -Z a; t 1 -eq; [ a; echo $?; [ a ]; echo $?
 --- 0
 1 0 1 1 0 1 0 1 0 0 1 0 0 0 1 0 0 1 0 1 1 0 0 1 1 1 1 0 1 1 1 0 0 1 1 0 0 1 0 0 0 1 0 1 1 0 1 1 2 2 2 2 2 2
 0
@@ -815,10 +815,10 @@ echo is a shell builtin
 builtin
 builtin
 === hash reusable output
-hash -p /bin/cat foo; echo hi | foo; hash -l; hash -p /nope bar; echo $?; hash -Z; echo $?; hash -t || echo bad; hash -p; echo $?
+printf '#!/bin/sh\necho hi\n' > t; chmod +x t; hash -r; hash -p $PWD/t foo; foo; hash -l; hash -p /nope bar; echo $?; hash -Z; echo $?; hash -t || echo bad; hash -p; echo $?
 --- 0
 hi
-builtin hash -p /bin/cat foo
+builtin hash -p HOME/t foo
 0
 2
 bad
@@ -1234,14 +1234,13 @@ echo $((1+2*3-4/2%3)) $((2**10)) $((7&3|8^1)) $((~5)) $((!0)) $((1<<4>>2)) $((1<
 1
 0 3
 === quoting
-echo 'a\nb' "a\nb" a\nb $'a\nb' "\$x \`x\` \\ \"" '"' "'" $'\'' $'\x41\102\u43\cA' | od -An -c | tr -s ' '; echo a"b"'c'd "a 'b' c" 'a "b" c'; x='*'; echo "$x" '*' \*; echo "a
+echo 'a\nb' "a\nb" a\nb $'a\nb' "\$x \`x\` \\ \"" '"' "'" $'\'' $'\x41\102\u43\cA' | od -An -c | sed 's/  */ /g; s/ $//; /^$/d'; echo a"b"'c'd "a 'b' c" 'a "b" c'; x='*'; echo "$x" '*' \*; echo "a
 b"; echo a\
 b; echo "" '' | wc -c | tr -d ' '; echo $"loc"
 --- 0
  a \ n b a \ n b a n b a \n
  b $ x ` x ` \ " " '
- ' A B C 001 \n 
-
+ ' A B C 001 \n
 abcd a 'b' c a "b" c
 * * *
 a
@@ -1645,7 +1644,7 @@ ffffffffffffffff
 255
 97
 === echo options
-echo -n a; echo; echo -e 'a\tb\x41\0101\e[0m\c'; echo; echo -E 'a\tb'; echo -ne 'x\n'; echo -neE 'x\n'; echo; echo -x; echo - a; echo -- a; echo -e 'a\\b'; echo 'a\tb'; echo -nn a; echo; echo -e '\0' | od -An -tx1 | tr -d ' '
+echo -n a; echo; echo -e 'a\tb\x41\0101\e[0m\c'; echo; echo -E 'a\tb'; echo -ne 'x\n'; echo -neE 'x\n'; echo; echo -x; echo - a; echo -- a; echo -e 'a\\b'; echo 'a\tb'; echo -nn a; echo; echo -e '\0' | od -An -tx1 | sed 's/ //g; /^$/d'
 --- 0
 a
 a	bAA[0m
@@ -1659,7 +1658,6 @@ a\b
 a\tb
 a
 000a
-
 === exit statuses
 (exit); echo $?; (exit 300); echo $?; (exit -1); echo $?; (exit x); echo $?; (exit 1 2); echo $?; (false; exit); echo $?; nosuch; echo $?; mkdir d; ./d; echo $?; touch nx; ./nx; echo $?; echo 'exit 6' > s; chmod +x s; ./s; echo $?; sh ./s; echo $?; false | (exit 5); echo $?; { exit 9; } | cat; echo $?; echo $?; echo $?; ! (exit 3); echo $?
 --- 0
@@ -1746,14 +1744,12 @@ errexit             	on
 0
 1
 === prompt transformation
-x='\u'; test "${x@P}" = "$(id -un 2>/dev/null || echo "${x@P}")"; echo $?; h='\$ \w \W \\ \n|\e|\a'; echo "${h@P}" | od -An -c | tr -s ' '; v='$HOME'; j='\j \# \!'; echo "${j@P}"; s='\s-\v'; o='\101\x'; b='\[z\]'; echo "${b@P}" | od -An -c | tr -s ' '
+x='\u'; test "${x@P}" = "$(id -un 2>/dev/null || echo "${x@P}")"; echo $?; h='\$ \w \W \\ \n|\e|\a'; echo "${h@P}" | od -An -c | sed 's/  */ /g; s/ $//; /^$/d'; v='$HOME'; j='\j \# \!'; echo "${j@P}"; s='\s-\v'; o='\101\x'; b='\[z\]'; echo "${b@P}" | od -An -c | sed 's/  */ /g; s/ $//; /^$/d'
 --- 0
 0
- $ ~ ~ \ \n | 033 | \a \n 
-
+ $ ~ ~ \ \n | 033 | \a \n
 0 1 1
- z \n 
-
+ z \n
 === escape decoding transformation
 t='\a\b\e\E\f\n\r\t\v\\\'"'"'\"\?\cA\c?\x41\x4\xg\u41\u00e9\u20ac\U1F600\uz\101\7\q'; echo; e='end\'; echo "${e@E}"; n='\c'; z=; echo "[${z@E}]"; u='plain'; echo "${u@E}"
 --- 0
@@ -1940,7 +1936,7 @@ HOME/d
 shopt -s expand_aliases; alias hi='echo hello' two='echo a; echo b' tr_='echo x ' nx='y'; hi there; two; tr_ nx; if true; then hi; fi; for i in 1; do hi $i; done; { hi; }; (hi); f() { hi; }; f; case a in a) hi;; esac; hi | cat; hi && hi; ! hi; \hi 2>/dev/null; echo $?; 'hi' 2>/dev/null; echo $?; x=$(hi sub); echo $x; eval hi e; while hi; do break; done; if hi; then :
 --- 2
 === wait options and ids
-sleep 0.1 & wait -n $!; echo $?; (exit 4) & p=$!; wait -n -p id $p; echo $?; [ "$id" = "$p" ]; echo $?; echo $?; kill %2; wait; wait -n; echo $?; wait -Z; echo $?; wait 1; echo $?; wait %9; echo $?; (exit 6) & wait -f $!; echo $?; trap 'echo usr' USR1; (sleep 0.2; kill -USR1 $$) & wait; echo $?; wait
+sleep 0.1 & wait -n $!; echo $?; (exit 4) & p=$!; wait -n -p id $p; echo $?; [ "$id" = "$p" ]; echo $?; echo $?; kill %2; wait; wait -n; echo $?; wait -Z; echo $?; wait 1; echo $?; wait %9; echo $?; (exit 6) & wait -f $!; echo $?; trap 'echo usr' USR1; (sleep 0.2; kill -USR1 $$) & wait; [ $? -eq $((128 + $(kill -l USR1))) ]; echo $?; wait
 --- 0
 0
 4
@@ -1952,7 +1948,7 @@ sleep 0.1 & wait -n $!; echo $?; (exit 4) & p=$!; wait -n -p id $p; echo $?; [ "
 127
 6
 usr
-158
+0
 === hash table
 hash -r; hash cat; hash -t cat; hash -t cat ls; hash -l; hash nosuch; echo $?; hash -t nosuch; echo $?; hash -d cat; hash -t cat; echo $?; hash -p /bin/zz zz; hash -t zz; hash -r; hash -lt nosuch; echo $?
 --- 0

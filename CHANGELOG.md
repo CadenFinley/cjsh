@@ -71,6 +71,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Match Bash 5.3 in `compgen`, `complete`, and `compopt`. A word list expands braces, parameters, and command substitutions. Filters accept `&` and extended patterns. The user, group, service, host, job, signal, and help topic actions produce names. `compgen -V` stores the matches in an array.
 - Keep the interactive shell open when a completion word list has an expansion error. Tab ended the shell.
 - Apply `CJSH_POINT` when a `bind -x` command changes only the `CJSH_*` variables.
+- Report status 126 for a binary file that the system cannot execute, as in Bash. On Linux, cjsh ran the file as a `/bin/sh` script.
 - Keep frame pointers in Intel macOS builds. An error in `echo $((1/0))` could crash the shell, because the macOS unwinder misread a frame without one.
 - Prevent duplicate prompts when the terminal narrows during a command and the right prompt wraps.
 - Redraw the completion menu once when you type a matching character. Reuse script headers from unchanged files when you complete paths such as `./`.

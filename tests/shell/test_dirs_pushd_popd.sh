@@ -63,12 +63,24 @@ cleanup() {
 }
 trap cleanup EXIT
 
-mkdir -p "$TMPROOT/one" "$TMPROOT/two" "$TMPROOT/space dir"
+mkdir -p "$TMPROOT/one" "$TMPROOT/two" "$TMPROOT/space dir" "$TMPROOT/home"
 
 ROOT_DIR="$(cd "$TMPROOT" && pwd -P)"
 DIR_ONE="$(cd "$TMPROOT/one" && pwd -P)"
 DIR_TWO="$(cd "$TMPROOT/two" && pwd -P)"
 DIR_SPACE="$(cd "$TMPROOT/space dir" && pwd -P)"
+
+# dirs prints the home directory as ~, and the test directory can be below the real home.
+HOME="$ROOT_DIR/home"
+export HOME
+
+OUT=$($CJSH_CMD -c "cd; dirs; dirs -l")
+if [ "$OUT" = "~
+$HOME" ]; then
+  pass_test "dirs shows the home directory as ~"
+else
+  fail_test "dirs shows the home directory as ~ (got '$OUT')"
+fi
 
 OUT=$($CJSH_CMD -c "cd \"$ROOT_DIR\"; dirs")
 if [ "$OUT" = "$ROOT_DIR" ]; then

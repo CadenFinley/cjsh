@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import shlex
 import signal
 import subprocess
 import sys
@@ -265,7 +266,8 @@ echo survived
 
     def test_async_list_commands_inherit_ignored_signals(self) -> None:
         # yash sig*-p.tst: a command in the list also ignores SIGINT and SIGQUIT until the list resets them.
-        child = "sh -c 'kill -s {0} $$; echo survived'"
+        # The sh of BusyBox ignores SIGQUIT, so the child is cjsh.
+        child = shlex.quote(self.binary) + " -c 'kill -s {0} $$; echo survived'"
         for name, status in (("INT", 130), ("QUIT", 131)):
             for reset, stdout in (("", "survived\nstatus=0\n"),
                                   (f"trap - {name}; ", f"status={status}\n")):
