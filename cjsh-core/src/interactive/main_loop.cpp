@@ -148,30 +148,6 @@ bool history_control_has(std::string_view value, std::string_view option) {
     return false;
 }
 
-void apply_history_size() {
-    static bool environment_limit_active = false;
-    if (!cjsh_env::shell_variable_is_set("HISTSIZE")) {
-        return;
-    }
-    if (!environment_limit_active && completion_history::get_history_max_entries() !=
-                                         completion_history::get_history_default_history_limit()) {
-        return;
-    }
-    const std::string value = cjsh_env::get_shell_variable_value("HISTSIZE");
-    if (value.empty()) {
-        return;
-    }
-    long limit = 0;
-    if (!numeric_utils::parse_long_strict(value, limit) || limit < 0) {
-        return;
-    }
-    environment_limit_active = true;
-    const long effective_limit = std::min(limit, static_cast<long>(IC_HISTORY_MAX_ENTRIES));
-    if (effective_limit != completion_history::get_history_max_entries()) {
-        (void)completion_history::set_history_max_entries(effective_limit);
-    }
-}
-
 bool is_function_definition_command(std::string_view text) {
     size_t pos = 0;
     while (pos < text.size() && std::isspace(static_cast<unsigned char>(text[pos])) != 0) {
@@ -264,7 +240,7 @@ CommandProcessResult process_command_line(const std::string& command) {
             }
             if (expansion_result.print_only) {
                 if (config::history_enabled) {
-                    apply_history_size();
+                    completion_history::apply_environment_history_limits();
                 }
                 if (config::history_enabled && !ignore_history_command(command, expanded_command)) {
                     const std::string command_directory = history_working_directory();
@@ -322,7 +298,7 @@ CommandProcessResult process_command_line(const std::string& command) {
     // history is added explicitly after execution so its metadata includes status,
     // elapsed time, and the directory from which this command was invoked.
     if (config::history_enabled) {
-        apply_history_size();
+        completion_history::apply_environment_history_limits();
     }
     if (config::history_enabled && !ignore_history_command(command, expanded_command)) {
         const std::string exit_code_str = std::to_string(exit_code);
@@ -973,7 +949,7 @@ void main_process_loop() {
 
 void start_interactive_process() {
     shell->begin_interactive_input();
-    apply_history_size();
+    completion_history::apply_environment_history_limits();
     initialize_isocline();
     // sample startup cancellation before clearing startup state, which disables
     // the signal handler's startup-specific interruption query.

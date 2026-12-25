@@ -30,11 +30,14 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <optional>
 #include <string>
 
 #include "cjsh_filesystem.h"
 #include "isocline.h"
+#include "numeric_utils.h"
 #include "shell_env.h"
+#include "signal_handler.h"
 
 namespace completion_history {
 
@@ -43,13 +46,34 @@ constexpr long kHistoryMinEntries = 0;
 constexpr long kHistoryDefaultEntries = 1000;
 
 long g_history_max_entries_value = kHistoryDefaultEntries;
+// The limit of the history file while HISTFILESIZE is unset.
+long g_default_file_limit = kHistoryDefaultEntries;
+std::optional<long> g_applied_file_limit;
 bool g_history_limit_pending = false;
 std::filesystem::path g_loaded_editor_history_path;
 
+// As in bash, a value that is not a number or is negative means no limit.
+long parse_history_limit(std::string value) {
+    value.erase(value.find_last_not_of(" \t") + 1);
+    long limit = 0;
+    return numeric_utils::parse_long_strict(value, limit) && limit >= 0 ? limit : -1;
+}
+
 }  // namespace
+
+long history_file_limit() {
+    static bool was_set = false;
+    if (cjsh_env::shell_variable_is_set("HISTFILESIZE")) {
+        was_set = true;
+        return parse_history_limit(cjsh_env::get_shell_variable_value("HISTFILESIZE"));
+    }
+    // As in bash, `unset HISTFILESIZE` during a session removes the limit.
+    return was_set ? -1 : g_default_file_limit;
+}
 
 void enforce_history_limit() {
     g_history_limit_pending = false;
+    g_applied_file_limit = history_file_limit();
     if (g_history_max_entries_value == 0) {
         g_loaded_editor_history_path.clear();
         ic_set_history(nullptr, 0);
@@ -63,6 +87,7 @@ void enforce_history_limit() {
     }
 
     const auto& path = cjsh_filesystem::g_cjsh_history_path();
+    ic_set_history_file_limit(*g_applied_file_limit);
     ic_set_history(path.c_str(), g_history_max_entries_value);
     g_loaded_editor_history_path = path;
 }
@@ -86,6 +111,7 @@ bool set_history_max_entries(long max_entries, std::string* error_message) {
     }
 
     g_history_max_entries_value = std::min(resolved, static_cast<long>(IC_HISTORY_MAX_ENTRIES));
+    g_default_file_limit = g_history_max_entries_value;
 
     // Startup files may still change the limit, history path, or persistence flags.
     // Let editor initialization load the final configuration once.
@@ -102,6 +128,35 @@ bool set_history_max_entries(long max_entries, std::string* error_message) {
 void apply_pending_history_limit() {
     if (g_history_limit_pending) {
         enforce_history_limit();
+    }
+}
+
+void apply_environment_history_limits() {
+    static bool environment_limit_active = false;
+    if (cjsh_env::shell_variable_is_set("HISTSIZE") &&
+        (environment_limit_active || g_history_max_entries_value == kHistoryDefaultEntries)) {
+        // The editor has its own maximum, but the file keeps the full number of entries.
+        const long limit = parse_history_limit(cjsh_env::get_shell_variable_value("HISTSIZE"));
+        g_default_file_limit = limit;
+        environment_limit_active = true;
+        const long entries = std::min(limit, static_cast<long>(IC_HISTORY_MAX_ENTRIES));
+        if (limit >= 0 && entries != g_history_max_entries_value) {
+            g_history_max_entries_value = entries;
+            g_history_limit_pending = true;
+        }
+    }
+    if (g_applied_file_limit != history_file_limit()) {
+        g_history_limit_pending = true;
+    }
+    // Let editor initialization load the final startup configuration once.
+    if (!cjsh_env::startup_active()) {
+        apply_pending_history_limit();
+    }
+}
+
+void apply_file_limit_at_exit() {
+    if (!g_loaded_editor_history_path.empty() && !SignalHandler::is_forked_child()) {
+        ic_history_apply_file_limit();
     }
 }
 

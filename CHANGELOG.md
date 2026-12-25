@@ -77,6 +77,8 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Apply `CJSH_POINT` when a `bind -x` command changes only the `CJSH_*` variables.
 - Report status 126 for a binary file that the system cannot execute, as in Bash. On Linux, cjsh ran the file as a `/bin/sh` script.
 - Keep frame pointers in Intel macOS builds. An error in `echo $((1/0))` could crash the shell, because the macOS unwinder misread a frame without one.
+- Use `HISTFILESIZE` to limit the history file, as in Bash. A negative, empty, or non-numeric value means no limit. `HISTSIZE` and the maximum of 5,000 entries now limit only the entries in the editor. Earlier versions removed the older records of a file that Bash also uses.
+- Preserve history records that Bash or another program writes, and their time lines, when cjsh rewrites the file.
 - Prevent duplicate prompts when the terminal narrows during a command and the right prompt wraps.
 - Redraw the completion menu once when you type a matching character. Reuse script headers from unchanged files when you complete paths such as `./`.
 - Use the parser's reserved words for `type`, `command -V`, highlighting, and alias expansion. `type :` reports a builtin, not a keyword. In POSIX mode, `type select` reports that `select` is not found. Native mode does not expand an alias named `function`, `select`, or `[[`.

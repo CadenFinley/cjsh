@@ -34,12 +34,14 @@
 #include <algorithm>
 #include <cctype>
 #include <cstddef>
+#include <filesystem>
 #include <iomanip>
 #include <iostream>
 #include <optional>
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -206,9 +208,16 @@ int history_command(const std::vector<std::string>& args) {
                 }
                 if (file_option && args.size() == 3) {
                     if (opt == "-w") {
+                        const auto& path = cjsh_filesystem::g_cjsh_history_path();
+                        // The editor saves each line at once. A copy of its list would remove the
+                        // older records of the file.
+                        std::error_code error;
+                        if (std::filesystem::equivalent(args[2], path, error)) {
+                            return 0;
+                        }
                         std::string payload;
-                        for (const auto& entry : history_file_utils::read_history_entries(
-                                 cjsh_filesystem::g_cjsh_history_path().string())) {
+                        for (const auto& entry :
+                             history_file_utils::read_history_entries(path.string())) {
                             payload += entry + '\n';
                         }
                         if (write_history_file(args[2], payload)) {
@@ -240,9 +249,9 @@ int history_command(const std::vector<std::string>& args) {
                     if (config::history_enabled && !cjsh_filesystem::g_user_home_path().empty()) {
                         cjsh_filesystem::initialize_history_storage();
                         const auto& path = cjsh_filesystem::g_cjsh_history_path();
-                        if (!path.empty()) {
-                            ic_set_history(path.c_str(),
-                                           completion_history::get_history_max_entries());
+                        // Builtins read the file when the editor does not use it.
+                        if (completion_history::is_editor_history_loaded_for(path)) {
+                            completion_history::enforce_history_limit();
                         }
                     }
                     return 0;
@@ -267,72 +276,31 @@ int history_command(const std::vector<std::string>& args) {
                     if (config::history_enabled && !cjsh_filesystem::g_user_home_path().empty()) {
                         cjsh_filesystem::initialize_history_storage();
                         const auto& path = cjsh_filesystem::g_cjsh_history_path();
-                        auto read_result = cjsh_filesystem::read_file_content(path.string(), true);
-                        if (read_result.is_ok()) {
-                            std::optional<std::pair<size_t, size_t>> range(
-                                std::in_place, static_cast<size_t>(offset),
-                                static_cast<size_t>(offset));
-                            if (config::is_bash_mode()) {
-                                range = parse_delete_range(
-                                    args[2],
-                                    history_file_utils::parse_history_entries(read_result.value())
-                                        .size());
-                            }
-                            std::istringstream stream(read_result.value());
-                            std::vector<std::string> kept_lines;
-                            std::vector<std::string> pending_comments;
-                            std::string raw_line;
-                            size_t entry_index = 0;
-                            bool deleted = false;
-                            while (std::getline(stream, raw_line)) {
-                                if (raw_line.empty() || raw_line[0] == '#') {
-                                    pending_comments.push_back(raw_line);
-                                    continue;
-                                }
-                                std::string decoded(raw_line.size() + 1, '\0');
-                                size_t decoded_length = 0;
-                                if (!ic_history_decode_entry(raw_line.data(), raw_line.size(),
-                                                             decoded.data(), decoded.size(),
-                                                             &decoded_length) ||
-                                    decoded_length == 0) {
-                                    for (auto& comment : pending_comments) {
-                                        kept_lines.push_back(std::move(comment));
-                                    }
-                                    pending_comments.clear();
-                                    kept_lines.push_back(raw_line);
-                                    continue;
-                                }
-                                if (range && entry_index >= range->first &&
-                                    entry_index <= range->second) {
-                                    pending_comments.clear();
-                                    deleted = true;
-                                } else {
-                                    for (auto& comment : pending_comments) {
-                                        kept_lines.push_back(std::move(comment));
-                                    }
-                                    pending_comments.clear();
-                                    kept_lines.push_back(raw_line);
-                                }
-                                ++entry_index;
-                            }
-                            for (auto& comment : pending_comments) {
-                                kept_lines.push_back(std::move(comment));
-                            }
-                            if (!deleted) {
-                                print_error({ErrorType::INVALID_ARGUMENT,
-                                             "history",
-                                             "history position out of range: " + args[2],
-                                             {}});
-                                return 1;
-                            }
-                            std::string rebuilt;
-                            for (const auto& entry_line : kept_lines) {
-                                rebuilt += entry_line;
-                                rebuilt.push_back('\n');
-                            }
-                            (void)write_history_file(path.string(), rebuilt);
-                            ic_set_history(path.c_str(),
-                                           completion_history::get_history_max_entries());
+                        const size_t count =
+                            history_file_utils::read_history_entries(path.string()).size();
+                        std::optional<std::pair<size_t, size_t>> range;
+                        if (config::is_bash_mode()) {
+                            range = parse_delete_range(args[2], count);
+                        } else if (static_cast<size_t>(offset) < count) {
+                            range.emplace(static_cast<size_t>(offset), static_cast<size_t>(offset));
+                        }
+                        if (!range) {
+                            print_error({ErrorType::INVALID_ARGUMENT,
+                                         "history",
+                                         "history position out of range: " + args[2],
+                                         {}});
+                            return 1;
+                        }
+                        const bool loaded = completion_history::is_editor_history_loaded_for(path);
+                        if (!ic_history_remove_at(
+                                loaded ? nullptr : path.c_str(),
+                                static_cast<long>(count - 1 - range->second),
+                                static_cast<long>(range->second - range->first + 1))) {
+                            print_error({ErrorType::RUNTIME_ERROR,
+                                         "history",
+                                         "unable to remove the entry from " + path.string(),
+                                         {}});
+                            return 1;
                         }
                     }
                     return 0;
@@ -341,23 +309,31 @@ int history_command(const std::vector<std::string>& args) {
                 return 2;
             }
 
-            std::string content;
+            std::vector<std::string> entries;
+            // --secure and --no-history must not expose the saved history file.
             if (config::history_enabled && completion_history::get_history_max_entries() > 0 &&
                 !cjsh_filesystem::g_user_home_path().empty()) {
                 cjsh_filesystem::initialize_history_storage();
                 const auto& path = cjsh_filesystem::g_cjsh_history_path();
-                auto read_result = cjsh_filesystem::read_file_content(path.string(), true);
-                if (read_result.is_ok()) {
-                    content = std::move(read_result.value());
-                } else if (!config::history_persistence_enabled) {
-                    return 1;
-                } else if (cjsh_filesystem::file_exists(path)) {
-                    print_error({ErrorType::RUNTIME_ERROR, "history", read_result.error(), {}});
-                    return 1;
+                if (completion_history::is_editor_history_loaded_for(path)) {
+                    entries = history_file_utils::read_history_entries(path.string());
+                } else {
+                    auto read_result = cjsh_filesystem::read_file_content(path.string(), true);
+                    if (read_result.is_ok()) {
+                        entries = history_file_utils::parse_history_entries(read_result.value());
+                        const auto first_kept = history_file_utils::first_kept_history_entry(
+                            path.string(), entries.size());
+                        entries.erase(entries.begin(),
+                                      entries.begin() + static_cast<std::ptrdiff_t>(first_kept));
+                    } else if (!config::history_persistence_enabled) {
+                        return 1;
+                    } else if (cjsh_filesystem::file_exists(path)) {
+                        print_error({ErrorType::RUNTIME_ERROR, "history", read_result.error(), {}});
+                        return 1;
+                    }
                 }
             }
 
-            std::vector<std::string> entries = history_file_utils::parse_history_entries(content);
             int limit = static_cast<int>(entries.size());
             if (args.size() > 1) {
                 if (args.size() > 2) {

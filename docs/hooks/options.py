@@ -15,7 +15,7 @@ DEFAULTS = {
     "status-line-callback": "`off`",
     "agent-mode": "Enabled with Alt+A and no executor. See [agent setup](../how-to/editing.md#agent-assisted-command-writing).",
     "keybind": "`emacs`. See [key bindings](../how-to/editing.md#key-bindings) for profiles and actions.",
-    "set-history-max": "1000 entries. Use 0 to 5000. Zero stops new writes.",
+    "set-history-max": "1000 entries. Use 0 to 5000. Zero stops new writes. `HISTFILESIZE` sets a separate limit for the file.",
     "set-completion-max": "1000 entries. Use a positive integer.",
 }
 

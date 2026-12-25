@@ -61,10 +61,21 @@ std::vector<std::string> parse_history_entries(const std::string& history_conten
             continue;
         }
         decoded.resize(decoded_length);
+        if (decoded.find_first_not_of(" \t\r\n") == std::string::npos) {
+            continue;
+        }
         entries.push_back(std::move(decoded));
     }
 
     return entries;
+}
+
+size_t first_kept_history_entry(const std::string& history_path, size_t entry_count) {
+    const long limit = ic_history_file_limit(history_path.c_str());
+    if (limit <= 0 || entry_count <= static_cast<size_t>(limit)) {
+        return 0;
+    }
+    return entry_count - static_cast<size_t>(limit);
 }
 
 std::vector<std::string> read_history_entries(const std::string& history_path) {
@@ -73,12 +84,29 @@ std::vector<std::string> read_history_entries(const std::string& history_path) {
         completion_history::get_history_max_entries() == 0) {
         return {};
     }
+    // The file can be much larger than the part that the editor loads.
+    if (completion_history::is_editor_history_loaded_for(history_path)) {
+        std::vector<std::string> entries;
+        const auto visitor = [](const ic_history_record_view_t* record, void* arg) {
+            if (record->command[0] != '\0') {
+                static_cast<std::vector<std::string>*>(arg)->emplace_back(record->command);
+            }
+            return true;
+        };
+        if (ic_history_visit_entries(visitor, &entries, false)) {
+            return entries;
+        }
+    }
     auto read_result = cjsh_filesystem::read_file_content(history_path, true);
     if (read_result.is_error()) {
         return {};
     }
 
-    return parse_history_entries(read_result.value());
+    auto entries = parse_history_entries(read_result.value());
+    const auto first_kept =
+        static_cast<std::ptrdiff_t>(first_kept_history_entry(history_path, entries.size()));
+    entries.erase(entries.begin(), entries.begin() + first_kept);
+    return entries;
 }
 
 }  // namespace history_file_utils

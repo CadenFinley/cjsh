@@ -40,6 +40,7 @@
 #include <vector>
 
 #include "cjsh_filesystem.h"
+#include "completion_history.h"
 #include "error_out.h"
 #include "exec.h"
 #include "read_command.h"
@@ -123,6 +124,7 @@ int exec_replacing_shell(const std::vector<std::string>& exec_args) {
     read_command_flush_buffer();
     const auto interpreter_args = script_dispatch::build_extension_interpreter_args(exec_args);
     const auto& launch_args = interpreter_args ? *interpreter_args : exec_args;
+    completion_history::apply_file_limit_at_exit();
     const int saved_errno = SignalHandler::owns_substitution_group()
                                 ? try_substitution_exec(launch_args)
                                 : try_exec(launch_args);
