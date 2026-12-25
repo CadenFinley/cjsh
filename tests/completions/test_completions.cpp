@@ -33,6 +33,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -3970,6 +3971,104 @@ static bool test_home_and_previous_directory_completions() {
     return ok;
 }
 
+static bool test_directory_only_completion_entry_types() {
+    const char* test_name = "directory_only_completion_entry_types";
+    namespace fs = std::filesystem;
+    const fs::path root = cjsh_filesystem::g_user_home_path() / "directory-entry-types";
+    fs::create_directories(root / "real-dir");
+    fs::create_directories(root / ".hidden-dir");
+    std::ofstream(root / "plain-file") << "file\n";
+    fs::create_directory_symlink(root / "real-dir", root / "dir-link");
+    fs::create_symlink(root / "plain-file", root / "file-link");
+    fs::create_symlink(root / "missing", root / "broken-link");
+    const fs::path old_cwd = fs::current_path();
+    fs::current_path(root);
+    const bool ok = [&] {
+        struct Case {
+            const char* input;
+            std::vector<std::string> expected;
+        };
+        // Symlinks and unknown readdir types share the stat path, so the links cover it.
+        const Case cases[] = {
+            {"cd ", {"dir-link/", "real-dir/"}},
+            {"cd .", {".hidden-dir/"}},
+            {"cd d", {"dir-link/"}},
+            {"cat ./",
+             {".hidden-dir/", "broken-link ", "dir-link/", "file-link ", "plain-file ",
+              "real-dir/"}},
+        };
+        for (const auto& [input, expected] : cases) {
+            (void)run_completion_generation(input, &cjsh_default_completer, 256);
+            auto replacements = generated_completion_replacements();
+            clear_generated_completions();
+            std::sort(replacements.begin(), replacements.end());
+            EXPECT_TRUE(replacements == expected, test_name, input);
+        }
+        (void)run_completion_generation("cat r", &cjsh_default_completer, 256);
+        const std::string source = generated_completion_source_for_replacement("real-dir/");
+        clear_generated_completions();
+        EXPECT_TRUE(source == "directory", test_name, "a directory keeps its directory source");
+        return true;
+    }();
+    fs::current_path(old_cwd);
+    std::error_code ec;
+    (void)fs::remove_all(root, ec);
+    return ok;
+}
+
+// Directory-only completion must not stat every regular file. Compare a prefix that
+// matches 10000 files with a prefix that matches none in the same directory. Both
+// requests read the directory, so only the per-file work changes the ratio.
+static bool test_directory_only_completion_skips_file_stats() {
+    const char* test_name = "directory_only_completion_skips_file_stats";
+    namespace fs = std::filesystem;
+    const fs::path root = cjsh_filesystem::g_user_home_path() / "directory-only-cost";
+    fs::create_directories(root / "f-dir");
+    for (int i = 0; i < 10000; ++i) {
+        std::ofstream(root / ("f_" + std::to_string(i)));
+    }
+    const fs::path old_cwd = fs::current_path();
+    fs::current_path(root);
+    auto cpu_seconds = [] {
+        timespec now{};
+        (void)clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &now);
+        return static_cast<double>(now.tv_sec) + static_cast<double>(now.tv_nsec) / 1e9;
+    };
+    // Change the directory before each request, so no request reuses a cached listing.
+    auto measure = [&](const char* input, std::vector<std::string>& replacements) {
+        std::ofstream(root / "churn");
+        fs::remove(root / "churn");
+        const double start = cpu_seconds();
+        (void)run_completion_generation(input, &cjsh_default_completer, 256);
+        const double elapsed = cpu_seconds() - start;
+        replacements = generated_completion_replacements();
+        clear_generated_completions();
+        return elapsed;
+    };
+    const bool ok = [&] {
+        double matching = 1e9;
+        double unmatched = 1e9;
+        for (int sample = 0; sample < 5; ++sample) {
+            std::vector<std::string> replacements;
+            matching = std::min(matching, measure("cd f", replacements));
+            EXPECT_TRUE(replacements == std::vector<std::string>{"f-dir/"}, test_name,
+                        "cd f offers only the directory");
+            unmatched = std::min(unmatched, measure("cd g", replacements));
+            EXPECT_TRUE(replacements.empty(), test_name, "cd g offers nothing");
+        }
+        const double ratio = matching / unmatched;
+        if (ratio >= 2.0) {
+            (void)std::fprintf(stderr, "cd f took %.2fx the CPU time of cd g\n", ratio);
+        }
+        EXPECT_TRUE(ratio < 2.0, test_name, "regular files must not cost a stat each");
+        return true;
+    }();
+    fs::current_path(old_cwd);
+    std::error_code ec;
+    (void)fs::remove_all(root, ec);
+    return ok;
+}
+
 static bool test_builtin_docs() {
     const char* test_name = "builtin_docs";
     EXPECT_TRUE(cjshopt_subcommand_usage("missing-subcommand") == "Usage: missing-subcommand",
@@ -4445,6 +4544,8 @@ static const test_case_t kTests[] = {
     {"builtin_argument_completions", test_builtin_argument_completions},
     {"job_and_signal_completions", test_job_and_signal_completions},
     {"home_and_previous_directory_completions", test_home_and_previous_directory_completions},
+    {"directory_only_completion_entry_types", test_directory_only_completion_entry_types},
+    {"directory_only_completion_skips_file_stats", test_directory_only_completion_skips_file_stats},
     {"builtin_docs", test_builtin_docs},
 };
 
