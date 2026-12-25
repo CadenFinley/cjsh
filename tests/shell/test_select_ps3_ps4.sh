@@ -228,9 +228,10 @@ case "$output" in
         ;;
 esac
 # A path component can end in a literal backslash.
+# Keep HOME outside PS4_DIR so \w stays an absolute path when TMPDIR lies under HOME.
 backslash_path="$PS4_DIR/"'a\/b'
 mkdir -p "$backslash_path"
-output=$(cd "$backslash_path" && TRACE_OTHER="$PS4_DIR/a/b" PS4='${PWD/\w/X} ${TRACE_OTHER/\w/X}> ' "$CJSH_PATH" -c 'set -x; : hello' 2>&1)
+output=$(cd "$backslash_path" && HOME="$PS4_DIR/unused-home" TRACE_OTHER="$PS4_DIR/a/b" PS4='${PWD/\w/X} ${TRACE_OTHER/\w/X}> ' "$CJSH_PATH" -c 'set -x; : hello' 2>&1)
 if [ "$output" = "X $PS4_DIR/a/b> : hello" ]; then
     pass_test "native PS4 matches the exact path across a backslash and a slash"
 else
