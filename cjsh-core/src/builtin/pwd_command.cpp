@@ -42,6 +42,7 @@
 #include "builtin_option_parser.h"
 #include "cjsh_filesystem.h"
 #include "error_out.h"
+#include "shell.h"
 #include "shell_env.h"
 
 namespace {
@@ -90,7 +91,7 @@ int pwd_command(const std::vector<std::string>& args) {
         return 0;
     }
 
-    bool logical = true;
+    bool logical = !(shell != nullptr && shell->get_shell_option(ShellOption::Physical));
 
     size_t start_index = 1;
     std::vector<BuiltinParsedShortOption> parsed_options;

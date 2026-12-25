@@ -30,6 +30,7 @@
 
 #include <fcntl.h>
 #include <signal.h>
+#include <sys/select.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -469,6 +470,43 @@ int SignalHandler::pending_exit_signal() {
     return s_sigterm_received != 0 && !is_signal_observed(SIGTERM) ? SIGTERM : 0;
 }
 
+pid_t SignalHandler::wait_for_foreground_child(pid_t target, int* status, int options) {
+    pid_t waited = -1;
+    int wait_error = EINTR;
+    {
+        // A signal between a check and a blocking waitpid would wait for the child to end.
+        // Block the signals, and let pselect unblock them atomically.
+        const SignalMask mask({SIGCHLD, SIGHUP, SIGTERM});
+        // Without a handler, SIGCHLD does not end pselect. Some forked shells have none.
+        struct sigaction child_action{};
+        (void)sigaction(SIGCHLD, nullptr, &child_action);
+        const bool needs_handler =
+            child_action.sa_handler == SIG_DFL || child_action.sa_handler == SIG_IGN;
+        if (needs_handler) {
+            struct sigaction wake{};
+            wake.sa_handler = [](int) {};
+            (void)sigaction(SIGCHLD, &wake, nullptr);
+        }
+        if (pending_exit_signal() == 0) {
+            waited = waitpid(target, status, options | WNOHANG);
+            if (waited == 0) {
+                (void)pselect(0, nullptr, nullptr, nullptr, nullptr, mask.previous_mask());
+                waited = waitpid(target, status, options | WNOHANG);
+            }
+            if (waited < 0) {
+                wait_error = errno;
+            } else if (waited == 0) {
+                waited = -1;
+            }
+        }
+        if (needs_handler) {
+            (void)sigaction(SIGCHLD, &child_action, nullptr);
+        }
+    }
+    errno = wait_error;
+    return waited;
+}
+
 bool SignalHandler::take_pending_sigint() {
     if (s_sigint_received == 0) {
         return false;
@@ -677,6 +715,48 @@ void SignalHandler::set_signal_disposition(int signum, SignalDisposition disp) {
     sigemptyset(&sa.sa_mask);
 
     switch (disp) {
+        case SignalDisposition::DEFAULT: {
+            if (config::interactive_mode) {
+                auto inherited_it = s_inherited_actions.find(signum);
+                if (inherited_it != s_inherited_actions.end() &&
+                    inherited_it->second.sa_handler == SIG_IGN) {
+                    inherited_it->second.sa_handler = SIG_DFL;
+                }
+            }
+            const bool interactive_job_control =
+                config::interactive_mode && shell != nullptr && shell->is_job_control_enabled();
+            const bool shell_system_ignore =
+                config::interactive_mode &&
+                (signum == SIGQUIT || signum == SIGTERM ||
+                 (interactive_job_control &&
+                  (signum == SIGTSTP || signum == SIGTTIN || signum == SIGTTOU)));
+            if (config::interactive_mode && signum == SIGINT) {
+                install_signal_handler(signum, nullptr, false, true);
+                state.disposition = SignalDisposition::SYSTEM;
+                invalidate_child_policy_cache();
+                observe_signal(signum);
+            } else if (shell_system_ignore) {
+                sa.sa_handler = SIG_IGN;
+                sa.sa_flags = 0;
+                if (sigaction(signum, &sa, nullptr) == 0) {
+                    state.disposition = SignalDisposition::SYSTEM;
+                    mark_signal_modified(signum);
+                    invalidate_child_policy_cache();
+                    unobserve_signal(signum);
+                }
+            } else {
+                sa.sa_handler = SIG_DFL;
+                sa.sa_flags = 0;
+                if (sigaction(signum, &sa, nullptr) == 0) {
+                    state.disposition = SignalDisposition::DEFAULT;
+                    mark_signal_modified(signum);
+                    invalidate_child_policy_cache();
+                    unobserve_signal(signum);
+                }
+            }
+            break;
+        }
+
         case SignalDisposition::IGNORE: {
             sa.sa_handler = SIG_IGN;
             sa.sa_flags = 0;
@@ -690,6 +770,13 @@ void SignalHandler::set_signal_disposition(int signum, SignalDisposition disp) {
         }
 
         case SignalDisposition::TRAPPED: {
+            if (config::interactive_mode) {
+                auto inherited_it = s_inherited_actions.find(signum);
+                if (inherited_it != s_inherited_actions.end() &&
+                    inherited_it->second.sa_handler == SIG_IGN) {
+                    inherited_it->second.sa_handler = SIG_DFL;
+                }
+            }
             install_signal_handler(signum, nullptr, signum == SIGCHLD, config::interactive_mode);
             state.disposition = SignalDisposition::TRAPPED;
             invalidate_child_policy_cache();
@@ -1128,12 +1215,14 @@ SignalProcessingResult SignalHandler::process_pending_signals(Exec* executor, bo
 
     SignalProcessingResult result{};
 
+    bool sigint_received = false;
     // a foreground waiter keeps an untrapped non-interactive SIGINT until its child ends.
     if (s_sigint_received != 0 && (s_foreground_waits.load() == 0 || !sigint_ends_shell())) {
         s_sigint_received = 0;
-        result.sigint = true;
+        sigint_received = true;
 
         bool is_observed = is_signal_observed(SIGINT);
+        result.sigint = !is_observed;
         if (sigint_ends_shell()) {
             if (s_termination_signal == 0) {
                 s_termination_signal = SIGINT;
@@ -1308,7 +1397,7 @@ SignalProcessingResult SignalHandler::process_pending_signals(Exec* executor, bo
         }
     }
 
-    if (result.sigint && is_signal_observed(SIGINT)) {
+    if (sigint_received && is_signal_observed(SIGINT)) {
         process_trapped_signal(SIGINT);
         result.trapped_signals.push_back(SIGINT);
     }

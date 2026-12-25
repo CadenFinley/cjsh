@@ -33,5 +33,6 @@
 #include <vector>
 
 int history_command(const std::vector<std::string>& args);
+std::vector<std::string> history_command_get_entries();
 
 #endif  // CJSH_CORE_SRC_BUILTIN_HISTORY_COMMAND_H

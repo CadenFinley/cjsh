@@ -973,7 +973,7 @@ dd if=/dev/zero bs=4096 count=64 2>/dev/null || exit 1
 EOF
 
     for pipeline in '' 'true |'; do
-        rm -f "$sandbox/release" "$sandbox/completed"
+        rm -f "$sandbox/release" "$sandbox/completed" "$sandbox/output"
         "$CJSH_PATH" --no-config --no-titleline -i -c "
             $pipeline /bin/sh '$sandbox/writer' '$sandbox' &^!
             jobs

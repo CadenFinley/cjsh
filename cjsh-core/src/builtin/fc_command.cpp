@@ -49,6 +49,7 @@
 
 #include "cjsh_filesystem.h"
 #include "error_out.h"
+#include "history_command.h"
 #include "history_file_utils.h"
 #include "parser_utils.h"
 #include "shell.h"
@@ -93,6 +94,12 @@ const std::vector<std::string>& fc_help_lines() {
 }
 
 std::vector<std::string> read_history_entries() {
+    if (config::is_bash_mode()) {
+        auto session_entries = history_command_get_entries();
+        if (!session_entries.empty()) {
+            return session_entries;
+        }
+    }
     cjsh_filesystem::initialize_history_storage();
     return history_file_utils::read_history_entries(
         cjsh_filesystem::g_cjsh_history_path().string());
@@ -140,7 +147,7 @@ int find_last_non_fc_index(const std::vector<std::string>& entries) {
 }
 
 bool parse_history_index(const std::string& arg, const std::vector<std::string>& entries,
-                         int& result) {
+                         int& result, bool clamp_range = false) {
     const size_t history_size = entries.size();
     if (history_size == 0 || history_size > static_cast<size_t>(std::numeric_limits<int>::max())) {
         return false;
@@ -157,6 +164,11 @@ bool parse_history_index(const std::string& arg, const std::vector<std::string>&
 
             if (index < 0) {
                 index = history_size_ll + index;
+                if (clamp_range && index < 0) {
+                    index = 0;
+                }
+            } else if (clamp_range && index >= history_size_ll) {
+                index = history_size_ll - 1;
             }
 
             if (index < 0 || index >= history_size_ll) {
@@ -198,14 +210,20 @@ int list_history(const std::vector<std::string>& entries, int first, int last, b
     if (descending) {
         for (int i = last; i >= first; --i) {
             if (show_numbers) {
-                std::cout << std::setw(5) << i << "  ";
+                const int display_num = config::is_bash_mode() ? (i + 1) : i;
+                std::cout << std::setw(5) << display_num << "  ";
+            } else if (config::is_bash_mode()) {
+                std::cout << "\t ";
             }
             std::cout << entries[static_cast<size_t>(i)] << '\n';
         }
     } else {
         for (int i = first; i <= last; ++i) {
             if (show_numbers) {
-                std::cout << std::setw(5) << i << "  ";
+                const int display_num = config::is_bash_mode() ? (i + 1) : i;
+                std::cout << std::setw(5) << display_num << "  ";
+            } else if (config::is_bash_mode()) {
+                std::cout << "\t ";
             }
             std::cout << entries[static_cast<size_t>(i)] << '\n';
         }
@@ -509,7 +527,7 @@ int fc_command(const std::vector<std::string>& args, Shell* shell) {
         return edit_and_execute_string(initial_command, editor, shell);
     }
 
-    if (!shell->get_interactive_mode()) {
+    if (!shell->get_interactive_mode() && !(list_mode && config::is_bash_mode())) {
         print_error(
             {ErrorType::RUNTIME_ERROR, "fc", "Saved history requires an interactive shell", {}});
         return 1;
@@ -536,7 +554,8 @@ int fc_command(const std::vector<std::string>& args, Shell* shell) {
     int last = -1;
 
     if (first_idx.has_value()) {
-        if (!parse_history_index(parsed_args[*first_idx], entries, first)) {
+        if (!parse_history_index(parsed_args[*first_idx], entries, first,
+                                 list_mode && config::is_bash_mode())) {
             print_error({ErrorType::INVALID_ARGUMENT,
                          "fc",
                          "Invalid history index: " + parsed_args[*first_idx],
@@ -564,7 +583,8 @@ int fc_command(const std::vector<std::string>& args, Shell* shell) {
     }
 
     if (last_idx.has_value()) {
-        if (!parse_history_index(parsed_args[*last_idx], entries, last)) {
+        if (!parse_history_index(parsed_args[*last_idx], entries, last,
+                                 list_mode && config::is_bash_mode())) {
             print_error({ErrorType::INVALID_ARGUMENT,
                          "fc",
                          "Invalid history index: " + parsed_args[*last_idx],

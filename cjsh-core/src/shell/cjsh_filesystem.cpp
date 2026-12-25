@@ -684,6 +684,36 @@ class PathHashCache {
         reset_interactive_locked();
     }
 
+    bool set_manual_entry(const std::string& name, const std::string& path) {
+        if (!is_cacheable_command(name) || path.empty()) {
+            return false;
+        }
+        std::lock_guard<std::mutex> lock(mutex_);
+        ensure_snapshot_locked(current_path_env_value());
+        CachedExecutable entry;
+        entry.path = path;
+        entry.hits = 0;
+        entry.manually_added = true;
+        entries_[name] = std::move(entry);
+        return true;
+    }
+
+    bool remove_entry(const std::string& name) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        ensure_snapshot_locked(current_path_env_value());
+        return entries_.erase(name) > 0;
+    }
+
+    std::optional<std::string> get_entry_path(const std::string& name) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        ensure_snapshot_locked(current_path_env_value());
+        auto it = entries_.find(name);
+        if (it == entries_.end()) {
+            return std::nullopt;
+        }
+        return it->second.path;
+    }
+
     void reset_interactive() {
         std::lock_guard<std::mutex> lock(mutex_);
         if (!interactive_names_ready_) {
@@ -1733,6 +1763,23 @@ std::string find_executable_in_default_path(const std::string& name) {
     return scan_path_for_command(name, default_path);
 }
 
+std::string find_executable_in_path_string(const std::string& name, std::string_view path_value) {
+    if (!is_cacheable_command(name)) {
+        return resolve_explicit_command(name);
+    }
+    // POSIX: an empty PATH entry is the working directory.
+    for (size_t begin = 0; begin <= path_value.size();) {
+        const size_t end = std::min(path_value.find(':', begin), path_value.size());
+        const std::string_view entry = path_value.substr(begin, end - begin);
+        std::string resolved = scan_path_for_command(name, entry.empty() ? "." : entry);
+        if (!resolved.empty()) {
+            return resolved;
+        }
+        begin = end + 1;
+    }
+    return {};
+}
+
 std::string resolve_executable_for_execution(const std::string& name) {
     return resolve_command_with_cache(name, CacheUsage::Execution);
 }
@@ -1818,6 +1865,18 @@ bool hash_executable(const std::string& name, std::string* resolved_path) {
         *resolved_path = resolved;
     }
     return !resolved.empty();
+}
+
+bool set_path_hash_entry(const std::string& name, const std::string& path) {
+    return path_hash_cache().set_manual_entry(name, path);
+}
+
+bool remove_path_hash_entry(const std::string& name) {
+    return path_hash_cache().remove_entry(name);
+}
+
+std::optional<std::string> get_path_hash_entry(const std::string& name) {
+    return path_hash_cache().get_entry_path(name);
 }
 
 std::vector<PathHashEntry> get_path_hash_entries() {

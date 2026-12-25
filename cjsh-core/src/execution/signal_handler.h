@@ -100,6 +100,9 @@ class SignalHandler {
     static void reap_pending_children(Exec* executor, bool managed_jobs_only = false);
     static bool has_pending_termination_signal();
     static int pending_exit_signal();
+    // Wait as waitpid does. Fail with EINTR also when an untrapped SIGHUP or SIGTERM
+    // arrived before the wait began.
+    static pid_t wait_for_foreground_child(pid_t target, int* status, int options);
     static void prepare_substitution_child();
     static bool has_controlling_terminal();
     static pid_t fork_substitution_member(bool background = false);
@@ -139,6 +142,8 @@ class SignalHandler {
     static void set_signal_disposition(int signum, SignalDisposition disp);
     static void ignore_signal(int signum);
     static void restore_signal_disposition(int signum, const struct sigaction& action);
+    static bool inherited_ignored(int signum);
+    static bool child_ignored(int signum);
 
     static bool interrupt_pending() {
         return s_sigint_received != 0;
@@ -146,9 +151,7 @@ class SignalHandler {
 
    private:
     void signal_unblock_all();
-    static bool inherited_ignored(int signum);
     friend void reset_child_signals();
-    static bool child_ignored(int signum);
     static void observe_signal(int signum);
     static void unobserve_signal(int signum);
     static bool is_signal_observed(int signum);

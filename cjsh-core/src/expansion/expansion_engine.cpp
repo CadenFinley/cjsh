@@ -279,6 +279,7 @@ struct GlobOptions {
     bool dotglob = false;
     bool nocaseglob = false;
     bool globskipdots = true;
+    bool globasciiranges = false;
 };
 
 void globstar_recurse(const ParsedGlobPattern& pattern, size_t index,
@@ -371,7 +372,10 @@ void globstar_recurse(const ParsedGlobPattern& pattern, size_t index,
             return;
         }
         bool component_matches = false;
-        if (component.has_extglob) {
+        const bool use_pattern_matcher =
+            component.has_extglob ||
+            (opts.globasciiranges && component.text.find('[') != std::string::npos);
+        if (use_pattern_matcher) {
             if (opts.nocaseglob) {
                 component_matches = pattern_matcher.matches_pattern(
                     string_utils::to_lower_copy(name), string_utils::to_lower_copy(component.text));
@@ -718,10 +722,19 @@ std::vector<std::string> ExpansionEngine::expand_wildcards(const std::string& pa
         non_posix && shell != nullptr && shell->get_shell_option(ShellOption::Nullglob);
     const bool failglob_enabled =
         non_posix && shell != nullptr && shell->get_shell_option(ShellOption::Failglob);
+    const std::string globignore = non_posix && cjsh_env::shell_variable_is_set("GLOBIGNORE")
+                                       ? cjsh_env::get_shell_variable_value("GLOBIGNORE")
+                                       : std::string{};
+    const bool has_globignore = !globignore.empty();
+    const bool globasciiranges_enabled =
+        non_posix && shell != nullptr && shell->get_shell_option(ShellOption::Globasciiranges);
     const GlobOptions glob_opts{
-        non_posix && shell != nullptr && shell->get_shell_option(ShellOption::Dotglob),
+        has_globignore ||
+            (non_posix && shell != nullptr && shell->get_shell_option(ShellOption::Dotglob)),
         non_posix && shell != nullptr && shell->get_shell_option(ShellOption::Nocaseglob),
-        !non_posix || shell == nullptr || shell->get_shell_option(ShellOption::Globskipdots)};
+        has_globignore || !non_posix || shell == nullptr ||
+            shell->get_shell_option(ShellOption::Globskipdots),
+        globasciiranges_enabled};
 
     auto finish_no_match = [&]() -> std::vector<std::string> {
         if (failglob_enabled) {
@@ -733,6 +746,58 @@ std::vector<std::string> ExpansionEngine::expand_wildcards(const std::string& pa
         return {std::move(unescaped)};
     };
 
+    auto apply_globignore = [&](std::vector<std::string> candidates) -> std::vector<std::string> {
+        if (!has_globignore || candidates.empty()) {
+            return candidates;
+        }
+        std::vector<std::string> ignore_patterns;
+        size_t pos = 0;
+        while (pos <= globignore.size()) {
+            const size_t colon = globignore.find(':', pos);
+            const std::string item = globignore.substr(
+                pos, colon == std::string::npos ? std::string::npos : colon - pos);
+            if (!item.empty()) {
+                ignore_patterns.push_back(glob_opts.nocaseglob ? string_utils::to_lower_copy(item)
+                                                               : item);
+            }
+            if (colon == std::string::npos) {
+                break;
+            }
+            pos = colon + 1;
+        }
+        PatternMatcher matcher;
+        std::vector<std::string> filtered;
+        filtered.reserve(candidates.size());
+        for (auto& candidate : candidates) {
+            std::string_view check_view(candidate);
+            while (check_view.size() > 1 && check_view.back() == '/') {
+                check_view.remove_suffix(1);
+            }
+            const size_t slash = check_view.find_last_of('/');
+            const std::string_view leaf =
+                slash == std::string_view::npos ? check_view : check_view.substr(slash + 1);
+            if (leaf == "." || leaf == "..") {
+                continue;
+            }
+            const std::string probe =
+                glob_opts.nocaseglob ? string_utils::to_lower_copy(candidate) : candidate;
+            bool ignored = false;
+            for (const auto& pat : ignore_patterns) {
+                if (matcher.matches_pattern(probe, pat)) {
+                    ignored = true;
+                    break;
+                }
+            }
+            if (!ignored) {
+                filtered.push_back(std::move(candidate));
+            }
+        }
+        if (filtered.empty()) {
+            return finish_no_match();
+        }
+        return filtered;
+    };
+
     if (globstar_enabled || config::extglob_enabled) {
         ParsedGlobPattern parsed_pattern = parse_glob_pattern(matching_pattern);
         if ((globstar_enabled && parsed_pattern.contains_globstar) ||
@@ -740,7 +805,7 @@ std::vector<std::string> ExpansionEngine::expand_wildcards(const std::string& pa
             std::vector<std::string> globstar_matches =
                 expand_globstar_pattern(parsed_pattern, glob_opts);
             if (!globstar_matches.empty()) {
-                return globstar_matches;
+                return apply_globignore(std::move(globstar_matches));
             }
             return finish_no_match();
         }
@@ -748,13 +813,14 @@ std::vector<std::string> ExpansionEngine::expand_wildcards(const std::string& pa
 
     // libc glob on macOS has no [:class:] and reads ^ as a literal. fnmatch has both, so
     // the component walker matches patterns with brackets or Bash glob shopt options.
-    if (has_bracket || glob_opts.dotglob || glob_opts.nocaseglob || !glob_opts.globskipdots) {
+    if (has_bracket || glob_opts.dotglob || glob_opts.nocaseglob || !glob_opts.globskipdots ||
+        has_globignore) {
         std::vector<std::string> matches =
             expand_globstar_pattern(parse_glob_pattern(matching_pattern), glob_opts);
         if (matches.empty()) {
             return finish_no_match();
         }
-        return matches;
+        return apply_globignore(std::move(matches));
     }
 
     if (pattern.find('\x1f') == std::string::npos) {
@@ -762,7 +828,7 @@ std::vector<std::string> ExpansionEngine::expand_wildcards(const std::string& pa
             if (matches->empty()) {
                 return finish_no_match();
             }
-            return std::move(*matches);
+            return apply_globignore(std::move(*matches));
         }
     }
 

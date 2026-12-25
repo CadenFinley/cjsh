@@ -118,7 +118,6 @@ def main():
     native("startup disables native autocd", 'shopt -p autocd', "shopt -u autocd\n", 1, flags=("+O", "autocd"))
     native("native interactive autocd", 'nested; printf "%s\\n" "${PWD##*/}"', "nested\n", flags=("-i",))
     native("native autocd can be disabled", 'shopt -u autocd; nested; printf "%s\\n" "$?"', "127\n", flags=("-i",))
-    native("moved extglob interface", 'cjshopt extglob on', "", 1)
     native("moved globstar interface", 'set -o globstar', "", 1)
     native("moved huponexit interface", 'set -o huponexit', "", 1)
     for dialect in dialects:
@@ -136,7 +135,6 @@ def main():
         check(dialect + " stdin shares read input", result[:2], (0, "input line\n"))
 
     native("posix dialect flag", "cjshopt dialect status", "posix\n", flags=("--dialect", "posix"))
-    native("removed Bash flag", ":", "", 1, flags=("--bash",))
     bash = ("--dialect", "bash")
     native("Bash dialect flag", "cjshopt dialect status", "bash\n", flags=bash)
     native("Bash dialect assignment", "cjshopt dialect status", "bash\n", flags=("--dialect=bash",))
@@ -187,8 +185,8 @@ def main():
 
     result = run(cjsh, [*bash, "--login"], "cjshopt dialect sh; cjshopt dialect bash; cjshopt dialect status")
     check("only native startup, once", result[:2], (0, "native-startup\nbash\n"))
-    native("Bash identity", 'echo "${BASH-unset} ${BASH_VERSION-unset} ${BASH_VERSINFO-unset}"',
-           "unset unset unset\n", flags=bash)
+    native("Bash identity", 'echo "${BASH-unset} ${BASH_VERSION-unset} ${BASH_VERSINFO[0]-unset}"',
+           "unset unset 5\n", flags=bash)
     native("Bash defaults", "shopt -p autocd extglob expand_aliases huponexit inherit_errexit",
            "shopt -u autocd\nshopt -u extglob\nshopt -u expand_aliases\nshopt -u huponexit\nshopt -u inherit_errexit\n", 1, bash)
     native("Bash cd and dispatch", "cjshopt smart-cd status; cjshopt script-extension-interpreter status",
@@ -360,6 +358,21 @@ def main():
     native("set +o prints reusable options and set -o vi/emacs toggles",
            'set -o vi; set -o emacs; set +o | grep -q "^set -o emacs$" && echo ok',
            "ok\n", flags=("--posix",))
+    native("unset HOME is not synthesized into environment",
+           'env -u HOME "$0" --no-config --posix -c \'printf "%s\\n" "${HOME-UNSET}"\'',
+           "UNSET\n", flags=("--posix",))
+    native("bash mode dash-c sets c flag in dollar-minus",
+           'case $- in *c*) echo has_c;; esac',
+           "has_c\n", flags=bash)
+    native("bash mode readonly assignment aborts semicolon list but not next line",
+           'readonly R=1; R=2; echo bad\necho next',
+           "next\n", flags=bash)
+    native("bash mode failglob aborts semicolon list",
+           'shopt -s failglob; echo *.cjsh_no_such_match 2>/dev/null; echo bad',
+           "", status=1, flags=bash)
+    native("bash mode caller builtin reports stack frame",
+           'inner() { caller 0; }; outer() { inner; }; outer | grep -q "outer" && echo ok',
+           "ok\n", flags=bash)
 
     print(f"CJSH_TEST_COUNTS passed={total - failures} failed={failures} skipped=0")
     return bool(failures)

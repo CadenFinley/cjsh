@@ -33,6 +33,7 @@
 #include <cerrno>
 #include <filesystem>
 #include <fstream>
+#include <ios>
 #include <optional>
 #include <string>
 #include <system_error>
@@ -75,6 +76,21 @@ bool file_has_shebang(const std::filesystem::path& path) {
     return file.gcount() == 2 && prefix[0] == '#' && prefix[1] == '!';
 }
 
+// Bash refuses a file with a NUL byte in its first line, or in its first two lines after "#!".
+bool file_is_binary(const std::string& path) {
+    char sample[80] = {};
+    std::ifstream file(path, std::ios::binary);
+    (void)file.read(sample, sizeof(sample));
+    int lines = sample[0] == '#' && sample[1] == '!' ? 2 : 1;
+    for (std::streamsize i = 0; i < file.gcount() && lines > 0; ++i) {
+        if (sample[i] == '\0') {
+            return true;
+        }
+        lines -= sample[i] == '\n' ? 1 : 0;
+    }
+    return false;
+}
+
 std::string resolve_script_path(const std::string& command, const char* cached_path) {
     if (command.find('/') != std::string::npos) {
         return command;
@@ -88,15 +104,18 @@ std::string resolve_script_path(const std::string& command, const char* cached_p
 }  // namespace
 
 void exec_command_file(const std::vector<std::string>& args, const char* cached_path) {
-    const bool use_cached_path = cached_path != nullptr && cached_path[0] != '\0';
     auto c_args = cjsh_env::build_exec_argv(args);
-    (void)execvp(use_cached_path ? cached_path : args.front().c_str(), c_args.data());
+    auto script_path = resolve_script_path(args.front(), cached_path);
+    if (script_path.empty()) {
+        (void)execvp(args.front().c_str(), c_args.data());
+        return;
+    }
+    // execvp of glibc and macOS starts /bin/sh for a binary file too, so use execv.
+    (void)execv(script_path.c_str(), c_args.data());
     if (errno != ENOEXEC) {
         return;
     }
-
-    auto script_path = resolve_script_path(args.front(), cached_path);
-    if (script_path.empty()) {
+    if (file_is_binary(script_path)) {
         errno = ENOEXEC;
         return;
     }

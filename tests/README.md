@@ -196,6 +196,7 @@ python3 tests/coverage.py
 
 Use the paths to your local checkouts in the configure command.
 The script starts with fresh profiles and runs CTest.
+The coverage test preset skips `build_system_configuration_tests`. Its builds are not instrumented, so it adds no line coverage.
 Open `build/coverage/html/index.html` to find lines the tests missed.
 The CI job saves the same report in the `macos-line-coverage` artifact.
 
@@ -293,6 +294,9 @@ For `sh-options#15`, POSIX mode expects `hu` because cjsh enables `hashall` by d
 
 Run `tests/conformance/update_baseline.sh <build-dir> <oils-dir>` to update only the Bash pass list.
 The `bash.differential` suite returns 77 if `CJSH_BASH_REFERENCE` does not name a GNU Bash 5.3 executable.
+The `bash.recorded` suite compares cjsh with output that Bash 5.3 produced. It does not need Bash.
+To add a case, write a block in `tests/bash/bash_cases.txt`, and then record the file again:
+`python3 tests/bash/test_recorded_cases.py --record "$CJSH_BASH_REFERENCE" tests/bash/bash_cases.txt`.
 The `bash.hooks` suite tests prompt functions and hook arrays without external plugins.
 The other `bash.*` terminal tests run the installed tools in a temporary home directory.
 They check each tool separately and each prompt with zoxide.

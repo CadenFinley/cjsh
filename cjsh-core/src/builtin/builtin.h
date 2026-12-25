@@ -31,6 +31,8 @@
 
 #include <optional>
 #include <string>
+#include <unordered_set>
+#include <utility>
 #include <vector>
 
 class Shell;
@@ -67,10 +69,17 @@ class Built_ins {
     int is_builtin_or_runtime_command(const std::string& cmd) const;
 
     std::vector<std::string> get_builtin_commands() const;
+    bool has_builtin_entry(const std::string& cmd) const;
+    void disable_builtin(const std::string& cmd);
+    void enable_builtin(const std::string& cmd);
+    bool is_builtin_disabled(const std::string& cmd) const;
+    std::vector<std::pair<std::string, bool>> list_builtins_with_status(
+        bool special_only = false) const;
 
    private:
     friend struct BuiltinDispatch;
     std::optional<int> try_builtin_command(const std::vector<std::string>& args);
+    std::unordered_set<std::string> disabled_builtins;
     std::string current_directory;
     std::string previous_directory;
     Shell* shell;

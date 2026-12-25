@@ -84,11 +84,20 @@ def parse(path):
                         if shell in shells.split('/'):
                             buf_key = shell + '_stdout'
                             break
-            elif qual == 'OK' and 'dash' in shells.split('/'):
-                if key == 'stdout-json':
-                    cur['dash_stdout'] = json.loads(val)
-                elif key == 'status':
-                    cur['dash_status'] = int(val)
+                elif key == 'STDOUT' and qual == 'BUG' and 'bash' in shells.split('/'):
+                    buf_key = 'bash_bug_stdout'
+            elif qual == 'OK':
+                shell_list = shells.split('/')
+                if 'dash' in shell_list:
+                    if key == 'stdout-json':
+                        cur['dash_stdout'] = json.loads(val)
+                    elif key == 'status':
+                        cur['dash_status'] = int(val)
+                if 'bash' in shell_list:
+                    if key == 'stdout-json':
+                        cur['bash_stdout'] = json.loads(val)
+                    elif key == 'status':
+                        cur['bash_status'] = int(val)
             elif qual is None:
                 if key in ('stdout', 'stderr'):
                     cur[key] = val + '\n'
@@ -126,9 +135,21 @@ def run_case(sh_label, argv, case, idx, spec, tmp_root, home, path_env):
             expected_stdout = case['dash_stdout']
         elif (spec, case['line']) == ('builtin-vars', 56):
             expected_stdout = case['bash_stdout']
+    if sh_label == 'cjsh_bash':
+        if spec == 'empty-bodies' and case['line'] in (3, 17):
+            expected_stdout = case['bash_stdout']
+            expected_status = case['bash_status']
+        elif (spec, case['line']) == ('arith', 333):
+            expected_status = case['bash_status']
+        elif (spec, case['line']) == ('assign', 147):
+            expected_stdout = case['bash_bug_stdout']
     elif sh_label == 'cjsh_posix':
         if spec == 'empty-bodies' and case['line'] in (3, 17):
             expected_stdout = case['dash_stdout']
+            expected_status = case['dash_status']
+        elif (spec, case['line']) == ('alias', 112):
+            expected_stdout = case['dash_stdout']
+        elif spec == 'func-parsing' and case['line'] in (76, 82):
             expected_status = case['dash_status']
         elif (spec, case['line']) == ('sh-options', 15):
             # cjsh enables hashall by default, including in POSIX mode.

@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import shlex
 import signal
 import subprocess
 import sys
@@ -262,6 +263,17 @@ echo survived
         # yash sig*-p.tst: without job control, an asynchronous list ignores SIGINT and SIGQUIT.
         script = "sh -c 'kill -s INT $$; kill -s QUIT $$; echo survived' &\nwait $!\necho status=$?\n"
         self.assert_result(script, "survived\nstatus=0\n")
+
+    def test_async_list_commands_inherit_ignored_signals(self) -> None:
+        # yash sig*-p.tst: a command in the list also ignores SIGINT and SIGQUIT until the list resets them.
+        # The sh of BusyBox ignores SIGQUIT, so the child is cjsh.
+        child = shlex.quote(self.binary) + " -c 'kill -s {0} $$; echo survived'"
+        for name, status in (("INT", 130), ("QUIT", 131)):
+            for reset, stdout in (("", "survived\nstatus=0\n"),
+                                  (f"trap - {name}; ", f"status={status}\n")):
+                with self.subTest(signal=name, reset=reset):
+                    self.assert_result(f"{{ {reset}{child.format(name)}; }} &\nwait $!\n"
+                                       "echo status=$?\n", stdout)
 
     def test_trap_runs_for_signal_without_own_flag(self) -> None:
         # yash sigurg*-p.tst: the handler recorded SIGURG but never ran its trap.

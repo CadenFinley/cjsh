@@ -199,6 +199,8 @@ std::string find_executable_in_path(const std::string& name);
 // Search the default path of the system, as `command -p` does. PATH and the hash table do not
 // change.
 std::string find_executable_in_default_path(const std::string& name);
+// Search an explicit PATH string without consulting or mutating the global hash cache.
+std::string find_executable_in_path_string(const std::string& name, std::string_view path_value);
 
 // Reuse PATH lookups while the editor redraws. Execution and explicit queries
 // outside this scope always retain their normal filesystem validation.
@@ -222,6 +224,9 @@ std::string resolve_cjsh_executable_path(const std::vector<std::string>& startup
 std::string resolve_cjsh_argv0(const std::vector<std::string>& startup_args = {},
                                const std::string& executable_path = {});
 bool hash_executable(const std::string& name, std::string* resolved_path = nullptr);
+bool set_path_hash_entry(const std::string& name, const std::string& path);
+bool remove_path_hash_entry(const std::string& name);
+std::optional<std::string> get_path_hash_entry(const std::string& name);
 std::vector<PathHashEntry> get_path_hash_entries();
 void reset_path_hash();
 

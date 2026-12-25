@@ -260,6 +260,7 @@ CommandOutput execute_with_stdout_capture_impl(const std::function<int()>& child
         bool child_exited = false;
         bool io_failed = false;
         bool cancellation_requested = false;
+        bool descendants_killed = false;
         bool termination_forwarded = false;
 
         // child exit and pipe EOF are separate events: descendants may still hold
@@ -270,13 +271,21 @@ CommandOutput execute_with_stdout_capture_impl(const std::function<int()>& child
                 signal_substitutions({pid}, signum);
                 termination_forwarded = true;
             }
-            if ((!child_exited && cancellation_callback && cancellation_callback()) ||
+            // Descendants can hold the pipes after the executor exits, so read Ctrl-C until then.
+            if (((!child_exited || !cancellation_requested) && cancellation_callback &&
+                 cancellation_callback()) ||
                 (!cancellation_requested && startup_cancellable &&
                  SignalHandler::startup_interrupted())) {
                 cancellation_requested = true;
                 if (kill(-pid, SIGINT) < 0 && !child_exited) {
                     (void)kill(pid, SIGINT);
                 }
+            }
+            // A descendant can ignore or miss the interrupt and keep the pipes open.
+            // The direct child is not reaped yet, so its group ID is still reserved.
+            if (cancellation_requested && child_exited && private_group && !descendants_killed) {
+                (void)kill(-pid, SIGKILL);
+                descendants_killed = true;
             }
 
             int poll_result =
@@ -417,7 +426,7 @@ pid_t wait_for_child(pid_t pid, int* status) {
     }
     ForegroundWait foreground_wait;
     for (;;) {
-        const pid_t waited = waitpid(pid, status, 0);
+        const pid_t waited = SignalHandler::wait_for_foreground_child(pid, status, 0);
         if (waited >= 0) {
             ForegroundWait::child_finished(*status);
             return waited;

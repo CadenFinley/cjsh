@@ -89,39 +89,53 @@ constexpr size_t to_index(ShellOption option) {
 // keep invocation parsing and builtin option listings on the same names. shopt
 // entries use a separate lookup path from the options accepted by set -o.
 constexpr std::array<ShellOptionDescriptor, static_cast<size_t>(ShellOption::Count)>
-    kShellOptionDescriptors = {{{ShellOption::Errexit, 'e', "errexit"},
-                                {ShellOption::Noclobber, 'C', "noclobber"},
-                                {ShellOption::Nounset, 'u', "nounset"},
-                                {ShellOption::Xtrace, 'x', "xtrace"},
-                                {ShellOption::Verbose, 'v', "verbose"},
-                                {ShellOption::Noexec, 'n', "noexec"},
-                                {ShellOption::Noglob, 'f', "noglob"},
-                                {ShellOption::Globstar, 0, "globstar", true},
-                                {ShellOption::Allexport, 'a', "allexport"},
-                                {ShellOption::Huponexit, 0, "huponexit", true},
-                                {ShellOption::Pipefail, 0, "pipefail"},
-                                {ShellOption::Monitor, 'm', "monitor"},
-                                {ShellOption::Hashall, 'h', "hashall"},
-                                {ShellOption::Notify, 'b', "notify"},
-                                {ShellOption::Ignoreeof, 0, "ignoreeof"},
-                                {ShellOption::Nolog, 0, "nolog"},
-                                {ShellOption::Vi, 0, "vi"},
-                                {ShellOption::Emacs, 0, "emacs"},
-                                {ShellOption::Extglob, 0, "extglob", true},
-                                {ShellOption::ExpandAliases, 0, "expand_aliases", true},
-                                {ShellOption::BraceExpand, 'B', "braceexpand"},
-                                {ShellOption::HistExpand, 'H', "histexpand"},
-                                {ShellOption::Autocd, 0, "autocd", true},
-                                {ShellOption::Errtrace, 'E', "errtrace"},
-                                {ShellOption::Nullglob, 0, "nullglob", true},
-                                {ShellOption::Failglob, 0, "failglob", true},
-                                {ShellOption::Dotglob, 0, "dotglob", true},
-                                {ShellOption::Nocaseglob, 0, "nocaseglob", true},
-                                {ShellOption::Nocasematch, 0, "nocasematch", true},
-                                {ShellOption::Globskipdots, 0, "globskipdots", true},
-                                {ShellOption::InheritErrexit, 0, "inherit_errexit", true, true},
-                                {ShellOption::Promptvars, 0, "promptvars", true, true},
-                                {ShellOption::Checkwinsize, 0, "checkwinsize", true, true}}};
+    kShellOptionDescriptors = {
+        {{ShellOption::Errexit, 'e', "errexit"},
+         {ShellOption::Noclobber, 'C', "noclobber"},
+         {ShellOption::Nounset, 'u', "nounset"},
+         {ShellOption::Xtrace, 'x', "xtrace"},
+         {ShellOption::Verbose, 'v', "verbose"},
+         {ShellOption::Noexec, 'n', "noexec"},
+         {ShellOption::Noglob, 'f', "noglob"},
+         {ShellOption::Globstar, 0, "globstar", true},
+         {ShellOption::Allexport, 'a', "allexport"},
+         {ShellOption::Huponexit, 0, "huponexit", true},
+         {ShellOption::Pipefail, 0, "pipefail"},
+         {ShellOption::Monitor, 'm', "monitor"},
+         {ShellOption::Hashall, 'h', "hashall"},
+         {ShellOption::Notify, 'b', "notify"},
+         {ShellOption::Ignoreeof, 0, "ignoreeof"},
+         {ShellOption::Nolog, 0, "nolog"},
+         {ShellOption::Vi, 0, "vi"},
+         {ShellOption::Emacs, 0, "emacs"},
+         {ShellOption::Extglob, 0, "extglob", true},
+         {ShellOption::ExpandAliases, 0, "expand_aliases", true},
+         {ShellOption::BraceExpand, 'B', "braceexpand"},
+         {ShellOption::HistExpand, 'H', "histexpand"},
+         {ShellOption::Autocd, 0, "autocd", true},
+         {ShellOption::Errtrace, 'E', "errtrace"},
+         {ShellOption::Nullglob, 0, "nullglob", true},
+         {ShellOption::Failglob, 0, "failglob", true},
+         {ShellOption::Dotglob, 0, "dotglob", true},
+         {ShellOption::Nocaseglob, 0, "nocaseglob", true},
+         {ShellOption::Nocasematch, 0, "nocasematch", true},
+         {ShellOption::Globskipdots, 0, "globskipdots", true},
+         {ShellOption::InheritErrexit, 0, "inherit_errexit", true, true},
+         {ShellOption::Promptvars, 0, "promptvars", true, true},
+         {ShellOption::Checkwinsize, 0, "checkwinsize", true, true},
+         {ShellOption::Functrace, 'T', "functrace"},
+         {ShellOption::Physical, 'P', "physical"},
+         {ShellOption::History, 0, "history"},
+         {ShellOption::PatsubReplacement, 0, "patsub_replacement", true, true},
+         {ShellOption::Globasciiranges, 0, "globasciiranges", true, true},
+         {ShellOption::Lastpipe, 0, "lastpipe", true, true},
+         {ShellOption::Cmdhist, 0, "cmdhist", true, true},
+         {ShellOption::Histappend, 0, "histappend", true, true},
+         {ShellOption::InteractiveComments, 0, "interactive_comments", true, true},
+         {ShellOption::Sourcepath, 0, "sourcepath", true, true},
+         {ShellOption::Progcomp, 0, "progcomp", true, true},
+         {ShellOption::AssocExpandOnce, 0, "assoc_expand_once", true, true},
+         {ShellOption::Extdebug, 0, "extdebug", true, true}}};
 
 struct ErrexitSeverityDescriptor {
     ErrorSeverity severity;
@@ -486,7 +500,8 @@ int Shell::execute_prepared_command(cjsh_env::PreparedCommand command) {
             return *status;
         }
     } else if (!command_args.empty() && builtins->is_builtin_or_runtime_command(command_args[0])) {
-        const bool assignments_persist = is_posix_special_builtin(command_args[0]);
+        const bool assignments_persist =
+            !config::is_bash_mode() && is_posix_special_builtin(command_args[0]);
         const bool mirror_process_env = assignments_persist || command_args[0] != "read";
         cjsh_env::TemporaryEnvAssignmentScope assignments(this, env_assignments,
                                                           assignments_persist, mirror_process_env);
@@ -569,7 +584,10 @@ int Shell::execute_script_content(const std::string& content, const std::string&
     const std::string previous_error_source = interpreter->get_error_source();
     interpreter->set_error_source(source_path);
     interpreter->push_source_scope();
+    interpreter->push_call_frame(sourced_file ? "source" : "main", source_path,
+                                 ActiveLineScope::current_line());
     int exit_code = interpreter->execute_source(content, 0, false, false, sourced_file);
+    interpreter->pop_call_frame();
     interpreter->pop_source_scope();
     interpreter->set_error_source(previous_error_source);
 
@@ -1018,18 +1036,28 @@ bool Shell::get_dynamic_shell_option(ShellOption option) const {
          option == ShellOption::Autocd || option == ShellOption::Errtrace ||
          option == ShellOption::Nullglob || option == ShellOption::Failglob ||
          option == ShellOption::Dotglob || option == ShellOption::Nocaseglob ||
-         option == ShellOption::Nocasematch) &&
+         option == ShellOption::Nocasematch || option == ShellOption::PatsubReplacement ||
+         option == ShellOption::Globasciiranges || option == ShellOption::Lastpipe ||
+         option == ShellOption::Extdebug) &&
         config::is_posix_mode()) {
         return false;
     }
     if (!explicit_shell_options[to_index(option)]) {
         switch (option) {
             case ShellOption::Emacs:
+            case ShellOption::History:
+                return config::interactive_mode;
             case ShellOption::Globskipdots:
             case ShellOption::Hashall:
+            case ShellOption::InteractiveComments:
+            case ShellOption::Sourcepath:
                 return true;
             case ShellOption::Promptvars:
             case ShellOption::Checkwinsize:
+            case ShellOption::PatsubReplacement:
+            case ShellOption::Globasciiranges:
+            case ShellOption::Cmdhist:
+            case ShellOption::Progcomp:
                 return config::is_bash_mode();
             case ShellOption::Autocd:
                 return config::shell_dialect() == config::ShellDialect::Cjsh;

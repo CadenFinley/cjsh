@@ -226,6 +226,9 @@ def main():
     extra = {'native': [], 'posix': ['--posix'], 'bash': ['--dialect', 'bash']}[a.dialect]
     shutil.rmtree(a.work, ignore_errors=True)
     os.makedirs(a.work)
+    # On macOS a new file takes the group of its directory, and /tmp belongs to
+    # wheel. Use the effective group so that test -G sees the shell's group.
+    os.chown(a.work, -1, os.getegid())
 
     if a.suite == 'oils':
         baseline = os.path.join(HERE, 'baseline', 'oils-spec-%s-pass.txt' % label)
