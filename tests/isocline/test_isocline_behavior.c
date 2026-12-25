@@ -32,7 +32,11 @@
 #ifndef _DARWIN_C_SOURCE
 #define _DARWIN_C_SOURCE
 #endif
+#ifndef _XOPEN_SOURCE
+#define _XOPEN_SOURCE 700  // posix_openpt, grantpt, unlockpt and ptsname
+#endif
 
+#include <fcntl.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdbool.h>
@@ -2452,6 +2456,56 @@ static bool test_tty_capture_pending_raw_preconditions(void) {
     return true;
 }
 
+static bool open_test_pty(int* primary, int* secondary) {
+    *primary = posix_openpt(O_RDWR | O_NOCTTY);
+    if (*primary < 0 || grantpt(*primary) != 0 || unlockpt(*primary) != 0) {
+        return false;
+    }
+    const char* name = ptsname(*primary);
+    *secondary = (name == NULL ? -1 : open(name, O_RDWR | O_NOCTTY));
+    return *secondary >= 0;
+}
+
+static bool test_term_interactive_matches_whole_term_names(void) {
+    int primary = -1;
+    int secondary = -1;
+    EXPECT_TRUE(open_test_pty(&primary, &secondary), "open a test terminal");
+    term_t* term = term_new(test_allocator(), NULL, true, true, secondary);
+    EXPECT_TRUE(term != NULL, "create a terminal for the test descriptor");
+    const char* saved = getenv("TERM");
+    const size_t saved_size = (saved == NULL ? 0 : strlen(saved) + 1);
+    char* saved_copy = (saved == NULL ? NULL : malloc(saved_size));
+    bool all_match = (saved == NULL || saved_copy != NULL);
+    if (saved_copy != NULL) {
+        memcpy(saved_copy, saved, saved_size);
+    }
+    const struct {
+        const char* value;
+        bool interactive;
+    } cases[] = {
+        {"dumb", false}, {"DUMB", false}, {"emacs", false},   {"cons25", false}, {"", true},
+        {"e", true},     {"um", true},    {"cons25-w", true}, {"xterm", true},
+    };
+    for (size_t i = 0; all_match && i < sizeof(cases) / sizeof(cases[0]); i++) {
+        (void)setenv("TERM", cases[i].value, 1);
+        if (term_is_interactive(term) != cases[i].interactive) {
+            expect_safe_log("TERM=%s gave the wrong interactive result\n", cases[i].value);
+            all_match = false;
+        }
+    }
+    if (saved_copy != NULL) {
+        (void)setenv("TERM", saved_copy, 1);
+        free(saved_copy);
+    } else if (saved == NULL) {
+        (void)unsetenv("TERM");
+    }
+    term_free(term);
+    (void)close(secondary);
+    (void)close(primary);
+    EXPECT_TRUE(all_match, "only whole terminal names should disable editing");
+    return true;
+}
+
 static bool test_escape_skip_charset_sequence_length(void) {
     ssize_t esc_len = 0;
     EXPECT_TRUE(skip_esc("\x1b(B", 3, &esc_len),
@@ -3644,6 +3698,47 @@ static bool test_bbcode_escaped_and_unclosed_tags(void) {
                 "an unclosed style should retain its text and wide character width");
     EXPECT_TRUE(bbcode_column_width(env->bbcode, "[b color=red]x[/b]y") == 2,
                 "closing a nested style should preserve following text");
+    return true;
+}
+
+static bool test_bbcode_close_and_value_parsing(void) {
+    ic_env_t* env = ensure_env();
+    if (env == NULL || env->bbcode == NULL) {
+        return false;
+    }
+    stringbuf_t* output = sbuf_new(env->mem);
+    attrbuf_t* attrs = attrbuf_new(env->mem);
+    EXPECT_TRUE(output != NULL && attrs != NULL, "BBCode output fixtures should be allocated");
+
+    bbcode_append(env->bbcode, "[b][i]x[/b]y", output, attrs);
+    EXPECT_STREQ(sbuf_string(output), "xy", "nested tags should keep their text");
+    const attr_t after_close = attrbuf_attr_at(attrs, 1);
+    EXPECT_TRUE(after_close.x.bold != IC_ON && after_close.x.italic != IC_ON,
+                "closing the outer tag should also close the inner tag");
+
+    sbuf_clear(output);
+    attrbuf_clear(attrs);
+    bbcode_append(env->bbcode, "[bold=OFF]x", output, attrs);
+    EXPECT_TRUE(attrbuf_attr_at(attrs, 0).x.bold != IC_ON,
+                "an uppercase value should not turn bold on");
+
+    sbuf_clear(output);
+    attrbuf_clear(attrs);
+    bbcode_append(env->bbcode, "[bgcolor=Navy]x[/][bgcolor=navy]y", output, attrs);
+    EXPECT_TRUE(attrbuf_attr_at(attrs, 0).x.color == IC_COLOR_NONE,
+                "a background color value should not set the foreground color");
+    EXPECT_TRUE(attrbuf_attr_at(attrs, 1).x.bgcolor == IC_RGB(0x000080) &&
+                    attrbuf_attr_at(attrs, 1).x.color == IC_COLOR_NONE,
+                "a known background color should set only the background color");
+
+    sbuf_clear(output);
+    attrbuf_clear(attrs);
+    bbcode_append(env->bbcode, "[color=#Ab12eF]x", output, attrs);
+    EXPECT_TRUE(attrbuf_attr_at(attrs, 0).x.color == IC_RGB(0xAB12EF),
+                "a mixed-case hex color should parse");
+
+    sbuf_free(output);
+    attrbuf_free(attrs);
     return true;
 }
 
@@ -6434,6 +6529,7 @@ static const test_case_t kTests[] = {
     {"tty_discards_both_pushback_queues", test_tty_discards_both_pushback_queues},
     {"push_raw_input_null_pointer_rejected", test_push_raw_input_null_pointer_rejected},
     {"tty_capture_pending_raw_preconditions", test_tty_capture_pending_raw_preconditions},
+    {"term_interactive_matches_whole_term_names", test_term_interactive_matches_whole_term_names},
     {"escape_skip_charset_sequence_length", test_escape_skip_charset_sequence_length},
     {"typeahead_toggle_lifecycle", test_typeahead_toggle_lifecycle},
     {"typeahead_clear_pending_state", test_typeahead_clear_pending_state},
@@ -6563,6 +6659,7 @@ static const test_case_t kTests[] = {
     {"sbuf_appendf_fills_buffer_exactly", test_sbuf_appendf_fills_buffer_exactly},
     {"stringbuf_navigation_boundaries", test_stringbuf_navigation_boundaries},
     {"bbcode_escaped_and_unclosed_tags", test_bbcode_escaped_and_unclosed_tags},
+    {"bbcode_close_and_value_parsing", test_bbcode_close_and_value_parsing},
     {"bbcode_clipping_padding_and_tag_recovery", test_bbcode_clipping_padding_and_tag_recovery},
     {"stringbuf_empty_and_insert_boundaries", test_stringbuf_empty_and_insert_boundaries},
     {"scanners_stay_within_their_length", test_scanners_stay_within_their_length},
