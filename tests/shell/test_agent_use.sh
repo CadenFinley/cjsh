@@ -393,7 +393,7 @@ class AgentUse(unittest.TestCase):
                 log = script.parent / (name + ".log")
                 status, out, err = self.run_case(args, CJSH_ERROR_LOG=str(log))
                 self.assertEqual((status, out), (0, "start\nend\n"))
-                prefix = {"script": script.name, "source": str(script)}.get(name, "cjsh")
+                prefix = str(script) if name in ("script", "source") else "cjsh"
                 for line, cause in ((3, "ehco: command not found"), (4, "/nope"),
                                     (5, "/nope/file"), (7, "Division by zero")):
                     for diagnostic in (err, log.read_text()):
