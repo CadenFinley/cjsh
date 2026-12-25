@@ -25,7 +25,7 @@
 # SOFTWARE.
 
 name: Compiler cache
-description: Install ccache and restore the cache of this job. The cache step saves the cache when the job ends.
+description: Install ccache, which CMake uses when it is installed, and restore the cache of this job. The cache step saves the cache when the job ends.
 inputs:
   key:
     description: The name of the job and build configuration. Jobs with different compilers or flags need different keys.

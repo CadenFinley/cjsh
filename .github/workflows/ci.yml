@@ -99,11 +99,8 @@ jobs:
         with:
           key: coverage
 
-      # Pass the launcher to this build only. The build system tests run their own CMake builds.
       - name: Configure coverage build
-        run: >-
-          cmake --preset coverage
-          -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+        run: cmake --preset coverage
 
       - name: Build coverage binaries
         run: cmake --build --preset coverage --parallel 4
@@ -394,8 +391,7 @@ jobs:
         run: |
           cmake --preset release-artifact \
             -DCMAKE_OSX_ARCHITECTURES="$OSX_ARCHITECTURES" \
-            -DCMAKE_OSX_DEPLOYMENT_TARGET="$OSX_DEPLOYMENT_TARGET" \
-            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+            -DCMAKE_OSX_DEPLOYMENT_TARGET="$OSX_DEPLOYMENT_TARGET"
 
       - name: Build
         run: cmake --build --preset release-artifact --parallel
