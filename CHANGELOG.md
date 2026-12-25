@@ -233,6 +233,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Keep the saved standard input of a `lastpipe` stage out of child processes. The stage saved it on a low descriptor without close-on-exec, so `exec 4<file` in the stage replaced it and the shell then read from the file.
 - End brace ranges at the limits of the integer type. `{-2147483648..-2147483648}` did not end and used memory without limit. Ranges now accept 64-bit endpoints and steps, and a range whose distance overflows stays literal, as in bash. A letter range with a step such as 256 gives only its first letter. A zero-padded range counts the sign in the width, so `{-01..1}` gives `-01 000 001`.
 - Print the usage of a builtin for `help NAME` in the `bash` dialect without running the builtin. `help exit` exited the shell, and `help cd` tried to change to a directory named `--help`.
+- Write and read the named file for native `history -w FILE`, `history -a FILE`, `history -r FILE`, and `history -n FILE`. They returned 0 and did nothing with FILE. `-w` writes the listed history, `-a` appends the entries of this session that no earlier `-a` wrote, and `-r` and `-n` add the entries of FILE to the editor history.
 
 ## [2.0.3] - 2026-12-09
 

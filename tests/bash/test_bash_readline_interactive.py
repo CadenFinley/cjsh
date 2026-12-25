@@ -345,7 +345,7 @@ def run_interactive_suite(binary: str, home: Path) -> tuple[int, int]:
              "history -w FILE"),
             (b"echo 'echo from_file' > extra; history -r extra; history | sed -n 's/from_f/FROM_F/p'\r",
              b"FROM_File", "history -r FILE"),
-            (b"history -a saved; echo st$?\r", b"st1", "history -a FILE"),
+            (b"history -a added; sed -n 's/^echo hist_a/AD&/p' added\r", b"ADecho hist_a", "history -a FILE"),
             (b"history -s gone1; history -s gone2; history -d -2--1;"
              b" history | grep -c '  gone' | sed 's/^/left/'\r", b"left0", "history -d with a range"),
             (b"read -e -i text v; echo st$?\r", b"st1", "read with initial text"),

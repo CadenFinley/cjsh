@@ -227,6 +227,9 @@ class HistoryFileSizeTests(unittest.TestCase):
         # The editor holds 50 entries. This command must not reduce the file to them.
         session.run_command(b'history -w "$HISTFILE"')
         self.assertTrue(self.history.read_text().startswith(self.original))
+        # The editor saved each entry before, so this command must not add it again.
+        session.run_command(b'history -a "$HISTFILE"')
+        self.assertEqual(self.history.read_text().count("\necho three\n"), 1)
         self.end(session)
 
     def test_concurrent_sessions_and_another_shell(self) -> None:

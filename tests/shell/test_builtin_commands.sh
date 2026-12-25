@@ -337,6 +337,30 @@ else
 fi
 rm -rf "$FC_TEST_DIR"
 
+# Native history -w FILE writes the listed history, and history -a FILE appends only
+# the entries that this session added since the last -a. The saved history stays.
+HIST_DIR=$(mktemp -d "${TMPDIR:-/tmp}/cjsh-history-file.XXXXXX")
+mkdir "$HIST_DIR/home"
+printf 'old one\nold two\n' >"$HIST_DIR/saved"
+if OUT=$(HOME="$HIST_DIR/home" CJSH_HISTORY_FILE="$HIST_DIR/saved" "$CJSH_PATH" --no-config -c \
+    'history -w "$1/w" && history -s new entry && history -a "$1/a" && history -a "$1/a" &&
+     history -s second && history -a "$1/a" && history -a && history -w' cjsh "$HIST_DIR" 2>&1) &&
+    [ -z "$OUT" ] && [ "$(cat "$HIST_DIR/w")" = "$(printf 'old one\nold two')" ] &&
+    [ "$(cat "$HIST_DIR/a")" = "$(printf 'new entry\nsecond')" ] &&
+    [ "$(cat "$HIST_DIR/saved")" = "$(printf 'old one\nold two')" ]; then
+    pass_test "history -w FILE and history -a FILE write the history"
+else
+    fail_test "history -w/-a FILE (out='$OUT', w='$(cat "$HIST_DIR/w" 2>&1)', a='$(cat "$HIST_DIR/a" 2>&1)')"
+fi
+OUT=$(HOME="$HIST_DIR/home" CJSH_HISTORY_FILE="$HIST_DIR/saved" "$CJSH_PATH" --no-config -c \
+    'history -w "$1/missing/w"' cjsh "$HIST_DIR" 2>&1)
+if [ "$?" -eq 1 ] && printf '%s' "$OUT" | grep -q "cannot write history file"; then
+    pass_test "history -w reports a file that it cannot write"
+else
+    fail_test "history -w to a missing directory (got '$OUT')"
+fi
+rm -rf "$HIST_DIR"
+
 OUT=$("$CJSH_PATH" -c "help" 2>/dev/null)
 if [ -z "$OUT" ]; then
     fail_test "help command should return help text"

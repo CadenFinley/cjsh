@@ -74,6 +74,7 @@
 #include "exit_command.h"
 #include "external_sub_completions.h"
 #include "grammar_rules.h"
+#include "history_command.h"
 #include "interpreter.h"
 #include "interpreter_utils.h"
 #include "job_control.h"
@@ -251,6 +252,7 @@ CommandProcessResult process_command_line(const std::string& command) {
                         {"ms", "0"},
                         {"cwd", command_directory.c_str()},
                     };
+                    history_command_record_entry(expanded_command);
                     ic_history_add_with_metadata(expanded_command.c_str(), metadata,
                                                  sizeof(metadata) / sizeof(metadata[0]));
                 }
@@ -310,6 +312,7 @@ CommandProcessResult process_command_line(const std::string& command) {
             {"ms", elapsed_ms_str.c_str()},
             {"cwd", command_directory.c_str()},
         };
+        history_command_record_entry(expanded_command);
         ic_history_add_with_metadata(expanded_command.c_str(), metadata,
                                      sizeof(metadata) / sizeof(metadata[0]));
     }
