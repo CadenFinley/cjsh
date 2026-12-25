@@ -198,6 +198,9 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Report a failed write of a builtin and return status 1, as in Bash. `umask` with a closed stdout returned 0.
 - Wait for the consumer of an unused `>(...)` that starts slowly. The shell stopped it after 250 ms, and its output was lost.
 - Prevent a hang of `>(...)` on macOS when the system does not report the end of a FIFO to its reader.
+- Keep a process substitution of `exec` running, as in Bash. `exec > >(tee log)` hung, and `exec 3< <(command)` gave no data.
+- Connect `<(...)`, and `>(...)` after a redirection operator, with a pipe and a `/dev/fd` path, as Bash does. On macOS, a FIFO could lose its end, and the command then waited forever. A program that closes inherited descriptors, such as `sudo`, cannot open the path.
+- Open two process substitutions for one compound command without an `Interrupted system call` error.
 - Accept only ASCII letters, digits, and underscores in a variable name. In a UTF-8 locale, `export` accepted a name that contains a byte such as `\351`, but an assignment rejected it.
 - Reject a number that has trailing text in `SHLVL`, `OPTIND`, `CJSH_POINT`, and the `cjsh-widget` cursor position. A value such as `5x` was read as `5`.
 - Stop marking every word with a `/` as a missing path. Branch names, URLs, `sed` expressions, output files, and partly typed paths now keep the default style. The `path-not-exists` style now applies only to the arguments of `cd`, `pushd`, `source`, and `.`, and to the target of a `<` redirection.

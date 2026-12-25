@@ -95,10 +95,18 @@ while IFS='~' read -r script expected_status; do
         fail_test "$script returned $SUB_STATUS with output '$OUT' and errors '$(cat "$PROCESS_TMP/error")'"
     fi
 done <<'EOF'
-echo unexpected <(echo hidden)~71
-/bin/cat <(echo hidden)~71
-true | cat <(echo hidden)~1
+echo unexpected >(echo hidden)~71
+/bin/echo unexpected >(echo hidden)~71
+true | echo unexpected >(echo hidden)~1
 EOF
+
+if OUT=$(TMPDIR="$PROCESS_TMP/missing" "$CJSH_PATH" --no-config -c \
+    'cat <(echo hello); echo there > >(cat)' 2>&1) && [ "$OUT" = "hello
+there" ]; then
+    pass_test "pipes of process substitutions need no temporary storage"
+else
+    fail_test "process substitutions without temporary storage produced '$OUT'"
+fi
 
 while IFS='~' read -r limit script expected_status diagnostic; do
     if [ -n "$limit" ]; then
@@ -122,7 +130,7 @@ while IFS='~' read -r limit script expected_status diagnostic; do
 done <<'EOF'
 3~coproc /bin/true~1~failed to create pipes
 3~printf unexpected | cat~71~failed to create pipe
-3~/bin/cat > >(printf unexpected)~71~failed to create process-substitution readiness pipe
+3~/bin/cat > >(printf unexpected)~71~failed to create pipe for process substitution
 3~cat <<< unexpected~1~Cannot redirect here string
 ~printf unexpected >&2147483647~71~file descriptor is too large
 EOF

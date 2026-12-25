@@ -28,14 +28,17 @@
 
 #include "script_dispatch.h"
 
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <cerrno>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <ios>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -101,6 +104,36 @@ std::string resolve_script_path(const std::string& command, const char* cached_p
     return cjsh_filesystem::resolve_executable_for_execution(command);
 }
 
+// execvp calls execve for each PATH entry, and a failed execve can take
+// milliseconds on macOS. Return true only when execvp must fail with ENOENT:
+// PATH is set and no PATH entry holds the name.
+bool path_has_no_entry_for(const std::string& name) {
+    const char* path = std::getenv("PATH");
+    if (path == nullptr || name.empty() || name.find('/') != std::string::npos) {
+        return false;
+    }
+    std::string_view rest(path);
+    std::string candidate;
+    while (true) {
+        const size_t colon = rest.find(':');
+        // execvp reads an empty PATH entry as the current directory.
+        candidate.assign(rest.substr(0, colon));
+        if (!candidate.empty()) {
+            candidate.push_back('/');
+        }
+        candidate.append(name);
+        struct stat st{};
+        // Other errors, such as ENOTDIR or EACCES, can change the errno of execvp.
+        if (::stat(candidate.c_str(), &st) == 0 || errno != ENOENT) {
+            return false;
+        }
+        if (colon == std::string_view::npos) {
+            return true;
+        }
+        rest.remove_prefix(colon + 1);
+    }
+}
+
 }  // namespace
 
 void exec_command_file(const std::vector<std::string>& args, const char* cached_path,
@@ -113,7 +146,11 @@ void exec_command_file(const std::vector<std::string>& args, const char* cached_
     }
     auto script_path = resolve_script_path(args.front(), cached_path);
     if (script_path.empty()) {
-        (void)execvp(args.front().c_str(), c_args.data());
+        if (path_has_no_entry_for(args.front())) {
+            errno = ENOENT;
+        } else {
+            (void)execvp(args.front().c_str(), c_args.data());
+        }
         return;
     }
     // execvp of glibc and macOS starts /bin/sh for a binary file too, so use execv.

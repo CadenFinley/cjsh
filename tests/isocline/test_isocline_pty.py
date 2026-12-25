@@ -34,6 +34,7 @@ import signal
 import struct
 import subprocess
 import sys
+import tempfile
 import termios
 import time
 import fcntl
@@ -1504,6 +1505,7 @@ def run_resize_case(
     cursor_reports_sent = 0
     last_output_at = time.monotonic()
     action_output_start = 0
+    check_error = None
 
     def normalized_output(start: int = 0) -> str:
         text = output[start:].decode("utf-8", errors="replace")
@@ -1549,7 +1551,16 @@ def run_resize_case(
                     os.write(fd, keys)
                     last_output_at = time.monotonic()
                 elif action == "check":
-                    value(output.decode("utf-8", errors="replace"))
+                    # A loaded host can be quiet before it draws the result. Check
+                    # again each time new output settles, until the time limit.
+                    if check_error is not None and time.monotonic() - last_output_at < 0.05:
+                        break
+                    try:
+                        value(output.decode("utf-8", errors="replace"))
+                    except AssertionError as error:
+                        check_error = error
+                        break
+                    check_error = None
                 elif action == "resize":
                     action_output_start = len(output)
                     if isinstance(value, tuple):
@@ -1613,6 +1624,8 @@ def run_resize_case(
         except OSError:
             pass
 
+    if check_error is not None:
+        raise check_error
     normalized = normalized_output()
     if not prompt_seen:
         missing = "initial prompt"
@@ -1722,12 +1735,16 @@ def assert_menu_viewports(binary: str) -> None:
         # other test workers delay the driver. Observe the expected viewport
         # before allowing the footer/cursor output to settle.
         actions += [("wait_until", viewport_ready), ("idle", 0.1)]
+        # A burst of 119 keys redraws a large menu once per key. On a loaded
+        # host that takes longer than the default limit of 8 s. The limit
+        # matters only when a check fails.
         output = observe_resize_case(
             binary,
             scenario,
             actions,
             initial_rows=rows,
             initial_cols=cols,
+            timeout_s=30.0,
         )
         render = normalize_terminal_output(output).rsplit(marker, 1)[-1]
         entries = [int(value) for value in re.findall(r"^[ →>]+entry(\d{3})", render, re.M)]
@@ -1856,6 +1873,22 @@ def assert_wrapped_menu_with_region_marking(binary: str) -> None:
     footer = [line for line in lines if line.startswith("(tab:")]
     assert len(footer) == 1 and footer[0].endswith(("esc:hid←", "esc:hid↵")), lines
     assert lines[lines.index(footer[0]) + 1] == "e)", lines
+
+
+def assert_check_waits_for_slow_redraw() -> None:
+    def check(output: str) -> None:
+        assert "drawn" in output, output
+
+    with tempfile.TemporaryDirectory() as directory:
+        slow = os.path.join(directory, "slow")
+        with open(slow, "w", encoding="utf-8") as script:
+            script.write("#!/bin/sh\nprintf 'pty> '\nread -r line\nsleep 0.5\necho drawn\nsleep 5\n")
+        os.chmod(slow, 0o700)
+        run_resize_case(
+            slow, "slow_redraw",
+            [("send", b"x\r"), ("idle", 0.05), ("check", check)],
+            return_after_actions=True,
+        )
 
 
 def assert_menu_dismissal(binary: str) -> None:
@@ -2763,6 +2796,7 @@ def _part_1(binary: str) -> None:
 def _part_2(binary: str) -> None:
     assert_menu_footer_toggle(binary)
     assert_wrapped_menu_with_region_marking(binary)
+    assert_check_waits_for_slow_redraw()
     assert_menu_dismissal(binary)
     assert_bound_editor_actions(binary)
     assert_contextual_completion_menu(binary)

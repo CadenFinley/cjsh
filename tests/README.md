@@ -58,8 +58,10 @@ utilities, not additional CTest suites. Use their `--help` output for options;
 performance comparisons need controlled, otherwise-idle environments.
 Run `python3 tests/time_startup_binaries.py --external` to measure elapsed time from launch to the first prompt input marker.
 The timer sends `exit 42` at the marker and checks the exit status.
-`time_test_binaries.py` also tests shed when it finds `shed` on `PATH`.
+`time_test_binaries.py` tests the built cjsh in the `cjsh`, `posix`, and `bash` dialects.
+It also tests shed when it finds `shed` on `PATH`.
 The `vampire_numbers` workload uses CJsh, Bash 4 or later, Zsh, and OSH to find vampire numbers up to 125460.
+It skips the cjsh `posix` dialect because that dialect rejects `[[` conditionals.
 
 ## Unit tests and function timings
 

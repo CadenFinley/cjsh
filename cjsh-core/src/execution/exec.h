@@ -173,6 +173,7 @@ CommandOutput execute_with_stdout_capture(const std::function<int()>& child_exec
 // End this process when it is a capture child whose parent shell is gone. A killed
 // parent cannot read the output, so the child must not run on. Call at safe points.
 void exit_if_capture_parent_gone();
+bool is_capture_child();
 
 // Wait for a child of a foreground command. Retry after a signal, but return -1 with
 // errno EINTR when an untrapped signal ends the shell.

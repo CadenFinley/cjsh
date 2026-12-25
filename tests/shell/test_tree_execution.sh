@@ -1500,6 +1500,30 @@ else
     printf 'FAIL: a consumer that missed the end of its input produced <%s>\n' "$actual"
     FAILED=$((FAILED + 1))
 fi
+check_tree "exec keeps an output substitution running" "P:out" \
+    'exec > >(sed "s/^/P:/"); echo out' native
+check_tree "an output substitution of exec outlives its shell" "P:out" \
+    'exec > >(sleep 0.1; sed "s/^/P:/"); echo out' native
+check_tree "a consumer ends when the script closes its descriptor" "z
+closed" \
+    'exec 4> >(cat; echo closed); echo z >&4; exec 4>&-; sleep 0.3' native
+check_tree "exec keeps an input substitution readable" "12" \
+    'exec 3< <(printf "1\n2\n"); read a <&3; read b <&3; echo $a$b' native
+check_tree "exec does not stop a slow input substitution" "slow" \
+    'exec 3< <(sleep 0.3; echo slow); cat <&3' native
+check_tree "a compound command reads two substitution arguments" "1x
+2y" \
+    'f() { while read a; do read b <&3; echo $a$b; done < "$1" 3< "$2"; }; f <(printf "1\n2\n") <(printf "x\ny\n")' native
+check_tree "a function passes a substitution to its commands" "deep" \
+    'f() { sh -c '"'"'cat "$1"'"'"' _ "$1"; }; f <(echo deep)' native
+check_tree "a background process does not delay an unused consumer" "eof
+done" \
+    'sh -c "sleep 3 >/dev/null 2>&1 &" _ >(read x; echo eof); test $SECONDS -lt 2 && echo done' native
+# Only the command that uses a substitution inherits its descriptor.
+check_tree "other pipeline stages do not inherit a substitution descriptor" "x same" \
+    'n=$(ls /dev/fd | wc -l); m=$(cat <(echo x) | { cat >&2; ls /dev/fd | wc -l; } 2>/dev/null); [ $n -eq $m ] && echo x same || echo "$n $m"' native
+check_tree "an input substitution uses a pipe" "pipe" \
+    'f() { case $1 in /dev/fd/*) [ -p "$1" ] && echo pipe ;; *) echo "$1" ;; esac; }; f <(:)' native
 check_tree "an opened process-substitution consumer can finish later" "finished" \
     'printf data > >(cat >/dev/null; exec 0<&-; sleep 0.5; echo finished)' native
 check_tree "an unused output substitution connects to its first reader" "finished" \
@@ -1556,7 +1580,7 @@ esac
 actual=$("$CJSH_PATH" --no-config -c 'printf "%s\\n" <(printf x)<(printf y)' 2>&1)
 case $actual in
     *'<(printf'*) FAILED=$((FAILED + 1)) ;;
-    *fifo_0*fifo_1*) PASSED=$((PASSED + 1)) ;;
+    /dev/fd/*/dev/fd/*) PASSED=$((PASSED + 1)) ;;
     *)
         printf 'FAIL: multiple substitutions in one argument: <%s>\n' "$actual"
         FAILED=$((FAILED + 1))

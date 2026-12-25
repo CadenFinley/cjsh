@@ -348,6 +348,9 @@ if(Python3_Interpreter_FOUND)
     cjsh_add_test(NAME shell_dialect_tests
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/core/test_shell_dialect.py"
                 $<TARGET_FILE:cjsh>)
+    cjsh_add_test(NAME time_test_dialect_tests
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/core/test_time_test_binaries.py"
+                $<TARGET_FILE:cjsh>)
     foreach(category core expansion errors restrictions builtins invocation)
         cjsh_add_test(NAME posix.${category}
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/posix/test_posix_mode.py"
