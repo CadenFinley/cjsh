@@ -33,6 +33,8 @@ else
 fi
 
 echo "Test: advanced builtin commands..."
+TEST_TMPDIR=$(mktemp -d "${TMPDIR:-/tmp}/cjsh-adv-builtins.XXXXXX")
+trap 'rm -rf "$TEST_TMPDIR"' EXIT INT TERM
 
 TESTS_PASSED=0
 TESTS_FAILED=0
@@ -48,15 +50,15 @@ fail_test() {
 }
 
 echo "Testing type builtin..."
-"$CJSH_PATH" -c "type echo" >/tmp/type_test.out 2>&1
-if [ $? -eq 0 ] && grep -q "echo" /tmp/type_test.out; then
+"$CJSH_PATH" -c "type echo" >"$TEST_TMPDIR/type_test.out" 2>&1
+if [ $? -eq 0 ] && grep -q "echo" "$TEST_TMPDIR/type_test.out"; then
     pass_test "type builtin command"
 else
     fail_test "type builtin command"
 fi
 
 echo "Testing getopts builtin..."
-cat > /tmp/getopts_test.sh << 'EOF'
+cat > "$TEST_TMPDIR/getopts_test.sh" << 'EOF'
 #!/bin/sh
 while getopts "ab:c" opt; do
     case $opt in
@@ -68,18 +70,12 @@ while getopts "ab:c" opt; do
 done
 EOF
 
-echo "input" | "$CJSH_PATH" -c "read -p 'Enter: ' var; echo \$var" >/tmp/read_prompt_test.out 2>&1
+echo "input" | "$CJSH_PATH" -c "read -p 'Enter: ' var; echo \$var" >"$TEST_TMPDIR/read_prompt_test.out" 2>&1
 if [ $? -eq 0 ]; then
     pass_test "read builtin with prompt"
 else
     fail_test "read builtin with prompt"
 fi
-
-rm -f /tmp/readonly_test.out /tmp/umask_test.out /tmp/umask_set_test.out /tmp/times_test.out
-rm -f /tmp/type_test.out /tmp/type_external_test.out /tmp/hash_test.out /tmp/hash_clear_test.out
-rm -f /tmp/getopts_test.sh /tmp/getopts_result.out /tmp/test_builtin.out /tmp/bracket_test.out
-rm -f /tmp/string_test.out /tmp/read_test.out /tmp/read_prompt_test.out /tmp/version_test.out
-rm -f /tmp/help_test.out /tmp/help_echo_test.out
 
 echo ""
 echo "Advanced Builtin Tests Summary:"

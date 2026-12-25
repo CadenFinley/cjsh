@@ -91,7 +91,8 @@ file(GLOB CJSH_SHELL_TEST_SCRIPTS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}
 foreach(test_script IN LISTS CJSH_SHELL_TEST_SCRIPTS)
     get_filename_component(test_name "${test_script}" NAME_WE)
     set(test_work_dir "${CMAKE_CURRENT_BINARY_DIR}/shell/${test_name}")
-    file(MAKE_DIRECTORY "${test_work_dir}")
+    set(test_tmp_dir "${test_work_dir}/tmp")
+    file(MAKE_DIRECTORY "${test_tmp_dir}")
     cjsh_add_test(
         NAME "shell.${test_name}"
         COMMAND sh "${test_script}" $<TARGET_FILE:cjsh>
@@ -101,14 +102,13 @@ foreach(test_script IN LISTS CJSH_SHELL_TEST_SCRIPTS)
         PROPERTIES
             LABELS "shell"
             WORKING_DIRECTORY "${test_work_dir}"
-            ENVIRONMENT "CJSH=$<TARGET_FILE:cjsh>;CJSH_PATH=$<TARGET_FILE:cjsh>;SHELL_TO_TEST=$<TARGET_FILE:cjsh>"
+            ENVIRONMENT "CJSH=$<TARGET_FILE:cjsh>;CJSH_PATH=$<TARGET_FILE:cjsh>;SHELL_TO_TEST=$<TARGET_FILE:cjsh>;TMPDIR=${test_tmp_dir}"
     )
 
-    # Timing checks need an idle runner. Process-count checks observe all system
-    # processes.
-    if(test_name MATCHES "performance"
-       OR test_name MATCHES "^test_(sigchld_handling|zombie_processes|zombie_edge_cases)$")
+    # Timing checks need an idle runner.
+    if(test_name MATCHES "performance")
         set_tests_properties("shell.${test_name}" PROPERTIES RUN_SERIAL TRUE)
+        set_property(TEST "shell.${test_name}" APPEND PROPERTY LABELS "timing")
     endif()
 endforeach()
 
@@ -131,12 +131,6 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         "CJSH_TEST_SANITIZERS=$<OR:$<CONFIG:Debug>,$<BOOL:${CJSH_ENABLE_UBSAN}>>"
     )
 endif()
-
-# These legacy suites both write and remove /tmp/exit_code_test.out.
-set_tests_properties(
-    shell.test_edge_cases shell.test_security_validation
-    PROPERTIES RESOURCE_LOCK "shell_exit_code_test_output"
-)
 
 add_executable(isocline_behavior_tests "${CMAKE_CURRENT_SOURCE_DIR}/isocline/test_isocline_behavior.c")
 target_link_libraries(isocline_behavior_tests PRIVATE cjsh_isocline)
@@ -270,6 +264,12 @@ set_tests_properties(
     variable_lookup_tests
     PROPERTIES RUN_SERIAL TRUE
 )
+foreach(_timing_suite IN ITEMS
+        syntax_parser_tests validation_token_tests pattern_endpoint_tests
+        arithmetic_expansion_tests builtin_option_tests parameter_expansion_tests
+        utility_function_tests variable_lookup_tests)
+    set_property(TEST "${_timing_suite}" APPEND PROPERTY LABELS "timing")
+endforeach()
 
 cjsh_add_test(
     NAME parser_multiline_acceptance_tests
@@ -310,7 +310,12 @@ if(Python3_Interpreter_FOUND)
         NAME release_version_tests
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tooling/test_release_version.py"
     )
-    set_tests_properties(ci_workflow_tests lint_tooling_tests release_notice_tests release_version_tests
+    cjsh_add_test(
+        NAME shell_isolation_tests
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tooling/test_shell_isolation.py"
+    )
+    set_tests_properties(ci_workflow_tests lint_tooling_tests release_notice_tests
+                         release_version_tests shell_isolation_tests
                          PROPERTIES LABELS "tooling")
 
     cjsh_add_test(NAME bash.differential
@@ -484,6 +489,7 @@ if(Python3_Interpreter_FOUND)
         # Timing checks need an idle runner. Sanitizer builds check only process counts.
         set_tests_properties(completion_latency_tests PROPERTIES
             RUN_SERIAL TRUE
+            LABELS "timing"
             ENVIRONMENT "CJSH_TEST_SANITIZERS=$<OR:$<CONFIG:Debug>,$<BOOL:${CJSH_ENABLE_UBSAN}>>"
         )
         cjsh_add_test(
