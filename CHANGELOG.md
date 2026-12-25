@@ -47,6 +47,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ### Changed
 
+- Compile through `ccache` when it is installed. Worktrees of the same commit share cache entries. Set `CJSH_USE_CCACHE=OFF` to compile without it.
 - Apply an ad hoc signature to every architecture in macOS builds of `cjsh`, including the Intel slice of Universal2.
 - Reduce interactive startup, Enter submission, history navigation, and fuzzy search latency with single-read history parsing, arena storage, zero-copy snapshots, and safe append-or-rewrite persistence.
 - Reuse Isocline's in-memory history cache and a flat `PATH` executable index to reduce first-keystroke latency during interactive editing.

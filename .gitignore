@@ -47,6 +47,7 @@ nob
 nob.old
 CMakeCache.txt
 CMakeFiles/
+CMakeUserPresets.json
 cmake_install.cmake
 Makefile
 .codegraph/

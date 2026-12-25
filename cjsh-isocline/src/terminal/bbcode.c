@@ -518,7 +518,7 @@ static bool attr_update_with_styles(tag_t* tag, const char* attr_name, const cha
             return true;
         }
     }
-    // check builtin styles; todo: binary search?
+    // check builtin styles
     for (const style_t* style = builtin_styles; style->name != NULL; style++) {
         if (strcmp(style->name, attr_name) == 0) {
             tag->attr = attr_update_with(tag->attr, style->attr);
@@ -816,7 +816,7 @@ static void bbcode_restrict_width(ssize_t start, width_t width, stringbuf_t* out
                                           : (width.align == IC_ALIGN_RIGHT ? 0 : diff - pad_left));
         if (width.fill != 0 && pad_left > 0) {
             const attr_t attr = attrbuf_attr_at(attr_out, start);
-            for (ssize_t i = 0; i < pad_left; i++) {  // todo: optimize
+            for (ssize_t i = 0; i < pad_left; i++) {
                 (void)sbuf_insert_char_at(out, width.fill, start);
             }
             attrbuf_insert_at(attr_out, start, pad_left, attr);
@@ -826,7 +826,7 @@ static void bbcode_restrict_width(ssize_t start, width_t width, stringbuf_t* out
             char buf[2];
             buf[0] = width.fill;
             buf[1] = 0;
-            for (ssize_t i = 0; i < pad_right; i++) {  // todo: optimize
+            for (ssize_t i = 0; i < pad_right; i++) {
                 (void)attrbuf_append_n(out, attr_out, buf, 1, attr);
             }
         }

@@ -1358,6 +1358,18 @@ check_tree "an early process-substitution reader closes its producer" "xdone" \
     'head -c 1 <(while :; do printf xxxxxxxxxx; done); printf done' native
 check_tree "unused output substitutions send EOF to their consumers" "2000" \
     'i=0; while [ "$i" -lt 2000 ]; do : >(read line; printf x >> "$HOME/after-eof"); i=$((i+1)); done; wc -c < "$HOME/after-eof" | tr -d " "' native
+# macOS can lose the end-of-file of a FIFO. The second open waits for a new writer, as a
+# consumer does after such a loss, so it ends only when the shell supplies the end again.
+mkdir -p "$work/procsub-eof"
+actual=$(TMPDIR="$work/procsub-eof" CJSH_TEST_COMMAND_TIMEOUT=20 "$CJSH_PATH" --no-config -c \
+    ': >(read line; for fifo in "$TMPDIR"/cjsh_procsub_*/fifo_0; do read line < "$fifo"; done; echo woke); echo done' 2>&1)
+if [ "$actual" = "woke
+done" ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: a consumer that missed the end of its input produced <%s>\n' "$actual"
+    FAILED=$((FAILED + 1))
+fi
 check_tree "an opened process-substitution consumer can finish later" "finished" \
     'printf data > >(cat >/dev/null; exec 0<&-; sleep 0.5; echo finished)' native
 check_tree "an unused output substitution connects to its first reader" "finished" \

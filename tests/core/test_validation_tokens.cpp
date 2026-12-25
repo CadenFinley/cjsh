@@ -32,6 +32,7 @@
 #include <locale>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -62,7 +63,7 @@ bool syntax_accepts(const std::string& source) {
 }
 
 using shell_validation::internal::source_lines;
-using test_support::fastest_run;
+using test_support::paired_growth;
 
 bool expect(bool condition, const char* message) {
     if (!condition) {
@@ -609,11 +610,8 @@ bool test_lexer_quotes() {
         return line;
     };
     const auto grows_linearly = [&](const char* item, auto&& validate) {
-        const std::string small = line_of(item, 750);
-        const std::string large = line_of(item, 3000);
-        const double small_seconds = fastest_run([&] { (void)validate(small); });
-        const double large_seconds = fastest_run([&] { (void)validate(large); });
-        return large_seconds < 8 * small_seconds;
+        return paired_growth(line_of(item, 750), line_of(item, 3000),
+                             [&](std::string_view line) { (void)validate(std::string(line)); }) < 8;
     };
     ok = expect(grows_linearly(" \\$(a",
                                [&](const std::string& line) {

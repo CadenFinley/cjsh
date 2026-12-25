@@ -181,6 +181,14 @@ class LintTests(unittest.TestCase):
         self.assertIn("--Werror", tasks[0][1])
         self.assertIn("--dry-run", tasks[0][1])
 
+    def test_deferral_marker_fails_when_tools_pass(self):
+        with patch.object(lint.shutil, "which", return_value="/fake/tool"), \
+                patch.object(lint, "run_checks", return_value=True):
+            self.assertEqual(self.run_main(), 0)
+            for marker in ("// todo: later", "/* TODO later */", "// shortcut: one level"):
+                self.make_file("tests/deferred.cpp", f"int deferred;  {marker}\n")
+                self.assertEqual(self.run_main("--format-only"), 1, marker)
+
     def test_both_checks_run_and_any_failure_fails(self):
         with patch.object(lint.shutil, "which", return_value="/fake/tool"), \
                 patch.object(lint, "run_checks", side_effect=[False, True]) as checks:
