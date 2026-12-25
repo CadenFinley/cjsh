@@ -37,7 +37,6 @@
 #include "shell_env.h"
 #include "signal_handler.h"
 #include "string_utils.h"
-#include "suggestion_utils.h"
 #include "wait_status_utils.h"
 
 #include <sys/select.h>
@@ -480,7 +479,7 @@ namespace job_utils {
 ExitErrorResult make_exit_error_result(const std::string& command, int exit_code,
                                        const std::string& success_message,
                                        const std::string& failure_prefix) {
-    ExitErrorResult result{ErrorType::RUNTIME_ERROR, success_message, {}};
+    ExitErrorResult result{ErrorType::RUNTIME_ERROR, success_message};
     if (exit_code == 0) {
         return result;
     }
@@ -488,8 +487,9 @@ ExitErrorResult make_exit_error_result(const std::string& command, int exit_code
     if (exit_code == 127) {
         if (!cjsh_filesystem::command_exists(command)) {
             result.type = ErrorType::COMMAND_NOT_FOUND;
+            // The child printed the diagnostic and its suggestions. A missing command
+            // with no message counts as reported, so the parent needs no suggestions.
             result.message.clear();
-            result.suggestions = suggestion_utils::generate_command_suggestions_if_enabled(command);
             return result;
         }
     } else if (exit_code == 126) {

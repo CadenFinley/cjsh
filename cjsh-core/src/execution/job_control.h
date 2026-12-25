@@ -128,7 +128,6 @@ namespace job_utils {
 struct ExitErrorResult {
     ErrorType type;
     std::string message;
-    std::vector<std::string> suggestions;
 };
 
 ExitErrorResult make_exit_error_result(const std::string& command, int exit_code,

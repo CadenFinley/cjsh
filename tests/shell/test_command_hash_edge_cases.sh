@@ -212,6 +212,41 @@ else
     fail_test "hash -r cache clearing (status=$STATUS, out='$OUT')"
 fi
 
+# A failed PATH search must keep the status and message of execvp. The shell skips
+# execvp only when no PATH entry holds the name.
+mkdir "$TMP_DIR/lookup" "$TMP_DIR/lookup/cwd"
+printf 'x\n' > "$TMP_DIR/lookup/noexec"
+cat > "$TMP_DIR/lookup/cwd/cwdcmd" <<'EOF'
+#!/bin/sh
+printf 'cwd\n'
+EOF
+chmod +x "$TMP_DIR/lookup/cwd/cwdcmd"
+
+OUT=$(PATH="$TMP_DIR/lookup:$TMP_DIR/mycmd:/usr/bin:/bin" "$CJSH_PATH" --no-config \
+    -c 'cjsh_no_such_cmd' 2>&1)
+STATUS=$?
+if [ "$STATUS" -eq 127 ] && echo "$OUT" | grep -q 'cjsh_no_such_cmd: command not found'; then
+    pass_test "missing command reports command not found with status 127"
+else
+    fail_test "missing command (status=$STATUS, out='$OUT')"
+fi
+
+OUT=$(PATH="$TMP_DIR/lookup:/usr/bin:/bin" "$CJSH_PATH" --no-config -c 'noexec' 2>&1)
+STATUS=$?
+if [ "$STATUS" -eq 126 ] && echo "$OUT" | grep -q 'noexec: permission denied'; then
+    pass_test "nonexecutable PATH file reports permission denied with status 126"
+else
+    fail_test "nonexecutable PATH file (status=$STATUS, out='$OUT')"
+fi
+
+OUT=$(cd "$TMP_DIR/lookup/cwd" && PATH="/usr/bin::/bin" "$CJSH_PATH" --no-config -c 'cwdcmd' 2>&1)
+STATUS=$?
+if [ "$STATUS" -eq 0 ] && [ "$OUT" = "cwd" ]; then
+    pass_test "empty PATH entry finds a command in the current directory"
+else
+    fail_test "empty PATH entry lookup (status=$STATUS, out='$OUT')"
+fi
+
 echo ""
 echo "Command/Hash Edge Case Tests Summary:"
 echo "Passed: $TESTS_PASSED"

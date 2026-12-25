@@ -1730,7 +1730,7 @@ int Exec::execute_builtin_with_redirections(Command cmd) {
     auto exit_result = job_utils::make_exit_error_result(command_name, exit_code,
                                                          "builtin command completed successfully",
                                                          "builtin command failed with exit code ");
-    set_error(exit_result.type, command_name, exit_result.message, exit_result.suggestions);
+    set_error(exit_result.type, command_name, exit_result.message);
     last_exit_code = exit_code;
     return exit_code;
 }
@@ -1944,7 +1944,7 @@ int Exec::execute_prepared_command_sync(cjsh_env::PreparedCommand command) {
     } else {
         auto exit_result = job_utils::make_exit_error_result(
             args[0], exit_code, "command completed successfully", "command failed with exit code ");
-        set_error(exit_result.type, args[0], exit_result.message, exit_result.suggestions);
+        set_error(exit_result.type, args[0], exit_result.message);
     }
     last_exit_code = exit_code;
     set_last_pipeline_statuses({exit_code});
