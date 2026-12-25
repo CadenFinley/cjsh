@@ -185,17 +185,18 @@ def run_job_control_case(
             close_fds=True,
             start_new_session=True,
         )
-        os.close(slave_fd)
-        slave_fd = -1
 
+        # Keep the slave open: macOS can discard unread output when the last
+        # slave descriptor closes. Check for exit before the read, so that an
+        # empty read after exit means that all output was read.
         deadline = time.monotonic() + 10.0
         while time.monotonic() < deadline:
-            # PTY closure can precede process exit. Wait for the child status.
+            exited = process.poll() is not None
             chunk = read_pty_chunk(master_fd, 65536)
 
             if chunk:
                 output.extend(chunk)
-            elif process.poll() is not None:
+            elif exited:
                 break
             else:
                 time.sleep(0.02)
