@@ -225,6 +225,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Search the default path of the system for `command -p` and leave `PATH` unchanged. A readonly `PATH` stopped the search, and the command received the default path as its `PATH` value.
 - End `read` and the rest of the command line when you press Ctrl-C in an interactive shell. `read` continued to wait for input. With a `SIGINT` trap, `read` still continues.
 - Report from `read -t 0` whether a descriptor above 1023 has input on macOS. For a device such as `/dev/null`, the check returned status 1.
+- Expand the `case` subject one time. An `unset` or an assignment in a `;;&` body, or an assignment in a pattern, changed the subject of later patterns. The `unset` form read freed memory.
 
 ## [2.0.3] - 2026-12-09
 

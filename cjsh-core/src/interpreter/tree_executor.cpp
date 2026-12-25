@@ -2860,6 +2860,14 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
             }
             const bool nocasematch = !config::is_posix_mode() && shell != nullptr &&
                                      shell->get_shell_option(ShellOption::Nocasematch);
+            // Copy the subject before code runs that can change or free the variable.
+            const auto own_subject = [&] {
+                if (fast_subject) {
+                    value_storage.assign(value_view.data(), value_view.size());
+                    value_view = value_storage;
+                    fast_subject = false;
+                }
+            };
             int status = 0;
             bool fall_through = false;  // the last body ended with ;&
             for (const auto& item : command.items) {
@@ -2876,9 +2884,7 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
                                 return matched;
                             }
                         }
-                        if (fast_subject && value_storage.empty() && !value_view.empty()) {
-                            value_storage.assign(value_view.data(), value_view.size());
-                        }
+                        own_subject();
                         const std::string pat = expand_match_word(word, source, true, true);
                         if (nocasematch) {
                             return pattern_matcher.matches_pattern(
@@ -2890,6 +2896,9 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
                     if (!std::any_of(item.patterns.begin(), item.patterns.end(), matches)) {
                         continue;
                     }
+                }
+                if (item.terminator == ";;&") {
+                    own_subject();
                 }
                 status = item.body ? run(*item.body) : 0;
                 if (stopped(status) || item.terminator != ";&" && item.terminator != ";;&") {
