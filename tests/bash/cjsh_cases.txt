@@ -1,0 +1,49 @@
+=== key sequences that name the same key
+t() { bind "$1: abort"; bind -r "$2"; if [ -z "$(bind -p)" ]; then printf 'same '; else printf '\n%s is not %s\n' "$1" "$2"; bind -u abort; fi; }
+for c in A B C D H F; do t "\"\\e[$c\"" "\\eO$c"; done; echo
+t '"\e[1~"' '\e[H'; t '"\e[7~"' '\eOH'; t '"\e[4~"' '\e[F'; t '"\e[8~"' '\eOF'; echo
+t '"\e[11~"' '\eOP'; t '"\e[12~"' '\eOQ'; t '"\e[13~"' '\eOR'; t '"\e[14~"' '\eOS'; echo
+t '"\e[1;1A"' '\e[A'; t '"\e[1;1H"' '\e[H'; t '"\e[1;1F"' '\e[F'; t '"\e[1;1B"' '\e[B'; t '"\e[1;1C"' '\e[C'; t '"\e[1;1D"' '\e[D'; echo
+t '"\M-x"' '\ex'; t '"\x41"' 'A'; t '"\101"' 'A'; t '"\a"' '\C-g'; t '"\b"' '\C-h'; t '"\f"' '\C-l'; t '"\v"' '\C-k'; t '"\n"' '\C-j'; t '"\r"' '\C-m'; t '"\t"' '\C-i'; t '"\d"' '\C-?'; t '"\C-@"' '\0'; t '"\e"' '\C-['; t '"\q"' 'q'; t '"\C-\\"' '\x1c'; echo
+--- 0
+same same same same same same 
+same same same same 
+same same same same 
+same same same same same same 
+same same same same same same same same same same same same same same same 
+=== named keys
+t() { bind "$1: abort"; bind -r "$2"; if [ -z "$(bind -p)" ]; then printf 'same '; else printf '\n%s is not %s\n' "$1" "$2"; bind -u abort; fi; }
+t Control-a '\C-a'; t ctrl-b '\C-b'; t C-c '\C-c'; t Meta-x '\ex'; t alt-y '\ey'; t M-z '\ez'; t C-M-a '\M-\C-a'; echo
+t TAB '\t'; t RET '\r'; t Return '\r'; t LFD '\n'; t Newline '\n'; t ESC '\e'; t escape '\e'; t SPC ' '; t space ' '; t DEL '\d'; t Rubout '\C-?'; t backspace '\d'; t Control-space '\C-@'; t Meta-Rubout '\e\d'; echo
+--- 0
+same same same same same same same 
+same same same same same same same same same same same same same same 
+=== key sequences that name different keys
+for a in '\e[2~' '\e[3~' '\e[5~' '\e[6~' '\e[15~' '\e[17~' '\e[18~' '\e[19~' '\e[20~' '\e[21~' '\e[23~' '\e[24~' '\e[Z' '\e[1;2A' '\e[1;3B' '\e[1;5C' '\e[1;6D' '\e[1;5H' '\e[1;5F' '\e[3;5~' 'é' '€' '😀'; do bind "\"$a\": abort"; done
+bind -r '\e[1;5A'; bind -r '\e[3;2~'; bind -r '\e[22~'; bind -r '\e[1;5Q'; bind -r '\e[9Q'; bind -r '\e['; bind -r '\eO'; bind -r '\eOX'; bind -r '\xc3'; bind -r '\xff'; bind -r '\C-'; bind -r '\xzz'; bind -r Bogus-key
+bind -q abort
+--- 0
+abort can be invoked via "\e[15~", "\e[17~", "\e[18~", "\e[19~", "\e[1;2A", "\e[1;3B", "\e[1;5C", "\e[1;5F", "\e[1;5H", "\e[1;6D", "\e[20~", "\e[21~", "\e[23~", "\e[24~", "\e[2~", "\e[3;5~", "\e[3~", "\e[5~", "\e[6~", "\e[Z", "é", "€", "😀".
+=== functions that have no key
+bind -q yank-last-arg; bind -P; bind -p; bind '"\C-xu": undo'; bind -P; bind -u undo; bind -q undo
+--- 0
+yank-last-arg is not bound to any keys.
+undo can be found on "\C-xu".
+undo is not bound to any keys.
+=== help text
+bind --help | head -1; complete --help | head -1; compgen --help | head -1; compopt --help | head -1; bind -l | head -3
+--- 0
+Usage: bind [-lpsvPSVX] [-m keymap] [-f filename] [-q name] [-u name] [-r keyseq] [-x keyseq:shell-command] [readline-line ...]
+Usage: complete [-abcdefgjksuv] [-pr] [-DEI] [-o option] [-A action] [-G globpat] [-W wordlist] [-F function] [-C command] [-X filterpat] [-P prefix] [-S suffix] [name ...]
+Usage: compgen [-V varname] [-abcdefgjksuv] [-o option] [-A action] [-G globpat] [-W wordlist] [-F function] [-C command] [-X filterpat] [-P prefix] [-S suffix] [word]
+Usage: compopt [-o|+o option] [-DEI] [name ...]
+abort
+accept-line
+backward-char
+=== actions without a Bash equivalent
+compgen -A helptopic '[['; compgen -A binding vi-; alias zeta=1; compgen -c zet; compgen -A file nodir/
+--- 1
+[[
+vi-editing-mode
+vi-movement-mode
+zeta

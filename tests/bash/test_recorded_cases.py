@@ -1,0 +1,93 @@
+#!/usr/bin/env python3
+
+# test_recorded_cases.py
+#
+# This file is part of cjsh, CJ's Shell
+#
+# MIT License
+#
+# Copyright (c) 2026 Caden Finley
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
+"""Compare cjsh with recorded output.
+
+Each case file holds blocks of this form:
+
+    === name
+    script lines
+    --- status
+    expected standard output
+
+The expected output of bash_cases.txt comes from Bash 5.3. To record it again, run:
+    test_recorded_cases.py --record BASH bash_cases.txt
+"""
+
+from concurrent.futures import ThreadPoolExecutor
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+
+def read_cases(path: Path) -> list[tuple[str, str, int, str]]:
+    cases = []
+    for block in path.read_text().split("=== ")[1:]:
+        name, _, rest = block.partition("\n")
+        script, _, expected = rest.partition("\n--- ")
+        status, _, output = expected.partition("\n")
+        cases.append((name, script, int(status or 0), output))
+    return cases
+
+
+def run(argv: list[str], script: str) -> tuple[int, str, str]:
+    with tempfile.TemporaryDirectory(prefix="cjsh-recorded-") as tmp:
+        env = {"HOME": tmp, "PATH": "/usr/bin:/bin", "LC_ALL": "C", "TERM": "dumb"}
+        result = subprocess.run([*argv, "-c", script], cwd=tmp, env=env, timeout=60, check=False,
+                                stdin=subprocess.DEVNULL, capture_output=True)
+        text = result.stdout.decode("utf-8", "backslashreplace").replace(os.path.realpath(tmp), "TMP")
+        return result.returncode, text.replace(tmp, "TMP"), result.stderr.decode(errors="replace")
+
+
+def main() -> int:
+    if sys.argv[1] == "--record":
+        bash, path = sys.argv[2], Path(sys.argv[3])
+        blocks = []
+        for name, script, _, _ in read_cases(path):
+            status, output, _ = run([bash, "--noprofile", "--norc"], script)
+            blocks.append(f"=== {name}\n{script}\n--- {status}\n{output}")
+        path.write_text("".join(blocks))
+        return 0
+
+    binary, path, prefix = os.path.abspath(sys.argv[1]), Path(sys.argv[2]), sys.argv[3:]
+    cases = read_cases(path)
+    with ThreadPoolExecutor(os.cpu_count()) as pool:
+        results = list(pool.map(lambda case: run([binary, *prefix], case[1]), cases))
+    failed = 0
+    for (name, script, status, output), actual in zip(cases, results):
+        if actual[:2] != (status, output):
+            failed += 1
+            print(f"FAIL: {name}\n{script}\nexpected {(status, output)}\nactual   {actual}")
+    print(f"CJSH_TEST_COUNTS passed={len(cases) - failed} failed={failed} skipped=0")
+    return int(failed > 0)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

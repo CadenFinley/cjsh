@@ -83,6 +83,10 @@ class ShellScriptInterpreter {
     // Expand shell substitutions without word splitting or pathname expansion.
     std::string expand_substitutions(std::string text);
 
+    // Split TEXT at IFS characters and expand each word, except for pathname expansion.
+    // Quotes in TEXT keep their meaning. An open quote ends with the text.
+    std::vector<std::string> expand_word_list(std::string text);
+
     struct PromptExpansion {
         syntax::Span span;
         std::string value;
@@ -312,7 +316,8 @@ class ShellScriptInterpreter {
                                             int default_status = 0);
     void expand_word_fields(const syntax::Word& word, std::string_view source,
                             std::vector<std::string>& out,
-                            std::vector<ProcessSubstitution>* substitutions = nullptr);
+                            std::vector<ProcessSubstitution>* substitutions = nullptr,
+                            bool pathname_expansion = true);
     void expand_array_element_fields(const syntax::Word& element, std::string_view source,
                                      std::vector<std::string>& out,
                                      std::vector<ProcessSubstitution>* substitutions = nullptr);

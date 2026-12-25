@@ -29,8 +29,10 @@
 #include "bash_readline_commands.h"
 
 #include <dirent.h>
-#include <fnmatch.h>
 #include <glob.h>
+#include <grp.h>
+#include <netdb.h>
+#include <pwd.h>
 #include <sys/stat.h>
 
 #include <algorithm>
@@ -46,6 +48,8 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <sstream>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -60,11 +64,16 @@
 #include "exec.h"
 #include "interpreter.h"
 #include "isocline/isocline.h"
+#include "job_control.h"
+#include "job_state.h"
 #include "keybindings.h"
 #include "keycodes.h"
+#include "parser_utils.h"
+#include "pattern_matcher.h"
 #include "shell.h"
 #include "shell_env.h"
 #include "signal_handler.h"
+#include "string_utils.h"
 #include "variable_manager.h"
 
 namespace {
@@ -106,10 +115,25 @@ constexpr std::array<const char*, 34> kReadlineFunctions = {
     "yank-last-arg",
 };
 
+constexpr std::array<const char*, 8> kKeymapNames = {
+    "emacs", "emacs-standard", "emacs-meta", "emacs-ctlx",
+    "vi",    "vi-move",        "vi-command", "vi-insert",
+};
+
 constexpr std::array<const char*, 9> kCompOptNames = {
     "bashdefault", "default", "dirnames", "filenames", "fullquote",
     "noquote",     "nosort",  "nospace",  "plusdirs",
 };
+
+// The completion actions with their short options, in the order that complete -p prints.
+constexpr std::array<std::pair<const char*, char>, 24> kActions = {{
+    {"alias", 'a'},     {"builtin", 'b'},    {"command", 'c'},   {"directory", 'd'},
+    {"export", 'e'},    {"file", 'f'},       {"group", 'g'},     {"job", 'j'},
+    {"keyword", 'k'},   {"service", 's'},    {"user", 'u'},      {"variable", 'v'},
+    {"arrayvar", '\0'}, {"binding", '\0'},   {"disabled", '\0'}, {"enabled", '\0'},
+    {"function", '\0'}, {"helptopic", '\0'}, {"hostname", '\0'}, {"running", '\0'},
+    {"setopt", '\0'},   {"shopt", '\0'},     {"signal", '\0'},   {"stopped", '\0'},
+}};
 
 constexpr std::array<const char*, 22> kShellKeywords = {
     "!",   "[[",       "]]", "case", "coproc", "do",   "done", "elif",  "else",  "esac", "fi",
@@ -190,6 +214,11 @@ ReadlineState& readline_state() {
     return state;
 }
 
+bool is_readline_function(std::string_view name) {
+    return std::find(kReadlineFunctions.begin(), kReadlineFunctions.end(), name) !=
+           kReadlineFunctions.end();
+}
+
 std::string normalize_keymap(std::string_view keymap) {
     if (keymap.empty() || keymap == "emacs" || keymap == "emacs-standard") {
         return "emacs";
@@ -227,6 +256,17 @@ std::string trim_ascii(std::string_view text) {
 bool has_outer_quotes(std::string_view text) {
     return text.size() >= 2 && ((text.front() == '"' && text.back() == '"') ||
                                 (text.front() == '\'' && text.back() == '\''));
+}
+
+std::string escape_double_quotes(std::string_view text) {
+    std::string out;
+    for (const char ch : text) {
+        if (ch == '"' || ch == '\\') {
+            out.push_back('\\');
+        }
+        out.push_back(ch);
+    }
+    return out;
 }
 
 std::string strip_matching_quotes(std::string_view text) {
@@ -894,15 +934,9 @@ void rebuild_active_bindings(ReadlineState& state) {
     }
 }
 
-std::optional<bool> parse_readline_bool(std::string_view value) {
+bool readline_bool(std::string_view value) {
     const std::string lower = to_lower_ascii(trim_ascii(value));
-    if (lower == "on" || lower == "1" || lower == "true") {
-        return true;
-    }
-    if (lower == "off" || lower == "0" || lower == "false") {
-        return false;
-    }
-    return std::nullopt;
+    return lower.empty() || lower == "on" || lower == "1";
 }
 
 void apply_readline_variable(const std::string& var_name, const std::string& raw_value,
@@ -932,23 +966,18 @@ void apply_readline_variable(const std::string& var_name, const std::string& raw
         return;
     }
 
+    // As in Readline, each value other than an "on" value turns these variables off.
     if (lower_name == "completion-ignore-case") {
-        if (auto enabled = parse_readline_bool(raw_value); enabled.has_value()) {
-            state.variables["completion-ignore-case"] = *enabled ? "on" : "off";
-            set_completion_case_sensitive(!*enabled);
-        } else {
-            state.variables[var_name] = raw_value;
-        }
+        const bool enabled = readline_bool(raw_value);
+        state.variables["completion-ignore-case"] = enabled ? "on" : "off";
+        set_completion_case_sensitive(!enabled);
         return;
     }
 
     if (lower_name == "show-all-if-ambiguous") {
-        if (auto enabled = parse_readline_bool(raw_value); enabled.has_value()) {
-            state.variables["show-all-if-ambiguous"] = *enabled ? "on" : "off";
-            (void)ic_enable_auto_tab(*enabled);
-        } else {
-            state.variables[var_name] = raw_value;
-        }
+        const bool enabled = readline_bool(raw_value);
+        state.variables["show-all-if-ambiguous"] = enabled ? "on" : "off";
+        (void)ic_enable_auto_tab(enabled);
         return;
     }
 
@@ -958,8 +987,9 @@ void apply_readline_variable(const std::string& var_name, const std::string& raw
         return;
     }
 
-    if (auto enabled = parse_readline_bool(raw_value); enabled.has_value()) {
-        state.variables[var_name] = *enabled ? "on" : "off";
+    const auto known = state.variables.find(var_name);
+    if (known != state.variables.end() && (known->second == "on" || known->second == "off")) {
+        known->second = readline_bool(raw_value) ? "on" : "off";
     } else {
         state.variables[var_name] = raw_value;
     }
@@ -982,12 +1012,9 @@ bool apply_bind_line(const std::string& line, const std::string& keymap, Shell* 
 
     if (trimmed.rfind("set ", 0) == 0 || trimmed.rfind("set\t", 0) == 0) {
         std::string rest = trim_ascii(std::string_view(trimmed).substr(3));
-        size_t sep = rest.find_first_of(" \t");
-        if (sep == std::string::npos) {
-            return false;
-        }
+        const size_t sep = std::min(rest.find_first_of(" \t"), rest.size());
         const std::string var_name = rest.substr(0, sep);
-        const std::string var_value = trim_ascii(std::string_view(rest).substr(sep + 1));
+        const std::string var_value = trim_ascii(std::string_view(rest).substr(sep));
         apply_readline_variable(var_name, var_value, shell);
         return true;
     }
@@ -1085,23 +1112,16 @@ bool execute_readline_shell_command(const std::string& command, Shell* shell) {
         return true;
     };
 
-    bool point_applied = false;
-    if (cjsh_env::shell_variable_is_set("READLINE_POINT")) {
-        const std::string raw_point = cjsh_env::get_shell_variable_value("READLINE_POINT");
-        size_t new_pos = 0;
-        if ((buffer_updated || raw_point != original_point) &&
-            parse_point_value(raw_point, new_pos)) {
-            (void)ic_set_cursor_pos(new_pos);
-            point_applied = true;
+    // The name that the command changed gives the cursor position.
+    std::string raw_point = original_point;
+    for (const char* name : {"READLINE_POINT", "CJSH_POINT"}) {
+        if (raw_point == original_point && cjsh_env::shell_variable_is_set(name)) {
+            raw_point = cjsh_env::get_shell_variable_value(name);
         }
     }
-    if (!point_applied && cjsh_env::shell_variable_is_set("CJSH_POINT")) {
-        const std::string raw_point = cjsh_env::get_shell_variable_value("CJSH_POINT");
-        size_t new_pos = 0;
-        if ((buffer_updated || raw_point != original_point) &&
-            parse_point_value(raw_point, new_pos)) {
-            (void)ic_set_cursor_pos(new_pos);
-        }
+    size_t new_pos = 0;
+    if ((buffer_updated || raw_point != original_point) && parse_point_value(raw_point, new_pos)) {
+        (void)ic_set_cursor_pos(new_pos);
     }
 
     (void)cjsh_env::unset_shell_variable_value("READLINE_LINE");
@@ -1336,6 +1356,14 @@ std::string shell_quote_arg(const std::string& value) {
     return out;
 }
 
+// Quote a command name only when the shell would not read it back as one word.
+std::string quote_operand(const std::string& name) {
+    return name.find_first_of(" \t\n'\"\\|&;()<>!{}*[]?^$`") == std::string::npos &&
+                   name.find_first_of("~#") != 0
+               ? name
+               : shell_quote_arg(name);
+}
+
 std::string format_compspec(const CompSpec& spec, const std::string& target,
                             const char* special_flag = nullptr) {
     std::string line = "complete";
@@ -1345,9 +1373,15 @@ std::string format_compspec(const CompSpec& spec, const std::string& target,
             line.append(opt);
         }
     }
-    for (const auto& act : spec.actions) {
-        line.append(" -A ");
-        line.append(act);
+    for (const auto& [name, flag] : kActions) {
+        if (std::find(spec.actions.begin(), spec.actions.end(), name) == spec.actions.end()) {
+            continue;
+        }
+        if (flag != 0) {
+            line.append(" -").push_back(flag);
+        } else {
+            line.append(" -A ").append(name);
+        }
     }
     if (!spec.glob_pattern.empty()) {
         line.append(" -G ");
@@ -1356,14 +1390,6 @@ std::string format_compspec(const CompSpec& spec, const std::string& target,
     if (!spec.wordlist.empty()) {
         line.append(" -W ");
         line.append(shell_quote_arg(spec.wordlist));
-    }
-    if (!spec.command_string.empty()) {
-        line.append(" -C ");
-        line.append(shell_quote_arg(spec.command_string));
-    }
-    if (!spec.function_name.empty()) {
-        line.append(" -F ");
-        line.append(spec.function_name);
     }
     if (!spec.prefix.empty()) {
         line.append(" -P ");
@@ -1377,12 +1403,20 @@ std::string format_compspec(const CompSpec& spec, const std::string& target,
         line.append(" -X ");
         line.append(shell_quote_arg(spec.filter_pattern));
     }
+    if (!spec.command_string.empty()) {
+        line.append(" -C ");
+        line.append(shell_quote_arg(spec.command_string));
+    }
+    if (!spec.function_name.empty()) {
+        line.append(" -F ");
+        line.append(spec.function_name);
+    }
     if (special_flag != nullptr) {
         line.push_back(' ');
         line.append(special_flag);
     } else if (!target.empty()) {
         line.push_back(' ');
-        line.append(target);
+        line.append(quote_operand(target));
     }
     return line;
 }
@@ -1413,40 +1447,18 @@ void print_compopt_line(const std::vector<std::string>& options, const std::stri
     if (special_flag != nullptr) {
         std::cout << ' ' << special_flag;
     } else if (!target.empty()) {
-        std::cout << ' ' << target;
+        std::cout << ' ' << quote_operand(target);
     }
     std::cout << '\n';
 }
 
 std::string action_for_short_flag(char opt) {
-    switch (opt) {
-        case 'a':
-            return "alias";
-        case 'b':
-            return "builtin";
-        case 'c':
-            return "command";
-        case 'd':
-            return "directory";
-        case 'e':
-            return "export";
-        case 'f':
-            return "file";
-        case 'g':
-            return "group";
-        case 'j':
-            return "job";
-        case 'k':
-            return "keyword";
-        case 's':
-            return "service";
-        case 'u':
-            return "user";
-        case 'v':
-            return "variable";
-        default:
-            return {};
+    for (const auto& [name, flag] : kActions) {
+        if (flag == opt) {
+            return name;
+        }
     }
+    return {};
 }
 
 struct ParsedCompArgs {
@@ -1457,8 +1469,15 @@ struct ParsedCompArgs {
     bool default_flag = false;
     bool empty_flag = false;
     bool initial_flag = false;
+    std::string array_name;  // compgen -V
     std::vector<std::string> operands;
 };
+
+// As in Bash, -D wins over -E, and -E wins over -I. Each of them replaces the names.
+void keep_first_special_flag(bool default_flag, bool& empty_flag, bool& initial_flag) {
+    empty_flag = empty_flag && !default_flag;
+    initial_flag = initial_flag && !default_flag && !empty_flag;
+}
 
 bool parse_comp_args(const std::vector<std::string>& args, bool is_complete, const char* cmd_name,
                      ParsedCompArgs& out) {
@@ -1523,10 +1542,31 @@ bool parse_comp_args(const std::vector<std::string>& args, bool is_complete, con
                 }
             }
 
+            if (!is_complete && opt == 'V') {
+                if (!consume_value(out.array_name)) {
+                    return false;
+                }
+                if (!is_valid_identifier(out.array_name)) {
+                    print_error({ErrorType::INVALID_ARGUMENT,
+                                 cmd_name,
+                                 "`" + out.array_name + "': not a valid identifier",
+                                 {}});
+                    return false;
+                }
+                continue;
+            }
+
             std::string value;
             switch (opt) {
                 case 'F':
                     if (!consume_value(value)) {
+                        return false;
+                    }
+                    if (value.find_first_of("()<>;&| \t\n") != std::string::npos) {
+                        print_error({ErrorType::INVALID_ARGUMENT,
+                                     cmd_name,
+                                     "`" + value + "': not a valid identifier",
+                                     {}});
                         return false;
                     }
                     out.spec.function_name = std::move(value);
@@ -1578,6 +1618,14 @@ bool parse_comp_args(const std::vector<std::string>& args, bool is_complete, con
                     if (!consume_value(value)) {
                         return false;
                     }
+                    if (std::none_of(kActions.begin(), kActions.end(),
+                                     [&](const auto& action) { return value == action.first; })) {
+                        print_error({ErrorType::INVALID_ARGUMENT,
+                                     cmd_name,
+                                     value + ": invalid action name",
+                                     {}});
+                        return false;
+                    }
                     (void)add_unique_item(out.spec.actions, value);
                     out.has_spec_flags = true;
                     break;
@@ -1606,64 +1654,15 @@ bool parse_comp_args(const std::vector<std::string>& args, bool is_complete, con
         ++i;
     }
 
-    while (i < args.size()) {
-        out.operands.push_back(args[i]);
-        ++i;
+    keep_first_special_flag(out.default_flag, out.empty_flag, out.initial_flag);
+    if (!out.default_flag && !out.empty_flag && !out.initial_flag) {
+        out.operands.assign(args.begin() + static_cast<std::ptrdiff_t>(i), args.end());
     }
     return true;
 }
 
 bool starts_with(std::string_view text, std::string_view prefix) {
     return text.size() >= prefix.size() && text.compare(0, prefix.size(), prefix) == 0;
-}
-
-void split_wordlist(const std::string& wordlist, std::vector<std::string>& out) {
-    std::string ifs_storage;
-    const std::string_view ifs = cjsh_env::get_ifs_delimiters_view(ifs_storage);
-    const std::string_view delims = ifs.empty() ? std::string_view(" \t\n") : ifs;
-
-    std::string current;
-    bool in_single = false;
-    bool in_double = false;
-    bool escaped = false;
-    bool has_token = false;
-
-    for (char ch : wordlist) {
-        if (escaped) {
-            current.push_back(ch);
-            escaped = false;
-            has_token = true;
-            continue;
-        }
-        if (!in_single && ch == '\\') {
-            escaped = true;
-            has_token = true;
-            continue;
-        }
-        if (!in_double && ch == '\'') {
-            in_single = !in_single;
-            has_token = true;
-            continue;
-        }
-        if (!in_single && ch == '"') {
-            in_double = !in_double;
-            has_token = true;
-            continue;
-        }
-        if (!in_single && !in_double && delims.find(ch) != std::string_view::npos) {
-            if (has_token) {
-                out.push_back(std::move(current));
-                current.clear();
-                has_token = false;
-            }
-            continue;
-        }
-        current.push_back(ch);
-        has_token = true;
-    }
-    if (has_token) {
-        out.push_back(std::move(current));
-    }
 }
 
 void collect_file_completions(const std::string& word, bool dirs_only,
@@ -1682,13 +1681,9 @@ void collect_file_completions(const std::string& word, bool dirs_only,
         return;
     }
 
-    const bool show_hidden = !base_prefix.empty() && base_prefix.front() == '.';
     while (const struct dirent* ent = readdir(dir)) {
         const std::string name(ent->d_name);
         if (name == "." || name == "..") {
-            continue;
-        }
-        if (!show_hidden && !name.empty() && name.front() == '.') {
             continue;
         }
         if (!starts_with(name, base_prefix)) {
@@ -1706,152 +1701,170 @@ void collect_file_completions(const std::string& word, bool dirs_only,
     (void)closedir(dir);
 }
 
-void collect_action_completions(const std::string& action, const std::string& word, Shell* shell,
-                                std::vector<std::string>& out) {
-    if (action == "file") {
-        collect_file_completions(word, false, out);
-        return;
-    }
-    if (action == "directory") {
-        collect_file_completions(word, true, out);
-        return;
-    }
-    if (action == "alias") {
-        if (shell != nullptr) {
-            for (const auto& [name, val] : shell->get_aliases()) {
-                (void)val;
-                if (starts_with(name, word)) {
-                    out.push_back(name);
-                }
-            }
-        }
-        return;
-    }
-    if (action == "builtin" || action == "enabled") {
-        if (shell != nullptr && shell->get_builtins() != nullptr) {
-            for (const auto& name : shell->get_builtins()->get_builtin_commands()) {
-                if (starts_with(name, word) && !shell->get_builtins()->is_builtin_disabled(name)) {
-                    out.push_back(name);
-                }
-            }
-        }
-        return;
-    }
-    if (action == "disabled") {
-        if (shell != nullptr && shell->get_builtins() != nullptr) {
-            for (const auto& name : shell->get_builtins()->get_builtin_commands()) {
-                if (starts_with(name, word) && shell->get_builtins()->is_builtin_disabled(name)) {
-                    out.push_back(name);
-                }
-            }
-        }
-        return;
-    }
-    if (action == "function") {
-        if (shell != nullptr && shell->get_interpreter() != nullptr) {
-            for (const auto& name : shell->get_interpreter()->get_function_names()) {
-                if (starts_with(name, word)) {
-                    out.push_back(name);
-                }
-            }
-        }
-        return;
-    }
-    if (action == "keyword") {
-        for (const char* kw : kShellKeywords) {
-            if (starts_with(kw, word)) {
-                out.emplace_back(kw);
-            }
-        }
-        return;
-    }
-    if (action == "binding") {
-        for (const char* fn : kReadlineFunctions) {
-            if (starts_with(fn, word)) {
-                out.emplace_back(fn);
-            }
-        }
-        return;
-    }
-    if (action == "shopt") {
-        for (const char* opt : kShoptNames) {
-            if (starts_with(opt, word)) {
-                out.emplace_back(opt);
-            }
-        }
-        return;
-    }
-    if (action == "setopt") {
-        for (const char* opt : kSetoptNames) {
-            if (starts_with(opt, word)) {
-                out.emplace_back(opt);
-            }
-        }
-        return;
-    }
-    if (action == "signal") {
-        for (const auto& sig : SignalHandler::available_signals()) {
-            if (sig.name == nullptr) {
-                continue;
-            }
-            std::string full = std::string("SIG") + sig.name;
-            if (starts_with(full, word)) {
-                out.push_back(std::move(full));
-            }
-        }
-        return;
-    }
-    if (action == "export") {
-        for (const auto& [name, val] : cjsh_env::env_vars()) {
-            (void)val;
-            if (starts_with(name, word)) {
-                out.push_back(name);
-            }
-        }
-        return;
-    }
-    if (action == "variable" || action == "arrayvar") {
-        std::set<std::string> names;
-        for (const auto& [name, val] : cjsh_env::env_vars()) {
-            (void)val;
-            if (starts_with(name, word)) {
-                names.insert(name);
-            }
-        }
-        if (shell != nullptr && shell->get_interpreter() != nullptr) {
-            const auto& vm = shell->get_interpreter()->get_variable_manager();
-            for (const auto& name : vm.get_global_variable_names()) {
-                if (!starts_with(name, word)) {
-                    continue;
-                }
-                if (action == "arrayvar" && !vm.is_indexed_array(name) &&
-                    !vm.is_associative_array(name)) {
-                    continue;
-                }
-                names.insert(name);
-            }
-        }
-        out.insert(out.end(), names.begin(), names.end());
-        return;
-    }
-    if (action == "command") {
-        collect_action_completions("alias", word, shell, out);
-        collect_action_completions("keyword", word, shell, out);
-        collect_action_completions("function", word, shell, out);
-        collect_action_completions("builtin", word, shell, out);
-        for (const auto& exe :
-             cjsh_filesystem::get_path_completion_candidates_with_prefix(word, true)) {
-            if (starts_with(exe, word)) {
-                out.push_back(exe);
+void collect_host_completions(const std::string& word, std::vector<std::string>& out) {
+    const std::string host_file = cjsh_env::shell_variable_is_set("HOSTFILE")
+                                      ? cjsh_env::get_shell_variable_value("HOSTFILE")
+                                      : std::string("/etc/hosts");
+    std::ifstream input(host_file);
+    std::string line;
+    while (std::getline(input, line)) {
+        std::istringstream fields(line.substr(0, line.find('#')));
+        std::string field;
+        (void)(fields >> field);  // The first field is the address.
+        while (fields >> field) {
+            if (starts_with(field, word)) {
+                (void)add_unique_item(out, field);
             }
         }
     }
 }
 
+void collect_job_completions(std::optional<JobState> state, const std::string& word,
+                             std::vector<std::string>& out) {
+    auto& manager = JobManager::instance();
+    manager.update_job_statuses();
+    for (const auto& job : manager.get_all_jobs()) {
+        if (state.has_value() && job->state.load() != *state) {
+            continue;
+        }
+        const std::string name = job->command.substr(0, job->command.find_first_of(" \t\n"));
+        if (starts_with(name, word)) {
+            out.push_back(name);
+        }
+    }
+}
+
+template <typename Names>
+void collect_matching_names(const Names& names, const std::string& word,
+                            std::vector<std::string>& out) {
+    for (const auto& name : names) {
+        if (starts_with(name, word)) {
+            out.emplace_back(name);
+        }
+    }
+}
+
+// Read every entry of a system database. NEXT returns nullptr after the last entry.
+template <typename Next, typename Name>
+std::set<std::string> system_names(Next next, Name name) {
+    std::set<std::string> names;
+    while (const auto* entry = next()) {
+        (void)names.insert(entry->*name);
+    }
+    return names;
+}
+
+void collect_builtin_completions(std::optional<bool> enabled, const std::string& word, Shell& shell,
+                                 std::vector<std::string>& out) {
+    for (const auto& [name, is_enabled] : shell.get_builtins()->list_builtins_with_status(false)) {
+        if (starts_with(name, word) && enabled.value_or(is_enabled) == is_enabled) {
+            out.push_back(name);
+        }
+    }
+}
+
+void collect_action_completions(const std::string& action, const std::string& word, Shell& shell,
+                                std::vector<std::string>& out) {
+    auto& variables = shell.get_interpreter()->get_variable_manager();
+    if (action == "file") {
+        collect_file_completions(word, false, out);
+    } else if (action == "directory") {
+        collect_file_completions(word, true, out);
+    } else if (action == "alias") {
+        std::set<std::string> names;
+        for (const auto& entry : shell.get_aliases()) {
+            (void)names.insert(entry.first);
+        }
+        collect_matching_names(names, word, out);
+    } else if (action == "builtin") {
+        collect_builtin_completions(std::nullopt, word, shell, out);
+    } else if (action == "enabled") {
+        collect_builtin_completions(true, word, shell, out);
+    } else if (action == "disabled") {
+        collect_builtin_completions(false, word, shell, out);
+    } else if (action == "helptopic") {
+        collect_matching_names(std::array<const char*, 1>{"[["}, word, out);
+        collect_builtin_completions(std::nullopt, word, shell, out);
+    } else if (action == "function") {
+        collect_matching_names(shell.get_interpreter()->get_function_names(), word, out);
+    } else if (action == "keyword") {
+        collect_matching_names(kShellKeywords, word, out);
+    } else if (action == "binding") {
+        collect_matching_names(kReadlineFunctions, word, out);
+    } else if (action == "shopt") {
+        collect_matching_names(kShoptNames, word, out);
+    } else if (action == "setopt") {
+        collect_matching_names(kSetoptNames, word, out);
+    } else if (action == "signal") {
+        for (const auto& sig : SignalHandler::available_signals()) {
+            if (sig.name != nullptr && starts_with(sig.name, word)) {
+                out.emplace_back(sig.name);
+            }
+        }
+    } else if (action == "export") {
+        collect_matching_names(cjsh_env::exported_variable_names(), word, out);
+    } else if (action == "variable" || action == "arrayvar") {
+        auto names = variables.get_variable_names();
+        std::sort(names.begin(), names.end());
+        if (action == "arrayvar") {
+            names.erase(std::remove_if(names.begin(), names.end(),
+                                       [&](const std::string& name) {
+                                           return !variables.is_indexed_array(name) &&
+                                                  !variables.is_associative_array(name);
+                                       }),
+                        names.end());
+        }
+        collect_matching_names(names, word, out);
+    } else if (action == "user") {
+        setpwent();
+        collect_matching_names(system_names(getpwent, &passwd::pw_name), word, out);
+        endpwent();
+    } else if (action == "group") {
+        setgrent();
+        collect_matching_names(system_names(getgrent, &group::gr_name), word, out);
+        endgrent();
+    } else if (action == "service") {
+        setservent(0);
+        collect_matching_names(system_names(getservent, &servent::s_name), word, out);
+        endservent();
+    } else if (action == "hostname") {
+        collect_host_completions(word, out);
+    } else if (action == "job") {
+        collect_job_completions(std::nullopt, word, out);
+    } else if (action == "running") {
+        collect_job_completions(JobState::RUNNING, word, out);
+    } else if (action == "stopped") {
+        collect_job_completions(JobState::STOPPED, word, out);
+    } else if (action == "command") {
+        for (const char* source : {"alias", "keyword", "function", "enabled"}) {
+            collect_action_completions(source, word, shell, out);
+        }
+        collect_matching_names(
+            cjsh_filesystem::get_path_completion_candidates_with_prefix(word, true), word, out);
+    }
+}
+
+// In a filter pattern, & stands for WORD and \\& for a literal &.
+std::string expand_filter_pattern(std::string_view pattern, const std::string& word) {
+    std::string out;
+    for (size_t i = 0; i < pattern.size(); ++i) {
+        if (pattern[i] == '\\' && i + 1 < pattern.size()) {
+            if (pattern[++i] != '&') {
+                out.push_back('\\');
+            }
+            out.push_back(pattern[i]);
+        } else if (pattern[i] == '&') {
+            out += word;
+        } else {
+            out.push_back(pattern[i]);
+        }
+    }
+    return out;
+}
+
 int generate_completions_from_spec(CompSpec& spec, const std::string& word,
                                    const std::string& cmd_name, const std::string& prev_word,
-                                   Shell* shell, bool suspend_tty_for_func,
-                                   std::vector<std::string>& out) {
+                                   Shell& shell, bool from_editor, std::vector<std::string>& out) {
     int func_status = 0;
 
     for (const auto& action : spec.actions) {
@@ -1871,20 +1884,27 @@ int generate_completions_from_spec(CompSpec& spec, const std::string& word,
     }
 
     if (!spec.wordlist.empty()) {
-        std::vector<std::string> words;
-        split_wordlist(spec.wordlist, words);
-        for (const auto& candidate : words) {
-            if (starts_with(candidate, word)) {
-                out.push_back(candidate);
+        try {
+            collect_matching_names(shell.get_interpreter()->expand_word_list(spec.wordlist), word,
+                                   out);
+        } catch (const std::runtime_error& error) {
+            if (!from_editor) {
+                throw;
+            }
+            // An error in a word list must not end the interactive shell.
+            const bool terminal_suspended = ic_suspend_readline_terminal();
+            print_error({ErrorType::RUNTIME_ERROR, "complete", error.what(), {}});
+            if (terminal_suspended) {
+                (void)ic_resume_readline_terminal();
             }
         }
     }
 
-    if (!spec.command_string.empty() && shell != nullptr) {
+    if (!spec.command_string.empty()) {
         const std::string call = spec.command_string + " " + shell_quote_arg(cmd_name) + " " +
                                  shell_quote_arg(word) + " " + shell_quote_arg(prev_word);
         auto captured = exec_utils::execute_with_stdout_capture(
-            [&]() -> int { return shell->execute(call); }, true);
+            [&]() -> int { return shell.execute(call); }, true);
         size_t start = 0;
         while (start < captured.output.size()) {
             size_t nl = captured.output.find('\n', start);
@@ -1902,14 +1922,14 @@ int generate_completions_from_spec(CompSpec& spec, const std::string& word,
         }
     }
 
-    if (!spec.function_name.empty() && shell != nullptr && shell->get_interpreter() != nullptr) {
-        auto& vm = shell->get_interpreter()->get_variable_manager();
+    if (!spec.function_name.empty()) {
+        auto& vm = shell.get_interpreter()->get_variable_manager();
         (void)vm.set_indexed_array_elements("COMPREPLY", {}, true);
         const std::string call = spec.function_name + " " + shell_quote_arg(cmd_name) + " " +
                                  shell_quote_arg(word) + " " + shell_quote_arg(prev_word);
-        const ScopedActiveCompletionOptions opt_scope(&spec.options);
-        const bool terminal_suspended = suspend_tty_for_func && ic_suspend_readline_terminal();
-        func_status = shell->execute(call);
+        const ScopedActiveCompletionOptions opt_scope(from_editor ? &spec.options : nullptr);
+        const bool terminal_suspended = from_editor && ic_suspend_readline_terminal();
+        func_status = shell.execute(call);
         if (terminal_suspended) {
             (void)ic_resume_readline_terminal();
         }
@@ -1925,12 +1945,18 @@ int generate_completions_from_spec(CompSpec& spec, const std::string& word,
 
     if (!spec.filter_pattern.empty()) {
         const bool invert = spec.filter_pattern.front() == '!';
-        const std::string pattern = invert ? spec.filter_pattern.substr(1) : spec.filter_pattern;
+        const std::string pattern = expand_filter_pattern(
+            std::string_view(spec.filter_pattern).substr(invert ? 1 : 0), word);
+        const PatternMatcher matcher;
+        const bool ignore_case = shell.get_shell_option(ShellOption::Nocasematch);
         std::vector<std::string> filtered;
         filtered.reserve(out.size());
         for (const auto& candidate : out) {
-            const bool matches = fnmatch(pattern.c_str(), candidate.c_str(), 0) == 0;
-            if (invert ? matches : !matches) {
+            const bool matches =
+                ignore_case ? matcher.matches_pattern(string_utils::to_lower_copy(candidate),
+                                                      string_utils::to_lower_copy(pattern))
+                            : matcher.matches_pattern(candidate, pattern);
+            if (matches == invert) {
                 filtered.push_back(candidate);
             }
         }
@@ -2251,6 +2277,14 @@ int bind_command(const std::vector<std::string>& args, Shell* shell) {
                     if (!consume_value(value)) {
                         return 2;
                     }
+                    if (std::find(kKeymapNames.begin(), kKeymapNames.end(), value) ==
+                        kKeymapNames.end()) {
+                        print_error({ErrorType::INVALID_ARGUMENT,
+                                     "bind",
+                                     "`" + value + "': invalid keymap name",
+                                     {}});
+                        return 1;
+                    }
                     keymap = normalize_keymap(value);
                     break;
                 case 'l':
@@ -2347,7 +2381,7 @@ int bind_command(const std::vector<std::string>& args, Shell* shell) {
                 if (print_macros_reusable) {
                     std::cout << keyseq << ": \"" << macro << "\"\n";
                 } else {
-                    std::cout << keyseq << " outputs \"" << macro << "\"\n";
+                    std::cout << strip_matching_quotes(keyseq) << " outputs " << macro << '\n';
                 }
             }
         }
@@ -2368,7 +2402,7 @@ int bind_command(const std::vector<std::string>& args, Shell* shell) {
         const auto km_it = state.shell_bindings.find(keymap);
         if (km_it != state.shell_bindings.end()) {
             for (const auto& [keyseq, cmd] : km_it->second) {
-                std::cout << keyseq << ": \"" << cmd << "\"\n";
+                std::cout << keyseq << " \"" << escape_double_quotes(cmd) << "\"\n";
             }
         }
     }
@@ -2383,8 +2417,7 @@ int bind_command(const std::vector<std::string>& args, Shell* shell) {
                 }
             }
         }
-        const bool known = std::find(kReadlineFunctions.begin(), kReadlineFunctions.end(), fn) !=
-                           kReadlineFunctions.end();
+        const bool known = is_readline_function(fn);
         if (!known && keys.empty()) {
             print_error({ErrorType::INVALID_ARGUMENT, "bind", fn + ": unknown function name", {}});
             status = 1;
@@ -2404,6 +2437,11 @@ int bind_command(const std::vector<std::string>& args, Shell* shell) {
 
     bool modified_bindings = false;
     for (const auto& fn : unbind_funcs) {
+        if (!is_readline_function(fn)) {
+            print_error({ErrorType::INVALID_ARGUMENT, "bind", fn + ": unknown function name", {}});
+            status = 1;
+            continue;
+        }
         auto km_it = state.function_bindings.find(keymap);
         if (km_it != state.function_bindings.end()) {
             for (auto it = km_it->second.begin(); it != km_it->second.end();) {
@@ -2419,7 +2457,7 @@ int bind_command(const std::vector<std::string>& args, Shell* shell) {
 
     for (const auto& raw_key : remove_keys) {
         const std::string quoted = has_outer_quotes(raw_key) ? raw_key : ("\"" + raw_key + "\"");
-        const auto target_codes = decode_readline_keyseq(raw_key);
+        const auto target_codes = decode_readline_keyseq(quoted);
 
         auto erase_matching = [&](std::map<std::string, std::string>& table) {
             if (table.erase(raw_key) > 0) {
@@ -2470,9 +2508,9 @@ int bind_command(const std::vector<std::string>& args, Shell* shell) {
     }
 
     for (const auto& line : readline_lines) {
+        // As in Bash, a line that Readline rejects does not change the status.
         if (!apply_bind_line(line, keymap, shell)) {
             print_error({ErrorType::INVALID_ARGUMENT, "bind", "invalid binding: " + line, {}});
-            status = 1;
         }
     }
 
@@ -2496,7 +2534,7 @@ int complete_command(const std::vector<std::string>& args, Shell*) {
 
     auto& reg = completion_registry();
 
-    if (parsed.remove_mode) {
+    if (parsed.remove_mode && !parsed.print_mode) {
         int status = 0;
         if (parsed.default_flag) {
             reg.default_spec.reset();
@@ -2549,35 +2587,38 @@ int complete_command(const std::vector<std::string>& args, Shell*) {
         }
 
         int status = 0;
+        const auto report_missing = [&](const std::string& target) {
+            print_error({ErrorType::INVALID_ARGUMENT,
+                         "complete",
+                         target + ": no completion specification",
+                         {}});
+            status = 1;
+        };
         if (parsed.default_flag) {
             if (reg.default_spec.has_value()) {
                 std::cout << format_compspec(*reg.default_spec, {}, "-D") << '\n';
             } else {
-                status = 1;
+                report_missing("-D");
             }
         }
         if (parsed.empty_flag) {
             if (reg.empty_spec.has_value()) {
                 std::cout << format_compspec(*reg.empty_spec, {}, "-E") << '\n';
             } else {
-                status = 1;
+                report_missing("-E");
             }
         }
         if (parsed.initial_flag) {
             if (reg.initial_spec.has_value()) {
                 std::cout << format_compspec(*reg.initial_spec, {}, "-I") << '\n';
             } else {
-                status = 1;
+                report_missing("-I");
             }
         }
         for (const auto& name : parsed.operands) {
             const auto it = reg.commands.find(name);
             if (it == reg.commands.end()) {
-                print_error({ErrorType::INVALID_ARGUMENT,
-                             "complete",
-                             name + ": no completion specification",
-                             {}});
-                status = 1;
+                report_missing(name);
             } else {
                 std::cout << format_compspec(it->second, name) << '\n';
             }
@@ -2608,10 +2649,10 @@ int complete_command(const std::vector<std::string>& args, Shell*) {
 
 int compgen_command(const std::vector<std::string>& args, Shell* shell) {
     if (builtin_handle_help(
-            args,
-            {"Usage: compgen [-abcdefgjksuv] [-o option] [-A action] [-G globpat] [-W wordlist] "
-             "[-F function] [-C command] [-X filterpat] [-P prefix] [-S suffix] [word]",
-             "Generate possible completion matches for WORD."})) {
+            args, {"Usage: compgen [-V varname] [-abcdefgjksuv] [-o option] [-A action] [-G "
+                   "globpat] [-W wordlist] "
+                   "[-F function] [-C command] [-X filterpat] [-P prefix] [-S suffix] [word]",
+                   "Generate possible completion matches for WORD."})) {
         return 0;
     }
 
@@ -2622,12 +2663,26 @@ int compgen_command(const std::vector<std::string>& args, Shell* shell) {
 
     const std::string word = parsed.operands.empty() ? std::string{} : parsed.operands.front();
     std::vector<std::string> candidates;
-    (void)generate_completions_from_spec(parsed.spec, word, "compgen", {}, shell, false,
+    (void)generate_completions_from_spec(parsed.spec, word, "compgen", {}, *shell, false,
                                          candidates);
+    if (candidates.empty() && spec_has_option(parsed.spec, "dirnames")) {
+        collect_file_completions(word, true, candidates);
+    }
+    if (candidates.empty() && spec_has_option(parsed.spec, "default")) {
+        collect_file_completions(word, false, candidates);
+    }
+    if (spec_has_option(parsed.spec, "plusdirs")) {
+        collect_file_completions(word, true, candidates);
+    }
+    const int status = candidates.empty() && parsed.has_spec_flags ? 1 : 0;
+    if (!parsed.array_name.empty()) {
+        auto& variables = shell->get_interpreter()->get_variable_manager();
+        return variables.set_indexed_array_elements(parsed.array_name, candidates) ? status : 1;
+    }
     for (const auto& candidate : candidates) {
         std::cout << candidate << '\n';
     }
-    return candidates.empty() ? 1 : 0;
+    return status;
 }
 
 int compopt_command(const std::vector<std::string>& args, Shell*) {
@@ -2706,6 +2761,11 @@ int compopt_command(const std::vector<std::string>& args, Shell*) {
             return 2;
         }
         ++i;
+    }
+
+    keep_first_special_flag(default_flag, empty_flag, initial_flag);
+    if (default_flag || empty_flag || initial_flag) {
+        operands.clear();
     }
 
     auto apply_changes = [&](std::vector<std::string>& opts) {
@@ -2840,7 +2900,7 @@ ProgrammableCompletionResult bash_try_programmable_completion(Shell* shell, cons
                                      : std::string{};
 
         result.candidates.clear();
-        const int func_status = generate_completions_from_spec(active_spec, cur, cmd, prev, shell,
+        const int func_status = generate_completions_from_spec(active_spec, cur, cmd, prev, *shell,
                                                                true, result.candidates);
 
         (void)vm.unset_variable("COMP_LINE");

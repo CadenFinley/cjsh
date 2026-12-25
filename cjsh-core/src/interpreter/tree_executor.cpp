@@ -5841,9 +5841,38 @@ void ShellScriptInterpreter::expand_array_element_fields(
     expand_word_fields(element, source, out, substitutions);
 }
 
+std::vector<std::string> ShellScriptInterpreter::expand_word_list(std::string text) {
+    std::string ifs_storage;
+    const std::string ifs(cjsh_env::get_ifs_delimiters_view(ifs_storage));
+    std::vector<syntax::Word> words;
+    for (bool closed = false; !closed;) {
+        try {
+            syntax::Parser reader(text,
+                                  syntax::with_runtime_extensions(syntax::current_grammar_rules()));
+            words = reader.word_list(ifs);
+            closed = true;
+        } catch (const syntax::SyntaxError& error) {
+            const std::string_view message = error.what();
+            if (message == "unterminated single quote") {
+                text.push_back('\'');
+            } else if (message == "unterminated double quote") {
+                text.push_back('"');
+            } else {
+                throw;
+            }
+        }
+    }
+    std::vector<std::string> out;
+    for (const auto& word : words) {
+        expand_word_fields(word, text, out, nullptr, false);
+    }
+    return out;
+}
+
 void ShellScriptInterpreter::expand_word_fields(const syntax::Word& word, std::string_view source,
                                                 std::vector<std::string>& out,
-                                                std::vector<ProcessSubstitution>* substitutions) {
+                                                std::vector<ProcessSubstitution>* substitutions,
+                                                bool pathname_expansion) {
     if (word.parts.size() == 1) {
         const auto& part = word.parts.front();
         const auto text = source.substr(part.span.begin, part.span.end - part.span.begin);
@@ -5958,9 +5987,9 @@ void ShellScriptInterpreter::expand_word_fields(const syntax::Word& word, std::s
                 std::string ifs_storage;
                 const std::string_view ifs = cjsh_env::get_ifs_delimiters_view(ifs_storage);
                 const std::uint8_t glob_mask =
-                    shell->get_shell_option(ShellOption::Noglob)
-                        ? 0U
-                        : static_cast<std::uint8_t>(1U | (config::extglob_enabled ? 2U : 0U));
+                    pathname_expansion && !shell->get_shell_option(ShellOption::Noglob)
+                        ? static_cast<std::uint8_t>(1U | (config::extglob_enabled ? 2U : 0U))
+                        : 0U;
                 if (ifs == " \t\n") {
                     const char* const data = value_view.data();
                     const size_t len = value_view.size();
@@ -6035,7 +6064,7 @@ void ShellScriptInterpreter::expand_word_fields(const syntax::Word& word, std::s
             selected.span = selected.parts.empty() ? syntax::Span{word.span.begin, word.span.begin}
                                                    : syntax::Span{selected.parts.front().span.begin,
                                                                   selected.parts.back().span.end};
-            expand_word_fields(selected, source, out, substitutions);
+            expand_word_fields(selected, source, out, substitutions, pathname_expansion);
         }
         return;
     }
@@ -6051,7 +6080,7 @@ void ShellScriptInterpreter::expand_word_fields(const syntax::Word& word, std::s
             selected.span = selected.parts.empty() ? syntax::Span{word.span.begin, word.span.begin}
                                                    : syntax::Span{selected.parts.front().span.begin,
                                                                   selected.parts.back().span.end};
-            expand_word_fields(selected, source, out, substitutions);
+            expand_word_fields(selected, source, out, substitutions, pathname_expansion);
             start = end + 1;
         }
         return;
@@ -6392,7 +6421,7 @@ void ShellScriptInterpreter::expand_word_fields(const syntax::Word& word, std::s
 
     for (auto& field : fields.done()) {
         const size_t start = out.size();
-        if (field.glob && !shell->get_shell_option(ShellOption::Noglob)) {
+        if (field.glob && pathname_expansion && !shell->get_shell_option(ShellOption::Noglob)) {
             for (auto& match : engine.expand_wildcards(field.pattern)) {
                 out.push_back(std::move(match));
             }

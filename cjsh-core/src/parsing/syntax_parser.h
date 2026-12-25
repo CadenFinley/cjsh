@@ -167,6 +167,10 @@ class Parser {
     // Read one unquoted here-document body after joining its continued lines.
     Word here_document_word();
 
+    // Read the whole source as words that DELIMITERS separate. Quotes, escapes, and
+    // expansions keep their meaning. Every other character is literal.
+    std::vector<Word> word_list(std::string_view delimiters);
+
     // Only dollar expansions in the prompt template contain shell syntax.
     std::vector<WordPart> prompt_expansions();
 

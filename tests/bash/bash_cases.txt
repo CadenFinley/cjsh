@@ -1,0 +1,460 @@
+=== print all options of a specification
+complete -o nospace -o filenames -A file -G '*.c' -W 'a b' -F f -P p -S s -X '*.o' foo; complete -p foo
+--- 0
+complete -o filenames -o nospace -f -G '*.c' -W 'a b' -P 'p' -S 's' -X '*.o' -F f foo
+=== print a quoted word list and short actions
+complete -W "it's" foo; complete -p foo; complete -C 'cmd x' -abc bar; complete -p bar
+--- 0
+complete -W 'it'\''s' foo
+complete -a -b -c -C 'cmd x' bar
+=== print special specifications
+complete -W a one; complete -W b two; complete -D -W d; complete -E -W e; complete -I -W i; complete -p | sort; complete | sort
+--- 0
+complete -W 'a' one
+complete -W 'b' two
+complete -W 'd' -D
+complete -W 'e' -E
+complete -W 'i' -I
+complete -W 'a' one
+complete -W 'b' two
+complete -W 'd' -D
+complete -W 'e' -E
+complete -W 'i' -I
+=== remove specifications
+complete -W a one two; complete -r one; complete -p; complete -r one; echo $?; complete -r; complete -p; echo $?
+--- 0
+complete -W 'a' two
+1
+0
+=== remove special specifications
+complete -D -W d; complete -E -W e; complete -I -W i; complete -p -D; complete -p -E; complete -p -I; complete -r -D; complete -r -E; complete -r -I; complete -p -D; echo $?; complete -p -E; echo $?; complete -p -I; echo $?
+--- 0
+complete -W 'd' -D
+complete -W 'e' -E
+complete -W 'i' -I
+1
+1
+1
+=== print a missing specification
+complete -p nope; echo $?
+--- 0
+1
+=== complete usage errors
+complete -W; echo $?; complete -o bad x; echo $?; complete -Z x; echo $?; complete -W a; echo $?; complete -A nonsense x; echo $?
+--- 0
+2
+2
+2
+2
+2
+=== word list prefix
+compgen -W 'apple apricot banana' ap; echo $?; compgen -W 'apple' z; echo $?
+--- 0
+apple
+apricot
+0
+1
+=== word list quotes and IFS
+compgen -W 'a\ b "c d" '"'e f'"' g'; IFS=:; compgen -W 'p q:r'
+--- 0
+a b
+c d
+e f
+g
+p q
+r
+=== word list expansion
+x='v1 v2'; compgen -W '$x v3' v; compgen -W '$(echo sub1 sub2)' sub
+--- 0
+v1
+v2
+v3
+sub1
+sub2
+=== prefix, suffix, and filter
+compgen -P '<' -S '>' -W 'a b'; compgen -X 'a*' -W 'ab bc ac'; compgen -X '!a*' -W 'ab bc ac'; compgen -X '&*' -W 'ab bc ac' a; echo $?
+--- 0
+<a>
+<b>
+bc
+ab
+ac
+1
+=== file and directory actions
+mkdir d1 d2; touch f1 f2 .hid; compgen -f | sort; echo --; compgen -d | sort; echo --; compgen -f f; compgen -A directory d1; compgen -f d1/; echo $?; touch d1/in; compgen -f d1/i; compgen -f .h; compgen -G 'f*'; compgen -f nodir/x; echo $?
+--- 0
+.hid
+d1
+d2
+f1
+f2
+--
+d1
+d2
+--
+f2
+f1
+d1
+1
+d1/in
+.hid
+f1
+f2
+1
+=== alias, function, keyword, and builtin actions
+alias ab=1 ac=2; compgen -a a; f_one() { :; }; compgen -A function f_; compgen -k wh; compgen -k '[['; compgen -b compg; compgen -b exi
+--- 0
+ab
+ac
+f_one
+while
+[[
+compgen
+exit
+=== disabled and enabled builtins
+enable -n umask; compgen -A disabled; compgen -A enabled uma; echo $?; compgen -b uma; echo $?
+--- 0
+umask
+1
+umask
+0
+=== export, variable, and array actions
+export EXP_A=1; SH_B=2; ARR_C=(1); declare -A ASS_D=([a]=1); compgen -e EXP_; compgen -v SH_; compgen -A arrayvar ARR_; compgen -A arrayvar ASS_; compgen -A arrayvar SH_; echo $?; compgen -e SH_; echo $?
+--- 0
+EXP_A
+SH_B
+ARR_C
+ASS_D
+1
+1
+=== compgen -F reply
+f() { COMPREPLY=("$1" "$2" "$3" fixed); }; compgen -F f wo 2>/dev/null; g() { return 124; }; compgen -F g w 2>/dev/null; echo $?
+--- 0
+compgen
+wo
+
+fixed
+1
+=== compgen -C output
+compgen -C 'printf "%s\n" one two; :' o 2>/dev/null; echo $?
+--- 0
+one
+two
+0
+=== compgen usage errors
+compgen -Z; echo $?; compgen -W; echo $?; compgen -o bad; echo $?; compgen; echo $?; compgen -- a; echo $?
+--- 0
+2
+2
+2
+0
+0
+=== compopt on a command
+complete -W a foo; compopt -o nospace foo; complete -p foo; compopt foo; compopt +o nospace foo; complete -p foo; compopt nope; echo $?; compopt -o; echo $?; compopt -o bad foo; echo $?; compopt -Q foo; echo $?; compopt; echo $?
+--- 0
+complete -o nospace -W 'a' foo
+compopt +o bashdefault +o default +o dirnames +o filenames +o fullquote +o noquote +o nosort -o nospace +o plusdirs foo
+complete -W 'a' foo
+1
+2
+2
+2
+1
+=== compopt on special specifications
+compopt -D; echo $?; complete -D -W d; compopt -D -o nosort; complete -p -D; compopt -D; compopt -E; echo $?; compopt -I; echo $?; compopt -- foo; echo $?
+--- 0
+1
+complete -o nosort -W 'd' -D
+compopt +o bashdefault +o default +o dirnames +o filenames +o fullquote +o noquote -o nosort +o nospace +o plusdirs -D
+1
+1
+1
+=== print and remove a macro
+bind '"\C-xm": "macro text"'; bind -s; bind -S; bind -r '\C-xm'; bind -s
+--- 0
+"\C-xm": "macro text"
+\C-xm outputs macro text
+=== print and remove a shell command key
+bind -x '"\C-xs": echo hi'; bind -X; bind -r '\C-xs'; bind -X
+--- 0
+"\C-xs" "echo hi"
+=== compopt outside completion
+touch x.txt y.log; f() { compopt; compopt -o nosort; compopt; }; compgen -F f a 2>/dev/null; echo $?
+--- 0
+1
+=== braces, tilde, and arithmetic in a word list
+touch q1 q2; compgen -W '{a,b} q* ~ $((1+2)) `echo bt` "$HOME x" \$z'
+--- 0
+a
+b
+q*
+TMP
+3
+bt
+TMP x
+$z
+=== quoted parameters in a word list
+x='a b'; compgen -W '"$x" $x "${x}c"' a
+--- 0
+a b
+a
+a bc
+=== metacharacters in a word list
+compgen -W 'a;b c|d (e) <f> #g h'
+--- 0
+a;b
+c|d
+(e)
+<f>
+#g
+h
+=== word list with a comma IFS
+IFS=,; x='1,2'; compgen -W '$x,3 4'
+--- 0
+1
+2
+3 4
+=== open quote in a word list
+compgen -W "'a b' unfinished'q"; echo $?
+--- 0
+a b
+unfinishedq
+0
+=== escapes and positional parameters in a word list
+compgen -W 'a\\b "x\"y"'; set -- p1 p2; compgen -W '$1 "$@"'
+--- 0
+a\b
+x"y
+p1
+p1
+p2
+=== glob action does not expand parameters
+touch 'sp ace' q1; compgen -G '$x q*'; x=q; compgen -G '$x*'; compgen -G '~'; compgen -G '{q1,sp}*'
+--- 1
+=== ampersand in a filter
+compgen -X 'a&' -W 'ab ac' b; compgen -X 'a\&' -W 'a& ab' ; compgen -X '!&*' -W 'ab bc' a
+--- 0
+ab
+ab
+=== default and directory options
+compgen -o nospace; echo $?; compgen -o dirnames zz; echo $?; mkdir zz1; compgen -o dirnames zz; compgen -o plusdirs -W 'zz2' zz; compgen -o default zz; compgen -o bashdefault zz
+--- 1
+1
+1
+zz1
+zz2
+zz1
+zz1
+=== store matches in an array
+compgen -V arr -W 'a b' ; echo "${arr[@]}"
+--- 0
+a b
+=== visible local variables
+export V1=1; V2=2; compgen -A export V; compgen -A variable V; f() { local V3=1; compgen -v V; }; f; unset V1; compgen -v V
+--- 0
+V1
+V1
+V2
+V1
+V2
+V3
+V2
+=== builtin and keyword names
+compgen -A enabled . ; compgen -A builtin '['; compgen -A keyword '{'; compgen -A keyword '!'
+--- 0
+.
+[
+{
+!
+=== empty IFS
+IFS=; compgen -W 'a b	c'
+--- 0
+a b	c
+=== continued line in a word list
+compgen -W $'a\\\nb c'
+--- 0
+ab
+c
+=== dollar before a quote in a word list
+compgen -W '$'"'"'a\tb'"'"' "a\$b" "" '"''"; echo $?
+--- 0
+$a\tb
+a$b
+
+
+0
+=== word list globs only inside a substitution
+touch q1; compgen -W '$(echo q*) q*'; x='q*'; compgen -W '$x "$x"'
+--- 0
+q1
+q*
+q*
+q*
+=== extended glob filter
+shopt -s extglob; compgen -X '!*.@(txt|md)' -W 'a.txt b.md c.o'; shopt -u extglob; compgen -X '!*.@(txt|md)' -W 'a.txt b.md c.o'; echo $?
+--- 0
+a.txt
+b.md
+1
+=== filter without case
+shopt -s nocasematch; compgen -X 'A*' -W 'ab bc'
+--- 0
+bc
+=== print actions in a fixed order
+complete -A signal -A function -f -A arrayvar -b x; complete -p x; complete -A disabled -A enabled -A helptopic -A hostname -A running -A setopt -A shopt -A stopped -A binding -A user -A group -A job -A keyword -A service -A variable -A export -A alias -A command y; complete -p y
+--- 0
+complete -b -f -A arrayvar -A function -A signal x
+complete -a -c -e -g -j -k -s -u -v -A binding -A disabled -A enabled -A helptopic -A hostname -A running -A setopt -A shopt -A stopped y
+=== function name check and quoted command names
+complete -F 'a b' x; complete -p x; complete -W a 'x y'; complete -p 'x y'; compopt 'x y'
+--- 0
+complete -W 'a' 'x y'
+compopt +o bashdefault +o default +o dirnames +o filenames +o fullquote +o noquote +o nosort +o nospace +o plusdirs 'x y'
+=== array name errors
+compgen -V 1x -W a; echo $?; compgen -V a -W ''; echo $? ${#a[@]}; compgen -V b -W 'x y'; echo $? ${#b[@]}; complete -V b x; echo $?; readonly c; compgen -V c -W 'x y'; echo $?
+--- 0
+2
+1 0
+0 2
+2
+1
+=== print shell command keys
+bind -X; bind -x '"\C-xq": echo "a b"'; bind -X; bind -x '"\C-xq":echo c'; bind -X; bind -x '"\C-xq": "echo d"'; bind -X
+--- 0
+"\C-xq" "echo \"a b\""
+"\C-xq" "echo c"
+"\C-xq" "echo d"
+=== default files and directories
+compgen -o default nof; echo $?; mkdir -p dd/x; touch dd/y; compgen -o default dd/; compgen -o dirnames -W 'q' dd; compgen -o plusdirs dd; compgen -d dd/
+--- 0
+1
+dd/x
+dd/y
+dd
+dd
+dd/x
+=== missing function and command
+compgen -C 'printf "zz\nab\n"; echo' a 2>/dev/null; compgen -F nofunc a; echo $?; compgen -C nocmd a; echo $?
+--- 0
+zz
+ab
+compgen a 
+1
+1
+=== option names
+compgen -A signal SIGH; compgen -A setopt err; compgen -A shopt nullg; compgen -A binding backward-k; compgen -A helptopic decl; compgen -A hostname zzz; echo $?
+--- 0
+SIGHUP
+errexit
+errtrace
+nullglob
+backward-kill-line
+backward-kill-word
+declare
+1
+=== user and group names
+a=($(compgen -A user roo)); echo "${a[0]}"; a=($(compgen -A group whee; compgen -A group roo)); test -n "${a[0]}"; echo $?; a=($(compgen -A service http)); echo "${a[0]}"
+--- 0
+root
+0
+http
+=== job names
+sleep 5 & compgen -A job; compgen -A running sle; compgen -A stopped; echo $?; compgen -A job zz; echo $?; kill $!
+--- 0
+sleep
+sleep
+1
+1
+=== host names
+printf '127.0.0.1 alpha alpine # albatross\n# 1.1.1.1 all\n::1 beta alpha\n' > hosts; HOSTFILE=$PWD/hosts; compgen -A hostname alpi; compgen -A hostname bet; compgen -A hostname alb; echo $?
+--- 0
+alpine
+beta
+1
+=== command names
+compgen -c umas; compgen -A command compge
+--- 0
+umask
+umask
+compgen
+=== error in a word list expansion
+compgen -W '${nope?bad} x'; echo not reached
+--- 127
+=== bind option errors
+bind -m bogus -p; echo $?; bind -Z; echo $?; bind -f /nope; echo $?; bind -x nocolon; echo $?; bind nocolon; echo $?; bind -m; echo $?; bind -q; echo $?
+--- 0
+1
+2
+1
+1
+0
+2
+2
+=== rejected binding lines
+bind '"\C-xq"'; echo $?; bind '"\C-xq: abort'; echo $?; bind 'set'; echo $?; bind '# text'; echo $?; bind ''; echo $?
+--- 0
+0
+0
+0
+0
+0
+=== query an unknown function
+bind -q nonsense; echo $?
+--- 0
+1
+=== keymap names
+for k in emacs emacs-standard emacs-meta emacs-ctlx vi vi-move vi-command vi-insert; do bind -m $k -s; echo $?; done
+--- 0
+0
+0
+0
+0
+0
+0
+0
+0
+=== option terminator
+bind -- '"\C-xq": "one"'; bind -s; complete -W a -- -x; complete -p -- -x; compopt -o nospace -- -x; complete -p
+--- 0
+"\C-xq": "one"
+complete -W 'a' -x
+complete -o nospace -W 'a' -x
+=== readline variables turn off
+bind 'set completion-ignore-case on'; bind 'set completion-ignore-case junk'; bind 'set show-all-if-ambiguous on'; bind 'set show-all-if-ambiguous yes'; out=$(bind -v); case $out in *'set completion-ignore-case off'*) echo off;; esac; case $out in *'set show-all-if-ambiguous off'*) echo off;; esac
+--- 0
+off
+off
+=== readline variable forms
+bind 'set bell-style none'; bind 'set mark-directories 0'; out=$(bind -V); case $out in *"bell-style is set to \`none'"*) echo none;; esac; case $out in *"mark-directories is set to \`off'"*) echo off;; esac; bind 'set mark-directories TRUE'; out=$(bind -v); case $out in *'set mark-directories on'*) echo on;; esac
+--- 0
+none
+off
+=== editing mode variable
+bind 'set editing-mode vi'; out=$(bind -v); case $out in *'set editing-mode vi'*) echo vi;; esac; bind 'set editing-mode emacs'; out=$(bind -v); case $out in *'set editing-mode emacs'*) echo emacs;; esac
+--- 0
+vi
+emacs
+=== macro replaces a shell command key
+bind -x '"\C-xq": one'; bind '"\C-xq": "two"'; bind -X; bind -s; bind -x '"\C-xq": three'; bind -X; bind -s
+--- 0
+"\C-xq": "two"
+"\C-xq" "three"
+=== unbind and read a file
+printf '# comment\n\n"\\C-xf": "text"\nset\tbell-style visible\n' > rc; bind -f rc; bind -s; bind -r '\C-xf'; bind -s; bind -u no-such; echo $?
+--- 0
+"\C-xf": "text"
+1
+=== long option groups
+complete -abc -Wx y; complete -p y; complete -pr y; echo $?; compgen -Wfoo -Pa -So; complete -EIW z; complete -p -EI
+--- 0
+complete -a -b -c -W 'x' y
+complete -a -b -c -W 'x' y
+0
+afooo
+complete -W 'z' -E
+=== compopt in a loop
+complete -W a x y; compopt -onospace +ofilenames x y; complete -p x y; compopt +onospace -oplusdirs x; compopt x
+--- 0
+complete -o nospace -W 'a' x
+complete -o nospace -W 'a' y
+compopt +o bashdefault +o default +o dirnames +o filenames +o fullquote +o noquote +o nosort +o nospace -o plusdirs x

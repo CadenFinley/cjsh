@@ -812,6 +812,54 @@ Word Parser::here_document_word() {
     return word;
 }
 
+std::vector<Word> Parser::word_list(std::string_view delimiters) {
+    std::vector<Word> words;
+    Word word;
+    const auto finish_word = [&] {
+        if (!word.parts.empty()) {
+            word.span = {word.parts.front().span.begin, word.parts.back().span.end};
+            words.push_back(std::move(word));
+            word = Word();
+        }
+    };
+    const std::string stops = std::string("\\'\"`$").append(delimiters);
+    while (pos_ < source_.size()) {
+        const size_t begin = pos_;
+        const char ch = source_[begin];
+        if (ch == '\\' && source_.substr(begin + 1, 1) == "\n") {
+            pos_ += 2;
+        } else if (ch == '\\') {
+            WordPart part;
+            part.kind = WordPartKind::Escape;
+            pos_ = std::min(begin + 2, source_.size());
+            part.span = {begin, pos_};
+            word.parts.push_back(std::move(part));
+        } else if (ch == '\'') {
+            word.parts.push_back(scan_single_quoted(begin, WordPartKind::SingleQuoted));
+        } else if (ch == '"') {
+            word.parts.push_back(scan_double_quoted());
+        } else if (ch == '`') {
+            word.parts.push_back(scan_backquote(false));
+        } else if (delimiters.find(ch) != std::string_view::npos) {
+            finish_word();
+            ++pos_;
+        } else {
+            // As in Bash, $ before a quote is literal here.
+            const bool before_quote = begin + 1 < source_.size() &&
+                                      (source_[begin + 1] == '\'' || source_[begin + 1] == '"');
+            auto part = ch == '$' && !before_quote ? scan_dollar(false) : std::nullopt;
+            if (part) {
+                word.parts.push_back(std::move(*part));
+            } else {
+                pos_ = std::min(source_.find_first_of(stops, begin + 1), source_.size());
+                append_literal(word, begin, pos_);
+            }
+        }
+    }
+    finish_word();
+    return words;
+}
+
 std::vector<WordPart> Parser::prompt_expansions() {
     std::vector<WordPart> parts;
     while ((pos_ = source_.find_first_of("$\\", pos_)) != std::string_view::npos) {

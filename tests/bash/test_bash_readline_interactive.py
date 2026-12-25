@@ -42,6 +42,42 @@ from pty_support import normalize_terminal_output
 from test_agent_mode_interactive import COMMAND_OUTPUT_END, PROMPT_INPUT_START, Session
 
 
+# Each key follows C-x.
+READLINE_KEYS = {
+    "a": "beginning-of-line",
+    "b": "backward-char",
+    "c": "clear-screen",
+    "d": "delete-char",
+    "e": "end-of-line",
+    "f": "forward-char",
+    "g": "abort",
+    "h": "backward-delete-char",
+    "i": "complete",
+    "j": "accept-line",
+    "k": "kill-line",
+    "l": "redraw-current-line",
+    "n": "next-history",
+    "o": "forward-word",
+    "p": "previous-history",
+    "q": "self-insert",
+    "r": "reverse-search-history",
+    "t": "transpose-chars",
+    "u": "unix-line-discard",
+    "v": "backward-kill-line",
+    "w": "unix-word-rubout",
+    "x": "shell-expand-line",
+    "y": "yank-last-arg",
+    "z": "undo",
+    "A": "beginning-of-history",
+    "B": "backward-word",
+    "D": "kill-word",
+    "E": "end-of-history",
+    "K": "backward-kill-word",
+    "V": "vi-movement-mode",
+    "X": "no-such-function",
+}
+
+
 def run_interactive_suite(binary: str, home: Path) -> tuple[int, int]:
     (home / "subd").mkdir()
     (home / "subd" / "file").write_text("ok\n")
@@ -98,6 +134,27 @@ def run_interactive_suite(binary: str, home: Path) -> tuple[int, int]:
         "mydironly() { printf 'DIR:%s\\n' \"$*\"; }",
         "complete -o dirnames -W 'nomatch' mydironly",
         "bind -m emacs '\"\\eh\": beginning-of-line'",
+        *(
+            f"bind '\"\\C-x{key}\": {function}'"
+            for key, function in READLINE_KEYS.items()
+        ),
+        "bind '\"\\C-xM\": \"\\C-xM\"'",
+        "bind '\"\\C-xN\": \"\"'",
+        "bind -x '\"\\C-x1\": CJSH_LINE=\"echo native\" CJSH_POINT=6'",
+        "bind -x '\"\\C-x2\": READLINE_POINT=junk'",
+        "bind -x '\"\\C-x3\": READLINE_POINT=5'",
+        "words() { printf 'N:%s\\n' \"$#:$*\"; }",
+        "_words() { COMPREPLY=(\"n$COMP_CWORD/${#COMP_WORDS[@]}/$COMP_POINT/$2/$3\"); compopt; }",
+        "complete -o noquote -F _words words",
+        "sorted() { printf 'S:%s\\n' \"$*\"; }",
+        "complete -o default -W 'nomatch' sorted",
+        "_bad() { return 124; }",
+        "complete -F _bad looping",
+        "looping() { printf 'L:%s\\n' \"$*\"; }",
+        "complete -W '${unset_name?no value}' broken",
+        "broken() { printf 'B:%s\\n' \"$*\"; }",
+        "complete -D -W 'fallback_word'",
+        "anycmd() { printf 'A:%s\\n' \"$*\"; }",
     ]
     (home / ".cjshrc").write_text("\n".join(rc_lines) + "\n")
 
@@ -201,7 +258,66 @@ def run_interactive_suite(binary: str, home: Path) -> tuple[int, int]:
         send_keys_and_wait(b"tail\x1bhecho \r", b"tail", "bind beginning-of-line function")
         send_keys_and_wait(b"mydironly su\t\r", b"DIR:subd/", "complete -o dirnames fallback")
 
-        # 15. Real-world fzf --bash integration (when fzf is available).
+        # 15. Every Readline function edits the line as Readline describes it.
+        x = b"\x18"
+        for keys, expected, label in (
+            (b"cho one" + x + b"ae" + x + b"e two\r", b"one two", "line ends"),
+            (b"echo ac" + x + b"bb\r", b"abc", "backward-char"),
+            (b"echo abXc" + x + b"b" + x + b"b" + x + b"d\r", b"abc", "delete-char"),
+            (b"echo ac" + x + b"b" + x + b"b" + x + b"fb\r", b"abc", "forward-char"),
+            (b"echo keep" + x + b"g_it\r", b"keep_it", "abort"),
+            (b"echo abcX" + x + b"h" + x + b"j", b"abc", "delete backward and accept-line"),
+            (b"echo abcXY" + x + b"b" + x + b"b" + x + b"k\r", b"abc", "kill-line"),
+            (b"echo drawn" + x + b"l" + x + b"c\r", b"drawn", "redraw and clear"),
+            (b"echo one two" + x + b"B1" + x + b"o3\r", b"one1 3two", "word moves"),
+            (b"echo last_arg\r", b"last_arg", "history entry"),
+            (x + b"p" + x + b"p" + x + b"n_2\r", b"last_arg_2", "history moves"),
+            (b"echo Z" + x + b"y\r", b"Zlast_arg_2", "yank-last-arg"),
+            (b"echo ab" + x + b"b" + x + b"t\r", b"ba", "transpose-chars"),
+            (b"junk" + x + b"uecho clean\r", b"clean", "unix-line-discard"),
+            (b"junk" + x + b"vecho clean2\r", b"clean2", "backward-kill-line"),
+            (b"echo a b/c" + x + b"wd\r", b"a d", "unix-word-rubout"),
+            (b"echo a bcd" + x + b"Ke\r", b"ae", "backward-kill-word"),
+            (b"echo one two" + x + b"B" + x + b"Dx\r", b"onex", "kill-word"),
+            (b"echo undone" + x + b"u" + x + b"z\r", b"undone", "undo"),
+            (b"echo $((40+2))_$PS4" + x + b"x\r", b"42_+", "shell-expand-line"),
+            (x + b"x" + b"echo empty\r", b"empty", "expand an empty line"),
+            (b"cho mid" + x + b"Ae" + x + b"E_end\r", b"mid_end", "input ends"),
+            (x + b"rlast_arg_2\r\r", b"last_arg_2", "history search"),
+            (b"echo loop" + x + b"M" + b"\r", b"loop", "macro that repeats itself"),
+            (b"echo none" + x + b"N\r", b"none", "empty macro"),
+            (b"ab" + x + b"1X\r", b"nXative", "CJSH_LINE and CJSH_POINT"),
+            (b"echo point" + x + b"2_end\r", b"point_end", "invalid READLINE_POINT"),
+            (b"echo point" + x + b"3a_\r", b"a_point", "READLINE_POINT without a new line"),
+            (b"echo vi" + x + b"V", None, "vi-movement-mode"),
+        ):
+            if expected is None:
+                start = len(session.output)
+                session.write(keys)
+                session.wait_for_normalized(b"[NORMAL]", start=start)
+                session.write(b"A_ok\r")
+                session.wait_for_next_prompt(start)
+                check_segment(start, b"vi_ok", label)
+                session.run_command(b"set -o emacs")
+            else:
+                send_keys_and_wait(keys, expected, label)
+
+        # 16. Completion word splitting, options, and failures.
+        for keys, expected, label in (
+            (b"words a\\ b \"c d\" 'e f' \t\r", b"n4/5/23//e f", "quoted words"),
+            (b"words x=\t\r", b"n3/4/8//=", "cursor after a word break"),
+            (b"words ab cd\x1b[D\x1b[D\x1b[D\t\r", b"n1/3/8/ab/words", "cursor in a word"),
+            (b"sorted sub\t\r", b"S:subd", "default files"),
+            (b"looping a\tb\r", b"L:ab", "completion that always retries"),
+            (b"broken a\tb\r", b"B:ab", "completion with an expansion error"),
+            (b"anycmd fall\t\r", b"A:fallback_word", "default specification"),
+            (b"shopt -u progcomp\r", b"", "progcomp off"),
+            (b"anycmd fall\t\r", b"A:fall", "no programmable completion"),
+            (b"shopt -s progcomp\r", b"", "progcomp on"),
+        ):
+            send_keys_and_wait(keys, expected, label)
+
+        # 17. Real-world fzf --bash integration (when fzf is available).
         if shutil.which("fzf"):
             start = len(session.output)
             session.run_command(
