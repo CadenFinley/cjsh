@@ -30,11 +30,13 @@
 #define CJSH_TESTS_CORE_TEST_SUPPORT_H
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdio>
 #include <ctime>
 #include <memory>
 #include <string>
+#include <string_view>
 
 #include "parameter_expansion_evaluator.h"
 #include "pattern_matcher.h"
@@ -64,6 +66,29 @@ double fastest_run(Function&& function) {
         best = batch == 0 ? per_call : std::min(best, per_call);
     }
     return best;
+}
+
+// The CPU time of function(large) divided by the CPU time of function(small).
+// Alternate input sizes so both measurements sample similar runner conditions.
+template <typename Function>
+double paired_growth(std::string_view small, std::string_view large, Function&& function) {
+    const auto ticks = [&](std::string_view source) {
+        const auto start = std::clock();
+        function(source);
+        return std::clock() - start;
+    };
+    std::array<double, 5> ratios{};
+    for (double& ratio : ratios) {
+        std::clock_t small_ticks = 0;
+        std::clock_t large_ticks = 0;
+        do {
+            small_ticks += ticks(small);
+            large_ticks += ticks(large);
+        } while (small_ticks < CLOCKS_PER_SEC / 1000);
+        ratio = static_cast<double>(large_ticks) / static_cast<double>(small_ticks);
+    }
+    std::sort(ratios.begin(), ratios.end());
+    return ratios[ratios.size() / 2];
 }
 
 template <typename Function>
