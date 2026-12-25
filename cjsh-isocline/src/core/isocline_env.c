@@ -28,10 +28,6 @@
   SOFTWARE.
 */
 
-/* ----------------------------------------------------------------------------
-    Environment lifecycle management extracted from the original isocline.c.
------------------------------------------------------------------------------*/
-
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -163,7 +159,6 @@ static ic_env_t* ic_env_create(void) {
 
     env->tty = tty_new(env->mem, -1);
     env->term = term_new(env->mem, env->tty, false, false, -1);
-    // bracketed paste enabled when starting an interactive editor session
     env->history = history_new(env->mem);
     env->completions = completions_new(env->mem);
     env->bbcode = bbcode_new(env->mem, env->term);

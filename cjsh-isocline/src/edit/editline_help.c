@@ -30,11 +30,6 @@
 
 // Help: this is included into editline.c
 
-#include <string.h>
-
-#include "common.h"
-#include "isocline.h"
-
 typedef enum help_line_type_e {
     HELP_LINE_BLANK,
     HELP_LINE_HEADING,
@@ -47,102 +42,96 @@ typedef struct help_line_s {
     ic_key_action_t action;
     const char* text;
     const char* description;
-    const char* default_specs;
 } help_line_t;
 
 static const help_line_t help_lines[] = {
-    {HELP_LINE_BLANK, IC_KEY_ACTION__MAX, NULL, NULL, NULL},
-    {HELP_LINE_HEADING, IC_KEY_ACTION__MAX, "Navigation:", NULL, NULL},
-    {HELP_LINE_BINDING, IC_KEY_ACTION_CURSOR_LEFT, NULL, "go one character to the left", NULL},
+    {HELP_LINE_BLANK, IC_KEY_ACTION__MAX, NULL, NULL},
+    {HELP_LINE_HEADING, IC_KEY_ACTION__MAX, "Navigation:", NULL},
+    {HELP_LINE_BINDING, IC_KEY_ACTION_CURSOR_LEFT, NULL, "go one character to the left"},
     {HELP_LINE_BINDING, IC_KEY_ACTION_CURSOR_RIGHT_OR_COMPLETE, NULL,
-     "go one character to the right", NULL},
-    {HELP_LINE_BINDING, IC_KEY_ACTION_CURSOR_UP, NULL, "go one row up, or back in the history",
-     NULL},
+     "go one character to the right"},
+    {HELP_LINE_BINDING, IC_KEY_ACTION_CURSOR_UP, NULL, "go one row up, or back in the history"},
     {HELP_LINE_BINDING, IC_KEY_ACTION_CURSOR_DOWN, NULL,
-     "go one row down, or forward in the history", NULL},
+     "go one row down, or forward in the history"},
     {HELP_LINE_BINDING, IC_KEY_ACTION_CURSOR_WORD_PREV, NULL,
-     "go to the start of the previous word", NULL},
+     "go to the start of the previous word"},
     {HELP_LINE_BINDING, IC_KEY_ACTION_CURSOR_WORD_NEXT_OR_COMPLETE, NULL,
-     "go to the end of the current word", NULL},
+     "go to the end of the current word"},
     {HELP_LINE_BINDING, IC_KEY_ACTION_CURSOR_LINE_START, NULL,
-     "go to the start of the current line", NULL},
-    {HELP_LINE_BINDING, IC_KEY_ACTION_CURSOR_LINE_END, NULL, "go to the end of the current line",
-     NULL},
+     "go to the start of the current line"},
+    {HELP_LINE_BINDING, IC_KEY_ACTION_CURSOR_LINE_END, NULL, "go to the end of the current line"},
     {HELP_LINE_BINDING, IC_KEY_ACTION_CURSOR_INPUT_START, NULL,
-     "go to the start of the current input", NULL},
-    {HELP_LINE_BINDING, IC_KEY_ACTION_CURSOR_INPUT_END, NULL, "go to the end of the current input",
-     NULL},
-    {HELP_LINE_BINDING, IC_KEY_ACTION_CURSOR_MATCH_BRACE, NULL, "jump to matching brace", NULL},
-    {HELP_LINE_BINDING, IC_KEY_ACTION_HISTORY_PREV, NULL, "go back in the history", NULL},
-    {HELP_LINE_BINDING, IC_KEY_ACTION_HISTORY_NEXT, NULL, "go forward in the history", NULL},
+     "go to the start of the current input"},
+    {HELP_LINE_BINDING, IC_KEY_ACTION_CURSOR_INPUT_END, NULL, "go to the end of the current input"},
+    {HELP_LINE_BINDING, IC_KEY_ACTION_CURSOR_MATCH_BRACE, NULL, "jump to matching brace"},
+    {HELP_LINE_BINDING, IC_KEY_ACTION_HISTORY_PREV, NULL, "go back in the history"},
+    {HELP_LINE_BINDING, IC_KEY_ACTION_HISTORY_NEXT, NULL, "go forward in the history"},
     {HELP_LINE_BINDING, IC_KEY_ACTION_HISTORY_SEARCH, NULL,
-     "search the history starting with the current word", NULL},
-    {HELP_LINE_BINDING, IC_KEY_ACTION_COMMAND_PALETTE, NULL, "open the command palette for actions",
-     NULL},
-    {HELP_LINE_BLANK, IC_KEY_ACTION__MAX, NULL, NULL, NULL},
-    {HELP_LINE_HEADING, IC_KEY_ACTION__MAX, "Deletion:", NULL, NULL},
-    {HELP_LINE_BINDING, IC_KEY_ACTION_DELETE_FORWARD, NULL, "delete the current character", NULL},
-    {HELP_LINE_BINDING, IC_KEY_ACTION_DELETE_BACKWARD, NULL, "delete the previous character", NULL},
-    {HELP_LINE_BINDING, IC_KEY_ACTION_DELETE_WORD_START_WS, NULL, "delete to preceding white space",
-     NULL},
+     "search the history starting with the current word"},
+    {HELP_LINE_BINDING, IC_KEY_ACTION_COMMAND_PALETTE, NULL,
+     "open the command palette for actions"},
+    {HELP_LINE_BLANK, IC_KEY_ACTION__MAX, NULL, NULL},
+    {HELP_LINE_HEADING, IC_KEY_ACTION__MAX, "Deletion:", NULL},
+    {HELP_LINE_BINDING, IC_KEY_ACTION_DELETE_FORWARD, NULL, "delete the current character"},
+    {HELP_LINE_BINDING, IC_KEY_ACTION_DELETE_BACKWARD, NULL, "delete the previous character"},
+    {HELP_LINE_BINDING, IC_KEY_ACTION_DELETE_WORD_START_WS, NULL,
+     "delete to preceding white space"},
     {HELP_LINE_BINDING, IC_KEY_ACTION_DELETE_WORD_START, NULL,
-     "delete to the start of the current word", NULL},
+     "delete to the start of the current word"},
     {HELP_LINE_BINDING, IC_KEY_ACTION_DELETE_WORD_END, NULL,
-     "delete to the end of the current word", NULL},
+     "delete to the end of the current word"},
     {HELP_LINE_BINDING, IC_KEY_ACTION_DELETE_LINE_START, NULL,
-     "delete to the start of the current line", NULL},
+     "delete to the start of the current line"},
     {HELP_LINE_BINDING, IC_KEY_ACTION_DELETE_LINE_END, NULL,
-     "delete to the end of the current line", NULL},
+     "delete to the end of the current line"},
     {HELP_LINE_STATIC, IC_KEY_ACTION__MAX, "esc",
-     "delete the current input, or done with empty input", NULL},
-    {HELP_LINE_BLANK, IC_KEY_ACTION__MAX, NULL, NULL, NULL},
-    {HELP_LINE_HEADING, IC_KEY_ACTION__MAX, "Editing:", NULL, NULL},
-    {HELP_LINE_STATIC, IC_KEY_ACTION__MAX, "enter", "accept current input", NULL},
+     "delete the current input, or done with empty input"},
+    {HELP_LINE_BLANK, IC_KEY_ACTION__MAX, NULL, NULL},
+    {HELP_LINE_HEADING, IC_KEY_ACTION__MAX, "Editing:", NULL},
+    {HELP_LINE_STATIC, IC_KEY_ACTION__MAX, "enter", "accept current input"},
     {HELP_LINE_BINDING, IC_KEY_ACTION_INSERT_NEWLINE, NULL,
-     "create a new line for multi-line input", NULL},
-    {HELP_LINE_BINDING, IC_KEY_ACTION_CLEAR_SCREEN, NULL, "clear screen", NULL},
+     "create a new line for multi-line input"},
+    {HELP_LINE_BINDING, IC_KEY_ACTION_CLEAR_SCREEN, NULL, "clear screen"},
     {HELP_LINE_BINDING, IC_KEY_ACTION_TRANSPOSE_CHARS, NULL,
-     "swap with previous character (move character backward)", NULL},
+     "swap with previous character (move character backward)"},
     {HELP_LINE_BINDING, IC_KEY_ACTION_YANK_LAST_ARG, NULL,
-     "insert the last argument from the previous command", NULL},
-    {HELP_LINE_BINDING, IC_KEY_ACTION_UNDO, NULL, "undo", NULL},
-    {HELP_LINE_BINDING, IC_KEY_ACTION_REDO, NULL, "redo", NULL},
-    {HELP_LINE_BINDING, IC_KEY_ACTION_COMPLETE, NULL, "try to complete the current input", NULL},
+     "insert the last argument from the previous command"},
+    {HELP_LINE_BINDING, IC_KEY_ACTION_UNDO, NULL, "undo"},
+    {HELP_LINE_BINDING, IC_KEY_ACTION_REDO, NULL, "redo"},
+    {HELP_LINE_BINDING, IC_KEY_ACTION_COMPLETE, NULL, "try to complete the current input"},
     {HELP_LINE_BINDING, IC_KEY_ACTION_TOGGLE_MOUSE_REPORTING, NULL,
-     "toggle mouse reporting for this prompt", NULL},
-    {HELP_LINE_BINDING, IC_KEY_ACTION_SHOW_HELP, NULL, "show help or toggle controls in a menu",
-     NULL},
-    {HELP_LINE_BLANK, IC_KEY_ACTION__MAX, NULL, NULL, NULL},
-    {HELP_LINE_HEADING, IC_KEY_ACTION__MAX, "In the completion menu:", NULL, NULL},
-    {HELP_LINE_STATIC, IC_KEY_ACTION__MAX, "enter,right", "use the currently selected completion",
-     NULL},
-    {HELP_LINE_STATIC, IC_KEY_ACTION__MAX, "1 - 9", "use completion N from the menu", NULL},
-    {HELP_LINE_STATIC, IC_KEY_ACTION__MAX, "tab,down", "select the next completion", NULL},
-    {HELP_LINE_STATIC, IC_KEY_ACTION__MAX, "shift-tab,up", "select the previous completion", NULL},
-    {HELP_LINE_STATIC, IC_KEY_ACTION__MAX, "esc", "exit menu without completing", NULL},
+     "toggle mouse reporting for this prompt"},
+    {HELP_LINE_BINDING, IC_KEY_ACTION_SHOW_HELP, NULL, "show help or toggle controls in a menu"},
+    {HELP_LINE_BLANK, IC_KEY_ACTION__MAX, NULL, NULL},
+    {HELP_LINE_HEADING, IC_KEY_ACTION__MAX, "In the completion menu:", NULL},
+    {HELP_LINE_STATIC, IC_KEY_ACTION__MAX, "enter,right", "use the currently selected completion"},
+    {HELP_LINE_STATIC, IC_KEY_ACTION__MAX, "1 - 9", "use completion N from the menu"},
+    {HELP_LINE_STATIC, IC_KEY_ACTION__MAX, "tab,down", "select the next completion"},
+    {HELP_LINE_STATIC, IC_KEY_ACTION__MAX, "shift-tab,up", "select the previous completion"},
+    {HELP_LINE_STATIC, IC_KEY_ACTION__MAX, "esc", "exit menu without completing"},
     {HELP_LINE_STATIC, IC_KEY_ACTION__MAX, "pgup,pgdn",
-     "page through completions (pgdn loads more)", NULL},
-    {HELP_LINE_STATIC, IC_KEY_ACTION__MAX, "shift-up,shift-down", "page through completions", NULL},
-    {HELP_LINE_BLANK, IC_KEY_ACTION__MAX, NULL, NULL, NULL},
-    {HELP_LINE_HEADING, IC_KEY_ACTION__MAX, "In the history search menu:", NULL, NULL},
-    {HELP_LINE_STATIC, IC_KEY_ACTION__MAX, "enter", "run the selected history entry", NULL},
-    {HELP_LINE_STATIC, IC_KEY_ACTION__MAX, "tab", "edit the selected history entry", NULL},
-    {HELP_LINE_STATIC, IC_KEY_ACTION__MAX, "up,down", "move selection", NULL},
-    {HELP_LINE_STATIC, IC_KEY_ACTION__MAX, "shift-up,shift-down", "page through history", NULL},
-    {HELP_LINE_STATIC, IC_KEY_ACTION__MAX, "alt-c", "toggle case-sensitive matching", NULL},
-    {HELP_LINE_STATIC, IC_KEY_ACTION__MAX, "alt-d", "toggle current-directory scope", NULL},
-    {HELP_LINE_STATIC, IC_KEY_ACTION__MAX, "alt-n", "toggle nested directories", NULL},
-    {HELP_LINE_STATIC, IC_KEY_ACTION__MAX, "alt-p", "toggle parent directories", NULL},
-    {HELP_LINE_STATIC, IC_KEY_ACTION__MAX, "alt-s", "cycle history sorting", NULL},
-    {HELP_LINE_STATIC, IC_KEY_ACTION__MAX, "esc", "exit search", NULL},
-    {HELP_LINE_BLANK, IC_KEY_ACTION__MAX, NULL, NULL, NULL},
-    {HELP_LINE_HEADING, IC_KEY_ACTION__MAX, "In the command palette:", NULL, NULL},
-    {HELP_LINE_STATIC, IC_KEY_ACTION__MAX, "enter,tab", "run the selected action", NULL},
-    {HELP_LINE_STATIC, IC_KEY_ACTION__MAX, "up,down", "move selection", NULL},
-    {HELP_LINE_STATIC, IC_KEY_ACTION__MAX, "shift-up,shift-down", "page through actions", NULL},
-    {HELP_LINE_STATIC, IC_KEY_ACTION__MAX, "alt-c", "toggle case-sensitive matching", NULL},
-    {HELP_LINE_STATIC, IC_KEY_ACTION__MAX, "esc", "exit palette", NULL},
-    {HELP_LINE_STATIC, IC_KEY_ACTION__MAX, " ", "", NULL},
+     "page through completions (pgdn loads more)"},
+    {HELP_LINE_STATIC, IC_KEY_ACTION__MAX, "shift-up,shift-down", "page through completions"},
+    {HELP_LINE_BLANK, IC_KEY_ACTION__MAX, NULL, NULL},
+    {HELP_LINE_HEADING, IC_KEY_ACTION__MAX, "In the history search menu:", NULL},
+    {HELP_LINE_STATIC, IC_KEY_ACTION__MAX, "enter", "run the selected history entry"},
+    {HELP_LINE_STATIC, IC_KEY_ACTION__MAX, "tab", "edit the selected history entry"},
+    {HELP_LINE_STATIC, IC_KEY_ACTION__MAX, "up,down", "move selection"},
+    {HELP_LINE_STATIC, IC_KEY_ACTION__MAX, "shift-up,shift-down", "page through history"},
+    {HELP_LINE_STATIC, IC_KEY_ACTION__MAX, "alt-c", "toggle case-sensitive matching"},
+    {HELP_LINE_STATIC, IC_KEY_ACTION__MAX, "alt-d", "toggle current-directory scope"},
+    {HELP_LINE_STATIC, IC_KEY_ACTION__MAX, "alt-n", "toggle nested directories"},
+    {HELP_LINE_STATIC, IC_KEY_ACTION__MAX, "alt-p", "toggle parent directories"},
+    {HELP_LINE_STATIC, IC_KEY_ACTION__MAX, "alt-s", "cycle history sorting"},
+    {HELP_LINE_STATIC, IC_KEY_ACTION__MAX, "esc", "exit search"},
+    {HELP_LINE_BLANK, IC_KEY_ACTION__MAX, NULL, NULL},
+    {HELP_LINE_HEADING, IC_KEY_ACTION__MAX, "In the command palette:", NULL},
+    {HELP_LINE_STATIC, IC_KEY_ACTION__MAX, "enter,tab", "run the selected action"},
+    {HELP_LINE_STATIC, IC_KEY_ACTION__MAX, "up,down", "move selection"},
+    {HELP_LINE_STATIC, IC_KEY_ACTION__MAX, "shift-up,shift-down", "page through actions"},
+    {HELP_LINE_STATIC, IC_KEY_ACTION__MAX, "alt-c", "toggle case-sensitive matching"},
+    {HELP_LINE_STATIC, IC_KEY_ACTION__MAX, "esc", "exit palette"},
+    {HELP_LINE_STATIC, IC_KEY_ACTION__MAX, " ", ""},
 };
 
 static const char* help_initial =
@@ -177,8 +166,7 @@ static const char* help_initial =
     "       ctrl-u                          ctrl-k\n"
     "[/ansi-lightgray][/ic-info]\n";
 
-static bool key_triggers_action(ic_env_t* env, ic_keycode_t key, ic_key_action_t action) {
-    ic_unused(env);
+static bool key_triggers_action(ic_keycode_t key, ic_key_action_t action) {
     ic_key_action_t configured;
     if (ic_get_key_binding(key, &configured)) {
         return configured == action;
@@ -205,69 +193,58 @@ static void beautify_key_label(char* label) {
     }
 }
 
-static bool format_first_default_binding(ic_env_t* env, ic_key_action_t action,
-                                         const char* default_specs, char* buffer, size_t buflen) {
-    if (buffer == NULL || buflen == 0) {
-        return false;
-    }
+#define HELP_MAX_KEYS 64
 
-    const char* specs_to_use = default_specs;
-    if ((specs_to_use == NULL || specs_to_use[0] == '\0') && action > IC_KEY_ACTION_NONE &&
-        action < IC_KEY_ACTION__MAX) {
-        specs_to_use = ic_key_binding_profile_default_specs(action);
-    }
-    if (specs_to_use == NULL || specs_to_use[0] == '\0') {
-        return false;
-    }
-
-    size_t len = strlen(specs_to_use);
-    size_t start = 0;
-    for (size_t i = 0; i <= len; ++i) {
-        if (specs_to_use[i] == '|' || specs_to_use[i] == '\0') {
-            size_t tok_len = i - start;
-            if (tok_len > 0 && tok_len < 64) {
-                char token[64];
-                memcpy(token, specs_to_use + start, tok_len);
-                token[tok_len] = '\0';
-                size_t left = 0;
-                while (token[left] == ' ') {
-                    left++;
-                }
-                size_t right = strlen(token);
-                while (right > left && token[right - 1] == ' ') {
-                    right--;
-                }
-                token[right] = '\0';
-                if (right > left) {
-                    const char* trimmed = token + left;
-                    ic_keycode_t key;
-                    if (ic_parse_key_spec(trimmed, &key) && key_triggers_action(env, key, action) &&
-                        ic_format_key_spec(key, buffer, buflen)) {
-                        beautify_key_label(buffer);
-                        return true;
-                    }
-                }
+// Collect the keys that trigger `action`: the profile defaults, or the custom bindings.
+static size_t help_action_keys(ic_env_t* env, ic_key_action_t action, bool custom,
+                               ic_keycode_t* keys) {
+    size_t count = 0;
+    if (custom) {
+        for (ssize_t i = 0; env != NULL && env->key_bindings != NULL &&
+                            i < env->key_binding_count && count < HELP_MAX_KEYS;
+             ++i) {
+            if (env->key_bindings[i].action == action) {
+                keys[count++] = env->key_bindings[i].key;
             }
-            start = i + 1;
         }
+        return count;
     }
-    return false;
+    const char* specs = (action > IC_KEY_ACTION_NONE && action < IC_KEY_ACTION__MAX
+                             ? ic_key_binding_profile_default_specs(action)
+                             : NULL);
+    for (const char* start = specs; start != NULL && count < HELP_MAX_KEYS;) {
+        const char* end = strchr(start, '|');
+        const size_t tok_len = (end != NULL ? (size_t)(end - start) : strlen(start));
+        if (tok_len > 0 && tok_len < 64) {
+            char token[64];
+            memcpy(token, start, tok_len);
+            token[tok_len] = '\0';
+            size_t left = 0;
+            while (token[left] == ' ') {
+                left++;
+            }
+            size_t right = tok_len;
+            while (right > left && token[right - 1] == ' ') {
+                right--;
+            }
+            token[right] = '\0';
+            ic_keycode_t key;
+            if (right > left && ic_parse_key_spec(token + left, &key) &&
+                key_triggers_action(key, action)) {
+                keys[count++] = key;
+            }
+        }
+        start = (end != NULL ? end + 1 : NULL);
+    }
+    return count;
 }
 
-static bool format_first_custom_binding(ic_env_t* env, ic_key_action_t action, char* buffer,
-                                        size_t buflen) {
-    if (env == NULL || buffer == NULL || buflen == 0) {
-        return false;
-    }
-    if (env->key_binding_count <= 0 || env->key_bindings == NULL) {
-        return false;
-    }
-    for (ssize_t i = 0; i < env->key_binding_count; ++i) {
-        ic_key_binding_entry_t entry = env->key_bindings[i];
-        if (entry.action != action) {
-            continue;
-        }
-        if (ic_format_key_spec(entry.key, buffer, buflen)) {
+static bool format_first_binding(ic_env_t* env, ic_key_action_t action, bool custom, char* buffer,
+                                 size_t buflen) {
+    ic_keycode_t keys[HELP_MAX_KEYS];
+    const size_t count = help_action_keys(env, action, custom, keys);
+    for (size_t i = 0; i < count; ++i) {
+        if (ic_format_key_spec(keys[i], buffer, buflen)) {
             beautify_key_label(buffer);
             return true;
         }
@@ -278,13 +255,9 @@ static bool format_first_custom_binding(ic_env_t* env, ic_key_action_t action, c
 #define HELP_MAX_LABELS 16
 #define HELP_LABEL_LEN 64
 
-static bool key_label_equals(const char* a, const char* b) {
-    return (ic_stricmp(a, b) == 0);
-}
-
 static bool help_label_exists(char labels[][HELP_LABEL_LEN], size_t count, const char* label) {
     for (size_t i = 0; i < count; ++i) {
-        if (key_label_equals(labels[i], label)) {
+        if (ic_stricmp(labels[i], label) == 0) {
             return true;
         }
     }
@@ -306,17 +279,15 @@ static void help_label_add(char labels[][HELP_LABEL_LEN], size_t* count, const c
     (*count)++;
 }
 
-static void format_binding_keys(ic_env_t* env, ic_key_action_t action, const char* default_specs,
-                                char* buffer, size_t buflen, bool status_hint_mode) {
+static void format_binding_keys(ic_env_t* env, ic_key_action_t action, char* buffer, size_t buflen,
+                                bool status_hint_mode) {
     if (buffer == NULL || buflen == 0) {
         return;
     }
 
     if (status_hint_mode) {
-        if (format_first_custom_binding(env, action, buffer, buflen)) {
-            return;
-        }
-        if (format_first_default_binding(env, action, default_specs, buffer, buflen)) {
+        if (format_first_binding(env, action, true, buffer, buflen) ||
+            format_first_binding(env, action, false, buffer, buflen)) {
             return;
         }
         (void)ic_strncpy(buffer, (ssize_t)buflen, "(unbound)", (ssize_t)buflen - 1);
@@ -324,58 +295,12 @@ static void format_binding_keys(ic_env_t* env, ic_key_action_t action, const cha
     }
     char labels[HELP_MAX_LABELS][HELP_LABEL_LEN];
     size_t label_count = 0;
-
-    const char* specs_to_use = default_specs;
-    if ((specs_to_use == NULL || specs_to_use[0] == '\0') && action > IC_KEY_ACTION_NONE &&
-        action < IC_KEY_ACTION__MAX) {
-        specs_to_use = ic_key_binding_profile_default_specs(action);
-    }
-
-    if (specs_to_use != NULL && specs_to_use[0] != '\0') {
-        const char* spec = specs_to_use;
-        size_t len = strlen(specs_to_use);
-        size_t start = 0;
-        for (size_t i = 0; i <= len; ++i) {
-            if (specs_to_use[i] == '|' || specs_to_use[i] == '\0') {
-                size_t tok_len = i - start;
-                if (tok_len > 0 && tok_len < 64) {
-                    char token[64];
-                    memcpy(token, spec + start, tok_len);
-                    token[tok_len] = '\0';
-                    size_t left = 0;
-                    while (token[left] == ' ') {
-                        left++;
-                    }
-                    size_t right = strlen(token);
-                    while (right > left && token[right - 1] == ' ') {
-                        right--;
-                    }
-                    token[right] = '\0';
-                    if (right > left) {
-                        const char* trimmed = token + left;
-                        ic_keycode_t key;
-                        if (ic_parse_key_spec(trimmed, &key) &&
-                            key_triggers_action(env, key, action)) {
-                            char formatted[64];
-                            if (ic_format_key_spec(key, formatted, sizeof(formatted))) {
-                                help_label_add(labels, &label_count, formatted);
-                            }
-                        }
-                    }
-                }
-                start = i + 1;
-            }
-        }
-    }
-
-    if (env != NULL && env->key_binding_count > 0 && env->key_bindings != NULL) {
-        for (ssize_t i = 0; i < env->key_binding_count; ++i) {
-            ic_key_binding_entry_t entry = env->key_bindings[i];
-            if (entry.action != action) {
-                continue;
-            }
+    for (int custom = 0; custom <= 1; ++custom) {
+        ic_keycode_t keys[HELP_MAX_KEYS];
+        const size_t count = help_action_keys(env, action, custom != 0, keys);
+        for (size_t i = 0; i < count; ++i) {
             char formatted[64];
-            if (ic_format_key_spec(entry.key, formatted, sizeof(formatted))) {
+            if (ic_format_key_spec(keys[i], formatted, sizeof(formatted))) {
                 help_label_add(labels, &label_count, formatted);
             }
         }
@@ -422,8 +347,7 @@ static void edit_show_help(ic_env_t* env, editor_t* eb) {
             case HELP_LINE_BINDING: {
                 char key_buffer[256];
                 char mouse_suffix[320];
-                format_binding_keys(env, line->action, line->default_specs, key_buffer,
-                                    sizeof(key_buffer), false);
+                format_binding_keys(env, line->action, key_buffer, sizeof(key_buffer), false);
                 bool mouse_toggle_enabled = (line->action == IC_KEY_ACTION_TOGGLE_MOUSE_REPORTING &&
                                              eb != NULL && eb->mouse_reporting_enabled);
                 mouse_suffix[0] = '\0';

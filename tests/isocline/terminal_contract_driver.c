@@ -124,7 +124,7 @@ static int write_styled_text(void) {
     ic_style_def("compound", "ansi-sgr=\"1;31;44\"");
     bbcode_style_open(env->bbcode, "compound");
     bbcode_printf(env->bbcode, "%s=%d", "value", 17);
-    bbcode_style_close(env->bbcode, NULL);
+    bbcode_style_close(env->bbcode);
     ic_println(" plain");
     const char padded[] = "[width=\"6;right;.\"]ok[/]";
     if (bbcode_column_width(env->bbcode, padded) != 6) {

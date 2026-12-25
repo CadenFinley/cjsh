@@ -28,20 +28,13 @@
   SOFTWARE.
 */
 
-/* ----------------------------------------------------------------------------
-  Key binding type declarations for CJ's Shell Isocline integration.
-  Keeping these in a dedicated header keeps the public API surface of
-  `isocline.h` lighter for callers that don't need key binding metadata.
------------------------------------------------------------------------------*/
-#ifndef CJSH_ISOCLINE_SRC_KEYBINDING_KEYBINDINGS_H
-#define CJSH_ISOCLINE_SRC_KEYBINDING_KEYBINDINGS_H
+#ifndef IC_KEYBINDINGS_H
+#define IC_KEYBINDINGS_H
 #ifdef __cplusplus
 #include <cstdint>
 #else
 #include <stdint.h>
 #endif
-#ifndef IC_KEYBINDINGS_H
-#define IC_KEYBINDINGS_H
 
 #ifdef __cplusplus
 extern "C" {
@@ -91,8 +84,6 @@ typedef enum ic_key_action_e
     IC_KEY_ACTION__MAX
 } ic_key_action_e;
 
-#define IC_KEY_ACTION_TOGGLE_MENU_CONTROLS IC_KEY_ACTION_SHOW_HELP
-
 #ifdef __cplusplus
 typedef ic_key_action_e ic_key_action_t;
 #else
@@ -116,5 +107,3 @@ typedef struct ic_key_binding_profile_info_s {
 #endif
 
 #endif  // IC_KEYBINDINGS_H
-
-#endif  // CJSH_ISOCLINE_SRC_KEYBINDING_KEYBINDINGS_H

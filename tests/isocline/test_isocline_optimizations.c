@@ -502,7 +502,6 @@ static void large_completer(ic_completion_env_t* cenv, const char* prefix) {
 
 static bool verify_completions(completions_t* cms, ssize_t count) {
     CHECK(completions_count(cms) == count);
-    completions_sort(cms);
     for (ssize_t i = 0; i < count; ++i) {
         char name[64];
         (void)snprintf(name, sizeof(name), "common-prefix-%08zd", i);

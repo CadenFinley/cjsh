@@ -55,8 +55,6 @@ static void edit_cursor_left(ic_env_t* env, editor_t* eb) {
     if (prev < 0) {
         return;
     }
-    rowcol_t rc;
-    (void)edit_get_rowcol(env, eb, &rc);
     eb->pos = prev;
     edit_refresh_hint(env, eb);
 }
@@ -67,8 +65,6 @@ static void edit_cursor_right(ic_env_t* env, editor_t* eb) {
     if (next < 0) {
         return;
     }
-    rowcol_t rc;
-    (void)edit_get_rowcol(env, eb, &rc);
     eb->pos = next;
     edit_refresh_hint(env, eb);
 }
@@ -80,14 +76,6 @@ static void edit_cursor_line_end(ic_env_t* env, editor_t* eb) {
     }
     eb->pos = end;
     edit_refresh_hint(env, eb);
-}
-
-static void edit_cursor_ctrl_e(ic_env_t* env, editor_t* eb) {
-    edit_cursor_line_end(env, eb);
-}
-
-static void edit_cursor_ctrl_a(ic_env_t* env, editor_t* eb) {
-    edit_cursor_line_start(env, eb);
 }
 
 static void edit_cursor_line_start(ic_env_t* env, editor_t* eb) {
@@ -157,19 +145,8 @@ static void edit_history_prev_with_spell(ic_env_t* env, editor_t* eb) {
 
     eb->pos = sbuf_len(eb->input);
     const char* input = sbuf_string(eb->input);
-    if (input == NULL || eb->pos <= 0) {
-        completions_clear(env->completions);
-        return;
-    }
-
-    ssize_t prev = str_prev_ofs(input, eb->pos, NULL);
-    if (prev <= 0 || ic_char_is_separator(input + eb->pos - prev, (long)prev)) {
-        completions_clear(env->completions);
-        return;
-    }
-
-    ssize_t word_start = edit_find_word_start(input, eb->pos);
-    if (word_start < 0 || word_start >= eb->pos) {
+    ssize_t word_start = edit_word_start_before(input, eb->pos);
+    if (word_start < 0) {
         completions_clear(env->completions);
         return;
     }

@@ -107,20 +107,11 @@ static void format_line_number_prompt(char* buffer, size_t buffer_size, ssize_t 
     if (buffer == NULL || buffer_size == 0) {
         return;
     }
-    if (relative) {
-        if (cursor_row < 0) {
-            (void)snprintf(buffer, buffer_size, "%zd| ", row + 1);
-            return;
-        }
-        ssize_t diff = (row >= cursor_row ? row - cursor_row : cursor_row - row);
-        if (diff == 0) {
-            (void)snprintf(buffer, buffer_size, "%zd| ", row + 1);
-        } else {
-            (void)snprintf(buffer, buffer_size, "%zd| ", diff);
-        }
-    } else {
-        (void)snprintf(buffer, buffer_size, "%zd| ", row + 1);
+    ssize_t number = row + 1;
+    if (relative && cursor_row >= 0 && row != cursor_row) {
+        number = (row > cursor_row ? row - cursor_row : cursor_row - row);
     }
+    (void)snprintf(buffer, buffer_size, "%zd| ", number);
 }
 
 static void edit_write_prompt(ic_env_t* env, editor_t* eb, ssize_t row, bool in_extra,
@@ -140,12 +131,12 @@ static void edit_write_prompt(ic_env_t* env, editor_t* eb, ssize_t row, bool in_
         bbcode_print(env->bbcode, eb->prompt_text);
     } else if (row_uses_line_numbers) {
         // show line numbers for multiline input (row 0 or continuation rows)
-        bbcode_style_close(env->bbcode, NULL);
+        bbcode_style_close(env->bbcode);
 
         ssize_t textw = bbcode_column_width(env->bbcode, eb->prompt_text);
         ssize_t markerw = bbcode_column_width(env->bbcode, env->prompt_marker);
         ssize_t promptw = markerw + textw;
-        ssize_t indent_target = compute_continuation_indent_target(env, eb, promptw);
+        ssize_t indent_target = compute_continuation_indent_target(env, promptw);
         ssize_t desired_width =
             (eb->line_number_column_width > indent_target ? eb->line_number_column_width
                                                           : indent_target);
@@ -171,7 +162,7 @@ static void edit_write_prompt(ic_env_t* env, editor_t* eb, ssize_t row, bool in_
             }
 
             bbcode_print(env->bbcode, line_number_str);
-            bbcode_style_close(env->bbcode, NULL);
+            bbcode_style_close(env->bbcode);
         } else {
             term_write_repeat(env->term, " ", desired_width);
         }
@@ -188,7 +179,7 @@ static void edit_write_prompt(ic_env_t* env, editor_t* eb, ssize_t row, bool in_
     if ((row == 0 && !eb->replace_prompt_line_with_number) || !line_numbers_active) {
         bbcode_print(env->bbcode, (row == 0 ? env->prompt_marker : env->cprompt_marker));
     }
-    bbcode_style_close(env->bbcode, NULL);
+    bbcode_style_close(env->bbcode);
     ic_term_mark_input_start(env);
 }
 

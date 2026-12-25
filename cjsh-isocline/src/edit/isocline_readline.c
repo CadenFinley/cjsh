@@ -28,10 +28,6 @@
   SOFTWARE.
 */
 
-/* ----------------------------------------------------------------------------
-    Readline front-end extracted from the original isocline.c.
------------------------------------------------------------------------------*/
-
 #include <stdio.h>
 #include <string.h>
 
@@ -221,7 +217,7 @@ ic_public void ic_print_prompt(const char* prompt_text, bool continuation_line) 
 
     bbcode_print(env->bbcode, (continuation_line ? env->cprompt_marker : env->prompt_marker));
 
-    bbcode_style_close(env->bbcode, NULL);
+    bbcode_style_close(env->bbcode);
     ic_term_mark_input_start(env);
     term_flush(env->term);
 }

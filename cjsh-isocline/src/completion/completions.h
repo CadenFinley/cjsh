@@ -61,7 +61,6 @@ ic_private ssize_t completions_generate(struct ic_env_s* env, completions_t* cms
                                         ssize_t pos, ssize_t max);
 ic_private ssize_t completions_generate_hint(struct ic_env_s* env, completions_t* cms,
                                              const char* input, ssize_t pos, ssize_t max);
-ic_private void completions_sort(completions_t* cms);
 ic_private void completions_set_completer(completions_t* cms, ic_completer_fun_t* completer,
                                           void* arg);
 ic_private const char* completions_get_display(completions_t* cms, ssize_t index,

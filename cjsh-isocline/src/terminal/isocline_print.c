@@ -28,10 +28,6 @@
   SOFTWARE.
 */
 
-/* ----------------------------------------------------------------------------
-    Printing helpers extracted from the original isocline.c.
------------------------------------------------------------------------------*/
-
 #include <stdarg.h>
 
 #include "bbcode.h"
@@ -51,6 +47,5 @@ void ic_style_def(const char* name, const char* fmt) {
     if (env == NULL || env->bbcode == NULL) {
         return;
     }
-    // printf("Defining style: %s -> %s\n", name, fmt);  // DEBUG
     bbcode_style_def(env->bbcode, name, fmt);
 }

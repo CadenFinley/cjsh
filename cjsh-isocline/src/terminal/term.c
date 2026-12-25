@@ -163,18 +163,9 @@ ic_private bool term_line_has_visible_content(term_t* term) {
     if (term->line_state_tracked) {
         return term->line_has_visible;
     }
-    if (!term_is_interactive(term)) {
-        return false;
-    }
-    if (tty_input_pending(term->tty)) {
-        return false;
-    }
     ssize_t row = 0;
     ssize_t col = 0;
-    if (!term_get_cursor_pos(term, &row, &col)) {
-        return false;
-    }
-    return (col > 1);
+    return term_query_cursor_pos(term, &row, &col) && col > 1;
 }
 
 ic_private bool term_query_cursor_pos(term_t* term, ssize_t* row, ssize_t* col) {
@@ -286,14 +277,6 @@ ic_private void term_set_attr(term_t* term, attr_t attr) {
         term_italic(term, attr.x.italic == IC_ON);
         term->attr.x.italic = attr.x.italic;
     }
-    assert(attr.x.color == term->attr.x.color || attr.x.color == IC_COLOR_NONE);
-    assert(attr.x.bgcolor == term->attr.x.bgcolor || attr.x.bgcolor == IC_COLOR_NONE);
-    assert(attr.x.bold == term->attr.x.bold || attr.x.bold == IC_NONE);
-    assert(attr.x.reverse == term->attr.x.reverse || attr.x.reverse == IC_NONE);
-    assert(attr.x.underline == term->attr.x.underline || attr.x.underline == IC_NONE);
-    assert(attr.x.italic == term->attr.x.italic || attr.x.italic == IC_NONE);
-    assert(attr.x.underline_color == term->attr.x.underline_color ||
-           attr.x.underline_color == IC_COLOR_NONE);
 }
 
 ic_private void term_clear_lines_to_end(term_t* term) {
@@ -777,8 +760,6 @@ ic_private bool term_update_dim(term_t* term) {
                 rows = row1;
             }
             term_set_cursor_pos(term, row0, col0);
-        } else {
-            // Cannot query position; leave cols/rows at 0.
         }
     }
 

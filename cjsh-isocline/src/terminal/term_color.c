@@ -104,8 +104,6 @@ ic_private ic_color_t color_from_ansi256(ssize_t i) {
         return (IC_ANSI_DARKGRAY + (uint32_t)(i - 8));
     } else if (i >= 16 && i <= 255) {
         return ic_rgb(ansi256[i]);
-    } else if (i == 256) {
-        return IC_ANSI_DEFAULT;
     } else {
         return IC_ANSI_DEFAULT;
     }
@@ -156,9 +154,6 @@ typedef struct rgb_cache_s {
 
 // remember a color in the LRU cache
 static void rgb_remember(rgb_cache_t* cache, ic_color_t color, int idx) {
-    if (cache == NULL) {
-        return;
-    }
     cache->colors[cache->last] = color;
     cache->indices[cache->last] = idx;
     cache->last++;
@@ -169,11 +164,9 @@ static void rgb_remember(rgb_cache_t* cache, ic_color_t color, int idx) {
 
 // quick lookup in cache; -1 on failure
 static int rgb_lookup(const rgb_cache_t* cache, ic_color_t color) {
-    if (cache != NULL) {
-        for (int i = 0; i < RGB_CACHE_LEN; i++) {
-            if (cache->colors[i] == color) {
-                return cache->indices[i];
-            }
+    for (int i = 0; i < RGB_CACHE_LEN; i++) {
+        if (cache->colors[i] == color) {
+            return cache->indices[i];
         }
     }
     return -1;
@@ -271,23 +264,15 @@ static void fmt_color_ansi16(char* buf, ssize_t len, ic_color_t color, bool bg) 
     (void)snprintf(buf, to_size_t(len), IC_CSI "%dm", color_to_ansi16(color) + (bg ? 10 : 0));
 }
 
+// fmt_color_ex passes only RGB colors to the next two formatters.
 static void fmt_color_ansi256(char* buf, ssize_t len, ic_color_t color, bool bg) {
-    if (!color_is_rgb(color)) {
-        fmt_color_ansi16(buf, len, color, bg);
-    } else {
-        (void)snprintf(buf, to_size_t(len), IC_CSI "%d;5;%dm", (bg ? 48 : 38),
-                       rgb_to_ansi256(color));
-    }
+    (void)snprintf(buf, to_size_t(len), IC_CSI "%d;5;%dm", (bg ? 48 : 38), rgb_to_ansi256(color));
 }
 
 static void fmt_color_rgb(char* buf, ssize_t len, ic_color_t color, bool bg) {
-    if (!color_is_rgb(color)) {
-        fmt_color_ansi16(buf, len, color, bg);
-    } else {
-        int r, g, b;
-        color_to_rgb(color, &r, &g, &b);
-        (void)snprintf(buf, to_size_t(len), IC_CSI "%d;2;%d;%d;%dm", (bg ? 48 : 38), r, g, b);
-    }
+    int r, g, b;
+    color_to_rgb(color, &r, &g, &b);
+    (void)snprintf(buf, to_size_t(len), IC_CSI "%d;2;%d;%d;%dm", (bg ? 48 : 38), r, g, b);
 }
 
 static void fmt_color_ex(char* buf, ssize_t len, palette_t palette, ic_color_t color, bool bg) {

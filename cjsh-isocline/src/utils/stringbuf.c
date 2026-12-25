@@ -328,7 +328,6 @@ ic_private bool skip_esc(const char* s, ssize_t len, ssize_t* esclen) {
         }
         return true;
     }
-    return false;
 }
 
 // Offset to the next codepoint, treats CSI escape sequences as a single code
@@ -537,7 +536,6 @@ static ssize_t str_for_each_row(const char* s, ssize_t len, ssize_t termw, ssize
         // column and its following cursor belongs on the next row.
         ssize_t termcol = rcol + w + startw + wrap_marker_width;
         if (termw > 0 && i != 0 && termcol > termw && (wrap_marker_width || w > 0)) {
-            // wrap
             if (fun != NULL) {
                 if (fun(s, rcount, rstart, i - rstart, startw, true, arg, res)) {
                     return rcount;
@@ -549,7 +547,6 @@ static ssize_t str_for_each_row(const char* s, ssize_t len, ssize_t termw, ssize
             startw = cpromptw;
         }
         if (s[i] == '\n') {
-            // newline
             if (fun != NULL) {
                 if (fun(s, rcount, rstart, i - rstart, startw, false, arg, res)) {
                     return rcount;
@@ -590,7 +587,6 @@ static bool str_get_current_pos_iter(const char* s, ssize_t row, ssize_t row_sta
     ssize_t pos = *((ssize_t*)arg);
 
     if (pos >= row_start && pos <= (row_start + row_len)) {
-        // found the cursor row
         rc->row_start = row_start;
         rc->row_len = row_len;
         rc->row = row;
@@ -642,7 +638,6 @@ static bool str_get_current_wrapped_pos_iter(const char* s, ssize_t row, ssize_t
     ssize_t i = 0;
     while (i <= row_len) {  // include rowlen as the cursor position can be just
                             // after the last character
-        // get next position and column width
         ssize_t cw;
         ssize_t next;
         bool is_cursor = (warg->pos == row_start + i);
@@ -702,7 +697,6 @@ static ssize_t str_get_wrapped_rc_at_pos(const char* s, ssize_t len, ssize_t ter
 
 static bool str_set_pos_iter(const char* s, ssize_t row, ssize_t row_start, ssize_t row_len,
                              ssize_t startw, bool is_wrap, const void* arg, void* res) {
-    ic_unused(arg);
     ic_unused(startw);
     rowcol_t* rc = (rowcol_t*)arg;
     if (rc->row != row) {
@@ -988,10 +982,6 @@ ic_private ssize_t sbuf_next_ofs(stringbuf_t* sbuf, ssize_t pos, ssize_t* cwidth
     return str_next_ofs(sbuf->buf, sbuf->count, pos, cwidth);
 }
 
-static ssize_t sbuf_prev_ofs(stringbuf_t* sbuf, ssize_t pos, ssize_t* cwidth) {
-    return str_prev_ofs(sbuf->buf, pos, cwidth);
-}
-
 ic_private ssize_t sbuf_next(stringbuf_t* sbuf, ssize_t pos, ssize_t* cwidth) {
     ssize_t ofs = sbuf_next_ofs(sbuf, pos, cwidth);
     if (ofs <= 0) {
@@ -1002,7 +992,7 @@ ic_private ssize_t sbuf_next(stringbuf_t* sbuf, ssize_t pos, ssize_t* cwidth) {
 }
 
 ic_private ssize_t sbuf_prev(stringbuf_t* sbuf, ssize_t pos, ssize_t* cwidth) {
-    ssize_t ofs = sbuf_prev_ofs(sbuf, pos, cwidth);
+    ssize_t ofs = str_prev_ofs(sbuf->buf, pos, cwidth);
     if (ofs <= 0) {
         return -1;
     }
@@ -1011,7 +1001,7 @@ ic_private ssize_t sbuf_prev(stringbuf_t* sbuf, ssize_t pos, ssize_t* cwidth) {
 }
 
 ic_private ssize_t sbuf_delete_char_before(stringbuf_t* sbuf, ssize_t pos) {
-    ssize_t n = sbuf_prev_ofs(sbuf, pos, NULL);
+    ssize_t n = str_prev_ofs(sbuf->buf, pos, NULL);
     if (n <= 0) {
         return 0;
     }
@@ -1034,7 +1024,7 @@ ic_private ssize_t sbuf_swap_char(stringbuf_t* sbuf, ssize_t pos) {
     if (next <= 0) {
         return 0;
     }
-    ssize_t prev = sbuf_prev_ofs(sbuf, pos, NULL);
+    ssize_t prev = str_prev_ofs(sbuf->buf, pos, NULL);
     if (prev <= 0) {
         return 0;
     }
@@ -1120,15 +1110,12 @@ ic_private char* sbuf_strdup_from_utf8(stringbuf_t* sbuf) {
     for (ssize_t i = 0; i < len;) {
         ssize_t ofs = sbuf_next_ofs(sbuf, i, NULL);
         if (ofs <= 0) {
-            // invalid input
             break;
         } else if (ofs == 1) {
-            // regular character
             s[dest++] = sbuf->buf[i];
         } else if (sbuf->buf[i] == '\x1B') {
             // skip escape sequences
         } else {
-            // decode unicode
             ssize_t nread;
             unicode_t uchr = unicode_from_qutf8((const uint8_t*)(sbuf->buf + i), ofs, &nread);
             uint8_t c;

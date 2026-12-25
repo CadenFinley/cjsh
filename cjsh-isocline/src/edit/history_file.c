@@ -50,10 +50,8 @@ ic_private void history_load_from(history_t* h, const char* fname, long max_entr
     h->disk_store = NULL;
     h->disk_lock_gen = 0;
     h->has_disk_lock_gen = false;
-    if (h->fname != NULL) {
-        mem_free(h->mem, h->fname);
-        h->fname = NULL;
-    }
+    mem_free(h->mem, h->fname);
+    h->fname = NULL;
 
     if (fname != NULL) {
         (void)history_set_filename(h, fname);

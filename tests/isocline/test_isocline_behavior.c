@@ -973,7 +973,6 @@ static bool test_completion_generation_and_apply(void) {
                 "completion input should reject a null environment");
     EXPECT_TRUE(null_cursor == 7,
                 "a rejected completion input query should leave its cursor output unchanged");
-    completions_sort(env->completions);
 
     const char* help = NULL;
     const char* display0 = completions_get_display(env->completions, 0, &help);

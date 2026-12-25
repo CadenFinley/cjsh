@@ -175,10 +175,7 @@ ic_private bool history_snapshot_fuzzy_search(const history_t* h, const history_
     bool has_metadata_token = false;
     size_t sanitized_len = 0;
 
-    ssize_t original_query_len = ic_strlen(query);
-    if (original_query_len < 0) {
-        original_query_len = 0;
-    }
+    const ssize_t original_query_len = ic_strlen(query);
     sanitized_query = mem_malloc_tp_n(mutable_h->mem, char, (size_t)original_query_len + 1);
     if (sanitized_query != NULL) {
         sanitized_query[0] = '\0';
@@ -292,9 +289,7 @@ ic_private bool history_snapshot_fuzzy_search(const history_t* h, const history_
         *match_count = count;
     }
 
-    if (sanitized_query != NULL) {
-        mem_free(mutable_h->mem, sanitized_query);
-    }
+    mem_free(mutable_h->mem, sanitized_query);
     history_query_filters_free(mutable_h, filters, filter_count);
 
     return count > 0;

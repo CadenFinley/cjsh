@@ -212,15 +212,6 @@ static void edit_menu_append_escaped_n(stringbuf_t* sb, const char* text, ssize_
     }
 }
 
-static void edit_menu_append_tag_text(stringbuf_t* sb, bool selected, const char* text) {
-    if (sb == NULL || text == NULL || text[0] == '\0') {
-        return;
-    }
-    (void)sbuf_appendf(sb, "[%s]", edit_menu_tag_style(selected));
-    edit_menu_append_escaped_n(sb, text, ic_strlen(text));
-    (void)sbuf_append(sb, "[/]");
-}
-
 static void edit_menu_append_tag_text_n(stringbuf_t* sb, bool selected, const char* text,
                                         ssize_t len) {
     if (sb == NULL || text == NULL || len <= 0) {
@@ -229,6 +220,10 @@ static void edit_menu_append_tag_text_n(stringbuf_t* sb, bool selected, const ch
     (void)sbuf_appendf(sb, "[%s]", edit_menu_tag_style(selected));
     edit_menu_append_escaped_n(sb, text, len);
     (void)sbuf_append(sb, "[/]");
+}
+
+static void edit_menu_append_tag_text(stringbuf_t* sb, bool selected, const char* text) {
+    edit_menu_append_tag_text_n(sb, selected, text, ic_strlen(text));
 }
 
 static bool edit_menu_should_syntax_highlight_item_ex(const ic_env_t* env, bool selected,
@@ -1180,11 +1175,7 @@ typedef struct edit_menu_preview_s {
 } edit_menu_preview_t;
 
 static void edit_menu_finish_preview(stringbuf_t* preview, const char* suffix) {
-    if (suffix != NULL && suffix[0] != '\0') {
-        (void)sbuf_appendf(preview, "[%s]", edit_menu_tag_style(true));
-        edit_menu_append_escaped_n(preview, suffix, ic_strlen(suffix));
-        (void)sbuf_append(preview, "[/]");
-    }
+    edit_menu_append_tag_text(preview, true, suffix);
     (void)sbuf_append(preview, "[/ic-menu-selected]\n");
 }
 
@@ -1317,41 +1308,33 @@ static void edit_menu_append_highlighted_prefix(stringbuf_t* sb, const char* dis
         return;
     }
 
-    if (highlight && match_len > 0 && match_pos >= 0) {
-        if (match_pos < 0) {
-            match_pos = 0;
+    if (highlight && match_len > 0 && match_pos >= 0 && match_pos < visible_len) {
+        if (match_pos > 0) {
+            edit_menu_append_escaped_n(sb, display, match_pos);
         }
-        if (match_pos < visible_len) {
-            if (match_pos > 0) {
-                ssize_t prefix_len = (match_pos <= visible_len ? match_pos : visible_len);
-                edit_menu_append_escaped_n(sb, display, prefix_len);
-            }
 
-            if (match_len > 0) {
-                if (match_pos + match_len > entry_len) {
-                    match_len = entry_len - match_pos;
-                }
-                if (match_pos + match_len > visible_len) {
-                    match_len = visible_len - match_pos;
-                }
-            }
-
-            if (match_len > 0) {
-                if (selected) {
-                    (void)sbuf_append(sb, "[u]");
-                } else {
-                    (void)sbuf_append(sb, "[u ic-emphasis]");
-                }
-                edit_menu_append_escaped_n(sb, display + match_pos, match_len);
-                (void)sbuf_append(sb, "[/u]");
-            }
-
-            ssize_t suffix_start = match_pos + match_len;
-            if (suffix_start < visible_len) {
-                edit_menu_append_escaped_n(sb, display + suffix_start, visible_len - suffix_start);
-            }
-            return;
+        if (match_pos + match_len > entry_len) {
+            match_len = entry_len - match_pos;
         }
+        if (match_pos + match_len > visible_len) {
+            match_len = visible_len - match_pos;
+        }
+
+        if (match_len > 0) {
+            if (selected) {
+                (void)sbuf_append(sb, "[u]");
+            } else {
+                (void)sbuf_append(sb, "[u ic-emphasis]");
+            }
+            edit_menu_append_escaped_n(sb, display + match_pos, match_len);
+            (void)sbuf_append(sb, "[/u]");
+        }
+
+        ssize_t suffix_start = match_pos + match_len;
+        if (suffix_start < visible_len) {
+            edit_menu_append_escaped_n(sb, display + suffix_start, visible_len - suffix_start);
+        }
+        return;
     }
 
     edit_menu_append_escaped_n(sb, display, visible_len);

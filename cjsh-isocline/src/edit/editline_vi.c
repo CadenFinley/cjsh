@@ -274,6 +274,34 @@ static ssize_t edit_vi_first_nonblank(editor_t* eb) {
     return pos;
 }
 
+static bool edit_vi_char_is(editor_t* eb, const char* s, ssize_t cur, ssize_t line_end,
+                            unicode_t target) {
+    ssize_t next = sbuf_next(eb->input, cur, NULL);
+    const ssize_t ch_len = (next > cur ? next - cur : line_end - cur);
+    unicode_codepoint_t cp = 0;
+    ssize_t read_len = 0;
+    return unicode_decode_utf8((const uint8_t*)(s + cur), ch_len, &cp, &read_len) &&
+           (unicode_t)cp == target;
+}
+
+// Advance up to `count` characters from `pos` without passing `line_end`.
+static ssize_t edit_vi_advance_on_line(editor_t* eb, ssize_t pos, int count, ssize_t line_end,
+                                       int* advanced) {
+    int steps = 0;
+    while (steps < count && pos < line_end) {
+        ssize_t next = sbuf_next(eb->input, pos, NULL);
+        if (next <= pos || next > line_end) {
+            break;
+        }
+        pos = next;
+        steps++;
+    }
+    if (advanced != NULL) {
+        *advanced = steps;
+    }
+    return pos;
+}
+
 static bool edit_vi_find_char_on_line(editor_t* eb, char op, unicode_t target, int count,
                                       bool skip_adjacent, ssize_t* target_pos_out) {
     ssize_t line_start = 0;
@@ -290,26 +318,17 @@ static bool edit_vi_find_char_on_line(editor_t* eb, char op, unicode_t target, i
 
     if (forward) {
         ssize_t cur = sbuf_next(eb->input, pos, NULL);
-        if (skip_adjacent && till && cur >= 0 && cur < line_end) {
+        if (skip_adjacent && till && cur >= 0 && cur < line_end &&
+            edit_vi_char_is(eb, s, cur, line_end, target)) {
             ssize_t next = sbuf_next(eb->input, cur, NULL);
-            const ssize_t ch_len = (next > cur ? next - cur : line_end - cur);
-            unicode_codepoint_t cp = 0;
-            ssize_t read_len = 0;
-            if (unicode_decode_utf8((const uint8_t*)(s + cur), ch_len, &cp, &read_len) &&
-                (unicode_t)cp == target) {
-                cur = (next > cur ? next : line_end);
-            }
+            cur = (next > cur ? next : line_end);
         }
         while (cur >= 0 && cur < line_end) {
-            ssize_t next = sbuf_next(eb->input, cur, NULL);
-            const ssize_t ch_len = (next > cur ? next - cur : line_end - cur);
-            unicode_codepoint_t cp = 0;
-            ssize_t read_len = 0;
-            if (unicode_decode_utf8((const uint8_t*)(s + cur), ch_len, &cp, &read_len) &&
-                (unicode_t)cp == target && --remaining == 0) {
+            if (edit_vi_char_is(eb, s, cur, line_end, target) && --remaining == 0) {
                 found = cur;
                 break;
             }
+            ssize_t next = sbuf_next(eb->input, cur, NULL);
             if (next <= cur) {
                 break;
             }
@@ -324,23 +343,12 @@ static bool edit_vi_find_char_on_line(editor_t* eb, char op, unicode_t target, i
         }
     } else {
         ssize_t cur = sbuf_prev(eb->input, pos, NULL);
-        if (skip_adjacent && till && cur >= line_start) {
-            ssize_t next = sbuf_next(eb->input, cur, NULL);
-            const ssize_t ch_len = (next > cur ? next - cur : line_end - cur);
-            unicode_codepoint_t cp = 0;
-            ssize_t read_len = 0;
-            if (unicode_decode_utf8((const uint8_t*)(s + cur), ch_len, &cp, &read_len) &&
-                (unicode_t)cp == target) {
-                cur = (cur > line_start ? sbuf_prev(eb->input, cur, NULL) : -1);
-            }
+        if (skip_adjacent && till && cur >= line_start &&
+            edit_vi_char_is(eb, s, cur, line_end, target)) {
+            cur = (cur > line_start ? sbuf_prev(eb->input, cur, NULL) : -1);
         }
         while (cur >= line_start) {
-            ssize_t next = sbuf_next(eb->input, cur, NULL);
-            const ssize_t ch_len = (next > cur ? next - cur : line_end - cur);
-            unicode_codepoint_t cp = 0;
-            ssize_t read_len = 0;
-            if (unicode_decode_utf8((const uint8_t*)(s + cur), ch_len, &cp, &read_len) &&
-                (unicode_t)cp == target && --remaining == 0) {
+            if (edit_vi_char_is(eb, s, cur, line_end, target) && --remaining == 0) {
                 found = cur;
                 break;
             }
@@ -801,16 +809,9 @@ static bool edit_vi_handle_key(ic_env_t* env, editor_t* eb, code_t c) {
             ssize_t line_start = 0;
             ssize_t line_end = 0;
             if (edit_get_line_bounds(eb, &line_start, &line_end) && eb->pos < line_end) {
-                ssize_t end_pos = eb->pos;
                 int actual = 0;
-                for (int i = 0; i < count && end_pos < line_end; ++i) {
-                    ssize_t next = sbuf_next(eb->input, end_pos, NULL);
-                    if (next <= end_pos || next > line_end) {
-                        break;
-                    }
-                    end_pos = next;
-                    actual++;
-                }
+                const ssize_t end_pos =
+                    edit_vi_advance_on_line(eb, eb->pos, count, line_end, &actual);
                 if (actual > 0) {
                     editor_start_modify(eb);
                     sbuf_delete_from_to(eb->input, eb->pos, end_pos);
@@ -1016,14 +1017,7 @@ static bool edit_vi_handle_key(ic_env_t* env, editor_t* eb, code_t c) {
             ssize_t line_start = 0;
             ssize_t line_end = 0;
             if (edit_get_line_bounds(eb, &line_start, &line_end) && eb->pos < line_end) {
-                ssize_t end = eb->pos;
-                for (int i = 0; i < count && end < line_end; ++i) {
-                    ssize_t next = sbuf_next(eb->input, end, NULL);
-                    if (next <= end || next > line_end) {
-                        break;
-                    }
-                    end = next;
-                }
+                const ssize_t end = edit_vi_advance_on_line(eb, eb->pos, count, line_end, NULL);
                 edit_vi_apply_operator_range(env, eb, 'd', eb->pos, end, false);
             }
             return true;
@@ -1048,14 +1042,7 @@ static bool edit_vi_handle_key(ic_env_t* env, editor_t* eb, code_t c) {
             ssize_t line_start = 0;
             ssize_t line_end = 0;
             if (edit_get_line_bounds(eb, &line_start, &line_end)) {
-                ssize_t end = eb->pos;
-                for (int i = 0; i < count && end < line_end; ++i) {
-                    ssize_t next = sbuf_next(eb->input, end, NULL);
-                    if (next <= end || next > line_end) {
-                        break;
-                    }
-                    end = next;
-                }
+                const ssize_t end = edit_vi_advance_on_line(eb, eb->pos, count, line_end, NULL);
                 edit_vi_apply_operator_range(env, eb, 'c', eb->pos, end, false);
             }
             return true;
@@ -1063,27 +1050,15 @@ static bool edit_vi_handle_key(ic_env_t* env, editor_t* eb, code_t c) {
         case 'S':
             edit_vi_apply_linewise_op(env, eb, 'c', count);
             return true;
-        case 'D': {
-            ssize_t line_start = 0;
-            ssize_t line_end = 0;
-            if (edit_get_line_bounds(eb, &line_start, &line_end)) {
-                edit_vi_apply_operator_range(env, eb, 'd', eb->pos, line_end, false);
-            }
-            return true;
-        }
-        case 'C': {
-            ssize_t line_start = 0;
-            ssize_t line_end = 0;
-            if (edit_get_line_bounds(eb, &line_start, &line_end)) {
-                edit_vi_apply_operator_range(env, eb, 'c', eb->pos, line_end, false);
-            }
-            return true;
-        }
+        case 'D':
+        case 'C':
         case 'Y': {
+            // These act on the rest of the line. Y follows the Neovim default.
+            const char op = (c == 'D' ? 'd' : c == 'C' ? 'c' : 'y');
             ssize_t line_start = 0;
             ssize_t line_end = 0;
             if (edit_get_line_bounds(eb, &line_start, &line_end)) {
-                edit_vi_apply_operator_range(env, eb, 'y', eb->pos, line_end, false);
+                edit_vi_apply_operator_range(env, eb, op, eb->pos, line_end, false);
             }
             return true;
         }

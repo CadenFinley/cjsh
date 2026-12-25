@@ -117,7 +117,7 @@ static bool edit_format_spell_status_hint(ic_env_t* env, editor_t* eb, char* buf
     }
 
     char completion_keys[EDIT_STATUS_HINT_KEYS_LEN];
-    format_binding_keys(env, IC_KEY_ACTION_COMPLETE, NULL, completion_keys, sizeof(completion_keys),
+    format_binding_keys(env, IC_KEY_ACTION_COMPLETE, completion_keys, sizeof(completion_keys),
                         true);
 
     int written = snprintf(buffer, buflen, "[ic-status]spell: %s -> %s  accept: %s[/]",
@@ -141,16 +141,13 @@ static bool edit_format_default_status_hints(ic_env_t* env, char* buffer, size_t
 
     char completion_keys[EDIT_STATUS_HINT_KEYS_LEN];
     char history_search_keys[EDIT_STATUS_HINT_KEYS_LEN];
-    char command_palette_keys[EDIT_STATUS_HINT_KEYS_LEN];
     char help_keys[EDIT_STATUS_HINT_KEYS_LEN];
 
-    format_binding_keys(env, IC_KEY_ACTION_COMPLETE, NULL, completion_keys, sizeof(completion_keys),
+    format_binding_keys(env, IC_KEY_ACTION_COMPLETE, completion_keys, sizeof(completion_keys),
                         true);
-    format_binding_keys(env, IC_KEY_ACTION_HISTORY_SEARCH, NULL, history_search_keys,
+    format_binding_keys(env, IC_KEY_ACTION_HISTORY_SEARCH, history_search_keys,
                         sizeof(history_search_keys), true);
-    format_binding_keys(env, IC_KEY_ACTION_COMMAND_PALETTE, NULL, command_palette_keys,
-                        sizeof(command_palette_keys), true);
-    format_binding_keys(env, IC_KEY_ACTION_SHOW_HELP, NULL, help_keys, sizeof(help_keys), true);
+    format_binding_keys(env, IC_KEY_ACTION_SHOW_HELP, help_keys, sizeof(help_keys), true);
 
     int written = snprintf(buffer, buflen, "[ic-status]complete: %s  search: %s  help: %s[/]",
                            completion_keys, history_search_keys, help_keys);
@@ -169,7 +166,7 @@ static void edit_format_mouse_enabled_status_hint(ic_env_t* env, bool include_di
 
     if (include_disable_hint) {
         char mouse_toggle_keys[EDIT_STATUS_HINT_KEYS_LEN];
-        format_binding_keys(env, IC_KEY_ACTION_TOGGLE_MOUSE_REPORTING, NULL, mouse_toggle_keys,
+        format_binding_keys(env, IC_KEY_ACTION_TOGGLE_MOUSE_REPORTING, mouse_toggle_keys,
                             sizeof(mouse_toggle_keys), true);
         if (mouse_toggle_keys[0] != '\0' && strcmp(mouse_toggle_keys, "(unbound)") != 0 &&
             snprintf(buffer, buflen, "Mouse clicking is enabled (press %s to disable)",
@@ -386,14 +383,9 @@ static bool edit_binding_specs_include_key(const char* specs, code_t key) {
         }
         const char* end = p;
 
-        while (start < end && (*start == ' ' || *start == '\t')) {
-            start++;
-        }
-        while (start < end && (end[-1] == ' ' || end[-1] == '\t')) {
+        // The scan above stops on a character that is not blank, so `end` stays past `start`.
+        while (end[-1] == ' ' || end[-1] == '\t') {
             end--;
-        }
-        if (start >= end) {
-            continue;
         }
 
         size_t len = (size_t)(end - start);

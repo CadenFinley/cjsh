@@ -142,7 +142,6 @@ static void tty_drain_wakeup_pipe(tty_t* tty) {
     }
     uint8_t buffer[64];
     while (read(tty->wake_pipe[0], buffer, sizeof(buffer)) > 0) {
-        // keep draining
     }
 }
 
@@ -337,8 +336,7 @@ static bool tty_read_timeout_code(tty_t* tty, long timeout_ms, code_t* code) {
 
                 /* If a blocking read (timeout_ms < 0) returned no data (likely EOF),
                    surface an explicit stop event so the caller can break out instead
-                   of spinning on KEY_NONE. For non-blocking reads, keep returning
-                   false as before. */
+                   of spinning on KEY_NONE. Non-blocking reads return false. */
                 *code = KEY_EVENT_STOP;
                 return true;
             }
@@ -810,10 +808,6 @@ ic_private bool tty_capture_pending_raw(tty_t* tty, stringbuf_t* out) {
 
         if (errno == EINTR) {
             continue;
-        }
-
-        if (errno == EAGAIN || errno == EWOULDBLOCK) {
-            break;
         }
 
         break;

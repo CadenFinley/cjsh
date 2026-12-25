@@ -28,15 +28,13 @@
   SOFTWARE.
 */
 
-#ifndef CJSH_ISOCLINE_SRC_TERMINAL_TERM_H
-#define CJSH_ISOCLINE_SRC_TERMINAL_TERM_H
+#ifndef IC_TERM_H
+#define IC_TERM_H
 #ifdef __cplusplus
 #include <cstdint>
 #else
 #include <stdint.h>
 #endif
-#ifndef IC_TERM_H
-#define IC_TERM_H
 
 #include "attr.h"
 #include "common.h"
@@ -130,5 +128,3 @@ ic_private void term_write_formatted_n(term_t* term, const char* s, const attr_t
 ic_private ic_color_t color_from_ansi256(ssize_t i);
 
 #endif  // IC_TERM_H
-
-#endif  // CJSH_ISOCLINE_SRC_TERMINAL_TERM_H

@@ -279,16 +279,10 @@ static bool history_metadata_key_valid(const char* key) {
 }
 
 static const char* history_entry_directory(const history_entry_t* entry) {
-    if (entry == NULL) {
-        return "";
-    }
     return entry->cached_cwd != NULL ? entry->cached_cwd : "";
 }
 
 static void history_entry_refresh_identity_hash(history_entry_t* entry) {
-    if (entry == NULL) {
-        return;
-    }
     entry->identity_hash = history_hash_identity(entry->command, history_entry_directory(entry));
 }
 
@@ -450,9 +444,6 @@ static long long history_entry_frequency(const history_entry_t* entry) {
 
 static bool history_entry_set_frequency(alloc_t* mem, history_arena_t* arena,
                                         history_entry_t* entry, long long frequency) {
-    if (entry == NULL) {
-        return false;
-    }
     if (frequency < 1) {
         frequency = 1;
     }
@@ -468,10 +459,6 @@ static bool history_entry_set_frequency(alloc_t* mem, history_arena_t* arena,
 
 static bool history_entry_set_current_timestamp(alloc_t* mem, history_arena_t* arena,
                                                 history_entry_t* entry) {
-    if (entry == NULL) {
-        return false;
-    }
-
     char ts_buf[32];
     int n = snprintf(ts_buf, sizeof(ts_buf), "%lld", (long long)time(NULL));
     if (n <= 0 || n >= (int)sizeof(ts_buf)) {
@@ -542,9 +529,6 @@ static bool history_store_reserve(history_store_t* store, ssize_t needed) {
 }
 
 static bool history_store_append(history_store_t* store, history_entry_t entry) {
-    if (entry.command == NULL) {
-        return true;
-    }
     if (!history_store_reserve(store, store->count + 1)) {
         return false;
     }
@@ -1044,25 +1028,19 @@ static ssize_t history_find_last_content(const char* entry, ssize_t len) {
     return last_non_empty_end;
 }
 
+// Return the length of `entry` without surrounding blanks, and set `start` to its first byte.
+static ssize_t history_entry_trim(const char* entry, ssize_t len, ssize_t* start) {
+    *start = history_find_first_content(entry, len);
+    return (*start >= len ? 0 : history_find_last_content(entry, len) - *start);
+}
+
 static char* history_entry_dup_trimmed(alloc_t* mem, const char* entry) {
     if (entry == NULL) {
         return NULL;
     }
-
-    ssize_t len = ic_strlen(entry);
-    ssize_t start = history_find_first_content(entry, len);
-
-    if (start >= len) {
-        return mem_strdup(mem, "");
-    }
-
-    ssize_t end = history_find_last_content(entry, len);
-
-    if (start == 0 && end == len) {
-        return mem_strdup(mem, entry);
-    }
-
-    return mem_strndup(mem, entry + start, end - start);
+    ssize_t start = 0;
+    const ssize_t len = history_entry_trim(entry, ic_strlen(entry), &start);
+    return mem_strndup(mem, entry + start, len);
 }
 
 static char* history_entry_dup_trimmed_arena(alloc_t* mem, history_arena_t* arena,
@@ -1070,22 +1048,13 @@ static char* history_entry_dup_trimmed_arena(alloc_t* mem, history_arena_t* aren
     if (entry == NULL) {
         return NULL;
     }
-
-    ssize_t start = history_find_first_content(entry, len);
-    if (start >= len) {
-        return history_arena_strndup(mem, arena, "", 0);
-    }
-
-    ssize_t end = history_find_last_content(entry, len);
-    return history_arena_strndup(mem, arena, entry + start, (size_t)(end - start));
+    ssize_t start = 0;
+    const ssize_t trimmed_len = history_entry_trim(entry, len, &start);
+    return history_arena_strndup(mem, arena, entry + start, (size_t)trimmed_len);
 }
 
 static bool history_entry_normalize_metadata(alloc_t* mem, history_arena_t* arena,
                                              history_entry_t* entry, long long default_frequency) {
-    if (entry == NULL) {
-        return false;
-    }
-
     const bool use_defaults = (entry->metadata_count == 0);
     const char* timestamp = entry->cached_timestamp;
     const char* frequency = entry->cached_frequency;
@@ -1107,7 +1076,6 @@ ic_private history_t* history_new(alloc_t* mem) {
         return NULL;
     }
     h->mem = mem;
-    h->allow_duplicates = false;
     h->auto_add = true;
     h->fuzzy_case_sensitive = true;
     h->max_entries = IC_DEFAULT_HISTORY;
@@ -1241,39 +1209,20 @@ ic_private bool history_visit_entries(history_t* h, ic_history_visit_fun_t* visi
         history_store_release(store);
         return true;
     }
-    if (newest_first) {
-        for (ssize_t i = store->count - 1; i >= 0; --i) {
-            const history_entry_t* entry = &store->entries[i];
-            if (entry->command == NULL) {
-                continue;
-            }
-            const ic_history_record_view_t view = {
-                .command = entry->command,
-                .cwd = entry->cached_cwd,
-                .timestamp = entry->cached_timestamp,
-                .frequency = entry->cached_frequency,
-                .code = entry->cached_code,
-            };
-            if (!visitor(&view, arg)) {
-                break;
-            }
+    for (ssize_t k = 0; k < store->count; ++k) {
+        const history_entry_t* entry = &store->entries[newest_first ? store->count - 1 - k : k];
+        if (entry->command == NULL) {
+            continue;
         }
-    } else {
-        for (ssize_t i = 0; i < store->count; ++i) {
-            const history_entry_t* entry = &store->entries[i];
-            if (entry->command == NULL) {
-                continue;
-            }
-            const ic_history_record_view_t view = {
-                .command = entry->command,
-                .cwd = entry->cached_cwd,
-                .timestamp = entry->cached_timestamp,
-                .frequency = entry->cached_frequency,
-                .code = entry->cached_code,
-            };
-            if (!visitor(&view, arg)) {
-                break;
-            }
+        const ic_history_record_view_t view = {
+            .command = entry->command,
+            .cwd = entry->cached_cwd,
+            .timestamp = entry->cached_timestamp,
+            .frequency = entry->cached_frequency,
+            .code = entry->cached_code,
+        };
+        if (!visitor(&view, arg)) {
+            break;
         }
     }
     history_store_release(store);

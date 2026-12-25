@@ -28,27 +28,10 @@
   SOFTWARE.
 */
 
-#define _GNU_SOURCE  // Required for lstat on some Linux systems
-#include <fcntl.h>
+#define _GNU_SOURCE  // expose the POSIX declarations under strict C11 on glibc
 #include <string.h>
 #include <sys/types.h>
 #include "env.h"  // IWYU pragma: keep
-
-// Ensure we have the stat macros defined
-#ifndef S_IFMT
-#define S_IFMT 0170000   /* type of file */
-#define S_IFIFO 0010000  /* named pipe (fifo) */
-#define S_IFCHR 0020000  /* character special */
-#define S_IFDIR 0040000  /* directory */
-#define S_IFBLK 0060000  /* block special */
-#define S_IFREG 0100000  /* regular */
-#define S_IFLNK 0120000  /* symbolic link */
-#define S_IFSOCK 0140000 /* socket */
-#endif
-
-#ifndef S_ISVTX
-#define S_ISVTX 01000 /* save swapped text even after use */
-#endif
 
 #include "common.h"
 #include "completions.h"

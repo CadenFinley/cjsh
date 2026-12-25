@@ -258,10 +258,6 @@ static int command_palette_compare_matches(const void* left, const void* right) 
     const command_palette_match_t* a = (const command_palette_match_t*)left;
     const command_palette_match_t* b = (const command_palette_match_t*)right;
 
-    if (a == NULL || b == NULL) {
-        return 0;
-    }
-
     if (b->score != a->score) {
         return (b->score - a->score);
     }
@@ -353,11 +349,6 @@ static void edit_command_palette(ic_env_t* env, editor_t* eb) {
         return;
     }
 
-    if (command_palette_action_count() + command_palette_custom_count(env) <= 0) {
-        term_beep(env->term);
-        return;
-    }
-
     edit_menu_session_t menu_session =
         edit_menu_begin(env, eb, ic_env_get_command_palette_prompt(env), true);
 
@@ -420,17 +411,11 @@ again:;
     if (match_count > 0) {
         const char* query = sbuf_string(eb->input);
         bool is_filtered = (query != NULL && query[0] != '\0');
-        if (showing_all_due_to_no_matches) {
-            (void)sbuf_appendf(eb->extra,
-                               "[ic-info]No matches - showing all actions - case %s%s[/]\n",
-                               session_case_sensitive ? "sensitive" : "insensitive", mouse_suffix);
-        } else if (is_filtered) {
-            (void)sbuf_appendf(eb->extra, "[ic-info]Actions found - case %s%s[/]\n",
-                               session_case_sensitive ? "sensitive" : "insensitive", mouse_suffix);
-        } else {
-            (void)sbuf_appendf(eb->extra, "[ic-info]Actions - case %s%s[/]\n",
-                               session_case_sensitive ? "sensitive" : "insensitive", mouse_suffix);
-        }
+        const char* title = (showing_all_due_to_no_matches ? "No matches - showing all actions"
+                             : is_filtered                 ? "Actions found"
+                                                           : "Actions");
+        (void)sbuf_appendf(eb->extra, "[ic-info]%s - case %s%s[/]\n", title,
+                           session_case_sensitive ? "sensitive" : "insensitive", mouse_suffix);
 
         const ssize_t content_width = edit_menu_content_width(env);
         const ssize_t reserved_rows =
@@ -511,8 +496,7 @@ again:;
                 }
             } else {
                 char binding_keys[64];
-                format_binding_keys(env, entry_action, NULL, binding_keys, sizeof(binding_keys),
-                                    true);
+                format_binding_keys(env, entry_action, binding_keys, sizeof(binding_keys), true);
                 if (entry_description[0] == '\0') {
                     written = snprintf(linebuf, sizeof(linebuf), "%s", entry_name);
                 } else {

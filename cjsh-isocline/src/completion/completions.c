@@ -342,7 +342,7 @@ ic_private bool completions_add(completions_t* cms, const char* replacement, con
 }
 
 static completion_t* completions_get(completions_t* cms, ssize_t index) {
-    if (index < 0 || cms->count <= 0 || index >= cms->count) {
+    if (index < 0 || index >= cms->count) {
         return NULL;
     }
     return &cms->elems[index];
@@ -389,7 +389,7 @@ ic_private bool completions_all_sources_equal(completions_t* cms, const char* so
     }
     for (ssize_t i = 0; i < cms->count; ++i) {
         completion_t* cm = completions_get(cms, i);
-        if (cm == NULL || cm->source == NULL) {
+        if (cm->source == NULL) {
             return false;
         }
         if (strcmp(cm->source, source) != 0) {
@@ -617,13 +617,6 @@ ic_private ssize_t completions_apply(completions_t* cms, ssize_t index, stringbu
                                      ssize_t pos) {
     completion_t* cm = completions_get(cms, index);
     return completion_apply(cm, sbuf, pos);
-}
-
-ic_private void completions_sort(completions_t* cms) {
-    if (cms == NULL) {
-        return;
-    }
-    // preserve insertion order; intentionally no sorting
 }
 
 #define IC_MAX_PREFIX (256)

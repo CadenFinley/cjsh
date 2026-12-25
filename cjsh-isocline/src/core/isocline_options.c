@@ -76,6 +76,24 @@ static bool ic_env_reserve_abbreviation(ic_env_t* env) {
     return true;
 }
 
+static void palette_entries_free(alloc_t* mem, ic_command_palette_entry_internal_t* entries,
+                                 ssize_t count) {
+    for (ssize_t i = 0; i < count; ++i) {
+        mem_free(mem, entries[i].id);
+        mem_free(mem, entries[i].name);
+        mem_free(mem, entries[i].description);
+        mem_free(mem, entries[i].keywords);
+    }
+    mem_free(mem, entries);
+}
+
+// Clamp a line count to [1, 256] to prevent pathological allocations.
+static size_t ic_set_line_limit(size_t* limit, size_t line_count) {
+    const size_t prev = *limit;
+    *limit = (line_count < 1 ? 1 : line_count > 256 ? 256 : line_count);
+    return prev;
+}
+
 static void ic_env_clear_command_palette_entries(ic_env_t* env) {
     if (env != NULL) {
         ++env->command_palette_generation;
@@ -87,14 +105,7 @@ static void ic_env_clear_command_palette_entries(ic_env_t* env) {
         return;
     }
 
-    for (ssize_t i = 0; i < env->command_palette_entry_count; ++i) {
-        mem_free(env->mem, env->command_palette_entries[i].id);
-        mem_free(env->mem, env->command_palette_entries[i].name);
-        mem_free(env->mem, env->command_palette_entries[i].description);
-        mem_free(env->mem, env->command_palette_entries[i].keywords);
-    }
-
-    mem_free(env->mem, env->command_palette_entries);
+    palette_entries_free(env->mem, env->command_palette_entries, env->command_palette_entry_count);
     env->command_palette_entries = NULL;
     env->command_palette_entry_count = 0;
 }
@@ -510,18 +521,7 @@ ic_public size_t ic_set_multiline_start_line_count(size_t line_count) {
         return 1;
     }
 
-    size_t prev = env->multiline_start_line_count;
-    if (line_count < 1) {
-        line_count = 1;
-    }
-
-    const size_t max_lines = 256;  // prevent pathological allocations
-    if (line_count > max_lines) {
-        line_count = max_lines;
-    }
-
-    env->multiline_start_line_count = line_count;
-    return prev;
+    return ic_set_line_limit(&env->multiline_start_line_count, line_count);
 }
 
 ic_public size_t ic_get_multiline_start_line_count(void) {
@@ -538,18 +538,7 @@ ic_public size_t ic_set_multiline_max_line_count(size_t line_count) {
         return 15;
     }
 
-    size_t prev = env->multiline_max_line_count;
-    if (line_count < 1) {
-        line_count = 1;
-    }
-
-    const size_t max_lines = 256;
-    if (line_count > max_lines) {
-        line_count = max_lines;
-    }
-
-    env->multiline_max_line_count = line_count;
-    return prev;
+    return ic_set_line_limit(&env->multiline_max_line_count, line_count);
 }
 
 ic_public size_t ic_get_multiline_max_line_count(void) {
@@ -599,24 +588,9 @@ ic_public size_t ic_get_multiline_bottom_line_count(void) {
     return env->multiline_bottom_line_count;
 }
 
-static size_t ic_set_menu_line_limit(size_t* limit, size_t line_count, size_t default_limit) {
-    if (limit == NULL) {
-        return default_limit;
-    }
-    const size_t prev = *limit;
-    if (line_count < 1) {
-        line_count = 1;
-    } else if (line_count > 256) {
-        line_count = 256;
-    }
-    *limit = line_count;
-    return prev;
-}
-
 ic_public size_t ic_set_completion_menu_max_line_count(size_t line_count) {
     ic_env_t* env = ic_get_env();
-    return ic_set_menu_line_limit(env == NULL ? NULL : &env->completion_menu_max_line_count,
-                                  line_count, 15);
+    return (env == NULL ? 15 : ic_set_line_limit(&env->completion_menu_max_line_count, line_count));
 }
 
 ic_public size_t ic_get_completion_menu_max_line_count(void) {
@@ -626,8 +600,7 @@ ic_public size_t ic_get_completion_menu_max_line_count(void) {
 
 ic_public size_t ic_set_history_menu_max_line_count(size_t line_count) {
     ic_env_t* env = ic_get_env();
-    return ic_set_menu_line_limit(env == NULL ? NULL : &env->history_menu_max_line_count,
-                                  line_count, 15);
+    return (env == NULL ? 15 : ic_set_line_limit(&env->history_menu_max_line_count, line_count));
 }
 
 ic_public size_t ic_get_history_menu_max_line_count(void) {
@@ -637,8 +610,7 @@ ic_public size_t ic_get_history_menu_max_line_count(void) {
 
 ic_public size_t ic_set_command_palette_max_line_count(size_t line_count) {
     ic_env_t* env = ic_get_env();
-    return ic_set_menu_line_limit(env == NULL ? NULL : &env->command_palette_max_line_count,
-                                  line_count, 15);
+    return (env == NULL ? 15 : ic_set_line_limit(&env->command_palette_max_line_count, line_count));
 }
 
 ic_public size_t ic_get_command_palette_max_line_count(void) {
@@ -648,8 +620,7 @@ ic_public size_t ic_get_command_palette_max_line_count(void) {
 
 ic_public size_t ic_set_custom_menu_max_line_count(size_t line_count) {
     ic_env_t* env = ic_get_env();
-    return ic_set_menu_line_limit(env == NULL ? NULL : &env->custom_menu_max_line_count, line_count,
-                                  15);
+    return (env == NULL ? 15 : ic_set_line_limit(&env->custom_menu_max_line_count, line_count));
 }
 
 ic_public size_t ic_get_custom_menu_max_line_count(void) {
@@ -1126,13 +1097,7 @@ ic_public bool ic_set_command_palette_entries(const ic_command_palette_entry_t* 
         const ic_command_palette_entry_t* source = &entries[i];
         const char* source_name = source->name;
         if (source_name == NULL || source_name[0] == '\0') {
-            for (ssize_t j = 0; j <= i; ++j) {
-                mem_free(env->mem, copied[j].id);
-                mem_free(env->mem, copied[j].name);
-                mem_free(env->mem, copied[j].description);
-                mem_free(env->mem, copied[j].keywords);
-            }
-            mem_free(env->mem, copied);
+            palette_entries_free(env->mem, copied, i + 1);
             return false;
         }
 
@@ -1150,13 +1115,7 @@ ic_public bool ic_set_command_palette_entries(const ic_command_palette_entry_t* 
 
         if (copied[i].id == NULL || copied[i].name == NULL || copied[i].description == NULL ||
             copied[i].keywords == NULL) {
-            for (ssize_t j = 0; j <= i; ++j) {
-                mem_free(env->mem, copied[j].id);
-                mem_free(env->mem, copied[j].name);
-                mem_free(env->mem, copied[j].description);
-                mem_free(env->mem, copied[j].keywords);
-            }
-            mem_free(env->mem, copied);
+            palette_entries_free(env->mem, copied, i + 1);
             return false;
         }
     }
