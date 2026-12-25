@@ -2800,15 +2800,13 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
                                       ? cjsh_env::get_shell_variable_value("PS3")
                                       : std::string("#? "))
                               << std::flush;
-                    read_command_flush_buffer();
-                    std::string reply;
-                    if (!std::getline(std::cin, reply)) {
+                    // Read the line as bash does, with the read builtin. Later readers of
+                    // standard input then get the bytes after this line.
+                    if (read_command({"read"}, shell.get()) != 0) {
                         std::cerr << '\n';
                         return 1;
                     }
-                    if (!assign_loop_variable("REPLY", reply)) {
-                        return set_last_status(1);
-                    }
+                    const std::string reply = variable_manager.get_variable_value("REPLY");
                     if (reply.empty()) {
                         show_menu = true;
                         continue;
