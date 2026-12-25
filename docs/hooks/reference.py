@@ -50,7 +50,8 @@ def builtin_help(builtins):
             help_text.setdefault(name, usage)
 
     for alias, name in {".": "source", "bye": "exit", "quit": "exit", "typeset": "declare",
-                        "abbreviate": "abbr", "unabbreviate": "unabbr"}.items():
+                        "abbreviate": "abbr", "unabbreviate": "unabbr",
+                        "readarray": "mapfile"}.items():
         help_text[alias] = help_text[name].replace("Usage: " + name, "Usage: " + alias, 1)
 
     # These commands construct their help at runtime or treat --help as an operand.

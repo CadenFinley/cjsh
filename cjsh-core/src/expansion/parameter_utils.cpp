@@ -142,6 +142,7 @@ std::string get_special_parameter_value(const std::string& var_name, const Shell
                 append_flag(descriptor.short_flag, owner->get_shell_option(descriptor.option));
             }
         }
+        append_flag('c', config::is_bash_mode() && config::execute_command);
         return flags;
     }
     if (var_name == "?") {

@@ -11,7 +11,13 @@ alias#226	first and second word are the same alias, with trailing space
 alias#235	Invalid syntax of alias
 alias#241	Dynamic alias definition
 alias#250	Alias name with punctuation
+alias#258	Syntax error after expansion
+alias#265	Loop split across alias and arg works
+alias#275	Loop split across alias in another way
 alias#28	Basic alias
+alias#306	Alias with a quote in the middle is a syntax error
+alias#314	Alias with internal newlines
+alias#327	Alias trailing newline
 alias#356	Alias not respected inside $()
 alias#363	Alias can be defined and used on a single line
 alias#371	Alias is respected inside eval
@@ -21,6 +27,9 @@ alias#40	define and use alias on a single line
 alias#407	alias with line continuation in the middle
 alias#419	alias for left brace
 alias#430	alias for left paren
+alias#441	alias used in subshell and command sub
+alias#457	alias used in here doc
+alias#467	here doc inside alias
 alias#49	alias can override builtin
 alias#514	Alias and command sub (bug regression)
 alias#522	Alias and arithmetic
@@ -29,6 +38,8 @@ alias#55	defining multiple aliases, then unalias
 alias#76	alias not defined
 alias#87	unalias not defined
 append#134	Try to append list to element
+arith#1002	s[0] with string 42
+arith#179	Newline in the middle of expression
 arith#184	Ternary operator
 arith#190	Preincrement
 arith#204	Postincrement
@@ -40,14 +51,22 @@ arith#280	Logical Ops
 arith#30	$ is optional
 arith#313	Bitwise ops
 arith#325	Unary minus and plus
+arith#333	No floating point
+arith#348	Constants in base 36
 arith#35	SimpleVarSub within arith
+arith#354	Constants in bases 2 to 64
+arith#363	Multiple digit constants with base N
+arith#369	Dynamic base constants
 arith#376	Octal constant
 arith#381	Dynamic octal constant
 arith#387	Dynamic hex constants
 arith#392	Hex constant with capital X
 arith#396	Dynamic var names - result of runtime parse/eval
+arith#40	BracedVarSub within ArithSub
+arith#402	Recursive name evaluation is a result of runtime parse/eval
 arith#421	64-bit integer doesn't overflow
 arith#44	Arith word part
+arith#48	Arith sub with word parts
 arith#507	Invalid LValue
 arith#53	Constant with quotes like '1'
 arith#534	Invalid LValue: two sets of brackets
@@ -61,11 +80,14 @@ arith#71	Invalid string to int
 arith#725	unary assignment with dynamic var name
 arith#772	Dynamic parsing on empty string
 arith#783	nested ternary (bug fix)
+arith#789	1 ? a=1 : b=2 ( bug fix)
 arith#835	Negative numbers with integer division /
 arith#872	Negative numbers with %
+arith#99	Integer constant parsing
 arith-context#205	Empty expression a[]
 arith-dynamic#51	Substitutions
 arith-dynamic#6	Double quotes
+arith-dynamic#75	Variable references
 array#275	Arrays can't be used as env bindings
 array#287	Associative arrays can't be used as env bindings either
 array#319	Set array item to array
@@ -73,6 +95,9 @@ array#36	space before ( in array initialization
 array#427	Multiple subscripts not allowed
 array#436	Length op, index op, then transform op is not allowed
 array#53	array with invalid token
+array-assign#189	More fragments like a[  a[5  a[5 +  a[5 + 3]
+array-compat#6	Assignment Causes Array Decay
+assign#113	Escaped = in command name
 assign#118	Env binding not allowed before compound command
 assign#12	Env value with equals
 assign#126	Trying to run keyword 'for'
@@ -80,6 +105,7 @@ assign#131	Empty env binding
 assign#135	Assignment doesn't do word splitting
 assign#141	Assignment doesn't do glob expansion
 assign#147	Env binding in readonly/declare is NOT exported!  (pitfall)
+assign#16	Env binding can use preceding bindings, but not subsequent ones
 assign#166	assignments / array assignments not interpreted after 'echo'
 assign#198	readonly x= gives empty string (regression)
 assign#252	declare in an if statement
@@ -98,6 +124,7 @@ assign#538	readonly $x where x='b c'
 assign#570	export a=1 no_value c=2
 assign#596	redirect after assignment builtin (eval redirects after evaluating arguments)
 assign#611	redirect after command sub (like case above but without assignment builtin)
+assign#620	redirect after bare assignment
 assign-deferred#81	'command' prefix is allowed on assignments
 assign-extended#808	syntax error in array assignment
 background#113	Builtin in background
@@ -117,6 +144,13 @@ background#48	wait -n with nothing to wait for
 background#55	wait with jobspec syntax %nonexistent
 background#60	wait with invalid PID
 background#71	wait for N parallel jobs
+background#85	wait for N parallel jobs and check failure
+blog-other1#10	Blog Post Example
+blog-other1#19	Blog Post Example Fix
+blog-other1#32	Rewrite of Blog Post Example
+blog-other1#46	Simpler example
+blog-other1#53	` after here doc delimiter
+blog-other1#60	` on its own line
 blog1#13	${###}
 blog1#20	${####}
 blog1#27	${##2}
@@ -126,28 +160,39 @@ blog1#47	${1#'###'}
 blog1#52	${#1#'###'}
 blog1#8	${##}
 blog2#12	-a -a
+blog2#17	-a -a -a
 blog2#23	-a -a -a -a
 blog2#30	-a -a -a -a -a
 blog2#36	-a -a -a -a -a -a
 blog2#47	-a -a -a -a -a -a -a
 blog2#57	-a -a -a -a -a -a -a -a
+blog2#7	-a
 bool-parse#110	Not allowed: [[ ) ]] and [[ ( ]]
 bool-parse#126	test builtin: ( x ) behavior is the same in both cases
+bool-parse#139	[ -f = ] and [ -f == ]
 bool-parse#14	test builtin - Unexpected trailing word '--' (#2409)
+bool-parse#44	test builtin: ( = ) is confusing: equality test or non-empty string test
 brace-expansion#134	expansion on RHS of assignment
+brace-expansion#141	no expansion with RHS assignment
 brace-expansion#147	Tilde expansion
 brace-expansion#236	Tilde expansion come before var expansion
 brace-expansion#4	no expansion
 brace-expansion#479	Invalid brace expansions don't expand
 brace-expansion#489	Invalid brace expansions mixing characters and numbers
 brace-expansion#91	{ in expansion
+bugs#142	'echo' and printf fail on writing to full disk
+bugs#157	other builtins fail on writing to full disk
 bugs#176	subshell while running a script (regression)
+bugs#217	autoconf word split (#1449)
 bugs#25	assign readonly -- one line
+bugs#263	autoconf arithmetic - relaxed eval_unsafe_arith (#1450)
 bugs#32	assign readonly -- multiple lines
 bugs#363	printf integer size bug
+bugs#392	autotools as_fn_arith bug in configure
 bugs#4	echo keyword
 bugs#430	Crash in {1..10} - issue #2296
 bugs#45	assign readonly -- multiple lines -- set -o posix
+bugs#74	First word like foo$x() and foo$[1+2] (regression)
 bugs#8	if/else
 bugs#88	Function names
 builtin-bracket#102	] syntax errors
@@ -159,6 +204,10 @@ builtin-bracket#144	( ) ! -a -o with system version of [
 builtin-bracket#175	[ with op variable
 builtin-bracket#186	[ with unquoted empty var
 builtin-bracket#191	[ compare with literal -f
+builtin-bracket#201	[ '(' foo ] is runtime syntax error
+builtin-bracket#206	-z '>' implies two token lookahead
+builtin-bracket#216	operator/operand ambiguity with ]
+builtin-bracket#225	operator/operand ambiguity with -a
 builtin-bracket#234	-d
 builtin-bracket#24	one arg: empty string is false.  Equivalent to -n.
 builtin-bracket#244	-x
@@ -168,27 +217,42 @@ builtin-bracket#280	-k for sticky bit
 builtin-bracket#294	-h and -L test for symlink
 builtin-bracket#319	-t 1 for stdout
 builtin-bracket#32	-a as unary operator (alias of -e)
+builtin-bracket#325	[ -t invalid ]
+builtin-bracket#331	-ot and -nt
+builtin-bracket#345	[ a -eq b ]
 builtin-bracket#355	test -s
 builtin-bracket#370	test -b -c -S (block, character, socket)
 builtin-bracket#4	zero args: [ ]
 builtin-bracket#407	test -p named pipe
+builtin-bracket#420	-G and -O for effective user ID and group ID
+builtin-bracket#47	two args: -z with = ! ( ]
 builtin-bracket#529	-nt -ot
 builtin-bracket#534	-ef
+builtin-bracket#564	Bug regression
 builtin-bracket#572	test -c
 builtin-bracket#579	test -S
 builtin-bracket#586	bug from pnut: negative number $((-1))
+builtin-bracket#623	negative octal numbers, etc.
+builtin-bracket#63	three args
+builtin-bracket#665	No octal, hex, base N conversion - leading 0 is a regular decimal
+builtin-bracket#753	no recursive arith [ 1+2 -eq 3 ]
+builtin-bracket#8	one arg: [ x ] where x is one of '=' '!' '(' ']'
 builtin-bracket#82	four args
 builtin-bracket#92	test with extra args is syntax error
+builtin-cd#10	cd BAD/..
 builtin-cd#101	pwd
 builtin-cd#108	pwd after cd ..
 builtin-cd#120	pwd with symlink and -P
 builtin-cd#194	remove pwd dir
 builtin-cd#215	pwd in symlinked dir on shell initialization
 builtin-cd#236	Test the current directory after 'cd ..' involving symlinks
+builtin-cd#253	cd with no arguments
 builtin-cd#26	cd with 2 or more args - with strict_arg_parse
 builtin-cd#260	cd to nonexistent dir
 builtin-cd#266	cd away from dir that was deleted
 builtin-cd#279	cd permits double bare dash
+builtin-cd#284	cd to symlink with -L and -P
+builtin-cd#305	cd to relative path with -L and -P
 builtin-cd#334	unset PWD; cd /tmp is allowed (regression)
 builtin-cd#343	CDPATH is respected
 builtin-cd#5	cd and $PWD
@@ -196,10 +260,14 @@ builtin-cd#511	arguments to pwd
 builtin-cd#63	cd - without OLDPWD
 builtin-dirs#245	pushd does not take more than one argument
 builtin-dirs#253	dirs does not take arguments
+builtin-echo#304	echo to redirected directory is an error
 builtin-echo#6	echo dashes
+builtin-echo#66	echo builtin should disallow typed args - literal
+builtin-echo#73	echo builtin should disallow typed args - variable
 builtin-eval-source#134	exit within eval (regression)
 builtin-eval-source#140	exit within source (regression)
 builtin-eval-source#148	Source
+builtin-eval-source#177	Source with arguments
 builtin-eval-source#210	Source with syntax error
 builtin-eval-source#224	Eval with syntax error
 builtin-eval-source#311	source looks in PATH for files
@@ -207,22 +275,38 @@ builtin-eval-source#321	source finds files in PATH before current dir
 builtin-eval-source#334	source works for files in subdirectory
 builtin-eval-source#351	sourcing along PATH should ignore directories
 builtin-eval-source#4	Eval
+builtin-eval-source#9	eval accepts/ignores --
+builtin-getopts#10	getopts sees unknown arg
 builtin-getopts#111	getopts missing required argument
 builtin-getopts#124	getopts doesn't look for flags after args
 builtin-getopts#138	getopts with explicit args
+builtin-getopts#155	OPTIND
+builtin-getopts#18	getopts three invocations
+builtin-getopts#276	Getopts parses the function's arguments
+builtin-getopts#292	Local OPTIND
 builtin-getopts#304	two flags: -ab
+builtin-getopts#318	flag and arg: -c10
 builtin-getopts#32	getopts resets OPTARG
 builtin-getopts#332	More Smooshing 1
 builtin-getopts#350	More Smooshing 2
 builtin-getopts#368	OPTIND should be >= 1 (regression)
 builtin-getopts#384	getopts bug #1523
+builtin-getopts#398	More regression for #1523
+builtin-getopts#4	getopts empty
 builtin-getopts#412	getopts silent error reporting - invalid option
 builtin-getopts#422	getopts silent error reporting - missing required argument
+builtin-getopts#432	getopts normal mode - invalid option (compare with silent)
+builtin-getopts#440	getopts normal mode - missing required argument (compare with silent)
+builtin-getopts#448	getopts handles '--' #2579
 builtin-getopts#468	getopts leaves all args after '--' as operands #2579
 builtin-getopts#60	Basic getopts invocation
+builtin-getopts#82	getopts with invalid flag
 builtin-getopts#95	getopts with with -
 builtin-kill#102	kill HUP pid gives the correct error
+builtin-kill#197	kill -l with exit code
 builtin-kill#203	kill -l with 128 is invalid
+builtin-kill#214	kill -l 0 returns EXIT
+builtin-kill#224	kill -l 0 INT lists both signals
 builtin-kill#236	kill -9999 is an invalid signal
 builtin-kill#24	kill -KILL kills the process with SIGKILL
 builtin-kill#251	kill -15 %% kills current job
@@ -233,15 +317,19 @@ builtin-kill#345	Numeric signal out of range - OSH may send it anyway
 builtin-kill#37	kill -n 9 specifies the signal number
 builtin-kill#60	kill -s TERM specifies the signal name
 builtin-kill#7	kill -15 kills the process with SIGTERM
+builtin-kill#77	kill -terM -SigterM isn't case sensitive
 builtin-meta#236	command -V nonexistent
 builtin-meta#257	command skips function lookup
 builtin-meta#277	command command seq 3
+builtin-meta#287	command command -v seq
 builtin-meta#296	command -p (override existing program)
+builtin-meta#3	command -v
 builtin-meta#311	command -p (hide tool in custom path)
 builtin-meta#319	command -p (find hidden tool in default path)
 builtin-meta#325	$(command type ls)
 builtin-meta#356	builtin ls not found
 builtin-meta#40	command -v executable, builtin
+builtin-meta#60	command -v with multiple names
 builtin-meta-assign#159	\command readonly - similar issue
 builtin-meta-assign#207	Dynamic $c readonly - bash and dash change behavior, mksh bug
 builtin-meta-assign#38	command export,readonly
@@ -255,6 +343,8 @@ builtin-printf#1330	printf %b supports octal escapes, both \141 and \0141
 builtin-printf#1407	printf %d %X support hex 0x5 and octal 055
 builtin-printf#1465	printf %d with + prefix (positive sign)
 builtin-printf#1501	leading spaces are accepted in value given to %d %X, but not trailing spaces
+builtin-printf#156	printf with too few arguments
+builtin-printf#162	printf with too many arguments
 builtin-printf#170	printf width strings
 builtin-printf#178	printf integer
 builtin-printf#198	printf %6.4d -- "precision" does padding for integers
@@ -267,6 +357,7 @@ builtin-printf#302	printf %6.0s and %0.0s
 builtin-printf#312	printf %6.s and %0.s
 builtin-printf#326	printf %*.*s (width/precision from args)
 builtin-printf#340	unsigned / octal / hex
+builtin-printf#360	unsigned / octal / hex big
 builtin-printf#396	empty string (osh is more strict)
 builtin-printf#405	No char after ' => zero code point
 builtin-printf#417	Unicode char with '
@@ -280,8 +371,10 @@ builtin-printf#720	printf unicode backslash escapes
 builtin-printf#732	printf invalid backslash escape (is ignored)
 builtin-printf#738	printf % escapes
 builtin-printf#744	printf %c ASCII
+builtin-printf#76	printf -v syntax error
 builtin-printf#777	printf invalid format
 builtin-printf#792	printf %q
+builtin-printf#805	printf %6q (width)
 builtin-printf#822	printf negative numbers
 builtin-printf#895	printf + and space flags
 builtin-printf#910	printf # flag
@@ -293,8 +386,10 @@ builtin-process#166	ulimit too many args
 builtin-process#17	exec builtin with here doc
 builtin-process#186	ulimit negative flag
 builtin-process#203	ulimit negative arg
+builtin-process#27	exec builtin accepts --
 builtin-process#306	ulimit accepts 'unlimited'
 builtin-process#331	ulimit of 2**32, 2**31 (int overflow)
+builtin-process#35	exec -- 2>&1
 builtin-process#386	arg that would overflow 64 bits is detected
 builtin-process#46	Exit out of function
 builtin-process#561	Changing resource limit is denied
@@ -323,6 +418,7 @@ builtin-read#565	read -d when there's no delimiter
 builtin-read#605	read -t 0.5
 builtin-read#65	read builtin splits value across multiple vars
 builtin-read#75	read builtin with too few variables
+builtin-read#777	read from redirected directory is non-fatal error
 builtin-read#794	read -n from directory
 builtin-read#825	read -n 0
 builtin-read#905	"backslash + newline" should be swallowed regardless of "-d <delim>"
@@ -331,13 +427,19 @@ builtin-set#127	reset option with long flag
 builtin-set#134	reset option with short flag
 builtin-set#149	set -o lists options
 builtin-set#18	set with both options and argv
+builtin-set#199	set - - and so forth
+builtin-set#238	set - leading single dash is ignored, turns off xtrace verbose (#2364)
 builtin-set#26	nounset with "$@"
+builtin-set#282	set - stops option processing like set --
+builtin-set#306	A single + is an ignored flag; not an argument
 builtin-set#32	set -u -- clears argv
+builtin-set#341	set - + and + -
 builtin-set#363	set -a exports variables
 builtin-set#373	set +a stops exporting
 builtin-set#38	set -u -- x y z
 builtin-set#384	set -o allexport (long form)
 builtin-set#395	variables set before set -a are not exported
+builtin-set#44	set -u with undefined variable exits the interpreter
 builtin-set#99	set -u error can break out of nested evals
 builtin-special#106	Which shells allow special builtins to be redefined?
 builtin-special#130	Special builtins can't be redefined as shell functions (set -o posix)
@@ -351,7 +453,10 @@ builtin-trap#286	trap '' EXIT - printing state
 builtin-trap#314	trap 'echo hi' KILL (regression test, caught by smoosh suite)
 builtin-trap#364	trap EXIT calling exit
 builtin-trap#373	trap EXIT return status ignored
+builtin-trap#382	trap EXIT with PARSE error
+builtin-trap#389	trap EXIT with PARSE error and explicit exit
 builtin-trap#395	trap EXIT with explicit exit
+builtin-trap#406	trap EXIT with command sub / subshell / pipeline
 builtin-trap#422	eval in the exit trap (regression for issue #293)
 builtin-trap#429	exit codes for traps are isolated
 builtin-trap#446	traps are cleared in subshell (started with &)
@@ -375,7 +480,6 @@ builtin-type-bash#132	type -P builtin -> not found
 builtin-type-bash#160	type -f builtin -> not found
 builtin-type-bash#164	type -f builtin -> function and file exists
 builtin-type-bash#236	type -a -> keyword
-builtin-type-bash#27	type -t -> keyword
 builtin-type-bash#335	type -a -> executable not in PATH
 builtin-type-bash#38	type -t control flow
 builtin-type-bash#5	type -t -> function
@@ -401,6 +505,8 @@ builtin-vars#8	Export sets a global variable
 builtin-vars#93	Export existing global variables
 case_#106	Multiple Patterns Match
 case_#115	Pattern ? matches 1 code point (many bytes), but not multiple code points
+case_#147	matching the byte 0xff against empty string - DISABLED - CI only bug?
+case_#181	matching every byte against itself
 case_#234	case \n bug regression
 case_#44	Case statement with ;&
 case_#6	Case statement
@@ -409,13 +515,27 @@ case_#82	Match a literal with a glob character
 case_#89	Match a literal with a glob character with a dynamic pattern
 case_#98	Quoted literal in glob pattern
 command-parsing#31	Prefix env on control flow
+command-sub#103	Double Quotes in Command Sub in Double Quotes
 command-sub#133	Quoting " within ``
+command-sub#143	Quoting $ within ``
 command-sub#15	Command sub word part
+command-sub#157	Quoting $ within `` within double quotes
+command-sub#171	Quoting \ within ``
+command-sub#182	Quoting \ within `` within double quotes
+command-sub#192	Quoting ( within ``
 command-sub#20	Backtick
+command-sub#202	Quoting ( within `` within double quotes
+command-sub#212	Quoting non-special characters within ``
+command-sub#224	Quoting non-special characters within `` within double quotes
+command-sub#236	Quoting double quotes within backticks
+command-sub#24	Backtick 2
+command-sub#266	Syntax errors with double quotes within backticks
+command-sub#28	Nested backticks
 command-sub#291	Empty command sub $() (command::NoOp)
 command-sub#3	case
 command-sub#35	Making command out of command sub should work
 command-sub#40	Making keyword out of command sub should NOT work
+command-sub#47	Command sub with here doc
 command-sub#55	Here doc with pipeline
 command-sub#62	Command Sub word split
 command-sub#7	case in subshell
@@ -443,6 +563,7 @@ dbracket#318	[[ ]] is syntax error
 dbracket#325	[[ && ]] is syntax error
 dbracket#332	[[ a 3< b ]] doesn't work (bug regression)
 dbracket#49	[[ regex syntax error
+dbracket#98	precedence of && and || in a command context
 empty-bodies#11	Empty case/esac
 empty-bodies#17	Empty then/fi
 empty-bodies#3	Empty do/done
@@ -452,6 +573,7 @@ errexit#117	errexit with !
 errexit#13	errexit for nonexistent command
 errexit#130	errexit with ! and ;
 errexit#139	errexit with while/until
+errexit#164	errexit with subshell
 errexit#173	set -o errexit while it's being ignored (moot with strict_errexit)
 errexit#192	set +o errexit while it's being ignored (moot with strict_errexit)
 errexit#20	errexit aborts early on pipeline
@@ -462,8 +584,13 @@ errexit#258	shopt -s strict:all || true while errexit is on
 errexit#269	errexit double guard
 errexit#27	errexit with { }
 errexit#282	background processes respect errexit
+errexit#291	pipeline process respects errexit
+errexit#308	simple command / assign - redir failure DOES respect errexit
 errexit#34	errexit with if and { }
 errexit#342	simple command that's an alias - redir failure checked
+errexit#370	bash atoms [[ (( - redir failure checked
+errexit#404	brace group - redir failure checked
+errexit#435	while loop - redirect failure checked
 errexit#468	set -e enabled in function (regression)
 errexit#48	errexit with ||
 errexit#487	set -e in function #2
@@ -472,23 +599,38 @@ errexit#54	errexit with &&
 errexit#6	errexit aborts early
 errexit#60	errexit test && -- from gen-module-init
 errexit#66	errexit test && and fail
+errexit#97	errexit and loop
 exit-status#10	Truncating 'exit' status
 exit-status#257	If empty command
 exit-status#262	If subshell true
 exit-status#267	If subshell true WITH OUTPUT is different
 exit-status#272	If subshell true WITH ARGUMENT
+exit-status#277	If subshell false -- exit code is propagated in a weird way (strict_argv prevents)
+exit-status#282	Exit code when command sub evaluates to empty str, e.g. `false` (#2416)
+exit-status#308	More test cases with empty argv
+exit-status#46	Truncating 'return' status
 explore-parsing#10	Length of length of ARGS!  2 digit
 explore-parsing#15	Is \r considered whitespace?
 explore-parsing#38	set +
 explore-parsing#5	Length of length of ARGS!
 extglob-files#293	No extended glob with simple_word_eval (YSH evaluation)
+extglob-files#305	no match
+extglob-files#345	noglob
 func-parsing#18	Unbraced function body.
+func-parsing#27	Function with spaces, to see if ( and ) are separate tokens.
 func-parsing#32	subshell function
+func-parsing#43	Hard case, function with } token in it
+func-parsing#66	Function name with $
+func-parsing#71	Function name with command sub
 func-parsing#76	Function name with !
 func-parsing#82	Function name with -
+func-parsing#88	Break after ) is OK.
 func-parsing#98	Nested definition
 glob#13	glob backslash escape
 glob#162	set -o noglob (bug #698)
+glob#17	1 char glob
+glob#184	Glob of unescaped [[] and []]
+glob#194	Glob of negated unescaped [[] and []]
 glob#22	0 char glob -- does NOT work
 glob#28	looks like glob at the start, but isn't
 glob#293	\ in unquoted substitutions does not match a backslash
@@ -498,6 +640,7 @@ glob#339	\ in unquoted substitutions is preserved with set -o noglob
 glob#349	\ in unquoted substitutions is preserved without glob matching
 glob#36	glob can expand to command and arg
 glob#362	\ in unquoted substitutions escapes globchars
+glob#388	pattern starting with . does not return . and ..
 glob#48	quoted var expansion with glob meta characters
 glob#5	glob double quote escape
 glob#54	glob after "$@" expansion
@@ -505,21 +648,31 @@ glob#69	no glob after ~ expansion
 glob#9	glob single quote escape
 glob-bash#66	shopt -s failglob exits properly in command context with set -e
 glob-bash#81	shopt -s failglob exits properly in loop context with set -e
+globignore#168	. and .. always filtered when GLOBIGNORE is set
 globignore#5	Don't glob flags on file system with GLOBIGNORE
+here-doc#113	Here doc line continuation
 here-doc#123	Here doc with quote expansion in terminator
+here-doc#133	Here doc with multiline double quoted string
 here-doc#144	Two here docs -- first is ignored; second ones wins!
+here-doc#152	Here doc with line continuation, then pipe.  Syntax error.
 here-doc#162	Here doc with pipe on first line
+here-doc#174	Here doc with pipe continued on last line
 here-doc#187	Here doc with builtin 'read'
 here-doc#195	Compound command here doc
 here-doc#210	Here doc in while condition and here doc in body
+here-doc#22	Here redirect with explicit descriptor
 here-doc#224	Here doc in while condition and here doc in body on multiple lines
+here-doc#242	Here doc in while loop split up more
 here-doc#263	Mixing << and <<-
 here-doc#277	Two compound commands with two here docs
+here-doc#293	Function def and execution with here doc
 here-doc#305	Here doc as command prefix
 here-doc#322	Redirect after here doc
 here-doc#328	here doc stripping tabs
 here-doc#350	Here Doc in if condition
+here-doc#361	Nested here docs which are indented
 here-doc#412	Here doc and backslash double quote
+here-doc#421	Here doc escapes
 here-doc#48	Here doc with bad var delimiter
 here-doc#68	Here doc and < redirect -- last one wins
 here-doc#77	< redirect and here doc -- last one wins
@@ -528,7 +681,9 @@ here-doc#99	Here doc in middle.  And redirects in the middle.
 if_#3	If
 if_#9	else
 loop#110	break
+loop#123	while in while condition
 loop#135	while in pipe
+loop#145	while in pipe with subshell
 loop#154	until loop
 loop#162	continue at top level
 loop#20	empty for loop (has "in")
@@ -554,10 +709,23 @@ nocasematch-match#62	parameter expansion matching
 nul-bytes#140	NUL bytes with test -n
 nul-bytes#169	NUL bytes with test -f
 nul-bytes#206	NUL bytes with ${#s} (OSH and zsh agree)
+nul-bytes#472	Issue 2269 - Do NUL bytes match ? in ${a#?}
+paren-ambiguity#114	((pkg-config example - postfix package - #2337
+paren-ambiguity#125	((test example - liblo package - #2337
 paren-ambiguity#136	$((which example - command sub versus arith sub - gnunet-gtk package
+paren-ambiguity#36	(( closed with )) after multiple lines is parse error - #2337
+paren-ambiguity#59	$(( closed with )) after multiple lines is parse error - #2337
 paren-ambiguity#77	(((grep example - 4+ instances in regtest/aports - #2337
+paren-ambiguity#97	((gzip example - zdiff package - #2337
+parse-errors#104	bad var name globally isn't parsed like an assignment
 parse-errors#109	bad var name in export
+parse-errors#115	bad var name in local
+parse-errors#124	misplaced parentheses are not a subshell
+parse-errors#129	incomplete command sub
+parse-errors#134	incomplete backticks
+parse-errors#139	misplaced ;;
 parse-errors#145	empty clause in [[
+parse-errors#154	interactive parse error (regression)
 parse-errors#166	array literal inside array is a parse error
 parse-errors#175	array literal inside loop is a parse error
 parse-errors#187	array literal in case
@@ -566,8 +734,11 @@ parse-errors#211	echo =word is allowed
 parse-errors#26	$% is not a parse error
 parse-errors#30	Bad braced var sub -- not allowed
 parse-errors#35	Bad var sub caught at parse time
+parse-errors#51	Incomplete for
 parse-errors#65	do unexpected
 parse-errors#71	} is a parse error
+parse-errors#78	{ is its own word, needs a space
+parse-errors#87	} on the second line
 parse-errors#93	Invalid for loop variable name
 pipeline#11	Brace group in pipeline
 pipeline#127	! turns non-zero into zero
@@ -578,18 +749,24 @@ pipeline#157	! with { }
 pipeline#166	! with ( )
 pipeline#175	! is not a command
 pipeline#18	For loop starts pipeline
+pipeline#27	While Loop ends pipeline
+pipeline#43	Pipeline comments
 pipeline#49	Exit code is last status
 posix#100	Command substitution in default
 posix#105	Arithmetic expansion
+posix#118	Newlines in compound lists
 posix#140	Multiple here docs on one line
 posix#151	cat here doc; echo; cat here doc
+posix#16	Empty for loop without in.  Do can be on the same line I guess.
 posix#29	Empty case statement
 posix#34	Last case without ;;
 posix#42	Only case without ;;
 posix#49	Case with optional (
+posix#57	Empty action for case is syntax error
 posix#69	Empty action is allowed for last case
 posix#77	Case with | pattern
 posix#8	Empty for loop is allowed
+posix#86	Bare semi-colon not allowed
 quote#101	Line continuation inside double quotes
 quote#12	Two single-quoted parts
 quote#134	Semicolon
@@ -615,23 +792,33 @@ quote#88	Literal $
 quote#92	Quoted Literal $
 quote#96	Line continuation
 redir-order#14	subshell + redirect order
+redir-order#24	for word + redirect order
 redir-order#3	echo `cat OSCFLAGS` "world" > OSCFLAGS (from Alpine imap)
+redir-order#36	case word + redirect order
+redirect#107	Double digit fd (20> file)
 redirect#115	: 9> fdleak (OSH regression)
 redirect#133	: 3>&3-
 redirect#141	3>&- << EOF (OSH regression: fail to restore fds)
 redirect#153	Open file on descriptor 3 and write to it many times
 redirect#16	<&
 redirect#167	Open file on descriptor 4 and write to it many times
+redirect#181	Redirect to empty string
+redirect#193	Redirect to file descriptor that's not open
 redirect#220	Open descriptor with exec
 redirect#227	Open multiple descriptors with exec
+redirect#239	>| to clobber
 redirect#26	2>&1 with no command
 redirect#300	1>&- to close file descriptor
+redirect#310	1>&2- to move file descriptor
 redirect#362	<> for read/write
 redirect#377	<> for read/write named pipes
 redirect#4	>& and <& are the same
 redirect#412	exec redirect then various builtins
+redirect#457	echo foo >&100 (OSH regression: does not fail with invalid fd 100)
+redirect#465	echo foo >&N where N is first unused fd
 redirect#49	Nonexistent file
 redirect#521	Parsing of x=1> and related cases
+redirect#55	Descriptor redirect with spaces
 redirect#69	Filename redirect with spaces
 redirect#76	Quoted filename redirect with spaces
 redirect-command#103	< file in pipeline and subshell doesn't work
@@ -639,8 +826,14 @@ redirect-command#119	Leading redirect in a simple command
 redirect-command#124	Redirect in the middle of a simple command
 redirect-command#138	Redirect in command sub
 redirect-command#144	Redirect in the middle of two assignments
+redirect-command#154	Redirect in assignment
+redirect-command#175	Redirect in function body
+redirect-command#184	Redirect in function body is evaluated multiple times
 redirect-command#204	Redirect in function body AND function call
+redirect-command#239	redirect if
+redirect-command#250	redirect case
 redirect-command#263	redirect while
+redirect-command#275	redirect for loop
 redirect-command#287	redirect subshell
 redirect-command#292	Prefix redirect for loop -- not allowed
 redirect-command#314	Redirect function stdout
@@ -648,6 +841,8 @@ redirect-command#323	Nested function stdout redirect
 redirect-command#59	$(< file; end) is not a special case
 redirect-command#8	>$file touches a file
 redirect-multi#23	File redirect without matching any file
+redirect-multi#82	Redirect to $empty (in function body)
+redirect-multi#94	Redirect to ''
 regex#116	Regex with == and not =~ is parse error, different lexer mode required
 regex#126	Malformed regex
 regex#187	Unquoted { is a regex parse error
@@ -658,16 +853,23 @@ sh-func#12	Globals leak
 sh-func#124	return $empty
 sh-func#138	Subshell function
 sh-func#20	Return statement
+sh-func#4	Locals don't leak
+sh-func#59	Assign local separately
 sh-func#84	Return without args gives previous
+sh-options#109	interactive shell starts with emacs mode on
 sh-options#15	$- with pipefail
 sh-options#157	-n for no execution (useful with --ast-output)
 sh-options#170	pipefail
 sh-options#257	noclobber off
+sh-options#279	noclobber on
 sh-options#323	noclobber on >>
 sh-options#41	$- with interactive shell
 sh-options#48	pass short options like sh -e
 sh-options#53	pass long options like sh -o errexit
+sh-options#58	pass shopt options like sh -O nullglob
+sh-options#69	set -o vi/emacs
 sh-options#748	no-ops not shown by shopt -p
+sh-options-bash#58	SHELLOPTS reflects flags like sh -x
 shell-grammar#106	If with then on same line
 shell-grammar#11	Simple command
 shell-grammar#113	If with then on same line missing semicolon
@@ -718,20 +920,30 @@ smoke#92	$@ $*
 subshell#3	Subshell exit code
 subshell#9	Subshell with redirects
 temp-binding#156	FOO=bar $unset - temp binding, then empty argv from unquoted unset var (#2411)
+tilde#18	No ~ expansion in dynamic assignment
 tilde#25	No tilde expansion in word that looks like assignment but isn't
 tilde#3	~ expansion in assignment
 tilde#41	other user
 tilde#48	${undef:-~}
 tilde#80	x=foo:~ has tilde expansion
 tilde#9	~ expansion in readonly assignment
+toysh#48	extglob $IFS 2
+toysh#59	char class / extglob
 toysh-posix#107	no shebang
 toysh-posix#140	shift is fatal at top level?
 toysh-posix#154	var and func - http://landley.net/notes.html#19-03-2020
 toysh-posix#167	IFS - http://landley.net/notes.html#05-03-2020
 toysh-posix#202	IFS=x and '' and unquoted $@ - reduction of case above - copied into spec/word-split
 toysh-posix#231	for loop parsing - http://landley.net/notes.html#04-03-2020
+toysh-posix#252	Parsing $(( ))
+toysh-posix#258	IFS - http://landley.net/notes.html#15-02-2020 (TODO: osh)
+toysh-posix#282	IFS 2 - copied into spec/word-split
 toysh-posix#295	IFS 3
 toysh-posix#349	IFS 5
+toysh-posix#366	Can't parse extra }
+toysh-posix#374	Command Sub Syntax Error
+toysh-posix#388	Pipeline - http://landley.net/notes-2019.html#16-12-2019
+toysh-posix#69	Evaluation order of redirect and ${undef?error}
 toysh-posix#85	Function def in pipeline
 var-num#12	In function
 var-num#19	$0 with -c
@@ -741,10 +953,14 @@ var-num#31	$0 with filename
 var-num#38	$@ with filename
 var-num#8	Normal and braced
 var-op-bash#270	undef and @P @Q @a
+var-op-bash#287	argv array and @P @Q @a
 var-op-bash#324	${!var[@]@X}
+var-op-bash#341	${#var@X} is a parse error
+var-op-len#12	Unicode string length (UTF-8)
 var-op-len#188	Length of undefined variable
 var-op-len#19	Unicode string length (spec/testdata/utf8-chars.txt)
 var-op-len#198	Length operator can't be followed by test operator
+var-op-len#223	${#s} respects LC_ALL - length in bytes or code points
 var-op-len#7	String length
 var-op-strip#118	Bug fix: Test that you can remove everything with glob
 var-op-strip#125	Test that you can remove everything with const
@@ -776,24 +992,32 @@ var-op-test#118	${s+foo} and ${s:+foo} when set -u
 var-op-test#24	Default value when empty
 var-op-test#29	Default value when unset
 var-op-test#304	${v-foo} and ${v:-foo} when set -u
+var-op-test#33	Unquoted with array as default value
 var-op-test#4	Lazy Evaluation of Alternative
 var-op-test#414	$@ ("") and - and +
+var-op-test#437	$@ ("" "") and - and +
 var-op-test#470	"$*" ("" "") and - and + (IFS=)
 var-op-test#51	Quoted with array as default value
 var-op-test#543	Error when unset
 var-op-test#548	${var=x} dynamic scope
+var-op-test#594	"\z" as arg
+var-op-test#72	Assign default with array
 var-op-test#89	Assign default value when empty
 var-op-test#95	Assign default value when unset
 var-sub#14	Braced block inside ${}
 var-sub#19	Nested ${}
+var-sub#24	Filename redirect with "$@"
+var-sub#47	Here doc with bad "$@" delimiter
 var-sub#8	Bad var sub
 var-sub-quote#103	Mixed inner quotes with outer quotes
 var-sub-quote#107	part_value tree with multiple words
+var-sub-quote#111	part_value tree on RHS
 var-sub-quote#116	Var with multiple words: no quotes
 var-sub-quote#121	Multiple words: no outer quotes, inner single quotes
 var-sub-quote#126	Multiple words: no outer quotes, inner double quotes
 var-sub-quote#131	Multiple words: outer double quotes, no inner quotes
 var-sub-quote#136	Multiple words: outer double quotes, inner double quotes
+var-sub-quote#141	Multiple words: outer double quotes, inner single quotes
 var-sub-quote#150	No outer quotes, Multiple internal quotes
 var-sub-quote#156	Strip a string with single quotes, unquoted
 var-sub-quote#161	Strip a string with single quotes, double quoted
@@ -804,11 +1028,14 @@ var-sub-quote#178	Syntax error for single quote in double quote
 var-sub-quote#217	$'' allowed within VarSub arguments
 var-sub-quote#22	${empty:-}
 var-sub-quote#231	# operator with single quoted arg (dash/ash and bash/mksh disagree, reported by Crestwave)
+var-sub-quote#280	comparison: :- operator with single quoted arg
+var-sub-quote#289	Right Brace as argument (similar to #702)
 var-sub-quote#314	Var substitution with newlines (#2492)
 var-sub-quote#36	substitution of IFS character, quoted and unquoted
 var-sub-quote#46	:-
 var-sub-quote#51	-
 var-sub-quote#57	Inner single quotes
+var-sub-quote#61	Inner single quotes, outer double quotes
 var-sub-quote#66	Inner double quotes
 var-sub-quote#70	Inner double quotes, outer double quotes
 var-sub-quote#74	Multiple words: no quotes
@@ -816,6 +1043,7 @@ var-sub-quote#78	Multiple words: no outer quotes, inner single quotes
 var-sub-quote#82	Multiple words: no outer quotes, inner double quotes
 var-sub-quote#86	Multiple words: outer double quotes, no inner quotes
 var-sub-quote#90	Multiple words: outer double quotes, inner double quotes
+var-sub-quote#94	Multiple words: outer double quotes, inner single quotes
 var-sub-quote#99	Mixed inner quotes
 vars-bash#4	$SHELL is set to what is in /etc/passwd
 vars-special#17	$PWD is set
@@ -824,13 +1052,30 @@ vars-special#25	$PWD is not only set, but exported
 vars-special#257	$?
 vars-special#267	$#
 vars-special#273	$$ looks like a PID
+vars-special#280	$$ doesn't change with subshell or command sub
+vars-special#31	$PATH is set if unset at startup
 vars-special#335	Background PID $! looks like a PID
+vars-special#343	$PPID
 vars-special#388	$HOSTNAME
+vars-special#398	$LINENO is the current line, not line of function call
+vars-special#428	$LINENO in "bare" redirect arg (bug regression)
+vars-special#441	$LINENO in redirect arg (bug regression)
+vars-special#477	$LINENO in for loop
+vars-special#495	$LINENO in other for loops
+vars-special#523	$LINENO for assignment
+vars-special#533	$LINENO in case
+vars-special#545	$_ with simple command and evaluation
+vars-special#559	$_ and ${_}
+vars-special#576	$_ with word splitting
+vars-special#620	$_ with && and ||
+vars-special#715	$_ with loop
 vars-special#745	$_ is not undefined on first use
 word-eval#14	Evaluation of constant parts
 word-eval#28	Word splitting
 word-eval#44	Word elision
+word-eval#49	Default values -- more cases
 word-eval#53	Globbing after splitting
+word-eval#60	Globbing escaping
 word-split#110	Leading/trailing word elision with non-whitespace IFS
 word-split#117	Leading ' ' vs leading ' _ '
 word-split#129	Multiple non-whitespace IFS chars.
@@ -838,9 +1083,11 @@ word-split#135	IFS with whitespace and non-whitepace.
 word-split#142	empty $@ and $* is elided
 word-split#147	unquoted empty arg is elided
 word-split#152	unquoted whitespace arg is elided
+word-split#157	empty literals are not elided
 word-split#162	no splitting when IFS is empty
 word-split#168	default value can yield multiple words
 word-split#172	default value can yield multiple words with part joining
+word-split#176	default value with unquoted IFS char
 word-split#18	Tilde sub is not split, but var sub is
 word-split#197	IFS='\'
 word-split#206	IFS='\ '
@@ -850,23 +1097,36 @@ word-split#244	Empty IFS (regression for bug)
 word-split#254	Unset IFS (regression for bug)
 word-split#262	IFS=o (regression for bug)
 word-split#269	IFS and joining arrays
+word-split#27	Word splitting
 word-split#329	TODO
+word-split#337	IFS='' with $@ and $* (bug #627)
+word-split#349	IFS='' with $@ and $* and printf (bug #627)
+word-split#35	Word splitting 2
 word-split#412	Bug #628 split on : with : in literal word
 word-split#442	Bug #698, similar crash
 word-split#450	Bug #1664, \\ with noglob
 word-split#48	$*
+word-split#482	Empty IFS bug #2141 (from pnut)
 word-split#519	Unicode in IFS
 word-split#53	"$*"
+word-split#540	4 x 3 table: (default IFS, IFS='', IFS=zx) x ( $* "$*" $@ "$@" )
 word-split#58	$@
+word-split#621	4 x 3 table - with for loop
 word-split#64	"$@"
 word-split#69	empty argv
+word-split#73	$* with empty IFS
+word-split#813	""$A"" - empty string on both sides - derived from spec/toysh-posix #15
 word-split#85	Word elision with space
 word-split#881	Regression: ${!v} should be split
 word-split#892	Regression: "${v:-AxBxC}"x should not be split
 word-split#90	Word elision with non-whitespace IFS
 xtrace#115	xtrace with paths
+xtrace#203	Assignments and assign builtins
 xtrace#28	set -o verbose prints unevaluated code
+xtrace#296	xtrace with variables in PS4
 xtrace#331	PS4 with unterminated ${
 xtrace#348	PS4 with unterminated $(
 xtrace#365	PS4 with runtime error
 xtrace#383	Reading $? in PS4
+xtrace#6	unset PS4
+xtrace#97	xtrace with unicode chars

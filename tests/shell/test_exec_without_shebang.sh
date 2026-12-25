@@ -27,7 +27,8 @@
 # SOFTWARE.
 
 # A command file without a "#!" line must run as a shell script. libc execvp does this on
-# glibc and macOS, but musl returns ENOEXEC. cjsh must not depend on the libc fallback.
+# glibc and macOS, but musl returns ENOEXEC. cjsh must not depend on the libc fallback, which
+# also runs a binary file as a script on Linux.
 
 if [ -n "$CJSH" ]; then
     CJSH_PATH="$CJSH"
@@ -51,6 +52,10 @@ printf 'args=%s first=%s\n' "$#" "$1"
 exit "${EXIT_WITH:-0}"
 SCRIPT_EOF
 chmod +x "$SCRIPT"
+printf '\0\1\2' >"$BIN_DIR/binary_cmd"
+printf '#!\n\0\1\n' >"$BIN_DIR/binary_after_marker"
+printf 'echo text\nexit\n\0\1' >"$BIN_DIR/late_nul"
+chmod +x "$BIN_DIR/binary_cmd" "$BIN_DIR/binary_after_marker" "$BIN_DIR/late_nul"
 
 check() {
     description=$1
@@ -102,4 +107,15 @@ for OPTIONS in "" "--posix"; do
     # shellcheck disable=SC2086
     EXIT_WITH=7 "$CJSH_PATH" --no-config $OPTIONS -c "\"$SCRIPT\"" >/dev/null 2>&1
     check "exit status $OPTIONS" "7" "$?"
+
+    for COMMAND in "'$BIN_DIR/binary_cmd'" "'$BIN_DIR/binary_after_marker'" "binary_cmd" \
+        "command binary_cmd" "exec binary_cmd" "exec '$BIN_DIR/binary_cmd'" "x=\$(binary_cmd)"; do
+        # shellcheck disable=SC2086
+        PATH="$BIN_DIR:$PATH" "$CJSH_PATH" --no-config $OPTIONS -c "$COMMAND" >/dev/null 2>&1
+        check "binary file does not run: $COMMAND $OPTIONS" "126" "$?"
+    done
+
+    # shellcheck disable=SC2086
+    OUT=$("$CJSH_PATH" --no-config $OPTIONS -c "'$BIN_DIR/late_nul'" 2>&1)
+    check "NUL byte after the first line $OPTIONS" "text" "$OUT"
 done
