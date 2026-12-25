@@ -204,13 +204,19 @@ function(cjsh_apply_build_profile)
             endforeach()
 
             if(APPLE)
-                # The macOS unwinder crashes when an exception crosses an x86_64 frame that is
-                # larger than one page and has no frame pointer.
-                target_compile_options(
-                    ${CJSH_PROFILE_TARGET}
-                    INTERFACE
-                        "$<$<NOT:$<CONFIG:Debug>>:SHELL:-Xarch_x86_64 -fno-omit-frame-pointer>"
-                )
+                set(_target_architectures "${CMAKE_OSX_ARCHITECTURES}")
+                if(NOT _target_architectures)
+                    set(_target_architectures "${CMAKE_SYSTEM_PROCESSOR}")
+                endif()
+                if("x86_64" IN_LIST _target_architectures)
+                    # The macOS unwinder crashes when an exception crosses an x86_64 frame that
+                    # is larger than one page and has no frame pointer.
+                    target_compile_options(
+                        ${CJSH_PROFILE_TARGET}
+                        INTERFACE
+                            "$<$<NOT:$<CONFIG:Debug>>:SHELL:-Xarch_x86_64 -fno-omit-frame-pointer>"
+                    )
+                endif()
                 target_link_options(
                     ${CJSH_PROFILE_TARGET}
                     INTERFACE
