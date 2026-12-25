@@ -100,6 +100,9 @@ class SignalHandler {
     static void reap_pending_children(Exec* executor, bool managed_jobs_only = false);
     static bool has_pending_termination_signal();
     static int pending_exit_signal();
+    // Wait as waitpid does. Fail with EINTR also when an untrapped SIGHUP or SIGTERM
+    // arrived before the wait began.
+    static pid_t wait_for_foreground_child(pid_t target, int* status, int options);
     static void prepare_substitution_child();
     static bool has_controlling_terminal();
     static pid_t fork_substitution_member(bool background = false);
