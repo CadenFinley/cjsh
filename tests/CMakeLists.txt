@@ -363,6 +363,9 @@ if(Python3_Interpreter_FOUND)
         cjsh_add_test(NAME batch2_interactive_tests
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/core/test_batch2_interactive.py"
                     $<TARGET_FILE:cjsh>)
+        cjsh_add_test(NAME editor_session_interactive_tests
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/core/test_editor_session_interactive.py"
+                    $<TARGET_FILE:cjsh>)
         cjsh_add_test(NAME batch2_startup_tests
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/core/test_batch2_startup.py"
                     $<TARGET_FILE:cjsh> $<TARGET_FILE:startup_policy_injector>)

@@ -36,6 +36,7 @@ Each case file holds blocks of this form:
     expected standard output
 
 HOME and BIN in the output stand for the temporary home and tool directories.
+A script can start the shell under test again with "$SELF".
 The expected output of bash_cases.txt comes from Bash 5.3. To record it again, run:
     test_recorded_cases.py --record BASH bash_cases.txt
 """
@@ -43,6 +44,7 @@ The expected output of bash_cases.txt comes from Bash 5.3. To record it again, r
 from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import sys
@@ -72,7 +74,10 @@ def run(argv: list[str], script: str) -> tuple[int, str, str]:
         for tool in TOOLS:
             if target := shutil.which(tool, path="/usr/bin:/bin"):
                 (tools / tool).symlink_to(target)
-        env = {"HOME": str(home), "PATH": str(tools), "LC_ALL": "C", "TERM": "dumb"}
+        (tools / "shell").write_text(f"#!/bin/sh\nexec {shlex.join(argv)} \"$@\"\n")
+        (tools / "shell").chmod(0o755)
+        env = {"HOME": str(home), "PATH": str(tools), "LC_ALL": "C", "TERM": "dumb",
+               "SELF": str(tools / "shell")}
         result = subprocess.run([*argv, "-c", script], cwd=home, env=env, timeout=60, check=False,
                                 stdin=subprocess.DEVNULL, capture_output=True)
         text = result.stdout.decode("utf-8", "backslashreplace")

@@ -344,12 +344,6 @@ int history_command(const std::vector<std::string>& args) {
                 state.entries.clear();
                 state.appended_count = 0;
                 ic_history_clear();
-                if (!config::is_bash_mode() && config::history_enabled &&
-                    config::history_persistence_enabled &&
-                    !cjsh_filesystem::g_user_home_path().empty()) {
-                    const auto& path = cjsh_filesystem::g_cjsh_history_path();
-                    (void)write_history_file(path.string(), "");
-                }
                 return 0;
             }
             if (opt == "-s") {
@@ -440,7 +434,7 @@ int history_command(const std::vector<std::string>& args) {
                                  {}});
                     return 1;
                 }
-                const int idx = config::is_bash_mode() ? (offset - 1) : offset;
+                const int idx = offset - 1;
                 if (idx < 0 || static_cast<size_t>(idx) >= state.entries.size()) {
                     print_error({ErrorType::INVALID_ARGUMENT,
                                  "history",
@@ -451,19 +445,6 @@ int history_command(const std::vector<std::string>& args) {
                 state.entries.erase(state.entries.begin() + idx);
                 if (state.appended_count > static_cast<size_t>(idx)) {
                     --state.appended_count;
-                }
-                if (!config::is_bash_mode() && config::history_enabled &&
-                    config::history_persistence_enabled &&
-                    !cjsh_filesystem::g_user_home_path().empty()) {
-                    const std::string target = resolve_history_file_path(std::nullopt);
-                    if (!target.empty()) {
-                        std::string rebuilt;
-                        for (const auto& line : state.entries) {
-                            rebuilt += line;
-                            rebuilt.push_back('\n');
-                        }
-                        (void)write_history_file(target, rebuilt, false);
-                    }
                 }
                 return 0;
             }
@@ -502,10 +483,8 @@ int history_command(const std::vector<std::string>& args) {
         }
 
         const int start = static_cast<int>(entries.size()) - limit;
-        const int index_base = config::is_bash_mode() ? 1 : 0;
         for (int i = start; i < static_cast<int>(entries.size()); ++i) {
-            std::cout << std::setw(5) << (i + index_base) << "  " << entries[static_cast<size_t>(i)]
-                      << '\n';
+            std::cout << std::setw(5) << (i + 1) << "  " << entries[static_cast<size_t>(i)] << '\n';
         }
 
         return 0;

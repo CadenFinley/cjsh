@@ -2036,3 +2036,112 @@ a b
 === invoked options
 B() { "$BASH" "$@" </dev/null 2>/dev/null; }
 --- 0
+=== invocation options
+b() { "$SELF" "$@" 2>/dev/null; echo "=$?"; }; b -o nosuch -c :; b +o nosuch -c :; b -e -c 'false; echo no'; b -u -c 'echo $x; echo no'; b -x -c 'echo a'; b -n -c 'echo a'; b -f -c 'echo *'; b -c 'echo $0 $1 $#' n a b; b -c; b +e -c 'false; echo yes'; b -eu -c 'echo $-' | tr -d 'hBc\n'; echo; b -o errexit -c 'false; echo no'; b -o pipefail -c 'false | true'; b +B -c 'echo {a,b}'; b -C -c ': > f; : > f'; b -Q -c :; b --nosuch -c :; echo 'echo in $# $1' | b -s p q; echo 'echo f $0 $1' > s; b s x; b ./s x; b nosuch; b -- s y; b -a -c 'v=1; "$SELF" -c "echo \$v"'; b -v -c 'echo v'; b -O nullglob -c 'echo *.q'; b +O nullglob -c 'echo *.q'; b -O nosuch -c :
+--- 0
+=2
+=2
+=1
+=127
+a
+=0
+=0
+*
+=0
+n a 2
+=0
+=2
+yes
+=0
+eu=0
+=1
+=1
+{a,b}
+=0
+=1
+=2
+=2
+in 2 p
+=0
+f s x
+=0
+f ./s x
+=0
+=127
+f s y
+=0
+1
+=0
+v
+=0
+
+=0
+*.q
+=0
+=2
+=== prompt directory trim
+mkdir -p a/b/c/d; cd a/b/c/d; w='\w' W='\W'; for i in 1 2 3 4 9 0 -1 x ''; cd /usr/bin; for i in 1 2; do PROMPT_DIRTRIM=$i; echo "${w@P}"; done; cd; PROMPT_DIRTRIM=1; echo "${w@P}"; cd /; echo "${w@P}"
+--- 2
+=== posix mode switches
+shopt -qo posix; echo $?; shopt -qo posix; echo $?; POSIXLY_CORRECT=1; echo $?; unset POSIXLY_CORRECT; shopt -qo posix; echo $?
+--- 0
+1
+1
+0
+1
+=== syntax check without execution
+t() { printf '%s\n' "$1" > s; "$SELF" -n s >/dev/null 2>&1; printf '%s ' $?; }; t 'if true; then echo; fi'; t 'if true; then echo'; t 'if; then :; fi'; t 'fi'; t 'while true; do echo'; t 'done'; t 'for i in a; do :; done'; t 'for i in a; echo; done'; t 'case x in x) ;; esac'; t 'case x in x) ;;'; t 'case x x) ;; esac'; t 'f() { :; }'; t 'f() {'; t '}'; t '{ :; }'; t '( : '; t ')'; t '(())'; t '((1+))'; t 'echo $((1+'; t 'echo $('; t 'echo "abc'; t "echo 'abc"; t 'echo `ls'; t 'echo ${x'
+--- 0
+0 2 2 2 2 2 0 2 0 2 2 0 2 2 0 2 2 0 0 2 2 2 2 2 2 === syntax errors stop the rest
+t() { printf '%s\n' "$@" > s; "$SELF" s 2>/dev/null; echo "=$?"; }; t 'echo a' 'fi' 'echo b'; t 'echo a; fi; echo b'; t 'echo a' 'if true; then' 'echo c'; t 'echo a' '( echo b'; t 'echo a' 'echo "x'
+--- 0
+a
+=2
+=2
+a
+=2
+a
+=2
+a
+=2
+=== coprocesses
+coproc cat; echo hi >&${COPROC[1]}; read -u ${COPROC[0]} x; echo $x; echo ${#COPROC[@]} ${COPROC_PID:+set}; eval "exec ${COPROC[1]}>&-"; wait; coproc UP { tr a-z A-Z; }; eval "exec ${UP[1]}>&-"; read -u "${UP[0]}" y; echo $y; wait; coproc (exit 3); wait $!; echo $?
+--- 0
+hi
+2 set
+
+3
+=== syntax check of incomplete commands
+t() { printf '%s\n' "$1" > s; "$SELF" -n s >/dev/null 2>&1; printf '%s ' $?; }; t '&& a'; t 'a ;; b'; t 'a & & b'; t '; a'; t '[[ a'; t '[[ a ]]'; t '[[ ( a ]]'; t 'if true; then :; elif; then :; fi'; t 'if true; then :; elif true; then :; else :; fi'; t 'if true; then :; else :; elif :; then :; fi'; t 'until false; do :; done'; t 'select x in a; do :; done'; t 'select x in a; do'; t 'function f { :; }'; t 'function f'; t 'function { :; }'; t 'a=(1 2)'; t 'for ((i=0;i<3;i++)); do :; done'; t 'for ((i=0;i<3)); do :; done'; t 'for ((;;)); do :; done'; t 'coproc { :; }'; t 'time :'; t '! :'; t 'then'; t 'do'; t 'esac'; t 'else'; t 'case'; t 'for'; t 'while'; t 'if'; t '{'; t '('
+--- 0
+2 2 2 2 2 0 2 2 0 2 0 0 2 0 2 2 0 0 2 0 0 0 0 2 2 2 2 2 2 2 2 2 2 === syntax errors in eval and files
+eval "fi"; echo $?; echo $?; echo 'echo a; fi' > s; . ./s; echo $?; "$SELF" -c 'echo a; )'; echo $?; "$SELF" -c 'echo a
+fi'; echo $?; trap - EXIT; eval 'if true; then echo in'; echo $?; eval ''; echo $?; eval '# c'; echo $?; eval 'echo a &&'; echo $?
+--- 0
+2
+0
+2
+2
+a
+2
+2
+0
+0
+2
+=== prompt trim results
+mkdir -p first/second/third/last; cd first/second/third/last; w='\w'; PROMPT_DIRTRIM=1; echo "${w@P}"; PROMPT_DIRTRIM=2; echo "${w@P}"; PROMPT_DIRTRIM=3; echo "${w@P}"; PROMPT_DIRTRIM=4; echo "${w@P}"; PROMPT_DIRTRIM=0; echo "${w@P}"; PROMPT_DIRTRIM=x; echo "${w@P}"; PROMPT_DIRTRIM=; echo "${w@P}"; HOME=/nosuch; PROMPT_DIRTRIM=1; PROMPT_DIRTRIM=2
+--- 0
+~/.../last
+~/.../third/last
+~/.../second/third/last
+~/first/second/third/last
+~/first/second/third/last
+~/first/second/third/last
+~/first/second/third/last
+=== coprocess streams
+coproc cat; o=${COPROC[1]}; echo hi >&$o; read -u ${COPROC[0]} x; echo $x; eval "exec $o>&-"; wait; coproc UP { cat; echo end; }; p=$UP_PID; o=${UP[1]} i=${UP[0]}; echo $y; eval "exec $o>&-"; read -u $i y; echo $y; wait $p; echo $?
+--- 0
+hi
+
+end
+0

@@ -47,3 +47,114 @@ compgen -A helptopic '[['; compgen -A binding vi-; alias zeta=1; compgen -c zet;
 vi-editing-mode
 vi-movement-mode
 zeta
+=== hash options in POSIX mode
+p() { "$SELF" --posix -c "$1" 2>/dev/null; echo "$1 $?"; }
+p 'hash -t cat'; p 'hash -p /bin/ls x'; p 'hash -r'; p 'hash nosuch'
+--- 0
+hash -t cat 2
+hash -p /bin/ls x 2
+hash -r 0
+hash nosuch 1
+=== options at startup
+b() { "$SELF" "$@" </dev/null 2>/dev/null; echo "=$?"; }
+b +c true; b -o; b -o nosuch -c :; b +o nosuch -c :; b +s; b +l; b -Q; b --nosuch; b --dialect; b --dialect nosuch -c :; b --dialect bash -c 'echo ${BASH_VERSINFO[0]}'; b --posix -c 'echo $-' | tr -d '\n' | wc -l | tr -d ' '; b --minimal -c 'echo minimal'; b --secure -c 'echo secure'; b --version | head -1 | cut -c1-4; b --help | head -1 | cut -c1-6; b -c; b nosuch; b -e -c 'false; echo no'; b -n -c 'echo a'; b -u -c 'echo $x; echo no'; b --posix -n -c 'a=(1)'; b --no-colors -c 'echo c'; b --startup-test
+--- 0
+=1
+errexit        	off
+noclobber      	off
+nounset        	off
+xtrace         	off
+verbose        	off
+noexec         	off
+noglob         	off
+allexport      	off
+pipefail       	off
+monitor        	off
+hashall        	on
+notify         	off
+ignoreeof      	off
+nolog          	off
+vi             	off
+emacs          	off
+braceexpand    	on
+histexpand     	off
+errtrace       	off
+functrace      	off
+physical       	off
+history        	off
+errexit_severity	error
+=0
+=2
+=2
+=1
+=1
+=1
+=1
+=1
+=2
+5
+=0
+0
+minimal
+=0
+secure
+=0
+cjsh
+cjsh v
+=1
+=127
+=1
+=0
+=127
+=2
+c
+=0
+=1
+=== job targets
+sleep 5 & sleep 5 & sleep 6 &
+jobname %9 x; echo $?; jobname %1 first; echo $?; jobname; echo $?; kill %sleep; echo $?; jobs '%?p 6' | grep -c 'sleep 6'; fg ''; echo $?; bg %7; echo $?; disown %first; echo $?; jobs | grep -c sleep; kill %2 %3; wait; disown; echo $?; disown x; echo $?
+--- 0
+1
+[1] => first
+0
+1
+1
+1
+1
+1
+0
+2
+1
+1
+=== which and type with paths
+printf '#!/bin/sh\n' > tool; chmod +x tool; which ./tool; which "$PWD/tool"; which -s ./tool; echo $?; which nosuch; echo $?; which ./nosuch; echo $?; which cat; which -a echo; which cd; type ./tool; type -t ./tool; command -v ./tool; touch plain; which ./plain; echo $?
+--- 0
+HOME/tool
+HOME/tool
+0
+1
+1
+BIN/cat
+echo is a cjsh builtin (custom implementation)
+BIN/echo
+which: echo is a shell builtin
+cd is a cjsh builtin (custom implementation)
+./tool is HOME/tool
+file
+HOME/tool
+1
+=== directory stack errors
+mkdir a b; cd a; pushd ../b >/dev/null; dirs +1 +0; echo $?; dirs +99999999999999999999; echo $?; dirs -9; echo $?; dirs -Z; echo $?; popd +1 +0; echo $?; popd +5; echo $?; popd -5; echo $?; popd x; echo $?; pushd +5; echo $?; pushd x y; echo $?; dirs -c; popd; echo $?; dirs --help | head -1
+--- 0
+2
+1
+1
+2
+2
+1
+1
+2
+1
+2
+1
+Usage: dirs [-clpv] [+N] [-N]
