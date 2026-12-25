@@ -31,6 +31,7 @@
 #ifndef IC_FUZZY_MATCH_H
 #define IC_FUZZY_MATCH_H
 
+#include <limits.h>
 #include <stdbool.h>
 #include <stddef.h>
 
@@ -38,6 +39,9 @@
 
 ic_private bool ic_fuzzy_find_substring(const char* haystack, const char* needle,
                                         bool case_sensitive, ssize_t* pos_out, ssize_t* len_out);
+// A real match can have a negative score, so "no match" has its own value.
+#define IC_FUZZY_NO_MATCH INT_MIN
+
 ic_private int ic_fuzzy_match_score(const char* entry, const char* query, ssize_t* match_pos,
                                     ssize_t* match_len, bool case_sensitive);
 ic_private bool ic_fuzzy_next_token(const char** cursor, const char** token_start,

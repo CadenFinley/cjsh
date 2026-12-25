@@ -238,6 +238,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Keep the interactive shell running when syntax highlighting checks a `sudo ./path` argument that it cannot inspect. A path through a directory without search permission, or a path component longer than 255 bytes, ended the shell.
 - Count only consecutive end-of-file inputs for `ignoreeof` and `IGNOREEOF`, as Bash does. A line that runs a command resets the count. Before, cjsh counted every Ctrl-D in the session and exited too early.
 - Complete files after `ls` and `dir`. Only `cd` and `rmdir` show directories only. Completion and the unknown-command hint now find the command after a subshell `(` and after `NAME+=value` and `NAME[i]=value` prefix assignments. `(cd` no longer shows "Unknown command: (cd".
+- Show long entries in the fuzzy history search and long descriptions in the command palette. A real match with a negative score was treated as no match, so `make` did not find `docker run ... make test`. In a case-insensitive search, a match with the same letter case as the query now ranks first.
 
 ## [2.0.3] - 2026-12-09
 

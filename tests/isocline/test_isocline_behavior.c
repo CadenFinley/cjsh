@@ -1711,7 +1711,7 @@ static bool test_fuzzy_search_tokens(void) {
     EXPECT_FALSE(ic_fuzzy_find_substring("aA ABA", "", true, &position, &count),
                  "an empty query has no match");
     EXPECT_TRUE(position == -1 && count == 0, "an empty query clears the match range");
-    EXPECT_TRUE(ic_fuzzy_match_score("entry", "", NULL, NULL, false) == -1,
+    EXPECT_TRUE(ic_fuzzy_match_score("entry", "", NULL, NULL, false) == IC_FUZZY_NO_MATCH,
                 "an empty query has no score");
     cursor = NULL;
     EXPECT_FALSE(ic_fuzzy_next_token(&cursor, &token, &length), "a missing query has no tokens");
@@ -5930,6 +5930,41 @@ static bool test_history_fuzzy_ranking_replaces_weak_recent_match(void) {
     return true;
 }
 
+static bool test_history_fuzzy_search_keeps_long_matches(void) {
+    alloc_t* mem = test_allocator();
+    history_t* history = (mem == NULL ? NULL : history_new(mem));
+    if (history == NULL) {
+        return false;
+    }
+
+    // The query letters are far apart in this entry, so its fuzzy score is below zero.
+    const char* history_path = "./isocline_history_fuzzy_long.log";
+    const char* long_command =
+        "docker run --rm -it -v \"$PWD\":/work -w /work "
+        "ghcr.io/example/build-image:latest make test";
+    (void)remove(history_path);
+    history_load_from(history, history_path, 32);
+    history_clear(history);
+    EXPECT_TRUE(history_push(history, long_command), "the long entry should be stored");
+
+    history_match_t matches[4];
+    ssize_t match_count = 0;
+    EXPECT_TRUE(history_fuzzy_search(history, "make", matches, 4, &match_count, NULL),
+                "fuzzy search should find a long entry that contains the query");
+    EXPECT_TRUE(match_count == 1, "fuzzy search should return the long entry");
+    EXPECT_FALSE(history_fuzzy_search(history, "zzz", matches, 4, &match_count, NULL),
+                 "fuzzy search should not find an entry without the query letters");
+
+    history_clear(history);
+    history_free(history);
+    (void)remove(history_path);
+
+    EXPECT_TRUE(ic_fuzzy_match_score("Make", "Make", NULL, NULL, false) >
+                    ic_fuzzy_match_score("make", "Make", NULL, NULL, false),
+                "a case-insensitive match with the same case should rank first");
+    return true;
+}
+
 static bool test_key_spec_alias_and_f24_roundtrip(void) {
     ic_keycode_t key = IC_KEY_NONE;
 
@@ -6551,6 +6586,7 @@ static const test_case_t kTests[] = {
     {"history_fuzzy_max_matches_cap", test_history_fuzzy_max_matches_cap},
     {"history_fuzzy_ranking_replaces_weak_recent_match",
      test_history_fuzzy_ranking_replaces_weak_recent_match},
+    {"history_fuzzy_search_keeps_long_matches", test_history_fuzzy_search_keeps_long_matches},
     {"key_spec_alias_and_f24_roundtrip", test_key_spec_alias_and_f24_roundtrip},
     {"key_queue_api_noop_inputs", test_key_queue_api_noop_inputs},
     {"command_palette_entry_registration_and_listing",
