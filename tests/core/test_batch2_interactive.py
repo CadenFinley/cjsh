@@ -583,6 +583,21 @@ class InteractiveTests(unittest.TestCase):
         self.assertIn("echo second-committed", text)
         self.assertIn("echo first-committed", text)
 
+    def test_highlighter_survives_paths_it_cannot_inspect(self):
+        locked = self.home / "locked"
+        locked.mkdir()
+        locked.chmod(0)
+        self.addCleanup(locked.chmod, 0o700)
+        session = self.session(syntax_highlighting=True)
+        session.run_command(f"cd {shlex.quote(str(self.home))}".encode())
+        for word in (b"./locked/x", b"./" + b"a" * 300):
+            with self.subTest(word=word[:12]):
+                session.write(b"sudo " + word)
+                session.pump(0.3)
+                session.write(b"\x03")
+                start = session.run_command(b"echo alive")
+                session.wait_for_normalized(b"\nalive\n", start)
+
     def test_no_config_keeps_history_enabled(self):
         session = self.session(history=True)
         session.run_command(b"echo persisted-without-config")
