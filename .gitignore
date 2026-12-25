@@ -52,9 +52,11 @@ cmake_install.cmake
 Makefile
 .codegraph/
 
-# Local AI agent setup
-.agents/
-.claude/
+# Local AI agent setup (keep shared repository skills tracked)
+.agents/*
+!.agents/skills/
+.claude/*
+!.claude/skills
 .codex/
 .mcp.json
 AGENTS.md

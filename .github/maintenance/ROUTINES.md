@@ -107,6 +107,21 @@ It executes four read-only diagnostic jobs:
 3. Run `ccache -s` and check for high direct hit rates across worktrees.
 4. On hosts running Software Factory, request native cleanup with `factory supervisor <PROJECT> request "Remove inactive Factory worktrees and their merged local branches."`.
 
+## Agent slash commands
+
+Coding harnesses discover shared repository commands from `.agents/skills/` (Antigravity and Codex) and `.claude/skills/` (Claude Code):
+
+| Command | Purpose |
+| --- | --- |
+| `/cjsh-perf` | Profile and accelerate runtime, parser, expansion, or startup hot paths |
+| `/cjsh-audit` | Run a read-only audit for bugs, security risks, bloat, doc drift, and test gaps |
+| `/cjsh-ci` | Profile and accelerate CI workflows, CMake builds, and CTest runs |
+| `/cjsh-test-harness` | Improve the test runner, test isolation, and flaky suites |
+| `/cjsh-coverage` | Close uncovered branches and raise `tests/coverage-floor.txt` |
+| `/cjsh-conformance` | Fix Oils, yash POSIX, Bash, or crash-matrix gaps and update baselines |
+| `/cjsh-fuzz` | Run libFuzzer targets, minimize reproducers, and fix crashes or timeouts |
+| `/cjsh-cleanup` | Remove dead code, fix doc drift, and check host caches and worktrees |
+
 ## Software Factory task templates
 
 Queue any routine as a low-priority background item when the queue is calm:
