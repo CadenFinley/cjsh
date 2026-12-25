@@ -237,7 +237,7 @@ the same `tests/lint.py` command as local development. Any reported project warn
 formatting violation, tool failure, or timeout fails the job. Linux portability is
 still exercised by the existing build/test jobs; this is not a Linux static-analysis run.
 The branch ruleset accepts changes to `master` only through a pull request.
-It requires the lint, build and test, coverage, sanitizer, and fuzzing jobs to pass, and the administrator role cannot bypass it.
+It requires the lint, build and test, coverage, sanitizer, and fuzzing jobs to pass, and the administrator role cannot bypass it. The branch must contain the latest `master`.
 Use a squash merge. GitHub signs the squash commit, so the commits of the pull request do not need a signature.
 
 Administrators must also enable **Private vulnerability reporting** in GitHub's
