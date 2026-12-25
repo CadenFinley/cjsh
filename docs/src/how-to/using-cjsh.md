@@ -124,8 +124,8 @@ Set `HISTSIZE` to limit the number of entries. A value of zero disables history 
 Cjsh caps `HISTSIZE` at 5,000 and applies the limit before it loads interactive history.
 At the limit, cjsh appends each new entry and keeps the oldest records in the file. When these
 records exceed a quarter of the limit, cjsh rewrites the file without them. History commands and
-recall show only the newest entries up to the limit. If you raise the limit before the rewrite,
-the kept records appear again.
+recall show only the newest entries up to the limit. When the limit changes, cjsh rewrites the
+file once, so a larger limit does not show the old records again.
 
 The editor suppresses duplicate entries by default. Set `HISTCONTROL` to change which entries it records.
 `ignorespace` skips commands with a leading space. `ignoredups` suppresses duplicate entries.

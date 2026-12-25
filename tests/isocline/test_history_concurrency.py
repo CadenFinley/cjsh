@@ -79,19 +79,11 @@ class HistoryConcurrencyTests(unittest.TestCase):
     def test_startup_preserves_clean_history_and_trims_import(self):
         entries = [
             f"# timestamp=1700000000 frequency=1\necho item-{i}\n"
-            for i in range(7000)
+            for i in range(6000)
         ]
-        # Up to a quarter of the limit, records past the limit stay in the file.
-        self.path.write_text("".join(entries[-6250:]))
-        self.path.chmod(0o600)
-        status = self.path.stat()
-        self.assertEqual(self.start("load", 0).wait(timeout=10), 0)
-        self.assertEqual(self.path.stat().st_ino, status.st_ino)
-        self.assertEqual(self.path.read_text(), "".join(entries[-6250:]))
-
-        self.path.unlink()
         self.path.write_text("".join(entries))
         self.path.chmod(0o600)
+
         self.assertEqual(self.start("trim", 0).wait(timeout=10), 0)
         self.assertEqual(self.path.read_text(), "".join(entries[-5000:]))
         status = self.path.stat()

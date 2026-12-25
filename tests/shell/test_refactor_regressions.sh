@@ -209,11 +209,33 @@ else
 fi
 
 # The editor appends at the history limit, so the file can hold older records past the limit.
-HISTORY_INDEX=0
-while [ "$HISTORY_INDEX" -lt 1002 ]; do
-    printf '# frequency=1\necho %d\n' "$HISTORY_INDEX"
-    HISTORY_INDEX=$((HISTORY_INDEX + 1))
-done >"$FC_HISTORY_FILE"
+# The lock file holds {generation, limit, generation} as little-endian 64-bit words.
+write_history_past_limit() {
+    HISTORY_INDEX=0
+    while [ "$HISTORY_INDEX" -lt 1002 ]; do
+        printf '# frequency=1\necho %d\n' "$HISTORY_INDEX"
+        HISTORY_INDEX=$((HISTORY_INDEX + 1))
+    done >"$FC_HISTORY_FILE"
+    rm -f "$FC_HISTORY_FILE.lock"
+    if [ -n "$1" ]; then
+        printf "\\001\\000\\000\\000\\000\\000\\000\\000$1\\000\\000\\000\\000\\000\\000\\001\\000\\000\\000\\000\\000\\000\\000" >"$FC_HISTORY_FILE.lock"
+    fi
+}
+expect_plain_history() {
+    if OUT=$(CJSH_HISTORY_FILE="$FC_HISTORY_FILE" "$CJSH_PATH" -c 'history 2' 2>&1) &&
+        [ "$OUT" = "$2" ]; then
+        pass_test "history 2 shows $1"
+    else
+        fail_test "history 2 for $1 produced '$OUT'"
+    fi
+}
+ALL_RECORDS=' 1000  echo 1000
+ 1001  echo 1001'
+write_history_past_limit
+expect_plain_history "all records without a recorded limit" "$ALL_RECORDS"
+write_history_past_limit '\210\023'
+expect_plain_history "all records within a recorded limit of 5000" "$ALL_RECORDS"
+write_history_past_limit '\350\003'
 expect_fc_output 'fc -l 0 1' '    0  echo 2
     1  echo 3'
 expect_fc_output 'history 2' '  998  echo 1000

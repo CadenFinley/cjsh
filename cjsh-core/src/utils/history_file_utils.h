@@ -36,9 +36,10 @@
 namespace history_file_utils {
 
 std::vector<std::string> parse_history_entries(const std::string& history_content);
-// The editor appends at the history limit, so the file can hold older records past the limit.
-// Return the index of the oldest entry that the limit keeps.
-size_t first_kept_history_entry(size_t entry_count);
+// The editor appends at the history limit, so the file can hold older records past the limit
+// that its last writer recorded. Return the index of the oldest entry that this limit keeps.
+// Keep all entries when the limit is unknown.
+size_t first_kept_history_entry(const std::string& history_path, size_t entry_count);
 std::vector<std::string> read_history_entries(const std::string& history_path);
 
 }  // namespace history_file_utils

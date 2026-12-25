@@ -35,6 +35,7 @@
 #include <cerrno>
 #include <charconv>
 #include <clocale>
+#include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -64,6 +65,7 @@
 #include "completion_utils.h"
 #include "external_sub_completions.h"
 #include "file_snapshot.h"
+#include "history_file_utils.h"
 #include "interpreter.h"
 #include "isocline/isocline.h"
 #include "job_control.h"
@@ -1498,6 +1500,12 @@ const HistoryCache* cached_history_records(bool ranked) {
                     header.clear();
                 }
                 cache.usable = within_limit && input.eof() && !input.bad();
+                // Skip the older records that the editor keeps in the file but hides.
+                const auto first_kept = history_file_utils::first_kept_history_entry(
+                    path.string(), cache.records.size());
+                cache.records.erase(
+                    cache.records.begin(),
+                    cache.records.begin() + static_cast<std::ptrdiff_t>(first_kept));
                 // A writer may have appended or replaced the file while it was read.
                 cache.observed = cjsh_filesystem::FileSnapshot::read(path) == snapshot;
                 if (!cache.usable) {

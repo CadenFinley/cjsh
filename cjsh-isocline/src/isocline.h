@@ -893,6 +893,11 @@ typedef bool(ic_history_visit_fun_t)(const ic_history_record_view_t* record, voi
 /// Returns false when history is unavailable or cannot be refreshed.
 bool ic_history_visit_entries(ic_history_visit_fun_t* visitor, void* arg, bool newest_first);
 
+/// Return the number of newest records that readers keep from the history file `fname`, as its
+/// last writer recorded it. Older records can stay in the file until a rewrite removes them.
+/// Returns -1 when the limit is unknown, for example for a file that an older version wrote.
+long ic_history_file_limit(const char* fname);
+
 /// Return the resolved history filename currently configured in isocline, or NULL if unset.
 const char* ic_history_get_filename(void);
 

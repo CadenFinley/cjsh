@@ -67,9 +67,12 @@ std::vector<std::string> parse_history_entries(const std::string& history_conten
     return entries;
 }
 
-size_t first_kept_history_entry(size_t entry_count) {
-    const auto limit = static_cast<size_t>(completion_history::get_history_max_entries());
-    return entry_count > limit ? entry_count - limit : 0;
+size_t first_kept_history_entry(const std::string& history_path, size_t entry_count) {
+    const long limit = ic_history_file_limit(history_path.c_str());
+    if (limit <= 0 || entry_count <= static_cast<size_t>(limit)) {
+        return 0;
+    }
+    return entry_count - static_cast<size_t>(limit);
 }
 
 std::vector<std::string> read_history_entries(const std::string& history_path) {
@@ -84,7 +87,8 @@ std::vector<std::string> read_history_entries(const std::string& history_path) {
     }
 
     auto entries = parse_history_entries(read_result.value());
-    const auto first_kept = static_cast<std::ptrdiff_t>(first_kept_history_entry(entries.size()));
+    const auto first_kept =
+        static_cast<std::ptrdiff_t>(first_kept_history_entry(history_path, entries.size()));
     entries.erase(entries.begin(), entries.begin() + first_kept);
     return entries;
 }

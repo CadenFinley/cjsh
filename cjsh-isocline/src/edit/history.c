@@ -91,6 +91,7 @@ struct history_store_s {
     bool needs_rewrite;
     size_t mutations_since_compact;
     ssize_t file_records;  // Records in the file, including records past the limit.
+    ssize_t file_limit;    // Limit that the last writer recorded, or -1 when it is unknown.
 };
 
 struct history_s {
@@ -481,6 +482,7 @@ static history_store_t* history_store_new(alloc_t* mem) {
     }
     store->mem = mem;
     store->refcount = 1;
+    store->file_limit = -1;
     history_arena_init(&store->arena);
     return store;
 }
@@ -549,16 +551,19 @@ static void history_store_remove_at(history_store_t* store, ssize_t idx) {
     store->entries[store->count] = (history_entry_t){0};
 }
 
-static void history_store_prune_to_max(history_t* h, history_store_t* store) {
-    if (h->max_entries < 0 || store->count <= h->max_entries) {
+static void history_store_prune(history_store_t* store, ssize_t keep) {
+    if (keep < 0 || store->count <= keep) {
         return;
     }
-    const ssize_t discard = store->count - h->max_entries;
-    if (h->max_entries > 0) {
-        memmove(store->entries, store->entries + discard,
-                (size_t)h->max_entries * sizeof(*store->entries));
+    const ssize_t discard = store->count - keep;
+    if (keep > 0) {
+        memmove(store->entries, store->entries + discard, (size_t)keep * sizeof(*store->entries));
     }
-    store->count = h->max_entries;
+    store->count = keep;
+}
+
+static void history_store_prune_to_max(history_t* h, history_store_t* store) {
+    history_store_prune(store, h->max_entries);
 }
 
 // Appends at the limit leave old records in the file. Readers skip them until a rewrite.
@@ -770,6 +775,7 @@ static bool history_store_clone(history_t* h, const history_store_t* src,
     dst->has_file_status = src->has_file_status;
     dst->needs_rewrite = src->needs_rewrite;
     dst->file_records = src->file_records;
+    dst->file_limit = src->file_limit;
     *dst_out = dst;
     return true;
 }
@@ -1403,9 +1409,10 @@ static bool history_push_with_metadata_unlocked(history_t* h, const char* entry,
     // a reader that keeps duplicates cannot tell that the earlier record was removed.
     const ssize_t kept_after_append =
         (h->max_entries >= 0 && store->count >= h->max_entries) ? h->max_entries : store->count + 1;
+    // A writer with another limit rewrites, so that the recorded limit stays true for the file.
     const bool can_try_append =
         !removed_duplicate && store->has_file_status && store->has_raw_slices &&
-        !store->needs_rewrite &&
+        !store->needs_rewrite && store->file_limit == h->max_entries &&
         !history_file_needs_compaction(h, store->file_records + 1, kept_after_append) &&
         store->raw_buf != NULL && store->raw_len > 0 && store->raw_buf[store->raw_len - 1] == '\n';
     if (can_try_append) {
@@ -1536,7 +1543,7 @@ ic_private bool history_update(history_t* h, const char* entry) {
     }
     bool ok = history_update_unlocked(h, entry);
     if (ok) {
-        h->disk_lock_gen = history_lock_bump_gen(fd);
+        h->disk_lock_gen = history_lock_bump_gen(fd, h->max_entries);
         h->has_disk_lock_gen = true;
     } else {
         history_persistence_error(h);
@@ -1564,7 +1571,7 @@ ic_private bool history_push_with_metadata(history_t* h, const char* entry,
     }
     bool ok = history_push_with_metadata_unlocked(h, entry, metadata, metadata_count);
     if (ok) {
-        h->disk_lock_gen = history_lock_bump_gen(fd);
+        h->disk_lock_gen = history_lock_bump_gen(fd, h->max_entries);
         h->has_disk_lock_gen = true;
     } else {
         history_persistence_error(h);
@@ -1587,7 +1594,7 @@ ic_private void history_remove_last(history_t* h) {
         return;
     }
     history_remove_last_unlocked(h);
-    h->disk_lock_gen = history_lock_bump_gen(fd);
+    h->disk_lock_gen = history_lock_bump_gen(fd, h->max_entries);
     h->has_disk_lock_gen = true;
     history_unlock(fd);
 }
@@ -1603,7 +1610,7 @@ ic_private void history_clear(history_t* h) {
         return;
     }
     history_clear_unlocked(h);
-    h->disk_lock_gen = history_lock_bump_gen(fd);
+    h->disk_lock_gen = history_lock_bump_gen(fd, h->max_entries);
     h->has_disk_lock_gen = true;
     history_unlock(fd);
 }
@@ -1615,11 +1622,19 @@ static void history_load(history_t* h) {
     }
     history_store_t* store = NULL;
     if (history_collect_disk_entries(h, &store)) {
-        if (!store->has_file_status || store->needs_rewrite) {
+        // A changed limit removes the hidden records first, so a larger limit cannot show them.
+        const bool limit_changed = store->file_limit != h->max_entries;
+        if (!store->has_file_status || store->needs_rewrite ||
+            (limit_changed && store->file_records > store->count)) {
             if (history_write_store(h, store, true)) {
-                h->disk_lock_gen = history_lock_bump_gen(fd);
+                h->disk_lock_gen = history_lock_bump_gen(fd, h->max_entries);
                 h->has_disk_lock_gen = true;
             }
+        } else if (limit_changed) {
+            history_set_disk_store(h, history_store_retain(store));
+            store->file_limit = h->max_entries;
+            h->disk_lock_gen = history_lock_bump_gen(fd, h->max_entries);
+            h->has_disk_lock_gen = true;
         } else {
             history_set_disk_store(h, history_store_retain(store));
             h->disk_lock_gen = history_lock_read_gen(fd);

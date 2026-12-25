@@ -645,6 +645,8 @@ static bool history_read_file_to_buffer(alloc_t* mem, const char* fname, char** 
 #endif
 }
 
+static ssize_t history_file_limit(const char* fname);
+
 static bool history_collect_disk_entries(history_t* h, history_store_t** store_out) {
     *store_out = NULL;
     if (h == NULL) {
@@ -786,7 +788,13 @@ static bool history_collect_disk_entries(history_t* h, history_store_t** store_o
     }
 
     store->file_records = store->count;
-    history_store_prune_to_max(h, store);
+    // Records past the limit of the last writer stay hidden, also for a reader with a larger limit.
+    store->file_limit = history_file_limit(h->fname);
+    const ssize_t keep =
+        (store->file_limit > 0 && (h->max_entries < 0 || store->file_limit < h->max_entries))
+            ? store->file_limit
+            : h->max_entries;
+    history_store_prune(store, keep);
     if (!history_store_remove_duplicates(h, store)) {
         history_store_release(store);
         return false;
@@ -894,17 +902,67 @@ static uint64_t history_lock_read_gen(int lock_fd) {
     return 0;
 }
 
-static uint64_t history_lock_bump_gen(int lock_fd) {
+// The lock file holds {generation, limit, generation}. The limit is the number of newest records
+// that readers keep. It is valid only while both generations match: an older writer that does
+// not record the limit changes only the first generation.
+static uint64_t history_lock_bump_gen(int lock_fd, ssize_t limit) {
 #ifndef _WIN32
-    uint64_t gen = history_lock_read_gen(lock_fd) + 1;
+    const uint64_t gen = history_lock_read_gen(lock_fd) + 1;
+    const uint64_t words[3] = {gen, limit > 0 ? (uint64_t)limit : 0, gen};
     if (lock_fd >= 0) {
-        (void)pwrite(lock_fd, &gen, sizeof(gen), 0);
+        (void)pwrite(lock_fd, words, sizeof(words), 0);
     }
     return gen;
 #else
     ic_unused(lock_fd);
+    ic_unused(limit);
     return 0;
 #endif
+}
+
+#ifndef _WIN32
+static ssize_t history_lock_read_limit(int lock_fd) {
+    uint64_t words[3] = {0, 0, 0};
+    if (lock_fd >= 0 && pread(lock_fd, words, sizeof(words), 0) == (ssize_t)sizeof(words) &&
+        words[0] == words[2] && words[1] > 0 && words[1] <= (uint64_t)SSIZE_MAX) {
+        return (ssize_t)words[1];
+    }
+    return -1;
+}
+#endif
+
+// Return the limit that the last writer of `fname` recorded, or -1 when it is unknown.
+static ssize_t history_file_limit(const char* fname) {
+#ifndef _WIN32
+    char path[PATH_MAX + 8];
+    const int written = snprintf(path, sizeof(path), "%s.lock", fname);
+    const int fd = (written < 0 || (size_t)written >= sizeof(path))
+                       ? -1
+                       : open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    const ssize_t limit = history_lock_read_limit(fd);
+    if (fd >= 0) {
+        (void)close(fd);
+    }
+    return limit;
+#else
+    ic_unused(fname);
+    return -1;
+#endif
+}
+
+ic_public long ic_history_file_limit(const char* fname) {
+    if (fname == NULL) {
+        return -1;
+    }
+#ifndef _WIN32
+    // Use the lock of the symlink target, as history_load_from() does.
+    char* resolved = realpath(fname, NULL);
+    const ssize_t limit = history_file_limit(resolved == NULL ? fname : resolved);
+    free(resolved);
+#else
+    const ssize_t limit = history_file_limit(fname);
+#endif
+    return (long)limit;
 }
 
 #ifndef _WIN32
@@ -1009,6 +1067,7 @@ static bool history_append_single_entry(history_t* h, history_store_t* store,
         new_entry->raw_end = store->raw_len;
         store->entries[store->count++] = *new_entry;
         store->file_records++;
+        store->file_limit = h->max_entries;
         history_store_prune_to_max(h, store);
         store->file_status = current;
         store->has_file_status = true;
@@ -1184,6 +1243,7 @@ static bool history_write_store(history_t* h, history_store_t* store, bool cache
             store->has_file_status = true;
             store->needs_rewrite = false;
             store->file_records = store->count;
+            store->file_limit = h->max_entries;
             history_set_disk_store(h, history_store_retain(store));
         } else {
             mem_free(h->mem, out.data);

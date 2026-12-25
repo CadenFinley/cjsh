@@ -30,6 +30,7 @@
 #define _POSIX_C_SOURCE 200809L
 #endif
 
+#include <fcntl.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -1491,6 +1492,67 @@ static bool test_history_shared_file_past_limit(void) {
     return true;
 }
 
+static void history_append_plain_records(const char* filename, const char* prefix, int count) {
+    FILE* file = fopen(filename, "a");
+    CHECK(file != NULL);
+    for (int i = 0; i < count; ++i) {
+        CHECK(fprintf(file, "# frequency=1\n%s %d\n", prefix, i) > 0);
+    }
+    CHECK(fclose(file) == 0);
+}
+
+static bool test_history_limit_change_keeps_hidden_records_hidden(void) {
+    const char* filename = "./isocline_optimization_limit_change.log";
+    const char* lockname = "./isocline_optimization_limit_change.log.lock";
+    (void)remove(filename);
+    (void)remove(lockname);
+    char names[20][16];
+    for (int i = 0; i < 20; ++i) {
+        CHECK(snprintf(names[i], sizeof(names[i]), "cmd %d", i) > 0);
+    }
+    history_t* small = history_new(&allocator);
+    history_t* large = history_new(&allocator);
+    CHECK(small != NULL && large != NULL);
+    history_load_from(small, filename, 16);
+    for (int i = 0; i < 20; ++i) {
+        CHECK(history_push(small, names[i]));
+    }
+    CHECK(history_file_records(filename) == 20);
+
+    // A larger limit does not show the records that the smaller limit hid.
+    history_load_from(large, filename, 32);
+    CHECK(history_count(large) == 16 && strcmp(history_get(large, 15), names[4]) == 0);
+    CHECK(history_file_records(filename) == 16);
+    CHECK(history_count(small) == 16 && strcmp(history_get(small, 15), names[4]) == 0);
+
+    // Lowering and then raising the limit keeps only the entries of the lower limit.
+    history_load_from(small, filename, 12);
+    CHECK(history_file_records(filename) == 12);
+    history_load_from(small, filename, 16);
+    CHECK(history_count(small) == 12 && strcmp(history_get(small, 11), names[8]) == 0);
+    CHECK(history_count(large) == 12);
+
+    // An older writer changes only the first generation, so its records are not hidden.
+    const int lock = open(lockname, O_RDWR);
+    CHECK(lock >= 0);
+    uint64_t generation = 0;
+    CHECK(pread(lock, &generation, sizeof(generation), 0) == (ssize_t)sizeof(generation));
+    generation++;
+    CHECK(pwrite(lock, &generation, sizeof(generation), 0) == (ssize_t)sizeof(generation));
+    CHECK(close(lock) == 0);
+    history_append_plain_records(filename, "older", 6);
+    CHECK(ic_history_file_limit(filename) == -1);
+    history_load_from(large, filename, 32);
+    CHECK(history_count(large) == 18 && strcmp(history_get(large, 0), "older 5") == 0);
+    CHECK(ic_history_file_limit(filename) == 32);
+
+    history_free(small);
+    history_free(large);
+    CHECK(remove(filename) == 0);
+    CHECK(remove(lockname) == 0);
+    return true;
+}
+
 int main(void) {
     const struct {
         const char* name;
@@ -1518,6 +1580,8 @@ int main(void) {
         {"history_cache_invalidation", test_history_cache_invalidation},
         {"history_append_past_limit", test_history_append_past_limit},
         {"history_shared_file_past_limit", test_history_shared_file_past_limit},
+        {"history_limit_change_keeps_hidden_records_hidden",
+         test_history_limit_change_keeps_hidden_records_hidden},
         {"option_updates_survive_allocation_failure",
          test_option_updates_survive_allocation_failure},
         {"line_count_limits", test_line_count_limits},

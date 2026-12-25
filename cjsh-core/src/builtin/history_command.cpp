@@ -129,6 +129,7 @@ int history_command(const std::vector<std::string>& args) {
                     if (read_result.is_ok()) {
                         // Drop the records past the limit, so that the offsets match the list.
                         const size_t first_kept = history_file_utils::first_kept_history_entry(
+                            path.string(),
                             history_file_utils::parse_history_entries(read_result.value()).size());
                         std::istringstream stream(read_result.value());
                         std::vector<std::string> kept_lines;
@@ -203,7 +204,7 @@ int history_command(const std::vector<std::string>& args) {
             if (read_result.is_ok()) {
                 entries = history_file_utils::parse_history_entries(read_result.value());
                 const auto first_kept =
-                    history_file_utils::first_kept_history_entry(entries.size());
+                    history_file_utils::first_kept_history_entry(path.string(), entries.size());
                 entries.erase(entries.begin(),
                               entries.begin() + static_cast<std::ptrdiff_t>(first_kept));
             } else if (!config::history_persistence_enabled) {
