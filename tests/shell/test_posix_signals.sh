@@ -724,6 +724,14 @@ for dialect in "" --posix; do
     [ "$result" = "$(printf 'ok\nstatus=0')" ] && pass || fail "got '$result'"
 done
 
+for dialect in "" --posix "--dialect bash"; do
+    name=${dialect:-native}
+    log_test "the commands continue after a trapped SIGINT and status 130 ($name)"
+    result=$("$SHELL_TO_TEST" --no-config $dialect -c 'trap "echo trapped" INT
+(kill -s INT $$; exit 130); echo "status=$?"; echo end' 2>&1 | tr '\n' ' ')
+    [ "$result" = "trapped status=130 end " ] && pass || fail "got '$result'"
+done
+
 log_test "SIGPIPE ends an interactive POSIX shell"
 result=$(interactive_result --posix 'kill -s PIPE $$; echo not')
 [ "$result" = "status=141" ] && pass || fail "got '$result'"

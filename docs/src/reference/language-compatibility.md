@@ -210,6 +210,10 @@ A non-interactive shell stops a script after the errors that stop it in bash 5.3
 In `--posix` mode, it stops after the errors that stop it in dash. These rules apply
 to `-c` strings, script files, and scripts on standard input.
 
+An interactive shell continues after these errors, with one exception.
+In `--posix` mode and in the `bash` dialect, `set -e` also ends an interactive shell after a command fails.
+dash and Bash do the same.
+
 | Error | Native exit status | `--posix` exit status |
 | --- | --- | --- |
 | A command fails while `set -e` (`errexit`) is on | The status of the command | The status of the command |
@@ -240,6 +244,13 @@ An interactive POSIX shell ignores untrapped TERM. An interactive native shell e
 When untrapped TERM or HUP terminates the shell, it also cancels active command and process substitutions.
 Without a controlling terminal, the shell also signals the substitution's process group, including background jobs and external grandchildren.
 With a controlling terminal, foreground commands share terminal input and Ctrl-C with the surrounding pipeline.
+With job control, the terminal sends Ctrl-C to the foreground job only.
+A script with `set -m` that does not trap or ignore `SIGINT` then ends too, as in dash, Bash, and ksh.
+For a pipeline, the last command counts, as in dash. Bash also ends the script when `SIGINT` ends a different command of the pipeline.
+The same rule applies to a job that `fg` waits for.
+The `SIGINT` trap action does not run in that case, because the shell did not receive the signal.
+After a trapped or ignored `SIGINT`, the commands that follow continue.
+An interactive shell that traps or ignores `SIGINT` runs the rest of the line after Ctrl-C ends the foreground job, as in Bash.
 A trapped signal interrupts `wait`. The status is 128 plus the signal number.
 A signal that arrives while a trap action runs starts its action in that action, as in dash and Bash.
 As in Bash, `WINCH` and `CHLD` do not start their action again in that action.
@@ -252,6 +263,9 @@ In POSIX mode, a pending `CHLD` action stops `wait` with status 128 plus the sig
 In the other dialects, the `CHLD` action runs and `wait` continues, as in Bash.
 A directory of `PATH` with the name of a command is not a command. The status is 127, as in dash and Bash.
 `wait` handles its operands in order, and the last operand sets the status.
+Without operands, `wait` in a subshell ignores the jobs of the parent shell and returns status 0.
+`fg` and `bg` in a subshell fail for a job of the parent shell.
+A command substitution reports the `monitor` option of the shell in `$-`, `set -o`, and `set +o`.
 A bad operand gives status 2, or 1 in the `bash` dialect, and `wait` continues with the next operand.
 In POSIX mode, `wait` stops at an operand that is not a number or a job ID.
 

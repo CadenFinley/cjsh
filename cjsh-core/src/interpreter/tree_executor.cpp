@@ -958,7 +958,7 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
                     if (last_code != 0 && !control_flow.pending() &&
                         failure_stops_shell(last_code)) {
                         input_stop_depth = block_depth() + 1;
-                        return cjsh_env::script_error_exit(last_code);
+                        return cjsh_env::errexit_exit(last_code);
                     }
                     if (control_flow.pending() || cjsh_env::exit_requested() || list_abort_ ||
                         shell_script_interpreter::detail::is_terminating_signal_exit_code(
@@ -984,7 +984,7 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
                 if (header_failed && last_code != 0 && !control_flow.pending() &&
                     failure_stops_shell(last_code)) {
                     input_stop_depth = block_depth() + 1;
-                    return cjsh_env::script_error_exit(last_code);
+                    return cjsh_env::errexit_exit(last_code);
                 }
                 if (control_flow.pending() || cjsh_env::exit_requested() || list_abort_ ||
                     input_stop_depth == block_depth() + 1 ||
@@ -1023,7 +1023,7 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
                         return set_last_status(*signal);
                     }
                     if (failure_stops_shell(status)) {
-                        return stop_input(cjsh_env::script_error_exit(status));
+                        return stop_input(cjsh_env::errexit_exit(status));
                     }
                     return status;
                 });
@@ -1451,7 +1451,7 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
                                 return set_last_status(*signal);
                             }
                             if (failure_stops_shell(status)) {
-                                return stop_input(cjsh_env::script_error_exit(status));
+                                return stop_input(cjsh_env::errexit_exit(status));
                             }
                             return status;
                         });
@@ -1513,7 +1513,7 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
                     return status;
                 }
                 if (failure_stops_shell(status)) {
-                    return stop_input(cjsh_env::script_error_exit(status));
+                    return stop_input(cjsh_env::errexit_exit(status));
                 }
                 return status;
             });
@@ -1528,7 +1528,7 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
     // when it ran before && or ||.
     if (last_code == exit_command_not_found && shell->should_abort_on_nonzero_exit(last_code)) {
         input_stop_depth = block_depth() + 1;
-        return cjsh_env::script_error_exit(last_code);
+        return cjsh_env::errexit_exit(last_code);
     }
     return last_code;
 }
@@ -4787,8 +4787,7 @@ bool ShellScriptInterpreter::try_spawn_substitution(const syntax::List& body,
     // Without job control and without a terminal, a forked worker stays in the group of the
     // shell and relays signals to a group that holds the command and its descendants. A spawned
     // command cannot be in both groups, so only the forked path is correct there.
-    if (!shell->get_shell_option(ShellOption::Monitor) &&
-        !SignalHandler::has_controlling_terminal()) {
+    if (!shell->monitor_groups_substitutions() && !SignalHandler::has_controlling_terminal()) {
         return false;
     }
 

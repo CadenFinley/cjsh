@@ -134,6 +134,9 @@ class Exec {
     bool foreground_job_interrupted() const {
         return last_foreground_sigint;
     }
+
+    // Record how a foreground job ended. SIGINT for the job can end a script too.
+    void note_foreground_job_end(const Job& job);
 };
 
 namespace exec_utils {

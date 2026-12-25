@@ -45,8 +45,8 @@ class ControlFlowInteractiveTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.home = Path(directory.name).resolve()
 
-    def session(self) -> IdleHookSession:
-        argv = [self.binary, "--no-source", "--no-titleline", "--no-prompt-vars",
+    def session(self, *dialect: str) -> IdleHookSession:
+        argv = [self.binary, *dialect, "--no-source", "--no-titleline", "--no-prompt-vars",
                 "--no-history", "--no-completions", "--no-syntax-highlighting"]
         session = IdleHookSession(self.binary, str(self.home), argv=argv)
         self.addCleanup(session.close)
@@ -75,6 +75,18 @@ class ControlFlowInteractiveTests(unittest.TestCase):
         start = session.run_command(b"echo alive")
         self.assertIn(b"alive", self.output_since(session, start))
 
+    def test_errexit_ends_an_interactive_posix_or_bash_shell(self) -> None:
+        # POSIX has no exception for an interactive shell. dash and Bash end that shell too.
+        for dialect in (("--posix",), ("--dialect", "bash")):
+            with self.subTest(dialect=dialect):
+                session = self.session(*dialect)
+                session.run_command(b"set -e")
+                start = len(session.output)
+                session.write(b"(exit 3); echo NOT-REACHED\r")
+                self.assertEqual(session.wait_for_exit(), 3)
+                output = self.output_since(session, start)
+                self.assertNotIn(b"NOT-REACHED", output[output.index(b"\x1b]133;C"):])
+
     def test_exit_with_jobs_asks_in_an_interactive_shell(self) -> None:
         session = self.session()
         session.run_command(b"sleep 5 &")
@@ -99,6 +111,33 @@ class ControlFlowInteractiveTests(unittest.TestCase):
         self.assertNotIn(b"NOT-REACHED", output[output.index(b"\x1b]133;C"):])
         start = session.run_command(b"f() { return 130; }; f; echo after-$?")
         self.assertIn(b"after-130", self.output_since(session, start))
+
+    def interrupt_foreground_job(self, session: IdleHookSession, command: bytes) -> bytes:
+        start = len(session.output)
+        session.write(command + b"; echo AFTER-$?\r")
+        session.wait_for(b"\x1b]133;C", start)
+        mark = session.output.index(b"\x1b]133;C", start)
+        session.wait_for(b"ready", mark)
+        session.write(b"\x03")
+        session.wait_for_prompt(start, command_completed=True)
+        return bytes(session.output[mark:])
+
+    def test_interrupt_of_the_foreground_job_continues_a_line_that_traps_sigint(self) -> None:
+        # With job control, Ctrl-C goes to the foreground job only. A shell that traps or
+        # ignores SIGINT continues the line, as Bash does. The trap action does not run,
+        # because the shell did not receive the signal.
+        reset = ("import signal, time; signal.signal(signal.SIGINT, signal.SIG_DFL); "
+                 "print('ready', flush=True); time.sleep(5)")
+        for dialect in ((), ("--posix",), ("--dialect", "bash")):
+            with self.subTest(dialect=dialect):
+                session = self.session(*dialect)
+                session.run_command(b"trap 'echo TRAP-RAN' INT")
+                output = self.interrupt_foreground_job(session, b"sh -c 'echo ready; exec sleep 5'")
+                self.assertIn(b"AFTER-130", output)
+                self.assertNotIn(b"TRAP-RAN", output)
+                session.run_command(b"trap '' INT")
+                command = f'{sys.executable} -c "{reset}"'.encode()
+                self.assertIn(b"AFTER-130", self.interrupt_foreground_job(session, command))
 
     def type_line(self, session: IdleHookSession, keys: bytes, runs: bool) -> int:
         # Type the keys one at a time so auto-pairing sees each one, then press Enter.

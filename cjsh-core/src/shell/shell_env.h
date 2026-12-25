@@ -173,6 +173,8 @@ std::optional<int> get_exit_code();
 void clear_exit_code();
 // A fatal script error terminates a noninteractive shell in both dialects.
 int script_error_exit(int status);
+// An errexit failure ends the shell. The cjsh dialect keeps an interactive shell.
+int errexit_exit(int status);
 int parameter_error_exit();
 // POSIX shell errors terminate a noninteractive execution environment, independent of -e.
 int posix_error_exit(int status);

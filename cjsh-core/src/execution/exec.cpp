@@ -1021,7 +1021,7 @@ ProcessSubstitutionResources setup_process_substitutions(
 
                 int result = 0;
                 try {
-                    (void)shell->set_job_control_enabled(false);
+                    shell->suspend_job_control();
                     SignalHandler::prepare_substitution_child();
                     result = shell->run_exit_trap(read_exit_code_or(substitution.execute()));
                 } catch (...) {

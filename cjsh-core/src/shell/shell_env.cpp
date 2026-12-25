@@ -32,7 +32,6 @@
 #include <pwd.h>
 #include <sys/ioctl.h>
 #include <sys/resource.h>
-#include <sys/stat.h>
 #include <sys/utsname.h>
 #include <unistd.h>
 #include <climits>
@@ -1519,6 +1518,16 @@ int script_error_exit(int status) {
         request_exit();
     }
     return status;
+}
+
+// POSIX has no exception for an interactive shell. dash and Bash end that shell too.
+int errexit_exit(int status) {
+    if (status != 0 && (config::is_posix_mode() || config::is_bash_mode())) {
+        set_exit_code(status);
+        request_exit();
+        return status;
+    }
+    return script_error_exit(status);
 }
 
 int parameter_error_exit() {

@@ -156,6 +156,13 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Write the first byte of the operand for `printf %c`, as POSIX requires and as dash, Bash, and zsh do. The conversion wrote a complete multibyte character.
 - In POSIX mode, apply the collation order of the locale to the `<` and `>` operators of `test` and `[`. The operators applied the byte order.
 - Set `PWD` to the physical path at startup when the value from the environment has a `.` or `..` component, as POSIX requires. `$PWD` kept the value while `pwd` printed the physical path.
+- End an interactive shell in POSIX mode and in the `bash` dialect after a command fails while `set -e` is on, as POSIX requires. dash and Bash do the same. The shell continued. The cjsh dialect keeps an interactive shell.
+- Return status 0 from `wait` without operands in a subshell while the parent shell has a background job, as POSIX requires. The status was 127.
+- Report the `monitor` option in a command substitution. `$(set +o)` and `$(echo $-)` omitted the option, so `eval "$(set +o)"` turned `monitor` off.
+- End a script with `set -m` when `SIGINT` ends its foreground job and the script does not trap or ignore `SIGINT`, as dash, Bash, and ksh do. The script continued. The same rule applies to a job that `fg` waits for.
+- Continue the command list after a trapped or ignored `SIGINT`, as dash, Bash, and zsh do. `trap 'echo int' INT; (kill -INT $$; exit 130); echo after` ended before `echo after`.
+- In an interactive shell that traps or ignores `SIGINT`, run the rest of the line after Ctrl-C ends the foreground job, as Bash does. The line stopped.
+- Report an error from `fg` and `bg` in a pipeline member for a job of the parent shell, as dash and Bash do. `fg` printed the command of the job.
 - Read the `}` that closes `${ command; }` also when other text follows it, as Bash does. `"${ command; }"` in double quotes and `${ command; }text` reported a syntax error.
 - Read the next lines of an incomplete command at the `PS2` prompt on a terminal without the line editor, such as `TERM=dumb`. cjsh reported a syntax error for the first line.
 - Keep a tilde that follows an expansion in an assignment value. `a=${empty}~` assigned the home directory.

@@ -80,6 +80,15 @@ bool require_monitor_mode(const char* command) {
     return false;
 }
 
+// A subshell has the job list of its parent, but it cannot wait for a job of its parent.
+bool require_own_job(const char* command, const JobControlJob& job) {
+    if (job.owner == getpid()) {
+        return true;
+    }
+    print_error({ErrorType::RUNTIME_ERROR, command, "no job control in this subshell", {}});
+    return false;
+}
+
 bool signal_job_processes(const std::shared_ptr<JobControlJob>& job, int signal) {
     if (!job) {
         errno = ESRCH;
@@ -183,6 +192,10 @@ int bg_command(const std::vector<std::string>& args) {
 
         auto job = resolved_job->job;
         const int job_id = resolved_job->job_id;
+        if (!require_own_job("bg", *job)) {
+            had_error = true;
+            continue;
+        }
         // POSIX gives the format of this line.
         const auto print_posix_job = [&] {
             std::cout << "[" << job_id << "] " << job->display_command() << '\n';
@@ -251,6 +264,9 @@ int fg_command(const std::vector<std::string>& args) {
 
     auto job = resolved_job->job;
     int job_id = resolved_job->job_id;
+    if (!require_own_job("fg", *job)) {
+        return 1;
+    }
 
     auto consume_completed_job = [&]() -> std::optional<int> {
         const JobState state = job->state.load(std::memory_order_relaxed);
@@ -354,6 +370,9 @@ int fg_command(const std::vector<std::string>& args) {
     }
     if (final_state == JobState::DONE || final_state == JobState::TERMINATED) {
         job_manager.notify_job_finished(job);
+        if (shell && shell->executor) {
+            shell->executor->note_foreground_job_end(*job);
+        }
         // POSIX: fg removes the process from the list that wait knows.
         for (const pid_t pid : job->pids) {
             (void)job_manager.consume_completed_pid_status(pid);
@@ -782,6 +801,11 @@ int wait_command(const std::vector<std::string>& args) {
             if (!result) {
                 if (auto interrupted = interrupted_status(trapped_signal)) {
                     return *interrupted;
+                }
+                // A subshell has the job list of its parent. Without operands, wait
+                // ignores a job that this process cannot wait for, as POSIX requires.
+                if (!had_operands) {
+                    continue;
                 }
                 unknown_child(target.operand);
                 return 127;

@@ -156,7 +156,7 @@ CommandOutput execute_with_stdout_capture_impl(const std::function<int()>& child
     flush_standard_streams_before_fork();
 
     // without job control, $(...) stays in the shell's group so a group SIGINT reaches it.
-    const bool private_group = (shell && shell->get_shell_option(ShellOption::Monitor)) ||
+    const bool private_group = (shell && shell->monitor_groups_substitutions()) ||
                                static_cast<bool>(cancellation_callback);
     const pid_t parent_pid = getpid();
     pid_t pid = SignalHandler::fork_substitution_member();
@@ -177,7 +177,7 @@ CommandOutput execute_with_stdout_capture_impl(const std::function<int()>& child
         if (shell) {
             // captured commands must keep descendants in this private group so
             // cancellation reaches them even in an interactive parent shell.
-            (void)shell->set_job_control_enabled(false);
+            shell->suspend_job_control();
         }
 
         // a closed stdout or stderr in the parent can make a pipe end use that number.
@@ -528,7 +528,7 @@ std::optional<CommandOutput> spawn_external_with_stdout_capture(
     }
 
     const std::vector<std::array<int, 2>> forbidden_pipes{{{pipefd[0], pipefd[1]}}};
-    const bool private_group = shell && shell->get_shell_option(ShellOption::Monitor);
+    const bool private_group = shell && shell->monitor_groups_substitutions();
     const pid_t pid = exec_internal::spawn_external_command_with_actions(
         args, exec_path, -1, pipefd[1], redirections, &forbidden_pipes, private_group);
     cjsh_filesystem::safe_close(pipefd[1]);

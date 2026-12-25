@@ -53,6 +53,7 @@
 #include "shell.h"
 #include "shell_env.h"
 #include "signal_handler.h"
+#include "trap_command.h"
 #include "wait_status_utils.h"
 
 // Execution and job control share each job record. Their indexes have separate
@@ -337,9 +338,19 @@ void Exec::wait_for_job(int job_id) {
         }
     } else if (job->completed()) {
         last_exit_code = extract_exit_code(job->last_status);
-        last_foreground_sigint =
-            WIFSIGNALED(job->last_status) && WTERMSIG(job->last_status) == SIGINT;
+        note_foreground_job_end(*job);
         set_error_from_wait_status(job->command_name, job->last_status);
+    }
+}
+
+void Exec::note_foreground_job_end(const Job& job) {
+    last_foreground_sigint = WIFSIGNALED(job.last_status) && WTERMSIG(job.last_status) == SIGINT;
+    // With job control, the terminal sends Ctrl-C to the foreground job only. A script that
+    // does not trap or ignore SIGINT ends too, as in dash, Bash, and ksh. A trap action does
+    // not run, because the shell did not receive the signal.
+    if (last_foreground_sigint && !config::interactive_mode && job.process_group && shell &&
+        shell->is_job_control_enabled() && !trap_manager_has_trap(SIGINT)) {
+        (void)kill(getpid(), SIGINT);
     }
 }
 

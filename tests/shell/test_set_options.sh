@@ -371,6 +371,24 @@ for dialect in "" --posix "--dialect bash"; do
     fi
 done
 
+# POSIX has no exception for an interactive shell. dash and Bash end that shell too.
+# The cjsh dialect keeps an interactive shell.
+for dialect in --posix "--dialect bash" ""; do
+    # shellcheck disable=SC2086
+    output=$(printf 'trap "echo trap" EXIT\nset -e\n(exit 3)\necho after\n' |
+        "$CJSH_PATH" --no-config $dialect -i 2>/dev/null)
+    status=$?
+    case $dialect in
+        "") expected="after trap 0" ;;
+        *) expected="trap 3" ;;
+    esac
+    if [ "$(echo $output) $status" = "$expected" ]; then
+        pass_test "errexit in an interactive shell (${dialect:-native})"
+    else
+        fail_test "errexit in an interactive shell (${dialect:-native}), got: '$output' status $status"
+    fi
+done
+
 echo ""
 echo "================================"
 echo "Set Options Summary:"

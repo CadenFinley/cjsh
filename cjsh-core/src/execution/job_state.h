@@ -31,6 +31,7 @@
 
 #include <sys/types.h>
 #include <termios.h>
+#include <unistd.h>
 #include <atomic>
 #include <cstdint>
 #include <memory>
@@ -53,6 +54,7 @@ enum class JobState : std::uint8_t {
 
 struct JobControlJob {
     int job_id = 0;
+    pid_t owner = getpid();  // The shell process that started the job.
     pid_t pgid = 0;
     std::vector<pid_t> pids;
     std::unordered_set<pid_t> remaining_pids;

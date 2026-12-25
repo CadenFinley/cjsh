@@ -899,6 +899,15 @@ void Shell::inherit_job_process_group() {
     job_control_enabled = false;
 }
 
+// A substitution child runs without job control. The monitor option keeps its value, so
+// $- and `set +o` report the setting of the shell.
+void Shell::suspend_job_control() {
+    const bool monitor = shell_options[to_index(ShellOption::Monitor)];
+    (void)set_job_control_enabled(false);
+    shell_options[to_index(ShellOption::Monitor)] = monitor;
+    job_control_suspended = true;
+}
+
 bool Shell::suspend() const {
     if (!manages_terminal() || script_terminal_owner != 0) {
         return false;
@@ -950,6 +959,7 @@ bool Shell::set_job_control_enabled(bool enabled) {
         return false;
     }
     job_control_enabled = enabled;
+    job_control_suspended = false;
     shell_options[to_index(ShellOption::Monitor)] = enabled;
     if (!requested_interactive) {
         // A script with monitor mode gives the terminal to each foreground job, as dash and

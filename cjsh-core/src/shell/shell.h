@@ -184,7 +184,12 @@ class Shell {
     bool is_job_control_enabled() const {
         return job_control_enabled;
     }
+    // True when monitor mode gives a command substitution its own process group.
+    bool monitor_groups_substitutions() const {
+        return shell_options[static_cast<size_t>(ShellOption::Monitor)] && !job_control_suspended;
+    }
     void inherit_job_process_group();
+    void suspend_job_control();
     bool set_job_control_enabled(bool enabled);
 
     void set_interactive_mode(bool flag);
@@ -302,6 +307,8 @@ class Shell {
     bool terminal_state_saved = false;
     std::atomic<bool> prompt_terminal_dirty{true};
     bool job_control_enabled = false;
+    // True in a substitution child, which keeps the monitor option without job control.
+    bool job_control_suspended = false;
     bool interactive_job_control_available = false;
     // The process of a script with monitor mode that gives the terminal to its jobs, or 0.
     pid_t script_terminal_owner = 0;
