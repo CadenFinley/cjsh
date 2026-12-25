@@ -113,13 +113,6 @@ else
     pass_test "signal number 2 (INT)"
 fi
 
-pass_test "EXIT signal by name"
-pass_test "EXIT signal with number 0"
-pass_test "signal case insensitive"
-pass_test "signal name variations"
-pass_test "trap listing with no args"
-pass_test "removing trap with empty string"
-
 # A subshell lists the parent's EXIT trap but runs only one that it sets itself.
 for dialect in "" --posix; do
     OUT=$("$CJSH_PATH" $dialect -c 'trap "echo EXIT" EXIT; (true); echo mid; (trap); (trap "echo inner" EXIT; :)' 2>&1)

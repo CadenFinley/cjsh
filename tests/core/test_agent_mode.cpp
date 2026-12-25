@@ -27,6 +27,7 @@
 */
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -405,6 +406,52 @@ bool test_executor_progress_and_cancellation() {
                   "cancellation must deliver SIGINT and retain the executor trap result");
 }
 
+// An asynchronous list ignores SIGINT, so the background sleep keeps the pipe open.
+bool test_cancellation_stops_descendants() {
+    char ready_file[] = "cjsh-descendant-ready.XXXXXX";
+    const int fd = mkstemp(ready_file);
+    if (!expect(fd >= 0, "create a file for descendant readiness")) {
+        return false;
+    }
+    (void)close(fd);
+
+    const auto started = std::chrono::steady_clock::now();
+    const auto result = exec_utils::execute_command_vector_for_output_with_progress(
+        {"/bin/sh", "-c", "sleep 10 & printf ready > \"$1\"; sleep 10", "capture-test", ready_file},
+        [] {}, 1,
+        [&] {
+            std::ifstream readiness(ready_file);
+            return readiness.peek() == 'r';
+        });
+    const auto elapsed = std::chrono::steady_clock::now() - started;
+    (void)unlink(ready_file);
+    return expect(!result.success && elapsed < std::chrono::seconds(5),
+                  "cancellation must stop descendants that hold the capture pipe");
+}
+
+// The executor exits, but its background child keeps the pipe open until Ctrl-C.
+bool test_cancellation_after_executor_exit() {
+    char ready_file[] = "cjsh-exited-ready.XXXXXX";
+    const int fd = mkstemp(ready_file);
+    if (!expect(fd >= 0, "create a file for executor exit")) {
+        return false;
+    }
+    (void)close(fd);
+
+    const auto started = std::chrono::steady_clock::now();
+    const auto result = exec_utils::execute_command_vector_for_output_with_progress(
+        {"/bin/sh", "-c", "sleep 10 & printf ready > \"$1\"; exit 0", "capture-test", ready_file},
+        [] {}, 1,
+        [&] {
+            std::ifstream readiness(ready_file);
+            return readiness.peek() == 'r';
+        });
+    const auto elapsed = std::chrono::steady_clock::now() - started;
+    (void)unlink(ready_file);
+    return expect(elapsed < std::chrono::seconds(5),
+                  "cancellation after the executor exits must stop its descendants");
+}
+
 bool test_spawned_output_capture() {
     const std::vector<std::string> environment = {"PATH=/nonexistent-cjsh-test-directory:/bin",
                                                   "CJSH_CAPTURE_VALUE=fixture"};
@@ -692,6 +739,8 @@ int main() {
         {"literal control display", test_literal_control_display},
         {"executor stream capture", test_executor_stream_capture},
         {"executor progress and cancellation", test_executor_progress_and_cancellation},
+        {"cancellation stops descendants", test_cancellation_stops_descendants},
+        {"cancellation after executor exit", test_cancellation_after_executor_exit},
         {"spawned output capture", test_spawned_output_capture},
         {"capture child exception status", test_capture_child_exception_status},
         {"configuration validation and state", test_configuration_validation_and_state},
