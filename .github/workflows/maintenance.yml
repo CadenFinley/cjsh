@@ -1,0 +1,227 @@
+# maintenance.yml
+#
+# This file is part of cjsh, CJ's Shell
+#
+# MIT License
+#
+# Copyright (c) 2026 Caden Finley
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
+name: Scheduled Maintenance
+
+on:
+  schedule:
+    # Run weekly on Sunday at 05:17 UTC to avoid peak weekday CI load.
+    - cron: '17 5 * * 0'
+  workflow_dispatch:
+    inputs:
+      routine:
+        description: Maintenance routine to run
+        type: choice
+        default: all
+        options:
+          - all
+          - fuzz
+          - flakes
+          - dead-code-and-docs
+          - ci-profile
+      fuzz_seconds:
+        description: Seconds per libFuzzer target
+        type: string
+        default: '600'
+      flake_repeats:
+        description: Repeat count for flake-hunter suites
+        type: string
+        default: '5'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: maintenance-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  extended-fuzzing:
+    name: Extended fuzzing (${{ matrix.target }})
+    if: github.event_name == 'schedule' || inputs.routine == 'all' || inputs.routine == 'fuzz'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: parser_fuzzer
+            max_len: '4096'
+            seeded: 'true'
+          - target: validation_fuzzer
+            max_len: '4096'
+            seeded: 'true'
+          - target: exec_fuzzer
+            max_len: '32'
+            seeded: 'false'
+          - target: pattern_fuzzer
+            max_len: '64'
+            seeded: 'false'
+    env:
+      ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+      UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install fuzzing toolchain
+        run: sudo apt-get update && sudo apt-get install -y clang libclang-rt-dev ninja-build
+
+      - name: Configure and build fuzzer
+        run: |
+          cmake --preset ci-linux-clang-debug -DCJSH_BUILD_FUZZERS=ON
+          cmake --build --preset ci-linux-clang-debug --target ${{ matrix.target }} --parallel 4
+
+      - name: Run extended fuzz campaign
+        env:
+          FUZZ_SECONDS: ${{ inputs.fuzz_seconds || '600' }}
+          MAX_LEN: ${{ matrix.max_len }}
+          SEEDED: ${{ matrix.seeded }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          mkdir -p "build/fuzz-corpus-$TARGET" "build/fuzz-artifacts-$TARGET"
+          if [ "$SEEDED" = "true" ]; then
+            cp tests/fuzz/corpus/* "build/fuzz-corpus-$TARGET/"
+          fi
+          "build/ci-linux-clang-debug/tests/$TARGET" \
+            "build/fuzz-corpus-$TARGET" \
+            -max_total_time="$FUZZ_SECONDS" \
+            -timeout=5 \
+            -max_len="$MAX_LEN" \
+            -rss_limit_mb=2048 \
+            -artifact_prefix="build/fuzz-artifacts-$TARGET/"
+
+      - name: Upload crash and timeout reproducers
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: maintenance-fuzz-${{ matrix.target }}
+          path: build/fuzz-artifacts-${{ matrix.target }}/
+          if-no-files-found: ignore
+
+  flake-hunter:
+    name: Repeat concurrency and interactive suites
+    if: github.event_name == 'schedule' || inputs.routine == 'all' || inputs.routine == 'flakes'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Configure and build release artifact
+        run: |
+          cmake --preset release-artifact
+          cmake --build --preset release-artifact --parallel 4
+
+      - name: Repeat high-risk suites until failure
+        env:
+          REPEATS: ${{ inputs.flake_repeats || '5' }}
+        run: |
+          ctest --preset release-artifact \
+            --parallel 4 \
+            --repeat "until-fail:$REPEATS" \
+            --output-on-failure \
+            -R '(interactive|pty|signal|zombie|sigchld|job_control|concurrency|process_group|terminal_recovery|shutdown|agent_mode)'
+
+  dead-code-and-docs:
+    name: Dead code, unused symbols, and documentation audit
+    if: github.event_name == 'schedule' || inputs.routine == 'all' || inputs.routine == 'dead-code-and-docs'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: docs/requirements.txt
+
+      - name: Run repository dead-code and documentation audit
+        run: |
+          python3 tests/tooling/maintenance_audit.py \
+            --dead-code --docs --format markdown --fail-on-findings | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Check compiler dead-code warnings
+        run: |
+          cmake -S . -B build/dead-code -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCJSH_BUILD_TESTS=OFF \
+            -DCMAKE_C_FLAGS="-Wunused-function -Wunused-const-variable -Wunreachable-code" \
+            -DCMAKE_CXX_FLAGS="-Wunused-function -Wunused-const-variable -Wunreachable-code"
+          cmake --build build/dead-code --target cjsh --parallel 4 2>&1 | tee build/dead-code/warnings.log
+          {
+            printf '\n### Compiler dead-code warning scan\n\n'
+            if grep -E 'warning:.*(unused|unreachable)' build/dead-code/warnings.log > build/dead-code/matched.log; then
+              printf '```text\n'
+              head -n 80 build/dead-code/matched.log
+              printf '```\n'
+            else
+              printf 'No unused-function, unused-const-variable, or unreachable-code warnings found.\n'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Build and verify MkDocs site
+        run: |
+          python3 -m pip install -r docs/requirements.txt
+          bash .github/scripts/playground/build.sh
+          mkdocs build --strict --config-file docs/mkdocs.yml
+          python3 tests/docs/check.py
+
+  ci-profile:
+    name: Profile CTest suite durations
+    if: github.event_name == 'schedule' || inputs.routine == 'all' || inputs.routine == 'ci-profile'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Configure and build release artifact
+        run: |
+          cmake --preset release-artifact
+          cmake --build --preset release-artifact --parallel 4
+
+      - name: Run CTest and summarize slowest suites
+        run: |
+          ctest --preset release-artifact --parallel 4 --output-on-failure
+          python3 tests/tooling/maintenance_audit.py \
+            --ci-profile --build-dir build/release-artifact --format markdown >> "$GITHUB_STEP_SUMMARY"
