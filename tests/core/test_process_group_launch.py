@@ -125,6 +125,16 @@ print('launched', flush=True)
                                env=env, check=True, timeout=5)
                 self.assertTrue(marker.exists(), f"{name} cleanup stopped after EINTR")
 
+    def test_slow_output_substitution_still_runs(self) -> None:
+        preload = "DYLD_INSERT_LIBRARIES" if sys.platform == "darwin" else "LD_PRELOAD"
+        env = {**os.environ, preload: self.injector, "HOME": str(self.root),
+               "CJSH_TEST_DELAY_FORKED_CHILDREN": "1"}
+        # The consumer opens its FIFO late, as on a busy machine.
+        result = subprocess.run(
+            [self.binary, "--no-source", "--minimal", "-c", ": >(read line; echo woke); echo done"],
+            env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20)
+        self.assertEqual((result.returncode, result.stdout), (0, "woke\ndone\n"), result.stderr)
+
     def test_file_scanning_function_preserves_counts(self) -> None:
         sample = self.root / "sample"
         sample.write_text("one\ntwo\n", encoding="utf-8")

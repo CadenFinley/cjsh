@@ -38,6 +38,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdlib.h>
 #include <string.h>
@@ -54,8 +55,16 @@
 static volatile sig_atomic_t injection_fired = 0;
 static pid_t shell_pid = 0;
 
+static void delay_forked_child(void) {
+    const struct timespec delay = {0, 600000000};
+    (void)nanosleep(&delay, NULL);
+}
+
 __attribute__((constructor)) static void prevent_preload_inheritance(void) {
     shell_pid = getpid();
+    if (getenv("CJSH_TEST_DELAY_FORKED_CHILDREN") != NULL) {
+        (void)pthread_atfork(NULL, NULL, delay_forked_child);
+    }
 #if defined(__APPLE__)
     (void)unsetenv("DYLD_INSERT_LIBRARIES");
 #else

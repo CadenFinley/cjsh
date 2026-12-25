@@ -1046,7 +1046,9 @@ bool open_unused_output_substitution_fifo(const std::string& path, int readiness
             continue;
         }
 
-        if (std::chrono::steady_clock::now() >= unopened_deadline) {
+        // The readiness pipe reports a helper that opened the FIFO or exited, however late.
+        // Only without that pipe is a time limit necessary.
+        if (readiness_fd < 0 && std::chrono::steady_clock::now() >= unopened_deadline) {
             return false;
         }
 
