@@ -1354,8 +1354,9 @@ check_tree "an unread process substitution does not keep a builtin open" "done" 
     'printf "%s" <(printf x) >/dev/null; echo done' native
 check_tree "an early process-substitution reader closes its producer" "xdone" \
     'head -c 1 <(while :; do printf xxxxxxxxxx; done); printf done' native
+# The consumers run in the background, so wait up to 10 s for the last writes.
 check_tree "unused output substitutions send EOF to their consumers" "2000" \
-    'i=0; while [ "$i" -lt 2000 ]; do : >(read line; printf x >> "$HOME/after-eof"); i=$((i+1)); done; wc -c < "$HOME/after-eof" | tr -d " "' native
+    'i=0; while [ "$i" -lt 2000 ]; do : >(read line; printf x >> "$HOME/after-eof"); i=$((i+1)); done; n=0; while [ "$(wc -c < "$HOME/after-eof")" -lt 2000 ] && [ "$n" -lt 500 ]; do sleep 0.02; n=$((n+1)); done; wc -c < "$HOME/after-eof" | tr -d " "' native
 check_tree "an opened process-substitution consumer can finish later" "finished" \
     'printf data > >(cat >/dev/null; exec 0<&-; sleep 0.5; echo finished)' native
 check_tree "an unused output substitution connects to its first reader" "finished" \
