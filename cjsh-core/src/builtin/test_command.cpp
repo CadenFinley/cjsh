@@ -40,6 +40,7 @@
 #include <charconv>
 #include <climits>
 #include <cstddef>
+#include <cstring>
 #include <stdexcept>
 #include <string>
 #include <system_error>
@@ -176,11 +177,12 @@ bool evaluate_binary_op(const std::string& left, const std::string& op, const st
     if (op == "!=") {
         return left != right;
     }
-    if (op == "<") {
-        return left < right;
-    }
-    if (op == ">") {
-        return left > right;
+    if (op == "<" || op == ">") {
+        // POSIX requires the collation order of the locale. Outside POSIX mode, Bash uses
+        // the byte order.
+        const int order = config::is_posix_mode() ? std::strcoll(left.c_str(), right.c_str())
+                                                  : left.compare(right);
+        return op == "<" ? order < 0 : order > 0;
     }
 
     if (op.size() == 3 && op[0] == '-') {

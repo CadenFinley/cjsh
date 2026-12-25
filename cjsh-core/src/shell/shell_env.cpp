@@ -1048,15 +1048,11 @@ std::vector<std::pair<std::string, std::string>> setup_user_system_vars(
     std::string current_path =
         directory.empty() ? cjsh_filesystem::safe_current_directory() : directory;
     // startup already resolved this through Built_ins. standalone callers retain
-    // a logical PWD only if it names the same device and inode as the actual cwd.
+    // a logical PWD only if it is a logical path of the actual cwd.
     if (const char* inherited_pwd = getenv("PWD");
-        directory.empty() && inherited_pwd && inherited_pwd[0] == '/') {
-        struct stat logical{};
-        struct stat actual{};
-        if (stat(inherited_pwd, &logical) == 0 && stat(".", &actual) == 0 &&
-            logical.st_dev == actual.st_dev && logical.st_ino == actual.st_ino) {
-            current_path = inherited_pwd;
-        }
+        directory.empty() && inherited_pwd &&
+        cjsh_filesystem::names_current_directory(inherited_pwd)) {
+        current_path = inherited_pwd;
     }
 
     (void)cjsh_env::set_process_env("PWD", current_path.c_str(), 1);

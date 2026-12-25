@@ -153,6 +153,9 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Remove the special meaning of `LINENO` with `unset LINENO`, as dash, Bash, ksh, and yash do. The variable kept its line number.
 - Return status 127 from `wait 0`, as dash, Bash, yash, and zsh do. The status was 2.
 - Include `s` in `$-` when the shell reads its commands from standard input.
+- Write the first byte of the operand for `printf %c`, as POSIX requires and as dash, Bash, and zsh do. The conversion wrote a complete multibyte character.
+- In POSIX mode, apply the collation order of the locale to the `<` and `>` operators of `test` and `[`. The operators applied the byte order.
+- Set `PWD` to the physical path at startup when the value from the environment has a `.` or `..` component, as POSIX requires. `$PWD` kept the value while `pwd` printed the physical path.
 - Read the `}` that closes `${ command; }` also when other text follows it, as Bash does. `"${ command; }"` in double quotes and `${ command; }text` reported a syntax error.
 - Read the next lines of an incomplete command at the `PS2` prompt on a terminal without the line editor, such as `TERM=dumb`. cjsh reported a syntax error for the first line.
 - Keep a tilde that follows an expansion in an assignment value. `a=${empty}~` assigned the home directory.

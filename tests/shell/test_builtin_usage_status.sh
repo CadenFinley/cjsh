@@ -60,6 +60,27 @@ check() {
 
 # Bash 5.3 and dash return 2 for an operand that is not a number.
 check "shift with a word operand returns 2" 'status=2' 'shift word; echo "status=$?"'
+# POSIX requires the collation order of the locale for the string order of test.
+# Outside POSIX mode, Bash uses the byte order.
+collate_locale=
+for candidate in en_US.UTF-8 en_US.utf8; do
+    if [ "$(printf 'B\na\n' | LC_ALL=$candidate sort 2>/dev/null | head -n 1)" = a ]; then
+        collate_locale=$candidate
+        break
+    fi
+done
+if [ -n "$collate_locale" ]; then
+    LC_ALL=$collate_locale check "test orders strings by the locale in POSIX mode" '0 1 0' \
+        'test a \< B; printf "$? "; [ a \> B ]; printf "$? "; [ B \> a ]; echo "$?"' --posix
+    for dialect in cjsh bash; do
+        LC_ALL=$collate_locale check "test orders strings by bytes in the $dialect dialect" \
+            '1 0 1' \
+            'test a \< B; printf "$? "; [ a \> B ]; printf "$? "; [ B \> a ]; echo "$?"' \
+            --dialect $dialect
+    done
+else
+    echo "SKIP: no locale has a collation order that differs from the byte order"
+fi
 check "shift with a word operand returns 2 in the bash dialect" 'status=2' \
     'shift word; echo "status=$?"' --dialect bash
 check "shift past the last parameter returns 1" 'status=1' 'set -- a; shift 3; echo "status=$?"'

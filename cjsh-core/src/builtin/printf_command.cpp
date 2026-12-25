@@ -476,21 +476,9 @@ static void print_direc(std::string_view flags, char conversion, std::optional<i
             break;
         }
         case 'c': {
-            // POSIX: %c prints the first character of its operand, not a character code.
-            std::string first;
-            if (argument != nullptr && argument[0] != '\0') {
-                const auto lead = static_cast<unsigned char>(argument[0]);
-                const size_t length = lead >= 0xF0 && lead <= 0xF4   ? 4
-                                      : lead >= 0xE0 && lead <= 0xEF ? 3
-                                      : lead >= 0xC2 && lead <= 0xDF ? 2
-                                                                     : 1;
-                size_t available = 1;
-                while (available < length &&
-                       (static_cast<unsigned char>(argument[available]) & 0xC0) == 0x80) {
-                    ++available;
-                }
-                first.assign(argument, available == length ? length : 1);
-            }
+            // POSIX: %c writes the first byte of its operand, also for a multibyte character.
+            // The operand is not a character code. dash, Bash, and zsh do the same.
+            const std::string first(argument != nullptr ? argument : "", 0, 1);
             if (first.empty()) {
                 // dash, Bash, ksh, and zsh print a null byte for an empty or absent operand.
                 const int width = field_width.value_or(0);

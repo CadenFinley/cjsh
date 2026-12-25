@@ -1120,6 +1120,25 @@ std::vector<std::string> get_path_completion_candidates_with_prefix(std::string_
     return path_hash_cache().completion_candidates_with_prefix(prefix, case_sensitive);
 }
 
+bool names_current_directory(const std::string& path) {
+    if (path.empty() || path[0] != '/') {
+        return false;
+    }
+
+    const char* p = path.c_str();
+    while ((p = std::strstr(p, "/."))) {
+        if (!p[2] || p[2] == '/' || (p[2] == '.' && (!p[3] || p[3] == '/'))) {
+            return false;
+        }
+        p++;
+    }
+
+    struct stat logical{};
+    struct stat actual{};
+    return stat(path.c_str(), &logical) == 0 && stat(".", &actual) == 0 &&
+           logical.st_ino == actual.st_ino && logical.st_dev == actual.st_dev;
+}
+
 // deleted or inaccessible working directories can make getcwd fail. provide a
 // best-effort path for callers, but do not treat the PWD/home fallback as proof of
 // the process's actual filesystem location.

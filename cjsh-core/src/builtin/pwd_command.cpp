@@ -28,11 +28,9 @@
 
 #include "pwd_command.h"
 
-#include <sys/stat.h>
 #include <unistd.h>
 
 #include <cstdlib>
-#include <cstring>
 #include <iostream>
 #include <memory>
 #include <optional>
@@ -49,40 +47,18 @@
 
 namespace {
 
-inline bool same_inode(const struct stat& st1, const struct stat& st2) {
-    return st1.st_ino == st2.st_ino && st1.st_dev == st2.st_dev;
-}
-
-// A logical path is absolute, has no dot components, and names the current directory.
-bool names_current_directory(const std::string& path) {
-    if (path.empty() || path[0] != '/') {
-        return false;
-    }
-
-    const char* p = path.c_str();
-    while ((p = std::strstr(p, "/."))) {
-        if (!p[2] || p[2] == '/' || (p[2] == '.' && (!p[3] || p[3] == '/'))) {
-            return false;
-        }
-        p++;
-    }
-
-    struct stat st1, st2;
-    return stat(path.c_str(), &st1) == 0 && stat(".", &st2) == 0 && same_inode(st1, st2);
-}
-
 // The directory that cd keeps comes first, as in Bash and dash. An assignment to PWD
 // does not change the answer.
 std::optional<std::string> logical_getcwd() {
     if (shell != nullptr && shell->get_builtins() != nullptr) {
         std::string tracked = shell->get_builtins()->get_current_directory();
-        if (names_current_directory(tracked)) {
+        if (cjsh_filesystem::names_current_directory(tracked)) {
             return tracked;
         }
     }
     if (cjsh_env::shell_variable_is_set("PWD")) {
         std::string pwd = cjsh_env::get_shell_variable_value("PWD");
-        if (names_current_directory(pwd)) {
+        if (cjsh_filesystem::names_current_directory(pwd)) {
             return pwd;
         }
     }

@@ -166,7 +166,7 @@ In both dialects, `eval` and `unset` succeed with no operands. They accept `--` 
 The `shift`, `return`, and `exit` builtins accept `--` before an optional numeric operand.
 Both dialects accept `. -- FILE [ARG ...]`. Native mode also accepts `source -- FILE [ARG ...]`.
 Omitting the filename gives status 2.
-Use `printf -- FORMAT` to end option parsing. The `%c` conversion prints the first character of its operand. An empty or absent operand gives a null byte, as in dash, Bash, ksh, and zsh.
+Use `printf -- FORMAT` to end option parsing. The `%c` conversion writes the first byte of its operand, as POSIX requires. For a multibyte character, `%c` writes only the first byte, as dash, Bash, and zsh do. An empty or absent operand gives a null byte, as in dash, Bash, ksh, and zsh.
 In a `printf` format, `\c` is text, as in Bash and dash. Only a `%b` operand stops the output with `\c`. A `%b` operand keeps `\"` as two characters.
 `type` without a name prints nothing and gives status 0, as in Bash and dash.
 For `%s`, `printf` ignores the `0` flag and pads the field with spaces.
@@ -194,6 +194,7 @@ In the `bash` dialect, the shell also writes the text that `eval` reads and the 
 When standard input has the `O_NONBLOCK` flag, the shell removes the flag and waits for data, as dash, Bash, ksh, yash, and zsh do.
 `read` and `mapfile` do the same for their input descriptor.
 `wait 0` returns status 127, because no process has the ID 0.
+In POSIX mode, `test` and `[` apply the collation order of the locale to the `<` and `>` operators. The other dialects apply the byte order, as Bash does outside POSIX mode.
 `unset -f` accepts each function name. A name that no function has is not an error.
 With `-f` and `-v` together, `unset` applies the last option in POSIX mode. The other dialects report an error with status 1, as Bash does.
 `unset LINENO` removes the special meaning of `LINENO`. A later assignment makes an ordinary variable.
@@ -310,6 +311,7 @@ In both dialects, `cd` uses the current value of `HOME` when you omit the direct
 With `cd -Pe`, status 1 means the directory changed but cjsh could not determine its physical pathname.
 Other errors under `cd -Pe` return status 2. The last `-L` or `-P` option selects the directory mode.
 `pwd` prints the directory that `cd` set. An assignment to `PWD` does not change the output.
+At startup, the shell takes `PWD` from the environment only when the value is an absolute path of the current directory without a `.` or `..` component. For each other value, the shell sets `PWD` to the physical path, as POSIX requires.
 In both dialects, `command exec >file` redirects subsequent commands in the same shell.
 
 In non-POSIX modes, cjsh expands a redirection target as Bash does, with word splitting and globs.

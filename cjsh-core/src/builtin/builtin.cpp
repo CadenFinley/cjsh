@@ -30,7 +30,6 @@
 
 #include "builtin_help.h"
 
-#include <sys/stat.h>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -578,28 +577,14 @@ std::string Built_ins::get_previous_directory() const {
 }
 
 void Built_ins::set_current_directory() {
-    std::string physical_directory = cjsh_filesystem::safe_current_directory();
-    current_directory = physical_directory;
-
-    if (!cjsh_env::shell_variable_is_set("PWD")) {
-        return;
-    }
-
-    std::string logical_directory = cjsh_env::get_shell_variable_value("PWD");
-    if (logical_directory.empty() || logical_directory[0] != '/') {
-        return;
-    }
-
-    struct stat logical_stat{};
-    struct stat physical_stat{};
-    if (stat(logical_directory.c_str(), &logical_stat) != 0 ||
-        stat(physical_directory.c_str(), &physical_stat) != 0) {
-        return;
-    }
-
-    if (logical_stat.st_dev == physical_stat.st_dev &&
-        logical_stat.st_ino == physical_stat.st_ino) {
-        current_directory = logical_directory;
+    current_directory = cjsh_filesystem::safe_current_directory();
+    // POSIX: a value of PWD from the environment applies only when it is a logical path of
+    // the current directory. If not, PWD gets the physical path.
+    if (cjsh_env::shell_variable_is_set("PWD")) {
+        std::string logical_directory = cjsh_env::get_shell_variable_value("PWD");
+        if (cjsh_filesystem::names_current_directory(logical_directory)) {
+            current_directory = std::move(logical_directory);
+        }
     }
 }
 

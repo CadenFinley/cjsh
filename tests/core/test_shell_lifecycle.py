@@ -478,7 +478,9 @@ class ShellLifecycleTests(unittest.TestCase):
         target.mkdir(parents=True)
         link = self.home / "logical"
         link.symlink_to(target, target_is_directory=True)
-        for inherited in (str(link), "/incorrect", "relative", "", None):
+        # POSIX: a value with a dot or dot-dot component is not the logical directory.
+        for inherited in (str(link), f"{link}/.", f"{link}/../logical", "/incorrect", "relative", "",
+                          None):
             for interactive in (False, True):
                 with self.subTest(inherited=inherited, interactive=interactive):
                     if inherited is None:

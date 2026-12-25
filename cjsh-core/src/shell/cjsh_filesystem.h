@@ -144,6 +144,10 @@ bool retry_blocking_read(int fd);
 Result<void> create_pipe_cloexec(int pipe_fds[2]);
 void close_pipe(int pipe_fds[2]);
 
+// True for a logical path of the current directory: an absolute path that has no dot or
+// dot-dot component and names the current directory. POSIX accepts only such a value of PWD.
+bool names_current_directory(const std::string& path);
+
 Result<std::string> read_file_content(const std::string& path, bool require_regular_file = false);
 Result<void> write_all(int fd, std::string_view data);
 Result<void> setup_here_document_stdin(std::string_view content, int target_fd);

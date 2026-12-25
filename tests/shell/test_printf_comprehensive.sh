@@ -345,9 +345,10 @@ else
     fail_test "printf precision, positions, flags, and width limits (got '$OUT')"
 fi
 
-OUT=$("$CJSH_PATH" -c 'printf -- "%c|%c|%c" 65 éclair ""; ! printf -- 2>/dev/null')
-if [ "$?" -eq 0 ] && [ "$OUT" = "6|é|" ]; then
-    pass_test "printf ends options and prints the first character"
+# POSIX: %c writes the first byte of its operand, also for a multibyte character.
+OUT=$("$CJSH_PATH" -c 'printf -- "%c|%c|%3c|%c" 65 éclair 日 "" | od -An -tx1 | tr -d "[:space:]"; ! printf -- 2>/dev/null')
+if [ "$?" -eq 0 ] && [ "$OUT" = "367cc37c2020e67c00" ]; then
+    pass_test "printf ends options and prints the first byte"
 else
     fail_test "printf option terminator or character conversion (got '$OUT')"
 fi
