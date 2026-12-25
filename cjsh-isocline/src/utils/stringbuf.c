@@ -1145,7 +1145,6 @@ ic_private char* sbuf_strdup_from_utf8(stringbuf_t* sbuf) {
                 s[dest++] = (char)uchr;
             } else {
                 // Skip unsupported unicode characters to keep output best-effort.
-                // todo: convert according to locale?
             }
         }
         i += ofs;

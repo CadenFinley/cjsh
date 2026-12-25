@@ -163,7 +163,7 @@ ic_public void ic_highlight_formatted(ic_highlight_env_t* henv, const char* s, c
         return;
     }
     attrbuf_t* attrs = attrbuf_new(henv->mem);
-    stringbuf_t* out = sbuf_new(henv->mem);  // todo: avoid allocating out?
+    stringbuf_t* out = sbuf_new(henv->mem);
     if (attrs != NULL && out != NULL) {
         bbcode_append(henv->bbcode, fmt, out, attrs);
         const ssize_t len = ic_strlen(s);

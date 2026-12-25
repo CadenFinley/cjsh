@@ -130,6 +130,8 @@ C implementation fragments are analyzed through their owning compilation units.
 Sources missing from the compilation database are errors, not silent skips; configure
 with `CJSH_BUILD_TESTS=ON` and `CJSH_GENERATE_COMPILE_COMMANDS=ON` (the `release` defaults).
 The script does not modify sources or the build's compilation database.
+It also rejects deferral markers (`todo:`, `fixme:`, `shortcut:`, `ponytail:`, `TODO`, `FIXME`) in those files.
+Implement the complete behavior and do not record a known limit in a comment.
 
 It supplies the macOS SDK paths when using Homebrew LLVM. Use `--build-dir build/debug`
 to analyze the debug configuration, and `--jobs 4` to limit parallel workers.
@@ -234,8 +236,9 @@ The **C/C++ Lint (LLVM 23)** job checks formatting and static analysis on macOS,
 the same `tests/lint.py` command as local development. Any reported project warning,
 formatting violation, tool failure, or timeout fails the job. Linux portability is
 still exercised by the existing build/test jobs; this is not a Linux static-analysis run.
-Repository administrators should make the lint job and build/test jobs required checks
-in the branch ruleset; workflow files alone cannot enforce merge protection.
+The branch ruleset accepts changes to `master` only through a pull request.
+It requires the lint, build and test, coverage, sanitizer, and fuzzing jobs to pass, and the administrator role cannot bypass it.
+Use a squash merge. GitHub signs the squash commit, so the commits of the pull request do not need a signature.
 
 Administrators must also enable **Private vulnerability reporting** in GitHub's
 repository security settings so the reporting link in [SECURITY.md](SECURITY.md) works.

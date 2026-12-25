@@ -70,6 +70,8 @@ INCLUDED_SOURCES = {
     "cjsh-isocline/src/terminal/bbcode_colors.c": "cjsh-isocline/src/terminal/bbcode.c",
     "cjsh-isocline/src/terminal/term_color.c": "cjsh-isocline/src/terminal/term.c",
 }
+# A deferral marker records a defect that the change did not correct.
+DEFERRAL = re.compile(r"\b(?i:todo|fixme|shortcut|ponytail)\s*:|\b(?:TODO|FIXME)\b")
 
 
 def discover_files(root: Path) -> list[Path]:
@@ -203,6 +205,20 @@ def add_macos_sdk(commands: dict[Path, dict]) -> None:
             args.extend(["-isystem", str(include_dir)])
 
 
+def check_deferrals(files: list[Path]) -> bool:
+    found = [
+        f"{path.relative_to(ROOT)}:{number}: {line.strip()}"
+        for path in files
+        for number, line in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines(), 1)
+        if DEFERRAL.search(line)
+    ]
+    if found:
+        print("\nFAIL deferral markers:\n" + "\n".join(found) +
+              "\nDo not defer work in a comment. Implement the complete behavior. Then delete the marker.",
+              flush=True)
+    return not found
+
+
 def check_one(command: list[str], timeout: int) -> tuple[bool, str]:
     try:
         result = subprocess.run(
@@ -270,13 +286,13 @@ def main(argv: list[str] | None = None) -> int:
             }
             commands.update(headers)
             add_macos_sdk(commands)
-        passed = True
+        passed = check_deferrals(files)
         if "format" in tools:
             tasks = [
                 (path, [tools["format"], "--dry-run", "--Werror", "--style=file", str(path)])
                 for path in files
             ]
-            passed = run_checks("clang-format", tasks, args.jobs, args.timeout)
+            passed = run_checks("clang-format", tasks, args.jobs, args.timeout) and passed
         if "tidy" in tools:
             # Do not modify the real compilation database. Headers need their own
             # language/flags; included .c fragments are checked through owners.
