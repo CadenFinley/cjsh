@@ -372,6 +372,93 @@ if [ -f "$VAMPIRE_SCRIPT" ]; then
     fi
 fi
 
+# Index each character of a long ASCII string, and compare with the same loop on a
+# one-character string. A scan with a libc call for each byte makes the long loop
+# about 25 times slower at 10,000 characters. A scan with no libc calls keeps it
+# near 2 times. Measure CPU time, because wall time varies on a loaded machine.
+utf8_locale=$(locale -a | awk 'tolower($0) ~ /^(en_us|c)\.utf-?8$/ { print; exit }')
+fastest_loop_cpu() {
+    LC_ALL="${utf8_locale:-C.UTF-8}" python3 -c '
+import resource, subprocess, sys
+
+def children_cpu():
+    usage = resource.getrusage(resource.RUSAGE_CHILDREN)
+    return usage.ru_utime + usage.ru_stime
+
+best = None
+for _ in range(3):
+    start = children_cpu()
+    calls = 0
+    while True:
+        subprocess.run([sys.argv[1], "--no-config", "-c", sys.argv[2]], stdout=subprocess.DEVNULL, check=True)
+        calls += 1
+        duration = children_cpu() - start
+        if duration >= 0.1:
+            break
+    elapsed = duration / calls
+    best = elapsed if best is None else min(best, elapsed)
+print(best)' "$CJSH_PATH" "s=\$(printf '%10000s' ''); t=x; i=0
+while [ \$i -lt 10000 ]; do c=\${$1:\$i:1}; n=\${#$1}; i=\$((i + 1)); done"
+}
+short_loop=$(fastest_loop_cpu t)
+long_loop=$(fastest_loop_cpu s)
+if python3 -c 'import sys; sys.exit(0 if float(sys.argv[2]) < 8 * float(sys.argv[1]) else 1)' \
+    "$short_loop" "$long_loop"; then
+    pass_test "character indexing of a 10,000-character ASCII string skips the per-byte scan"
+else
+    fail_test "character indexing of a 10,000-character string used ${long_loop}s of CPU, and of a one-character string ${short_loop}s (limit 8 times)"
+fi
+
+# Print the fastest of three runs of the script FILE, in seconds.
+fastest_script_run() {
+    python3 -c '
+import subprocess, sys, time
+best = None
+for _ in range(3):
+    start = time.perf_counter()
+    subprocess.run([sys.argv[1], "--no-config", sys.argv[2]], stdout=subprocess.DEVNULL)
+    elapsed = time.perf_counter() - start
+    best = elapsed if best is None else min(best, elapsed)
+print(best)' "$CJSH_PATH" "$1"
+}
+
+# A slice copies only the elements that it selects. Before, each slice copied the
+# whole array, so slices of 50,000 elements took about 80 times as long as slices
+# of 50 elements. Both scripts build the same arrays.
+SLICE_DIR=$(mktemp -d "${TMPDIR:-/tmp}/cjsh-slice.XXXXXX")
+for target in big small; do
+    if [ "$target" = big ]; then
+        array=a
+        params='"$@"'
+    else
+        array=b
+        params='"${b[@]}"'
+    fi
+    cat > "$SLICE_DIR/$target.sh" <<EOF
+a=(\$(seq 1 50000)); b=(\$(seq 1 50)); set -- "\${a[@]}"
+f() {
+    i=0
+    while [ \$i -lt 200 ]; do
+        x=\${$array[@]:i:1}; y=\${@:i+1:1}; z=\${$array[@]: -i-1:1}
+        i=\$((i + 1))
+    done
+    echo "\$x|\$y|\$z"
+}
+f $params
+EOF
+done
+SLICE_SMALL=$(fastest_script_run "$SLICE_DIR/small.sh")
+SLICE_LARGE=$(fastest_script_run "$SLICE_DIR/big.sh")
+SLICE_OUT=$("$CJSH_PATH" --no-config "$SLICE_DIR/big.sh" 2>&1)
+rm -rf "$SLICE_DIR"
+if [ "$SLICE_OUT" = "200|200|49801" ] &&
+    python3 -c 'import sys; sys.exit(0 if float(sys.argv[2]) < 4 * float(sys.argv[1]) else 1)' \
+        "$SLICE_SMALL" "$SLICE_LARGE"; then
+    pass_test "array and positional slices do not copy the whole array"
+else
+    fail_test "slices of 50,000 elements took ${SLICE_LARGE}s, of 50 ${SLICE_SMALL}s (limit 4 times), output '$SLICE_OUT'"
+fi
+
 echo ""
 echo "Expansion Performance Tests Summary:"
 echo "Passed: $TESTS_PASSED"

@@ -45,6 +45,7 @@
 #include <exception>
 #include <functional>
 #include <iostream>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -3126,6 +3127,24 @@ bool is_array_transform(std::string_view operation) {
            operation.substr(0, 2) != ":+" && operation.substr(0, 2) != ":-";
 }
 
+// A slice whose offset and length cannot assign a variable or run a command. Such a
+// slice reads only the elements that it selects, so its callers skip array_values.
+// Other slices copy the values first and evaluate the offset and length after that.
+bool is_array_slice(std::string_view operation) {
+    if (!is_array_transform(operation) || operation.front() != ':') {
+        return false;
+    }
+    for (size_t i = 0; i < operation.size(); ++i) {
+        const char ch = operation[i];
+        const char next = i + 1 < operation.size() ? operation[i + 1] : '\0';
+        if (ch == '=' || ch == '`' || ((ch == '+' || ch == '-') && next == ch) ||
+            (ch == '$' && next == '(' && operation.substr(i, 3) != "$((")) {
+            return false;
+        }
+    }
+    return true;
+}
+
 std::vector<std::string> array_values(const VariableManager& variables, const ArrayFields& array) {
     if (array.prefix_names) {
         std::vector<std::string> matches;
@@ -3785,7 +3804,47 @@ void ShellScriptInterpreter::transform_array_fields(const syntax::WordPart& part
     const size_t begin = part.span.begin + (joined ? joined->raw_offset(offset) : offset);
     const std::string range = expand_parameter_operand(part, source, false, {begin, end}, {});
     const size_t separator = arithmetic_slice_separator(range);
+    const auto evaluate_length = [&] {
+        long long length = std::numeric_limits<long long>::max();
+        if (separator != std::string::npos) {
+            length = evaluate_arithmetic_expression(range.substr(separator + 1));
+            if (length < 0) {
+                throw std::runtime_error("negative array slice length");
+            }
+        }
+        return length;
+    };
     long long start = evaluate_arithmetic_expression(range.substr(0, separator));
+    std::optional<long long> length;
+    if (is_array_slice(operation)) {
+        // The caller did not copy the values. Copy only the selected elements of the
+        // positional parameters or of a stored indexed array.
+        length = evaluate_length();
+        if (positional_values) {
+            values.clear();
+            const auto count = static_cast<long long>(flags::get_positional_parameter_count());
+            long long remaining = *length;
+            if (start == 0) {
+                if (remaining > 0) {
+                    values.push_back(variable_manager.get_variable_value("0"));
+                    --remaining;
+                }
+            } else {
+                start += start > 0 ? -1 : count;
+            }
+            for (; start >= 0 && start < count && remaining > 0; ++start, --remaining) {
+                values.push_back(flags::get_positional_parameter(static_cast<size_t>(start)));
+            }
+            return;
+        }
+        if (variable_manager.is_indexed_array(name)) {
+            if (auto selected = variable_manager.get_indexed_array_slice(name, start, *length)) {
+                values = std::move(*selected);
+                return;
+            }
+        }
+        values = array_values(variable_manager, ArrayFields{name});
+    }
     if (positional_values && start == 0) {
         values.insert(values.begin(), variable_manager.get_variable_value("0"));
     } else if (positional_values && start > 0) {
@@ -3806,19 +3865,15 @@ void ShellScriptInterpreter::transform_array_fields(const syntax::WordPart& part
     } else if (start < 0) {
         start += size;
     }
-    long long length = size;
-    if (separator != std::string::npos) {
-        length = evaluate_arithmetic_expression(range.substr(separator + 1));
-        if (length < 0) {
-            throw std::runtime_error("negative array slice length");
-        }
+    if (!length) {
+        length = evaluate_length();
     }
     if (start < 0 || start >= size) {
         values.clear();
     } else {
         values.erase(values.begin(), values.begin() + start);
-        if (length < static_cast<long long>(values.size())) {
-            values.resize(static_cast<size_t>(length));
+        if (*length < static_cast<long long>(values.size())) {
+            values.resize(static_cast<size_t>(*length));
         }
     }
 }
@@ -4715,7 +4770,9 @@ bool ShellScriptInterpreter::expand_value_part(const syntax::WordPart& part,
             const std::string_view name = parameter_name(logical_text);
             if (const auto array = array_fields(logical_text);
                 array && is_array_transform(array->operation)) {
-                auto values = array_values(variable_manager, *array);
+                auto values = is_array_slice(array->operation)
+                                  ? std::vector<std::string>{}
+                                  : array_values(variable_manager, *array);
                 transform_array_fields(part, source, quoted, array->name, array->operation, values);
                 const std::string ifs = cjsh_env::get_ifs_delimiters();
                 out += string_utils::join_strings(values, string_utils::first_character(ifs));
@@ -5269,9 +5326,8 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(const syntax::Co
                                std::string_view("_@%+=:,./-").find(static_cast<char>(ch)) ==
                                    std::string_view::npos;
                     });
-                std::cerr << prompt::render_trace_prompt() << name << '='
-                          << (quote_rhs ? cjsh_env::quote_shell_value(new_value) : new_value)
-                          << '\n';
+                prompt::write_trace_line(
+                    name + '=' + (quote_rhs ? cjsh_env::quote_shell_value(new_value) : new_value));
             }
             const int status = pending_assignment_exit_status.value_or(default_status);
             pending_assignment_exit_status.reset();
@@ -5331,7 +5387,7 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(const syntax::Co
                     trace_line += trace_xtrace_value(values[idx]);
                 }
                 trace_line.push_back(')');
-                std::cerr << prompt::render_trace_prompt() << trace_line << '\n';
+                prompt::write_trace_line(trace_line);
             }
             const int status = assign_array_values(normalized_target, values, append);
             if (status != 0) {
@@ -5361,8 +5417,8 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(const syntax::Co
         }
         const std::string rhs_value = assignments[i].substr(rhs_start);
         if (xtrace_enabled) {
-            std::cerr << prompt::render_trace_prompt() << normalized_target << (append ? "+=" : "=")
-                      << trace_xtrace_value(rhs_value) << '\n';
+            prompt::write_trace_line(normalized_target + (append ? "+=" : "=") +
+                                     trace_xtrace_value(rhs_value));
         }
         // A readonly target, or a nameref to one, reports its error and ends the command.
         if (readonly_manager_is(name) ||
@@ -6306,9 +6362,10 @@ void ShellScriptInterpreter::expand_word_fields(const syntax::Word& word, std::s
                     array = indirect_array_fields(variable_manager, logical_text);
                 }
                 if (name == "@" || name == "*" || array) {
-                    auto values = array ? array_values(variable_manager, *array)
-                                        : flags::get_positional_parameters();
                     const auto operation = array ? array->operation : std::string_view();
+                    auto values = is_array_slice(operation) ? std::vector<std::string>{}
+                                  : array                   ? array_values(variable_manager, *array)
+                                                            : flags::get_positional_parameters();
                     if (!operation.empty() && !is_array_transform(operation)) {
                         auto operand = operation;
                         const bool check_null = operand.front() == ':';

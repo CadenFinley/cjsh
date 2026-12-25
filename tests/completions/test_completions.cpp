@@ -33,6 +33,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -2419,6 +2420,101 @@ static bool test_collect_transpositions_only() {
     return true;
 }
 
+// Each PATH lookup that the spell filter makes for an executable adds a `hash` entry.
+// The entry count therefore shows how many names the filter checked.
+static bool test_spell_checks_only_shown_path_names() {
+    const char* test_name = "spell_checks_only_shown_path_names";
+    namespace fs = std::filesystem;
+    const fs::path root = cjsh_filesystem::g_user_home_path() / "spell-shown-path-names";
+    fs::create_directories(root);
+    const auto add_file = [&root](const std::string& name, fs::perms perms) {
+        std::ofstream(root / name) << "#!/bin/sh\nexit 0\n";
+        fs::permissions(root / name, perms);
+    };
+    // "qspellq" and "qspellz" are one edit from "qspellx". Each "qspellNN" is two edits.
+    // "qspellz" ranks in the shown range but is not executable.
+    add_file("qspellq", fs::perms::owner_all);
+    add_file("qspellz", fs::perms::owner_read | fs::perms::owner_write);
+    std::vector<std::string> spaced;
+    for (int i = 0; i < 30; ++i) {
+        const std::string name = std::string("qspell") + (i < 10 ? "0" : "") + std::to_string(i);
+        add_file(name, fs::perms::owner_all);
+        spaced.push_back(name);
+    }
+    const ScopedEnvironmentValue path("PATH", root.string());
+    cjsh_filesystem::reset_path_hash();
+    const bool original_spell_setting = is_completion_spell_correction_enabled();
+    set_completion_spell_correction_enabled(true);
+
+    const auto spell_results = [] {
+        std::vector<std::string> results;
+        ic_env_t* env = ic_get_env();
+        for (ssize_t i = 0; i < completions_count(env->completions); ++i) {
+            if (std::strcmp(completions_get_source(env->completions, i), "spell") == 0) {
+                results.emplace_back(completions_get_replacement(env->completions, i));
+            }
+        }
+        return results;
+    };
+
+    const bool ok = [&] {
+        (void)run_completion_generation("qspellx", &cjsh_default_completer, 256);
+        const auto menu = spell_results();
+        const size_t menu_lookups = cjsh_filesystem::get_path_hash_entries().size();
+        std::vector<std::string> expected_menu{"qspellq"};
+        expected_menu.insert(expected_menu.end(), spaced.begin(), spaced.begin() + 9);
+        EXPECT_TRUE(menu == expected_menu, test_name,
+                    "the menu should show the ten best executable matches in rank order");
+        EXPECT_TRUE(menu_lookups <= 10, test_name,
+                    "the menu should check only the PATH names it can show");
+
+        cjsh_filesystem::reset_path_hash();
+        (void)run_hint_generation("qspellx");
+        EXPECT_TRUE(spell_results() == std::vector<std::string>({"qspellq", "qspell00"}), test_name,
+                    "the hint should show the two best executable matches");
+        EXPECT_TRUE(cjsh_filesystem::get_path_hash_entries().size() <= 2, test_name,
+                    "the hint should check only the PATH names it can show");
+
+        cjsh_filesystem::reset_path_hash();
+        const auto suggestions = suggestion_utils::generate_command_suggestions("qspellx");
+        EXPECT_TRUE(suggestions == std::vector<std::string>({"Did you mean 'qspellq'?"}), test_name,
+                    "Enter should suggest only the executable one-edit match");
+        EXPECT_TRUE(cjsh_filesystem::get_path_hash_entries().size() <= 1, test_name,
+                    "Enter should check only the PATH names it can suggest");
+        return true;
+    }();
+    set_completion_spell_correction_enabled(original_spell_setting);
+    clear_generated_completions();
+    fs::remove_all(root);
+    return ok;
+}
+
+static bool test_spell_keeps_shell_name_with_nonexecutable_path_file() {
+    const char* test_name = "spell_keeps_shell_name_with_nonexecutable_path_file";
+    namespace fs = std::filesystem;
+    const fs::path root = cjsh_filesystem::g_user_home_path() / "spell-shell-name-path-file";
+    fs::create_directories(root);
+    std::ofstream(root / "echo") << "#!/bin/sh\nexit 0\n";
+    fs::permissions(root / "echo", fs::perms::owner_read | fs::perms::owner_write);
+    const ScopedEnvironmentValue path("PATH", root.string());
+    auto previous_shell = std::move(shell);
+    const bool previous_interactive = config::interactive_mode;
+    config::interactive_mode = false;
+    shell = std::make_unique<Shell>();
+    const bool original_spell_setting = is_completion_spell_correction_enabled();
+    set_completion_spell_correction_enabled(true);
+    (void)run_completion_generation("ecxo", &cjsh_default_completer, 256);
+    const bool has_echo = generated_completion_source_for_replacement("echo") == "spell";
+    set_completion_spell_correction_enabled(original_spell_setting);
+    clear_generated_completions();
+    shell = std::move(previous_shell);
+    config::interactive_mode = previous_interactive;
+    fs::remove_all(root);
+    EXPECT_TRUE(has_echo, test_name,
+                "a nonexecutable PATH file must not hide the builtin with the same name");
+    return true;
+}
+
 static bool test_completion_tracker_deduplication() {
     const char* test_name = "completion_tracker_deduplication";
     g_completion_actions = {
@@ -3970,6 +4066,127 @@ static bool test_home_and_previous_directory_completions() {
     return ok;
 }
 
+static bool test_directory_only_completion_entry_types() {
+    const char* test_name = "directory_only_completion_entry_types";
+    namespace fs = std::filesystem;
+    const fs::path root = cjsh_filesystem::g_user_home_path() / "directory-entry-types";
+    fs::create_directories(root / "real-dir");
+    fs::create_directories(root / ".hidden-dir");
+    std::ofstream(root / "plain-file") << "file\n";
+    fs::create_directory_symlink(root / "real-dir", root / "dir-link");
+    fs::create_symlink(root / "plain-file", root / "file-link");
+    fs::create_symlink(root / "missing", root / "broken-link");
+    // Without a shell, "cd" is not a known command where PATH has no cd executable. Then
+    // "cd d" also offers PATH commands that start with "cdd". Keep one such command on PATH.
+    const fs::path bin = cjsh_filesystem::g_user_home_path() / "directory-entry-types-bin";
+    fs::create_directories(bin);
+    std::ofstream(bin / "cddtool") << "#!/bin/sh\n";
+    fs::permissions(bin / "cddtool", fs::perms::owner_all);
+    const ScopedEnvironmentValue path("PATH", bin.string());
+    auto previous_shell = std::move(shell);
+    const bool previous_interactive = config::interactive_mode;
+    config::interactive_mode = false;
+    shell = std::make_unique<Shell>();
+    const fs::path old_cwd = fs::current_path();
+    fs::current_path(root);
+    const bool ok = [&] {
+        struct Case {
+            const char* input;
+            std::vector<std::string> expected;
+        };
+        // Symlinks and unknown readdir types share the stat path, so the links cover it.
+        const Case cases[] = {
+            {"cd ", {"dir-link/", "real-dir/"}},
+            {"cd .", {".hidden-dir/"}},
+            {"cd d", {"dir-link/"}},
+            {"cat ./",
+             {".hidden-dir/", "broken-link ", "dir-link/", "file-link ", "plain-file ",
+              "real-dir/"}},
+        };
+        for (const auto& [input, expected] : cases) {
+            (void)run_completion_generation(input, &cjsh_default_completer, 256);
+            auto replacements = generated_completion_replacements();
+            clear_generated_completions();
+            std::sort(replacements.begin(), replacements.end());
+            const std::string message =
+                std::string(input) + " gave: " + string_utils::join_strings(replacements, ", ");
+            EXPECT_TRUE(replacements == expected, test_name, message.c_str());
+        }
+        (void)run_completion_generation("cat r", &cjsh_default_completer, 256);
+        const std::string source = generated_completion_source_for_replacement("real-dir/");
+        clear_generated_completions();
+        EXPECT_TRUE(source == "directory", test_name, "a directory keeps its directory source");
+        return true;
+    }();
+    fs::current_path(old_cwd);
+    shell = std::move(previous_shell);
+    config::interactive_mode = previous_interactive;
+    std::error_code ec;
+    (void)fs::remove_all(root, ec);
+    (void)fs::remove_all(bin, ec);
+    return ok;
+}
+
+// Directory-only completion must not stat every regular file. Compare a prefix that
+// matches 10000 files with a prefix that matches none in the same directory. Both
+// requests read the directory, so only the per-file work changes the ratio.
+static bool test_directory_only_completion_skips_file_stats() {
+    const char* test_name = "directory_only_completion_skips_file_stats";
+    namespace fs = std::filesystem;
+    const fs::path root = cjsh_filesystem::g_user_home_path() / "directory-only-cost";
+    fs::create_directories(root / "f-dir");
+    for (int i = 0; i < 10000; ++i) {
+        std::ofstream(root / ("f_" + std::to_string(i)));
+    }
+    // A shell makes "cd" a known builtin, so no PATH command names join the results.
+    auto previous_shell = std::move(shell);
+    const bool previous_interactive = config::interactive_mode;
+    config::interactive_mode = false;
+    shell = std::make_unique<Shell>();
+    const fs::path old_cwd = fs::current_path();
+    fs::current_path(root);
+    auto cpu_seconds = [] {
+        timespec now{};
+        (void)clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &now);
+        return static_cast<double>(now.tv_sec) + static_cast<double>(now.tv_nsec) / 1e9;
+    };
+    // Change the directory before each request, so no request reuses a cached listing.
+    auto measure = [&](const char* input, std::vector<std::string>& replacements) {
+        std::ofstream(root / "churn");
+        fs::remove(root / "churn");
+        const double start = cpu_seconds();
+        (void)run_completion_generation(input, &cjsh_default_completer, 256);
+        const double elapsed = cpu_seconds() - start;
+        replacements = generated_completion_replacements();
+        clear_generated_completions();
+        return elapsed;
+    };
+    const bool ok = [&] {
+        double matching = 1e9;
+        double unmatched = 1e9;
+        for (int sample = 0; sample < 5; ++sample) {
+            std::vector<std::string> replacements;
+            matching = std::min(matching, measure("cd f", replacements));
+            EXPECT_TRUE(replacements == std::vector<std::string>{"f-dir/"}, test_name,
+                        "cd f offers only the directory");
+            unmatched = std::min(unmatched, measure("cd g", replacements));
+            EXPECT_TRUE(replacements.empty(), test_name, "cd g offers nothing");
+        }
+        const double ratio = matching / unmatched;
+        if (ratio >= 2.0) {
+            (void)std::fprintf(stderr, "cd f took %.2fx the CPU time of cd g\n", ratio);
+        }
+        EXPECT_TRUE(ratio < 2.0, test_name, "regular files must not cost a stat each");
+        return true;
+    }();
+    fs::current_path(old_cwd);
+    shell = std::move(previous_shell);
+    config::interactive_mode = previous_interactive;
+    std::error_code ec;
+    (void)fs::remove_all(root, ec);
+    return ok;
+}
+
 static bool test_builtin_docs() {
     const char* test_name = "builtin_docs";
     EXPECT_TRUE(cjshopt_subcommand_usage("missing-subcommand") == "Usage: missing-subcommand",
@@ -4406,6 +4623,9 @@ static const test_case_t kTests[] = {
      test_collect_spell_candidates_distance_thresholds},
     {"collect_spell_candidates_without_filter", test_collect_spell_candidates_without_filter},
     {"collect_transpositions_only", test_collect_transpositions_only},
+    {"spell_checks_only_shown_path_names", test_spell_checks_only_shown_path_names},
+    {"spell_keeps_shell_name_with_nonexecutable_path_file",
+     test_spell_keeps_shell_name_with_nonexecutable_path_file},
     {"completion_tracker_deduplication", test_completion_tracker_deduplication},
     {"completion_tracker_trims_trailing_spaces", test_completion_tracker_trims_trailing_spaces},
     {"completion_tracker_max_results", test_completion_tracker_max_results},
@@ -4445,6 +4665,8 @@ static const test_case_t kTests[] = {
     {"builtin_argument_completions", test_builtin_argument_completions},
     {"job_and_signal_completions", test_job_and_signal_completions},
     {"home_and_previous_directory_completions", test_home_and_previous_directory_completions},
+    {"directory_only_completion_entry_types", test_directory_only_completion_entry_types},
+    {"directory_only_completion_skips_file_stats", test_directory_only_completion_skips_file_stats},
     {"builtin_docs", test_builtin_docs},
 };
 
