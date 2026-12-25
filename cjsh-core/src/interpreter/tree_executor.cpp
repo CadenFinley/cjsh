@@ -4979,9 +4979,8 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(const syntax::Co
                                std::string_view("_@%+=:,./-").find(static_cast<char>(ch)) ==
                                    std::string_view::npos;
                     });
-                std::cerr << prompt::render_trace_prompt() << name << '='
-                          << (quote_rhs ? cjsh_env::quote_shell_value(new_value) : new_value)
-                          << '\n';
+                prompt::write_trace_line(
+                    name + '=' + (quote_rhs ? cjsh_env::quote_shell_value(new_value) : new_value));
             }
             const int status = pending_assignment_exit_status.value_or(default_status);
             pending_assignment_exit_status.reset();
@@ -5041,7 +5040,7 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(const syntax::Co
                     trace_line += trace_xtrace_value(values[idx]);
                 }
                 trace_line.push_back(')');
-                std::cerr << prompt::render_trace_prompt() << trace_line << '\n';
+                prompt::write_trace_line(trace_line);
             }
             const int status = assign_array_values(normalized_target, values, append);
             if (status != 0) {
@@ -5071,8 +5070,8 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(const syntax::Co
         }
         const std::string rhs_value = assignments[i].substr(rhs_start);
         if (xtrace_enabled) {
-            std::cerr << prompt::render_trace_prompt() << normalized_target << (append ? "+=" : "=")
-                      << trace_xtrace_value(rhs_value) << '\n';
+            prompt::write_trace_line(normalized_target + (append ? "+=" : "=") +
+                                     trace_xtrace_value(rhs_value));
         }
         // A readonly target, or a nameref to one, reports its error and ends the command.
         if (readonly_manager_is(name) ||

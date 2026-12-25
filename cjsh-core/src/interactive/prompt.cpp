@@ -1320,6 +1320,14 @@ std::string render_trace_prompt() {
     return expand_prompt_string(get_ps("PS4", ""), PromptContext::Trace);
 }
 
+void write_trace_line(std::string_view text) {
+    // One write keeps each trace line whole when other processes write to the same file.
+    std::string line = render_trace_prompt();
+    line.append(text);
+    line.push_back('\n');
+    (void)cjsh_filesystem::write_all(STDERR_FILENO, line);
+}
+
 std::string render_right_prompt() {
     if (cjsh_env::shell_variable_is_set("RPROMPT")) {
         std::string rprompt = cjsh_env::get_shell_variable_value("RPROMPT");

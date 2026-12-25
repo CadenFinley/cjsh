@@ -248,6 +248,48 @@ for basename in '8+8' 15; do
 done
 rm -rf "$PS4_DIR"
 
+TRACE_DIR=$(mktemp -d)
+# Each trace line must reach stderr in one write. Before the fix, PS4, the text,
+# and the newline were separate writes, so concurrent tracers split lines.
+"$CJSH_PATH" --no-config -c '
+set -x
+for w in a b c d; do
+    ( n=0; while [ $n -lt 500 ]; do : $w$w$w$w; n=$((n+1)); done ) &
+done
+wait
+' 2>"$TRACE_DIR/concurrent"
+bad_lines=$(grep -c -v -E "^\+ (: (aaaa|bbbb|cccc|dddd)|n=[0-9]+|'\[' [0-9]+ -lt 500 '\]'|wait)$" \
+    "$TRACE_DIR/concurrent")
+total_lines=$(wc -l <"$TRACE_DIR/concurrent" | tr -d ' ')
+if [ "$bad_lines" = 0 ] && [ "$total_lines" = 6009 ]; then
+    pass_test "concurrent xtrace writers keep each trace line whole"
+else
+    fail_test "concurrent xtrace wrote $bad_lines split lines of $total_lines (expected 0 of 6009)"
+fi
+
+# Trace lines follow exec 2>file and keep PS4 expansion and assignment quoting.
+"$CJSH_PATH" --no-config -c '
+PS4="+\${TRACE_TAG}> "; TRACE_TAG=t
+x=a
+set -x
+exec 2>"$1"
+x=$x"b c"
+x+=d
+arr=(p "q r")
+arr+=(s)
+: "$x"
+( : sub )
+' trace "$TRACE_DIR/exec" 2>/dev/null
+expected=$(printf '%s\n' "+t> x='ab c'" "+t> x+=d" "+t> arr=(p 'q r')" "+t> arr+=(s)" \
+    "+t> : 'ab cd'" "+t> : sub")
+output=$(cat "$TRACE_DIR/exec")
+if [ "$output" = "$expected" ]; then
+    pass_test "xtrace writes to the file from exec 2>file"
+else
+    fail_test "xtrace after exec 2>file wrote '$output', expected '$expected'"
+fi
+rm -rf "$TRACE_DIR"
+
 output=$(printf '3\n' | "$CJSH_PATH" -c 'PS3="pick> "; select choice in alpha beta; do printf "choice=<%s> reply=%s\n" "$choice" "$REPLY"; break; done' 2>&1)
 if echo "$output" | grep -q 'pick> choice=<> reply=3'; then
     pass_test "select uses custom PS3 and empty value for invalid selection"

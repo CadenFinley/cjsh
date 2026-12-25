@@ -470,7 +470,7 @@ int Shell::execute_prepared_command(cjsh_env::PreparedCommand command) {
             }
             trace_line += format_trace_token(args[i], i < command.assignments.size());
         }
-        std::cerr << prompt::render_trace_prompt() << trace_line << '\n';
+        prompt::write_trace_line(trace_line);
     }
 
     if (get_shell_option(ShellOption::Noexec)) {
