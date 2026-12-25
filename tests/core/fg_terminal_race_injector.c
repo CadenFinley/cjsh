@@ -179,6 +179,12 @@ static pid_t injected_waitpid(pid_t pid, int* status, int options) {
         }
         record_injection(cleanup_marker);
     }
+    const char* early_signal = getenv("CJSH_TEST_SIGNAL_BEFORE_WAIT");
+    if (early_signal != NULL && !injection_fired && getpid() == shell_pid && pid != -1) {
+        // The shell already checked for signals, but does not wait yet.
+        injection_fired = 1;
+        (void)kill(getpid(), atoi(early_signal));
+    }
     const char* result_path = getenv("CJSH_TEST_WAIT_STOP_RACE_RESULT_FILE");
     if (!injection_fired && result_path != NULL && pid != 0 && (options & WUNTRACED) != 0 &&
         (options & WNOHANG) == 0) {

@@ -469,6 +469,43 @@ int SignalHandler::pending_exit_signal() {
     return s_sigterm_received != 0 && !is_signal_observed(SIGTERM) ? SIGTERM : 0;
 }
 
+pid_t SignalHandler::wait_for_foreground_child(pid_t target, int* status, int options) {
+    pid_t waited = -1;
+    int wait_error = EINTR;
+    {
+        // A signal between a check and a blocking waitpid would wait for the child to end.
+        // Block the signals, and let pselect unblock them atomically.
+        const SignalMask mask({SIGCHLD, SIGHUP, SIGTERM});
+        // Without a handler, SIGCHLD does not end pselect. Some forked shells have none.
+        struct sigaction child_action{};
+        (void)sigaction(SIGCHLD, nullptr, &child_action);
+        const bool needs_handler =
+            child_action.sa_handler == SIG_DFL || child_action.sa_handler == SIG_IGN;
+        if (needs_handler) {
+            struct sigaction wake{};
+            wake.sa_handler = [](int) {};
+            (void)sigaction(SIGCHLD, &wake, nullptr);
+        }
+        if (pending_exit_signal() == 0) {
+            waited = waitpid(target, status, options | WNOHANG);
+            if (waited == 0) {
+                (void)pselect(0, nullptr, nullptr, nullptr, nullptr, mask.previous_mask());
+                waited = waitpid(target, status, options | WNOHANG);
+            }
+            if (waited < 0) {
+                wait_error = errno;
+            } else if (waited == 0) {
+                waited = -1;
+            }
+        }
+        if (needs_handler) {
+            (void)sigaction(SIGCHLD, &child_action, nullptr);
+        }
+    }
+    errno = wait_error;
+    return waited;
+}
+
 bool SignalHandler::take_pending_sigint() {
     if (s_sigint_received == 0) {
         return false;

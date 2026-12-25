@@ -1898,7 +1898,7 @@ int Exec::execute_prepared_command_sync(cjsh_env::PreparedCommand command) {
             return true;
         };
         if (!check_reaped()) {
-            wpid = waitpid(pid, &status, 0);
+            wpid = SignalHandler::wait_for_foreground_child(pid, &status, 0);
             while (wpid == -1 && errno == EINTR) {
                 process_wait_signals();
                 if (cjsh_env::exit_requested()) {
@@ -1907,7 +1907,7 @@ int Exec::execute_prepared_command_sync(cjsh_env::PreparedCommand command) {
                 if (check_reaped()) {
                     break;
                 }
-                wpid = waitpid(pid, &status, 0);
+                wpid = SignalHandler::wait_for_foreground_child(pid, &status, 0);
             }
             if (wpid == -1 && errno == ECHILD) {
                 (void)check_reaped();
@@ -2256,7 +2256,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                 return true;
             };
             if (!check_reaped()) {
-                wpid = waitpid(pid, &status, wait_options);
+                wpid = SignalHandler::wait_for_foreground_child(pid, &status, wait_options);
                 while (wpid == -1 && errno == EINTR) {
                     process_wait_signals();
                     if (cjsh_env::exit_requested()) {
@@ -2265,7 +2265,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                     if (check_reaped()) {
                         break;
                     }
-                    wpid = waitpid(pid, &status, wait_options);
+                    wpid = SignalHandler::wait_for_foreground_child(pid, &status, wait_options);
                 }
                 if (wpid == -1 && errno == ECHILD) {
                     (void)check_reaped();
@@ -2710,7 +2710,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                 }
                 int status = 0;
                 bool reaped_by_trap = false;
-                pid_t wpid = waitpid(child_pid, &status, 0);
+                pid_t wpid = SignalHandler::wait_for_foreground_child(child_pid, &status, 0);
                 while (wpid == -1 && errno == EINTR) {
                     process_wait_signals();
                     if (cjsh_env::exit_requested()) {
@@ -2720,7 +2720,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                         reaped_by_trap = true;
                         break;
                     }
-                    wpid = waitpid(child_pid, &status, 0);
+                    wpid = SignalHandler::wait_for_foreground_child(child_pid, &status, 0);
                 }
                 if (reaped_by_trap) {
                     continue;
