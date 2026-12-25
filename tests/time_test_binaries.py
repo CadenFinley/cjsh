@@ -104,7 +104,8 @@ COMMAND_PLAN = [
 BASELINE_SHELLS = ["cjsh", "bash", "zsh", "fish", "nu", "osh", "yash", "dash", "elvish", "ion"]
 if shutil.which("shed"):
     BASELINE_SHELLS.append("shed")
-CJSH_BINARY_TYPES = [""]
+CJSH_BINARY = "./build/release/cjsh"
+CJSH_DIALECTS = ["cjsh", "posix", "bash"]
 
 ENABLE_BASELINE_TESTS = True
 
@@ -241,6 +242,13 @@ def run_command_with_timing(shell_cmd: str, command: str) -> RunMetrics:
 
 
 def get_shell_command(shell: str, command_key: str) -> Optional[str]:
+    if shell.startswith("./cjsh --dialect "):
+        dialect_args = shell.removeprefix("./cjsh ")
+        # POSIX mode rejects the [[ conditionals that the vampire script uses.
+        if command_key == "vampire_numbers" and dialect_args == "--dialect posix":
+            return None
+        command = get_shell_command("./cjsh", command_key)
+        return command and f"{dialect_args} {command}"
     if command_key == "vampire_numbers":
         if shell in {"cjsh", "bash", "zsh", "osh"} or shell.startswith("./cjsh"):
             return "tests/shell/resources/vampire_numbers.sh"
@@ -280,10 +288,7 @@ def test_command(command_spec: Dict[str, str], runs: int = RUNS, jobs: int = 1) 
         print(description)
     print("----------------------------------------------------------------------")
 
-    shells = [
-        (f"./cjsh{binary_type}", f"./build/release/cjsh{binary_type}")
-        for binary_type in CJSH_BINARY_TYPES
-    ]
+    shells = [(f"./cjsh --dialect {dialect}", CJSH_BINARY) for dialect in CJSH_DIALECTS]
     if ENABLE_BASELINE_TESTS:
         shells.extend((shell, shell) for shell in BASELINE_SHELLS)
 
@@ -407,12 +412,10 @@ def print_summary(runs: int = RUNS, jobs: int = 1) -> None:
 def check_binaries_exist() -> bool:
     missing_binaries = []
 
-    for binary_type in CJSH_BINARY_TYPES:
-        binary_path = f"./build/release/cjsh{binary_type}"
-        if not os.path.isfile(binary_path):
-            missing_binaries.append(binary_path)
-        elif not os.access(binary_path, os.X_OK):
-            print(f"Warning: {binary_path} exists but is not executable")
+    if not os.path.isfile(CJSH_BINARY):
+        missing_binaries.append(CJSH_BINARY)
+    elif not os.access(CJSH_BINARY, os.X_OK):
+        print(f"Warning: {CJSH_BINARY} exists but is not executable")
 
     if ENABLE_BASELINE_TESTS:
         for shell in BASELINE_SHELLS:

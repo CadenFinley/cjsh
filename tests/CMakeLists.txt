@@ -306,8 +306,13 @@ if(Python3_Interpreter_FOUND)
         NAME release_version_tests
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tooling/test_release_version.py"
     )
+    cjsh_add_test(
+        NAME time_test_dialect_tests
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tooling/test_time_test_binaries.py"
+                $<TARGET_FILE:cjsh>
+    )
     set_tests_properties(lint_tooling_tests release_notice_tests release_version_tests
-                         PROPERTIES LABELS "tooling")
+                         time_test_dialect_tests PROPERTIES LABELS "tooling")
 
     cjsh_add_test(NAME bash.differential
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/bash/test_bash_mode.py"
