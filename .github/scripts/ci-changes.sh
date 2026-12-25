@@ -26,7 +26,9 @@
 # SOFTWARE.
 
 # Compare both sides of renames. Use full CI if the checkout lacks the base.
-if [ -n "$1" ] && git cat-file -e "$1^{tree}" 2>/dev/null &&
+# Release archives require a regular README.md file.
+if [ -f README.md ] && [ ! -L README.md ] &&
+    [ -n "$1" ] && git cat-file -e "$1^{tree}" 2>/dev/null &&
     git diff --cached --quiet --no-renames "$1" -- . \
         ':(exclude)docs/**' ':(exclude)README.md' ':(exclude)CHANGELOG.md' \
         ':(exclude)CONTRIBUTING.md' ':(exclude)SECURITY.md'
