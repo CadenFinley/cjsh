@@ -2720,16 +2720,18 @@ def assert_vi_modal_cases(binary: str) -> None:
     )
 
 
-def main() -> int:
-    if len(sys.argv) != 2:
-        print(f"usage: {sys.argv[0]} <isocline_pty_driver>", file=sys.stderr)
-        return 2
+# Constants that more than one part uses.
+mouse_wheel_down = b"\x1b[<65;1;1M"
+mouse_wheel_down_shift = b"\x1b[<69;1;1M"
+mouse_release = b"\x1b[<3;1;1m"
+mouse_click_custom_second = mouse_left_click(6, 4)
+mouse_click_completion_second = mouse_left_click(6, 4)
+mouse_click_inline_hint = mouse_left_click(10, 1)
+bp_start = b"\x1b[200~"
+bp_end = b"\x1b[201~"
 
-    binary = os.path.abspath(sys.argv[1])
-    if not os.path.exists(binary):
-        print(f"driver binary not found: {binary}", file=sys.stderr)
-        return 2
 
+def _part_1(binary: str) -> None:
     pipe_result = subprocess.run(
         [binary, "readline_pipe"], input=b"first\nnext\nlast", capture_output=True,
         check=True, timeout=5,
@@ -2740,6 +2742,9 @@ def main() -> int:
 
     assert_line_wrap_marker(binary)
     assert_menu_viewports(binary)
+
+
+def _part_2(binary: str) -> None:
     assert_menu_footer_toggle(binary)
     assert_wrapped_menu_with_region_marking(binary)
     assert_menu_dismissal(binary)
@@ -2949,6 +2954,8 @@ def main() -> int:
             f"ctrl_w_then_type expected 'alpha gamma', got {ctrl_w_then_type!r}"
         )
 
+
+def _part_3(binary: str) -> None:
     word_and_edit_alias_cases = [
         (
             "alt_backspace_delete_word_start",
@@ -3690,6 +3697,8 @@ def main() -> int:
 
     assert_multiline_history_navigation(binary)
 
+
+def _part_4(binary: str) -> None:
     timed_history_cases = [
         ("history_prev_ctrl_p", "history_prev", [b"one\r", b"two\r", b"\x10\r"], "two"),
         ("history_prev_up", "history_prev", [b"one\r", b"two\r", UP + b"\r"], "two"),
@@ -3799,13 +3808,6 @@ def main() -> int:
             "yank_last_arg_repeat mixed meta-_ / meta-. expected 'open beta.txt', got "
             f"{yank_repeat_mixed_reverse!r}"
         )
-
-    mouse_wheel_down = b"\x1b[<65;1;1M"
-    mouse_wheel_down_shift = b"\x1b[<69;1;1M"
-    mouse_release = b"\x1b[<3;1;1m"
-    mouse_click_custom_second = mouse_left_click(6, 4)
-    mouse_click_completion_second = mouse_left_click(6, 4)
-    mouse_click_inline_hint = mouse_left_click(10, 1)
 
     assert_smart_mouse_selection_suspends(
         binary, "smart_mouse_prompt_selection", 1, 1, "abc"
@@ -4565,6 +4567,8 @@ def main() -> int:
             f"got {custom_menu_cancelled!r}"
         )
 
+
+def _part_5(binary: str) -> None:
     assert_completion_auto_menu_cases(binary)
 
     comp_single = run_case(binary, "completion_single_tab", b"hel\t\r")
@@ -4590,6 +4594,8 @@ def main() -> int:
             f"completion_single_then_type expected 'hello!', got {comp_single_type!r}"
         )
 
+
+def _part_6(binary: str) -> None:
     comp_midline = run_case(binary, "completion_midline_single", b"\t\r")
     if comp_midline != "say hello":
         raise AssertionError(
@@ -5059,9 +5065,6 @@ def main() -> int:
     for label, scenario, key_bytes, expected in vim_multiline_cases:
         assert_case(binary, label, scenario, key_bytes, expected)
 
-    bp_start = b"\x1b[200~"
-    bp_end = b"\x1b[201~"
-
     paste_result, paste_output = run_case(
         binary,
         "paste_status_callback",
@@ -5344,6 +5347,33 @@ def main() -> int:
         assert_prompt_guard_case(binary, scenario, expect_marker)
 
     assert_vi_modal_cases(binary)
+
+
+# CTest runs each part as its own test, so the parts run in parallel.
+PARTS = (_part_1, _part_2, _part_3, _part_4, _part_5, _part_6)
+
+
+def main() -> int:
+    usage = f"usage: {sys.argv[0]} <isocline_pty_driver> [PART/{len(PARTS)}]"
+    selected = PARTS
+    if len(sys.argv) == 3:
+        # CTest passes PART/COUNT. A COUNT that differs from len(PARTS) means CMake skips a part.
+        part, _, count = sys.argv[2].partition("/")
+        if count != str(len(PARTS)) or part not in [str(n) for n in range(1, len(PARTS) + 1)]:
+            print(usage, file=sys.stderr)
+            return 2
+        selected = [PARTS[int(part) - 1]]
+    elif len(sys.argv) != 2:
+        print(usage, file=sys.stderr)
+        return 2
+
+    binary = os.path.abspath(sys.argv[1])
+    if not os.path.exists(binary):
+        print(f"driver binary not found: {binary}", file=sys.stderr)
+        return 2
+
+    for run_part in selected:
+        run_part(binary)
 
     print(f"All {PTY_CASE_COUNT} PTY isocline integration tests passed")
     return 0
