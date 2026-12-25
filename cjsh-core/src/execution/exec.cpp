@@ -96,7 +96,9 @@
 // execution-side job transitions after launch. parser expansion must not be
 // repeated from display text.
 
+#if !defined(__GLIBC__) || !defined(_GNU_SOURCE)
 extern "C" char** environ;
+#endif
 
 using exec_internal::exec_external_child;
 using exec_internal::extract_exit_code;

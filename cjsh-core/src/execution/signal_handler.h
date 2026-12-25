@@ -29,7 +29,7 @@
 #ifndef CJSH_CORE_SRC_EXECUTION_SIGNAL_HANDLER_H
 #define CJSH_CORE_SRC_EXECUTION_SIGNAL_HANDLER_H
 
-#include <pthread.h>
+#include <pthread.h>  // IWYU pragma: keep
 #include <signal.h>
 
 #include <array>

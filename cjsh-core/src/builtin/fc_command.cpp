@@ -45,7 +45,7 @@
 #include <system_error>
 #include <vector>
 
-#include <unistd.h>
+#include <unistd.h>  // IWYU pragma: keep
 
 #include "cjsh_filesystem.h"
 #include "error_out.h"

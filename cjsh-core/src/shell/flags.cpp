@@ -28,7 +28,7 @@
 
 #include "flags.h"
 
-#include <getopt.h>
+#include <getopt.h>  // IWYU pragma: keep
 #include <unistd.h>
 #include <algorithm>
 #include <cstddef>
