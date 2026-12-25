@@ -32,14 +32,18 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
+
+#include "associative_array.h"
 
 class VariableManager {
    public:
@@ -48,7 +52,7 @@ class VariableManager {
     using IndexedArray = std::map<long long, std::string>;
     using ArrayMap = std::unordered_map<std::string, IndexedArray>;
     using ArrayStack = std::vector<ArrayMap>;
-    using AssociativeArray = std::map<std::string, std::string>;
+    using AssociativeArray = ::AssociativeArray;
     using AssociativeArrayMap = std::unordered_map<std::string, AssociativeArray>;
     using AssociativeArrayStack = std::vector<AssociativeArrayMap>;
     using NamerefMap = std::unordered_map<std::string, std::string>;
@@ -62,6 +66,15 @@ class VariableManager {
         AttrInteger = 1U << 0U,
         AttrLowercase = 1U << 1U,
         AttrUppercase = 1U << 2U,
+        AttrUnassigned = 1U << 3U,  // an array that a declaration made and nothing assigned
+        AttrCapitalize = 1U << 4U,
+    };
+
+    // One element of an array literal. The key is the expanded text of [key]= or [key]+=.
+    struct ArrayElement {
+        std::string value;
+        std::optional<std::string> key;
+        bool append = false;
     };
 
     VariableManager() = default;
@@ -71,8 +84,12 @@ class VariableManager {
     VariableManager(VariableManager&&) = default;
     VariableManager& operator=(VariableManager&&) = default;
 
+    // Record that the current process is a new subshell.
+    void enter_subshell();
     void push_scope();
     void pop_scope();
+    // Apply the effect of the local variable NAME now, and the outer one at the end of the scope.
+    void apply_local_effect(const std::string& name);
 
     void set_local_variable(const std::string& name, const std::string& value);
     // Declare a local scalar slot without assigning a value, keeping any current-frame value.
@@ -100,6 +117,16 @@ class VariableManager {
         bool had_process_env = false;
         std::string old_process_env;
     };
+    // The bindings that hide the global scalar of a name: locals and arrays.
+    struct HidingBinding {
+        size_t frame = 0;  // the number of scopes means the global scope
+        std::optional<std::optional<std::string>> scalar;
+        std::optional<IndexedArray> indexed;
+        std::optional<AssociativeArray> associative;
+    };
+    // Take the hiding bindings out, so that a command can see its prefix assignment.
+    std::vector<HidingBinding> take_hiding_bindings(const std::string& name);
+    void restore_hiding_bindings(const std::string& name, std::vector<HidingBinding> bindings);
     TempScalarSnapshot bind_temporary_scalar(const std::string& name, const std::string& value);
     void restore_temporary_scalar(const TempScalarSnapshot& snapshot);
     void set_environment_variable(const std::string& name, const std::string& value);
@@ -108,18 +135,14 @@ class VariableManager {
     // Append suffix to the scalar value of target, as assign_variable with append.
     // A global scalar grows in place, so the time does not depend on its length.
     bool append_to_variable(const std::string& target, std::string_view suffix);
+    // The value that the variable would have after name+=suffix.
+    std::string appended_value(const std::string& name, const std::string& suffix) const;
     bool assign_global_variable(const std::string& target, const std::string& value,
                                 bool append = false);
-    bool assign_array_literal(const std::string& name, const std::vector<std::string>& words,
-                              bool append = false);
-    bool assign_global_array_literal(const std::string& name, const std::vector<std::string>& words,
-                                     bool append = false);
-    bool assign_associative_literal(const std::string& name, const std::vector<std::string>& words,
-                                    bool append = false);
-    bool assign_global_associative_literal(const std::string& name,
-                                           const std::vector<std::string>& words,
-                                           bool append = false);
-    // Assign elements 0..N-1 verbatim as an indexed array without [key]=value parsing.
+    // Assign the elements of name=( ... ). An associative array keeps its type.
+    bool assign_array_literal(const std::string& name, const std::vector<ArrayElement>& elements,
+                              bool append, bool force_global = false);
+    // Assign elements 0..N-1 as an indexed array.
     bool set_indexed_array_elements(const std::string& name,
                                     const std::vector<std::string>& elements,
                                     bool force_global = false);
@@ -141,16 +164,28 @@ class VariableManager {
     bool unset_nameref(const std::string& name);
     bool is_indexed_array(const std::string& name) const;
     bool is_associative_array(const std::string& name) const;
+    bool has_any_nameref() const;
     std::string quote_associative_subscript(std::string reference) const;
     std::vector<std::pair<std::string, std::string>> get_array_entries(
         const std::string& name) const;
     bool is_local_variable(const std::string& name) const;
     bool is_current_local_variable(const std::string& name) const;
-    std::vector<std::pair<std::string, std::optional<std::string>>> get_current_local_variables()
-        const;
+    // The sorted names of all variables of the current function scope.
+    std::vector<std::string> get_current_local_names() const;
+    // Make a variable in the current function scope. With INHERIT, it gets the value and
+    // attributes that the name has in the previous scope.
+    void declare_local(const std::string& name, bool inherit);
     bool unset_local_variable(const std::string& name);
     bool unset_variable(const std::string& target, bool* invalid_subscript = nullptr);
     void mark_local_as_exported(const std::string& name);
+    // The number of environment values that the current function scope restores at its end.
+    size_t saved_export_count() const;
+    // A local that an exporting builtin made from its own prefix saved the prefix value.
+    // Replace that saved value with PREVIOUS and export the local.
+    void correct_saved_export(const std::string& name, size_t first,
+                              const std::optional<std::string>& previous);
+    bool is_exported(const std::string& name) const;
+    void clear_export(const std::string& name);
     bool in_function_scope() const;
     size_t function_scope_depth() const {
         return local_variable_stack.size();
@@ -175,6 +210,15 @@ class VariableManager {
     std::string get_array_keys(const std::string& var_name) const;
     std::vector<std::string> get_variable_names() const;
 
+    // The variables that the shell computes for each read.
+    static const std::vector<std::string_view>& dynamic_names();
+    const std::string& bash_command() const {
+        return bash_command_;
+    }
+    void set_bash_command(std::string text) {
+        bash_command_ = std::move(text);
+    }
+
    private:
     struct VariableLookup {
         std::string value;
@@ -189,11 +233,6 @@ class VariableManager {
     VariableLookup lookup_global_scalar(const std::string& name, bool include_value) const;
     ArrayLookup lookup_array_join(const std::string& reference) const;
 
-    bool assign_array_literal_impl(const std::string& name, const std::vector<std::string>& words,
-                                   bool append, bool force_global);
-    bool assign_associative_literal_impl(const std::string& name,
-                                         const std::vector<std::string>& words, bool append,
-                                         bool force_global);
     struct ParsedArrayReference {
         std::string name;
         std::string index;
@@ -202,6 +241,8 @@ class VariableManager {
 
     VariableStack local_variable_stack;
     VariableMap recycled_local_scalars_;
+    // The scope depth and name of each local variable that has an effect on the shell.
+    std::vector<std::pair<size_t, std::string>> effective_locals_;
     ArrayStack local_array_stack;
     ArrayMap global_array_variables;
     AssociativeArrayStack local_associative_array_stack;
@@ -212,11 +253,19 @@ class VariableManager {
     std::unordered_set<std::string> global_declared_unset;
     std::vector<std::vector<std::string>> local_readonly_stack;
     mutable size_t lookup_depth_ = 0;
+    // The namerefs whose subscript the shell expands now.
+    mutable std::unordered_set<std::string> expanding_namerefs_;
     NamerefMap global_nameref_variables;
     ExportedLocalsStack exported_locals_stack;
     std::chrono::steady_clock::time_point seconds_origin_ = std::chrono::steady_clock::now();
     long long seconds_offset_ = 0;
-    bool seconds_unset_ = false;
+    // The dynamic variables that lost their special meaning because of unset.
+    std::set<std::string, std::less<>> unset_dynamic_scalars_;
+    long long subshell_level_ = 0;
+    // State of the RANDOM generator. It has no value before the first use in each shell process.
+    mutable std::optional<std::uint32_t> random_state_;
+    std::string bash_command_;
+    mutable std::uint32_t last_random_ = 0;
 
     std::vector<std::vector<std::pair<std::string, std::optional<std::string>>>> saved_env_stack;
 
@@ -233,12 +282,14 @@ class VariableManager {
     std::string join_associative_keys(const AssociativeArray& array) const;
 
     size_t find_local_frame(const std::string& name) const;
-    bool has_any_nameref() const;
     std::uint8_t attributes_for_frame(const std::string& name, size_t frame) const;
     std::string transform_assigned_value(const std::string& name, size_t frame,
                                          const std::string& current, const std::string& value,
                                          bool append) const;
     bool is_dynamic_bash_scalar(std::string_view name) const;
+    // True for a dynamic scalar that an assignment changes and that unset removes.
+    bool is_assignable_dynamic_scalar(std::string_view name) const;
+    std::uint32_t next_random() const;
     bool is_dynamic_bash_array(std::string_view name) const;
     std::optional<std::string> read_dynamic_bash_scalar(std::string_view name) const;
     std::vector<std::string> read_dynamic_bash_array(std::string_view name) const;
@@ -260,14 +311,19 @@ class VariableManager {
                                         bool keep_existing_values);
     bool assign_array_element_value(const std::string& name, const std::string& index_expr,
                                     const std::string& value, bool append, bool local_scope);
-    bool assign_array_words(IndexedArray& target_array, const std::string& name, size_t frame,
-                            const std::vector<std::string>& words, bool append);
-    bool assign_associative_words(AssociativeArray& target_array, const std::string& name,
-                                  size_t frame, const std::vector<std::string>& words);
+    void assign_indexed_elements(const std::string& name, size_t frame, IndexedArray& array,
+                                 const std::vector<ArrayElement>& elements);
+    void assign_associative_elements(const std::string& name, size_t frame, AssociativeArray& array,
+                                     const std::vector<ArrayElement>& elements);
+    void set_unassigned_attribute(const std::string& name, size_t frame, bool enable);
     std::string normalize_associative_key(std::string_view key) const;
     bool has_global_scalar_binding(const std::string& name) const;
     std::string get_global_scalar_value(const std::string& name) const;
+    // A new local variable is exported when the variable that it hides is exported.
+    void inherit_export(const std::string& name);
     void remove_global_scalar_binding(const std::string& name);
+    // An array keeps the export mark of the scalar that it replaces.
+    void replace_global_scalar_with_array(const std::string& name);
 
     std::string get_special_variable(const std::string& var_name) const;
 };

@@ -70,6 +70,7 @@
 #include "job_control.h"
 #include "parser_utils.h"
 #include "shell.h"
+#include "shell_dialect.h"
 #include "shell_env.h"
 #include "string_utils.h"
 #include "syntax_tree.h"
@@ -934,6 +935,29 @@ bool add_variable_completions(ic_completion_env_t* cenv, const std::string& pref
     }
 
     return added;
+}
+
+// With the option hostcomplete, complete the host name after the last @ of the word.
+void add_host_completions(ic_completion_env_t* cenv, const std::string& prefix) {
+    if (!config::is_bash_mode() || !shell || !shell->get_shell_option(ShellOption::Hostcomplete)) {
+        return;
+    }
+    const size_t space = completion_utils::find_last_unquoted_space(prefix);
+    const size_t at = prefix.rfind('@');
+    if (at == std::string::npos || (space != std::string::npos && at < space) ||
+        prefix.find('/', at) != std::string::npos) {
+        return;
+    }
+    const std::string word = prefix.substr(at + 1);
+    std::vector<std::string> hosts;
+    collect_host_completions(word, hosts);
+    for (const auto& host : hosts) {
+        if (ic_stop_completing(cenv) ||
+            !completion_tracker::safe_add_completion_prim_with_source(
+                cenv, host.c_str(), nullptr, nullptr, "host", static_cast<long>(word.size()), 0)) {
+            return;
+        }
+    }
 }
 
 CompletionContext detect_completion_context(
@@ -2407,6 +2431,7 @@ void cjsh_default_completer(ic_completion_env_t* cenv, const char* prefix) {
             }
 
             (void)add_variable_completions(cenv, command_raw_prefix);
+            add_host_completions(cenv, command_raw_prefix);
             if (ic_stop_completing(cenv)) {
                 return;
             }
@@ -2480,6 +2505,7 @@ void cjsh_default_completer(ic_completion_env_t* cenv, const char* prefix) {
             }
 
             (void)add_variable_completions(cenv, prefix_str);
+            add_host_completions(cenv, prefix_str);
             if (ic_stop_completing(cenv)) {
                 return;
             }

@@ -352,6 +352,17 @@ else
     fail_test "printf option terminator or character conversion (got '$OUT')"
 fi
 
+# An empty or absent %c operand prints a null byte, as in dash, Bash, ksh, and zsh.
+check_printf 'printf %c prints a null byte for an empty or absent operand' \
+    "set -o pipefail; { printf '%c' ''; printf '[%c]'; printf '[%3c][%-3c]' '' ''; } | od -An -tx1 | tr -d '[:space:]'" \
+    '005b005d5b2020005d5b0020205d'
+check_printf 'printf keeps \c in a format as text' \
+    "printf 'a\\cb|'; printf 'c\\c'; echo" 'a\cb|c\c'
+check_printf 'printf %b stops all output at \c' \
+    "printf '%b|%s' 'x\\cy' z; echo AFTER" 'xAFTER'
+check_printf 'printf reads \" as a quote only in the format' \
+    "printf 'a\\\"b|%b|%b' 'c\\\"d' '\\\"'" 'a"b|c\"d|\"'
+
 OUT=$("$CJSH_PATH" --no-config -c 'printf -v value "hello %s" world; printf "<%s>" "$value"')
 if [ "$OUT" = "<hello world>" ]; then
     pass_test "printf -v stores formatted output"
@@ -394,6 +405,13 @@ if [ "$status" -eq 2 ]; then
     pass_test "printf -v is rejected in POSIX mode"
 else
     fail_test "printf -v POSIX rejection status was $status (output '$OUT')"
+fi
+
+"$CJSH_PATH" --no-config -c 'printf' 2>/dev/null
+if [ $? -eq 2 ]; then
+    pass_test "printf without operands is a usage error"
+else
+    fail_test "printf without operands is a usage error"
 fi
 
 echo ""

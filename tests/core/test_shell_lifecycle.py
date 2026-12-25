@@ -348,6 +348,7 @@ class ShellLifecycleTests(unittest.TestCase):
                 self.assertIn("HUP:ignored:0", path.read_text())
 
     def test_traps_during_foreground_wait(self) -> None:
+        """A trap action runs after the foreground command ends, as in Bash and dash."""
         for signum in (signal.SIGHUP, signal.SIGTERM):
             for redirected in (False, True):
                 for exiting in (False, True):
@@ -366,16 +367,18 @@ class ShellLifecycleTests(unittest.TestCase):
                             try:
                                 job_pid = self.track_job(path)
                                 os.kill(process.pid, signum)
+                                time.sleep(.2)
+                                self.assertIsNone(process.poll())
+                                self.assertFalse(handled.exists())
+                                os.kill(job_pid, signal.SIGTERM)
+                                self.assertEqual(process.wait(timeout=3), 43 if exiting else 0)
+                                output.seek(0)
+                                text = output.read()
                                 if exiting:
-                                    self.assertEqual(process.wait(timeout=3), 43)
+                                    self.assertNotIn("continued", text)
                                 else:
-                                    self.wait_file(handled)
-                                    self.assertIsNone(process.poll())
-                                    os.kill(job_pid, 0)
-                                    os.kill(job_pid, signal.SIGTERM)
-                                    self.assertEqual(process.wait(timeout=3), 0)
-                                    output.seek(0)
-                                    self.assertIn("continued", output.read())
+                                    self.assertEqual(handled.read_text(), "handled\n")
+                                    self.assertIn("continued", text)
                             finally:
                                 if process.poll() is None:
                                     process.kill()

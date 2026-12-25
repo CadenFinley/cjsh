@@ -363,15 +363,15 @@ else
     fail_test "local invalid array variable name (got '$ERR')"
 fi
 
-ERR=$("$CJSH_PATH" --no-config -c 'f() { local arr= "(" a b; }; f' 2>&1)
-if [ "$?" -eq 1 ] && printf '%s\n' "$ERR" | grep -Fq 'unclosed array assignment for arr'; then
-    pass_test "local rejects unclosed array assignment"
+ERR=$("$CJSH_PATH" --no-config -c 'f() { local -a "arr=(a; b)"; }; f' 2>&1)
+if [ "$?" -eq 1 ] && printf '%s\n' "$ERR" | grep -Fq 'arr: unexpected token'; then
+    pass_test "local rejects an operator in the text of an array"
 else
     fail_test "local unclosed array assignment (got '$ERR')"
 fi
 
-ERR=$("$CJSH_PATH" --no-config -c 'f() { local arr= "(" "[@]=val" ")"; }; f' 2>&1)
-if [ "$?" -eq 1 ] && printf '%s\n' "$ERR" | grep -Fq 'invalid array assignment for arr'; then
+ERR=$("$CJSH_PATH" --no-config -c 'f() { local arr=([@]=val); }; f' 2>&1)
+if [ "$?" -eq 1 ] && printf '%s\n' "$ERR" | grep -Fq 'cannot assign to non-numeric index'; then
     pass_test "local rejects invalid array element assignment"
 else
     fail_test "local invalid array element assignment (got '$ERR')"

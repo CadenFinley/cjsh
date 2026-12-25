@@ -30,6 +30,7 @@
 
 #include "builtin_help.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <string>
 #include <utility>
@@ -41,15 +42,22 @@
 #include "parser_utils.h"
 #include "readonly_command.h"
 #include "shell.h"
+#include "shell_dialect.h"
 #include "shell_env.h"
 
 namespace {
 
 // A readonly result variable keeps its value and makes getopts return status 2.
 bool g_readonly_destination = false;
+// An invalid result name makes getopts fail after it reads the option.
+bool g_invalid_destination = false;
 
 void set_special_var(Shell* shell, const std::string& key, const std::string& value,
                      bool name_destination = false) {
+    if (name_destination && !is_valid_identifier(key)) {
+        g_invalid_destination = true;
+        return;
+    }
     if (!readonly_manager_can_assign(key, "getopts")) {
         g_readonly_destination = g_readonly_destination || name_destination || key == "OPTARG";
         return;
@@ -79,7 +87,20 @@ int getopts_parse(const std::vector<std::string>& args, Shell* shell);
 
 int getopts_command(const std::vector<std::string>& args, Shell* shell) {
     g_readonly_destination = false;
+    g_invalid_destination = false;
     const int status = getopts_parse(args, shell);
+    if (std::exchange(g_invalid_destination, false)) {
+        if (config::is_posix_mode()) {
+            print_error(
+                {ErrorType::INVALID_ARGUMENT, "getopts", args[2] + ": invalid identifier", {}});
+            return 2;
+        }
+        print_error({ErrorType::INVALID_ARGUMENT,
+                     "getopts",
+                     "`" + args[2] + "': not a valid identifier",
+                     {}});
+        return 1;
+    }
     return std::exchange(g_readonly_destination, false) ? 2 : status;
 }
 
@@ -105,11 +126,6 @@ int getopts_parse(const std::vector<std::string>& args, Shell* shell) {
 
     const std::string& optstring = args[1];
     const std::string& name = args[2];
-    if (!is_valid_identifier(name)) {
-        print_error({ErrorType::INVALID_ARGUMENT, "getopts", name + ": invalid identifier", {}});
-        return 2;
-    }
-
     const bool explicit_args = args.size() > 3;
     const size_t argv_count =
         explicit_args ? args.size() - 3 : flags::get_positional_parameter_count();
@@ -139,7 +155,10 @@ int getopts_parse(const std::vector<std::string>& args, Shell* shell) {
     const size_t index = static_cast<size_t>(optind - 1);
     const std::string current_arg = argv_at(index);
     if (current_arg.size() < 2 || current_arg.front() != '-' || current_arg == "--") {
-        set_special_var(shell, "OPTIND", current_arg == "--" ? optind + 1 : optind);
+        // An index after the last argument moves back to the end of the list.
+        const int end_index = static_cast<int>(argv_count) + 1;
+        set_special_var(shell, "OPTIND",
+                        current_arg == "--" ? optind + 1 : std::min(optind, end_index));
         set_getopts_pos(1);
         unset_special_var(shell, "OPTARG");
         set_special_var(shell, name, "?", true);

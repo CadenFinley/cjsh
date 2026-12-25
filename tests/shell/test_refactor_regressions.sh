@@ -112,7 +112,7 @@ else
 fi
 
 OUT=$(CJSH_HISTORY_FILE="$HISTORY_FILE" "$CJSH_PATH" -c 'history nope' >/dev/null 2>&1; echo $?)
-if [ "$OUT" = "1" ]; then
+if [ "$OUT" = "2" ]; then
     pass_test "history rejects invalid count"
 else
     fail_test "history invalid count exit code changed (got '$OUT')"

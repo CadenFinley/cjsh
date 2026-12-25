@@ -158,9 +158,9 @@ int launch_coprocess(const std::string& variable_name, const std::string& comman
     set_close_on_exec(coprocess_write_fd);
 
     auto& variables = shell->get_interpreter()->get_variable_manager();
-    (void)variables.assign_global_array_literal(
+    (void)variables.set_indexed_array_elements(
         variable_name, {std::to_string(coprocess_read_fd), std::to_string(coprocess_write_fd)},
-        false);
+        true);
     (void)variables.assign_global_variable(variable_name + "_PID", std::to_string(child), false);
 
     auto& jobs = JobManager::instance();

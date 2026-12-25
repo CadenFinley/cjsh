@@ -1178,7 +1178,7 @@ kill -s|2|-s requires a signal
 kill -n x $$|1|invalid signal number: x
 fg a b|1|too many arguments
 jobname|1|missing job spec or new name
-disown -x|1|invalid option: -x
+disown -x|2|invalid option: -x
 disown -- %42|1|%42: no such job
 disown|1|no current job
 jobname %42 missing-target|1|%42: no such job
@@ -1207,5 +1207,32 @@ if [ "$?" -ne 0 ] || [ "$kill_output" != "INT
     echo "FAIL: kill option terminator or signal translation"
     status=1
 fi
+
+wait_status=$("$CJSH_PATH" --no-config -c 'false & wait %+; echo "$? [$PIPESTATUS]"
+(exit 3) & wait $!; echo "$? [$PIPESTATUS]"')
+if [ "$wait_status" != "1 [1]
+3 [3]" ]; then
+    echo "FAIL: wait sets PIPESTATUS to its own status (got '$wait_status')"
+    status=1
+fi
+
+for dialect in "" --posix "--dialect bash"; do
+    fg_status=$("$CJSH_PATH" --no-config $dialect -c 'set -m; sleep 0.5 & fg >/dev/null
+wait $! 2>/dev/null; echo "$?"')
+    if [ "$fg_status" != 127 ]; then
+        echo "FAIL: fg removes the process from the list that wait knows (${dialect:-native}, got '$fg_status')"
+        status=1
+    fi
+    fg_order=$("$CJSH_PATH" --no-config $dialect -c 'set -m
+sh -c "kill -s STOP \$\$; echo two"
+fg' 2>/dev/null | tail -n 2 | tr '\n' '|')
+    case $fg_order in
+        *'echo two|two|') ;;
+        *)
+            echo "FAIL: fg writes the command before the job continues (${dialect:-native}, got '$fg_order')"
+            status=1
+            ;;
+    esac
+done
 
 exit $status

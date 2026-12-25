@@ -30,6 +30,7 @@
 #define CJSH_CORE_SRC_EXPANSION_PARAMETER_EXPANSION_EVALUATOR_H
 
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <optional>
 #include <string>
@@ -56,9 +57,16 @@ class ParameterExpansionEvaluator {
                                 IndirectReader indirect_reader = nullptr,
                                 PatternEndpoints pattern_endpoints = nullptr,
                                 WordExpander pattern_word_expander = nullptr);
-    std::string expand(const std::string& param_expr, size_t name_end = 1);
+    // NAME_END is the offset after the parameter, or 0 when the caller did not find it.
+    std::string expand(const std::string& param_expr, size_t name_end = 0);
 
    private:
+    enum class CaseChange : std::uint8_t {
+        Lower,
+        Upper,
+        Toggle
+    };
+
     VariableReader read_variable;
     VariableWriter write_variable;
     VariableChecker is_variable_set;
@@ -78,8 +86,8 @@ class ParameterExpansionEvaluator {
                                      bool longest);
     std::string pattern_substitute(const std::string& value, const std::string& replacement_expr,
                                    bool global);
-    std::string case_convert(const std::string& value, const std::string& pattern, bool uppercase,
-                             bool all_chars);
+    std::string case_convert(const std::string& value, const std::string& pattern,
+                             CaseChange change, bool all_chars);
     bool try_evaluate_substring(const std::string& param_expr, size_t colon_pos,
                                 std::string& result);
 };

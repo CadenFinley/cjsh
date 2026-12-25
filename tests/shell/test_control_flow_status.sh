@@ -136,11 +136,16 @@ SOURCE
         check 'builtin wrapper preserves break' \
             'for i in 1 2; do builtin break; echo bad; done; printf after' 0 after
     fi
+    if [ "$dialect" = native ]; then
+        outside_loop='only meaningful in a'
+    else
+        outside_loop=
+    fi
     check 'loop scope ends before trailing commands' \
-        'for i in 1; do :; done; break' 1 '' 'break outside loop'
+        'for i in 1; do :; done; break; printf after' 0 after "$outside_loop"
     check 'loop scope ends between script lines' \
         'for i in 1; do :; done
-continue' 1 '' 'continue outside loop'
+continue; printf after' 0 after "$outside_loop"
     check 'break in a while condition' 'while break; do echo bad; done; printf after' 0 after
     check 'break stops case fall-through' \
         'for i in 1 2; do case x in x) break ;& *) echo bad ;; esac; echo bad; done; printf after' 0 after
@@ -148,7 +153,7 @@ continue' 1 '' 'continue outside loop'
         'CJSH_BREAK_LEVEL=7; CJSH_CONTINUE_LEVEL=7; CJSH_RETURN_CODE=7; for i in 1 2; do /bin/sh -c "exit 255"; printf "%s" "$i"; done' \
         0 12
     check 'subshell break stays in the child' \
-        'for i in 1 2; do (break); printf "%s" "$i"; done' 0 12
+        'for i in 1 2; do (break); printf "%s" "$i"; done' 0 12 "$outside_loop"
     check 'signal trap return can unwind its function' \
         'f() { trap '\''return 7'\'' USR1; kill -USR1 $$; echo bad; }; f; printf "%s" "$?"; trap - USR1' 0 7
 

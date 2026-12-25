@@ -85,8 +85,12 @@ def run_interactive_suite(binary: str, home: Path) -> tuple[int, int]:
     cgen.write_text("#!/bin/sh\nprintf 'cgen_%s_%s_%s\\n' \"$1\" \"$2\" \"$3\"\n")
     cgen.chmod(0o755)
 
+    host_file = home / "hosts"
+    host_file.write_text("10.0.0.1 onlyhost.example # comment\n")
+
     rc_lines = [
         "PS1='RLMARK> '",
+        f"HOSTFILE='{host_file}'",
         "w_insert() {",
         '  READLINE_LINE="echo ${READLINE_LINE:0:READLINE_POINT}INSERTED${READLINE_LINE:READLINE_POINT}_M${READLINE_MARK}"',
         "  READLINE_POINT=0x7fffffff",
@@ -247,6 +251,11 @@ def run_interactive_suite(binary: str, home: Path) -> tuple[int, int]:
 
         # 11. Programmable completion -o filenames appends trailing '/' on directories without space.
         send_keys_and_wait(b"mydcmd su\tfile\r", b"D:subd/file", "complete -o filenames")
+
+        # The option hostcomplete completes a host name after @.
+        send_keys_and_wait(b"echo H:me@only\t\r", b"H:me@onlyhost.example", "hostcomplete")
+        session.run_command(b"shopt -u hostcomplete")
+        send_keys_and_wait(b"echo H:me@only\t:\r", b"H:me@only:", "hostcomplete off")
 
         # 12. Dynamic completion retry on exit status 124.
         send_keys_and_wait(b"myretry rel\t\r", b"R:reloaded_ok", "complete status 124 retry")

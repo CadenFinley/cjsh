@@ -119,8 +119,7 @@ std::string VariableExpander::resolve_parameter_value(const std::string& var_nam
     }
 
     std::string special_value = parameter_utils::get_special_parameter_value(var_name, shell);
-    if (!special_value.empty() || var_name == "-" ||
-        parameter_utils::is_named_special_parameter_name(var_name)) {
+    if (!special_value.empty() || parameter_utils::is_named_special_parameter_name(var_name)) {
         return special_value;
     }
 
@@ -267,7 +266,7 @@ void VariableExpander::expand_env_vars(std::string& arg, const PromptLiterals* l
                         };
                         value = shell->get_interpreter()->expand_parameter_expression(
                             param_expr,
-                            [&](const std::string& word) { return expand(word, pattern); }, 1,
+                            [&](const std::string& word) { return expand(word, pattern); }, 0,
                             [&](const std::string& word) { return expand(word, true); });
                     } else {
                         value = get_variable_value(param_expr);

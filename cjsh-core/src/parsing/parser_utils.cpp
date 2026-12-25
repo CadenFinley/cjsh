@@ -508,90 +508,6 @@ bool parser_find_matching_parameter_expansion_end(std::string_view text, size_t 
     return false;
 }
 
-bool parser_find_matching_command_substitution_end(const std::string& text, size_t start_index,
-                                                   size_t& end_out) {
-    if (start_index == 0 || start_index > text.size()) {
-        return false;
-    }
-
-    int depth = 1;
-    utils::QuoteState quote_state;
-    struct CaseState {
-        int depth;
-        int phase;
-    };
-    std::vector<CaseState> cases;
-    bool command_start = true;
-
-    for (size_t i = start_index; i < text.size(); ++i) {
-        char ch = text[i];
-
-        if (quote_state.consume_forward(ch) == utils::QuoteAdvanceResult::Continue) {
-            continue;
-        }
-
-        if (quote_state.inside_quotes()) {
-            continue;
-        }
-
-        if (std::isalpha(static_cast<unsigned char>(ch)) || ch == '_') {
-            size_t end = i + 1;
-            while (end < text.size() &&
-                   (std::isalnum(static_cast<unsigned char>(text[end])) || text[end] == '_')) {
-                ++end;
-            }
-            const std::string word = text.substr(i, end - i);
-            if (command_start && word == "case") {
-                cases.push_back({depth, 0});
-            } else if (!cases.empty() && cases.back().depth == depth) {
-                if (cases.back().phase == 0 && word == "in") {
-                    cases.back().phase = 1;
-                } else if (word == "esac" && (command_start || cases.back().phase == 1)) {
-                    cases.pop_back();
-                }
-            }
-            command_start = word == "then" || word == "else" || word == "elif" || word == "do" ||
-                            word == "if" || word == "while" || word == "until";
-            i = end - 1;
-            continue;
-        }
-        if (ch == ';' && i + 1 < text.size() && text[i + 1] == ';' && !cases.empty() &&
-            cases.back().depth == depth) {
-            cases.back().phase = 1;
-            ++i;
-            command_start = true;
-            continue;
-        }
-        if (!cases.empty() && cases.back().depth == depth && cases.back().phase == 1) {
-            if (ch == ')') {
-                cases.back().phase = 2;
-                command_start = true;
-            }
-            continue;
-        }
-        if (ch == ';' || ch == '\n' || ch == '|' || ch == '&') {
-            command_start = true;
-        } else if (!std::isspace(static_cast<unsigned char>(ch)) && ch != '(' && ch != ')') {
-            command_start = false;
-        }
-
-        if (ch == '(') {
-            ++depth;
-            continue;
-        }
-
-        if (ch == ')') {
-            --depth;
-            if (depth == 0) {
-                end_out = i;
-                return true;
-            }
-        }
-    }
-
-    return false;
-}
-
 bool parser_find_balanced_double_parens(std::string_view text, size_t open_pos,
                                         size_t& content_start_out, size_t& content_end_out,
                                         size_t& after_close_out) {
@@ -753,8 +669,21 @@ bool parse_assignment_operand(const std::string& arg, AssignmentOperand& operand
                               bool strip_surrounding_quotes) {
     std::string parsed_name;
     std::string parsed_value;
-    if (parse_assignment(arg, parsed_name, parsed_value, strip_surrounding_quotes)) {
-        operand.name = std::move(parsed_name);
+    // The subscript of name[subscript]=value can contain an equals sign.
+    size_t name_end = 0;
+    if (const size_t open = arg.find('['); open != std::string::npos && open < arg.find('=')) {
+        size_t depth = 0;
+        for (size_t i = open; i < arg.size(); ++i) {
+            depth += arg[i] == '[' ? 1 : 0;
+            if (arg[i] == ']' && --depth == 0) {
+                name_end = i;
+                break;
+            }
+        }
+    }
+    if (parse_assignment(arg.substr(name_end), parsed_name, parsed_value,
+                         strip_surrounding_quotes)) {
+        operand.name = arg.substr(0, name_end) + parsed_name;
         operand.value = std::move(parsed_value);
         operand.has_assignment = true;
         return true;
@@ -778,18 +707,6 @@ std::string normalize_assignment_target(std::string target, bool& append) {
 std::string assignment_target_base_name(const std::string& target) {
     const size_t left_bracket = target.find('[');
     return left_bracket == std::string::npos ? target : target.substr(0, left_bracket);
-}
-
-size_t find_closing_parenthesis_token(const std::vector<std::string>& tokens, size_t open_index) {
-    int depth = 0;
-    for (size_t index = open_index; index < tokens.size(); ++index) {
-        if (tokens[index] == "(") {
-            ++depth;
-        } else if (tokens[index] == ")" && --depth == 0) {
-            return index;
-        }
-    }
-    return std::string::npos;
 }
 
 bool split_on_first_equals(const std::string& value, std::string& left, std::string& right,

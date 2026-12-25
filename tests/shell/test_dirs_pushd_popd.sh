@@ -160,7 +160,7 @@ else
 fi
 
 $CJSH_CMD -c "pushd \"$DIR_ONE\" \"$DIR_TWO\"" >/dev/null 2>&1
-if [ $? -eq 2 ]; then
+if [ $? -eq 1 ]; then
   pass_test "pushd with too many args returns error"
 else
   fail_test "pushd with too many args should return error"
@@ -218,6 +218,51 @@ if [ "$OUT" = "$EXPECTED" ]; then
   pass_test "failed pushd swap keeps stack unchanged"
 else
   fail_test "failed pushd swap should keep stack unchanged (got '$OUT')"
+fi
+
+# pushd and popd print the stack after each change, as Bash and zsh do.
+OUT=$(HOME="$DIR_ONE" $CJSH_CMD -c "cd \"$ROOT_DIR\"; pushd one; pushd \"$DIR_TWO\"; pushd; pushd -n \"$DIR_SPACE\"; popd -n; popd; popd" 2>&1)
+EXPECTED="~ $ROOT_DIR
+$DIR_TWO ~ $ROOT_DIR
+~ $DIR_TWO $ROOT_DIR
+~ $DIR_SPACE $DIR_TWO $ROOT_DIR
+~ $DIR_TWO $ROOT_DIR
+$DIR_TWO $ROOT_DIR
+$ROOT_DIR"
+if [ "$OUT" = "$EXPECTED" ]; then
+  pass_test "pushd and popd print the stack"
+else
+  fail_test "pushd and popd print the stack (got '$OUT')"
+fi
+
+# +N counts from the left and -N from the right. Both start at zero.
+OUT=$($CJSH_CMD -c "cd \"$ROOT_DIR\"; pushd \"$DIR_ONE\" >/dev/null; pushd \"$DIR_TWO\" >/dev/null; pushd +1; pwd; pushd -0; pwd; pushd +0; pushd -n +1; echo \"status:\$?\"; dirs; pwd" 2>&1)
+EXPECTED="$DIR_ONE $ROOT_DIR $DIR_TWO
+$DIR_ONE
+$DIR_TWO $DIR_ONE $ROOT_DIR
+$DIR_TWO
+$DIR_TWO $DIR_ONE $ROOT_DIR
+status:0
+$DIR_TWO $ROOT_DIR $DIR_TWO
+$DIR_TWO"
+if [ "$OUT" = "$EXPECTED" ]; then
+  pass_test "pushd +N and -N turn the stack"
+else
+  fail_test "pushd +N and -N turn the stack (got '$OUT')"
+fi
+
+OUT=$($CJSH_CMD -c "cd \"$ROOT_DIR\"; pushd \"$DIR_ONE\" >/dev/null; pushd \"$DIR_TWO\" >/dev/null; popd -0; popd +1; popd +0 2>/dev/null; echo \"status:\$?\"; pushd +3 2>/dev/null; echo \"status:\$?\"; pushd -z 2>/dev/null; echo \"status:\$?\"; popd -z 2>/dev/null; echo \"status:\$?\"; pushd -n; echo \"status:\$?\"" 2>&1)
+EXPECTED="$DIR_TWO $DIR_ONE
+$DIR_TWO
+status:1
+status:1
+status:2
+status:2
+status:0"
+if [ "$OUT" = "$EXPECTED" ]; then
+  pass_test "popd +N and -N remove one entry and report index errors"
+else
+  fail_test "popd +N and -N remove one entry and report index errors (got '$OUT')"
 fi
 
 echo ""

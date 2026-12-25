@@ -82,7 +82,6 @@ bool parse_assignment_operand(const std::string& arg, AssignmentOperand& operand
                               bool strip_surrounding_quotes = false);
 std::string normalize_assignment_target(std::string target, bool& append);
 std::string assignment_target_base_name(const std::string& target);
-size_t find_closing_parenthesis_token(const std::vector<std::string>& tokens, size_t open_index);
 
 bool split_on_first_equals(const std::string& value, std::string& left, std::string& right,
                            bool require_nonempty_left = true);
@@ -100,8 +99,6 @@ bool parser_is_command_group_brace(const std::string& text, size_t position);
 size_t parser_find_keyword_token(const std::string& text, const std::string& keyword,
                                  size_t search_from = 0);
 size_t parser_find_inline_do_position(const std::string& text, size_t search_from = 0);
-bool parser_find_matching_command_substitution_end(const std::string& text, size_t start_index,
-                                                   size_t& end_out);
 bool parser_find_balanced_double_parens(std::string_view text, size_t open_pos,
                                         size_t& content_start_out, size_t& content_end_out,
                                         size_t& after_close_out);

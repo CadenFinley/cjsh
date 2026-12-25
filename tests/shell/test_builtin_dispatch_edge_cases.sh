@@ -63,12 +63,12 @@ else
     fail_test "builtin missing operand handling (status=$STATUS, out='$OUT')"
 fi
 
-OUT=$("$CJSH_PATH" -c "builtin builtin" 2>&1)
+OUT=$("$CJSH_PATH" -c "builtin builtin echo nested" 2>&1)
 STATUS=$?
-if [ $STATUS -eq 2 ] && echo "$OUT" | grep -q "cannot invoke builtin recursively"; then
-    pass_test "builtin rejects recursive invocation"
+if [ $STATUS -eq 0 ] && [ "$OUT" = nested ]; then
+    pass_test "builtin accepts itself as the command"
 else
-    fail_test "builtin recursion guard (status=$STATUS, out='$OUT')"
+    fail_test "nested builtin (status=$STATUS, out='$OUT')"
 fi
 
 OUT=$("$CJSH_PATH" -c "builtin ls" 2>&1)

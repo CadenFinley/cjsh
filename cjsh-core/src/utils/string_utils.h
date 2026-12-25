@@ -144,8 +144,9 @@ inline std::string trim_ascii_whitespace_copy(const std::string& input) {
     return input.substr(begin, end - begin + 1);
 }
 
-inline std::string trim_trailing_line_endings_copy(std::string input) {
-    while (!input.empty() && (input.back() == '\n' || input.back() == '\r')) {
+// A command substitution removes only the final newlines. A carriage return stays.
+inline std::string trim_trailing_newlines_copy(std::string input) {
+    while (!input.empty() && input.back() == '\n') {
         input.pop_back();
     }
     return input;

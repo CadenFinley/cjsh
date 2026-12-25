@@ -35,7 +35,9 @@
 #include <cstddef>
 #include <functional>
 #include <iostream>
+#include <map>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "error_out.h"
@@ -64,19 +66,22 @@ std::string pad_option_name(const std::string& name) {
 }
 
 void print_option_status(Shell* shell, bool reusable = false) {
+    std::map<std::string_view, bool> options{{"posix", config::is_posix_mode()}};
     for (const auto& opt : get_shell_option_descriptors()) {
         if (opt.shopt || (config::is_posix_mode() && (opt.option == ShellOption::BraceExpand ||
                                                       opt.option == ShellOption::HistExpand ||
                                                       opt.option == ShellOption::Errtrace))) {
             continue;
         }
+        options.emplace(opt.name, shell->get_shell_option(opt.option));
+    }
+    for (const auto& [name, enabled] : options) {
         if (reusable) {
-            std::cout << "set " << (shell->get_shell_option(opt.option) ? "-o " : "+o ") << opt.name
+            std::cout << "set " << (enabled ? "-o " : "+o ") << name << '\n';
+        } else {
+            std::cout << pad_option_name(std::string(name)) << '\t' << (enabled ? "on" : "off")
                       << '\n';
-            continue;
         }
-        std::cout << pad_option_name(opt.name) << '\t'
-                  << (shell->get_shell_option(opt.option) ? "on" : "off") << '\n';
     }
     if (config::shell_dialect() == config::ShellDialect::Cjsh) {
         if (reusable) {
@@ -143,6 +148,11 @@ bool handle_named_option(const std::string& raw_option, bool enable, Shell* shel
         return false;
     }
 
+    if (normalized_key == "posix") {
+        changes.emplace_back([enable] { config::set_posix_mode(enable); });
+        return true;
+    }
+
     auto option = parse_shell_option(normalized_key);
     if (option.has_value()) {
         changes.emplace_back([shell, option, enable] { shell->set_shell_option(*option, enable); });
@@ -185,7 +195,8 @@ bool handle_long_errexit_severity(const std::vector<std::string>& args, size_t& 
 
 int report_invalid_option(const std::string& context) {
     print_error({ErrorType::INVALID_ARGUMENT, "set", "option '" + context + "' not supported", {}});
-    return config::is_bash_mode() ? 2 : 1;
+    // An invalid option is a usage error in Bash and dash. Native mode keeps status 1.
+    return config::is_bash_mode() || config::is_posix_mode() ? 2 : 1;
 }
 
 bool option_is_non_posix(ShellOption option) {
@@ -242,25 +253,41 @@ int set_command(const std::vector<std::string>& args, Shell* shell) {
             if (!cjsh_env::is_valid_env_name(name)) {
                 continue;
             }
+            if (manager.is_nameref(name)) {
+                // The list shows the name that a reference holds, as in Bash.
+                if (const std::string target = manager.get_nameref_target(name); !target.empty()) {
+                    std::cout << name << '=' << cjsh_env::quote_reusable_value(target) << '\n';
+                }
+                continue;
+            }
             if (!config::is_posix_mode() &&
                 (manager.is_indexed_array(name) || manager.is_associative_array(name))) {
-                const auto entries = manager.get_array_entries(name);
-                std::cout << name << "=(";
-                for (size_t idx = 0; idx < entries.size(); ++idx) {
-                    if (idx > 0) {
-                        std::cout << ' ';
-                    }
-                    std::cout << '[' << entries[idx].first
-                              << "]=" << cjsh_env::quote_shell_value(entries[idx].second);
-                }
-                std::cout << ")\n";
+                std::cout << name << '='
+                          << cjsh_env::format_array_assignment(manager.get_array_entries(name),
+                                                               manager.is_associative_array(name))
+                          << '\n';
                 continue;
             }
             if (!manager.variable_is_set(name)) {
                 continue;
             }
-            std::cout << name << '='
-                      << cjsh_env::quote_shell_value(manager.get_variable_value(name)) << '\n';
+            const std::string value = manager.get_variable_value(name);
+            std::cout << name << '=';
+            if (config::is_posix_mode()) {
+                std::cout << cjsh_env::quote_shell_value(value);
+            } else if (!value.empty()) {
+                std::cout << cjsh_env::quote_reusable_value(value);
+            }
+            std::cout << '\n';
+        }
+        if (config::is_bash_mode()) {
+            auto functions = shell->get_interpreter()->get_function_names();
+            std::sort(functions.begin(), functions.end());
+            for (const auto& name : functions) {
+                std::cout << shell->get_interpreter()->get_function_definition_text(name).value_or(
+                                 name)
+                          << '\n';
+            }
         }
         return 0;
     }
@@ -421,26 +448,36 @@ int shift_command(const std::vector<std::string>& args, Shell* shell) {
                      "shift",
                      "too many arguments",
                      {"Usage: shift [--] [N]"}});
-        return 2;
+        if (config::is_posix_mode()) {
+            return 2;
+        }
+        shell->get_interpreter()->drop_line();
+        return 1;
     }
 
     int shift_count = 1;
+    const bool report_range =
+        !config::is_bash_mode() || shell->get_shell_option(ShellOption::ShiftVerbose);
 
     if (args.size() > first) {
         if (!numeric_utils::parse_int_strict(args[first], shift_count)) {
             print_error(
                 {ErrorType::INVALID_ARGUMENT, "shift", "invalid shift count: " + args[first], {}});
-            return 1;
+            return 2;
         }
         if (shift_count < 0) {
-            print_error({ErrorType::INVALID_ARGUMENT, "shift", "negative shift count", {}});
+            if (report_range) {
+                print_error({ErrorType::INVALID_ARGUMENT, "shift", "negative shift count", {}});
+            }
             return 1;
         }
     }
 
     size_t param_count = flags::get_positional_parameter_count();
     if (shift_count > static_cast<int>(param_count)) {
-        print_error({ErrorType::INVALID_ARGUMENT, "shift", "shift count out of range", {}});
+        if (report_range) {
+            print_error({ErrorType::INVALID_ARGUMENT, "shift", "shift count out of range", {}});
+        }
         return 1;
     }
 

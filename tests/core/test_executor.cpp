@@ -68,8 +68,7 @@ int main() {
               !cjsh_env::shell_variable_is_set("PIPESTATUS"),
           "publishing a status without an executor clears stale PIPESTATUS");
     pipeline_status_utils::apply_execution_status_env(0, &executor);
-    check(cjsh_env::get_shell_variable_value("PIPESTATUS") == "0",
-          "a new executor publishes its initial success status");
+    check(!cjsh_env::shell_variable_is_set("PIPESTATUS"), "a new executor has no pipeline status");
     executor.set_last_single_pipeline_status(1);
     pipeline_status_utils::apply_execution_status_env(1, &executor);
     check(cjsh_env::get_shell_variable_value("PIPESTATUS") == "1",

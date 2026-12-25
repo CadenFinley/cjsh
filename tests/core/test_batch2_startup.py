@@ -168,7 +168,7 @@ shadow() { declare value=shadow; printf '%s\\n' "$value"; }
 caller() { local value=local; show; shadow; printf '%s\\n' "$value"; }
 caller
 printf '%s\\n' "$value"
-""", "declare value='local'\nshadow\nlocal\nglobal\n"),
+""", 'declare -- value="local"\nshadow\nlocal\nglobal\n'),
         )
         script = self.home / "variable-scope.sh"
         for name, command, expected in cases:

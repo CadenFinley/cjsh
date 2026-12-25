@@ -54,6 +54,8 @@ class JobManager {
 
     void remove_job(int job_id);
     void remove_finished_job(int job_id);
+    // The state of a job as `jobs` and the notices show it.
+    static std::string job_state_text(const JobControlJob& job);
 
     std::shared_ptr<JobControlJob> get_job(int job_id);
 
@@ -89,7 +91,6 @@ class JobManager {
    private:
     JobManager() = default;
     std::unordered_map<int, std::shared_ptr<JobControlJob>> jobs;
-    int next_job_id = 1;
     int current_job = -1;
     int previous_job = -1;
     pid_t last_background_pid = -1;
@@ -111,6 +112,11 @@ std::optional<ResolvedJob> resolve_control_job_target(const std::vector<std::str
                                                       JobManager& job_manager);
 
 pid_t wait_for_child_event(pid_t target, int* status, int options);
+
+// The wait builtin must wait longer while a CHLD action is pending. As in dash, POSIX mode
+// stops wait and sets the signal. As in Bash, the other dialects run the action and continue.
+// A true result means that wait stops.
+bool child_trap_stops_wait(int* trapped_signal);
 
 // With trapped_signal, a trapped signal ends the wait: it returns no value and sets the signal.
 std::optional<int> wait_for_job(const std::shared_ptr<JobControlJob>& job, JobManager& job_manager,

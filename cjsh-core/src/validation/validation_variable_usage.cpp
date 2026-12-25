@@ -598,7 +598,8 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
 
         const bool has_dollar = line_without_comments.find('$') != std::string::npos;
         const bool has_arith =
-            include_usage && line_without_comments.find("((") != std::string::npos;
+            include_usage && (line_without_comments.find("((") != std::string::npos ||
+                              line_without_comments.find("$[") != std::string::npos);
         if (!has_dollar && !has_arith) {
             continue;
         }
@@ -610,13 +611,19 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
         std::vector<size_t> arithmetic_ends;
         if (has_arith) {
             arithmetic_ends.assign(line_without_comments.size() + 1, 0);
+            const auto is_bracket = [&](const syntax::Region& region) {
+                return line_without_comments[region.span.end - 1] == ']';
+            };
+            const auto arithmetic_opening = [&](const syntax::Region& region) -> size_t {
+                return line_without_comments[region.span.begin] == '$' && !is_bracket(region) ? 3
+                                                                                              : 2;
+            };
             for (const syntax::Region& region : quotes.scan().regions) {
                 if (region.kind != syntax::RegionKind::Arithmetic || !region.closed ||
                     region.span.begin >= arithmetic_ends.size()) {
                     continue;
                 }
-                const size_t opening = line_without_comments[region.span.begin] == '$' ? 3 : 2;
-                if (region.span.end < region.span.begin + opening + 2) {
+                if (region.span.end < region.span.begin + arithmetic_opening(region) + 2) {
                     continue;
                 }
                 arithmetic_ends[region.span.begin] = region.span.end;
@@ -626,10 +633,10 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
                     arithmetic_ends[region.span.begin] != region.span.end) {
                     continue;
                 }
-                const size_t opening = line_without_comments[region.span.begin] == '$' ? 3 : 2;
-                collect_arithmetic_variables(line_without_comments, region.span.begin + opening,
-                                             region.span.end - 2, display_line, original_line,
-                                             arithmetic_ends, defined_vars, used_vars);
+                collect_arithmetic_variables(
+                    line_without_comments, region.span.begin + arithmetic_opening(region),
+                    region.span.end - (is_bracket(region) ? 1 : 2), display_line, original_line,
+                    arithmetic_ends, defined_vars, used_vars);
             }
         }
         if (!has_dollar) {

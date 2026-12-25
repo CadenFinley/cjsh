@@ -35,9 +35,11 @@
 #include <cstring>
 #include <iostream>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
+#include "builtin.h"
 #include "builtin_help.h"
 #include "builtin_option_parser.h"
 #include "cjsh_filesystem.h"
@@ -51,32 +53,40 @@ inline bool same_inode(const struct stat& st1, const struct stat& st2) {
     return st1.st_ino == st2.st_ino && st1.st_dev == st2.st_dev;
 }
 
-char* logical_getcwd() {
-    static thread_local std::string cached_pwd;
-    if (!cjsh_env::shell_variable_is_set("PWD")) {
-        return nullptr;
-    }
-    cached_pwd = cjsh_env::get_shell_variable_value("PWD");
-    const char* wd = cached_pwd.c_str();
-
-    if (wd[0] != '/') {
-        return nullptr;
+// A logical path is absolute, has no dot components, and names the current directory.
+bool names_current_directory(const std::string& path) {
+    if (path.empty() || path[0] != '/') {
+        return false;
     }
 
-    const char* p = wd;
+    const char* p = path.c_str();
     while ((p = std::strstr(p, "/."))) {
         if (!p[2] || p[2] == '/' || (p[2] == '.' && (!p[3] || p[3] == '/'))) {
-            return nullptr;
+            return false;
         }
         p++;
     }
 
     struct stat st1, st2;
-    if (stat(wd, &st1) == 0 && stat(".", &st2) == 0 && same_inode(st1, st2)) {
-        return const_cast<char*>(wd);
-    }
+    return stat(path.c_str(), &st1) == 0 && stat(".", &st2) == 0 && same_inode(st1, st2);
+}
 
-    return nullptr;
+// The directory that cd keeps comes first, as in Bash and dash. An assignment to PWD
+// does not change the answer.
+std::optional<std::string> logical_getcwd() {
+    if (shell != nullptr && shell->get_builtins() != nullptr) {
+        std::string tracked = shell->get_builtins()->get_current_directory();
+        if (names_current_directory(tracked)) {
+            return tracked;
+        }
+    }
+    if (cjsh_env::shell_variable_is_set("PWD")) {
+        std::string pwd = cjsh_env::get_shell_variable_value("PWD");
+        if (names_current_directory(pwd)) {
+            return pwd;
+        }
+    }
+    return std::nullopt;
 }
 
 }  // namespace
@@ -99,7 +109,7 @@ int pwd_command(const std::vector<std::string>& args) {
         args, start_index, "pwd", [](char option) { return option == 'L' || option == 'P'; },
         [](char) { return false; }, parsed_options, true, true);
     if (!options_ok) {
-        return 1;
+        return 2;
     }
 
     for (const auto& option : parsed_options) {
@@ -127,7 +137,7 @@ int pwd_command(const std::vector<std::string>& args) {
                          "pwd",
                          "invalid option -- '" + arg + "'",
                          {"Try 'pwd --help' for more information."}});
-            return 1;
+            return 2;
         } else {
             print_error({ErrorType::INVALID_ARGUMENT,
                          ErrorSeverity::WARNING,
@@ -138,9 +148,8 @@ int pwd_command(const std::vector<std::string>& args) {
     }
 
     if (logical) {
-        char* wd = logical_getcwd();
-        if (wd) {
-            std::cout << wd << '\n';
+        if (const auto wd = logical_getcwd()) {
+            std::cout << *wd << '\n';
             (void)std::cout.flush();
             return 0;
         }

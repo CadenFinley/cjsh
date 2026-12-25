@@ -150,6 +150,181 @@ else
     fail_test "trap --help returned '$OUT'"
 fi
 
+for dialect in "" "--posix" "--dialect bash"; do
+    label=${dialect:-native}
+    # shellcheck disable=SC2086
+    OUT=$("$CJSH_PATH" --no-config $dialect -c 'trap "echo trapped \$?" USR1; sh -c "kill -s USR1 $$; sleep 0.3; echo child; exit 3"; echo "after $?"' 2>&1)
+    if [ "$OUT" = "child
+trapped 3
+after 3" ]; then
+        pass_test "a trap action waits for the foreground command ($label)"
+    else
+        fail_test "a trap action waits for the foreground command ($label, got '$OUT')"
+    fi
+
+    # shellcheck disable=SC2086
+    OUT=$("$CJSH_PATH" --no-config $dialect -c 'trap "echo trapped \$?" USR1; sh -c "kill -s USR1 $$; exit 2" | cat; x=$(kill -s USR1 $$; exit 4); echo "after $?"' 2>&1)
+    if [ "$OUT" = "trapped 0
+trapped 4
+after 4" ]; then
+        pass_test "a trap action sees the status of the complete command ($label)"
+    else
+        fail_test "a trap action sees the status of the complete command ($label, got '$OUT')"
+    fi
+
+    # shellcheck disable=SC2086
+    OUT=$("$CJSH_PATH" --no-config $dialect -c 'trap "test \$? -gt 128 && echo above" USR1; (sleep 0.3; kill -s USR1 $$) & wait; test $? -gt 128 && echo after' 2>&1)
+    if [ "$OUT" = "above
+after" ]; then
+        pass_test "wait returns before the trap action ($label)"
+    else
+        fail_test "wait returns before the trap action ($label, got '$OUT')"
+    fi
+
+    # shellcheck disable=SC2086
+    OUT=$("$CJSH_PATH" --no-config $dialect -c 'trap "(exit 1); return" USR1; f() { (kill -s USR1 $$; exit 2); echo not-reached; }; f; echo "status $?"' 2>&1)
+    if [ "$OUT" = "status 2" ]; then
+        pass_test "return in a trap action uses the status from before the action ($label)"
+    else
+        fail_test "return in a trap action uses the status from before the action ($label, got '$OUT')"
+    fi
+
+    # The trap of another signal runs inside a trap action, as in dash, Bash, ksh, and zsh.
+    # shellcheck disable=SC2086
+    OUT=$("$CJSH_PATH" --no-config $dialect -c '
+        trap "(exit 7); kill -USR2 \$\$; echo \"outer \$?\"" USR1
+        trap "echo \"inner \$?\"; false" USR2
+        kill -USR1 $$; echo "after $?"
+        trap "sh -c \"kill -USR2 \$\$\"; echo external" USR1
+        kill -USR1 $$
+        trap "kill -USR2 \$\$; echo not-reached" USR1; trap "exit 4" USR2; trap "echo \"exit \$?\"" EXIT
+        kill -USR1 $$; echo not-reached' 2>&1)
+    if [ "$OUT" = "inner 0
+outer 0
+after 0
+inner 0
+external
+exit 4" ]; then
+        pass_test "the trap of another signal runs inside a trap action ($label)"
+    else
+        fail_test "the trap of another signal runs inside a trap action ($label, got '$OUT')"
+    fi
+
+    # A signal that arrives in its own action starts that action again, as in dash and Bash.
+    # shellcheck disable=SC2086
+    OUT=$("$CJSH_PATH" --no-config $dialect -c '
+        n=0
+        trap "n=\$((n+1)); if [ \$n -lt 4 ]; then kill -USR1 \$\$; fi; echo \"leave \$n\"" USR1
+        kill -USR1 $$; echo "after $n"
+        trap "kill -WINCH \$\$; echo winch" WINCH; kill -WINCH $$; echo end' 2>&1)
+    if [ "$OUT" = "leave 4
+leave 4
+leave 4
+leave 4
+after 4
+winch
+end" ]; then
+        pass_test "a signal starts its own action again, but not WINCH ($label)"
+    else
+        fail_test "a signal starts its own action again, but not WINCH ($label, got '$OUT')"
+    fi
+
+    # dash and Bash crash here. cjsh stops the script with an error.
+    status=0
+    # shellcheck disable=SC2086
+    OUT=$("$CJSH_PATH" --no-config $dialect -c '
+        trap "echo exit-trap" EXIT
+        trap "kill -USR1 \$\$; echo not-reached" USR1; kill -USR1 $$; echo not-reached' 2>&1) ||
+        status=$?
+    if [ "$status" -eq 1 ] && [ "$OUT" = "cjsh: runtime error: trap: maximum nesting depth exceeded
+exit-trap" ]; then
+        pass_test "trap actions that nest without end stop the script ($label)"
+    else
+        fail_test "trap actions that nest without end stop the script ($label, got $status '$OUT')"
+    fi
+
+    # shellcheck disable=SC2086
+    OUT=$("$CJSH_PATH" --no-config $dialect -c '
+        for name in HUP INT QUIT ALRM TERM; do trap "echo $name" $name; done
+        (kill -TERM $$; kill -ALRM $$; kill -QUIT $$; kill -INT $$; kill -HUP $$); echo done' 2>&1)
+    if [ "$OUT" = "HUP
+INT
+QUIT
+ALRM
+TERM
+done" ]; then
+        pass_test "pending trap actions run in signal number order ($label)"
+    else
+        fail_test "pending trap actions run in signal number order ($label, got '$OUT')"
+    fi
+
+    # shellcheck disable=SC2086
+    OUT=$("$CJSH_PATH" --no-config $dialect -c '
+        trap "echo \"chld \$?\"" CHLD; (exit 5); echo "s=$?"
+        n=0; trap "n=\$((n+1))" CHLD; (exit 0); (exit 0); x=$( (exit 0) ); trap - CHLD; (exit 0)
+        echo "n=$n"
+        trap "echo chld; (exit 9)" CHLD; (exit 4); echo "s=$?"
+        trap "echo chld; kill -USR1 \$\$" CHLD; trap "echo usr1" USR1; (exit 0); echo done
+        trap "echo chld; exit 6" CHLD; (exit 0); echo not-reached' 2>&1) && status=0 || status=$?
+    if [ "$status" -eq 6 ] && [ "$OUT" = "chld 5
+s=5
+n=3
+chld
+s=4
+chld
+usr1
+done
+chld" ]; then
+        pass_test "the CHLD action runs after a child process ends ($label)"
+    else
+        fail_test "the CHLD action runs after a child process ends ($label, got $status '$OUT')"
+    fi
+
+    # The shell keeps its SIGCHLD handler, so it can still wait for child processes.
+    # shellcheck disable=SC2086
+    OUT=$("$CJSH_PATH" --no-config $dialect -c '
+        trap "" CHLD; (exit 3); echo "s=$?"; (exit 4) & wait $!; echo "w=$?"
+        x=$(/bin/echo text); echo "$x"; /bin/echo a | /bin/cat
+        trap - CHLD; (exit 2); echo "s=$?"; (exit 7) & wait $!; echo "w=$?"' 2>&1)
+    if [ "$OUT" = "s=3
+w=4
+text
+a
+s=2
+w=7" ]; then
+        pass_test "an ignored CHLD does not stop the wait for child processes ($label)"
+    else
+        fail_test "an ignored CHLD does not stop the wait for child processes ($label, got '$OUT')"
+    fi
+
+    # As in dash, POSIX mode stops wait when it must wait longer. As in Bash, the other
+    # dialects run the action and continue.
+    # shellcheck disable=SC2086
+    OUT=$("$CJSH_PATH" --no-config $dialect -c '
+        stopped=$((128 + $(kill -l CHLD)))
+        trap "echo chld" CHLD
+        (exit 3) & wait $!; echo "w=$?"
+        sleep 0.2 >/dev/null 2>&1 & sleep 0.7 >/dev/null 2>&1 & wait
+        [ "$?" -eq "$stopped" ] && echo stopped || echo complete' 2>&1)
+    if [ "$dialect" = "--posix" ]; then
+        expected="chld
+w=3
+chld
+stopped"
+    else
+        expected="chld
+w=3
+chld
+chld
+complete"
+    fi
+    if [ "$OUT" = "$expected" ]; then
+        pass_test "wait and the CHLD action ($label)"
+    else
+        fail_test "wait and the CHLD action ($label, got '$OUT')"
+    fi
+done
+
 while IFS='|' read -r script expected_status diagnostic; do
     status=0
     OUT=$("$CJSH_PATH" --no-config -c "$script" 2>&1) || status=$?

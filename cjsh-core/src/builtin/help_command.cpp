@@ -279,6 +279,9 @@ int help_command(const std::vector<std::string>& args, Built_ins* builtins) {
     size_t start = 1;
     if (start < args.size() && args[start] == "--") {
         ++start;
+    } else if (start < args.size() && args[start].size() > 1 && args[start][0] == '-') {
+        print_error({ErrorType::INVALID_ARGUMENT, "help", "invalid option: " + args[start], {}});
+        return 2;
     }
     if (start >= args.size()) {
         return help_command();

@@ -269,11 +269,13 @@ for dialect in "" --posix; do
 done
 native_tilde_slash=$("$CJSH_PATH" --no-config -c 'printf "%s\n" ~\/abc')
 posix_tilde_slash=$("$CJSH_PATH" --no-config --posix -c 'printf "%s\n" ~\/abc')
-if [ "$native_tilde_slash" = "$HOME/abc" ] && [ "$posix_tilde_slash" = "~/abc" ]; then
+bash_tilde_slash=$("$CJSH_PATH" --no-config --dialect bash -c 'printf "%s\n" ~\/abc')
+if [ "$native_tilde_slash" = "$HOME/abc" ] && [ "$posix_tilde_slash" = "~/abc" ] &&
+    [ "$bash_tilde_slash" = "~/abc" ]; then
     PASSED=$((PASSED + 1))
 else
-    printf 'FAIL: native and POSIX escaped slash tilde prefixes (native=<%s>, POSIX=<%s>)\n' \
-        "$native_tilde_slash" "$posix_tilde_slash"
+    printf 'FAIL: escaped slash tilde prefixes (native=<%s>, POSIX=<%s>, bash=<%s>)\n' \
+        "$native_tilde_slash" "$posix_tilde_slash" "$bash_tilde_slash"
     FAILED=$((FAILED + 1))
 fi
 cat > "$work/parameter-continuation.sh" <<'EOF'
@@ -470,12 +472,13 @@ else
     FAILED=$((FAILED + 1))
 fi
 
-actual=$("$CJSH_PATH" --no-config -c 'printf hi | x=1' 2>&1)
-status=$?
-if [ "$status" -eq 127 ] && printf '%s' "$actual" | grep -Fq 'cjsh: line 1: x=1: command not found'; then
+# An assignment is a valid pipeline stage (POSIX, bash 5.3, dash, zsh).
+actual=$("$CJSH_PATH" --no-config -c 'printf hi | x=1; echo "$? [$x]"; x=$(exit 3) | cat; echo "${PIPESTATUS[*]}"' 2>&1)
+if [ "$actual" = "0 []
+3 0" ]; then
     PASSED=$((PASSED + 1))
 else
-    printf 'FAIL: assignment-only pipeline stage returned %s: <%s>\n' "$status" "$actual"
+    printf 'FAIL: assignment-only pipeline stage: <%s>\n' "$actual"
     FAILED=$((FAILED + 1))
 fi
 
@@ -737,29 +740,33 @@ for mode in command file stdin; do
     fi
 done
 
-# POSIX syntax errors in a sourced file or eval return to their callers only when
-# the parser found a missing redirection target. Incomplete compounds stay fatal.
+# A syntax error in a sourced file or in eval ends a POSIX shell, as in dash and
+# bash --posix. The command prefix removes the exit.
 printf 'echo >\n' > "$work/redirection-error.sh"
 actual=$("$CJSH_PATH" --no-config --posix -c ". '$work/redirection-error.sh'; echo source-status=\$?" 2>/dev/null)
-if [ "$actual" = "source-status=2" ]; then
+status=$?
+if [ -z "$actual" ] && [ "$status" -eq 2 ]; then
     PASSED=$((PASSED + 1))
 else
-    printf 'FAIL: a POSIX source redirection error returns to its caller: <%s>\n' "$actual"
+    printf 'FAIL: a POSIX source redirection error ends the shell (status=%s, output=<%s>)\n' \
+        "$status" "$actual"
     FAILED=$((FAILED + 1))
 fi
 actual=$("$CJSH_PATH" --no-config --posix -c "eval 'echo >'; echo eval-status=\$?" 2>/dev/null)
-if [ "$actual" = "eval-status=2" ]; then
+status=$?
+if [ -z "$actual" ] && [ "$status" -eq 2 ]; then
     PASSED=$((PASSED + 1))
 else
-    printf 'FAIL: a POSIX eval redirection error returns to its caller: <%s>\n' "$actual"
+    printf 'FAIL: a POSIX eval redirection error ends the shell (status=%s, output=<%s>)\n' \
+        "$status" "$actual"
     FAILED=$((FAILED + 1))
 fi
-actual=$("$CJSH_PATH" --no-config --posix -c "eval \"eval 'echo >'; echo nested-after\"; echo caller-after" 2>/dev/null)
-if [ "$actual" = "nested-after
-caller-after" ]; then
+actual=$("$CJSH_PATH" --no-config --posix -c "command eval \"eval 'echo >'; echo nested-after=\\\$?\"; echo caller-after=\$?" 2>/dev/null)
+if [ "$actual" = "nested-after=2
+caller-after=0" ]; then
     PASSED=$((PASSED + 1))
 else
-    printf 'FAIL: nested POSIX eval redirection errors return to callers: <%s>\n' "$actual"
+    printf 'FAIL: the command prefix keeps a POSIX shell after a nested eval error: <%s>\n' "$actual"
     FAILED=$((FAILED + 1))
 fi
 printf 'if\n' > "$work/incomplete-if.sh"
@@ -1232,7 +1239,24 @@ check "|| split by line continuations" "1" 'false\
 \
 echo 1' "command file stdin"
 
-check_tree "chained and recursive native aliases" 'chain=127
+check_tree "an EXIT trap runs in each subshell environment" 'a
+b
+c
+d
+e
+f
+inner' '{ trap "echo a" EXIT; } & wait $!; trap "echo b" EXIT & wait $!; x=$(trap "echo c" EXIT); echo "$x"
+trap "echo d" EXIT | cat; echo x | trap "echo e" EXIT; trap "echo f" EXIT >/dev/null & wait $!
+trap "(trap \"echo inner\" EXIT)" EXIT'
+
+check_tree "a command substitution reports the signal that ended it" '143:
+129:' 'x=$(sh -c "kill -s TERM \$PPID"; echo no); echo "$?:$x"
+x=$( (sh -c "kill -s HUP \$PPID"; echo no) ); echo "$?:$x"'
+
+# An alias value can start with another alias, as in each reference shell. An alias does not
+# apply in its own value.
+check_tree "chained and recursive native aliases" 'one
+chain=0
 two
 status=127' 'alias a=b b="echo one"; a 2>/dev/null; printf "chain=%s\n" "$?"
 alias echo="echo two"; echo
@@ -1395,7 +1419,7 @@ printf literal > "$work/$procsub_literal"
 for command in \
     "cat '$procsub_literal' <(printf x)" \
     "VALUE=1 cat '$procsub_literal' <(printf x)" \
-    "time cat '$procsub_literal' <(printf x) 2>/dev/null"; do
+    "TIMEFORMAT=; time cat '$procsub_literal' <(printf x)"; do
     actual=$("$CJSH_PATH" --no-config -c "cd '$work'; $command" 2>&1)
     if [ "$actual" = literalx ]; then
         PASSED=$((PASSED + 1))
@@ -1453,6 +1477,8 @@ if false; then
 fi
 echo empty' native
 check_tree "eval returns 2 after a syntax error" "status=2" "eval 'echo >' 2>/dev/null
+echo status=\$?" native
+check_tree "command eval returns 2 after a syntax error" "status=2" "command eval 'echo >' 2>/dev/null
 echo status=\$?"
 
 # A redirection target expands its tilde prefix, and &>> appends both outputs.
@@ -1636,22 +1662,18 @@ else
     FAILED=$((FAILED + 1))
 fi
 
-check_timed_tree "empty time keywords" "" 'time; time -p' none native
-check_timed_tree "negated empty time status" "1" '! time; echo $?' default native
-check_timed_tree "empty time followed by negation" "literal !" 'time !' default native
-check_timed_tree "empty POSIX time followed by negation" "literal !" 'time -p !' posix native
-check_timed_tree "timed command status" "1" 'time -p false; echo $?' posix "native posix"
-check_timed_tree "negated timed command status" "0" '! time -p false; echo $?' posix "native posix"
-check_timed_tree "default timed command status" "1" 'time false; echo $?' default "native posix"
+# In POSIX mode, time is a utility. The other dialects have the keyword, and
+# test_time_keyword.sh has its checks.
+check_timed_tree "timed command status" "1" 'time -p false; echo $?' posix posix
+check_timed_tree "negated timed command status" "0" '! time -p false; echo $?' posix posix
+check_timed_tree "default timed command status" "1" 'time false; echo $?' default posix
 check_timed_tree "time followed by negation keeps C4 status" "literal !
-127" 'time ! false; echo $?' default "native posix"
+127" 'time ! false; echo $?' default posix
 check_timed_tree "timed pipeline output and status" "hi
-0" 'time -p printf "hi\\n" | cat; echo $?' posix "native posix"
-check_timed_tree "timed pipeline final status" "1" 'time -p true | false; echo $?' posix "native posix"
-check_timed_tree "timed brace group reports unsupported" "cjsh: line 1: time: invalid argument: timed compound commands are not supported
-127" 'time -p { echo hi; }; echo $?' none native
-check_timed_tree "timed subshell reports unsupported" "cjsh: line 1: time: invalid argument: timed compound commands are not supported
-127" 'time -p ( echo hi ); echo $?' none native
+0" 'time -p printf "hi\\n" | cat; echo $?' posix posix
+check_timed_tree "timed pipeline final status" "1" 'time -p true | false; echo $?' posix posix
+check_timed_tree "the time keyword does not run the utility" "T
+1" 'TIMEFORMAT=T; time false; echo $?' none native
 check_missing_let
 check_tree "POSIX coproc reaches restricted-name dispatch" \
     "cjsh: line 1: coproc: invalid argument: 'coproc' is not available in POSIX mode" \
@@ -1712,12 +1734,12 @@ for script in 'set -u; set -o pipefail; set -e; echo $y | cat; echo no' 'set -u;
 done
 
 # C4: for words expand from their parts. An expansion error is reported, and
-# the loop gives the error status of cjsh (2, as in dash).
+# the loop gives status 1 as in bash, or status 2 as in dash in POSIX mode.
 check_tree "for words from word parts" "<a><b><a b><><p><q r><p><q><r>" 'x="a b"; set -- p "q r"; for i in $x "$x" "" "$@" $@; do printf "<%s>" "$i"; done; echo'
 for dialect in "" --posix; do
-    actual=$("$CJSH_PATH" --no-config $dialect -c '( for i in $((1/0)); do :; done ); echo $?' 2>&1 < /dev/null)
-    case $actual in
-        *"Division by zero"*2) PASSED=$((PASSED + 1)) ;;
+    actual=$("$CJSH_PATH" --no-config $dialect -c '( for i in $((1/0)); do :; done ); echo status $?' 2>&1 < /dev/null)
+    case $dialect$actual in
+        "cjsh"*"Division by zero"*"status 1" | --posix*"Division by zero"*"status 2") PASSED=$((PASSED + 1)) ;;
         *)
             printf 'FAIL: an error in a for word (%s): <%s>\n' "${dialect:-native}" "$actual"
             FAILED=$((FAILED + 1))
@@ -1827,6 +1849,22 @@ else
     printf 'FAIL: 40,000 appends take %s times as long as 20,000 (limit 2.5)\n' "$ratio"
     FAILED=$((FAILED + 1))
 fi
+
+# No part of a complete command that has a syntax error runs, as in bash and dash.
+for dialect in "" --posix "--dialect bash"; do
+    printf 'echo first; echo second\necho third; while\necho fourth\n' > "$work/script.sh"
+    actual=$("$CJSH_PATH" --no-config $dialect "$work/script.sh" 2>/dev/null)
+    status=$?
+    expected='first
+second'
+    if [ "$actual" = "$expected" ] && [ "$status" -eq 2 ]; then
+        PASSED=$((PASSED + 1))
+    else
+        printf 'FAIL: the commands before a syntax error (%s): status %s, <%s>\n' \
+            "${dialect:-native}" "$status" "$actual"
+        FAILED=$((FAILED + 1))
+    fi
+done
 
 printf 'CJSH_TEST_COUNTS passed=%s failed=%s skipped=0\n' "$PASSED" "$FAILED"
 [ "$FAILED" -eq 0 ]

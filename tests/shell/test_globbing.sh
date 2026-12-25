@@ -130,13 +130,25 @@ check_glob '*' '<branch>
 <leaf>
 <root.txt>
 <symlink>' 'globs do not append trailing slashes to directories'
-check_glob '**' '<.>
-<branch>
+check_glob '**' '<branch>
 <branch/alpha_dir>
+<branch/alpha_dir/bit.txt>
 <branch/alpha_dir/same>
+<branch/alpha_file>
+<branch/same>
 <leaf>
 <leaf/same>
-<symlink>' 'terminal globstar lists symlinks without visiting their targets again'
+<root.txt>
+<symlink>' 'terminal globstar lists files and symlinks without visiting link targets'
+check_glob 'branch/** symlink/**/' '<branch/>
+<branch/alpha_dir>
+<branch/alpha_dir/bit.txt>
+<branch/alpha_dir/same>
+<branch/alpha_file>
+<branch/same>
+<symlink/>
+<symlink/alpha_dir/>
+<symlink/alpha_dir/same/>' 'globstar after a directory name lists the directory with a slash'
 check_glob '**/same/' '<branch/alpha_dir/same/>
 <leaf/same/>' 'a trailing slash excludes a matching file'
 check_glob '**/*/' '<branch/>
@@ -154,6 +166,62 @@ check_glob 'r*.txt [[:alpha:]]*.txt absent/*' '<root.txt>
 <absent/*>' 'globbing preserves matches with non-ASCII entries and bracket classes'
 
 rm -rf "$GLOB_TMP"
+
+# A range uses code points in each dialect, also when the locale collates B between a and z.
+for dialect in "" --posix "--dialect bash"; do
+    OUT=$(LC_ALL=en_US.UTF-8 "$CJSH_PATH" --no-config $dialect -c \
+        'case B in [a-z]) echo collation;; *) echo codepoint;; esac')
+    if [ "$OUT" = "codepoint" ]; then
+        pass_test "range matches by code point (${dialect:-native})"
+    else
+        fail_test "range matches by code point (${dialect:-native}, got '$OUT')"
+    fi
+done
+
+# A match keeps the text of the pattern. The last component needs no search permission for its
+# directory, as in bash and dash.
+PATH_TMP=$(mktemp -d)
+mkdir -p "$PATH_TMP/foo/dir" "$PATH_TMP/foo/closed" "$PATH_TMP/sp ace" "$PATH_TMP/a/b/c"
+touch "$PATH_TMP/foo/dir/file" "$PATH_TMP/foo/closed/file" "$PATH_TMP/sp ace/xy" \
+    "$PATH_TMP/a/f" "$PATH_TMP/a/b/f" "$PATH_TMP/a/b/c/f"
+ln -s nowhere "$PATH_TMP/foo/dangling"
+ln -s b "$PATH_TMP/a/lb"
+
+# check_path NAME EXPECTED SCRIPT [DIALECTS]
+check_path() {
+    for dialect in ${4:-posix bash native}; do
+        case $dialect in
+            posix) flags=--posix ;;
+            bash) flags="--dialect bash" ;;
+            native) flags= ;;
+        esac
+        for locale in C en_US.UTF-8; do
+            OUT=$(cd "$PATH_TMP" && LC_ALL=$locale "$CJSH_PATH" --no-config $flags -c "$3" 2>&1)
+            if [ "$OUT" = "$2" ]; then
+                pass_test "$1 ($dialect, $locale)"
+            else
+                fail_test "$1 ($dialect, $locale): got '$OUT'"
+            fi
+        done
+    done
+}
+
+chmod a-x "$PATH_TMP/foo/closed"
+check_path "a pattern matches in a directory without search permission" \
+    "foo/closed/file foo/closed/file foo/dir/file" 'echo foo/clo*/f* foo/*/f*'
+chmod u+x "$PATH_TMP/foo/closed"
+check_path "a quoted directory name precedes a bracket expression" "sp ace/xy" \
+    'echo "sp ace"/[x]*'
+check_path "a match keeps the slashes of the pattern" "foo//dir foo/dir//" \
+    'echo foo//[d]i* foo/d*//'
+check_path "a literal name matches a broken symbolic link" "foo/dangling foo/dangling" \
+    'echo [f]oo/dangling fo*/dangling'
+check_path "a slash after a broken symbolic link gives no match" "foo/dang*/ [f]oo/dangling/" \
+    'echo foo/dang*/ [f]oo/dangling/'
+check_path "globstar matches a linked directory only after a directory prefix" \
+    "a/b/c/f a/b/f a/f a/lb/f | a/b/c/f a/b/f a/f" \
+    'shopt -s globstar; echo a/**/f "|" **/f' "bash native"
+rm -rf "$PATH_TMP"
 
 echo ""
 echo "Globbing Tests Summary:"

@@ -42,6 +42,7 @@
 #include "builtin_help.h"
 #include "cjsh_filesystem.h"
 #include "error_out.h"
+#include "parser_utils.h"
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
@@ -49,11 +50,22 @@
 
 namespace {
 
+// The shell expands an unquoted tilde before cd runs. A ~ that reaches cd was quoted or came
+// from an expansion, so it names a directory, as in each reference shell. The same applies
+// to -/ outside the native dialect, where it starts a path below the previous directory.
+bool operand_names_directory(const std::string& operand) {
+    if (operand == "~" || operand.rfind("~/", 0) == 0) {
+        return true;
+    }
+    return operand.rfind("-/", 0) == 0 && (config::is_posix_mode() || config::is_bash_mode());
+}
+
 std::filesystem::path find_cdpath_target(const std::string& directory,
                                          const std::string& current_directory, bool from_home) {
     const auto first_component = std::string_view(directory).substr(0, directory.find('/'));
     if (directory.empty() || directory.front() == '/' || first_component == "." ||
-        first_component == ".." || (!from_home && (directory == "~" || first_component == "-"))) {
+        first_component == ".." ||
+        (!from_home && first_component == "-" && !operand_names_directory(directory))) {
         return {};
     }
 
@@ -174,6 +186,8 @@ int cd_command(const std::vector<std::string>& args, std::string& current_direct
     if (from_home && cdpath_target.empty()) {
         // HOME can contain a relative path named "-" or "~".
         target = (std::filesystem::path(".") / directory).string();
+    } else if (cdpath_target.empty() && operand_names_directory(operand)) {
+        target = "./" + operand;
     }
     if (operand == "-") {
         target = cjsh_env::get_shell_variable_value("OLDPWD");
@@ -183,6 +197,22 @@ int cd_command(const std::vector<std::string>& args, std::string& current_direct
         }
         if (!std::filesystem::path(target).is_absolute()) {
             target = "./" + target;
+        }
+    }
+
+    bool from_variable = false;
+    if (operand != "-" && shell->get_shell_option(ShellOption::CdableVars) &&
+        is_valid_identifier(operand)) {
+        std::error_code error;
+        const auto path = std::filesystem::path(current_directory) / target;
+        const std::string value = cjsh_env::get_shell_variable_value(operand);
+        if (!std::filesystem::exists(path, error) && cjsh_env::shell_variable_is_set(operand)) {
+            if (value.empty()) {
+                std::cout << '\n';
+                return 0;
+            }
+            target = value;
+            from_variable = true;
         }
     }
 
@@ -199,7 +229,9 @@ int cd_command(const std::vector<std::string>& args, std::string& current_direct
              {}});
         return 1;
     }
-    if (!physical_path_error && (operand == "-" || !cdpath_target.empty())) {
+    if (from_variable) {
+        std::cout << target << '\n';
+    } else if (!physical_path_error && (operand == "-" || !cdpath_target.empty())) {
         std::cout << current_directory << '\n';
     }
     return 0;
@@ -211,6 +243,12 @@ std::string normalize_logical_directory(const std::filesystem::path& path) {
     std::string normalized = path.lexically_normal().string();
     while (normalized.size() > 1 && normalized.back() == '/') {
         normalized.pop_back();
+    }
+    // POSIX keeps exactly two leading slashes, because a system can give them a meaning.
+    const std::string& raw = path.native();
+    if (raw.rfind("//", 0) == 0 && raw.rfind("///", 0) != 0 && normalized.rfind("//", 0) != 0 &&
+        normalized.rfind('/', 0) == 0) {
+        normalized.insert(normalized.begin(), '/');
     }
     return normalized;
 }

@@ -165,11 +165,14 @@ echo survived
     def test_sigint_waits_for_child_that_handles_it(self) -> None:
         script = ("perl -e '$SIG{INT}=sub{print \"caught\\n\"}; open(F, \">ready\"); close(F); "
                   "sleep 2; print \"child-done\\n\"'; echo after")
+        # POSIX mode also waits for the child. Then SIGINT ends the shell, as in dash and yash.
+        expected = {(): ("caught\nchild-done\nafter\n", "", 0),
+                    ("--posix",): ("caught\nchild-done\n", "", -signal.SIGINT)}
         for dialect in DIALECTS:
             with self.subTest(dialect=dialect):
                 result = self.interrupt_shell(script, dialect)
                 self.assertEqual((result.stdout, result.stderr, result.returncode),
-                                 ("caught\nchild-done\nafter\n", "", 0))
+                                 expected[tuple(dialect)])
 
     def test_sigint_kills_shell_after_child_dies_from_it(self) -> None:
         trap = 'trap "echo exit-trap" EXIT; '
@@ -268,12 +271,14 @@ echo survived
         # yash sig*-p.tst: a command in the list also ignores SIGINT and SIGQUIT until the list resets them.
         # The sh of BusyBox ignores SIGQUIT, so the child is cjsh.
         child = shlex.quote(self.binary) + " -c 'kill -s {0} $$; echo survived'"
-        for name, status in (("INT", 130), ("QUIT", 131)):
-            for reset, stdout in (("", "survived\nstatus=0\n"),
-                                  (f"trap - {name}; ", f"status={status}\n")):
+        # The shell that waits for the command names each signal except SIGINT, as Bash does.
+        quit_message = f"cjsh: line 1: {self.binary}: {signal.strsignal(signal.SIGQUIT)}\n"
+        for name, status, message in (("INT", 130, ""), ("QUIT", 131, quit_message)):
+            for reset, stdout, stderr in (("", "survived\nstatus=0\n", ""),
+                                          (f"trap - {name}; ", f"status={status}\n", message)):
                 with self.subTest(signal=name, reset=reset):
-                    self.assert_result(f"{{ {reset}{child.format(name)}; }} &\nwait $!\n"
-                                       "echo status=$?\n", stdout)
+                    self.assert_result(f"ulimit -c 0; {{ {reset}{child.format(name)}; }} &\n"
+                                       "wait $!\necho status=$?\n", stdout, stderr)
 
     def test_trap_runs_for_signal_without_own_flag(self) -> None:
         # yash sigurg*-p.tst: the handler recorded SIGURG but never ran its trap.

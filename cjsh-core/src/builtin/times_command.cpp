@@ -41,12 +41,19 @@
 #include <vector>
 
 #include "error_out.h"
+#include "shell_dialect.h"
 
 int times_command(const std::vector<std::string>& args) {
     if (builtin_handle_help(
             args,
             {"Usage: times", "Print accumulated process times for the shell and its children."})) {
         return 0;
+    }
+
+    if (!config::is_posix_mode() && args.size() > 1 && args[1].size() > 1 && args[1][0] == '-' &&
+        args[1] != "--") {
+        print_error({ErrorType::INVALID_ARGUMENT, "times", "invalid option: " + args[1], {}});
+        return 2;
     }
 
     struct tms time_buf{};

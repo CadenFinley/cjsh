@@ -132,7 +132,8 @@ test_pwd_in_deleted_dir() {
     fi
 }
 
-# A logical path must identify the current directory and contain no dot components.
+# pwd -L prints the logical path that the shell keeps. A change to PWD does not affect it,
+# as in bash, dash, ksh, and zsh.
 test_logical_pwd_fallback() (
     tmp_dir=$(mktemp -d) || exit 1
     trap 'rm -rf "$tmp_dir"' EXIT
@@ -141,7 +142,7 @@ test_logical_pwd_fallback() (
     ln -s physical .logical || exit 1
     physical=$(cd physical && pwd -P) || exit 1
     logical=$(pwd -P)/.logical
-    cd .logical || exit 1
+    cd "$logical" || exit 1
 
     actual=$(LOGICAL="$logical" "$CJSH_PATH" -c '
         PWD=$LOGICAL
@@ -155,7 +156,7 @@ test_logical_pwd_fallback() (
         unset PWD
         pwd -L
     ') || exit 1
-    expected=$(printf '%s\n' "$logical" "$physical" "$logical" "$physical" "$physical" "$physical")
+    expected=$(printf '%s\n' "$logical" "$physical" "$logical" "$logical" "$logical" "$logical")
     [ "$actual" = "$expected" ]
 )
 
@@ -169,9 +170,9 @@ if ensure_cjsh_available; then
         fail_test "pwd uses HOME when both the directory and PWD are missing"
     fi
     if test_logical_pwd_fallback; then
-        pass_test "pwd validates the logical path"
+        pass_test "pwd keeps the logical path when PWD changes"
     else
-        fail_test "pwd validates the logical path"
+        fail_test "pwd keeps the logical path when PWD changes"
     fi
 fi
 

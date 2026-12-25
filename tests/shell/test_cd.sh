@@ -101,6 +101,40 @@ else
   fail_test "auto cd precedence (mktemp unavailable)"
 fi
 
+# The logical directory comes from cd, not from the value of PWD (bash 5.3, dash).
+LOGICAL_TMP="$(mktemp -d 2>/dev/null)"
+if [ -n "$LOGICAL_TMP" ] && [ -d "$LOGICAL_TMP" ]; then
+  mkdir "$LOGICAL_TMP/real"
+  ln -s real "$LOGICAL_TMP/link"
+  LOGICAL_ROOT="$(cd "$LOGICAL_TMP" && pwd -P)"
+  OUTPUT=$("$CJSH_PATH" -c "cd \"$LOGICAL_ROOT/link\"; PWD=changed; pwd; unset PWD; pwd; pwd -P")
+  EXPECTED="$LOGICAL_ROOT/link
+$LOGICAL_ROOT/link
+$LOGICAL_ROOT/real"
+  if [ "$OUTPUT" = "$EXPECTED" ]; then
+    pass_test "pwd keeps the logical directory when PWD changes"
+  else
+    fail_test "pwd keeps the logical directory when PWD changes (got '$OUTPUT')"
+  fi
+
+  OUTPUT=$(cd "$LOGICAL_ROOT/link" && PWD="$LOGICAL_ROOT/link" "$CJSH_PATH" -c 'unset PWD; pwd')
+  if [ "$OUTPUT" = "$LOGICAL_ROOT/link" ]; then
+    pass_test "pwd keeps the inherited logical directory after unset PWD"
+  else
+    fail_test "pwd keeps the inherited logical directory after unset PWD (got '$OUTPUT')"
+  fi
+
+  OUTPUT=$(env -u OLDPWD "$CJSH_PATH" -c "cd \"$LOGICAL_ROOT\"; cd real; env | grep '^OLDPWD='")
+  if [ "$OUTPUT" = "OLDPWD=$LOGICAL_ROOT" ]; then
+    pass_test "cd exports OLDPWD"
+  else
+    fail_test "cd exports OLDPWD (got '$OUTPUT')"
+  fi
+  rm -rf "$LOGICAL_TMP"
+else
+  fail_test "logical directory tests (mktemp unavailable)"
+fi
+
 echo ""
 echo "CD Tests Summary:"
 echo "Passed: $TESTS_PASSED"

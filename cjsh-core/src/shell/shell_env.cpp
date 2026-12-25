@@ -55,9 +55,12 @@ extern "C" char** environ;
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cerrno>
 #include <cstdlib>
 #include <cstring>
+#include <cwchar>
+#include <cwctype>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -79,6 +82,7 @@ extern "C" char** environ;
 #include "pipeline_status_utils.h"
 #include "prompt.h"
 #include "read_command.h"
+#include "readonly_command.h"
 #include "shell.h"
 #include "signal_handler.h"
 #include "string_utils.h"
@@ -429,6 +433,11 @@ void setup_environment_variables(const char* argv0) {
             env_vars().insert_or_assign("COMP_WORDBREAKS", " \t\n\"'><=;|&(:");
         }
     }
+    // A shell that starts without PATH searches the default path of the system, as bash and
+    // dash do. The value is a shell variable, so commands do not inherit it.
+    if (getenv("PATH") == nullptr) {
+        env_vars().insert_or_assign("PATH", cjsh_filesystem::default_utility_path());
+    }
     // POSIX: OPTIND is 1 when the shell starts, whatever the environment held.
     if (getenv("OPTIND") != nullptr) {
         (void)cjsh_env::set_process_env("OPTIND", "1", 1);
@@ -496,9 +505,34 @@ bool shell_variable_is_set(const char* name) {
 // write a global scalar through variable management so parser state and the
 // dialect's process-mirroring policy are updated together. this requires a live
 // interpreter; unlike reads, writes do not fall back to bootstrap process state.
-void sync_locale_if_needed(std::string_view name) {
-    if (name != "LC_ALL" && name != "LC_CTYPE" && name != "LC_COLLATE" && name != "LC_NUMERIC" &&
-        name != "LC_TIME" && name != "LANG") {
+namespace {
+std::string g_globignore;
+}  // namespace
+
+const std::string& active_globignore() {
+    return g_globignore;
+}
+
+bool variable_has_effect(std::string_view name) {
+    // The check of the first character comes first, because each assignment calls this function.
+    if (name.empty() || (name.front() != 'G' && name.front() != 'L')) {
+        return false;
+    }
+    return name == "GLOBIGNORE" || name == "LC_ALL" || name == "LC_CTYPE" || name == "LC_COLLATE" ||
+           name == "LC_NUMERIC" || name == "LC_TIME" || name == "LANG";
+}
+
+void variable_changed(std::string_view name) {
+    if (!variable_has_effect(name)) {
+        return;
+    }
+    if (name == "GLOBIGNORE" && !config::is_posix_mode() && shell) {
+        // Patterns turn dotglob on. Only the removal of the variable turns it off, as in Bash.
+        const bool is_set = shell_variable_is_set("GLOBIGNORE");
+        g_globignore = is_set ? get_shell_variable_value("GLOBIGNORE") : std::string();
+        if (!is_set || g_globignore.find_first_not_of(':') != std::string::npos) {
+            shell->set_shell_option(ShellOption::Dotglob, is_set);
+        }
         return;
     }
     auto lookup_nonempty = [](const char* var_name) -> std::optional<std::string> {
@@ -557,7 +591,7 @@ bool set_shell_variable_value(const std::string& name, const std::string& value)
         return false;
     }
     variables.set_environment_variable(name, value);
-    sync_locale_if_needed(name);
+    variable_changed(name);
     return true;
 }
 
@@ -580,12 +614,16 @@ bool unset_shell_variable_value(const std::string& name) {
     }
 
     mirror_unset_from_process_env(name);
-    sync_locale_if_needed(name);
+    variable_changed(name);
     return true;
 }
 
 void mark_exported(const std::string& name) {
     exported_names.insert(name);
+}
+
+bool is_marked_exported(const std::string& name) {
+    return !exported_names.empty() && exported_names.count(name) != 0;
 }
 
 void unmark_exported(const std::string& name) {
@@ -618,6 +656,201 @@ std::string quote_shell_value(const std::string& value) {
         }
     }
     return result + "'";
+}
+
+namespace {
+
+// The byte count of the printable character at offset, or 0 for a control
+// character and for a byte that the locale cannot decode.
+size_t printable_length(std::string_view value, size_t offset) {
+    const auto byte = static_cast<unsigned char>(value[offset]);
+    if (byte < 0x80) {
+        return byte >= 0x20 && byte != 0x7f ? 1 : 0;
+    }
+    if (MB_CUR_MAX <= 1) {
+        return 0;
+    }
+    std::mbstate_t state{};
+    wchar_t wide = 0;
+    const size_t length = std::mbrtowc(&wide, value.data() + offset, value.size() - offset, &state);
+    if (length == 0 || length > value.size() - offset ||
+        std::iswprint(static_cast<wint_t>(wide)) == 0) {
+        return 0;
+    }
+    return length;
+}
+
+// Bash treats these characters as special in a word that it prints for reuse.
+bool has_shell_meta(std::string_view value) {
+    for (size_t i = 0; i < value.size(); ++i) {
+        const char c = value[i];
+        if (std::string_view(" \t\n'\"\\|&;()<>!{}*[?]^$`").find(c) != std::string_view::npos) {
+            return true;
+        }
+        if (c == '~' && (i == 0 || value[i - 1] == '=' || value[i - 1] == ':')) {
+            return true;
+        }
+        if (c == '#' && i == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+}  // namespace
+
+bool value_needs_ansi_quote(std::string_view value) {
+    for (size_t i = 0; i < value.size();) {
+        const size_t length = printable_length(value, i);
+        if (length == 0) {
+            return true;
+        }
+        i += length;
+    }
+    return false;
+}
+
+std::string quote_ansi_value(std::string_view value) {
+    std::string result = "$'";
+    for (size_t i = 0; i < value.size();) {
+        const auto byte = static_cast<unsigned char>(value[i]);
+        const char* escape = nullptr;
+        switch (byte) {
+            case 0x1b:
+                escape = "\\E";
+                break;
+            case '\a':
+                escape = "\\a";
+                break;
+            case '\b':
+                escape = "\\b";
+                break;
+            case '\f':
+                escape = "\\f";
+                break;
+            case '\n':
+                escape = "\\n";
+                break;
+            case '\r':
+                escape = "\\r";
+                break;
+            case '\t':
+                escape = "\\t";
+                break;
+            case '\v':
+                escape = "\\v";
+                break;
+            case '\\':
+                escape = "\\\\";
+                break;
+            case '\'':
+                escape = "\\'";
+                break;
+            default:
+                break;
+        }
+        if (escape != nullptr) {
+            result += escape;
+            ++i;
+            continue;
+        }
+        if (const size_t length = printable_length(value, i); length != 0) {
+            result.append(value, i, length);
+            i += length;
+            continue;
+        }
+        result.push_back('\\');
+        result.push_back(static_cast<char>('0' + ((byte >> 6) & 7)));
+        result.push_back(static_cast<char>('0' + ((byte >> 3) & 7)));
+        result.push_back(static_cast<char>('0' + (byte & 7)));
+        ++i;
+    }
+    return result + "'";
+}
+
+std::string quote_declared_value(std::string_view value) {
+    if (value_needs_ansi_quote(value)) {
+        return quote_ansi_value(value);
+    }
+    std::string result = "\"";
+    for (const char c : value) {
+        if (c == '"' || c == '$' || c == '`' || c == '\\') {
+            result.push_back('\\');
+        }
+        result.push_back(c);
+    }
+    return result + '"';
+}
+
+std::string format_array_assignment(const std::vector<std::pair<std::string, std::string>>& entries,
+                                    bool associative) {
+    std::string result = "(";
+    for (const auto& [key, element] : entries) {
+        if (!associative && result.size() > 1) {
+            result.push_back(' ');
+        }
+        result.push_back('[');
+        result += associative && (key == "@" || value_needs_ansi_quote(key) || has_shell_meta(key))
+                      ? quote_declared_value(key)
+                      : key;
+        result += "]=";
+        result += quote_declared_value(element);
+        if (associative) {
+            result.push_back(' ');
+        }
+    }
+    return result + ')';
+}
+
+std::string quote_single_value(std::string_view value) {
+    if (value_needs_ansi_quote(value)) {
+        return quote_ansi_value(value);
+    }
+    // Bash prints one quote character as an escape and not as a quoted string.
+    return value == "'" ? "\\'" : quote_shell_value(std::string(value));
+}
+
+std::string quote_reusable_value(std::string_view value) {
+    if (value.empty()) {
+        return "''";
+    }
+    if (value_needs_ansi_quote(value) || has_shell_meta(value)) {
+        return quote_single_value(value);
+    }
+    return std::string(value);
+}
+
+std::string quote_trace_value(std::string_view value) {
+    if (!config::is_posix_mode()) {
+        return quote_reusable_value(value);
+    }
+    const bool plain =
+        !value.empty() && std::all_of(value.begin(), value.end(), [](unsigned char ch) {
+            return std::isalnum(ch) != 0 ||
+                   std::string_view("_@%+=:,./-").find(static_cast<char>(ch)) !=
+                       std::string_view::npos;
+        });
+    return plain ? std::string(value) : quote_shell_value(std::string(value));
+}
+
+std::string quote_backslash_value(std::string_view value) {
+    if (value.empty()) {
+        return "''";
+    }
+    if (value_needs_ansi_quote(value)) {
+        return quote_ansi_value(value);
+    }
+    std::string result;
+    for (size_t i = 0; i < value.size(); ++i) {
+        const char c = value[i];
+        if (std::string_view(" \t\n!\"$&'()*,;<>?[\\]^`{|}").find(c) != std::string_view::npos ||
+            (c == '#' && i == 0) ||
+            (c == '~' && (i == 0 || value[i - 1] == ':' || value[i - 1] == '='))) {
+            result.push_back('\\');
+        }
+        result.push_back(c);
+    }
+    return result;
 }
 
 int set_process_env(const char* name, const char* value, int overwrite) {
@@ -654,13 +887,13 @@ void mirror_set_to_process_env(const std::string& name, const std::string& value
             exported_names.insert(name);
         }
         (void)cjsh_env::set_process_env(name.c_str(), value.c_str(), 1);
-        sync_locale_if_needed(name);
+        variable_changed(name);
         return;
     }
     if (!config::is_posix_mode() && is_process_mirrored_shell_var(name)) {
         (void)cjsh_env::set_process_env(name.c_str(), value.c_str(), 1);
     }
-    sync_locale_if_needed(name);
+    variable_changed(name);
 }
 
 void mirror_unset_from_process_env(const std::string& name) {
@@ -670,21 +903,21 @@ void mirror_unset_from_process_env(const std::string& name) {
     if (process_env_may_have(name) && unsetenv(name.c_str()) == 0) {
         process_env_names().note_env_mutation();
     }
-    sync_locale_if_needed(name);
+    variable_changed(name);
 }
 
 // The variable manager resolves subscripts and local bindings before assignment.
 bool set_shell_or_local_variable_value(Shell* shell, const std::string& name,
                                        const std::string& value) {
-    if (shell != nullptr) {
-        if (auto* interpreter = shell->get_interpreter();
-            interpreter &&
-            (name.find('[') != std::string::npos || interpreter->is_local_variable(name))) {
-            return interpreter->get_variable_manager().assign_variable(name, value);
-        }
+    auto* interpreter = shell != nullptr ? shell->get_interpreter() : nullptr;
+    if (interpreter == nullptr) {
+        return set_shell_variable_value(name, value);
     }
-
-    return set_shell_variable_value(name, value);
+    if (!interpreter->get_variable_manager().assign_variable(name, value)) {
+        return false;
+    }
+    variable_changed(name);
+    return true;
 }
 
 bool unset_shell_or_local_variable_value(Shell* shell, const std::string& name) {
@@ -806,8 +1039,8 @@ std::vector<std::pair<std::string, std::string>> setup_user_system_vars(
 
     // a truncated name need not end in a zero byte, so keep one in reserve.
     char hostname[256] = {0};
-    if (gethostname(hostname, sizeof(hostname) - 1) == 0) {
-        (void)env_vars.emplace_back("HOSTNAME", std::string(hostname));
+    if (getenv("HOSTNAME") == nullptr && gethostname(hostname, sizeof(hostname) - 1) == 0) {
+        cjsh_env::env_vars().insert_or_assign("HOSTNAME", hostname);
     }
 
     std::string current_path =
@@ -825,6 +1058,8 @@ std::vector<std::pair<std::string, std::string>> setup_user_system_vars(
     }
 
     (void)cjsh_env::set_process_env("PWD", current_path.c_str(), 1);
+    // Like Bash, OLDPWD has the export attribute before its first value.
+    cjsh_env::mark_exported("OLDPWD");
     if (getenv("IFS") != nullptr) {
         (void)env_vars.emplace_back("IFS", " \t\n");
     } else {
@@ -959,6 +1194,17 @@ PreparedCommand prepare_command(std::vector<std::string> args) {
     return command;
 }
 
+bool remove_readonly_assignments(std::vector<std::pair<std::string, std::string>>& env_assignments,
+                                 bool has_command) {
+    const auto first_removed =
+        std::remove_if(env_assignments.begin(), env_assignments.end(), [](const auto& assignment) {
+            return !readonly_manager_can_assign(assignment.first, "assignment");
+        });
+    const bool found = first_removed != env_assignments.end();
+    env_assignments.erase(first_removed, env_assignments.end());
+    return !found || (has_command && config::is_bash_mode());
+}
+
 // publish command-prefix values to the process environment only. parent-shell
 // execution that needs restoration uses TemporaryEnvAssignmentScope instead.
 void apply_env_assignments(
@@ -1065,10 +1311,17 @@ std::unordered_map<std::string, std::string>& env_vars() {
 TemporaryEnvAssignmentScope::TemporaryEnvAssignmentScope(
     Shell* shell, const std::vector<std::pair<std::string, std::string>>& assignments, bool persist,
     bool mirror_process_env)
-    : shell_(shell), mirror_process_env_(mirror_process_env) {
+    : shell_(shell),
+      mirror_process_env_(mirror_process_env),
+      depth_(function_depth()),
+      outer_(std::exchange(active_, this)) {
     if (!shell_) {
         return;
     }
+    auto* variables = shell_->get_interpreter() == nullptr
+                          ? nullptr
+                          : &shell_->get_interpreter()->get_variable_manager();
+    saved_exports_ = variables == nullptr ? 0 : variables->saved_export_count();
     if (!persist) {
         // repeated assignments to one name must restore its value from before
         // the entire prefix, not an intermediate value from another assignment.
@@ -1088,40 +1341,122 @@ TemporaryEnvAssignmentScope::TemporaryEnvAssignmentScope(
             if (auto it = g_env_vars.find(name); it != g_env_vars.end()) {
                 backup.shell_value = it->second;
             }
+            if (variables != nullptr) {
+                backup.hiding = variables->take_hiding_bindings(name);
+            }
             backups_.push_back(std::move(backup));
         }
     }
     for (const auto& [name, value] : assignments) {
-        g_env_vars[name] = value;
+        if (persist && variables != nullptr && variables->is_local_variable(name)) {
+            (void)variables->assign_variable(name, value);
+        } else {
+            g_env_vars[name] = value;
+        }
         if (name == "PIPESTATUS" || name == "_") {
             invalidate_special_var_cache();
         }
         if (mirror_process_env_) {
             (void)cjsh_env::set_process_env(name.c_str(), value.c_str(), 1);
         }
+        variable_changed(name);
     }
 }
 
 // restore both presence and value, then refresh the parser from the restored
 // shell map. a persistent scope has no backups and leaves its assignments in place.
 TemporaryEnvAssignmentScope::~TemporaryEnvAssignmentScope() {
+    active_ = outer_;
     for (auto it = backups_.rbegin(); it != backups_.rend(); ++it) {
-        if (mirror_process_env_) {
-            if (it->process_value) {
-                (void)cjsh_env::set_process_env(it->name.c_str(), it->process_value->c_str(), 1);
-            } else if (unsetenv(it->name.c_str()) == 0) {
-                process_env_names().note_env_mutation();
-            }
-        }
-        if (it->shell_value) {
-            g_env_vars[it->name] = *it->shell_value;
-        } else {
-            (void)g_env_vars.erase(it->name);
-        }
-        if (it->name == "PIPESTATUS" || it->name == "_") {
-            invalidate_special_var_cache();
+        restore(*it);
+    }
+}
+
+void TemporaryEnvAssignmentScope::restore(Backup& backup) {
+    if (mirror_process_env_) {
+        if (backup.process_value) {
+            (void)cjsh_env::set_process_env(backup.name.c_str(), backup.process_value->c_str(), 1);
+        } else if (unsetenv(backup.name.c_str()) == 0) {
+            process_env_names().note_env_mutation();
         }
     }
+    if (backup.shell_value) {
+        g_env_vars[backup.name] = *backup.shell_value;
+    } else {
+        (void)g_env_vars.erase(backup.name);
+    }
+    if (backup.name == "PIPESTATUS" || backup.name == "_") {
+        invalidate_special_var_cache();
+    }
+    if (shell_->get_interpreter() != nullptr) {
+        auto& variables = shell_->get_interpreter()->get_variable_manager();
+        variables.restore_hiding_bindings(backup.name, std::move(backup.hiding));
+        variables.correct_saved_export(backup.name, saved_exports_, backup.process_value);
+    }
+    if (backup.kept_value) {
+        keep_after_restore(backup);
+    }
+    variable_changed(backup.name);
+}
+
+TemporaryEnvAssignmentScope* TemporaryEnvAssignmentScope::active_ = nullptr;
+
+size_t TemporaryEnvAssignmentScope::function_depth() {
+    return shell && shell->get_interpreter() != nullptr
+               ? shell->get_interpreter()->get_variable_manager().function_scope_depth()
+               : 0;
+}
+
+TemporaryEnvAssignmentScope::Backup* TemporaryEnvAssignmentScope::find(const std::string& name) {
+    const auto it = std::find_if(backups_.begin(), backups_.end(),
+                                 [&](const Backup& backup) { return backup.name == name; });
+    return it == backups_.end() ? nullptr : &*it;
+}
+
+bool TemporaryEnvAssignmentScope::keep(const std::string& name,
+                                       const std::optional<std::string>& value,
+                                       bool make_readonly) {
+    Backup* backup =
+        active_ == nullptr || active_->depth_ != function_depth() ? nullptr : active_->find(name);
+    if (backup == nullptr) {
+        return false;
+    }
+    backup->kept_value = value ? *value : g_env_vars[name];
+    backup->make_readonly = make_readonly;
+    return true;
+}
+
+void TemporaryEnvAssignmentScope::keep_after_restore(const Backup& backup) const {
+    auto& variables = shell_->get_interpreter()->get_variable_manager();
+    if (variables.is_local_variable(backup.name)) {
+        variables.mark_local_as_exported(backup.name);
+    } else {
+        mark_exported(backup.name);
+    }
+    (void)variables.assign_variable(backup.name, *backup.kept_value);
+    if (backup.make_readonly) {
+        readonly_manager_set(backup.name);
+    }
+}
+
+bool TemporaryEnvAssignmentScope::remove(const std::string& name) {
+    for (TemporaryEnvAssignmentScope* scope = active_; scope != nullptr; scope = scope->outer_) {
+        if (Backup* backup = scope->find(name)) {
+            scope->restore(*backup);
+            scope->backups_.erase(scope->backups_.begin() + (backup - scope->backups_.data()));
+            return true;
+        }
+    }
+    return false;
+}
+
+std::optional<std::string> TemporaryEnvAssignmentScope::value_for_local(const std::string& name) {
+    // The prefix of a function call belongs to the scope outside the function.
+    if (active_ == nullptr || active_->depth_ + 1 < function_depth() ||
+        active_->find(name) == nullptr) {
+        return std::nullopt;
+    }
+    return g_env_vars[name];
 }
 
 namespace {
@@ -1202,6 +1537,11 @@ int posix_error_exit(int status) {
     return config::is_posix_mode() ? script_error_exit(status) : status;
 }
 
+// dash and yash end the shell with status 2. Bash continues with status 1.
+int readonly_assignment_exit() {
+    return config::is_posix_mode() ? script_error_exit(2) : 1;
+}
+
 // replacing this shell via exec should not add a nesting level if the replacement
 // is another shell. restore the previous process value if exec returns on failure.
 ReplacementShellLevel::ReplacementShellLevel() {
@@ -1254,6 +1594,22 @@ void reset_shell_state() {
 
 }  // namespace cjsh_env
 
+void remove_null_bytes(std::string& text) {
+    (void)text.erase(std::remove(text.begin(), text.end(), '\0'), text.end());
+}
+
+namespace {
+// Like Bash, take a file with a NUL byte in its first line as a program. After a #! line, the
+// second line decides.
+bool starts_like_binary(std::string_view text) {
+    size_t end = text.find('\n');
+    if (text.substr(0, 2) == "#!" && end != std::string_view::npos) {
+        end = text.find('\n', end + 1);
+    }
+    return text.substr(0, end).find('\0') != std::string_view::npos;
+}
+}  // namespace
+
 // execute a named script or standard input without entering the prompt loop.
 // interactive -i invocations can still use this path. stdin streaming differs
 // from whole-file execution because commands may consume their own input bytes.
@@ -1291,6 +1647,11 @@ int handle_non_interactive_mode(const std::string& script_file) {
         }
 
         script_content = read_result.value();
+        if (!config::is_posix_mode() && starts_like_binary(script_content)) {
+            print_error({ErrorType::UNKNOWN_ERROR, script_file, "cannot execute binary file", {}});
+            return 126;
+        }
+        remove_null_bytes(script_content);
     } else if (shell) {
         int status = 0;
         char buffer[4096];
@@ -1320,6 +1681,9 @@ int handle_non_interactive_mode(const std::string& script_file) {
                 script_content.append(buffer, static_cast<size_t>(count));
                 continue;
             }
+            if (buffer[0] == '\0') {
+                continue;
+            }
             script_content += buffer[0];
             if (buffer[0] != '\n') {
                 continue;
@@ -1327,9 +1691,10 @@ int handle_non_interactive_mode(const std::string& script_file) {
             ++chunk_lines;
             // comment-only and blank input should not replace the last command's
             // status with the success result of executing an empty block.
-            // POSIX aliases expand in the text before it runs, so an alias can leave a
-            // command open. The expanded text decides where the command ends.
-            if (config::is_posix_mode() && !shell->get_aliases().empty()) {
+            // An alias can leave a command open, or close it. The expanded text decides
+            // where the command ends.
+            if (!shell->get_aliases().empty() &&
+                (config::is_posix_mode() || shell->get_shell_option(ShellOption::ExpandAliases))) {
                 completeness.reset();
                 if (!completeness.complete(shell->get_parser()->expand_aliases(script_content),
                                            syntax::current_grammar_rules())) {

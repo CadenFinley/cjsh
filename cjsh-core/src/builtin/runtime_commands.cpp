@@ -46,8 +46,9 @@ int execute_runtime_command(const std::vector<std::string>& command_args, Shell*
     }
 
     if (command_args[0] == "[[" && config::is_posix_mode()) {
+        // The word is no keyword here, so it names a command that does not exist.
         print_error({ErrorType::INVALID_ARGUMENT, "[[", "'[[' is disabled in POSIX mode", {}});
-        return 2;
+        return 127;
     }
 
     return 1;

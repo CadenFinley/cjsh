@@ -30,7 +30,7 @@
 
 #include <dirent.h>
 #include <fnmatch.h>
-#include <glob.h>
+#include <sys/stat.h>
 #include <algorithm>
 #include <cctype>
 #include <cerrno>
@@ -123,8 +123,89 @@ std::optional<std::vector<std::string>> expand_simple_glob(const std::string& pa
 #endif
 }
 
+// Return the position of the ] that ends the bracket expression at OPEN, or npos.
+size_t bracket_end(const std::string& text, size_t open) {
+    size_t pos = open + 1;
+    if (pos < text.size() && (text[pos] == '!' || text[pos] == '^')) {
+        ++pos;
+    }
+    if (pos < text.size() && text[pos] == ']') {
+        ++pos;
+    }
+    for (; pos < text.size() && text[pos] != ']'; ++pos) {
+        if (text[pos] == '\\') {
+            ++pos;
+        } else if (text[pos] == '[' && pos + 1 < text.size() &&
+                   std::string_view(":.=").find(text[pos + 1]) != std::string_view::npos) {
+            const size_t close = text.find(std::string{text[pos + 1], ']'}, pos + 2);
+            pos = close == std::string::npos ? pos : close + 1;
+        }
+    }
+    return pos < text.size() ? pos : std::string::npos;
+}
+
+// Split TEXT at each DELIMITER that is not in a bracket expression, in a pattern group, or after a
+// backslash.
+std::vector<std::string> split_pattern_list(const std::string& text, char delimiter) {
+    std::vector<std::string> items(1);
+    size_t depth = 0;
+    for (size_t i = 0; i < text.size(); ++i) {
+        const char ch = text[i];
+        if (ch == delimiter && depth == 0) {
+            items.emplace_back();
+            continue;
+        }
+        size_t length = ch == '\\' && i + 1 < text.size() ? 2 : 1;
+        if (ch == '[') {
+            const size_t close = bracket_end(text, i);
+            length = close == std::string::npos ? 1 : close + 1 - i;
+        } else if (ch == '(' && i > 0 && config::extglob_enabled &&
+                   std::string_view("?*+@!").find(text[i - 1]) != std::string_view::npos) {
+            ++depth;
+        } else if (ch == ')' && depth > 0) {
+            --depth;
+        }
+        items.back().append(text, i, length);
+        i += length - 1;
+    }
+    return items;
+}
+
+// Match PATH with the components of a GLOBIGNORE pattern. Only a * at the end of the pattern
+// matches a slash, as in Bash.
+bool path_matches(const PatternMatcher& matcher, const std::string& path,
+                  const std::vector<std::string>& components) {
+    size_t begin = 0;
+    for (size_t i = 0; i < components.size(); ++i) {
+        const std::string& component = components[i];
+        if (begin > path.size()) {
+            return false;
+        }
+        const bool last = i + 1 == components.size();
+        const bool escaped_star = component.size() > 1 && component[component.size() - 2] == '\\';
+        const bool rest = last && !component.empty() && component.back() == '*' && !escaped_star;
+        // A pattern group with a slash applies to the whole text that is left. A bracket
+        // expression cannot match a slash.
+        const bool whole = component.find('/') != std::string::npos;
+        if (whole && component.find('(') == std::string::npos) {
+            return false;
+        }
+        const size_t end = whole ? path.size() : std::min(path.find('/', begin), path.size());
+        if (!matcher.matches_pattern(path.substr(begin, end - begin), component)) {
+            return false;
+        }
+        if (rest) {
+            return true;
+        }
+        begin = end + 1;
+    }
+    return begin > path.size();
+}
+
 struct GlobComponent {
     std::string text;
+    // The slashes that follow the component in the pattern.
+    std::string after;
     bool is_globstar{false};
     bool has_wildcards{false};
     bool has_extglob{false};
@@ -132,8 +213,8 @@ struct GlobComponent {
 };
 
 struct ParsedGlobPattern {
-    bool absolute{false};
-    bool trailing_slash{false};
+    // The slashes that start an absolute pattern.
+    std::string root;
     bool contains_globstar{false};
     bool contains_extglob{false};
     std::vector<GlobComponent> components;
@@ -172,18 +253,19 @@ bool is_hidden_name(const std::string& name) {
     return !name.empty() && name[0] == '.';
 }
 
-void append_component(ParsedGlobPattern& pattern, std::string component) {
-    if (component.empty()) {
-        return;
-    }
+void append_component(ParsedGlobPattern& pattern, std::string component, std::string after,
+                      bool globstar) {
     // adjacent ** components match the same paths as one, and each one multiplies
     // the directory walk, so keep only the first.
-    if (component == "**" && !pattern.components.empty() && pattern.components.back().is_globstar) {
+    if (globstar && component == "**" && !pattern.components.empty() &&
+        pattern.components.back().is_globstar) {
+        pattern.components.back().after = std::move(after);
         return;
     }
     GlobComponent parsed_component;
     parsed_component.text = std::move(component);
-    parsed_component.is_globstar = parsed_component.text == "**";
+    parsed_component.after = std::move(after);
+    parsed_component.is_globstar = globstar && parsed_component.text == "**";
     parsed_component.has_extglob = component_has_extglob(parsed_component.text);
     parsed_component.has_wildcards = parsed_component.is_globstar ||
                                      component_has_wildcards(parsed_component.text) ||
@@ -219,60 +301,37 @@ std::string preserve_quoted_glob_chars(const std::string& pattern) {
     return result;
 }
 
-ParsedGlobPattern parse_glob_pattern(const std::string& pattern) {
+ParsedGlobPattern parse_glob_pattern(const std::string& pattern, bool globstar) {
     ParsedGlobPattern parsed;
-    if (pattern.empty()) {
-        return parsed;
+    size_t pos = std::min(pattern.find_first_not_of('/'), pattern.size());
+    parsed.root = pattern.substr(0, pos);
+    while (pos < pattern.size()) {
+        const size_t end = std::min(pattern.find('/', pos), pattern.size());
+        const size_t next = std::min(pattern.find_first_not_of('/', end), pattern.size());
+        append_component(parsed, pattern.substr(pos, end - pos), pattern.substr(end, next - end),
+                         globstar);
+        pos = next;
     }
-
-    parsed.absolute = pattern.front() == '/';
-    parsed.trailing_slash = pattern.size() > 1 && pattern.back() == '/';
-
-    size_t start_index = parsed.absolute ? 1 : 0;
-    std::string current;
-    current.reserve(pattern.size());
-
-    for (size_t i = start_index; i < pattern.size(); ++i) {
-        char ch = pattern[i];
-        if (ch == '/') {
-            append_component(parsed, current);
-            current.clear();
-        } else {
-            current.push_back(ch);
-        }
-    }
-
-    append_component(parsed, current);
     return parsed;
 }
 
-std::string format_match_path(const std::filesystem::path& path, bool absolute) {
-    std::string value = path.string();
-    if (!absolute && value.rfind("./", 0) == 0) {
-        (void)value.erase(0, 2);
+// Remove each backslash that quotes the next character.
+std::string remove_pattern_escapes(const std::string& text) {
+    std::string result;
+    result.reserve(text.size());
+    for (size_t i = 0; i < text.size(); ++i) {
+        if (text[i] == '\\' && i + 1 < text.size()) {
+            ++i;
+        }
+        result += text[i];
     }
-
-    if (value.empty()) {
-        value = ".";
-    }
-
-    return value;
+    return result;
 }
 
-bool path_is_directory(const std::filesystem::path& path) {
-    std::error_code ec;
-    return std::filesystem::is_directory(path, ec);
-}
-
-void append_match(const std::filesystem::path& path, bool absolute, bool trailing_slash,
-                  std::vector<std::string>& matches) {
-    std::string formatted = format_match_path(path, absolute);
-
-    if (trailing_slash && (formatted != "/" && (formatted.empty() || formatted.back() != '/'))) {
-        formatted.push_back('/');
-    }
-
-    matches.push_back(std::move(formatted));
+// True when PATH names a file. A slash at the end of PATH requires a directory.
+bool path_exists(const std::string& path) {
+    struct stat info{};
+    return lstat(path.c_str(), &info) == 0;
 }
 
 struct GlobOptions {
@@ -282,80 +341,96 @@ struct GlobOptions {
     bool globasciiranges = false;
 };
 
-void globstar_recurse(const ParsedGlobPattern& pattern, size_t index,
-                      const std::filesystem::path& current_path, std::vector<std::string>& matches,
-                      const GlobOptions& opts) {
-    if (index >= pattern.components.size()) {
-        if (pattern.trailing_slash && !path_is_directory(current_path)) {
+// Call VISIT for each entry of the directory HEAD. An empty HEAD is the current directory.
+template <typename Visit>
+void for_each_entry(const std::string& head, Visit visit) {
+    std::error_code error;
+    std::filesystem::directory_iterator entries(
+        head.empty() ? "." : head, std::filesystem::directory_options::skip_permission_denied,
+        error);
+    for (; !error && entries != std::filesystem::directory_iterator(); entries.increment(error)) {
+        visit(*entries);
+    }
+}
+
+// Add each file and directory below the directory HEAD. List a symbolic link without a visit of
+// its target.
+void append_tree(const std::string& head, const GlobComponent& globstar,
+                 std::vector<std::string>& matches, const GlobOptions& opts) {
+    for_each_entry(head, [&](const std::filesystem::directory_entry& entry) {
+        const std::string name = entry.path().filename().string();
+        if (!opts.dotglob && is_hidden_name(name)) {
             return;
         }
-        append_match(current_path, pattern.absolute, pattern.trailing_slash, matches);
+        std::error_code type_ec;
+        const bool is_dir = entry.is_directory(type_ec);
+        if (is_dir || globstar.after.empty()) {
+            matches.push_back(head + name + globstar.after);
+        }
+        if (is_dir && !entry.is_symlink(type_ec)) {
+            append_tree(head + name + '/', globstar, matches, opts);
+        }
+    });
+}
+
+// Match the components of PATTERN from INDEX. HEAD is the text of the matched components and the
+// slashes after them, so each match keeps the slashes of the pattern.
+void walk_pattern(const ParsedGlobPattern& pattern, size_t index, const std::string& head,
+                  std::vector<std::string>& matches, const GlobOptions& opts) {
+    const GlobComponent& component = pattern.components[index];
+    const bool last = index + 1 == pattern.components.size();
+
+    if (component.is_globstar && last) {
+        std::error_code directory_ec;
+        if (!std::filesystem::is_directory(head.empty() ? "." : head, directory_ec)) {
+            return;
+        }
+        // The start directory is a match, except the current directory of a pattern without a
+        // prefix. After a literal prefix, it has a slash.
+        if (!head.empty()) {
+            const bool literal_prefix =
+                std::none_of(pattern.components.begin(), pattern.components.end() - 1,
+                             [](const GlobComponent& previous) { return previous.has_wildcards; });
+            const size_t slashes = literal_prefix || !component.after.empty()
+                                       ? 0
+                                       : pattern.components[index - 1].after.size();
+            matches.push_back(head.substr(0, head.size() - slashes));
+        }
+        append_tree(head, component, matches, opts);
         return;
     }
-
-    const auto& component = pattern.components[index];
 
     if (component.is_globstar) {
-        globstar_recurse(pattern, index + 1, current_path, matches, opts);
-
-        if (!path_is_directory(current_path)) {
-            return;
-        }
-
-        std::error_code iter_ec;
-        std::filesystem::directory_iterator dir_it(
-            current_path, std::filesystem::directory_options::skip_permission_denied, iter_ec);
-        if (iter_ec) {
-            return;
-        }
-
-        for (const auto& entry : dir_it) {
-            std::string name = entry.path().filename().string();
-            if (!component.allows_hidden && !opts.dotglob && is_hidden_name(name)) {
-                continue;
+        walk_pattern(pattern, index + 1, head, matches, opts);
+        for_each_entry(head, [&](const std::filesystem::directory_entry& entry) {
+            const std::string name = entry.path().filename().string();
+            std::error_code type_ec;
+            if ((!opts.dotglob && is_hidden_name(name)) || !entry.is_directory(type_ec)) {
+                return;
             }
-
-            std::error_code dir_entry_ec;
-            bool is_dir = entry.is_directory(dir_entry_ec);
-            if (!is_dir) {
-                continue;
+            // The walk does not go below a symbolic link to a directory. After a directory
+            // prefix, the link itself is a match, as in bash.
+            const bool link = entry.is_symlink(type_ec);
+            if (!link || index > 0 || !pattern.root.empty()) {
+                walk_pattern(pattern, index + (link ? 1 : 0), head + name + '/', matches, opts);
             }
-
-            std::error_code symlink_ec;
-            bool is_symlink = entry.is_symlink(symlink_ec);
-
-            if (is_symlink && index + 1 < pattern.components.size()) {
-                continue;
-            }
-
-            if (is_symlink) {
-                globstar_recurse(pattern, index + 1, entry.path(), matches, opts);
-                continue;
-            }
-
-            globstar_recurse(pattern, index, entry.path(), matches, opts);
-        }
+        });
         return;
     }
+
+    // A match of the last component needs no search permission for its directory, as in bash
+    // and dash. A literal name or a slash after the name needs the file itself.
+    const auto add = [&](const std::string& name, bool listed) {
+        const std::string path = head + name + component.after;
+        if (!last) {
+            walk_pattern(pattern, index + 1, path, matches, opts);
+        } else if ((listed && component.after.empty()) || path_exists(path)) {
+            matches.push_back(path);
+        }
+    };
 
     if (!component.has_wildcards) {
-        auto next_path = current_path / component.text;
-        std::error_code exists_ec;
-        if (!std::filesystem::exists(next_path, exists_ec)) {
-            return;
-        }
-        globstar_recurse(pattern, index + 1, next_path, matches, opts);
-        return;
-    }
-
-    if (!path_is_directory(current_path)) {
-        return;
-    }
-
-    std::error_code iter_ec;
-    std::filesystem::directory_iterator dir_it(
-        current_path, std::filesystem::directory_options::skip_permission_denied, iter_ec);
-    if (iter_ec) {
+        add(remove_pattern_escapes(component.text), false);
         return;
     }
 
@@ -366,8 +441,7 @@ void globstar_recurse(const ParsedGlobPattern& pattern, size_t index,
     }
 #endif
     PatternMatcher pattern_matcher;
-    auto check_entry = [&](const std::string& name, const std::filesystem::path& entry_path,
-                           bool is_dir) {
+    auto check_entry = [&](const std::string& name) {
         if (!component.allows_hidden && !opts.dotglob && is_hidden_name(name)) {
             return;
         }
@@ -386,50 +460,27 @@ void globstar_recurse(const ParsedGlobPattern& pattern, size_t index,
             component_matches = fnmatch(component.text.c_str(), name.c_str(), fnmatch_flags) == 0;
         }
         if (component_matches) {
-            if (index + 1 == pattern.components.size()) {
-                std::string formatted = format_match_path(entry_path, pattern.absolute);
-                if (pattern.trailing_slash) {
-                    if (!is_dir) {
-                        return;
-                    }
-                    if (!formatted.empty() && formatted.back() != '/') {
-                        formatted.push_back('/');
-                    }
-                }
-                matches.push_back(std::move(formatted));
-            } else {
-                globstar_recurse(pattern, index + 1, entry_path, matches, opts);
-            }
+            add(name, true);
         }
     };
 
     if (!opts.globskipdots && component.allows_hidden) {
-        check_entry(".", current_path / ".", true);
-        check_entry("..", current_path / "..", true);
+        check_entry(".");
+        check_entry("..");
     }
-
-    for (const auto& entry : dir_it) {
-        std::string name = entry.path().filename().string();
-        std::error_code type_ec;
-        const bool is_dir =
-            pattern.trailing_slash ? (entry.is_directory(type_ec) && !type_ec) : false;
-        check_entry(name, entry.path(), is_dir);
-    }
+    for_each_entry(head, [&](const std::filesystem::directory_entry& entry) {
+        check_entry(entry.path().filename().string());
+    });
 }
 
-std::vector<std::string> expand_globstar_pattern(const ParsedGlobPattern& pattern,
-                                                 const GlobOptions& opts = {}) {
+std::vector<std::string> expand_path_pattern(const ParsedGlobPattern& pattern,
+                                             const GlobOptions& opts = {}) {
     std::vector<std::string> matches;
-    std::filesystem::path base =
-        pattern.absolute ? std::filesystem::path("/") : std::filesystem::path(".");
-
     if (pattern.components.empty()) {
-        append_match(base, pattern.absolute, pattern.trailing_slash, matches);
         return matches;
     }
-
-    globstar_recurse(pattern, 0, base, matches, opts);
-    // sort in the locale's collation order, as glob() and bash do.
+    walk_pattern(pattern, 0, pattern.root, matches, opts);
+    // sort in the locale's collation order, as bash does.
     std::sort(matches.begin(), matches.end(), [](const std::string& a, const std::string& b) {
         return std::strcoll(a.c_str(), b.c_str()) < 0;
     });
@@ -722,15 +773,12 @@ std::vector<std::string> ExpansionEngine::expand_wildcards(const std::string& pa
         non_posix && shell != nullptr && shell->get_shell_option(ShellOption::Nullglob);
     const bool failglob_enabled =
         non_posix && shell != nullptr && shell->get_shell_option(ShellOption::Failglob);
-    const std::string globignore = non_posix && cjsh_env::shell_variable_is_set("GLOBIGNORE")
-                                       ? cjsh_env::get_shell_variable_value("GLOBIGNORE")
-                                       : std::string{};
+    const std::string globignore = non_posix ? cjsh_env::active_globignore() : std::string{};
     const bool has_globignore = !globignore.empty();
     const bool globasciiranges_enabled =
-        non_posix && shell != nullptr && shell->get_shell_option(ShellOption::Globasciiranges);
+        shell != nullptr && shell->get_shell_option(ShellOption::Globasciiranges);
     const GlobOptions glob_opts{
-        has_globignore ||
-            (non_posix && shell != nullptr && shell->get_shell_option(ShellOption::Dotglob)),
+        non_posix && shell != nullptr && shell->get_shell_option(ShellOption::Dotglob),
         non_posix && shell != nullptr && shell->get_shell_option(ShellOption::Nocaseglob),
         has_globignore || !non_posix || shell == nullptr ||
             shell->get_shell_option(ShellOption::Globskipdots),
@@ -750,20 +798,12 @@ std::vector<std::string> ExpansionEngine::expand_wildcards(const std::string& pa
         if (!has_globignore || candidates.empty()) {
             return candidates;
         }
-        std::vector<std::string> ignore_patterns;
-        size_t pos = 0;
-        while (pos <= globignore.size()) {
-            const size_t colon = globignore.find(':', pos);
-            const std::string item = globignore.substr(
-                pos, colon == std::string::npos ? std::string::npos : colon - pos);
+        std::vector<std::vector<std::string>> ignore_patterns;
+        for (const auto& item : split_pattern_list(globignore, ':')) {
             if (!item.empty()) {
-                ignore_patterns.push_back(glob_opts.nocaseglob ? string_utils::to_lower_copy(item)
-                                                               : item);
+                ignore_patterns.push_back(split_pattern_list(
+                    glob_opts.nocaseglob ? string_utils::to_lower_copy(item) : item, '/'));
             }
-            if (colon == std::string::npos) {
-                break;
-            }
-            pos = colon + 1;
         }
         PatternMatcher matcher;
         std::vector<std::string> filtered;
@@ -781,13 +821,11 @@ std::vector<std::string> ExpansionEngine::expand_wildcards(const std::string& pa
             }
             const std::string probe =
                 glob_opts.nocaseglob ? string_utils::to_lower_copy(candidate) : candidate;
-            bool ignored = false;
-            for (const auto& pat : ignore_patterns) {
-                if (matcher.matches_pattern(probe, pat)) {
-                    ignored = true;
-                    break;
-                }
-            }
+            const bool ignored =
+                std::any_of(ignore_patterns.begin(), ignore_patterns.end(),
+                            [&](const auto& pattern_components) {
+                                return path_matches(matcher, probe, pattern_components);
+                            });
             if (!ignored) {
                 filtered.push_back(std::move(candidate));
             }
@@ -798,32 +836,13 @@ std::vector<std::string> ExpansionEngine::expand_wildcards(const std::string& pa
         return filtered;
     };
 
-    if (globstar_enabled || config::extglob_enabled) {
-        ParsedGlobPattern parsed_pattern = parse_glob_pattern(matching_pattern);
-        if ((globstar_enabled && parsed_pattern.contains_globstar) ||
-            parsed_pattern.contains_extglob) {
-            std::vector<std::string> globstar_matches =
-                expand_globstar_pattern(parsed_pattern, glob_opts);
-            if (!globstar_matches.empty()) {
-                return apply_globignore(std::move(globstar_matches));
-            }
-            return finish_no_match();
-        }
-    }
-
-    // libc glob on macOS has no [:class:] and reads ^ as a literal. fnmatch has both, so
-    // the component walker matches patterns with brackets or Bash glob shopt options.
-    if (has_bracket || glob_opts.dotglob || glob_opts.nocaseglob || !glob_opts.globskipdots ||
-        has_globignore) {
-        std::vector<std::string> matches =
-            expand_globstar_pattern(parse_glob_pattern(matching_pattern), glob_opts);
-        if (matches.empty()) {
-            return finish_no_match();
-        }
-        return apply_globignore(std::move(matches));
-    }
-
-    if (pattern.find('\x1f') == std::string::npos) {
+    const ParsedGlobPattern parsed = parse_glob_pattern(matching_pattern, globstar_enabled);
+    // A pattern without a bracket expression or a glob option can take the read of one
+    // directory. The walker matches each other pattern with fnmatch, which has [:class:] and ^.
+    const bool simple = !parsed.contains_globstar && !parsed.contains_extglob && !has_bracket &&
+                        !glob_opts.dotglob && !glob_opts.nocaseglob && glob_opts.globskipdots &&
+                        !has_globignore && pattern.find('\x1f') == std::string::npos;
+    if (simple) {
         if (auto matches = expand_simple_glob(matching_pattern)) {
             if (matches->empty()) {
                 return finish_no_match();
@@ -832,46 +851,11 @@ std::vector<std::string> ExpansionEngine::expand_wildcards(const std::string& pa
         }
     }
 
-    glob_t glob_result{};
-
-    // Exclude . and .. from wildcard final components (for example, .*) while
-    // keeping explicit literal . or .. components such as dir/. intact.
-    auto final_component_of = [](std::string_view path_text) {
-        while (path_text.size() > 1 && path_text.back() == '/') {
-            path_text.remove_suffix(1);
-        }
-        const size_t last_slash = path_text.find_last_of('/');
-        return last_slash == std::string_view::npos ? path_text : path_text.substr(last_slash + 1);
-    };
-    const std::string_view final_pattern = final_component_of(matching_pattern);
-    const bool filter_dot_entries = final_pattern != "." && final_pattern != ".." &&
-                                    final_pattern != "\\." && final_pattern != "\\.\\.";
-
-    int return_value = glob(matching_pattern.c_str(), 0, nullptr, &glob_result);
-    if (return_value == 0) {
-        result.reserve(glob_result.gl_pathc);
-        for (size_t i = 0; i < glob_result.gl_pathc; ++i) {
-            const std::string_view entry(glob_result.gl_pathv[i]);
-            if (filter_dot_entries) {
-                const std::string_view leaf = final_component_of(entry);
-                if (leaf == "." || leaf == "..") {
-                    continue;
-                }
-            }
-            (void)result.emplace_back(entry);
-        }
-        if (result.empty()) {
-            globfree(&glob_result);
-            return finish_no_match();
-        }
-    } else if (return_value == GLOB_NOMATCH) {
-        globfree(&glob_result);
+    std::vector<std::string> matches = expand_path_pattern(parsed, glob_opts);
+    if (matches.empty()) {
         return finish_no_match();
     }
-    // glob can allocate before it fails, so free the result on every return value.
-    globfree(&glob_result);
-
-    return result;
+    return apply_globignore(std::move(matches));
 }
 
 void ExpansionEngine::expand_and_append_results(const std::string& combined,

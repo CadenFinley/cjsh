@@ -44,6 +44,8 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Support Bash initialization scripts for Starship, Oh My Posh, and zoxide in the experimental `bash` dialect.
 - Add the experimental `bash` dialect for GNU Bash 5.3 scripts. Select it with `--dialect bash`, `cjshopt dialect bash`, or the invocation name `bash`. The `sh` alias selects `posix`.
 - Add the opt-in `vi` key binding profile for modal Vi editing with insert and normal modes. The `emacs` and `vim` profiles keep their existing behavior.
+- Measure a compound command or a whole pipeline with the `time` keyword: a group, a subshell, a loop, or a function call. `time` gave an error for a compound command.
+- Format the `time` report with `TIMEFORMAT`, as Bash does.
 
 ### Changed
 
@@ -65,15 +67,112 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Evaluate `$((name + 1))` and other one-operator expressions of names and decimal numbers without the full arithmetic parser.
 - Run a single `name=value` assignment, and expand a word that is only `$name` or `"$name"`, without the general expansion path.
 - Pause `cjshopt prompt-refresh` while the terminal reports that cjsh does not have focus. In tmux, set `focus-events on` so that only the active pane refreshes.
+- Print values in the Bash 5.3 formats in the `cjsh` and `bash` dialects. `declare -p` prints `declare -- name="value"` and `declare -a name=([0]="a" [1]="b")`. `set`, `${name@Q}`, `${name@A}`, `${name@K}`, and the `set -x` trace quote a value as Bash does. In the `bash` dialect, `printf %q` escapes with backslashes. POSIX mode keeps its formats.
+- Print the directory stack after each `pushd` and `popd` change, as Bash and zsh do. `pushd +N` and `pushd -N` turn the stack. `popd +N` and `popd -N` remove one entry.
+- Follow the Bash lookup order in `type`: alias, keyword, function, builtin, then file. `type -p` prints only a path, `type -P` searches only `PATH`, `type -f` skips functions, and `type -a` lists each `PATH` match. In POSIX mode, `type` names a special builtin as `a special shell builtin`.
+- List traps in the Bash order: `EXIT`, the signals by number, then `DEBUG`, `ERR`, and `RETURN`.
+- In the `bash` dialect, repeat the first character of `PS4` in the trace for each `eval`, `source`, and command substitution level. In the `bash` dialect, `command -v` returns 0 when it finds one of its names.
+- Return status 2 from `shift` and `history` for an operand that is not a number, and from `eval` for an option. `wait` returns 2 for a bad operand, and 1 in the `bash` dialect.
+- Handle the operands of `wait` in order. A bad operand does not stop the wait for the other operands, and the last operand sets the status. `wait -n` skips an operand that names no job.
+- Run no part of a complete command that has a syntax error, as bash and dash do. The complete commands on earlier lines run. `echo one; while` on one line printed `one` before the error.
+- Skip only the rest of the line after an arithmetic error or an invalid `${...}` expression in the `cjsh` and `bash` dialects, as Bash does. The status is 1 in the `bash` dialect. The error does not run the `ERR` trap. After an arithmetic error, a script continues even with `set -e`.
+- In the `bash` dialect, run a command without its prefix assignment when the variable is readonly. An assignment to a readonly array skips the rest of the line.
+- Return status 1 from `mapfile` for an invalid count or array name, and status 2 from `return` for an operand that is not a number.
+- In POSIX mode, give status 127 for `[[` that comes from an expansion, as for a command that is not found.
+- In POSIX mode, end a non-interactive shell with status 2 after a syntax error in `eval` or in a file that `.` reads. dash and `bash --posix` do the same. The `command` prefix removes the exit.
+- In POSIX mode, end the shell with status 2 when `set` has an invalid option or `exit` has more than one operand.
+- Speed up `${x#pattern}`, `${x%pattern}`, `${#x}`, and `${x/a/b}` in command words. A quoted `"${x##*/}"` takes about 15% fewer processor cycles in the `cjsh` dialect and in POSIX mode.
+- In POSIX mode, end the shell with status 2 after an invalid `trap` option, as dash, Bash, and yash do. The shell continues after an action without a condition and after an invalid condition name.
+- In POSIX mode, end the shell with status 2 after an assignment to a readonly variable, as dash and yash do. The status was 1.
+- In POSIX mode, print only the path names from `hash` without operands, as dash and yash do.
+- In POSIX mode, return status 2 from `read` for an invalid name or a readonly variable. POSIX keeps status 1 for the end of input.
+- Keep the slashes of a pattern in pathname expansion, as dash and zsh do. `echo d//e*` gives `d//e1`.
+- In POSIX mode, end a non-interactive shell that receives `SIGINT` while it waits for a foreground command, as dash does. The shell ends after the command ends.
+- In POSIX mode, expand the words of a command before its redirections and its prefix assignments. A background command gets the null input before its own redirections apply.
+- In POSIX mode, do the redirections of a command before the shell expands its prefix assignments, as dash, ksh, yash, and zsh do. A command substitution in an assignment sees the files and the descriptors of those redirections. A failed redirection stops the command before the assignments. The error for a readonly name goes to the error stream that those redirections set.
+- In POSIX mode, count the `ulimit -f` limit in blocks of 512 bytes, and reject an operand for `ulimit -a` with status 2.
+- In POSIX mode, remove a slash at the end of `HOME` before a slash in a tilde expansion, as POSIX.1-2024 requires. With `HOME=/foo/bar/`, `~/x` gives `/foo/bar/x`.
+- In POSIX mode, print the job and return 0 from `bg` for a job that already runs. `wait` gives no message for a process ID that is not a child, and the status stays 127.
+- In POSIX mode, set `OPTARG` and `OPTIND` in `getopts` before it rejects an invalid variable name with status 2.
+- Run a trap action after the foreground command ends. `$?` in the action is the status of that command. When a signal interrupts `wait`, `$?` in the action is above 128.
+- Print the `time` report in the Bash format, with `real`, `user`, and `sys` on three lines. `time -p` keeps the POSIX format.
+- Print a message on standard error when a signal ends a foreground command, such as `Hangup` or `Terminated`, as Bash and dash do. `SIGINT` and `SIGPIPE` give no message. In the `cjsh` and `bash` dialects, `wait` also prints the message for a job, except after `SIGTERM`.
+- Ignore NUL bytes in a script, in standard input, and in a sourced file, as Bash and dash do. In the `cjsh` and `bash` dialects, a file with a NUL byte in its first line is a binary file, and the status is 126.
+- Ignore NUL bytes in the input of `read` and `mapfile`.
+- Set the shell options from `SHELLOPTS` in the environment when the shell starts, as Bash does. POSIX mode ignores the variable.
 
 ### Fixed
 
 - Match Bash 5.3 in `compgen`, `complete`, and `compopt`. A word list expands braces, parameters, and command substitutions. Filters accept `&` and extended patterns. The user, group, service, host, job, signal, and help topic actions produce names. `compgen -V` stores the matches in an array.
 - Keep the interactive shell open when a completion word list has an expansion error. Tab ended the shell.
+- Print the error of a failed redirection for a negated builtin or function. `! </no/such/file true` printed no message, and a POSIX shell ended without a message when the command was a special builtin.
+- Print the error of a failed redirection to the error stream of that moment, as Bash and dash do. An earlier redirection of the same command applies to the message. `true 2>/dev/null </no/such/file` printed the message for a builtin, a function, and a compound command.
+- Run the trap action of a signal that arrives while a trap action runs, as dash and Bash do. The shell lost that signal. Trap actions that nest without end stop the script with an error.
+- Run pending trap actions in signal number order, as dash and Bash do.
+- Run the `CHLD` trap action after a child process ends. The action never ran. In POSIX mode, a pending `CHLD` action stops `wait` when `wait` must wait longer, as in dash.
+- Keep the wait for child processes after `trap '' CHLD`. Each external command failed with a `waitpid` error.
+- Give status 127 for a command name that is only a directory in `PATH`, as dash and Bash do. The status was 126.
+- Keep a final carriage return in the output of a command substitution, as the other shells do. `$(printf 'a\r\n')` gave only `a`.
+- Keep a backslash at the end of the input as text, as Bash and dash do. `cjsh -c 'echo a\'` printed `a`.
+- Print a null byte for an empty or absent `%c` operand of `printf`, as dash, Bash, ksh, and zsh do. `printf '%c' ''` printed nothing.
+- Keep `\c` in a `printf` format as text, as Bash and dash do. Only a `%b` operand stops the output with `\c`.
+- Keep `\"` in a `%b` operand of `printf` as two characters, as the other shells do. `printf '%b' '\"'` printed only the quote.
+- In POSIX mode, print nothing for `hash` with an empty table, as dash, Bash, ksh, and yash do.
+- Give status 0 for `type` without a name, as Bash and dash do. `type` printed an error and gave status 1.
+- Give the same result for a parameter expansion in an assignment value, a `case` pattern, and a here-document as in a command word. In these places, `${x/b/&}` did not insert the matched text and `${x//b/_}` did not obey `nocasematch`. `${#ref}` gave a wrong count for a name reference to an array, and `${x//$p/}` did not obey `set -u`.
 - Apply `CJSH_POINT` when a `bind -x` command changes only the `CJSH_*` variables.
 - Report status 126 for a binary file that the system cannot execute, as in Bash. On Linux, cjsh ran the file as a `/bin/sh` script.
 - Keep frame pointers in Intel macOS builds. An error in `echo $((1/0))` could crash the shell, because the macOS unwinder misread a frame without one.
 - Prevent duplicate prompts when the terminal narrows during a command and the right prompt wraps.
+- Write the output of each builtin before the next command starts. When standard output was a pipe or a file, the output of builtins such as `type`, `umask`, and `declare -p` came after the output of later commands, and a pipeline or a subshell printed it a second time. A builtin now reports a write error with status 1.
+- Trace each command with `set -x`. cjsh printed no trace line for a command with a redirection, a pipeline stage, a negated command, a background command, or a function call.
+- Keep the status of each stage in `PIPESTATUS` when the last stage of a pipeline runs in the shell process. A `wait` in the last stage could take the statuses of the other stages.
+- Move an `OPTIND` that points after the last argument back to the end of the argument list in `getopts`, as Bash and dash do.
+- Accept a signal number with leading zeros in `trap`, such as `trap 00 EXIT` and `trap 07 INT`.
+- Print a command name that has a slash as you gave it in `type`, and in `command -v` in the `bash` dialect.
+- Expand globs and split words in a redirection target in the `cjsh` and `bash` dialects, as Bash does. `echo x > *.log` wrote to a file named `*.log`. A target that does not give one word is an error: `WORD: ambiguous redirect` with status 1. In the `cjsh` dialect, a glob with more than one match stays as the file name.
+- Redirect both standard output and standard error for `>&WORD` when `WORD` is not a descriptor, in the `cjsh` and `bash` dialects. `1>&WORD` does the same. For another descriptor, such as `2>&WORD`, cjsh reports `WORD: ambiguous redirect` with status 1.
+- Check the whole `${...}` expression before cjsh expands it. An invalid expression, such as `${a b}` or `${#name:1}`, is a bad substitution. cjsh printed a partial value or nothing.
+- Apply each parameter operator to `${!name}`, and accept array elements, positional parameters, and special parameters as its target. A name that does not exist is an error.
+- Evaluate each array subscript with the arithmetic rules of the shell, and report its errors. `${a[$i]}`, `unset 'a[i+1]'`, `printf -v 'a[i]'`, and `read 'a[i]'` find the same element.
+- Keep each associative array key as you write it. A key can contain `]`, spaces, quotes, and `$` from a value. `m[~]=x` expands the tilde.
+- Join `$@`, `$*`, `${a[@]}`, and `${a[*]}` with the correct separator in an assignment. `v="${a[*]}"` ignored `IFS`.
+- Apply the integer, lowercase, and uppercase attributes in `read`, `printf -v`, `getopts`, `for`, and `select`.
+- Add the `${name~}` and `${name~~}` operators, which change the case of the first character or of each character.
+- Print the directory that `cd` set in `pwd` after an assignment to `PWD`. Export `OLDPWD` after the first `cd`.
+- Print only the name for `declare -F NAME`. `declare -p NAME` prints the variable even when you also give an attribute option that it does not have.
+- Expand an alias in a command substitution of a command that starts with an alias, in each dialect. `alias e=echo` followed by `e $(e text)` reported `e: command not found`.
+- In POSIX mode, expand the aliases of a command substitution when cjsh reads the complete command, as dash does. A function body and its substitutions keep the aliases of the function definition. An alias that the script defined later changed them.
+- In the `bash` dialect, read the body of a command substitution again when the body runs, as Bash does. An alias that runs again in a substitution of its own value stops after 128 levels. Bash starts processes without end there.
+- Do not apply an alias again in a backquote substitution of its own value. In POSIX mode and the native dialect, ``alias l='echo `l`'`` started processes without end.
+- Read the `}` that closes `${ command; }` also when other text follows it, as Bash does. `"${ command; }"` in double quotes and `${ command; }text` reported a syntax error.
+- Read the next lines of an incomplete command at the `PS2` prompt on a terminal without the line editor, such as `TERM=dumb`. cjsh reported a syntax error for the first line.
+- Keep a tilde that follows an expansion in an assignment value. `a=${empty}~` assigned the home directory.
+- Keep field splitting for the operands of an ordinary utility that `command` or `exec` runs. `command printf '%s\n' a=$v` printed one field.
+- Expand a `NAME=value` operand of `alias` as an assignment, as dash and Bash do. `alias name=$value` keeps the blanks of the value, and a tilde expands after the `=`.
+- Keep exactly two leading slashes in the logical path of `cd`, as POSIX requires. `cd //usr` set `PWD` to `/usr`.
+- Enter a directory named `~` for a quoted `~` operand of `cd`. cjsh changed to the home directory. In POSIX mode and the `bash` dialect, `cd -- -/sub` names the directory `-/sub`.
+- Accept an octal `umask` mode of four digits, as dash and Bash do. In the `bash` dialect, `umask -S MODE` prints the new mask.
+- Keep `~\/x` unchanged in the `bash` dialect, as Bash does.
+- Follow a chain of aliases in the native dialect. `alias la='ll -a'` after `alias ll='ls -l'` reported `ll: command not found`.
+- Reject an alias name that has a blank, a quote character, `$`, a backquote, a backslash, or an operator character. The `bash` dialect also rejects `/`, as Bash does.
+- Ignore the operands of `unalias -a` in POSIX mode and the `bash` dialect, as dash and Bash do.
+- Expand aliases in POSIX mode and the `bash` dialect as dash and Bash do. An alias value can supply `do`, `in`, the end of a `case` item, or the start of a here-document. cjsh does not replace a `case` pattern or a number before a redirection operator. For a script on standard input, the expanded text decides where a command ends.
+- Match the last component of a pattern in a directory that has read permission and no search permission, as bash and dash do. cjsh found no match.
+- Expand a pattern with a bracket expression after a quoted directory name, such as `'my dir'/[x]*`.
+- Match a symbolic link whose target does not exist in pathname expansion.
+- With `globstar`, do not search below a symbolic link to a directory. After a directory prefix, the link itself is a match, as in Bash.
+- Set the shell variable `PATH` to the default path of the system when the environment has no `PATH`, as bash and dash do. cjsh does not export the value.
+- Run the `EXIT` trap of each subshell environment: a background command, a command substitution, and a subshell in an `EXIT` trap action.
+- Set the status of an assignment to 128 plus the signal number when a signal ends its command substitution. The status was 0.
+- Change the locale of the shell when `export`, `unset`, or a prefix assignment changes `LC_ALL`, `LC_CTYPE`, or `LANG`. The length of a string still used the locale from startup.
+- In POSIX mode, apply `%`, `%%`, `#`, and `##` to each positional parameter in an expansion such as `${@%pattern}`, as Bash, ksh, and yash do. `"${@%pattern}"` gave one field.
+- Accept a redirection that duplicates a descriptor onto itself, such as `3>&3`, also for a closed descriptor, as Bash and dash do. cjsh reported an error.
+- Show hidden files and remove the matching paths while `GLOBIGNORE` has a value, as Bash does. A `GLOBIGNORE` from the environment has no effect before an assignment in the shell. The removal of `GLOBIGNORE` turns `dotglob` off.
+- Expand a tilde prefix in the word of `case`, and in the operand of a parameter expansion in an assignment, such as `x=${u-~:~/x}`.
+- Print the line number and the file from `declare -F NAME` when `extdebug` is on.
+- Show the outer variable again after `unset` removes a prefix assignment in a function.
+- Accept only local names in `local -p`. Count the slice of an associative array from 1, as Bash does.
 - Redraw the completion menu once when you type a matching character. Reuse script headers from unchanged files when you complete paths such as `./`.
 - Use the parser's reserved words for `type`, `command -V`, highlighting, and alias expansion. `type :` reports a builtin, not a keyword. In POSIX mode, `type select` reports that `select` is not found. Native mode does not expand an alias named `function`, `select`, or `[[`.
 - End the shell at once for a `SIGTERM` or `SIGHUP` that arrives just before it waits for a foreground command. The shell noticed such a signal only when the command ended.

@@ -28,9 +28,35 @@
 
 #include "wait_status_utils.h"
 
+#include <string.h>  // IWYU pragma: keep
 #include <sys/wait.h>
+#include <csignal>
+#include <string>
 
 namespace wait_status_utils {
+
+std::string signal_text(int signal_number) {
+    // macOS declares strsignal in a private header that <string.h> includes.
+    // NOLINTNEXTLINE(misc-include-cleaner)
+    const char* text = strsignal(signal_number);
+    return text != nullptr ? text : "Signal " + std::to_string(signal_number);
+}
+
+std::string signal_message(int status) {
+    const bool signaled = WIFSIGNALED(status);
+    if (!signaled) {
+        return {};
+    }
+    const int signal_number = WTERMSIG(status);
+    if (signal_number == SIGINT || signal_number == SIGPIPE) {
+        return {};
+    }
+    std::string message = signal_text(signal_number);
+    if (WCOREDUMP(status)) {
+        message += " (core dumped)";
+    }
+    return message;
+}
 
 int to_exit_code(int status, int fallback) {
     if (WIFEXITED(status)) {

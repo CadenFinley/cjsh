@@ -66,6 +66,9 @@ int extract_exit_code(int status) {
 }  // namespace
 
 void Exec::set_error_from_wait_status(const std::string& command, int status) {
+    if (const std::string message = wait_status_utils::signal_message(status); !message.empty()) {
+        print_error({ErrorType::UNKNOWN_ERROR, command, message, {}});
+    }
     const int exit_code = extract_exit_code(status);
     auto exit_result = job_utils::make_exit_error_result(
         command, exit_code, "command completed successfully", "command failed with exit code ");
@@ -145,6 +148,10 @@ void Exec::remove_job(int job_id) {
     }
 }
 
+bool Exec::gives_terminal_to_jobs() const {
+    return shell_is_interactive || (shell && shell->manages_terminal());
+}
+
 // arrange output and terminal ownership before allowing foreground work to run,
 // then wait without holding the job-table mutex. stopped jobs keep terminal modes
 // for a later fg; attempt to restore shell ownership before returning to the caller.
@@ -157,11 +164,14 @@ void Exec::put_job_in_foreground(int job_id) {
     }
 
     // copied shell state in a forked child is not authority to take the tty.
-    // require the original interactive shell and a job with its own process group.
+    // require the original interactive shell, or a script with monitor mode in the
+    // foreground, and a job with its own process group.
+    const bool interactive_owner =
+        shell_is_interactive && shell_pgid > 0 && getpid() == shell_pgid && getpgrp() == shell_pgid;
     const bool main_shell_controls_terminal =
         job->process_group && shell && shell->is_job_control_enabled() &&
-        shell->manages_terminal() && shell_is_interactive && (isatty(shell_terminal) != 0) &&
-        shell_pgid > 0 && getpid() == shell_pgid && getpgrp() == shell_pgid;
+        shell->manages_terminal() && (interactive_owner || !shell_is_interactive) &&
+        (isatty(shell_terminal) != 0);
 
     bool terminal_control_acquired = false;
     struct termios shell_modes{};
@@ -213,7 +223,7 @@ void Exec::put_job_in_foreground(int job_id) {
             tcgetattr(shell_terminal, &current->second->tmodes) == 0) {
             current->second->tmodes_saved = true;
         }
-        if (tcsetpgrp(shell_terminal, shell_pgid) < 0) {
+        if (tcsetpgrp(shell_terminal, getpgrp()) < 0) {
             if (errno != ENOTTY && errno != EINVAL) {
                 set_error(
                     ErrorType::RUNTIME_ERROR, "tcsetpgrp",

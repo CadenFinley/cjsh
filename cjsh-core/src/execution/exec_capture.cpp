@@ -201,10 +201,17 @@ CommandOutput execute_with_stdout_capture_impl(const std::function<int()>& child
         int exit_code = 0;
         try {
             exit_code = child_executor();
+            if (shell) {
+                exit_code = shell->run_exit_trap(exit_code);
+            }
         } catch (...) {
             exit_child_after_exception();
         }
         read_command_flush_buffer();
+        // A signal that ended the body is the status that the parent reads.
+        if (const int signum = SignalHandler::termination_signal()) {
+            SignalHandler::terminate_by_signal(signum);
+        }
         _exit(exit_code);
     }
 

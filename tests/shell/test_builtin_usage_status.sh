@@ -1,0 +1,112 @@
+#!/usr/bin/env sh
+
+# test_builtin_usage_status.sh
+#
+# This file is part of cjsh, CJ's Shell
+#
+# MIT License
+#
+# Copyright (c) 2026 Caden Finley
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
+if [ -n "$CJSH" ]; then
+    CJSH_PATH="$CJSH"
+else
+    CJSH_PATH="$(cd "$(dirname "$0")/../../build" && pwd)/cjsh"
+fi
+
+echo "Test: builtin usage error statuses..."
+
+TESTS_PASSED=0
+TESTS_FAILED=0
+
+TMP_DIR=$(mktemp -d)
+trap 'rm -rf "$TMP_DIR"' EXIT INT TERM
+cd "$TMP_DIR" || exit 1
+
+# check DESCRIPTION EXPECTED SCRIPT [OPTION ...]: compare the standard output.
+check() {
+    desc=$1
+    expected=$2
+    script=$3
+    shift 3
+    actual=$(HOME="$TMP_DIR" CJSH_HISTORY_FILE="$TMP_DIR/history" \
+        "$CJSH_PATH" --no-config "$@" -c "$script" 2>/dev/null)
+    if [ "$actual" = "$expected" ]; then
+        echo "PASS: $desc"
+        TESTS_PASSED=$((TESTS_PASSED + 1))
+    else
+        echo "FAIL: $desc (expected '$expected', got '$actual')"
+        TESTS_FAILED=$((TESTS_FAILED + 1))
+    fi
+}
+
+# Bash 5.3 and dash return 2 for an operand that is not a number.
+check "shift with a word operand returns 2" 'status=2' 'shift word; echo "status=$?"'
+check "shift with a word operand returns 2 in the bash dialect" 'status=2' \
+    'shift word; echo "status=$?"' --dialect bash
+check "shift past the last parameter returns 1" 'status=1' 'set -- a; shift 3; echo "status=$?"'
+check "history with a word operand returns 2" 'status=2' 'history word; echo "status=$?"'
+check "history with a negative count returns 2" 'status=2' 'history -5; echo "status=$?"'
+check "eval with an option returns 2" 'status=2
+status=127
+ok' 'eval -z; echo "status=$?"; eval -; echo "status=$?"; eval -- "echo ok"'
+check "eval runs a dash word as a command in POSIX mode" 'status=127' \
+    'eval -z; echo "status=$?"' --posix
+check "wait with a word operand returns 2" 'status=2' 'wait word; echo "status=$?"'
+check "wait with a word operand returns 1 in the bash dialect" 'status=1' \
+    'wait word; echo "status=$?"' --dialect bash
+check "wait with a word operand returns 2 in POSIX mode" 'status=2' \
+    'wait word; echo "status=$?"' --posix
+check "wait for a process that is not a child returns 127" 'status=127' \
+    'wait 999999; echo "status=$?"'
+# An operand that names nothing does not stop the wait for the other operands.
+for dialect in cjsh bash; do
+    check "wait still waits for a valid operand after a bad one in the $dialect dialect" \
+        'last=3 done
+last=3 done' \
+        'for bad in word %9; do rm -f done; (sleep 0.1; echo done > done; exit 3) & wait $bad $!; echo "last=$? $(cat done)"; done' \
+        --dialect $dialect
+    check "wait returns the status of the last operand in the $dialect dialect" 'last=127' \
+        '(exit 3) & wait $! %9; echo "last=$?"' --dialect $dialect
+    check "wait -n skips an operand that names nothing in the $dialect dialect" 'pid=3
+none=127' \
+        '(exit 3) & wait -n word $!; echo "pid=$?"; wait -n word; echo "none=$?"' --dialect $dialect
+done
+check "read with a count that is not a number returns 1" 'status=1' \
+    'read -n word x </dev/null; echo "status=$?"'
+# These usage errors end a POSIX shell with status 2, as in dash.
+check "set with an invalid option ends a POSIX subshell with status 2" 'shell=2' \
+    '(set -o nosuch_option; echo continued); echo "shell=$?"' --posix
+check "exit with two operands ends a POSIX subshell with status 2" 'shell=2' \
+    '(exit 7 8; echo continued); echo "shell=$?"' --posix
+
+echo ""
+echo "Builtin Usage Status Tests Summary:"
+echo "Passed: $TESTS_PASSED"
+echo "Failed: $TESTS_FAILED"
+echo "CJSH_TEST_COUNTS passed=$TESTS_PASSED failed=$TESTS_FAILED skipped=0"
+if [ $TESTS_FAILED -eq 0 ]; then
+    echo "PASS"
+    exit 0
+else
+    echo "FAIL"
+    exit 1
+fi

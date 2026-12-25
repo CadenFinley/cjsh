@@ -127,6 +127,13 @@ class SignalHandler {
     static bool executing_trap() {
         return s_executing_trap;
     }
+    // True when the CHLD action must still run for a child process that ended.
+    static bool child_trap_pending();
+    // Run that CHLD action now.
+    static void run_pending_child_trap();
+    // A wait call collected a child process while SIGCHLD was blocked. macOS then drops the
+    // signal, so the caller reports the child here.
+    static void note_child_ended();
     static void finish_shutdown();
     static SignalHandler* instance();
     static const std::vector<SignalInfo>& available_signals();
@@ -162,6 +169,8 @@ class SignalHandler {
     static volatile sig_atomic_t s_sigint_received;
     static volatile sig_atomic_t s_startup_interrupt_received;
     static volatile sig_atomic_t s_sigchld_received;
+    // A SIGCHLD arrived while a CHLD trap was set, and its action did not run yet.
+    static volatile sig_atomic_t s_sigchld_trap;
     static volatile sig_atomic_t s_sighup_received;
     static volatile sig_atomic_t s_sigterm_received;
     static volatile sig_atomic_t s_sigquit_received;
@@ -213,6 +222,7 @@ class SignalHandler {
 // Decision D6: while a non-interactive shell waits for a foreground child, it holds
 // an untrapped SIGINT. After the wait, the shell exits by SIGINT only if the child
 // also died from SIGINT. A child that handles SIGINT lets the script continue.
+// POSIX mode exits by SIGINT after the wait in each case.
 class ForegroundWait {
    public:
     ForegroundWait();
@@ -224,6 +234,16 @@ class ForegroundWait {
 };
 
 void reset_child_signals();
+
+// A signal check in the middle of a command holds one. Trap actions then wait for the
+// check at the end of the command, where the status of the command is current.
+class TrapHold {
+   public:
+    TrapHold();
+    ~TrapHold();
+    TrapHold(const TrapHold&) = delete;
+    TrapHold& operator=(const TrapHold&) = delete;
+};
 
 // Restore the running shell's handlers and mask if exec returns with an error.
 class ExecSignalGuard {

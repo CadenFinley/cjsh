@@ -33,11 +33,26 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 
+// An invalid arithmetic expression. It ends the command that expands the expression, but
+// not the shell.
+class ArithmeticError : public std::runtime_error {
+   public:
+    using std::runtime_error::runtime_error;
+};
+
+// An invalid expression in an array subscript. Unlike ArithmeticError, it also ends the
+// line in (( )), let, and [[ ]], as in Bash.
+class SubscriptError : public std::runtime_error {
+   public:
+    using std::runtime_error::runtime_error;
+};
+
 // Evaluate shell arithmetic with the operators, precedence, and integer forms of bash.
-// &&, ||, and ?: skip side effects of the unused operand. Errors throw std::runtime_error.
+// &&, ||, and ?: skip side effects of the unused operand. Errors throw ArithmeticError.
 class ArithmeticEvaluator {
    public:
     // A variable name may carry a subscript, such as a[i+1]. The reader returns the

@@ -28,6 +28,7 @@
 
 #include "type_which_command.h"
 
+#include "builtin.h"
 #include "builtin_help.h"
 #include "builtin_option_parser.h"
 
@@ -48,6 +49,7 @@
 #include "interpreter.h"
 #include "shell.h"
 #include "shell_dialect.h"
+#include "shell_env.h"
 
 namespace {
 
@@ -79,20 +81,6 @@ void append_path_resolution(ResolutionEntries& entries, const std::string& name)
     if (!path.empty()) {
         entries.push_back({ResolutionKind::Path, std::move(path)});
     }
-}
-
-template <typename FullPrinter>
-bool emit_type_match(const ResolutionEntries& entries, ResolutionKind kind, const char* type_label,
-                     bool show_type_only, FullPrinter&& full_printer) {
-    if (!has_kind(entries, kind)) {
-        return false;
-    }
-    if (show_type_only) {
-        std::cout << type_label << '\n';
-    } else {
-        full_printer(value_for_kind(entries, kind));
-    }
-    return true;
 }
 
 template <typename Printer>
@@ -129,22 +117,17 @@ int type_command(const std::vector<std::string>& args, Shell* shell) {
                                    "Display how the shell resolves each NAME."})) {
         return 0;
     }
-    if (args.size() < 2) {
-        print_error({ErrorType::INVALID_ARGUMENT,
-                     "type",
-                     "missing name operand",
-                     {"Usage: type [-afptP] NAME [NAME ...]"}});
-        return 1;
-    }
-
+    // Without a name, type prints nothing and gives status 0, as in Bash and dash.
     size_t start_index = 1;
     const auto flags = lookup_flags(args, start_index, "type", "afptP");
     if (!flags) {
-        return 1;
+        return 2;
     }
     const bool show_all = flags->count('a') != 0;
-    const bool force_path = flags->count('P') != 0 || flags->count('p') != 0;
-    const bool inhibit_functions = flags->count('P') != 0 || flags->count('f') != 0;
+    const bool force_path = flags->count('P') != 0;
+    // -p and -P print only the path of a file. -p still finds the other kinds.
+    const bool path_only = force_path || flags->count('p') != 0;
+    const bool inhibit_functions = flags->count('f') != 0;
     const bool show_type_only = flags->count('t') != 0;
 
     int return_code = 0;
@@ -152,80 +135,98 @@ int type_command(const std::vector<std::string>& args, Shell* shell) {
     for (size_t i = start_index; i < args.size(); ++i) {
         const std::string& name = args[i];
         bool found = false;
+        const auto entries = command_lookup::list_resolution_entries(name, shell);
 
-        auto entries = command_lookup::list_resolution_entries(name, shell);
-
-        if ((!force_path && !inhibit_functions) &&
-            emit_type_match(
-                entries, ResolutionKind::Keyword, "keyword", show_type_only,
-                [&](const std::string&) { std::cout << name << " is a shell keyword\n"; })) {
-            found = true;
-            if (!show_all) {
-                continue;
+        // Report one kind. The result is true when the search for this name stops.
+        const auto report = [&](ResolutionKind kind, const char* label, const auto& describe) {
+            if (!has_kind(entries, kind)) {
+                return false;
             }
-        }
-
-        if ((!found || show_all) &&
-            (!force_path && emit_type_match(entries, ResolutionKind::Builtin, "builtin",
-                                            show_type_only, [&](const std::string&) {
-                                                std::cout << name << " is a shell builtin\n";
-                                            }))) {
-            found = true;
-            if (!show_all && found) {
-                continue;
+            if (show_type_only) {
+                std::cout << label << '\n';
+            } else if (!path_only) {
+                describe(value_for_kind(entries, kind));
             }
+            found = true;
+            return !show_all;
+        };
+        const auto report_alias = [&] {
+            return report(ResolutionKind::Alias, "alias", [&](const std::string& value) {
+                std::cout << name << " is aliased to `" << value << "'\n";
+            });
+        };
+        const auto report_keyword = [&] {
+            return report(ResolutionKind::Keyword, "keyword", [&](const std::string&) {
+                std::cout << name << " is a shell keyword\n";
+            });
+        };
+        const auto report_function = [&] {
+            return !inhibit_functions &&
+                   report(ResolutionKind::Function, "function", [&](const std::string&) {
+                       std::cout << name << " is a function\n";
+                       if (!config::is_posix_mode() && shell != nullptr &&
+                           shell->get_interpreter() != nullptr) {
+                           if (auto body =
+                                   shell->get_interpreter()->get_function_definition_text(name)) {
+                               std::cout << *body << '\n';
+                           }
+                       }
+                   });
+        };
+        const bool special = config::is_posix_mode() && is_posix_special_builtin(name);
+        const auto report_builtin = [&] {
+            return report(ResolutionKind::Builtin, "builtin", [&](const std::string&) {
+                std::cout << name
+                          << (special ? " is a special shell builtin\n" : " is a shell builtin\n");
+            });
+        };
+        // Bash finds an alias before a keyword. A POSIX shell finds the keyword first,
+        // and a special builtin before a function.
+        if (!force_path &&
+            (config::is_posix_mode()
+                 ? report_keyword() || report_alias() || (special && report_builtin()) ||
+                       report_function() || (!special && report_builtin())
+                 : report_alias() || report_keyword() || report_function() || report_builtin())) {
+            continue;
         }
 
-        if ((!found || show_all) && (!force_path && !inhibit_functions && (shell != nullptr)) &&
-            emit_type_match(entries, ResolutionKind::Alias, "alias", show_type_only,
-                            [&](const std::string& value) {
-                                std::cout << name << " is aliased to `" << value << "'\n";
-                            }))
-
-        {
-            found = true;
-            if (!show_all) {
-                continue;
+        const auto report_file = [&](const std::string& path) {
+            if (show_type_only) {
+                std::cout << "file\n";
+            } else if (path_only) {
+                std::cout << path << '\n';
+            } else {
+                std::cout << name << " is " << path << '\n';
             }
-        }
-
-        if ((!found || show_all) &&
-            (!force_path && !inhibit_functions &&
-             emit_type_match(entries, ResolutionKind::Function, "function", show_type_only,
-                             [&](const std::string&) {
-                                 std::cout << name << " is a function\n";
-                                 if (!config::is_posix_mode() && shell != nullptr &&
-                                     shell->get_interpreter() != nullptr) {
-                                     if (auto body =
-                                             shell->get_interpreter()->get_function_definition_text(
-                                                 name)) {
-                                         std::cout << *body << '\n';
-                                     }
-                                 }
-                             }))) {
             found = true;
-            if (!show_all) {
-                continue;
+        };
+        if (name.find('/') != std::string::npos) {
+            // PATH has no effect on a name with a slash. Print the name as given.
+            if (!cjsh_filesystem::find_executable_in_path(name).empty()) {
+                report_file(name);
             }
-        }
-
-        if (!found || show_all || force_path) {
-            append_path_resolution(entries, name);
-        }
-        if ((!found || show_all || force_path) &&
-            emit_type_match(entries, ResolutionKind::Path, "file", show_type_only,
-                            [&](const std::string& value) {
-                                if (force_path) {
-                                    std::cout << value << '\n';
-                                } else {
-                                    std::cout << name << " is " << value << '\n';
-                                }
-                            })) {
-            found = true;
+        } else if (!show_all) {
+            if (const std::string path = cjsh_filesystem::find_executable_in_path(name);
+                !path.empty()) {
+                report_file(path);
+            }
+        } else {
+            const std::string path_value = cjsh_env::get_shell_variable_value("PATH");
+            size_t begin = 0;
+            while (begin <= path_value.size()) {
+                const size_t end = std::min(path_value.find(':', begin), path_value.size());
+                const std::string directory = path_value.substr(begin, end - begin);
+                const std::string path = cjsh_filesystem::find_executable_in_path_string(
+                    name, directory.empty() ? "." : directory);
+                if (!path.empty()) {
+                    report_file(path);
+                }
+                begin = end + 1;
+            }
         }
 
         if (!found) {
-            if (!show_type_only) {
+            if (!show_type_only && !path_only) {
                 print_error({ErrorType::UNKNOWN_ERROR,
                              ErrorSeverity::ERROR,
                              "type",

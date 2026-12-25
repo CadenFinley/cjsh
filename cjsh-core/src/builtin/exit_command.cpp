@@ -93,7 +93,8 @@ int exit_command(const std::vector<std::string>& args) {
                      "too many arguments",
                      {"Use at most one exit status argument."}});
         g_last_exit_warning = ExitWarningState::NONE;
-        return 1;
+        // The shell continues with status 1, as Bash does. A POSIX shell ends with status 2.
+        return config::is_posix_mode() ? 2 : 1;
     }
     if (!operands.empty()) {
         const auto& value = operands.front();

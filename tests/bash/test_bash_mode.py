@@ -155,6 +155,12 @@ CASES = [
     Case("patsub replacement disabled", 'shopt -u patsub_replacement; x=abc; printf "%s\\n" "${x/b/[&]}"'),
     Case("nofork substitution side effect", 'n=0; out=${ n=42; printf "val=%s\\n" "$n"; }; printf "%s:%s\\n" "$out" "$n"'),
     Case("nofork reply substitution", r"""REPLY=outer; out=${| REPLY=$'a\nb\n'; }; printf "<%s><%s>\n" "$out" "$REPLY" """),
+    Case("nofork substitution in double quotes", 'echo "x${ echo a; }y" ${ echo b; }c "${|REPLY=r; }"'),
+    Case("nofork closing brace position", 'echo ${ echo }x; } "${ echo "}"; }" ${ echo a; }} "${ echo a\n}"'),
+    Case("alias in a substitution of the same line",
+         'shopt -s expand_aliases\nalias cjsh_bash_probe_echo=echo; x=$(cjsh_bash_probe_echo hi); echo "$x"'),
+    Case("alias of a later line in a function substitution",
+         'shopt -s expand_aliases\nf() { echo "$(cjsh_bash_probe_echo late)"; }\nalias cjsh_bash_probe_echo=echo\nf'),
     Case("locale quoting", 'who=world; printf "%s\\n" $"hello $who"'),
     Case("special builtin prefix assignment", 'x=old; x=1 :; printf "%s\\n" "$x"'),
     Case("bash dynamic vars", 'SECONDS=0; [[ -n $OSTYPE && -n $BASHPID && $UID -eq $EUID && ${#BASH_VERSINFO[@]} -ge 4 ]] && echo ok'),
@@ -190,6 +196,80 @@ CASES = [
     Case("complete compgen and bind", 'complete -W "alpha beta" mycmd; complete -p mycmd; compgen -W "alpha beta" -- a; complete -r mycmd; bind -m emacs-standard -x \'"\\C-t": my_w\' 2>/dev/null; bind -X 2>/dev/null | grep -q "my_w" && echo bind_ok'),
     Case("compopt options and errors", 'compopt -o nospace 2>/dev/null; echo "out=$?"; compopt -o nospace missing 2>/dev/null; echo "miss=$?"; compopt -o bogus missing 2>/dev/null; echo "bad=$?"; complete -W "a b" mycmd; compopt -o nospace -o filenames mycmd; echo "set=$?"; complete -p mycmd; compopt +o nospace mycmd; compopt mycmd; complete -r mycmd'),
     Case("complete special targets and compgen -C", 'complete -D -W "d1" && complete -E -W "e1" && complete -I -W "i1"; complete -p -D; complete -p -E; complete -p -I; compopt -o nospace -D; complete -p -D; complete -r -D -E -I; compgen -C "printf \'%s\\n\' one two" pre 2>/dev/null; [[ -n $COMP_WORDBREAKS ]] && echo wb_ok'),
+    Case("declare -p scalar formats", r"""a="two words"; b=$'t\tn\n'; c='d"q $x `y` \z'; e="'"; declare -i n=5; declare u; declare -lx lo=a; declare -rx ro=1; declare -p a b c e n u lo ro"""),
+    Case("declare -p array formats", r"""a=(x "y z" ""); s[3]=x; s[7]=$'y\nz'; declare -A m=([k]=v); declare -A q=(["k e y"]="v a l"); declare -A e=(); declare -p a s m q e"""),
+    Case("declare -p restores arrays", r"""a=(x "y z" ""); declare -A m=(["k e y"]='$v'); saved=$(declare -p a m); unset a m; eval "$saved"; printf '<%s>' "${a[@]}" "${m[k e y]}"; echo"""),
+    Case("set lists reusable values", r"""v1=plain; v2="two words"; v3=; v4="it's"; v5=$'a\nb'; v6=(x "y z"); v7='~x'; v8='x~y'; v9="'"; declare -A v10=([k]=v); set | grep '^v[0-9]*='"""),
+    Case("printf q formats", r"""printf '%q\n' 'a b' '$' '' x~y '~x' $'a\nb' "it's" '#c' 'a#c' a,b '{a}' 'a=~b' $'\001\177' "'"; printf -v out '%q' 'a b'; echo "$out"; :"""),
+    Case("quote transforms", r"""x="it's"; y=$'a\tb'; z=; q="'"; a=(x 'y z' $'n\n'); declare -i n=5; declare -A m=([k]='v w'); echo "${x@Q} ${y@Q} ${z@Q} ${q@Q}"; echo "${a[@]@Q}"; echo "${a[@]@A}"; echo "${a[@]@K}"; echo "${m[@]@A}"; echo "${m[@]@K}|"; echo "${n@A} ${x@A}"; :"""),
+    Case("xtrace covers every dispatch path", r"""f() { :; }; set -x; echo "a b" >/dev/null; ! true; f a "b c"; : $'t\n' x~y '#c' '' "it's" 'a=b c'; x='a b'; x+=c; { echo g; } >/dev/null; if true >/dev/null; then :; fi"""),
+    Case("trap list order", r"""trap 'echo t' TERM 2 EXIT; trap '' USR2 USR1; trap; trap - EXIT; trap 07 2; echo "rc=$?"; trap"""),
+    Case("type option matrix", r"""f() { :; }; shopt -s expand_aliases; alias ll='ls -l'; mkdir t; : > t/file; printf '#!/bin/sh\n' > t/ex; chmod +x t/ex; for o in -p -ap -P -aP -t -f -af; do for n in cd f ll ls nosuch if t/ex t/file; do printf '%s %s [%s] %s\n' "$o" "$n" "$(type $o $n 2>/dev/null | head -1)" "$(type $o $n >/dev/null 2>&1; echo $?)"; done; done; type t/ex; command -v t/ex t/file; echo "rc=$?"; command -V t/ex"""),
+    Case("function overrides a regular builtin in type", r"""cd() { :; }; type -t cd; type cd | head -1"""),
+    Case("lastpipe keeps every stage status", r"""shopt -s lastpipe; three() { return 3; }; i=0; while [ $i -lt 20 ]; do { sleep 0.02; exit 1; } | { sleep 0.01; exit 2; } | { sleep 0.01; three; }; echo "${PIPESTATUS[*]}"; i=$((i + 1)); done | sort -u"""),
+    Case("directory stack matrix", r"""mkdir -p d/a d/b d/c; R=$PWD/d; HOME=$R/a; cd "$R"
+show() { echo "rc=$? $(dirs | sed "s|$R|R|g") pwd=${PWD#"$R"}"; }
+pushd a | sed "s|$R|R|g"; pushd a >/dev/null; show; pushd "$R/b" >/dev/null; show; pushd >/dev/null; show
+pushd -n "$R/c" >/dev/null; show; dirs -v | sed "s|$R|R|g"; pushd +1 >/dev/null; show; pushd -1 >/dev/null; show
+pushd +0 >/dev/null; show; pushd -n +1; show; popd -n >/dev/null; show; popd +1 >/dev/null; show; popd >/dev/null; show
+popd 2>/dev/null; show; pushd 2>/dev/null; show; pushd -z 2>/dev/null; show; popd -z 2>/dev/null; show
+pushd +9 2>/dev/null; show; popd +9 2>/dev/null; show; pushd /nonexistent/x 2>/dev/null; show; popd +x 2>/dev/null; show
+pushd "$R/b" >/dev/null; pushd "$R/c" >/dev/null; pushd -0 >/dev/null; show; popd -0 >/dev/null; show; pushd -n -1; show
+pushd -n; show; dirs -p | sed "s|$R|R|g"; dirs +1 | sed "s|$R|R|g"; dirs -1 | sed "s|$R|R|g"; dirs -c; show"""),
+    Case("getopts index at the end of a new list", r"""set -- -h -c foo x; while getopts "hc:" o; do :; done; echo "O=$OPTIND"
+set --; while getopts "hc:" o; do :; done; echo "O=$OPTIND"; OPTIND=5; set -- -f; while getopts "f" o; do echo f; done
+echo "O=$OPTIND"; OPTIND=9; getopts "f" o -f -f; echo "g=$? O=$OPTIND"
+set -- -a; while getopts "ab:" o; do echo .; done; set -- -c -d -e foo; while getopts "cde:" o; do echo -; done; echo "O=$OPTIND"
+f() { while getopts "x" o; do printf 'f:%s ' "$o"; done; echo "f-end=$OPTIND"; }; OPTIND=1; set -- -x -x; getopts x o
+echo "o=$o O=$OPTIND"; f -x; getopts x o; echo "rc=$? o=$o O=$OPTIND"; :"""),
+    Case("declare print options with name operands", r"""g=global; f() { local g=local; declare -pr g; declare -pg g
+declare -pg | grep '^declare -- g='; declare -F f; declare -F f nosuch; echo "rc=$?"; declare -pF f; }; f 2>/dev/null"""),
+    Case("usage error statuses", r"""shift word 2>/dev/null; echo "shift=$?"; eval -z 2>/dev/null; echo "eval=$?"
+wait word 2>/dev/null; echo "wait=$?"; read -n word x </dev/null 2>/dev/null; echo "read=$?"; builtin; echo "builtin=$?"; :"""),
+    Case("xtrace levels for substitutions", r"""( set -x; cat <(echo ps) >/dev/null; x=`echo bq`; y=$(echo "$(echo nested)")
+f() { echo "$(echo infunc)" >/dev/null; }; f; eval 'eval "echo deep"' >/dev/null ) 2> err; sed 's|cat /.*|cat PATH|' err | sort"""),
+    Case("command -v prints a path as given", r""": > d; mkdir bin; cp /bin/ls bin/tool; command -v bin/tool ./bin/tool
+command -V bin/tool; command -v bin/none; echo "rc=$?"; PATH=$PWD/bin:$PATH; command -v tool | sed 's|.*/bin|BIN|'"""),
+    Case("redirection target globs", r"""echo old > two-bar; echo hi > two-*; echo "rc=$?"; cat two-bar; ls
+echo q > "two-*"; echo "rc=$?"; ls; rm -f 'two-*'; echo n > zz-*; echo "rc=$?"; ls; rm -f zz*
+g='two-*'; echo v > $g; echo "rc=$?"; cat two-bar; echo app >> two-bar*; cat two-bar; cat < two-bar*
+touch two-baz; echo m > two-*; echo "rc=$?"; cat < two-*; echo "rc=$?"; cat < none*; echo "rc=$?"
+set -f; echo d > zz-*; echo "rc=$?"; ls zz*; set +f; shopt -s nullglob; echo c > yy-*; echo "rc=$?"; ls""", "ambiguous redirect"),
+    Case("redirection target words", r"""s='a b'; echo s > $s; echo "rc=$?"; ls; echo s > "$s"; echo "rc=$?"; ls; rm -f 'a b'
+unset e; echo s > $e; echo "rc=$?"; echo s > "$e"; echo "rc=$?"; echo b > {x,y}; echo "rc=$?"; echo b > a{x}; ls
+set -- p q; echo at > $@; echo "rc=$?"; set -- only; echo at > "$@"; echo "rc=$?"; ls
+{ echo grp; } > $s; echo "rc=$?"; IFS=x; v=1x2; echo e > $v; echo "rc=$?"; unset IFS; declare -a arr=(m); echo ar > ${arr[@]}; cat m
+cat <<< $s; cat <<< {a,b}; cat <<< only*; x=$(< on*); echo "rc=$? [$x]"; x=$(< $s); echo "rc=$? [$x]"; exec 3> $s; echo "rc=$?"; ls""", "ambiguous redirect"),
+    Case("pwd keeps the logical directory", r"""mkdir real; ln -s real link; cd link; cd .; env | grep -c '^OLDPWD=.*/link$'
+PWD=changed; echo "${PWD##*/}"; pwd | sed 's|.*/||'; unset PWD; pwd | sed 's|.*/||'; pwd -P | sed 's|.*/||'"""),
+    Case("a command with a syntax error runs no part of itself", r"""eval 'echo first; echo second
+echo third; while
+echo fourth' 2>/dev/null; echo "rc=$?"; :"""),
+    Case("bad substitution drops the line", 'echo ${a b}; echo same\necho "next $?"', "bad substitution"),
+    Case("bad substitution in an assignment", 'x=${a&}; echo same\necho "next $? [$x]"', "bad substitution"),
+    Case("indirect operators", 'x=value; r=x; printf "<%s>" "${!r^^}" "${!r:1:2}" "${!r#va}" "${!r/l/L}" "${!r@Q}" "${!r-d}" "${!r+s}"'),
+    Case("indirect array elements", 'x=("a b" c); r="x[@]"; printf "<%s>" "${!r}" "${!r^}" "${!r:1}" "${!r/b/X}" "${!r@Q}"'),
+    Case("indirect defaults", 'export e; r=missing; printf "<%s>" "${!r-none}" "${!r:-none}" "${!r+set}" "${!e-none}"'),
+    Case("indirect associative key", """declare -A m=(["a b"]=1); k="a b"; r='m[$k]'; echo "${!r}"; r='m[a b]'; echo "${!r}" """),
+    Case("indirect invalid name", 'r="a b"; echo "${!r}"; echo same\necho "next $?"', "invalid variable name"),
+    Case("case toggles", 'x="aBc dEf"; printf "<%s>" "${x~}" "${x~~}" "${x~~[a-c]}"; a=(ab cd); printf "<%s>" "${a[@]~}"'),
+    Case("joins without splitting", 'IFS=:; set -- a "b c"; x=(d e); v="$@"; w="$*"; y=${x[@]}; z="${x[*]}"; printf "<%s>" "$v" "$w" "$y" "$z" "${x[*]#d}"'),
+    Case("subscript expressions", 'a=(x y z); i=1; e="i + 1"; echo "${a[e]} ${a[$i]} ${a[-1]} ${a[i-1]} ${#a[e]}"; a[i++]=q; echo "$i ${a[*]}"'),
+    Case("subscripts from values", """a=(x y z); i=1; printf -v 'a[$i]' q; read 'a[i+1]' <<< r; unset 'a[0]'; declare -p a; [[ -v a[$i] ]]; echo "$?" """),
+    Case("associative keys", r"""declare -A m; k='a]b'; m[$k]=1; m[ c d ]=2; m[~]=3; m["~"]=4; echo "${m["a]b"]}${m[ c d ]}${m[$HOME]}${m[\~]}${#m[@]}" """),
+    Case("associative key is literal", """declare -A m; k='$HOME'; m[$k]=1; [[ -v m[$k] ]]; echo "$?"; echo "${!m[@]}"; unset 'm[$k]'; echo "${#m[@]}" """),
+    Case("unset of elements", 'a=(1 2 3); unset "a[1]"; declare -p a; unset "a[@]"; declare -p a; x=5; unset "x[0]"; echo "${x-unset}"'),
+    Case("division by zero drops the line", 'echo $((1/0)); echo same\necho "next $?"', "1/0"),
+    Case("arithmetic error in a condition", 'if echo $((1/0)); then echo yes; else echo no; fi; echo same\necho "next $?"', "1/0"),
+    Case("arithmetic error in a function", 'f() { echo $((1/0)); echo body; }; f; echo same\necho "next $?"', "1/0"),
+    Case("arithmetic error under errexit", 'set -e; trap "echo trap" ERR; echo $((1/0)); echo same\necho "next $?"', "1/0"),
+    Case("arithmetic commands report a status", '(( 1/0 )); echo "$?"; let "1 0"; echo "$?"; [[ "1 0" -eq 1 ]]; echo "$?"', "syntax error in expression"),
+    Case("negative slice length", 'x=abc; echo "${x:0:-9}"; echo same\necho "next $?"', "-9: substring expression < 0"),
+    Case("attributes in builtins", 'declare -i n; read n <<< 1+2; printf "%s " "$n"; printf -v n %s 3+4; printf "%s " "$n"; for n in 1+1 2+2; do printf "%s " "$n"; done; declare -u u; read u <<< abc; echo "$u"'),
+    Case("readonly prefix", 'readonly r=a; r=b echo "ran $?"; echo "$? $r"; f() { echo "$r"; }; r=c f', "r: readonly variable"),
+    Case("readonly array assignment", 'readonly a=(1); a=(2); echo same\necho "next $?"', "a: readonly variable"),
+    Case("special parameter operators", 'printf "<%s>" "${!-none}" "${#?}" "${?:+set}" "${-:+set}"; set --; printf "<%s>" "${@-none}" "${*:-none}" "${@+set}"'),
+    Case("mapfile value errors", 'mapfile -n x a < /dev/null; echo "$?"; mapfile -O -1 a < /dev/null; echo "$?"; mapfile "a b" < /dev/null; echo "$?"', "invalid line count"),
 ]
 
 

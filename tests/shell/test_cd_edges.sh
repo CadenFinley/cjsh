@@ -154,6 +154,41 @@ else
 fi
 rm -rf "$rel_root"
 
+for mode in "" --posix "--dialect bash"; do
+  if OUTPUT=$("$CJSH_PATH" $mode --no-config -c '
+      cd //; pwd; cd usr; pwd; cd ..; pwd; cd //usr//bin; pwd; echo "$PWD"; cd ///usr; pwd') &&
+      [ "$OUTPUT" = "$(printf '//\n//usr\n//\n//usr/bin\n//usr/bin\n/usr')" ]; then
+    pass_test "cd keeps exactly two leading slashes (${mode:-native})"
+  else
+    fail_test "cd with two leading slashes returned '$OUTPUT' (${mode:-native})"
+  fi
+done
+
+tilde_root=$(mktemp -d) || exit 1
+mkdir -p "$tilde_root/~/sub" "$tilde_root/-/sub" "$tilde_root/path/~"
+for mode in "" --posix "--dialect bash"; do
+  if OUTPUT=$(HOME=/nonexistent "$CJSH_PATH" $mode --no-config -c '
+      cd "$1" && cd "~" && echo "${PWD#"$1"/}" &&
+      cd "$1" && cd "~/sub" && echo "${PWD#"$1"/}" &&
+      cd "$1" && t="~" && cd $t && echo "${PWD#"$1"/}" &&
+      cd "$1" && CDPATH=path && cd "~" >/dev/null && echo "${PWD#"$1"/}"' cjsh "$tilde_root") &&
+      [ "$OUTPUT" = "$(printf '~\n~/sub\n~\npath/~')" ]; then
+    pass_test "cd enters a directory named with a tilde (${mode:-native})"
+  else
+    fail_test "cd with a quoted tilde returned '$OUTPUT' (${mode:-native})"
+  fi
+done
+for mode in --posix "--dialect bash"; do
+  if OUTPUT=$("$CJSH_PATH" $mode --no-config -c '
+      cd "$1" && cd -- -/sub && echo "${PWD#"$1"/}"' cjsh "$tilde_root") &&
+      [ "$OUTPUT" = "-/sub" ]; then
+    pass_test "cd -- -/sub names a directory ($mode)"
+  else
+    fail_test "cd -- -/sub returned '$OUTPUT' ($mode)"
+  fi
+done
+rm -rf "$tilde_root"
+
 echo ""
 echo "CD Edge Cases Tests Summary:"
 echo "Passed: $TESTS_PASSED"

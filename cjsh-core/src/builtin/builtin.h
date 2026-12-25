@@ -39,6 +39,9 @@ class Shell;
 
 bool is_posix_special_builtin(const std::string& name);
 int posix_special_builtin_error(int status);
+// A syntax error in the text of eval or dot. It does not end a POSIX shell while the
+// command builtin runs a special builtin at any depth, as in bash and dash.
+int posix_eval_syntax_error(int status);
 
 // `command` removes special-builtin error behavior from its immediate operand.
 class RegularBuiltinScope {

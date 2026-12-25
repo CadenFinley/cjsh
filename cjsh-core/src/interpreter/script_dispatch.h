@@ -41,7 +41,9 @@ std::optional<std::vector<std::string>> build_extension_interpreter_args(
 // Replace the process with the command in `args`. Use `cached_path` as the file when it is not
 // empty. A text file that the kernel cannot execute (ENOEXEC) runs as a script of /bin/sh. A binary
 // file does not run. Return only on failure, with errno set.
-void exec_command_file(const std::vector<std::string>& args, const char* cached_path = nullptr);
+// `name` replaces the argument zero that the command gets.
+void exec_command_file(const std::vector<std::string>& args, const char* cached_path = nullptr,
+                       const std::string* name = nullptr);
 
 }  // namespace script_dispatch
 

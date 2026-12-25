@@ -214,7 +214,9 @@ def main():
            flags=("--posix", "--script-extension-interpreter", *bash))
     native("Bash restores the POSIX environment", 'export POSIXLY_CORRECT=original; cjshopt dialect sh; '
            'printenv POSIXLY_CORRECT; cjshopt dialect bash; printenv POSIXLY_CORRECT', "1\noriginal\n")
-    for option in ("set -o posix", "set -o invalid", "set -z", "shopt -z",
+    native("Bash accepts set -o posix", "set -o posix; set +o posix; [[ a == a ]] && echo kept", "kept\n",
+           flags=bash)
+    for option in ("set -o invalid", "set -z", "shopt -z",
                    "set -o errexit_severity critical", "set --errexit-severity=critical"):
         native("Bash rejects " + option, option, "", 2, bash)
     for op in ("&^", "&^!"):
@@ -294,15 +296,17 @@ def main():
            "1\n1\nfoo:bar\n", flags=bash)
     native("a local nameref retains its target name after declare +n",
            'f(){ local v=one; local -n n=v; echo "${n@a}"; declare +n n; echo "$n"; }; f',
-           "n\nv\n", flags=bash)
+           "\nv\n", flags=bash)
     native("readonly accepts scalar and compound array values",
            'readonly -a x=one; readonly -A y="[k]=two"; readonly -A m=([k]=three); '
-           'readonly -a a=(four five); echo "${x[0]}:${y[k]}:${m[k]}:${a[1]}"; '
-           'readonly -a a=(other); echo $?; export a=(other); echo $?; echo "${a[0]}"',
-           "one:two:three:five\n1\n1\nfour\n", flags=bash)
-    native("readonly rejects incompatible array types",
-           'declare -A m; readonly -a m; echo $?; declare -a a; readonly -A a; echo $?',
-           "1\n1\n", flags=bash)
+           'readonly -a a=(four five); echo "${x[0]}:${y[k]}:${m[k]}:${a[1]}"; declare -p y',
+           'one::three:five\ndeclare -Ar y=([0]="[k]=two" )\n', flags=bash)
+    native("a readonly array rejects another array value",
+           'readonly -a a=(four five)\nreadonly -a a=(other)\necho $?\nexport a=(other)\necho $?\n'
+           'echo "${a[0]}"', "1\n1\nfour\n", flags=bash)
+    native("readonly without a value keeps the array type",
+           'declare -A m; readonly -a m; declare -p m; declare -a a; readonly -A a; declare -p a',
+           "declare -Ar m\ndeclare -ar a\n", flags=bash)
     native("export -n appends to a local without exporting it",
            'f(){ local V=old; export V=local; printenv V; export -n V+=new; '
            'echo "$V"; printenv V || echo absent; }; f', "local\nlocalnew\nabsent\n", flags=bash)

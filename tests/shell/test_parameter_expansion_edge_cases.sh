@@ -60,7 +60,7 @@ expect_output() {
 for invalid in '${}' '${1a}'; do
     OUT=$("$CJSH_PATH" --secure -c "echo \"$invalid\"" 2>&1)
     STATUS=$?
-    if [ "$STATUS" -eq 2 ] && printf '%s\n' "$OUT" | grep -q 'bad substitution'; then
+    if [ "$STATUS" -eq 1 ] && printf '%s\n' "$OUT" | grep -q 'bad substitution'; then
         pass_test "invalid parameter name $invalid reports bad substitution"
     else
         fail_test "invalid parameter name $invalid (status=$STATUS, output='$OUT')"
@@ -92,7 +92,7 @@ expect_output "prefix enumeration lists matching variable names" \
     'prefix_a prefix_b'
 
 OUT=$("$CJSH_PATH" --no-config -c 'x=1; echo "${x@Z}"' 2>&1)
-if [ "$?" -ne 0 ] && printf '%s\n' "$OUT" | grep -q 'unsupported'; then
+if [ "$?" -ne 0 ] && printf '%s\n' "$OUT" | grep -q 'bad substitution'; then
     pass_test "unsupported parameter transform reports an error"
 else
     fail_test "unsupported parameter transform (got '$OUT')"
@@ -212,6 +212,53 @@ literal ~\/path
     pass_test "native tilde expansion recognizes continued and escaped slashes"
 else
     fail_test "native tilde expansion produced '$OUT'"
+fi
+
+# An assignment value and a case pattern have fast paths. Each must give the result of the
+# general expansion, also when the pattern holds - or + and when the operand holds a tilde.
+for dialect in "" --posix "--dialect bash"; do
+    OUT=$("$CJSH_PATH" --no-config $dialect -c 'HOME=/h; x=/a/b/c-d+e.txt; unset u
+        y=${x##*/}; z=${x%.*}; a=${x%-*}; b=${x#*+}; n=${#x}; d=${u:-~/q}; e=${u-a+b}; f=${x:+set}
+        echo "$y|$z|$a|$b|$n|$d|$e|$f"
+        case /a/b/c in ${x%-*}) echo strip ;; esac
+        case /h/q in ${u:-~/q}) echo home ;; esac
+        case a+b in ${u-a+b}) echo operand ;; esac' 2>&1)
+    EXPECTED="c-d+e.txt|/a/b/c-d+e|/a/b/c|e.txt|14|/h/q|a+b|set
+strip
+home
+operand"
+    if [ "$OUT" = "$EXPECTED" ]; then
+        pass_test "expansions in an assignment value and in a case pattern (${dialect:-native})"
+    else
+        fail_test "expansions in an assignment value and in a case pattern (${dialect:-native}): got '$OUT'"
+    fi
+done
+
+# The fast paths of the substitution and of the length must obey the nocasematch option, a name
+# reference to an array, and the nounset option. Bash 5.3 gives these results.
+for dialect in "" "--dialect bash"; do
+    OUT=$("$CJSH_PATH" --no-config $dialect -c 'x=ABCabc; p=b
+        shopt -s nocasematch; a=${x//b/_}; b=${x//$p/}; shopt -u nocasematch
+        v=(one two); typeset -n ref="v[@]"; n=${#ref}; unset -n ref
+        echo "$a|$b|$n"
+        (set -u; unset u; c=${u//$p/}; echo "not reached") 2>/dev/null
+        echo "status=$?"' 2>&1)
+    EXPECTED="A_Ca_c|ACac|2
+status=1"
+    if [ "$OUT" = "$EXPECTED" ]; then
+        pass_test "fast paths obey nocasematch, a name reference, and nounset (${dialect:-native})"
+    else
+        fail_test "fast paths obey nocasematch, a name reference, and nounset (${dialect:-native}): got '$OUT'"
+    fi
+done
+
+# In the Bash dialect, & in a replacement is the matched text, also in an assignment value.
+OUT=$("$CJSH_PATH" --no-config --dialect bash -c 'x=abcabc; a=${x/b/&&}; b=${x//b/[&]}
+    echo "$a|$b|${x/b/&&}"' 2>&1)
+if [ "$OUT" = "abbcabc|a[b]ca[b]c|abbcabc" ]; then
+    pass_test "the matched text in a replacement of an assignment value"
+else
+    fail_test "the matched text in a replacement of an assignment value (got '$OUT')"
 fi
 
 echo ""

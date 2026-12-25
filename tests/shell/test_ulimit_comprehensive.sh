@@ -156,20 +156,20 @@ else
     fail_test "ulimit long selectors returned '$LONG_LIMITS'"
 fi
 
-while IFS='|' read -r script diagnostic; do
+while IFS='|' read -r script expected diagnostic; do
     status=0
     output=$("$CJSH_PATH" --no-config -c "$script" 2>&1) || status=$?
-    if [ "$status" -eq 1 ] && printf '%s\n' "$output" | grep -Fq -- "$diagnostic"; then
+    if [ "$status" -eq "$expected" ] && printf '%s\n' "$output" | grep -Fq -- "$diagnostic"; then
         pass_test "$script reports $diagnostic"
     else
         fail_test "$script returned $status with output '$output'"
     fi
 done <<'EOF'
-ulimit --cjsh-unknown-limit|invalid option: --cjsh-unknown-limit
-ulimit -z|invalid option: -z
-ulimit -f 36028797018963968|limit value out of range
-ulimit -Sn -- -1|invalid limit: '-1'
-ulimit -Sn 1 2|too many arguments
+ulimit --cjsh-unknown-limit|2|invalid option: --cjsh-unknown-limit
+ulimit -z|2|invalid option: -z
+ulimit -f 36028797018963968|1|limit value out of range
+ulimit -Sn -- -1|1|invalid limit: '-1'
+ulimit -Sn 1 2|1|too many arguments
 EOF
 
 # Help output should include the full selector table

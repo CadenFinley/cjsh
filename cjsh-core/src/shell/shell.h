@@ -104,6 +104,14 @@ enum class ShellOption : std::uint8_t {
     Progcomp,
     AssocExpandOnce,
     Extdebug,
+    XpgEcho,
+    Execfail,
+    ShiftVerbose,
+    CdableVars,
+    LoginShell,
+    VarredirClose,
+    Hostcomplete,
+    Checkhash,
     Count
 };
 
@@ -143,6 +151,8 @@ class Shell {
     Shell();
     ~Shell();
     void run_exit_handlers(int status);
+    // Run the EXIT trap that this subshell set. Return the exit status that results.
+    int run_exit_trap(int status);
     bool has_active_exit_handlers() const;
     int execute(const std::string& script, bool skip_validation = false, size_t first_line = 0);
     // Run each complete command of the script in turn. The syntax tree decides
@@ -150,6 +160,7 @@ class Shell {
     int execute_commands(const std::string& script, size_t first_line = 0);
     int execute_command(std::vector<std::string> args);
     int execute_prepared_command(cjsh_env::PreparedCommand command);
+    void trace_command(const std::vector<std::string>& args, size_t assignment_count) const;
     int execute_script_file(const std::filesystem::path& path, bool optional = false);
     int execute_script_content(const std::string& content, const std::string& source_path,
                                bool sourced_file = false);
@@ -264,6 +275,7 @@ class Shell {
     std::unique_ptr<Exec> executor;
 
    private:
+    void change_shell_option(ShellOption option, bool value);
     void setup_signal_handlers();
     void save_terminal_state();
     void restore_terminal_state();
@@ -277,7 +289,8 @@ class Shell {
     bool interactive_mode = false;
     pid_t shell_pid;
     bool interactive_input_started = false;
-    bool exit_handlers_invoked = false;
+    // The process that ran the exit handlers. A subshell of an exit hook has another pid.
+    pid_t exit_handlers_pid = 0;
     int shell_terminal = -1;
     bool owns_shell_terminal = false;
     pid_t shell_pgid = 0;
@@ -288,6 +301,8 @@ class Shell {
     std::atomic<bool> prompt_terminal_dirty{true};
     bool job_control_enabled = false;
     bool interactive_job_control_available = false;
+    // The process of a script with monitor mode that gives the terminal to its jobs, or 0.
+    pid_t script_terminal_owner = 0;
 
     std::unique_ptr<SignalHandler> signal_handler;
     std::unique_ptr<Built_ins> builtins;

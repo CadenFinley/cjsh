@@ -47,8 +47,9 @@ d=$WORK/$label
 rm -rf "$d"; cp -R "$base" "$d"; mkdir -p "$WORK/home"; cd "$d" || exit 1
 yash_jobs=${CJSH_YASH_JOBS:-6}
 ls *-p.tst | WORK=$WORK xargs -P "$yash_jobs" -n 1 "$here/one.sh" "$testee"
-ok=$(cat *-p.trs 2>/dev/null | grep -c '^%%% OK\[')
-err=$(cat *-p.trs 2>/dev/null | grep -c '^%%% ERROR\[')
+# The suite expects yash to fail some checks. A shell that meets one passes it.
+ok=$(cat *-p.trs 2>/dev/null | grep -c -e '^%%% OK\[' -e '^%%% ERROR\[PASSED_UNEXPECTEDLY\]')
+err=$(cat *-p.trs 2>/dev/null | grep '^%%% ERROR\[' | grep -vc '^%%% ERROR\[PASSED_UNEXPECTEDLY\]')
 skip=$(cat *-p.trs 2>/dev/null | grep -c '^%%% SKIPPED')
 missing=$(for f in *-p.tst; do [ -f "${f%.tst}.trs" ] || echo "$f"; done | wc -l | tr -d ' ')
 echo "$label ok=$ok error=$err skipped=$skip missing_trs=$missing"

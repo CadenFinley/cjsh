@@ -57,6 +57,11 @@ inline std::optional<int> collect_pending_signal_exit_code() {
     }
     return collect_pending_signal_exit_code_slow();
 }
+// The check for the middle of a command. Trap actions wait for the end of the command.
+inline std::optional<int> collect_expansion_signal_exit_code() {
+    const TrapHold hold;
+    return collect_pending_signal_exit_code();
+}
 bool is_terminating_signal_exit_code(int exit_code);
 void clear_shell_interrupt();
 bool should_skip_line(const std::string& line);

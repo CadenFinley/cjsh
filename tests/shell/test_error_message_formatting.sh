@@ -190,8 +190,8 @@ expect_nonempty_output_nonzero "bad double-bracket reports message" "[[ 1 -eq ]]
 expect_nonempty_output_nonzero "source directory reports message" "source $WORK_DIR"
 expect_nonempty_output_nonzero "shift too far reports message" "set -- a b; shift 5"
 expect_nonempty_output_nonzero "return outside function reports message" "return 1"
-expect_nonempty_output_nonzero "break outside loop reports message" "break"
-expect_nonempty_output_nonzero "continue outside loop reports message" "continue"
+expect_output_contains "break outside loop reports message" "break" "only meaningful in a"
+expect_output_contains "continue outside loop reports message" "continue" "only meaningful in a"
 expect_output_contains "exit invalid numeric reports message" "exit nope" "invalid"
 expect_nonempty_output_nonzero "readonly invalid name reports message" "readonly 1abc=3"
 expect_nonempty_output_nonzero "unset invalid name reports message" "unset 1abc"
@@ -214,8 +214,8 @@ expect_output_not_contains "generate-completions invalid option avoids interpret
 # Keep the complete long option in diagnostics for every affected builtin.
 for builtin_name in alias unalias command export hash readonly declare typeset jobs read type which umask; do
     case "$builtin_name" in
-        alias|unalias|command|export|hash|readonly|declare|typeset) option_status=2 ;;
-        *) option_status=1 ;;
+        which) option_status=1 ;;
+        *) option_status=2 ;;
     esac
     for invalid_option in --all --unknown=value; do
         expect_option_error "$builtin_name reports complete $invalid_option" \
@@ -228,13 +228,13 @@ for invalid_option in --all --unknown=value; do
         "set $invalid_option" 1 "set: invalid argument: option '$invalid_option' not supported"
 done
 
-expect_option_error "jobs reports long option after short options" "jobs -lp --all" 1 "invalid option: --all"
+expect_option_error "jobs reports long option after short options" "jobs -lp --all" 2 "invalid option: --all"
 expect_option_error "declare reports long option after short options" "declare -x --all" 2 "invalid option: --all"
 expect_option_error "typeset reports long option after plus options" "typeset +x --all" 2 "invalid option: --all"
 expect_option_error "set reports long option after short options" "set -u --all" 1 "option '--all' not supported"
 
 # Short-option clusters still identify the offending character.
-expect_option_error "jobs identifies invalid clustered short option" "jobs -lz" 1 "invalid option: -z"
+expect_option_error "jobs identifies invalid clustered short option" "jobs -lz" 2 "invalid option: -z"
 expect_option_error "declare identifies invalid clustered short option" "declare -xz" 2 "invalid option: -z"
 expect_option_error "typeset identifies invalid clustered plus option" "typeset +xg" 2 "invalid option: +g"
 expect_option_error "set identifies invalid clustered short option" "set -uz" 1 "option '-z' not supported"
@@ -250,8 +250,8 @@ expect_option_success "set preserves long option after an operand" \
     'set first --all; printf "%s,%s" "$1" "$2"' "first,--all"
 
 # Supported long options and short-option values bypass invalid-option handling.
-expect_option_error "pwd identifies an unknown short option" "pwd -Z" 1 "invalid option: -Z"
-expect_option_error "pwd identifies an unknown long option" "pwd --unsupported" 1 "invalid option -- '--unsupported'"
+expect_option_error "pwd identifies an unknown short option" "pwd -Z" 2 "invalid option: -Z"
+expect_option_error "pwd identifies an unknown long option" "pwd --unsupported" 2 "invalid option -- '--unsupported'"
 expect_option_success "pwd prints its version" "pwd --version" "pwd (cjsh builtin)"
 expect_option_success "pwd keeps supported long options" "pwd --physical" "$(pwd -P)"
 expect_option_success "version keeps supported long options" \

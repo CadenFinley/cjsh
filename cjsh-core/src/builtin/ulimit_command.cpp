@@ -31,6 +31,7 @@
 #include "builtin_help.h"
 #include "builtin_option_parser.h"
 #include "error_out.h"
+#include "shell_dialect.h"
 #include "string_utils.h"
 
 #include <sys/resource.h>
@@ -269,6 +270,14 @@ bool fetch_limits(const OptionDescriptor& entry, struct rlimit& limits) {
     return true;
 }
 
+// POSIX counts the file size and the core size in blocks of 512 bytes.
+rlim_t multiplier_of(const OptionDescriptor& entry) {
+    if (config::is_posix_mode() && (entry.short_opt == 'f' || entry.short_opt == 'c')) {
+        return 512;
+    }
+    return entry.multiplier == 0 ? 1 : entry.multiplier;
+}
+
 bool print_limit(const OptionDescriptor& entry, bool hard_flag) {
     struct rlimit limits{};
     if (!fetch_limits(entry, limits)) {
@@ -279,8 +288,7 @@ bool print_limit(const OptionDescriptor& entry, bool hard_flag) {
     if (value == RLIM_INFINITY) {
         std::cout << "unlimited\n";
     } else {
-        rlim_t multiplier = entry.multiplier == 0 ? 1 : entry.multiplier;
-        std::cout << (value / multiplier) << '\n';
+        std::cout << (value / multiplier_of(entry)) << '\n';
     }
     return true;
 }
@@ -289,7 +297,7 @@ std::string unit_for_entry(const OptionDescriptor& entry) {
     if (entry.resource == RLIMIT_CPU) {
         return "seconds";
     }
-    if (entry.short_opt == 'p') {
+    if (multiplier_of(entry) == 512) {
         return "512-byte blocks";
     }
     if (entry.multiplier == 1) {
@@ -324,8 +332,7 @@ bool print_all_limits(bool hard_flag) {
         if (value == RLIM_INFINITY) {
             std::cout << "unlimited\n";
         } else {
-            rlim_t multiplier = entry.multiplier == 0 ? 1 : entry.multiplier;
-            std::cout << (value / multiplier) << '\n';
+            std::cout << (value / multiplier_of(entry)) << '\n';
         }
     }
     return success;
@@ -390,8 +397,7 @@ bool parse_numeric_limit(const std::string& input, const OptionDescriptor& entry
         return false;
     }
 
-    unsigned long long multiplier =
-        entry.multiplier == 0 ? 1 : static_cast<unsigned long long>(entry.multiplier);
+    const auto multiplier = static_cast<unsigned long long>(multiplier_of(entry));
     if (base > std::numeric_limits<unsigned long long>::max() / multiplier) {
         errno = ERANGE;
         return false;
@@ -436,7 +442,7 @@ bool parse_limit_value(const std::string& value_str, const OptionDescriptor& ent
 
 int handle_unknown_option(const std::string& option_text) {
     print_error({ErrorType::INVALID_ARGUMENT, "ulimit", "invalid option: " + option_text, {}});
-    return 1;
+    return 2;
 }
 
 int handle_unsupported_option(const OptionDescriptor& entry) {
@@ -481,7 +487,7 @@ int ulimit_command(const std::vector<std::string>& args) {
         },
         [](char) { return false; }, parsed_options, true, true);
     if (!short_options_ok) {
-        return 1;
+        return 2;
     }
 
     for (const auto& option : parsed_options) {
@@ -539,6 +545,11 @@ int ulimit_command(const std::vector<std::string>& args) {
     }
 
     if (all_flag) {
+        // dash, ksh, and yash reject an operand here. Bash ignores it.
+        if (config::is_posix_mode() && idx < args.size()) {
+            print_error({ErrorType::INVALID_ARGUMENT, "ulimit", "too many arguments", {}});
+            return 2;
+        }
         return print_all_limits(hard_flag) ? 0 : 1;
     }
 
@@ -546,7 +557,7 @@ int ulimit_command(const std::vector<std::string>& args) {
     if (remaining == 0) {
         return print_limit(*selected, hard_flag) ? 0 : 1;
     }
-    if (remaining > 1) {
+    if (remaining > 1 && !config::is_bash_mode()) {
         print_error({ErrorType::INVALID_ARGUMENT,
                      "ulimit",
                      "too many arguments",

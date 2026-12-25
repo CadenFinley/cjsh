@@ -322,6 +322,21 @@ else
     fail_test "getopts with readonly variables (got: $OUT / $OUT2 / $OUT3 / $OUT4 / $OUT5)"
 fi
 
+# An OPTIND after the last argument moves back to the end of the new list (bash 5.3, dash).
+OUT=$("$CJSH_PATH" -c 'set -- -h -c foo x; while getopts "hc:" o; do :; done; echo "O=$OPTIND"
+set --; while getopts "hc:" o; do :; done; echo "O=$OPTIND"
+OPTIND=5; set -- -f; while getopts "f" o; do echo f; done; echo "O=$OPTIND"
+OPTIND=9; getopts "f" o -f -f; echo "g=$? O=$OPTIND"' 2>&1)
+EXPECTED="O=4
+O=1
+O=2
+g=1 O=3"
+if [ "$OUT" = "$EXPECTED" ]; then
+    pass_test "getopts moves a late OPTIND to the end of the list"
+else
+    fail_test "getopts moves a late OPTIND to the end of the list (got '$OUT')"
+fi
+
 echo ""
 echo "Getopts Comprehensive Tests Summary:"
 echo "Passed: $TESTS_PASSED"

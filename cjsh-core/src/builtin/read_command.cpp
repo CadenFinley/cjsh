@@ -172,8 +172,9 @@ void clear_input_stream_state() {
     clearerr(stdin);
 }
 
-bool parse_read_options(const std::vector<std::string>& args, size_t& start_index,
-                        ReadOptions& options) {
+// Return 0, or the exit status of `read` for the first error.
+int parse_read_options(const std::vector<std::string>& args, size_t& start_index,
+                       ReadOptions& options) {
     std::vector<BuiltinParsedShortOption> parsed_options;
     const bool options_ok = builtin_parse_short_options_ex(
         args, start_index, kReadCommandName,
@@ -188,7 +189,7 @@ bool parse_read_options(const std::vector<std::string>& args, size_t& start_inde
         },
         parsed_options);
     if (!options_ok) {
-        return false;
+        return 2;
     }
 
     for (const auto& option : parsed_options) {
@@ -197,7 +198,7 @@ bool parse_read_options(const std::vector<std::string>& args, size_t& start_inde
                          "read",
                          "option is disabled in POSIX mode: -" + std::string(1, option.option),
                          {}});
-            return false;
+            return 1;
         }
         const std::string option_value = option.value.value_or("");
         switch (option.option) {
@@ -207,7 +208,7 @@ bool parse_read_options(const std::vector<std::string>& args, size_t& start_inde
                                  kReadCommandName,
                                  "invalid identifier: " + option_value,
                                  {}});
-                    return false;
+                    return 1;
                 }
                 options.array_name = option_value;
                 break;
@@ -231,7 +232,7 @@ bool parse_read_options(const std::vector<std::string>& args, size_t& start_inde
                                  kReadCommandName,
                                  "invalid number of characters: " + option_value,
                                  {}});
-                    return false;
+                    return 1;
                 }
                 options.exact_nchars = (option.option == 'N');
                 break;
@@ -261,7 +262,7 @@ bool parse_read_options(const std::vector<std::string>& args, size_t& start_inde
                                  kReadCommandName,
                                  "invalid timeout: " + option_value,
                                  {}});
-                    return false;
+                    return 1;
                 }
                 // a billion seconds is longer than any session and fits the clock.
                 options.timeout_seconds = std::min(seconds, 1e9);
@@ -275,7 +276,7 @@ bool parse_read_options(const std::vector<std::string>& args, size_t& start_inde
                                  kReadCommandName,
                                  "invalid file descriptor: " + option_value,
                                  {}});
-                    return false;
+                    return 1;
                 }
                 break;
             default:
@@ -289,10 +290,10 @@ bool parse_read_options(const std::vector<std::string>& args, size_t& start_inde
                      kReadCommandName,
                      "-i: initial text is not supported on a terminal",
                      {}});
-        return false;
+        return 1;
     }
 
-    return true;
+    return 0;
 }
 
 // Ctrl-C ends the read of an interactive shell, as in bash and zsh. A SIGINT trap does not.
@@ -426,6 +427,9 @@ ReadInputStatus collect_input(const ReadOptions& options, std::string& input) {
             input.append(chunk, avail);
             g_read_cache.pos = g_read_cache.len;
         }
+        if (delim_char != '\0') {
+            (void)input.erase(std::remove(input.begin(), input.end(), '\0'), input.end());
+        }
     } else {
         auto read_char = [&](char& out) -> bool {
             if (read_interrupted()) {
@@ -478,6 +482,10 @@ ReadInputStatus collect_input(const ReadOptions& options, std::string& input) {
         while (remaining != 0 && read_char(c)) {
             if (!options.exact_nchars && !escaped && options.delim.find(c) != std::string::npos) {
                 break;
+            }
+            // A variable cannot hold a NUL byte, so ignore the byte as Bash and dash do.
+            if (c == '\0') {
+                continue;
             }
             input += c;
             if (!escaped && !options.raw_mode && c == '\\') {
@@ -780,6 +788,8 @@ int read_command(const std::vector<std::string>& args, Shell* shell) {
         return 1;
     }
 
+    // POSIX keeps status 1 for the end of input. An error gives a greater status.
+    const int error_status = config::is_posix_mode() ? 2 : 1;
     clear_input_stream_state();
 
     ReadOptions options;
@@ -788,9 +798,11 @@ int read_command(const std::vector<std::string>& args, Shell* shell) {
         (args.size() == 2 || args[2].empty() || args[2][0] != '-')) {
         options.raw_mode = true;
         start_index = 2;
-    } else if (args.size() >= 2 && !args[1].empty() && args[1][0] == '-' &&
-               !parse_read_options(args, start_index, options)) {
-        return 1;
+    } else if (args.size() >= 2 && !args[1].empty() && args[1][0] == '-') {
+        const int option_status = parse_read_options(args, start_index, options);
+        if (option_status != 0) {
+            return option_status;
+        }
     }
     if (options.has_timeout && options.timeout_seconds == 0.0) {
         read_command_flush_buffer();
@@ -808,7 +820,7 @@ int read_command(const std::vector<std::string>& args, Shell* shell) {
         if (!is_valid_identifier(name) && !valid_indexed) {
             print_error(
                 {ErrorType::INVALID_ARGUMENT, kReadCommandName, "invalid identifier: " + name, {}});
-            return 1;
+            return error_status;
         }
     }
 
@@ -827,7 +839,12 @@ int read_command(const std::vector<std::string>& args, Shell* shell) {
             read_status == ReadInputStatus::EndOfFileNoData ||
             read_status == ReadInputStatus::Timeout ||
             read_status == ReadInputStatus::TimeoutNoData) {
-            (void)assign_read_fields(args, start_index, var_count, input, options, shell);
+            const bool assigned =
+                assign_read_fields(args, start_index, var_count, input, options, shell);
+            // In POSIX mode, an assignment error counts more than the end of input, as in dash.
+            if (!assigned && config::is_posix_mode()) {
+                return error_status;
+            }
         }
         if (read_status == ReadInputStatus::Timeout ||
             read_status == ReadInputStatus::TimeoutNoData) {
@@ -836,5 +853,6 @@ int read_command(const std::vector<std::string>& args, Shell* shell) {
         return 1;
     }
 
-    return assign_read_fields(args, start_index, var_count, input, options, shell) ? 0 : 1;
+    return assign_read_fields(args, start_index, var_count, input, options, shell) ? 0
+                                                                                   : error_status;
 }

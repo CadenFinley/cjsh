@@ -40,6 +40,7 @@
 
 #include <unistd.h>
 #include "builtin.h"
+#include "builtin_option_parser.h"
 #include "error_out.h"
 #include "flags.h"
 #include "shell.h"
@@ -58,11 +59,19 @@ int source_command(const std::vector<std::string>& args) {
         return 1;
     }
     if (builtin_handle_help(args,
-                            {"Usage: " + command_name + " [--] FILE [ARG ...]",
-                             "Execute commands from FILE in the current shell environment."})) {
+                            {"Usage: " + command_name + " [-p PATH] [--] FILE [ARG ...]",
+                             "Execute commands from FILE in the current shell environment.",
+                             "  -p PATH  find FILE in the directories of PATH, not of $PATH"})) {
         return 0;
     }
-    const size_t file_index = args.size() > 1 && args[1] == "--" ? 2 : 1;
+    size_t file_index = 1;
+    std::vector<BuiltinParsedShortOption> options;
+    if (!builtin_parse_short_options_ex(
+            args, file_index, command_name,
+            [](char option) { return option == 'p' && !config::is_posix_mode(); },
+            [](char option) { return option == 'p'; }, options)) {
+        return posix_special_builtin_error(2);
+    }
     if (args.size() <= file_index) {
         print_error({ErrorType::INVALID_ARGUMENT, command_name, "missing file operand", {}});
         return posix_special_builtin_error(2);
@@ -77,7 +86,8 @@ int source_command(const std::vector<std::string>& args) {
     const std::string& filename = args[file_index];
     std::filesystem::path target_path(filename);
     if (filename.find('/') == std::string::npos) {
-        const std::string path = cjsh_env::get_shell_variable_value("PATH");
+        const std::string path = options.empty() ? cjsh_env::get_shell_variable_value("PATH")
+                                                 : options.back().value.value_or("");
         size_t start = 0;
         std::filesystem::path path_target;
         while (start <= path.size()) {
@@ -97,11 +107,11 @@ int source_command(const std::vector<std::string>& args) {
         }
         if (!path_target.empty()) {
             target_path = std::move(path_target);
-        } else if (config::is_posix_mode()) {
+        } else if (config::is_posix_mode() || !options.empty()) {
             target_path.clear();
         }
     }
-    if (config::is_posix_mode() &&
+    if ((config::is_posix_mode() || !options.empty()) &&
         (target_path.empty() || access(target_path.c_str(), R_OK) != 0)) {
         print_error({ErrorType::FILE_NOT_FOUND, command_name, "cannot read file: " + filename, {}});
         return posix_special_builtin_error(1);

@@ -106,7 +106,7 @@ struct HereDocument {
 struct Redirection {
     Span span;
     int fd = -1;              // -1 when the operator has no descriptor number
-    std::string fd_variable;  // the name in {name}>file
+    std::string fd_variable;  // the name in {name}>file or {name[index]}>file
     std::string op;           // <, >, >>, <&, >&, <>, >|, <<, <<-, <<<, &>, &>>
     Word target;              // file, descriptor, word, or here-document delimiter
     std::shared_ptr<HereDocument> here_document;
@@ -159,7 +159,6 @@ struct Pipeline {
     bool negated = false;
     bool timed = false;
     bool time_posix = false;
-    bool time_command_negated = false;
     AutoBackground auto_background = AutoBackground::None;
     std::vector<Command> commands;       // empty for a time keyword without a command
     std::vector<std::string> operators;  // | or |& between commands
@@ -208,6 +207,7 @@ struct Region {
     RegionKind kind = RegionKind::Escape;
     Span span;
     bool closed = true;
+    bool literal = false;  // a here-document body with a quoted delimiter has no expansions
 };
 
 enum class ScanTokenKind : std::uint8_t {

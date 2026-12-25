@@ -571,6 +571,12 @@ class PathHashCache {
                 }
                 return it->second.path;
             }
+            // Like Bash without checkhash, a command runs from its remembered path, so the
+            // command fails when its file is gone.
+            if (usage == CacheUsage::Execution && config::is_bash_mode() && shell &&
+                !shell->get_shell_option(ShellOption::Checkhash)) {
+                return it->second.path;
+            }
             (void)entries_.erase(it);
         }
 
@@ -1748,10 +1754,7 @@ std::string find_executable_in_path(const std::string& name) {
     return resolve_command_with_cache(name, CacheUsage::Query);
 }
 
-std::string find_executable_in_default_path(const std::string& name) {
-    if (!is_cacheable_command(name)) {
-        return resolve_explicit_command(name);
-    }
+const std::string& default_utility_path() {
     static const std::string default_path = [] {
         std::string value(confstr(_CS_PATH, nullptr, 0), '\0');
         if (value.empty() || confstr(_CS_PATH, value.data(), value.size()) == 0) {
@@ -1760,7 +1763,14 @@ std::string find_executable_in_default_path(const std::string& name) {
         value.pop_back();
         return value;
     }();
-    return scan_path_for_command(name, default_path);
+    return default_path;
+}
+
+std::string find_executable_in_default_path(const std::string& name) {
+    if (!is_cacheable_command(name)) {
+        return resolve_explicit_command(name);
+    }
+    return scan_path_for_command(name, default_utility_path());
 }
 
 std::string find_executable_in_path_string(const std::string& name, std::string_view path_value) {

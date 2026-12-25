@@ -39,6 +39,7 @@
 #include <cctype>
 #include <cerrno>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -135,7 +136,15 @@ constexpr std::array<ShellOptionDescriptor, static_cast<size_t>(ShellOption::Cou
          {ShellOption::Sourcepath, 0, "sourcepath", true, true},
          {ShellOption::Progcomp, 0, "progcomp", true, true},
          {ShellOption::AssocExpandOnce, 0, "assoc_expand_once", true, true},
-         {ShellOption::Extdebug, 0, "extdebug", true, true}}};
+         {ShellOption::Extdebug, 0, "extdebug", true},
+         {ShellOption::XpgEcho, 0, "xpg_echo", true, true},
+         {ShellOption::Execfail, 0, "execfail", true, true},
+         {ShellOption::ShiftVerbose, 0, "shift_verbose", true, true},
+         {ShellOption::CdableVars, 0, "cdable_vars", true, true},
+         {ShellOption::LoginShell, 0, "login_shell", true, true},
+         {ShellOption::VarredirClose, 0, "varredir_close", true, true},
+         {ShellOption::Hostcomplete, 0, "hostcomplete", true, true},
+         {ShellOption::Checkhash, 0, "checkhash", true, true}}};
 
 struct ErrexitSeverityDescriptor {
     ErrorSeverity severity;
@@ -329,7 +338,7 @@ void Shell::retake_terminal_after_failed_exec() const {
 // run shutdown code while the interpreter and terminal are still available.
 // preserve the order: native exit function, EXIT trap, then login logout file.
 bool Shell::has_active_exit_handlers() const {
-    if (exit_handlers_invoked) {
+    if (exit_handlers_pid != 0) {
         return false;
     }
     if (interpreter != nullptr && !config::minimal_mode && !config::secure_mode &&
@@ -345,10 +354,12 @@ bool Shell::has_active_exit_handlers() const {
 void Shell::run_exit_handlers(int status) {
     // an exit hook can launch a subshell. its inherited guard must prevent that
     // subshell from recursively invoking the same shutdown sequence.
-    if (exit_handlers_invoked) {
+    const pid_t pid = getpid();
+    if (exit_handlers_pid == pid) {
         return;
     }
-    exit_handlers_invoked = true;
+    // A subshell that an exit hook started runs only its own EXIT trap.
+    const bool inside_exit_hook = std::exchange(exit_handlers_pid, pid) != 0;
     read_command_flush_buffer();
 
     // each stage sees the original status, not the previous hook's return value.
@@ -360,17 +371,29 @@ void Shell::run_exit_handlers(int status) {
     prepare_handler();
     trap_manager_set_shell(this);
 
-    if (interpreter != nullptr && !config::minimal_mode && !config::secure_mode &&
-        !config::is_posix_mode() && interpreter->has_function("cjshexit")) {
+    if (!inside_exit_hook && interpreter != nullptr && !config::minimal_mode &&
+        !config::secure_mode && !config::is_posix_mode() && interpreter->has_function("cjshexit")) {
         (void)interpreter->invoke_function({"cjshexit"});
     }
 
     prepare_handler();
     trap_manager_execute_exit_trap();
-    if (config::login_mode) {
+    if (!inside_exit_hook && config::login_mode) {
         prepare_handler();
         cjsh_filesystem::process_logout_file();
     }
+}
+
+int Shell::run_exit_trap(int status) {
+    if (!trap_manager_has_active_exit_trap_for_current_pid()) {
+        return status;
+    }
+    read_command_flush_buffer();
+    cjsh_env::clear_exit_request();
+    pipeline_status_utils::set_last_status_env(status);
+    trap_manager_set_shell(this);
+    trap_manager_execute_exit_trap();
+    return read_exit_code_or(status);
 }
 
 // evaluate shell text in the current shell. the interpreter owns control flow
@@ -423,6 +446,34 @@ int Shell::check_syntax(const std::string& script) {
     return 0;
 }
 
+// write the xtrace line for one simple command: the expanded words, with the first
+// assignment_count words printed as NAME=value.
+void Shell::trace_command(const std::vector<std::string>& args, size_t assignment_count) const {
+    if (!get_shell_option(ShellOption::Xtrace) || args.empty()) {
+        return;
+    }
+    auto format_trace_token = [](const std::string& token, bool assignment_word) {
+        const size_t eq = assignment_word ? token.find('=') : std::string::npos;
+        if (eq == std::string::npos) {
+            return cjsh_env::quote_trace_value(token);
+        }
+        // An empty value prints nothing after the equals sign.
+        return token.substr(0, eq + 1) +
+               (eq + 1 == token.size()
+                    ? std::string()
+                    : cjsh_env::quote_trace_value(std::string_view(token).substr(eq + 1)));
+    };
+    std::string trace_line;
+    for (size_t i = 0; i < args.size(); ++i) {
+        if (i > 0) {
+            trace_line.push_back(' ');
+        }
+        trace_line += format_trace_token(args[i], i < assignment_count);
+    }
+    // One write for the line. A child process can write its trace at the same time.
+    std::cerr << prompt::render_trace_prompt() + trace_line + '\n';
+}
+
 int Shell::execute_command(std::vector<std::string> args) {
     return execute_prepared_command(cjsh_env::prepare_command(std::move(args)));
 }
@@ -435,7 +486,7 @@ int Shell::execute_prepared_command(cjsh_env::PreparedCommand command) {
     for (const auto& [name, value] : command.assignments) {
         (void)value;
         if (!readonly_manager_can_assign(name, "assignment")) {
-            return cjsh_env::posix_error_exit(1);
+            return cjsh_env::readonly_assignment_exit();
         }
     }
     if (!executor || !builtins) {
@@ -449,43 +500,7 @@ int Shell::execute_prepared_command(cjsh_env::PreparedCommand command) {
 
     // trace the original words, including assignment prefixes, before noexec can
     // suppress dispatch. the trace prompt is expanded at execution time.
-    if (get_shell_option(ShellOption::Xtrace)) {
-        auto format_trace_token = [](const std::string& token, bool assignment_word) {
-            auto needs_quoting = [](std::string_view text) {
-                if (text.empty()) {
-                    return true;
-                }
-                return std::any_of(text.begin(), text.end(), [](unsigned char ch) {
-                    if (std::isalnum(ch) != 0) {
-                        return false;
-                    }
-                    return std::string_view("_@%+=:,./-").find(static_cast<char>(ch)) ==
-                           std::string_view::npos;
-                });
-            };
-            if (assignment_word) {
-                const size_t eq = token.find('=');
-                if (eq != std::string::npos) {
-                    const std::string_view rhs(token.data() + eq + 1, token.size() - eq - 1);
-                    if (!rhs.empty() && !needs_quoting(rhs)) {
-                        return token;
-                    }
-                    return token.substr(0, eq + 1) +
-                           (rhs.empty() ? std::string()
-                                        : cjsh_env::quote_shell_value(std::string(rhs)));
-                }
-            }
-            return needs_quoting(token) ? cjsh_env::quote_shell_value(token) : token;
-        };
-        std::string trace_line;
-        for (size_t i = 0; i < args.size(); ++i) {
-            if (i > 0) {
-                trace_line.push_back(' ');
-            }
-            trace_line += format_trace_token(args[i], i < command.assignments.size());
-        }
-        std::cerr << prompt::render_trace_prompt() << trace_line << '\n';
-    }
+    trace_command(args, command.assignments.size());
 
     if (get_shell_option(ShellOption::Noexec)) {
         return 0;
@@ -571,7 +586,9 @@ int Shell::execute_script_file(const std::filesystem::path& path, bool optional)
     std::stringstream buffer;
     buffer << file.rdbuf();
     file.close();
-    return execute_script_content(buffer.str(), display_path, true);
+    std::string content = buffer.str();
+    remove_null_bytes(content);
+    return execute_script_content(content, display_path, true);
 }
 
 int Shell::execute_script_content(const std::string& content, const std::string& source_path,
@@ -810,6 +827,10 @@ void Shell::setup_job_control() {
 // terminal ownership belongs to the original foreground shell, not to forked
 // copies of this object or to any process that merely has monitor mode enabled.
 bool Shell::manages_terminal() const {
+    if (script_terminal_owner != 0) {
+        // A script gives away only a terminal that its own process group holds.
+        return getpid() == script_terminal_owner && tcgetpgrp(shell_terminal) == getpgrp();
+    }
     return interactive_job_control_available && shell_pgid > 0 && getpid() == shell_pgid &&
            getpgrp() == shell_pgid;
 }
@@ -870,7 +891,7 @@ void Shell::inherit_job_process_group() {
 }
 
 bool Shell::suspend() const {
-    if (!manages_terminal()) {
+    if (!manages_terminal() || script_terminal_owner != 0) {
         return false;
     }
 
@@ -921,6 +942,26 @@ bool Shell::set_job_control_enabled(bool enabled) {
     }
     job_control_enabled = enabled;
     shell_options[to_index(ShellOption::Monitor)] = enabled;
+    if (!requested_interactive) {
+        // A script with monitor mode gives the terminal to each foreground job, as dash and
+        // bash do. It keeps a private descriptor, because the script can redirect its input.
+        script_terminal_owner = 0;
+        if (enabled && !owns_shell_terminal) {
+            const int tty_fd = open("/dev/tty", O_RDWR | O_NOCTTY | O_CLOEXEC);
+            const int high = tty_fd >= 0 ? fcntl(tty_fd, F_DUPFD_CLOEXEC, 10) : -1;
+            if (tty_fd >= 0) {
+                (void)close(tty_fd);
+            }
+            if (high >= 0) {
+                shell_terminal = high;
+                owns_shell_terminal = true;
+            }
+        }
+        if (enabled && owns_shell_terminal) {
+            shell_pgid = getpgrp();
+            script_terminal_owner = getpid();
+        }
+    }
     return true;
 }
 
@@ -985,6 +1026,14 @@ void Shell::apply_startup_options(const std::vector<std::pair<std::string, bool>
 // remember explicit choices separately from defaults. some options also live in
 // shared configuration or require terminal checks instead of a plain flag update.
 void Shell::set_shell_option(ShellOption option, bool value) {
+    change_shell_option(option, value);
+    // A child process reads the current options from an exported SHELLOPTS.
+    if (interpreter != nullptr && std::getenv("SHELLOPTS") != nullptr) {
+        (void)setenv("SHELLOPTS", interpreter->get_variable_value("SHELLOPTS").c_str(), 1);
+    }
+}
+
+void Shell::change_shell_option(ShellOption option, bool value) {
     explicit_shell_options[to_index(option)] = true;
     if (option == ShellOption::Noexec && config::interactive_mode) {
         if (value) {
@@ -1017,6 +1066,9 @@ void Shell::set_shell_option(ShellOption option, bool value) {
         (void)set_job_control_enabled(value);
         return;
     }
+    if (option == ShellOption::LoginShell) {
+        return;  // Only the invocation decides this.
+    }
     shell_options[to_index(option)] = value;
 }
 
@@ -1029,6 +1081,9 @@ bool Shell::get_dynamic_shell_option(ShellOption option) const {
     if (option == ShellOption::HistExpand) {
         return config::history_expansion_enabled;
     }
+    if (option == ShellOption::LoginShell) {
+        return config::login_mode;
+    }
     if (option == ShellOption::Globskipdots && config::is_posix_mode()) {
         return true;
     }
@@ -1037,8 +1092,7 @@ bool Shell::get_dynamic_shell_option(ShellOption option) const {
          option == ShellOption::Nullglob || option == ShellOption::Failglob ||
          option == ShellOption::Dotglob || option == ShellOption::Nocaseglob ||
          option == ShellOption::Nocasematch || option == ShellOption::PatsubReplacement ||
-         option == ShellOption::Globasciiranges || option == ShellOption::Lastpipe ||
-         option == ShellOption::Extdebug) &&
+         option == ShellOption::Lastpipe || option == ShellOption::Extdebug) &&
         config::is_posix_mode()) {
         return false;
     }
@@ -1050,14 +1104,15 @@ bool Shell::get_dynamic_shell_option(ShellOption option) const {
             case ShellOption::Globskipdots:
             case ShellOption::Hashall:
             case ShellOption::InteractiveComments:
+            case ShellOption::Globasciiranges:
             case ShellOption::Sourcepath:
                 return true;
             case ShellOption::Promptvars:
             case ShellOption::Checkwinsize:
             case ShellOption::PatsubReplacement:
-            case ShellOption::Globasciiranges:
             case ShellOption::Cmdhist:
             case ShellOption::Progcomp:
+            case ShellOption::Hostcomplete:
                 return config::is_bash_mode();
             case ShellOption::Autocd:
                 return config::shell_dialect() == config::ShellDialect::Cjsh;

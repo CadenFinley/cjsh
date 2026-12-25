@@ -287,6 +287,35 @@ def run_noninteractive_terminal_ownership_case(binary: str) -> JobControlResult:
     return JobControlResult(return_code, cleaned, timed_out)
 
 
+def run_script_monitor_handoff_case(binary: str) -> JobControlResult:
+    """Run a script with monitor mode on a terminal and report who holds the terminal."""
+    probe = shlex.quote(sys.executable) + " -c " + shlex.quote(
+        "import os; "
+        "print('job-foreground' if os.tcgetpgrp(0) == os.getpgrp() else 'job-background')"
+    )
+    pid, master_fd = pty.fork()
+    if pid == 0:
+        before_pgid = os.getpgrp()
+        nested_pid = os.fork()
+        if nested_pid == 0:
+            os.execl(
+                binary,
+                binary,
+                "--no-source",
+                "--no-titleline",
+                "--minimal",
+                "-c",
+                f"set -m; {probe}; ({probe}); set +m; {probe}",
+            )
+        os.waitpid(nested_pid, 0)
+        returned = os.tcgetpgrp(0) == before_pgid
+        os.write(1, f"terminal-returned={returned}\n".encode())
+        os._exit(0)
+
+    os.set_blocking(master_fd, False)
+    return finish_pty_child(pid, master_fd, 10.0)
+
+
 def run_controlling_terminal_case(
     binary: str,
     command: str,
@@ -855,6 +884,7 @@ def main(argv: list[str]) -> int:
         )
         foreground_exit_result = run_job_control_case(argv[0], "sh -c 'exit 42'")
         ownership_result = run_noninteractive_terminal_ownership_case(argv[0])
+        script_handoff_result = run_script_monitor_handoff_case(argv[0])
         sigttin_result = run_controlling_terminal_case(
             argv[0],
             "cat & " + WAIT_FOR_STOP + "; jobs -s; "
@@ -1007,6 +1037,16 @@ def main(argv: list[str]) -> int:
             ),
         ),
         (
+            "a script with monitor mode gives the terminal to a foreground job",
+            lambda: require(
+                not script_handoff_result.timed_out
+                and script_handoff_result.output.count("job-foreground") == 3
+                and "terminal-returned=True" in script_handoff_result.output,
+                "the job did not get the terminal, or the caller did not get it back:\n"
+                f"{script_handoff_result.output}",
+            ),
+        ),
+        (
             "background terminal reader stops through SIGTTIN",
             lambda: require(
                 not sigttin_result.timed_out
@@ -1037,7 +1077,7 @@ def main(argv: list[str]) -> int:
                 and monitor_off_reader_result.return_code == 0
                 and "status=0" in monitor_off_reader_result.output
                 and "Stopped" not in monitor_off_reader_result.output
-                and "monitor_off_flags=hBi" in monitor_off_reader_result.output,
+                and "monitor_off_flags=hiB" in monitor_off_reader_result.output,
                 "set +m background terminal input handling failed:\n"
                 f"{monitor_off_reader_result.output}",
             ),
@@ -1047,7 +1087,7 @@ def main(argv: list[str]) -> int:
             lambda: require(
                 not monitor_toggle_result.timed_out
                 and monitor_toggle_result.return_code == 0
-                and "monitor_flags=hBi|hBim" in monitor_toggle_result.output,
+                and "monitor_flags=hiBc|himBc" in monitor_toggle_result.output,
                 "monitor flag did not toggle in $-:\n"
                 f"{monitor_toggle_result.output}",
             ),

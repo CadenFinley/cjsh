@@ -211,6 +211,24 @@ else
     fi
 fi
 
+log_test "Exit code 127 - A directory of PATH is not a command"
+mkdir "$test_dir/cjsh_dir_command"
+: > "$test_dir/cjsh_file_command"
+codes=
+for dialect in "" "--posix" "--dialect bash"; do
+    # shellcheck disable=SC2086
+    codes="$codes$("$SHELL_TO_TEST" --no-config $dialect -c "PATH=$test_dir:\$PATH
+        cjsh_dir_command; printf '%s ' \$?; command cjsh_dir_command; printf '%s ' \$?
+        x=\$(cjsh_dir_command); printf '%s ' \$?; cjsh_file_command; printf '%s,' \$?" 2>/dev/null)"
+done
+rmdir "$test_dir/cjsh_dir_command"
+rm -f "$test_dir/cjsh_file_command"
+if [ "$codes" = "127 127 127 126,127 127 127 126,127 127 127 126," ]; then
+    pass
+else
+    fail "Expected 127 for the directory and 126 for the file, got $codes"
+fi
+
 direct_permission_denied_script=$(create_temp_file "echo 'direct script'" 000)
 
 log_test "Exit code 126 - Direct script permission denied"

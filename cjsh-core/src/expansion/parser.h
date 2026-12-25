@@ -103,6 +103,7 @@ struct Command {
     std::vector<CommandRedirection> redirection_order;
     std::vector<ProcessSubstitution> process_substitutions;
     std::function<void()> rollback_named_fds;
+    std::vector<int> named_fds;  // the descriptors that {name}>file selected
 
     size_t collect_env_assignments(
         std::vector<std::pair<std::string, std::string>>& assignments) const;

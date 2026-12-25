@@ -31,11 +31,14 @@
 #include <sys/wait.h>  // IWYU pragma: keep
 #include <unistd.h>
 
+#include "builtin.h"
 #include "builtin_help.h"
+#include "builtin_option_parser.h"
 
 #include <cerrno>
 #include <cstddef>
 #include <cstring>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -48,6 +51,8 @@
 #include "shell_dialect.h"
 #include "shell_env.h"
 #include "signal_handler.h"
+
+extern char** environ;
 
 namespace {
 
@@ -65,19 +70,43 @@ int exec_failure_exit_code(int exec_errno) {
     return 1;
 }
 
-int try_exec(const std::vector<std::string>& launch_args) {
+struct ExecOptions {
+    std::optional<std::string> name;
+    bool login_name = false;
+    bool empty_environment = false;
+};
+
+int try_exec(const std::vector<std::string>& launch_args, const ExecOptions& options) {
     cjsh_env::ReplacementShellLevel level;
     ExecSignalGuard signals;
+    std::string name = options.name.value_or(launch_args.front());
+    if (options.login_name) {
+        name.insert(0, 1, '-');
+    }
+    std::string path;
+    if (options.empty_environment && launch_args.front().find('/') == std::string::npos) {
+        // Find the command before PATH leaves the environment.
+        path = cjsh_filesystem::resolve_executable_for_execution(launch_args.front());
+        if (path.empty()) {
+            return ENOENT;
+        }
+    }
     const bool returned = shell && shell->return_terminal_to_original_group(true);
-    script_dispatch::exec_command_file(launch_args);
+    char** const saved_environment = environ;
+    char* no_variables[] = {nullptr};
+    if (options.empty_environment) {
+        environ = no_variables;
+    }
+    script_dispatch::exec_command_file(launch_args, path.c_str(), &name);
     const int error = errno;
+    environ = saved_environment;
     if (returned) {
         shell->retake_terminal_after_failed_exec();
     }
     return error;
 }
 
-int try_substitution_exec(const std::vector<std::string>& launch_args) {
+int try_substitution_exec(const std::vector<std::string>& launch_args, const ExecOptions& options) {
     // Keep the worker in the caller's group to relay terminal signals after exec.
     int result_pipe[2]{};
     if (cjsh_filesystem::create_pipe_cloexec(result_pipe).is_error()) {
@@ -93,7 +122,7 @@ int try_substitution_exec(const std::vector<std::string>& launch_args) {
     }
     if (pid == 0) {
         (void)close(result_pipe[0]);
-        const int error = try_exec(launch_args);
+        const int error = try_exec(launch_args, options);
         while (write(result_pipe[1], &error, sizeof(error)) < 0 && errno == EINTR) {
         }
         _exit(exec_failure_exit_code(error));
@@ -119,15 +148,16 @@ int try_substitution_exec(const std::vector<std::string>& launch_args) {
     _exit(WEXITSTATUS(status));
 }
 
-int exec_replacing_shell(const std::vector<std::string>& exec_args) {
+int exec_replacing_shell(const std::vector<std::string>& exec_args, const ExecOptions& options) {
     read_command_flush_buffer();
     const auto interpreter_args = script_dispatch::build_extension_interpreter_args(exec_args);
     const auto& launch_args = interpreter_args ? *interpreter_args : exec_args;
     const int saved_errno = SignalHandler::owns_substitution_group()
-                                ? try_substitution_exec(launch_args)
-                                : try_exec(launch_args);
+                                ? try_substitution_exec(launch_args, options)
+                                : try_exec(launch_args, options);
     print_exec_runtime_error(launch_args[0] + ": " + std::strerror(saved_errno));
-    if (!config::interactive_mode && (config::is_posix_mode() || config::is_bash_mode())) {
+    if (!config::interactive_mode && (config::is_posix_mode() || config::is_bash_mode()) &&
+        !shell->get_shell_option(ShellOption::Execfail)) {
         cjsh_env::request_exit();
         cjsh_env::set_exit_code(exec_failure_exit_code(saved_errno));
     }
@@ -137,17 +167,40 @@ int exec_replacing_shell(const std::vector<std::string>& exec_args) {
 }  // namespace
 
 int exec_command(const std::vector<std::string>& args) {
-    if (builtin_handle_help(
-            args, {"Usage: exec [COMMAND [ARG ...]]", "Replace the current shell with COMMAND.",
-                   "If COMMAND is omitted, apply redirections to the shell."})) {
+    if (builtin_handle_help(args, {"Usage: exec [-cl] [-a NAME] [COMMAND [ARG ...]]",
+                                   "Replace the current shell with COMMAND.",
+                                   "If COMMAND is omitted, apply redirections to the shell.",
+                                   "  -a NAME  give NAME to COMMAND as its argument zero",
+                                   "  -c       run COMMAND with an empty environment",
+                                   "  -l       put a dash before the argument zero of COMMAND"})) {
         return 0;
     }
 
-    // "--" ends exec's options, as in POSIX utility syntax.
-    const size_t first = (args.size() > 1 && args[1] == "--") ? 2 : 1;
+    ExecOptions options;
+    size_t first = 1;
+    std::vector<BuiltinParsedShortOption> parsed_options;
+    if (!builtin_parse_short_options_ex(
+            args, first, "exec",
+            [](char option) {
+                return !config::is_posix_mode() &&
+                       (option == 'a' || option == 'c' || option == 'l');
+            },
+            [](char option) { return option == 'a'; }, parsed_options)) {
+        return posix_special_builtin_error(2);
+    }
+    for (const auto& parsed : parsed_options) {
+        if (parsed.option == 'a') {
+            options.name = parsed.value;
+        } else if (parsed.option == 'c') {
+            options.empty_environment = true;
+        } else {
+            options.login_name = true;
+        }
+    }
     if (args.size() <= first) {
         return 0;
     }
 
-    return exec_replacing_shell({args.begin() + static_cast<std::ptrdiff_t>(first), args.end()});
+    return exec_replacing_shell({args.begin() + static_cast<std::ptrdiff_t>(first), args.end()},
+                                options);
 }

@@ -48,6 +48,10 @@ WordScan scan_words(std::string_view text) {
     return scan_words(text, current_grammar_rules());
 }
 
+std::vector<Region> scan_here_document(std::string_view body, const GrammarRules& rules) {
+    return Parser::scan_here_document(body, rules);
+}
+
 QuoteMap::QuoteMap(std::string_view text, const GrammarRules& rules)
     : scan_(scan_words(text, rules)) {
     paint(text);

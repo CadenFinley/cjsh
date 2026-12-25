@@ -29,7 +29,15 @@
 #ifndef CJSH_CORE_SRC_EXECUTION_WAIT_STATUS_UTILS_H
 #define CJSH_CORE_SRC_EXECUTION_WAIT_STATUS_UTILS_H
 
+#include <string>
+
 namespace wait_status_utils {
+
+// The system text for a signal, such as "Terminated".
+std::string signal_text(int signal_number);
+
+// The text for a process that a signal ended. Empty for SIGINT, SIGPIPE, and other statuses.
+std::string signal_message(int status);
 
 int to_exit_code(int status, int fallback = 1);
 

@@ -382,9 +382,9 @@ class AgentUse(unittest.TestCase):
         self.assertIn("line 1: runtime error: Division by zero", err)
         self.assertIn("line 2: ehco: command not found", err)
         substitution_cases = (
-            ("command", "true\nx=$(\ntrue\n\n\n\necho $((1/0))\n)", 2),
+            ("command", "true\nx=$(\ntrue\n\n\n\necho $((1/0))\n)", 1),
             ("process", "true\ncat <(\ntrue\n\n\n\necho $((1/0))\n)", 0),
-            ("backquote", "true\nx=`\ntrue\n\n\n\necho $((1/0))\n`", 2),
+            ("backquote", "true\nx=`\ntrue\n\n\n\necho $((1/0))\n`", 1),
         )
         for name, command, expected_status in substitution_cases:
             with self.subTest(substitution=name):
@@ -417,7 +417,7 @@ class AgentUse(unittest.TestCase):
 
     def test_expansion_diagnostics(self):
         for command, cause, status in (("unset NOPE; set -u; echo $NOPE", "NOPE: parameter not set", 127),
-                                       ("echo $((1/0))", "Division by zero", 2)):
+                                       ("echo $((1/0))", "Division by zero", 1)):
             with self.subTest(command=command):
                 code, out, err = self.run_case(["-c", command])
                 self.assertEqual((code, out, len(err.splitlines())), (status, "", 1))

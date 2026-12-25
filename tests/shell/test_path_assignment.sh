@@ -96,6 +96,32 @@ fi
 
 rm -rf "$TEMP_CARGO_DIR"
 
+# A shell that starts without PATH has the default path of the system as a shell variable, as in
+# bash and dash. Commands do not inherit the value.
+for dialect in "" --posix "--dialect bash"; do
+    OUT=$(env -u PATH "$CJSH_PATH" --no-config $dialect -c '
+        case ":$PATH:" in *:/bin:* | *:/usr/bin:*) echo default ;; *) echo "none [$PATH]" ;; esac
+        env | grep -c "^PATH="
+        command -v ls >/dev/null && echo found
+        old=$PATH
+        PATH=$PATH:/extra
+        [ "$PATH" = "$old:/extra" ] && echo appended' 2>/dev/null)
+    if [ "$OUT" = "default
+0
+found
+appended" ]; then
+        pass_test "a shell without PATH gets the default path (${dialect:-native})"
+    else
+        fail_test "a shell without PATH gets the default path (${dialect:-native}): got '$OUT'"
+    fi
+    OUT=$(PATH= "$CJSH_PATH" --no-config $dialect -c 'printf "[%s]\n" "$PATH"' 2>/dev/null)
+    if [ "$OUT" = "[]" ]; then
+        pass_test "an empty PATH from the environment stays empty (${dialect:-native})"
+    else
+        fail_test "an empty PATH from the environment stays empty (${dialect:-native}): got '$OUT'"
+    fi
+done
+
 echo
 echo "PATH Assignment Test Summary:"
 echo "PASSED: $TESTS_PASSED"
