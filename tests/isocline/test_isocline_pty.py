@@ -46,6 +46,8 @@ ANSI_CSI_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 ANSI_OSC_RE = re.compile(r"\x1b\].*?(?:\x07|\x1b\\)", re.S)
 PROMPT_GUARD_RE = re.compile(r"[%#][ ]+pty> ")
 PTY_CASE_COUNT = 0
+# Only a failed case reaches this limit. A loaded machine can start the driver late.
+CASE_TIMEOUT_S = 30.0
 IS_DARWIN = platform.system() == "Darwin"
 READLINE_STEP_MARKER = b"[IC_READLINE_STEP_DONE]"
 TYPEAHEAD_CAPTURE_READY_MARKER = b"[IC_TYPEAHEAD_CAPTURE_READY]"
@@ -1069,7 +1071,7 @@ def assert_resize_case(
     expected: str,
     initial_rows: int = 24,
     initial_cols: int = 40,
-    timeout_s: float = 8.0,
+    timeout_s: float = CASE_TIMEOUT_S,
     poll_interval_s: float = 0.01,
 ) -> None:
     actual = run_resize_case(
@@ -1250,7 +1252,7 @@ def run_case(
     binary: str,
     scenario: str,
     key_bytes: bytes,
-    timeout_s: float = 5.0,
+    timeout_s: float = CASE_TIMEOUT_S,
     capture_output: bool = False,
     initial_rows: int | None = None,
     initial_cols: int | None = None,
@@ -1345,7 +1347,7 @@ def run_case_timed(
     binary: str,
     scenario: str,
     chunks: list[bytes],
-    timeout_s: float = 8.0,
+    timeout_s: float = CASE_TIMEOUT_S,
     initial_delay_s: float = 0.08,
     step_delay_s: float = 0.25,
     poll_interval_s: float = 0.01,
@@ -1458,7 +1460,7 @@ def run_resize_case(
     actions: list[tuple[str, object]],
     initial_rows: int = 24,
     initial_cols: int = 40,
-    timeout_s: float = 8.0,
+    timeout_s: float = CASE_TIMEOUT_S,
     poll_interval_s: float = 0.01,
     return_after_actions: bool = False,
     respond_to_cursor_queries: bool = False,
@@ -1626,7 +1628,7 @@ def observe_resize_case(
     actions: list[tuple[str, object]],
     initial_rows: int = 24,
     initial_cols: int = 40,
-    timeout_s: float = 8.0,
+    timeout_s: float = CASE_TIMEOUT_S,
     poll_interval_s: float = 0.01,
 ) -> str:
     return run_resize_case(

@@ -1282,12 +1282,20 @@ static int run_case(const char* scenario) {
         if (strstr(scenario, "_completion") != NULL) {
             ic_set_default_completer(pty_menu_viewport_completer, NULL);
         } else if (strstr(scenario, "_history") != NULL) {
-            ic_history_clear();
-            for (int i = 119; i >= 0; --i) {
-                char entry[16];
-                (void)snprintf(entry, sizeof(entry), "entry%03d", i);
-                ic_history_add(entry);
+            // Write the file once. ic_history_add waits for fsync, so 120 calls can exceed the
+            // case timeout on a slow disk.
+            FILE* history = fopen(history_path, "w");
+            if (history == NULL) {
+                return 6;
             }
+            for (int i = 119; i >= 0; --i) {
+                (void)fprintf(history, "# timestamp=%lld frequency=1\nentry%03d\n",
+                              (long long)time(NULL), i);
+            }
+            if (fclose(history) != 0) {
+                return 6;
+            }
+            ic_set_history(history_path, 200);
         } else if (strstr(scenario, "_palette") != NULL) {
             char labels[120][16];
             ic_command_palette_entry_t entries[120] = {0};
