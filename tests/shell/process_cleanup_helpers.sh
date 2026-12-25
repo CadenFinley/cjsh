@@ -32,7 +32,7 @@ check_process_cleanup() (
     cleanup_signal=$2
     cleanup_background=${3:-0}
     cleanup_mode=${4:-command}
-    cleanup_dir=$(mktemp -d /tmp/cjsh_process_cleanup.XXXXXX) || exit 1
+    cleanup_dir=$(mktemp -d "${TMPDIR:-/tmp}/cjsh_process_cleanup.XXXXXX") || exit 1
     cleanup_shell_pid=
 
     cleanup_test_processes() {
@@ -152,3 +152,63 @@ EOF
         fi
     done
 )
+
+# Count or list zombie processes that belong to root_pid's process tree or, when
+# root_pid is a process-group leader, to its process group. This prevents
+# concurrent test runs on the same host from triggering false zombie failures.
+cjsh_query_scoped_zombies() {
+    scope_mode=$1
+    scope_root_pid=${2:-$$}
+    if ! command -v ps >/dev/null 2>&1; then
+        if [ "$scope_mode" = "count" ]; then
+            echo 0
+        fi
+        return 0
+    fi
+    scope_pgid=$(ps -o pgid= -p "$scope_root_pid" 2>/dev/null | tr -d '[:space:]')
+    ps -eo pid=,ppid=,pgid=,stat=,comm= 2>/dev/null | awk -v mode="$scope_mode" -v root="$scope_root_pid" -v pgid="$scope_pgid" '
+        {
+            pid = $1
+            ppid[pid] = $2
+            pgrp[pid] = $3
+            stat[pid] = $4
+            line[pid] = $0
+        }
+        END {
+            count = 0
+            for (pid in stat) {
+                if (stat[pid] !~ /^Z/) {
+                    continue
+                }
+                in_scope = (pgid != "" && pgid == root && pgrp[pid] == pgid)
+                cur = pid
+                steps = 0
+                while (!in_scope && cur != "" && cur != "0" && cur != "1" && steps < 64) {
+                    if (cur == root) {
+                        in_scope = 1
+                        break
+                    }
+                    cur = ppid[cur]
+                    steps++
+                }
+                if (in_scope) {
+                    count++
+                    if (mode == "list") {
+                        print line[pid]
+                    }
+                }
+            }
+            if (mode == "count") {
+                print count + 0
+            }
+        }
+    '
+}
+
+count_scoped_zombies() {
+    cjsh_query_scoped_zombies count "${1:-$$}"
+}
+
+list_scoped_zombies() {
+    cjsh_query_scoped_zombies list "${1:-$$}"
+}
