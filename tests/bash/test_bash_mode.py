@@ -183,6 +183,8 @@ CASES = [
     Case("parameter transform A and K", 'declare -i n=7; printf "%s\\n" "${n@A}"; a=(x "y z"); printf "<%s>\\n" "${a[@]@K}"'),
     Case("nocasematch patsub preserves case", 'shopt -s nocasematch; x=HeLLo; printf "%s\\n" "${x/ell/[&]}"'),
     Case("globignore and lastpipe", 'touch keep.tmp skip.tmp; GLOBIGNORE="skip.tmp"; printf "<%s>" *.tmp; echo; set +m; shopt -s lastpipe; printf "piped\\n" | read val; printf "%s\\n" "$val"'),
+    Case("lastpipe restores stdin", "{ shopt -s lastpipe; echo x | { read v; sh -c 'n=0; for f in 3 4 5 6 7 8 9; do { true >&$f; } 2>/dev/null && n=$((n+1)); done; echo \"open=$n\"'; exec 4<nested/fixture.txt; }; read line; echo \"line=[$line]\"; } <<< from-stdin"),
+    Case("lastpipe stage opens descriptor 10", 'shopt -s lastpipe; echo x | { read v; exec 10<nested/fixture.txt; }; read -u 10 line; echo "line=[$line]"'),
     Case("array negative out of bounds", 'a=(x y); printf "<%s>\\n" "${a[-5]}"; unset "a[-5]"; echo "rc=$?"', "bad array subscript"),
     Case("array subscript tilde expansion", 'a=([0]=~); declare -A m=([k]=~); [[ ${a[0]} == "$HOME" && ${m[k]} == "$HOME" ]] && echo ok'),
     Case("circular nameref assignment", 'declare -n a=b b=a; a=1; echo "rc=$?"', "circular name reference"),
