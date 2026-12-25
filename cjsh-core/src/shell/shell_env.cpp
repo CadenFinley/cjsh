@@ -48,7 +48,7 @@
 #include <crt_externs.h>
 #endif
 
-#if !defined(__APPLE__)
+#if !defined(__APPLE__) && !(defined(__GLIBC__) && defined(_GNU_SOURCE))
 extern "C" char** environ;
 #endif
 

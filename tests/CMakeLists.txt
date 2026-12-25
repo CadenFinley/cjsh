@@ -295,6 +295,10 @@ if(Python3_Interpreter_FOUND)
     )
 
     cjsh_add_test(
+        NAME ci_workflow_tests
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tooling/test_ci.py"
+    )
+    cjsh_add_test(
         NAME lint_tooling_tests
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tooling/test_lint.py"
     )
@@ -306,13 +310,8 @@ if(Python3_Interpreter_FOUND)
         NAME release_version_tests
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tooling/test_release_version.py"
     )
-    cjsh_add_test(
-        NAME time_test_dialect_tests
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tooling/test_time_test_binaries.py"
-                $<TARGET_FILE:cjsh>
-    )
-    set_tests_properties(lint_tooling_tests release_notice_tests release_version_tests
-                         time_test_dialect_tests PROPERTIES LABELS "tooling")
+    set_tests_properties(ci_workflow_tests lint_tooling_tests release_notice_tests release_version_tests
+                         PROPERTIES LABELS "tooling")
 
     cjsh_add_test(NAME bash.differential
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/bash/test_bash_mode.py"
@@ -327,6 +326,9 @@ if(Python3_Interpreter_FOUND)
 
     cjsh_add_test(NAME shell_dialect_tests
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/core/test_shell_dialect.py"
+                $<TARGET_FILE:cjsh>)
+    cjsh_add_test(NAME time_test_dialect_tests
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/core/test_time_test_binaries.py"
                 $<TARGET_FILE:cjsh>)
     foreach(category core expansion errors restrictions builtins invocation)
         cjsh_add_test(NAME posix.${category}

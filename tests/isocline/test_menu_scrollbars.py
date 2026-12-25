@@ -111,26 +111,28 @@ def check_scrollbars(binary: str) -> None:
 
         return [("send", send), ("idle", 0.15), ("check", check)]
 
+    # A long redraw can pause before the driver processes the last key.
+    def scroll_to_end(keys):
+        return [("send", pty_tests.DOWN * keys), ("wait", "entry119"), ("idle", 0.15)]
+
     for kind in OPENINGS:
         observe(kind, "_mouse", [
             ("check", expect(0, selected=0)),
             *expect_quiet_wheel(64),
             ("send", b"\x1b[<65;1;1M"), ("idle", 0.15),
             ("check", expect(0, selected=1)),
-            ("send", pty_tests.DOWN * 118), ("idle", 0.15),
+            *scroll_to_end(118),
             ("check", expect(112, selected=119)),
             *expect_quiet_wheel(65),
         ])
 
     for kind in OPENINGS:
-        disabled = observe(kind, "_off", [
-            ("send", pty_tests.DOWN * 119), ("idle", 0.15),
-        ])
+        disabled = observe(kind, "_off", scroll_to_end(119))
         if bar_cells(disabled) or not any("entry119" in line for line in screen(disabled)):
             raise AssertionError(f"{kind}: disabling scrollbars must preserve keyboard scrolling")
 
         output = observe(kind, "", [("check", expect(0, selected=0)),
-                                   ("send", pty_tests.DOWN * 119), ("idle", 0.15),
+                                   *scroll_to_end(119),
                                    ("check", expect(112, selected=119))])
         cells = bar_cells(output)
         if cells[-1][1] != "█" or "\x1b[?1000h" in output:
