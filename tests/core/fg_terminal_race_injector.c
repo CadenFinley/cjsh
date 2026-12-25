@@ -183,11 +183,12 @@ static pid_t injected_waitpid(pid_t pid, int* status, int options) {
     if (early_signal != NULL && !injection_fired && getpid() == shell_pid && pid != -1) {
         // The shell already checked for signals, but does not wait yet.
         injection_fired = 1;
-        (void)kill(getpid(), atoi(early_signal));
+        (void)kill(getpid(), (int)strtol(early_signal, NULL, 10));
     }
     const char* result_path = getenv("CJSH_TEST_WAIT_STOP_RACE_RESULT_FILE");
+    // The foreground wait polls one job. The general reaper polls every child.
     if (!injection_fired && result_path != NULL && pid != 0 && (options & WUNTRACED) != 0 &&
-        (options & WNOHANG) == 0) {
+        ((options & WNOHANG) == 0 || pid != -1)) {
         // Leave a stop report pending, then interrupt the foreground wait. The
         // general SIGCHLD processor must not steal that report from its waiter.
         const idtype_t type = (pid == -1 ? P_ALL : (pid < 0 ? P_PGID : P_PID));
