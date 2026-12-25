@@ -116,10 +116,12 @@ class VariableManager {
     std::string quote_associative_subscript(std::string reference) const;
     std::vector<std::pair<std::string, std::string>> get_array_entries(
         const std::string& name) const;
-    // Return up to count values of the indexed array name, from the first index at or
-    // after start. A negative start counts back from the highest index plus one.
-    std::vector<std::string> get_indexed_array_slice(const std::string& name, long long start,
-                                                     long long count) const;
+    // Return up to count values of the stored indexed array name, from the first index at
+    // or after start. A negative start counts back from the highest index plus one.
+    // Return nullopt when name does not resolve to a stored indexed array.
+    std::optional<std::vector<std::string>> get_indexed_array_slice(const std::string& name,
+                                                                    long long start,
+                                                                    long long count) const;
     bool is_local_variable(const std::string& name) const;
     bool is_current_local_variable(const std::string& name) const;
     bool unset_local_variable(const std::string& name);

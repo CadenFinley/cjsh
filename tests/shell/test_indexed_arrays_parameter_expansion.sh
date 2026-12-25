@@ -241,9 +241,15 @@ expect_output "slices through a nameref and of local arrays" \
     'a=(10 20 30 40); declare -n r=a; printf "<%s>" "${r[@]:1:2}" "|" "${r[@]: -1}"; f() { local -a a=(L0 L1 L2 L3); printf "<%s>" "${a[@]:2}" "|" "${a[@]: -3:1}"; }; f; printf "<%s>" "${a[@]:3}"' \
     '<20><30><|><40><L2><L3><|><L1><40>'
 
-expect_output "slices read the array after the offset and length expressions" \
-    'a=(1 2 3); b=(1 2 3); i=1; n=2; echo "${a[@]:(a[5]=9,0)}|${b[@]:0:(b[5]=9,9)}|${a[@]:i:n}|${a[@]:i+1}"' \
-    '1 2 3 9|1 2 3 9|2 3|3 9'
+expect_output "slices with arithmetic offsets and lengths" \
+    'a=(1 2 3 4 5); i=1; n=2; echo "${a[@]:i:n}|${a[@]:i+1}|${a[@]:$((i * 2))}|${a[@]:${#a[@]}-1}"' \
+    '2 3|3 4 5|3 4 5|5'
+
+# An assignment or a command in the offset or length takes the path that copies the values.
+expect_output "slices whose offset or length assigns or runs a command" \
+    'a=(1 2 3 4); i=1; x=0; n=2; echo "${a[@]:i++:1}|$i|${a[@]:(x=2):1}|$x|${a[@]:$(echo 1):2}|${a[@]:0:n--}|$n|${a[@]: -$(echo 2)}|${a[@]:i==2}"; set -- a b c; i=1; echo "${@:i++:2}|$i|${*:$(echo 2)}"' \
+    '2|2|3|2|2 3|1 2|1|3 4|2 3 4
+a b|2|b c'
 
 expect_output "negative index counts from the last occupied index" \
     'arr=([1]=one [5]=five); printf "%s:" "${arr[-1]}"; arr[-1]=last; printf "%s" "${arr[5]}"' \

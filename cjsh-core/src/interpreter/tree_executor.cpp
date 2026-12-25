@@ -3049,9 +3049,22 @@ bool is_array_transform(std::string_view operation) {
            operation.substr(0, 2) != ":+" && operation.substr(0, 2) != ":-";
 }
 
-// A slice reads only the elements it selects, so its callers skip array_values.
+// A slice whose offset and length cannot assign a variable or run a command. Such a
+// slice reads only the elements that it selects, so its callers skip array_values.
+// Other slices copy the values first and evaluate the offset and length after that.
 bool is_array_slice(std::string_view operation) {
-    return is_array_transform(operation) && operation.front() == ':';
+    if (!is_array_transform(operation) || operation.front() != ':') {
+        return false;
+    }
+    for (size_t i = 0; i < operation.size(); ++i) {
+        const char ch = operation[i];
+        const char next = i + 1 < operation.size() ? operation[i + 1] : '\0';
+        if (ch == '=' || ch == '`' || ((ch == '+' || ch == '-') && next == ch) ||
+            (ch == '$' && next == '(' && operation.substr(i, 3) != "$((")) {
+            return false;
+        }
+    }
+    return true;
 }
 
 std::vector<std::string> array_values(const VariableManager& variables, const ArrayFields& array) {
@@ -3655,41 +3668,77 @@ void ShellScriptInterpreter::transform_array_fields(const syntax::WordPart& part
     const size_t begin = part.span.begin + (joined ? joined->raw_offset(offset) : offset);
     const std::string range = expand_parameter_operand(part, source, false, {begin, end}, {});
     const size_t separator = arithmetic_slice_separator(range);
+    const auto evaluate_length = [&] {
+        long long length = std::numeric_limits<long long>::max();
+        if (separator != std::string::npos) {
+            length = evaluate_arithmetic_expression(range.substr(separator + 1));
+            if (length < 0) {
+                throw std::runtime_error("negative array slice length");
+            }
+        }
+        return length;
+    };
     long long start = evaluate_arithmetic_expression(range.substr(0, separator));
-    long long length = std::numeric_limits<long long>::max();
-    if (separator != std::string::npos) {
-        length = evaluate_arithmetic_expression(range.substr(separator + 1));
-        if (length < 0) {
-            throw std::runtime_error("negative array slice length");
+    std::optional<long long> length;
+    if (is_array_slice(operation)) {
+        // The caller did not copy the values. Copy only the selected elements of the
+        // positional parameters or of a stored indexed array.
+        length = evaluate_length();
+        if (positional_values) {
+            values.clear();
+            const auto count = static_cast<long long>(flags::get_positional_parameter_count());
+            long long remaining = *length;
+            if (start == 0) {
+                if (remaining > 0) {
+                    values.push_back(variable_manager.get_variable_value("0"));
+                    --remaining;
+                }
+            } else {
+                start += start > 0 ? -1 : count;
+            }
+            for (; start >= 0 && start < count && remaining > 0; ++start, --remaining) {
+                values.push_back(flags::get_positional_parameter(static_cast<size_t>(start)));
+            }
+            return;
         }
+        if (variable_manager.is_indexed_array(name)) {
+            if (auto selected = variable_manager.get_indexed_array_slice(name, start, *length)) {
+                values = std::move(*selected);
+                return;
+            }
+        }
+        values = array_values(variable_manager, ArrayFields{name});
     }
-    // Read the elements after the offset and length expressions run, as bash does,
-    // and copy only the selected elements.
-    values.clear();
-    if (!positional_values && variable_manager.is_indexed_array(name)) {
-        values = variable_manager.get_indexed_array_slice(name, start, length);
-        return;
-    }
-    std::vector<std::string> all;
-    if (!positional_values) {
-        all = array_values(variable_manager, ArrayFields{name});
-    }
-    const auto size = static_cast<long long>(
-        positional_values ? flags::get_positional_parameter_count() : all.size());
     if (positional_values && start == 0) {
-        if (length > 0) {
-            values.push_back(variable_manager.get_variable_value("0"));
-            --length;
-        }
+        values.insert(values.begin(), variable_manager.get_variable_value("0"));
     } else if (positional_values && start > 0) {
         --start;
+    }
+    const auto size = static_cast<long long>(values.size());
+    if (!positional_values && variable_manager.is_indexed_array(name)) {
+        const auto entries = variable_manager.get_array_entries(name);
+        if (start < 0 && !entries.empty()) {
+            start = std::stoll(entries.back().first) + (start + 1);
+        }
+        if (start >= 0) {
+            const auto entry = std::lower_bound(
+                entries.begin(), entries.end(), start,
+                [](const auto& item, long long index) { return std::stoll(item.first) < index; });
+            start = static_cast<long long>(entry - entries.begin());
+        }
     } else if (start < 0) {
         start += size;
     }
-    for (; start >= 0 && start < size && length > 0; ++start, --length) {
-        const auto index = static_cast<size_t>(start);
-        values.push_back(positional_values ? flags::get_positional_parameter(index)
-                                           : std::move(all[index]));
+    if (!length) {
+        length = evaluate_length();
+    }
+    if (start < 0 || start >= size) {
+        values.clear();
+    } else {
+        values.erase(values.begin(), values.begin() + start);
+        if (*length < static_cast<long long>(values.size())) {
+            values.resize(static_cast<size_t>(*length));
+        }
     }
 }
 

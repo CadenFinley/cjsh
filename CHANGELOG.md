@@ -68,7 +68,6 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ### Fixed
 
-- Run the offset and length expressions of an array slice before the shell reads the array, as bash does. `${a[@]:(a[5]=9,0)}` now includes the new element.
 - Prevent duplicate prompts when the terminal narrows during a command and the right prompt wraps.
 - Redraw the completion menu once when you type a matching character. Reuse script headers from unchanged files when you complete paths such as `./`.
 - Use the parser's reserved words for `type`, `command -V`, highlighting, and alias expansion. `type :` reports a builtin, not a keyword. In POSIX mode, `type select` reports that `select` is not found. Native mode does not expand an alias named `function`, `select`, or `[[`.
