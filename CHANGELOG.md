@@ -51,6 +51,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Reduce interactive startup, Enter submission, history navigation, and fuzzy search latency with single-read history parsing, arena storage, zero-copy snapshots, and safe append-or-rewrite persistence.
 - Reuse Isocline's in-memory history cache and a flat `PATH` executable index to reduce first-keystroke latency during interactive editing.
 - Start side-effect-free external pipeline stages with `posix_spawn` in non-interactive shells to reduce pipeline overhead.
+- Run at most one prompt Git status check at a time. In a large repository, prompts that appear during a slow check wait for it, and then one check runs for the newest prompt.
 
 - Run small `$(echo ...)` and `$(printf ...)` substitutions in the shell process instead of a forked child. Backquote substitutions still fork.
 - Start one external command in `$(...)` without a fork of the shell when the shell has job control or a controlling terminal. Without both, the shell still forks. Backquote substitutions still fork.

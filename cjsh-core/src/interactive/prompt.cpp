@@ -667,7 +667,8 @@ class AsyncGitPromptManager {
     std::optional<std::string> consume_ready_prompt();
 
    private:
-    void start_worker_locked(size_t request_id, const GitRepositoryContext& context);
+    void start_worker_locked(size_t request_id, const GitRepositoryContext& context,
+                             std::vector<std::string> environment);
     void handle_worker_result(size_t request_id, std::string segment);
     void reset_async_state_locked();
 
@@ -675,6 +676,10 @@ class AsyncGitPromptManager {
     bool async_enabled_cached_ = false;
     bool worker_running_ = false;
     size_t worker_request_id_ = 0;
+    bool rerun_queued_ = false;
+    size_t queued_request_id_ = 0;
+    GitRepositoryContext queued_context_;
+    std::vector<std::string> queued_environment_;
     size_t request_counter_ = 0;
     size_t active_request_id_ = 0;
     size_t pending_prompt_request_id_ = 0;
@@ -745,8 +750,15 @@ void AsyncGitPromptManager::append_segment(std::string& builder) {
 
     std::lock_guard<std::mutex> lock(mutex_);
 
-    if (!worker_running_ || worker_request_id_ != active_request_id_) {
-        start_worker_locked(active_request_id_, *context);
+    // Run one git status at a time. A slow status in a large repository can outlast several
+    // prompts. When the run ends, one new run starts for the newest prompt.
+    if (!worker_running_) {
+        start_worker_locked(active_request_id_, *context, exec_utils::environment_snapshot());
+    } else if (worker_request_id_ != active_request_id_) {
+        rerun_queued_ = true;
+        queued_request_id_ = active_request_id_;
+        queued_context_ = *context;
+        queued_environment_ = exec_utils::environment_snapshot();
     }
 
     awaiting_async_result_ = true;
@@ -775,7 +787,7 @@ void AsyncGitPromptManager::append_live_segment(std::string& builder) {
         builder += git_prompt_cache().last_status_segment(*context);
         std::lock_guard<std::mutex> lock(mutex_);
         if (!worker_running_) {
-            start_worker_locked(0, *context);
+            start_worker_locked(0, *context, exec_utils::environment_snapshot());
         }
     }
     builder.push_back(' ');
@@ -830,20 +842,21 @@ std::optional<std::string> AsyncGitPromptManager::consume_ready_prompt() {
     return updated;
 }
 
+// The main thread captures the environment. A worker that starts a queued run does not read it.
 void AsyncGitPromptManager::start_worker_locked(size_t request_id,
-                                                const GitRepositoryContext& context) {
+                                                const GitRepositoryContext& context,
+                                                std::vector<std::string> environment) {
     worker_running_ = true;
     worker_request_id_ = request_id;
     std::thread worker = with_signals_blocked([&] {
-        return std::thread(
-            [this, request_id, context, environment = exec_utils::environment_snapshot()] {
-                bool dirty = git_has_changes(context.workdir, environment);
-                GitStatusSnapshot snapshot = capture_git_status_snapshot(context);
-                git_prompt_cache().store_status_result(context, dirty, snapshot,
-                                                       std::chrono::steady_clock::now());
-                std::string segment = format_git_status_segment(dirty);
-                handle_worker_result(request_id, std::move(segment));
-            });
+        return std::thread([this, request_id, context, environment = std::move(environment)] {
+            bool dirty = git_has_changes(context.workdir, environment);
+            GitStatusSnapshot snapshot = capture_git_status_snapshot(context);
+            git_prompt_cache().store_status_result(context, dirty, snapshot,
+                                                   std::chrono::steady_clock::now());
+            std::string segment = format_git_status_segment(dirty);
+            handle_worker_result(request_id, std::move(segment));
+        });
     });
     worker.detach();
 }
@@ -854,6 +867,11 @@ void AsyncGitPromptManager::handle_worker_result(size_t request_id, std::string 
         std::lock_guard<std::mutex> lock(mutex_);
         if (request_id == worker_request_id_) {
             worker_running_ = false;
+            if (rerun_queued_) {
+                rerun_queued_ = false;
+                start_worker_locked(queued_request_id_, queued_context_,
+                                    std::move(queued_environment_));
+            }
         }
         if (!async_enabled_cached_ || request_id != active_request_id_) {
             return;
