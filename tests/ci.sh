@@ -33,8 +33,18 @@ add_checkout() {
 add_checkout CJSH_OILS_SPEC_DIR oils
 add_checkout CJSH_YASH_SRC_DIR yash
 
+build_args=(--preset release)
+build_jobs=${CJSH_BUILD_JOBS:-${CMAKE_BUILD_PARALLEL_LEVEL:-}}
+if [[ -n $build_jobs ]]; then
+    build_args+=(--parallel "$build_jobs")
+else
+    build_args+=(--parallel)
+fi
+lint_jobs=${CJSH_LINT_JOBS:-4}
+test_jobs=${CJSH_TEST_JOBS:-${CTEST_PARALLEL_LEVEL:-4}}
+
 cmake "${configure_args[@]}"
-cmake --build --preset release --parallel
+cmake --build "${build_args[@]}"
 python3 -m unittest discover -s tests/tooling -p 'test_*.py' -v
-python3 tests/lint.py --jobs 4
-ctest --preset release --parallel 4 --output-on-failure
+python3 tests/lint.py --jobs "$lint_jobs"
+ctest --preset release --parallel "$test_jobs" --output-on-failure
