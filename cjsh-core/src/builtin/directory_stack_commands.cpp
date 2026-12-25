@@ -271,7 +271,7 @@ int pushd_command(const std::vector<std::string>& args, std::string& current_dir
                          "pushd",
                          target + ": directory stack index out of range",
                          {}});
-            return 1;
+            return parsed.ec == std::errc{} ? 1 : 2;
         }
         const size_t top = target[0] == '+' ? entries.size() - position : position + 1;
         std::rotate(entries.begin(), entries.begin() + static_cast<std::ptrdiff_t>(top),
