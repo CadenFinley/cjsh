@@ -35,6 +35,7 @@ Each case file holds blocks of this form:
     --- status
     expected standard output
 
+HOME and BIN in the output stand for the temporary home and tool directories.
 The expected output of bash_cases.txt comes from Bash 5.3. To record it again, run:
     test_recorded_cases.py --record BASH bash_cases.txt
 """
@@ -42,9 +43,13 @@ The expected output of bash_cases.txt comes from Bash 5.3. To record it again, r
 from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
+
+TOOLS = ("awk", "cat", "chmod", "cut", "echo", "env", "false", "grep", "head", "ln", "ls", "mkdir",
+         "od", "rm", "sed", "sh", "sleep", "sort", "tail", "touch", "tr", "true", "wc")
 
 
 def read_cases(path: Path) -> list[tuple[str, str, int, str]]:
@@ -59,11 +64,20 @@ def read_cases(path: Path) -> list[tuple[str, str, int, str]]:
 
 def run(argv: list[str], script: str) -> tuple[int, str, str]:
     with tempfile.TemporaryDirectory(prefix="cjsh-recorded-") as tmp:
-        env = {"HOME": tmp, "PATH": "/usr/bin:/bin", "LC_ALL": "C", "TERM": "dumb"}
-        result = subprocess.run([*argv, "-c", script], cwd=tmp, env=env, timeout=60, check=False,
+        root = Path(tmp).resolve()
+        home, tools = root / "home", root / "bin"
+        home.mkdir()
+        tools.mkdir()
+        # The system directories of these tools differ between platforms.
+        for tool in TOOLS:
+            if target := shutil.which(tool, path="/usr/bin:/bin"):
+                (tools / tool).symlink_to(target)
+        env = {"HOME": str(home), "PATH": str(tools), "LC_ALL": "C", "TERM": "dumb"}
+        result = subprocess.run([*argv, "-c", script], cwd=home, env=env, timeout=60, check=False,
                                 stdin=subprocess.DEVNULL, capture_output=True)
-        text = result.stdout.decode("utf-8", "backslashreplace").replace(os.path.realpath(tmp), "TMP")
-        return result.returncode, text.replace(tmp, "TMP"), result.stderr.decode(errors="replace")
+        text = result.stdout.decode("utf-8", "backslashreplace")
+        text = text.replace(str(home), "HOME").replace(str(tools), "BIN")
+        return result.returncode, text, result.stderr.decode(errors="replace")
 
 
 def main() -> int:
