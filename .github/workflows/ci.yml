@@ -41,7 +41,23 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    runs-on: ubuntu-24.04
+    outputs:
+      docs_only: ${{ steps.diff.outputs.docs_only }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: diff
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: sh .github/scripts/ci-changes.sh "$BASE" >> "$GITHUB_OUTPUT"
+
   runtime-coverage:
+    needs: changes
+    if: &run-ci ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
     name: Runtime line coverage (macOS LLVM)
     runs-on: macos-26
     timeout-minutes: 180
@@ -94,6 +110,11 @@ jobs:
       - name: Prepare pinned conformance suites
         run: sh .github/scripts/setup-conformance.sh
 
+      - name: Set up the compiler cache
+        uses: ./.github/actions/ccache
+        with:
+          key: coverage
+
       - name: Configure coverage build
         run: cmake --preset coverage
 
@@ -116,8 +137,10 @@ jobs:
             build/coverage/html/
 
   lint:
+    needs: changes
+    if: *run-ci
     name: C/C++ Lint (LLVM 23)
-    runs-on: macos-15
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - name: Checkout repository
@@ -134,15 +157,17 @@ jobs:
       - name: Install and verify lint toolchain
         run: |
           set -euo pipefail
-          brew install llvm
-          llvm_prefix=$(brew --prefix llvm)
-          # Fail explicitly on a major-version change until its diagnostics and
-          # formatting have been reviewed; do not silently change the baseline.
-          for tool in clang-format clang-tidy; do
-            "$llvm_prefix/bin/$tool" --version
-            "$llvm_prefix/bin/$tool" --version | grep -Eq 'version 23\.'
+          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key -o "$RUNNER_TEMP/llvm.asc"
+          fingerprint=$(gpg --show-keys --with-colons "$RUNNER_TEMP/llvm.asc" | awk -F: '$1=="fpr" {print $10; exit}')
+          test "$fingerprint" = 6084F3CF814B57C1CF12EFD515CF4D18AF4F7421
+          sudo install -m 644 "$RUNNER_TEMP/llvm.asc" /etc/apt/keyrings/llvm.asc
+          echo 'deb [signed-by=/etc/apt/keyrings/llvm.asc] https://apt.llvm.org/noble/ llvm-toolchain-noble-23 main' |
+            sudo tee /etc/apt/sources.list.d/llvm.list
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang-format-23 clang-tidy-23
+          for tool in clang-format-23 clang-tidy-23; do
+            "$tool" --version | grep -E 'version 23\.'
           done
-          echo "LLVM_PREFIX=$llvm_prefix" >> "$GITHUB_ENV"
 
       - name: Test lint and release tooling
         run: python3 -m unittest discover -s tests/tooling -p 'test_*.py' -v
@@ -153,10 +178,12 @@ jobs:
       - name: Check formatting and static analysis
         run: |
           python3 tests/lint.py --jobs 4 \
-            --clang-format "$LLVM_PREFIX/bin/clang-format" \
-            --clang-tidy "$LLVM_PREFIX/bin/clang-tidy"
+            --clang-format clang-format-23 \
+            --clang-tidy clang-tidy-23
 
   build-sanitizers:
+    needs: changes
+    if: *run-ci
     name: Linux Clang ASan and UBSan
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -195,6 +222,8 @@ jobs:
           path: build/ci-linux-clang-debug/Testing/Temporary/
 
   fuzz-parser:
+    needs: changes
+    if: *run-ci
     name: Parser and validation fuzzing
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -265,6 +294,8 @@ jobs:
           if-no-files-found: ignore
 
   conformance:
+    needs: changes
+    if: *run-ci
     name: Linux conformance report (${{ matrix.dialect }})
     # The macOS coverage job runs every conformance test against the macOS pass lists.
     strategy:
@@ -334,6 +365,9 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   build-macos:
+    needs: changes
+    # Expand each required matrix name even when documentation changes skip the steps.
+    if: ${{ !cancelled() }}
     name: Test ${{ matrix.target }}
     strategy:
       fail-fast: false
@@ -362,21 +396,30 @@ jobs:
             # The arm64 slice runs on the same runner as macos-arm64, so this
             # target only builds and checks the binary.
             skip_tests: true
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ needs.changes.outputs.docs_only == 'true' && 'ubuntu-24.04' || matrix.runner }}
     timeout-minutes: 60
     steps:
       - name: Checkout repository
+        if: &build needs.changes.outputs.docs_only != 'true'
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
           persist-credentials: false
 
       - name: Set up Python
+        if: *build
         uses: actions/setup-python@v6
         with:
           python-version: "3.13"
 
+      - name: Set up the compiler cache
+        if: *build
+        uses: ./.github/actions/ccache
+        with:
+          key: ${{ matrix.target }}
+
       - name: Configure
+        if: *build
         env:
           OSX_ARCHITECTURES: ${{ matrix.architectures }}
           OSX_DEPLOYMENT_TARGET: ${{ matrix.deployment_target }}
@@ -386,16 +429,18 @@ jobs:
             -DCMAKE_OSX_DEPLOYMENT_TARGET="$OSX_DEPLOYMENT_TARGET"
 
       - name: Build
+        if: *build
         run: cmake --build --preset release-artifact --parallel
 
       - name: Run all tests in parallel
-        if: ${{ !matrix.skip_tests }}
+        if: needs.changes.outputs.docs_only != 'true' && !matrix.skip_tests
         env:
           CTEST_ARGS: ${{ matrix.ctest_args }}
         # Only one Linux and one macOS target run the slow build-system suite.
         run: ctest --preset release-artifact --parallel 4 $CTEST_ARGS
 
       - name: Verify Mach-O architectures and minimum macOS version
+        if: *build
         env:
           EXPECTED_ARCHITECTURES: ${{ matrix.verify_architectures }}
           EXPECTED_ARCHITECTURE_COUNT: ${{ matrix.architecture_count }}
@@ -418,6 +463,8 @@ jobs:
           file "$binary"
 
   build-linux-gnu:
+    needs: changes
+    if: ${{ !cancelled() }}
     name: Test ${{ matrix.target }}
     strategy:
       fail-fast: false
@@ -431,34 +478,39 @@ jobs:
             runner: ubuntu-22.04-arm
             machine: aarch64
             ctest_args: "-E ^build_system_configuration_tests$"
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ needs.changes.outputs.docs_only == 'true' && 'ubuntu-24.04' || matrix.runner }}
     timeout-minutes: 60
     steps:
       - name: Checkout repository
+        if: *build
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
           persist-credentials: false
 
       - name: Set up Python
+        if: *build
         uses: actions/setup-python@v6
         with:
           python-version: "3.13"
 
       - name: Configure
+        if: *build
         run: cmake --preset release-artifact
 
       - name: Build
+        if: *build
         run: cmake --build --preset release-artifact --parallel
 
       - name: Run all tests in parallel
+        if: *build
         env:
           CTEST_ARGS: ${{ matrix.ctest_args }}
         # Only one Linux and one macOS target run the slow build-system suite.
         run: ctest --preset release-artifact --parallel 4 $CTEST_ARGS
 
       - name: Collect function timings
-        if: matrix.target == 'linux-gnu-x86_64'
+        if: needs.changes.outputs.docs_only != 'true' && matrix.target == 'linux-gnu-x86_64'
         shell: bash
         run: |
           echo 'function,workload,ns_per_call' > function-timings.csv
@@ -466,13 +518,14 @@ jobs:
             cut -d, -f2- | LC_ALL=C sort >> function-timings.csv
 
       - name: Preserve function timings
-        if: matrix.target == 'linux-gnu-x86_64'
+        if: needs.changes.outputs.docs_only != 'true' && matrix.target == 'linux-gnu-x86_64'
         uses: actions/upload-artifact@v4
         with:
           name: function-timings-linux-gnu-x86_64
           path: function-timings.csv
 
       - name: Verify glibc ELF binary
+        if: *build
         env:
           EXPECTED_MACHINE: ${{ matrix.machine }}
         run: |
@@ -491,6 +544,8 @@ jobs:
           ldd "$binary"
 
   build-windows-wsl:
+    needs: changes
+    if: *run-ci
     name: Test windows-wsl2-ubuntu-24.04-x86_64
     runs-on: windows-2025
     timeout-minutes: 60
@@ -554,6 +609,8 @@ jobs:
           ldd "$binary"
 
   build-linux-musl:
+    needs: changes
+    if: ${{ !cancelled() }}
     name: Test ${{ matrix.target }}
     strategy:
       fail-fast: false
@@ -567,16 +624,18 @@ jobs:
             runner: ubuntu-22.04-arm
             docker_platform: linux/arm64
             machine: aarch64
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ needs.changes.outputs.docs_only == 'true' && 'ubuntu-24.04' || matrix.runner }}
     timeout-minutes: 60
     steps:
       - name: Checkout repository
+        if: *build
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
           persist-credentials: false
 
       - name: Build and test static musl binary
+        if: *build
         env:
           DOCKER_PLATFORM: ${{ matrix.docker_platform }}
           EXPECTED_MACHINE: ${{ matrix.machine }}
@@ -612,6 +671,8 @@ jobs:
             '
 
   build-minimal:
+    needs: changes
+    if: *run-ci
     name: Linux Minimal Preset
     runs-on: ubuntu-latest
     timeout-minutes: 60

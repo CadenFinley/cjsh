@@ -137,17 +137,17 @@ INTERPOSE(injected_getpwuid, getpwuid)
 INTERPOSE(injected_fopen, fopen)
 INTERPOSE(injected_open, open)
 #else
-int open(const char* path, int flags, ...) {
+int open(const char* file, int oflag, ...) {
     va_list args;
-    va_start(args, flags);
-    int fd = open_with_arguments(path, flags, args);
+    va_start(args, oflag);
+    int fd = open_with_arguments(file, oflag, args);
     va_end(args);
     return fd;
 }
-int open64(const char* path, int flags, ...) {
+int open64(const char* file, int oflag, ...) {
     va_list args;
-    va_start(args, flags);
-    int fd = open_with_arguments(path, flags, args);
+    va_start(args, oflag);
+    int fd = open_with_arguments(file, oflag, args);
     va_end(args);
     return fd;
 }
@@ -160,10 +160,10 @@ gid_t getegid(void) {
 struct passwd* getpwuid(uid_t uid) {
     return injected_getpwuid(uid);
 }
-FILE* fopen64(const char* path, const char* mode) {
-    return injected_fopen(path, mode);
+FILE* fopen64(const char* filename, const char* modes) {
+    return injected_fopen(filename, modes);
 }
-FILE* fopen(const char* path, const char* mode) {
-    return injected_fopen(path, mode);
+FILE* fopen(const char* filename, const char* modes) {
+    return injected_fopen(filename, modes);
 }
 #endif

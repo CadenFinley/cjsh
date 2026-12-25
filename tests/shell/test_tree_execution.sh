@@ -1802,24 +1802,21 @@ fi
 
 # C4: appending to a long string takes a time in proportion to the suffix. The
 # legacy expansion copied the whole value several times for each append: twice the
-# appends took about 3.5 times as long. Compare two runs on this machine.
+# appends took about 3.5 times as long. Pair the runs to limit the effect of speed changes.
 ratio=$(python3 -c '
-import resource, subprocess, sys
+import resource, statistics, subprocess, sys
 def child_cpu_seconds():
     usage = resource.getrusage(resource.RUSAGE_CHILDREN)
     return usage.ru_utime + usage.ru_stime
 def run(count):
     script = "s=; i=0; while [ $i -lt %d ]; do s=\"${s}x\"; i=$((i+1)); done; echo ${#s}" % count
-    best = None
-    for _ in range(3):
-        start = child_cpu_seconds()
-        out = subprocess.run([sys.argv[1], "--no-config", "-c", script], check=True, capture_output=True, text=True).stdout
-        elapsed = child_cpu_seconds() - start
-        if out.strip() != str(count):
-            sys.exit("wrong length " + out)
-        best = elapsed if best is None else min(best, elapsed)
-    return best
-print("%.2f" % (run(40000) / run(20000)))' "$CJSH_BIN")
+    start = child_cpu_seconds()
+    out = subprocess.run([sys.argv[1], "--no-config", "-c", script], check=True, capture_output=True, text=True).stdout
+    elapsed = child_cpu_seconds() - start
+    if out.strip() != str(count):
+        sys.exit("wrong length " + out)
+    return elapsed
+print("%.2f" % statistics.median(run(40000) / run(20000) for _ in range(3)))' "$CJSH_BIN")
 if python3 -c 'import sys; sys.exit(0 if float(sys.argv[1]) <= 2.5 else 1)' "$ratio"; then
     PASSED=$((PASSED + 1))
 else
