@@ -108,5 +108,22 @@ echo "$a $b $d $f $g $h $i $j"')
   fi
 done
 
+# A line continuation can stand in the characters that open a substitution. Two commands on
+# two lines make the shell read the body from its text in POSIX mode and the bash dialect.
+for DIALECT in "" --posix "--dialect bash"; do
+  OPENER_OUTPUT=$("$CJSH_PATH" --no-config $DIALECT -c 'echo $\
+(echo 1
+echo 2) $\
+\
+(\
+echo 3)' 2>&1)
+  if [ "$OPENER_OUTPUT" != "1 2 3" ]; then
+    echo "FAIL: line continuation in the opener of a substitution ${DIALECT:-native} (got '$OPENER_OUTPUT')"
+    exit 1
+  else
+    echo "PASS: line continuation in the opener of a substitution ${DIALECT:-native}"
+  fi
+done
+
 echo "PASS"
 exit 0

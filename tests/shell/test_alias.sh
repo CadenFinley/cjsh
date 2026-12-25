@@ -295,46 +295,67 @@ END"
 alias_check "an alias value starts with another alias" "long all" "alias ll='echo long' la='ll all'
 la"
 
-# An alias does not apply in its own value, also not in a substitution of that value. The
-# counter n ends the commands when a shell applies the alias again.
-alias_check "an alias does not apply in a substitution of its own value" "s=127" "alias selfref='echo \$(n=\$((n + 1)); [ \"\$n\" -gt 5 ] && exit 9; selfref 2>/dev/null; echo \"s=\$?\")'
-selfref" "posix native"
-alias_check "an alias does not apply in a backquote substitution of its own value" "s=127" "alias selfref='echo \`n=\$((n + 1)); [ \"\$n\" -gt 5 ] && exit 9; selfref 2>/dev/null; echo \"s=\$?\"\`'
-selfref" "posix native"
-alias_check "two aliases do not apply in the substitutions of their values" "inner" "alias self_a='echo \$(self_b)' self_b='echo \$(n=\$((n + 1)); [ \"\$n\" -gt 5 ] && exit 9; self_a 2>/dev/null; echo inner)'
-self_a" "posix native"
-
-# POSIX mode expands the aliases of a complete command when it reads the command, also in
-# each command substitution. Bash reads the body of a substitution again when the body runs.
-alias_check "a function keeps the aliases of its definition" "first
-first" "alias e='echo first'
-f() { e; echo \"\$(e)\"; }
-alias e='echo second'
-f" "posix"
+# The shell reads the body of a command substitution again when the body runs, so the aliases
+# of that time apply. yash in POSIX mode and ksh do the same in POSIX mode, and Bash does it in
+# its default mode. dash and Bash in POSIX mode expand the aliases of a body with its command.
 alias_check "a substitution in a function has the aliases of its run" "first
 second" "alias e='echo first'
 f() { e; echo \"\$(e)\"; }
 alias e='echo second'
-f" "bash"
-alias_check "an alias of the same line does not apply in a substitution" "s=127 x=" "alias e=echo; x=\$(e hi 2>/dev/null); echo \"s=\$? x=\$x\"" "posix"
-alias_check "an alias of the same line applies in a substitution" "s=0 x=hi" "alias e=echo; x=\$(e hi 2>/dev/null); echo \"s=\$? x=\$x\"" "bash native"
-alias_check "a later alias does not apply in a function" "[]" "f() { echo \"[\$(e late 2>/dev/null)]\"; }
-alias e=echo
-f" "posix"
+f" "posix bash"
+alias_check "an alias of the same line applies in a substitution" "s=0 x=hi" "alias e=echo; x=\$(e hi 2>/dev/null); echo \"s=\$? x=\$x\""
 alias_check "a later alias applies in a substitution of a function" "[late]" "f() { echo \"[\$(e late 2>/dev/null)]\"; }
 alias e=echo
-f" "bash native"
+f"
+alias_check "a removed alias does not apply in a substitution of a function" "a b
+
+s=0" "alias e=echo
+f() { echo \$(e \"\$@\"); }
+f a b
+unalias e
+f c d 2>/dev/null; echo \"s=\$?\""
 alias_check "a substitution reads each line after the commands before the line" "[inner] []" "echo \"[\$(alias x=echo
-x inner 2>/dev/null)] [\$(alias y=echo; y inner 2>/dev/null)]\"" "bash"
+x inner 2>/dev/null)] [\$(alias y=echo; y inner 2>/dev/null)]\"" "posix bash"
+alias_check "a line of a substitution has the aliases that the lines before it left" "a s=127
+after" "alias e=echo
+echo \$(e a; unalias e
+e b 2>/dev/null; echo \"s=\$?\")
+e after" "posix bash"
+alias_check "one command on two lines of a substitution has the aliases of its start" "one two" "alias e=echo
+echo \$(
+  e one &&
+  e two
+)"
 alias_check "a substitution that an alias changes keeps its line numbers" "3 4" "alias e=echo
 x=\$(e \"\$LINENO\"
 e \"\$LINENO\"); echo \$x" "bash"
+# POSIX finds the end of a substitution without alias replacement (XCU 2.2.3).
+alias_check "an alias does not move the end of a quoted substitution" "[x]" "alias echo=')'
+f() { printf '[%s]\\n' \"\$(echo x)\"; }
+unalias echo
+f"
+alias_check "an alias does not move the end of a substitution" "[x]" "alias echo=')'
+f() { printf '[%s]\\n' \$(echo x); }
+unalias echo
+f"
 
-# In the bash dialect an alias can run again in a substitution of its own value. Bash starts
-# processes without end there. cjsh stops at a depth limit. The counter n ends the commands
-# when the limit does not apply.
-alias_check "the bash dialect limits the depth of an alias that runs itself" "1" "alias selfref='echo \$(n=\$((n + 1)); [ \"\$n\" -gt 200 ] && exit 9; selfref)'
-{ selfref; } 2>&1 | grep -c 'maximum nesting depth exceeded'" "bash"
+# An alias does not apply in its own value. In the native dialect that includes a substitution
+# of the value. The counter n ends the commands when a shell applies the alias again.
+alias_check "an alias does not apply in a substitution of its own value" "s=127" "alias selfref='echo \$(n=\$((n + 1)); [ \"\$n\" -gt 5 ] && exit 9; selfref 2>/dev/null; echo \"s=\$?\")'
+selfref" "native"
+alias_check "an alias does not apply in a backquote substitution of its own value" "s=127" "alias selfref='echo \`n=\$((n + 1)); [ \"\$n\" -gt 5 ] && exit 9; selfref 2>/dev/null; echo \"s=\$?\"\`'
+selfref" "native"
+alias_check "two aliases do not apply in the substitutions of their values" "inner" "alias self_a='echo \$(self_b)' self_b='echo \$(n=\$((n + 1)); [ \"\$n\" -gt 5 ] && exit 9; self_a 2>/dev/null; echo inner)'
+self_a" "native"
+# In POSIX mode and the bash dialect the alias applies again when the substitution runs, as in
+# ksh, yash in POSIX mode, and Bash. Those shells start processes without end there. cjsh stops
+# at a depth limit. The counter n ends the commands when the limit does not apply.
+alias_check "an alias applies again in a substitution of its own value" "s=0 s=0 s=0 s=0 s=0" "alias selfref='echo \$(n=\$((n + 1)); [ \"\$n\" -gt 5 ] && exit 9; selfref 2>/dev/null; echo \"s=\$?\")'
+selfref" "posix bash"
+alias_check "an alias applies again in a backquote substitution of its own value" "s=0 s=0 s=0 s=0 s=0" "alias selfref='echo \`n=\$((n + 1)); [ \"\$n\" -gt 5 ] && exit 9; selfref 2>/dev/null; echo \"s=\$?\"\`'
+selfref" "posix bash"
+alias_check "the shell limits the depth of an alias that runs itself" "1" "alias selfref='echo \$(n=\$((n + 1)); [ \"\$n\" -gt 200 ] && exit 9; selfref)'
+{ selfref; } 2>&1 | grep -c 'maximum nesting depth exceeded'" "posix bash"
 
 # As in dash and Bash, unalias -a ignores its operands in POSIX mode and the bash dialect.
 alias_check "unalias -a ignores its operands" "s=0" "alias e=echo

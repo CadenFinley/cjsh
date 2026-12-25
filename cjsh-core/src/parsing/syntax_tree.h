@@ -71,6 +71,9 @@ struct WordPart {
         std::shared_ptr<List> body;
         // Backquote body spans index this text.
         std::string text;
+        // The count of characters before the body of the other forms. A line continuation
+        // can stand in the characters that open the substitution, so the count is not a constant.
+        size_t body_offset = 0;
         bool no_fork = false;
         bool reply_capture = false;
     };

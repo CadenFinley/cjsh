@@ -1551,23 +1551,28 @@ std::string_view ShellScriptInterpreter::substitution_text(const syntax::WordPar
     if (part.kind == syntax::WordPartKind::Backquote) {
         return substitution.text;
     }
-    // The body follows "$(", "<(", ">(", "${", or "${|", and ends before the last character.
-    const size_t open = substitution.reply_capture ? 3 : 2;
-    const size_t size = part.span.end - part.span.begin;
-    return size > open ? source.substr(part.span.begin + open, size - open - 1)
-                       : std::string_view();
+    // The body ends before the character that closes the substitution.
+    const size_t begin = part.span.begin + substitution.body_offset;
+    return part.span.end > begin + 1 ? source.substr(begin, part.span.end - 1 - begin)
+                                     : std::string_view();
 }
 
 // Bash reads the body of a substitution again when the body runs, so the aliases of that
-// time apply. The other dialects run the body as parsed. The second read gives other
-// commands only when an alias applies to the body, or when the body has more than one line.
+// time apply. POSIX mode does the same, as yash in POSIX mode and ksh do. The native dialect
+// runs the body as parsed. The second read gives other commands only when an alias applies
+// to the body, or when a newline separates two commands of the body.
 ShellScriptInterpreter::SubstitutionRead ShellScriptInterpreter::substitution_read(
-    std::string_view text) {
-    if (!config::is_bash_mode() || !shell->get_shell_option(ShellOption::ExpandAliases)) {
+    const syntax::List& body, std::string_view text) {
+    if ((!config::is_bash_mode() && !config::is_posix_mode()) ||
+        !shell->get_shell_option(ShellOption::ExpandAliases)) {
         return SubstitutionRead::Tree;
     }
     if (!shell->get_aliases().empty() && parser->expand_aliases(std::string(text)) != text) {
         return SubstitutionRead::AliasText;
+    }
+    // One command takes the aliases of the time before it runs, on one line or on more.
+    if (body.items.size() < 2) {
+        return SubstitutionRead::Tree;
     }
     const size_t first = text.find_first_not_of(" \t\n");
     const size_t last = text.find_last_not_of(" \t\n");
@@ -1611,7 +1616,7 @@ int ShellScriptInterpreter::run_substitution_body(SubstitutionRead read, const s
 int ShellScriptInterpreter::run_substitution_body(const syntax::List& body, std::string_view source,
                                                   size_t begin, size_t line,
                                                   std::string_view text) {
-    return run_substitution_body(substitution_read(text), body, source, begin, line, text);
+    return run_substitution_body(substitution_read(body, text), body, source, begin, line, text);
 }
 
 std::optional<int> ShellScriptInterpreter::try_alias_pipeline(const syntax::Pipeline& pipeline,
@@ -5322,7 +5327,7 @@ bool ShellScriptInterpreter::expand_value_part(const syntax::WordPart& part,
             const size_t body_begin = backquote ? 0 : part.span.begin;
             const size_t active_line = ActiveLineScope::line_at(source, part.span.begin);
             const std::string_view body_text = substitution_text(part, source);
-            const SubstitutionRead body_read = substitution_read(body_text);
+            const SubstitutionRead body_read = substitution_read(*substitution->body, body_text);
             const auto run_body = [&] {
                 return run_substitution_body(body_read, *substitution->body, body_source,
                                              body_begin, active_line ? active_line - 1 : 0,

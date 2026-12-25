@@ -6565,3 +6565,8 @@ in-document backquote
 one
 changed two
 three
+=== a local variable hides each dynamic variable
+f() { local RANDOM=5 SRANDOM=6 BASH_SUBSHELL=7 BASH_COMMAND=8 SECONDS=9; echo $RANDOM $SRANDOM $BASH_SUBSHELL $BASH_COMMAND $SECONDS; }; f; echo $((RANDOM >= 0)) $BASH_SUBSHELL
+--- 0
+5 6 7 8 9
+1 0

@@ -845,8 +845,9 @@ std::string Parser::expand_aliases(const std::string& source) const {
         return source;
     }
     // Bash reads the body of a command substitution again when the body runs, so the bash
-    // dialect expands the aliases of a body then.
-    return AliasExpander(aliases, syntax::current_grammar_rules(), !config::is_bash_mode())
+    // dialect expands the aliases of a body then. POSIX mode does the same.
+    return AliasExpander(aliases, syntax::current_grammar_rules(),
+                         !config::is_bash_mode() && !config::is_posix_mode())
         .run(source);
 }
 

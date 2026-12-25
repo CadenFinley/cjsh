@@ -142,9 +142,8 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Print the directory that `cd` set in `pwd` after an assignment to `PWD`. Export `OLDPWD` after the first `cd`.
 - Print only the name for `declare -F NAME`. `declare -p NAME` prints the variable even when you also give an attribute option that it does not have.
 - Expand an alias in a command substitution of a command that starts with an alias, in each dialect. `alias e=echo` followed by `e $(e text)` reported `e: command not found`.
-- In POSIX mode, expand the aliases of a command substitution when cjsh reads the complete command, as dash does. A function body and its substitutions keep the aliases of the function definition. An alias that the script defined later changed them.
-- In the `bash` dialect, read the body of a command substitution again when the body runs, as Bash does. An alias that runs again in a substitution of its own value stops after 128 levels. Bash starts processes without end there.
-- Do not apply an alias again in a backquote substitution of its own value. In POSIX mode and the native dialect, ``alias l='echo `l`'`` started processes without end.
+- In POSIX mode and the `bash` dialect, read the body of a command substitution again when the body runs. Bash, ksh, and yash in POSIX mode do the same. The aliases of that time apply. An alias that runs again in a substitution of its own value stops after 128 levels. Those shells start processes without end there.
+- In the native dialect, do not apply an alias again in a backquote substitution of its own value. ``alias l='echo `l`'`` started processes without end.
 - Read the `}` that closes `${ command; }` also when other text follows it, as Bash does. `"${ command; }"` in double quotes and `${ command; }text` reported a syntax error.
 - Read the next lines of an incomplete command at the `PS2` prompt on a terminal without the line editor, such as `TERM=dumb`. cjsh reported a syntax error for the first line.
 - Keep a tilde that follows an expansion in an assignment value. `a=${empty}~` assigned the home directory.

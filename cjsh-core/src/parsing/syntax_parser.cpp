@@ -1714,6 +1714,7 @@ WordPart Parser::scan_nested_list(size_t begin, size_t body_begin, WordPartKind 
     part.kind = kind;
     auto& substitution = part.payload.emplace<WordPart::Substitution>();
     substitution.body = std::make_shared<List>();
+    substitution.body_offset = body_begin - begin;
     bool closed = true;
     try {
         // A tolerant scan uses the grammar first, so that a case pattern does
@@ -1772,6 +1773,7 @@ WordPart Parser::scan_nofork_substitution(size_t begin, size_t body_begin, bool 
     part.kind = WordPartKind::CommandSubstitution;
     auto& substitution = part.payload.emplace<WordPart::Substitution>();
     substitution.body = std::make_shared<List>();
+    substitution.body_offset = body_begin - begin;
     substitution.no_fork = true;
     substitution.reply_capture = reply_capture;
     bool closed = true;

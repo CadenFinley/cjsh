@@ -295,7 +295,7 @@ class ShellScriptInterpreter {
     };
     static std::string_view substitution_text(const syntax::WordPart& part,
                                               std::string_view source);
-    SubstitutionRead substitution_read(std::string_view text);
+    SubstitutionRead substitution_read(const syntax::List& body, std::string_view text);
     int run_substitution_body(SubstitutionRead read, const syntax::List& body,
                               std::string_view source, size_t begin, size_t line,
                               std::string_view text);

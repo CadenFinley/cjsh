@@ -317,15 +317,17 @@ In POSIX mode and the `bash` dialect, cjsh expands aliases in the text of each c
 An alias value can supply a reserved word such as `do` or `in`, the end of a `case` item, or the start of a here-document.
 A value that ends in a blank makes cjsh check the next word for an alias.
 cjsh does not replace a `case` pattern or a number before a redirection operator, and it keeps the lines of a here-document.
-In POSIX mode, that expansion includes each command substitution of the command, at every depth, as in dash.
-A function body and its command substitutions thus keep the aliases of the function definition.
-The `bash` dialect reads the body of a command substitution again when the body runs, as Bash does. The aliases of that time apply.
+That expansion does not include the body of a command substitution.
+cjsh reads the body again when the body runs, and the aliases of that time apply.
+Bash in default mode, ksh, and yash in POSIX mode do the same. dash and Bash in POSIX mode expand the aliases of a body with its command.
+A function body thus keeps the aliases of the function definition, but its command substitutions do not.
+POSIX finds the end of a command substitution in double quotes without alias replacement. cjsh does this for each command substitution.
 The native dialect expands the aliases of a pipeline, with its command substitutions, when the pipeline runs. An alias value cannot start a here-document there.
 
 An alias value can start with another alias in each dialect.
 A reserved word in its position is not an alias in any dialect. Bash in default mode replaces it.
-An alias does not apply in its own value. In POSIX mode and the native dialect, this rule includes the command substitutions of the value.
-In the `bash` dialect, an alias can run again in a command substitution of its own value. Bash starts processes without end there.
+An alias does not apply in its own value. In the native dialect, this rule includes the command substitutions of the value.
+In POSIX mode and the `bash` dialect, an alias can run again in a command substitution of its own value. Bash, ksh, and yash start processes without end there.
 cjsh stops after 128 levels and reports `alias: maximum nesting depth exceeded`.
 
 `alias` rejects a name that has a blank, a quote character, `$`, a backquote, a backslash, or an operator character.
