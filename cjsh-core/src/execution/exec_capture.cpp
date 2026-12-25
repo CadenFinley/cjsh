@@ -383,9 +383,12 @@ CommandOutput execute_args_for_output_impl(const std::vector<std::string>& args,
 
 }  // namespace
 
+bool is_capture_child() {
+    return detail::g_capture_child != 0 && getpid() == detail::g_capture_child;
+}
+
 void exit_if_capture_parent_gone() {
-    if (detail::g_capture_child != 0 && getppid() != g_capture_parent &&
-        getpid() == detail::g_capture_child) {
+    if (is_capture_child() && getppid() != g_capture_parent) {
         _exit(128 + SIGHUP);
     }
 }
