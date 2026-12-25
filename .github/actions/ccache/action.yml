@@ -1,0 +1,58 @@
+# action.yml
+#
+# This file is part of cjsh, CJ's Shell
+#
+# MIT License
+#
+# Copyright (c) 2026 Caden Finley
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
+name: Compiler cache
+description: Install ccache on a macOS runner, where CMake uses it, and restore the cache of this job. The cache step saves the cache when the job ends.
+inputs:
+  key:
+    description: The name of the job and build configuration. Jobs with different compilers or flags need different keys.
+    required: true
+runs:
+  using: composite
+  steps:
+    # Homebrew has no Intel macOS bottles and builds ccache from source there.
+    - name: Install ccache
+      shell: bash
+      env:
+        VERSION: 4.14.4
+        SHA256: de1429cbcd37d761c5b01153aa99f6f7df7b9a6796d0bd6661bea72782954c72
+      run: |
+        set -euo pipefail
+        name="ccache-$VERSION-darwin"
+        cd "$RUNNER_TEMP"
+        curl -fsSL --retry 3 -o ccache.tar.gz \
+          "https://github.com/ccache/ccache/releases/download/v$VERSION/$name.tar.gz"
+        echo "$SHA256  ccache.tar.gz" | shasum -a 256 -c -
+        tar xzf ccache.tar.gz "$name/ccache"
+        echo "$RUNNER_TEMP/$name" >> "$GITHUB_PATH"
+        printf 'CCACHE_DIR=%s\nCCACHE_MAXSIZE=500M\n' "$RUNNER_TEMP/ccache" >> "$GITHUB_ENV"
+
+    - name: Restore the compiler cache
+      uses: actions/cache@v6
+      with:
+        path: ${{ runner.temp }}/ccache
+        key: ccache-${{ inputs.key }}-${{ github.sha }}
+        restore-keys: ccache-${{ inputs.key }}-

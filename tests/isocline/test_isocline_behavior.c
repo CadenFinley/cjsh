@@ -1490,7 +1490,11 @@ static bool test_history_dedup_order_and_metadata(void) {
     for (int i = 0; i < 600; i++) {
         int written = fprintf(file, "# code=%d frequency=%d timestamp=%d\ncommand_%03d\n", i, i + 1,
                               1000 + i, i % 97);
-        EXPECT_TRUE(written >= 0, "history fixture should write");
+        if (written < 0) {
+            (void)fclose(file);
+            history_free(history);
+            EXPECT_TRUE(false, "Cannot write the history fixture");
+        }
     }
     EXPECT_TRUE(fclose(file) == 0, "history fixture should close");
 

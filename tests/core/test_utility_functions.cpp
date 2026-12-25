@@ -26,11 +26,13 @@
   SOFTWARE.
 */
 
+#include <array>
 #include <csignal>
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>
 #include <limits>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -43,11 +45,31 @@
 #include "test_support.h"
 #include "wait_status_utils.h"
 
+// The frame is larger than one page, so the compiler emits a stack probe for it.
+[[gnu::noinline]] int throw_across_large_frame(size_t index) {
+    std::array<volatile char, 3 * 4096> buffer;
+    buffer[index % buffer.size()] = 1;
+    if (buffer[index % buffer.size()] == 1) {
+        throw std::runtime_error("large frame");
+    }
+    return buffer[0];
+}
+
+bool catches_exception_across_large_frame() {
+    try {
+        return throw_across_large_frame(7) < 0;
+    } catch (const std::runtime_error&) {
+        return true;
+    }
+}
+
 int main() {
     test_support::Counts counts;
     const auto expect = [&](bool condition, const char* name) {
         counts.check(test_support::expect(condition, name));
     };
+    expect(catches_exception_across_large_frame(),
+           "an exception crosses a stack frame larger than one page");
     expect(remove_escape_markers("literal") == "literal", "plain text needs no escape decoding");
     expect(remove_escape_markers("a\x1f*\x1f") == "a*",
            "a trailing escape marker adds no character");

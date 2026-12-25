@@ -1271,8 +1271,7 @@ static void term_update_ansi16(term_t* term) {
     memset(cmap, 0, 48);
     if (ioctl(term->fd_out, GIO_CMAP, &cmap) >= 0) {
         for (ssize_t i = 0; i < 48; i += 3) {
-            uint32_t color =
-                ((uint32_t)(cmap[i]) << 16) | ((uint32_t)(cmap[i + 1]) << 8) | cmap[i + 2];
+            uint32_t color = ((uint32_t)cmap[i] << 16) | ((uint32_t)cmap[i + 1] << 8) | cmap[i + 2];
             debug_msg("term (ioctl) ansi color %zd: 0x%06x\n", i, color);
             ansi256[i / 3] = color;  // three bytes for each of the 16 colors
         }

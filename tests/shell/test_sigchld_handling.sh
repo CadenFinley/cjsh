@@ -32,12 +32,13 @@ else
     CJSH_PATH="$(cd "$(dirname "$0")/../../build" && pwd)/cjsh"
 fi
 
+. "$(dirname "$0")/process_cleanup_helpers.sh"
+
+TEST_TMPDIR=$(mktemp -d "${TMPDIR:-/tmp}/cjsh-sigchld.XXXXXX")
+trap 'rm -rf "$TEST_TMPDIR"' EXIT INT TERM
+
 count_zombies() {
-    if command -v ps >/dev/null 2>&1; then
-        ps axo stat 2>/dev/null | awk '$1 ~ /^Z/ { count++ } END { print count+0 }'
-    else
-        echo 0
-    fi
+    count_scoped_zombies "$$"
 }
 
 get_baseline_zombies() {
@@ -62,7 +63,7 @@ check_for_zombies() {
     done
     echo "Found $new_zombies new zombie(s) (total: $current_zombies, baseline: $baseline)"
     echo "Current zombies:"
-    ps axo stat,pid,ppid,command 2>/dev/null | awk '$1 ~ /^Z/ { print }'
+    list_scoped_zombies "$$"
     return 1
 }
 
@@ -159,7 +160,7 @@ else
     exit 1
 fi
 
-"$CJSH_PATH" -c 'echo test > /tmp/cjsh_sigchld_test.out & wait; rm -f /tmp/cjsh_sigchld_test.out'
+"$CJSH_PATH" -c 'echo test > "$1" & wait; rm -f "$1"' cjsh "$TEST_TMPDIR/cjsh_sigchld_test.out"
 if check_for_zombies 3 "$BASELINE_ZOMBIES"; then
     echo "PASS: background with output redirection"
 else
@@ -189,7 +190,7 @@ if check_for_zombies 5 "$BASELINE_ZOMBIES"; then
 else
     echo "FAIL: final zombie check - new zombies still present"
     echo "Current zombies:"
-    ps axo stat,pid,ppid,command 2>/dev/null | awk '$1 ~ /^Z/ { print }'
+    list_scoped_zombies "$$"
     exit 1
 fi
 

@@ -33,6 +33,8 @@ else
 fi
 
 echo "Test: error handling and edge cases..."
+TEST_TMPDIR=$(mktemp -d "${TMPDIR:-/tmp}/cjsh-error-edge.XXXXXX")
+trap 'rm -rf "$TEST_TMPDIR"' EXIT INT TERM
 RED='\033[0;31m'
 GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
@@ -128,11 +130,11 @@ else
     fail_test "recursive alias should error"
 fi
 
-echo -e '\x7fELF' > /tmp/fake_binary
-chmod +x /tmp/fake_binary
-"$CJSH_PATH" -c "/tmp/fake_binary" 2>/dev/null
+echo -e '\x7fELF' > "$TEST_TMPDIR/fake_binary"
+chmod +x "$TEST_TMPDIR/fake_binary"
+"$CJSH_PATH" -c "$TEST_TMPDIR/fake_binary" 2>/dev/null
 EXIT_CODE=$?
-rm -f /tmp/fake_binary
+rm -f "$TEST_TMPDIR/fake_binary"
 if [ $EXIT_CODE -ne 0 ]; then
     pass_test "binary file execution attempt should error"
 else

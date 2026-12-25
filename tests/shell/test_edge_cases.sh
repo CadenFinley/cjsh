@@ -33,6 +33,8 @@ else
 fi
 
 echo "Test: edge cases and error recovery..."
+TEST_TMPDIR=$(mktemp -d "${TMPDIR:-/tmp}/cjsh-edge-cases.XXXXXX")
+trap 'rm -rf "$TEST_TMPDIR"' EXIT INT TERM
 
 TESTS_PASSED=0
 TESTS_FAILED=0
@@ -84,7 +86,7 @@ for i in $(seq 1 1000); do
     LONG_ECHO_CMD="$LONG_ECHO_CMD word$i"
 done
 
-"$CJSH_PATH" -c "$LONG_ECHO_CMD" >/tmp/long_cmd_test.out 2>&1
+"$CJSH_PATH" -c "$LONG_ECHO_CMD" >"$TEST_TMPDIR/long_cmd_test.out" 2>&1
 if [ $? -eq 0 ]; then
     pass_test "very long command handling"
 else
@@ -101,15 +103,15 @@ echo "Testing unmatched case terminator..."
 assert_unmatched_closer_blocks_execution "esac" "without matching 'case'"
 
 echo "Testing nested quotes..."
-"$CJSH_PATH" -c "echo \"hello 'world' test\"" >/tmp/nested_quotes_test.out 2>&1
-if [ $? -eq 0 ] && grep -q "hello 'world' test" /tmp/nested_quotes_test.out; then
+"$CJSH_PATH" -c "echo \"hello 'world' test\"" >"$TEST_TMPDIR/nested_quotes_test.out" 2>&1
+if [ $? -eq 0 ] && grep -q "hello 'world' test" "$TEST_TMPDIR/nested_quotes_test.out"; then
     pass_test "nested quotes handling"
 else
     fail_test "nested quotes handling"
 fi
 
 echo "Testing escaped characters..."
-"$CJSH_PATH" -c "echo \"hello\\nworld\"" >/tmp/escaped_chars_test.out 2>&1
+"$CJSH_PATH" -c "echo \"hello\\nworld\"" >"$TEST_TMPDIR/escaped_chars_test.out" 2>&1
 if [ $? -eq 0 ]; then
     pass_test "escaped characters handling"
 else
@@ -118,16 +120,16 @@ fi
 
 echo "Testing multiple semicolons..."
 # ;; outside case is a syntax error, as in bash and dash. The line does not run.
-"$CJSH_PATH" -c "echo hello;;; echo world" >/tmp/multi_semicolon_test.out 2>&1
-if [ $? -eq 2 ] && grep -q "unexpected token ';;'" /tmp/multi_semicolon_test.out &&
-   ! grep -q '^hello$' /tmp/multi_semicolon_test.out; then
+"$CJSH_PATH" -c "echo hello;;; echo world" >"$TEST_TMPDIR/multi_semicolon_test.out" 2>&1
+if [ $? -eq 2 ] && grep -q "unexpected token ';;'" "$TEST_TMPDIR/multi_semicolon_test.out" &&
+   ! grep -q '^hello$' "$TEST_TMPDIR/multi_semicolon_test.out"; then
     pass_test "multiple semicolons handling"
 else
     fail_test "multiple semicolons handling"
 fi
 
 echo "Testing pipe to non-existent command..."
-"$CJSH_PATH" -c "echo hello | nonexistent_cmd" >/tmp/pipe_error_test.out 2>&1
+"$CJSH_PATH" -c "echo hello | nonexistent_cmd" >"$TEST_TMPDIR/pipe_error_test.out" 2>&1
 if [ $? -ne 0 ]; then
     pass_test "pipe error handling"
 else
@@ -135,7 +137,7 @@ else
 fi
 
 echo "Testing variable assignment errors..."
-"$CJSH_PATH" -c "123INVALID=value" >/tmp/var_assign_error_test.out 2>&1
+"$CJSH_PATH" -c "123INVALID=value" >"$TEST_TMPDIR/var_assign_error_test.out" 2>&1
 if [ $? -ne 0 ]; then
     pass_test "invalid variable name error"
 else
@@ -185,7 +187,7 @@ echo "Testing resource exhaustion simulation..."
         if [ \$i -eq 100 ]; then break; fi  # Limit to prevent actual exhaustion
     done
     echo \$i
-" >/tmp/resource_test.out 2>&1
+" >"$TEST_TMPDIR/resource_test.out" 2>&1
 
 if [ $? -eq 0 ]; then
     pass_test "resource management test"
@@ -194,7 +196,7 @@ else
 fi
 
 echo "Testing circular dependency in aliases..."
-"$CJSH_PATH" -c "alias a=b; alias b=a; a" >/tmp/circular_alias_test.out 2>&1
+"$CJSH_PATH" -c "alias a=b; alias b=a; a" >"$TEST_TMPDIR/circular_alias_test.out" 2>&1
 if [ $? -ne 0 ]; then
     pass_test "circular alias detection"
 else
@@ -202,7 +204,7 @@ else
 fi
 
 echo "Testing Unicode and special characters..."
-"$CJSH_PATH" -c "echo 'Hello 世界 🌍'" >/tmp/unicode_test.out 2>&1
+"$CJSH_PATH" -c "echo 'Hello 世界 🌍'" >"$TEST_TMPDIR/unicode_test.out" 2>&1
 if [ $? -eq 0 ]; then
     pass_test "Unicode character handling"
 else
@@ -210,8 +212,8 @@ else
 fi
 
 echo "Testing paths with spaces..."
-mkdir -p "/tmp/test dir with spaces"
-"$CJSH_PATH" -c "ls '/tmp/test dir with spaces'" >/tmp/space_path_test.out 2>&1
+mkdir -p "$TEST_TMPDIR/test dir with spaces"
+"$CJSH_PATH" -c "ls '$TEST_TMPDIR/test dir with spaces'" >"$TEST_TMPDIR/space_path_test.out" 2>&1
 if [ $? -eq 0 ]; then
     pass_test "paths with spaces"
 else
@@ -219,22 +221,12 @@ else
 fi
 
 echo "Testing recovery after error..."
-"$CJSH_PATH" -c "nonexistent_cmd; echo recovery" >/tmp/error_recovery_test.out 2>&1
-if grep -q "recovery" /tmp/error_recovery_test.out; then
+"$CJSH_PATH" -c "nonexistent_cmd; echo recovery" >"$TEST_TMPDIR/error_recovery_test.out" 2>&1
+if grep -q "recovery" "$TEST_TMPDIR/error_recovery_test.out"; then
     pass_test "error recovery"
 else
     fail_test "error recovery"
 fi
-
-rm -f /tmp/empty_cmd_test.out /tmp/whitespace_cmd_test.out /tmp/long_cmd_test.out
-rm -f /tmp/cmd_not_found_test.out /tmp/syntax_error_test.out /tmp/nested_quotes_test.out
-rm -f /tmp/escaped_chars_test.out /tmp/unmatched_parens_test.out /tmp/multi_semicolon_test.out
-rm -f /tmp/bad_redirect_test.out /tmp/pipe_error_test.out /tmp/bg_error_test.out
-rm -f /tmp/var_assign_error_test.out /tmp/arithmetic_error_test.out /tmp/glob_error_test.out
-rm -f /tmp/nested_subst_test.out /tmp/resource_test.out /tmp/circular_alias_test.out
-rm -f /tmp/unicode_test.out /tmp/binary_test.out /tmp/space_path_test.out
-rm -f /tmp/error_recovery_test.out /tmp/exit_code_test.out
-rm -rf "/tmp/test dir with spaces"
 
 echo ""
 echo "Edge Cases and Error Recovery Tests Summary:"

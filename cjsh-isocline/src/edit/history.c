@@ -48,7 +48,7 @@
 #include <sys/stat.h>
 #include <time.h>
 #ifndef _WIN32
-#include <fcntl.h>
+#include <fcntl.h>     // IWYU pragma: keep
 #include <sys/file.h>  // IWYU pragma: keep
 #include <unistd.h>    // IWYU pragma: keep
 #else

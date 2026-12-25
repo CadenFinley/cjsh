@@ -33,6 +33,8 @@ else
 fi
 
 echo "Test: ulimit comprehensive..."
+TEST_TMPDIR=$(mktemp -d "${TMPDIR:-/tmp}/cjsh-ulimit.XXXXXX")
+trap 'rm -rf "$TEST_TMPDIR"' EXIT INT TERM
 
 TESTS_PASSED=0
 TESTS_FAILED=0
@@ -252,31 +254,31 @@ else
 fi
 
 # Invalid option handling
-"$CJSH_PATH" -c "ulimit -Z" >/tmp/cjsh_ulimit_invalid_option.log 2>&1
+"$CJSH_PATH" -c "ulimit -Z" >"$TEST_TMPDIR/cjsh_ulimit_invalid_option.log" 2>&1
 if [ $? -ne 0 ]; then
     pass_test "ulimit rejects unknown option"
 else
     fail_test "ulimit accepted unknown option"
 fi
-rm -f /tmp/cjsh_ulimit_invalid_option.log
+rm -f "$TEST_TMPDIR/cjsh_ulimit_invalid_option.log"
 
 # Invalid numeric value handling
-"$CJSH_PATH" -c "ulimit -Sn not_a_number" >/tmp/cjsh_ulimit_invalid_value.log 2>&1
-if [ $? -ne 0 ] && grep -qi "invalid limit" /tmp/cjsh_ulimit_invalid_value.log; then
+"$CJSH_PATH" -c "ulimit -Sn not_a_number" >"$TEST_TMPDIR/cjsh_ulimit_invalid_value.log" 2>&1
+if [ $? -ne 0 ] && grep -qi "invalid limit" "$TEST_TMPDIR/cjsh_ulimit_invalid_value.log"; then
     pass_test "ulimit rejects non-numeric limit"
 else
     fail_test "ulimit did not reject non-numeric limit"
 fi
-rm -f /tmp/cjsh_ulimit_invalid_value.log
+rm -f "$TEST_TMPDIR/cjsh_ulimit_invalid_value.log"
 
 # Empty string argument handling
-"$CJSH_PATH" -c 'ulimit -Sn ""' >/tmp/cjsh_ulimit_empty_value.log 2>&1
+"$CJSH_PATH" -c 'ulimit -Sn ""' >"$TEST_TMPDIR/cjsh_ulimit_empty_value.log" 2>&1
 if [ $? -ne 0 ]; then
     pass_test "ulimit rejects empty limit"
 else
     fail_test "ulimit accepted empty limit"
 fi
-rm -f /tmp/cjsh_ulimit_empty_value.log
+rm -f "$TEST_TMPDIR/cjsh_ulimit_empty_value.log"
 
 # Optional resource (pipe size) should either work or provide a clear message
 for pipe_option in -p --pipe-size; do

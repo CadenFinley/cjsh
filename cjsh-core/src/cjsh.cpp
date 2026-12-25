@@ -28,6 +28,7 @@
 
 #include <unistd.h>
 #if defined(__linux__)
+#include <elf.h>
 #include <sys/auxv.h>
 #endif
 

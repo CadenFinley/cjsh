@@ -60,12 +60,10 @@ fi
 echo "Testing Zombie Process Handling for: $CJSH_PATH"
 echo "================================================"
 
+. "$(dirname "$0")/process_cleanup_helpers.sh"
+
 count_zombies() {
-    if command -v ps >/dev/null 2>&1; then
-        ps axo stat 2>/dev/null | awk '$1 ~ /^Z/ { count++ } END { print count+0 }'
-    else
-        echo 0
-    fi
+    count_scoped_zombies "$$"
 }
 
 wait_for_zombie_cleanup() {

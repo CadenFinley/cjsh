@@ -32,7 +32,7 @@
 #include <fcntl.h>
 #include <string.h>
 #include <sys/types.h>
-#include "env.h"
+#include "env.h"  // IWYU pragma: keep
 
 // Ensure we have the stat macros defined
 #ifndef S_IFMT

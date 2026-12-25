@@ -35,7 +35,7 @@
 #if defined(__APPLE__)
 #include <sys/spawn.h>  // POSIX_SPAWN_* flags on macOS
 #endif
-#include <sys/ioctl.h>
+#include <sys/ioctl.h>  // IWYU pragma: keep
 #include <sys/select.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -69,7 +69,9 @@
 
 // run commands with captured output for substitutions, builtins, and helper programs.
 
+#if !defined(__GLIBC__) || !defined(_GNU_SOURCE)
 extern "C" char** environ;
+#endif
 
 using exec_internal::exec_external_child;
 using exec_internal::extract_exit_code;
@@ -415,7 +417,7 @@ pid_t wait_for_child(pid_t pid, int* status) {
     }
     ForegroundWait foreground_wait;
     for (;;) {
-        const pid_t waited = waitpid(pid, status, 0);
+        const pid_t waited = SignalHandler::wait_for_foreground_child(pid, status, 0);
         if (waited >= 0) {
             ForegroundWait::child_finished(*status);
             return waited;

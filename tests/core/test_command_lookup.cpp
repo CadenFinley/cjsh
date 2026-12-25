@@ -26,7 +26,7 @@
   SOFTWARE.
 */
 
-#include <unistd.h>
+#include <unistd.h>  // IWYU pragma: keep
 
 #include <algorithm>
 #include <cstdio>

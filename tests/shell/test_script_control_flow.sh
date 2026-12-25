@@ -39,7 +39,11 @@ WORK_DIR=$(mktemp -d "${TMPDIR:-/tmp}/cjsh-script-flow.XXXXXX") || exit 1
 trap 'rm -rf "$WORK_DIR"' EXIT HUP INT TERM
 CASES=0
 # Cases run in parallel. Each token in the slots FIFO lets one case run.
-SLOTS=$(getconf _NPROCESSORS_ONLN 2>/dev/null) || SLOTS=4
+if [ -n "${CJSH_TEST_JOBS:-}" ]; then
+    SLOTS="$CJSH_TEST_JOBS"
+else
+    SLOTS=$(getconf _NPROCESSORS_ONLN 2>/dev/null) || SLOTS=4
+fi
 mkfifo "$WORK_DIR/slots" || exit 1
 exec 3<>"$WORK_DIR/slots"
 i=0

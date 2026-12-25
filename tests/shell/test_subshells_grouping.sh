@@ -33,6 +33,8 @@ else
 fi
 
 echo "Test: subshells and command grouping..."
+TEST_TMPDIR=$(mktemp -d "${TMPDIR:-/tmp}/cjsh-subshells.XXXXXX")
+trap 'rm -rf "$TEST_TMPDIR"' EXIT INT TERM
 
 TESTS_PASSED=0
 TESTS_FAILED=0
@@ -75,9 +77,9 @@ else
     fail_test "subshell variable isolation (got '$OUT')"
 fi
 
-"$CJSH_PATH" -c "(exit 42); echo \$?" > /tmp/subshell_exit
-OUT=$(cat /tmp/subshell_exit)
-rm -f /tmp/subshell_exit
+"$CJSH_PATH" -c "(exit 42); echo \$?" > "$TEST_TMPDIR/subshell_exit"
+OUT=$(cat "$TEST_TMPDIR/subshell_exit")
+rm -f "$TEST_TMPDIR/subshell_exit"
 if [ "$OUT" = "42" ]; then
     pass_test "subshell exit status propagates"
 else
@@ -94,9 +96,9 @@ else
     fail_test "nested subshells (got '$OUT')"
 fi
 
-OUT=$("$CJSH_PATH" -c "pwd > /tmp/pwd1; (cd /tmp); pwd > /tmp/pwd2; diff /tmp/pwd1 /tmp/pwd2")
+OUT=$("$CJSH_PATH" -c "pwd > '$TEST_TMPDIR/pwd1'; (cd /tmp); pwd > '$TEST_TMPDIR/pwd2'; diff '$TEST_TMPDIR/pwd1' '$TEST_TMPDIR/pwd2'")
 STATUS=$?
-rm -f /tmp/pwd1 /tmp/pwd2
+rm -f "$TEST_TMPDIR/pwd1" "$TEST_TMPDIR/pwd2"
 if [ $STATUS -eq 0 ]; then
     pass_test "subshell cd doesn't affect parent"
 else
@@ -182,7 +184,7 @@ else
     fail_test "brace state preservation (got '$OUT')"
 fi
 
-cat > /tmp/test_grouping.sh << 'EOF'
+cat > "$TEST_TMPDIR/test_grouping.sh" << 'EOF'
 #!/bin/sh
 VAR=original
 (VAR=subshell)
@@ -190,9 +192,9 @@ echo "after subshell: $VAR"
 { VAR=braces; }
 echo "after braces: $VAR"
 EOF
-chmod +x /tmp/test_grouping.sh
+chmod +x "$TEST_TMPDIR/test_grouping.sh"
 
-OUT=$("$CJSH_PATH" /tmp/test_grouping.sh)
+OUT=$("$CJSH_PATH" "$TEST_TMPDIR/test_grouping.sh")
 EXPECTED="after subshell: original
 after braces: braces"
 if [ "$OUT" = "$EXPECTED" ]; then
@@ -200,7 +202,7 @@ if [ "$OUT" = "$EXPECTED" ]; then
 else
     fail_test "braces vs subshell (got '$OUT')"
 fi
-rm -f /tmp/test_grouping.sh
+rm -f "$TEST_TMPDIR/test_grouping.sh"
 
 OUT=$("$CJSH_PATH" -c "(echo one; echo two; echo three) | grep two")
 if [ "$OUT" = "two" ]; then
@@ -209,8 +211,8 @@ else
     fail_test "subshell pipeline (got '$OUT')"
 fi
 
-OUT=$("$CJSH_PATH" -c "{ echo line1; echo line2; } > /tmp/brace_redir; cat /tmp/brace_redir")
-rm -f /tmp/brace_redir
+OUT=$("$CJSH_PATH" -c "{ echo line1; echo line2; } > '$TEST_TMPDIR/brace_redir'; cat '$TEST_TMPDIR/brace_redir'")
+rm -f "$TEST_TMPDIR/brace_redir"
 EXPECTED="line1
 line2"
 if [ "$OUT" = "$EXPECTED" ]; then
@@ -219,8 +221,8 @@ else
     fail_test "brace redirection (got '$OUT')"
 fi
 
-OUT=$("$CJSH_PATH" -c "(echo sub1; echo sub2) > /tmp/sub_redir; cat /tmp/sub_redir")
-rm -f /tmp/sub_redir
+OUT=$("$CJSH_PATH" -c "(echo sub1; echo sub2) > '$TEST_TMPDIR/sub_redir'; cat '$TEST_TMPDIR/sub_redir'")
+rm -f "$TEST_TMPDIR/sub_redir"
 EXPECTED="sub1
 sub2"
 if [ "$OUT" = "$EXPECTED" ]; then
@@ -243,9 +245,9 @@ else
     fail_test "subshell command substitution (got '$OUT')"
 fi
 
-"$CJSH_PATH" -c "{ false; }; echo \$?" > /tmp/brace_status
-OUT=$(cat /tmp/brace_status)
-rm -f /tmp/brace_status
+"$CJSH_PATH" -c "{ false; }; echo \$?" > "$TEST_TMPDIR/brace_status"
+OUT=$(cat "$TEST_TMPDIR/brace_status")
+rm -f "$TEST_TMPDIR/brace_status"
 if [ "$OUT" = "1" ]; then
     pass_test "brace group return status"
 else
@@ -300,7 +302,7 @@ else
     fail_test "brace conditional (got '$OUT')"
 fi
 
-cat > /tmp/test_umask_subshell.sh << 'EOF'
+cat > "$TEST_TMPDIR/test_umask_subshell.sh" << 'EOF'
 #!/bin/sh
 umask 0022
 BEFORE=$(umask)
@@ -312,17 +314,17 @@ else
     echo "not isolated"
 fi
 EOF
-chmod +x /tmp/test_umask_subshell.sh
+chmod +x "$TEST_TMPDIR/test_umask_subshell.sh"
 
-OUT=$("$CJSH_PATH" /tmp/test_umask_subshell.sh)
+OUT=$("$CJSH_PATH" "$TEST_TMPDIR/test_umask_subshell.sh")
 if [ "$OUT" = "isolated" ]; then
     pass_test "subshell umask isolation"
 else
     fail_test "subshell umask not isolated"
 fi
-rm -f /tmp/test_umask_subshell.sh
+rm -f "$TEST_TMPDIR/test_umask_subshell.sh"
 
-cat > /tmp/test_cd_braces.sh << 'EOF'
+cat > "$TEST_TMPDIR/test_cd_braces.sh" << 'EOF'
 #!/bin/sh
 cd /tmp
 BEFORE=$(pwd)
@@ -334,15 +336,15 @@ else
     echo "unchanged"
 fi
 EOF
-chmod +x /tmp/test_cd_braces.sh
+chmod +x "$TEST_TMPDIR/test_cd_braces.sh"
 
-OUT=$("$CJSH_PATH" /tmp/test_cd_braces.sh)
+OUT=$("$CJSH_PATH" "$TEST_TMPDIR/test_cd_braces.sh")
 if [ "$OUT" = "changed" ]; then
     pass_test "brace group cd affects parent"
 else
     fail_test "brace cd should affect parent"
 fi
-rm -f /tmp/test_cd_braces.sh
+rm -f "$TEST_TMPDIR/test_cd_braces.sh"
 
 # A subshell that ends with an external command becomes that command.
 TAIL_TMPDIR=$(mktemp -d)

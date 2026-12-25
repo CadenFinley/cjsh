@@ -54,6 +54,7 @@
 #include "error_out.h"
 #include "eval_command.h"
 #include "exec_command.h"
+#include "exec_internal.h"
 #include "exit_command.h"
 #include "export_command.h"
 #include "fc_command.h"
@@ -619,10 +620,11 @@ int Built_ins::is_builtin_command(const std::string& cmd) const {
 }
 
 std::optional<int> Built_ins::try_builtin_or_runtime_command(const std::vector<std::string>& args) {
-    if (!args.empty() && runtime_commands::is_runtime_command_name(args[0])) {
-        return runtime_commands::execute_runtime_command(args, shell);
-    }
-    return try_builtin_command(args);
+    const auto status = !args.empty() && runtime_commands::is_runtime_command_name(args[0])
+                            ? runtime_commands::execute_runtime_command(args, shell)
+                            : try_builtin_command(args);
+    // A later exec, fork, or signal must not lose, repeat, or reorder this output.
+    return status ? exec_internal::flush_command_output(args[0], *status) : status;
 }
 
 int Built_ins::builtin_or_runtime_command(const std::vector<std::string>& args) {

@@ -27,7 +27,7 @@
 */
 
 #include <sys/types.h>
-#include <unistd.h>
+#include <unistd.h>  // IWYU pragma: keep
 #include <algorithm>
 #include <chrono>
 #include <cstdio>

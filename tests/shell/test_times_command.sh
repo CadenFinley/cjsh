@@ -33,6 +33,8 @@ else
 fi
 
 echo "Test: times command..."
+TEST_TMPDIR=$(mktemp -d "${TMPDIR:-/tmp}/cjsh-times.XXXXXX")
+trap 'rm -rf "$TEST_TMPDIR"' EXIT INT TERM
 
 TESTS_PASSED=0
 TESTS_FAILED=0
@@ -105,9 +107,9 @@ else
     fail_test "times --help format differs"
 fi
 
-"$CJSH_PATH" -c "VAR=before; times >/dev/null; echo \$VAR" > /tmp/times_test_var
-OUT=$(cat /tmp/times_test_var)
-rm -f /tmp/times_test_var
+"$CJSH_PATH" -c "VAR=before; times >/dev/null; echo \$VAR" > "$TEST_TMPDIR/times_test_var"
+OUT=$(cat "$TEST_TMPDIR/times_test_var")
+rm -f "$TEST_TMPDIR/times_test_var"
 if [ "$OUT" = "before" ]; then
     pass_test "times doesn't modify shell state"
 else

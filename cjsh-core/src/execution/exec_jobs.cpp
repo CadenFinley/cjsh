@@ -274,7 +274,8 @@ void Exec::wait_for_job(int job_id) {
         });
         const pid_t target = job->process_group ? -job->pgid : *first_live;
         int status = 0;
-        const pid_t pid = waitpid(target, &status, WUNTRACED | WCONTINUED);
+        const pid_t pid =
+            SignalHandler::wait_for_foreground_child(target, &status, WUNTRACED | WCONTINUED);
         if (pid < 0) {
             if (errno == EINTR) {
                 continue;

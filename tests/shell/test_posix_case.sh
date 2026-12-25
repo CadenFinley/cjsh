@@ -70,6 +70,8 @@ if [ ! -x "$SHELL_TO_TEST" ]; then
 fi
 
 echo "Testing POSIX Case Statement for: $SHELL_TO_TEST"
+TEST_TMPDIR=$(mktemp -d "${TMPDIR:-/tmp}/cjsh-posix-case.XXXXXX")
+trap 'rm -rf "$TEST_TMPDIR"' EXIT INT TERM
 echo "==============================================="
 
 log_test "Basic case statement"
@@ -235,7 +237,7 @@ else
 fi
 
 log_test "Multiline case with escaped question mark"
-cat > /tmp/test_posix_case_escaped_question.sh << 'EOF'
+cat > "$TEST_TMPDIR/test_posix_case_escaped_question.sh" << 'EOF'
 #!/bin/sh
 var="?"
 case $var in
@@ -243,9 +245,9 @@ case $var in
     *) echo literal_question;;
 esac
 EOF
-chmod +x /tmp/test_posix_case_escaped_question.sh
-result=$("$SHELL_TO_TEST" /tmp/test_posix_case_escaped_question.sh 2>/dev/null)
-rm -f /tmp/test_posix_case_escaped_question.sh
+chmod +x "$TEST_TMPDIR/test_posix_case_escaped_question.sh"
+result=$("$SHELL_TO_TEST" "$TEST_TMPDIR/test_posix_case_escaped_question.sh" 2>/dev/null)
+rm -f "$TEST_TMPDIR/test_posix_case_escaped_question.sh"
 if [ "$result" = "escaped_question" ]; then
     pass
 else

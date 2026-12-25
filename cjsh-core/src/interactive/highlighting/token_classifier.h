@@ -29,7 +29,7 @@
 #ifndef CJSH_CORE_SRC_INTERACTIVE_HIGHLIGHTING_TOKEN_CLASSIFIER_H
 #define CJSH_CORE_SRC_INTERACTIVE_HIGHLIGHTING_TOKEN_CLASSIFIER_H
 
-#include <cstddef>
+#include <cstddef>  // IWYU pragma: keep
 #include <string>
 
 namespace token_classifier {
