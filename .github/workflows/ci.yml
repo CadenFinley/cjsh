@@ -219,35 +219,42 @@ jobs:
           cmake --build --preset ci-linux-clang-debug \
             --target parser_fuzzer validation_fuzzer exec_fuzzer pattern_fuzzer --parallel 4
 
-      - name: Fuzz parser with seeded inputs
+      # libFuzzer uses one core, so the four fuzzers run at the same time on four vCPUs.
+      - name: Fuzz the parser, syntax validation, execution, and pattern matching
+        shell: bash
         run: |
-          mkdir -p build/fuzz-corpus build/fuzz-artifacts
-          cp tests/fuzz/corpus/* build/fuzz-corpus/
-          build/ci-linux-clang-debug/tests/parser_fuzzer \
-            build/fuzz-corpus -max_total_time=120 -timeout=5 -max_len=4096 \
-            -rss_limit_mb=2048 -artifact_prefix=build/fuzz-artifacts/
-
-      - name: Fuzz syntax validation with seeded inputs
-        run: |
-          mkdir -p build/fuzz-corpus-validation
-          cp tests/fuzz/corpus/* build/fuzz-corpus-validation/
-          build/ci-linux-clang-debug/tests/validation_fuzzer \
-            build/fuzz-corpus-validation -max_total_time=120 -timeout=5 -max_len=4096 \
-            -rss_limit_mb=2048 -artifact_prefix=build/fuzz-artifacts/
-
-      - name: Fuzz shell execution
-        run: |
-          mkdir -p build/fuzz-corpus-exec
-          build/ci-linux-clang-debug/tests/exec_fuzzer \
-            build/fuzz-corpus-exec -max_total_time=120 -timeout=5 -max_len=32 \
-            -rss_limit_mb=2048 -artifact_prefix=build/fuzz-artifacts/
-
-      - name: Fuzz pattern matching
-        run: |
-          mkdir -p build/fuzz-corpus-pattern
-          build/ci-linux-clang-debug/tests/pattern_fuzzer \
-            build/fuzz-corpus-pattern -max_total_time=120 -timeout=5 -max_len=64 \
-            -rss_limit_mb=2048 -artifact_prefix=build/fuzz-artifacts/
+          set -euo pipefail
+          mkdir -p build/fuzz-artifacts build/fuzz-logs
+          for corpus in parser validation; do
+            mkdir -p "build/fuzz-corpus-$corpus"
+            cp tests/fuzz/corpus/* "build/fuzz-corpus-$corpus/"
+          done
+          mkdir -p build/fuzz-corpus-exec build/fuzz-corpus-pattern
+          fuzz() {
+            local name=$1 max_len=$2
+            "build/ci-linux-clang-debug/tests/${name}_fuzzer" "build/fuzz-corpus-$name" \
+              -max_total_time=120 -timeout=5 -max_len="$max_len" \
+              -rss_limit_mb=2048 -artifact_prefix=build/fuzz-artifacts/ \
+              > "build/fuzz-logs/$name.log" 2>&1
+          }
+          fuzz parser 4096 & parser=$!
+          fuzz validation 4096 & validation=$!
+          fuzz exec 32 & exec_pid=$!
+          fuzz pattern 64 & pattern=$!
+          failed=0
+          for job in "parser:$parser" "validation:$validation" "exec:$exec_pid" "pattern:$pattern"; do
+            name=${job%%:*}
+            status=0
+            wait "${job#*:}" || status=$?
+            echo "::group::$name fuzzer (exit $status)"
+            cat "build/fuzz-logs/$name.log"
+            echo "::endgroup::"
+            if [[ $status -ne 0 ]]; then
+              echo "::error::The $name fuzzer failed with exit status $status."
+              failed=1
+            fi
+          done
+          exit "$failed"
 
       - name: Preserve fuzzing failures
         if: failure()
