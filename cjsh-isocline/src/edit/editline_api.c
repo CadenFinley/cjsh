@@ -278,10 +278,6 @@ ic_public bool ic_current_loop_advance_with_prompt(const char* new_buffer,
     return true;
 }
 
-ic_public bool ic_current_loop_advance(const char* new_buffer) {
-    return ic_current_loop_advance_with_prompt(new_buffer, NULL, NULL);
-}
-
 ic_public bool ic_show_menu(const char* prompt_text, const ic_menu_item_t* items, size_t count,
                             size_t* selected_index) {
     return ic_show_menu_ex(prompt_text, items, count, selected_index, NULL);

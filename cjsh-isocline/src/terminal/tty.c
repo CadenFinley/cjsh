@@ -990,11 +990,6 @@ ic_private bool tty_readc_noblock(tty_t* tty, uint8_t* c, long timeout_ms) {
     return false;
 }
 
-ic_private bool tty_async_stop(const tty_t* tty) {
-    char c = KEY_CTRL_C;
-    return (ioctl(tty->fd_in, TIOCSTI, &c) >= 0);
-}
-
 static tty_t* volatile sig_tty;  // read by signal handlers
 static volatile sig_atomic_t sig_tty_owner;
 

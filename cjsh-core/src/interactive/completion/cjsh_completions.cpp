@@ -2606,7 +2606,7 @@ void initialize_completion_system() {
         (void)ic_enable_completion_preview(false);
         (void)ic_enable_hint(false);
         (void)ic_enable_auto_tab(false);
-        (void)ic_enable_inline_help(false);
+        (void)ic_enable_menu_controls(false);
     }
     (void)ic_enable_spell_correct(g_completion_spell_correction_enabled);
     (void)ic_enable_spell_correct_on_enter(g_completion_spell_correction_on_enter_enabled);

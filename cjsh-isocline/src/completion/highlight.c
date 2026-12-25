@@ -158,29 +158,6 @@ ic_public void ic_highlight_brace_skip(ic_highlight_env_t* henv, long pos) {
     attrbuf_brace_skip_at_set(henv->attrs, pos);
 }
 
-ic_public void ic_highlight_formatted(ic_highlight_env_t* henv, const char* s, const char* fmt) {
-    if (s == NULL || s[0] == 0 || fmt == NULL) {
-        return;
-    }
-    attrbuf_t* attrs = attrbuf_new(henv->mem);
-    stringbuf_t* out = sbuf_new(henv->mem);
-    if (attrs != NULL && out != NULL) {
-        bbcode_append(henv->bbcode, fmt, out, attrs);
-        const ssize_t len = ic_strlen(s);
-        if (sbuf_len(out) != len) {
-            debug_msg(
-                "highlight: formatted string content differs from the original "
-                "input:\n  original: %s\n  formatted: %s\n",
-                s, fmt);
-        }
-        for (ssize_t i = 0; i < len; i++) {
-            attrbuf_update_at(henv->attrs, i, 1, attrbuf_attr_at(attrs, i));
-        }
-    }
-    sbuf_free(out);
-    attrbuf_free(attrs);
-}
-
 #define MAX_NESTING (64)
 
 typedef struct brace_s {

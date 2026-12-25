@@ -303,12 +303,8 @@ ic_private void term_clear_lines_to_end(term_t* term) {
 static void term_writef(term_t* term, const char* fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
-    term_vwritef(term, fmt, ap);
+    (void)sbuf_append_vprintf(term->buf, fmt, ap);
     va_end(ap);
-}
-
-ic_private void term_vwritef(term_t* term, const char* fmt, va_list args) {
-    (void)sbuf_append_vprintf(term->buf, fmt, args);
 }
 
 ic_private void term_write_formatted(term_t* term, const char* s, const attr_t* attrs) {

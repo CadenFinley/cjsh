@@ -572,21 +572,6 @@ ic_public bool ic_parse_key_spec(const char* spec, ic_keycode_t* out_key) {
     return true;
 }
 
-ic_public bool ic_bind_key_named(const char* key_spec, const char* action_name) {
-    if (key_spec == NULL || action_name == NULL) {
-        return false;
-    }
-    ic_keycode_t key;
-    if (!ic_parse_key_spec(key_spec, &key)) {
-        return false;
-    }
-    ic_key_action_t action = ic_key_action_from_name(action_name);
-    if (action == IC_KEY_ACTION__MAX) {
-        return false;
-    }
-    return ic_bind_key(key, action);
-}
-
 ic_public bool ic_format_key_spec(ic_keycode_t key, char* buffer, size_t buflen) {
     if (buffer == NULL || buflen == 0) {
         return false;

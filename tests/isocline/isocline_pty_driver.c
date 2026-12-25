@@ -46,11 +46,94 @@
 #include <termios.h>
 #include <unistd.h>
 
+#include "completions.h"
 #include "env.h"
 #include "history.h"
 #include "isocline.h"
 #include "isocline_typeahead.h"
 #include "tty.h"
+
+// The driver sets editor state through the environment because cjsh-core does
+// not need public setters for these options.
+static bool add_matching_words(ic_completion_env_t* cenv, const char* prefix, const char** words) {
+    for (const char** word = words; *word != NULL; word++) {
+        if (ic_istarts_with(*word, prefix) && !ic_add_completion_ex(cenv, *word, NULL, NULL)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static void set_mouse_capture_default(bool enable) {
+    ic_env_t* env = ic_get_env();
+    env->mouse_reporting_enabled_by_default = enable;
+    if (enable && (env->mouse_reporting_mode == IC_MOUSE_CLICKING_DISABLED ||
+                   env->mouse_reporting_mode == IC_MOUSE_CLICKING_MENU_ONLY)) {
+        env->mouse_reporting_mode = IC_MOUSE_CLICKING_SIMPLE;
+    }
+}
+
+static void set_history_search_sort(ic_history_search_sort_t sort, const char* metadata_key) {
+    ic_env_t* env = ic_get_env();
+    mem_free(env->mem, env->history_search_sort_key);
+    env->history_search_sort_key =
+        (metadata_key != NULL ? mem_strdup(env->mem, metadata_key) : NULL);
+    env->history_search_sort = sort;
+}
+
+static void set_tty_esc_delay(long initial_delay_ms, long followup_delay_ms) {
+    ic_env_t* env = ic_get_env();
+    if (env->tty != NULL) {
+        tty_set_esc_delay(env->tty, initial_delay_ms, followup_delay_ms);
+    }
+}
+
+static char* read_line(const char* prompt_text, const char* inline_right_text,
+                       const char* initial_input) {
+    return ic_readline_with_status(prompt_text, inline_right_text, initial_input).input;
+}
+
+static const char* disposition_name(ic_readline_disposition_t disposition) {
+    switch (disposition) {
+        case IC_READLINE_DISPOSITION_SUBMIT:
+            return "submit";
+        case IC_READLINE_DISPOSITION_INTERRUPT:
+            return "interrupt";
+        case IC_READLINE_DISPOSITION_EOF:
+            return "eof";
+        case IC_READLINE_DISPOSITION_STOP:
+            return "stop";
+        case IC_READLINE_DISPOSITION_IDLE:
+            return "idle";
+        case IC_READLINE_DISPOSITION_ERROR:
+        default:
+            return "error";
+    }
+}
+
+// Copy history entry `n` (0 is the newest) into `buffer`, or return NULL.
+static const char* history_entry_text(history_t* history, ssize_t n, char* buffer, size_t size) {
+    history_snapshot_t snapshot = {0};
+    const history_entry_t* entry = NULL;
+    if (history_snapshot_load(history, &snapshot, false)) {
+        entry = history_snapshot_get(&snapshot, n);
+    }
+    const char* result = NULL;
+    if (entry != NULL && entry->command != NULL) {
+        (void)snprintf(buffer, size, "%s", entry->command);
+        result = buffer;
+    }
+    history_snapshot_free(history, &snapshot);
+    return result;
+}
+
+static ssize_t history_entry_count(history_t* history) {
+    history_snapshot_t snapshot = {0};
+    const ssize_t count =
+        history_snapshot_load(history, &snapshot, false) ? history_snapshot_count(&snapshot) : 0;
+    history_snapshot_free(history, &snapshot);
+    return count;
+}
 
 typedef enum completion_mode_e {
     COMPLETION_MODE_NONE = 0,
@@ -151,7 +234,7 @@ static bool auto_indent_continuation_handler(const char* input, void* arg) {
 static const char* menu_dismiss_choices[] = {"choiceone", "choicetwo", NULL};
 
 static void menu_dismiss_word_provider(ic_completion_env_t* cenv, const char* prefix) {
-    (void)ic_add_completions(cenv, prefix, menu_dismiss_choices);
+    (void)add_matching_words(cenv, prefix, menu_dismiss_choices);
 }
 
 static void menu_dismiss_completer(ic_completion_env_t* cenv, const char* prefix) {
@@ -233,7 +316,7 @@ static bool pty_custom_menu_footer_height_handler(ic_keycode_t key, void* arg) {
     long_description[sizeof(long_description) - 1] = '\0';
     memset(preview_description, 'P', sizeof(preview_description) - 1);
     preview_description[sizeof(preview_description) - 1] = '\0';
-    (void)ic_enable_inline_help(true);
+    (void)ic_enable_menu_controls(true);
     (void)ic_set_custom_menu_max_line_count(9);
     ic_menu_item_t items[12] = {0};
     char labels[12][16];
@@ -287,7 +370,7 @@ static void pty_menu_viewport_completer(ic_completion_env_t* cenv, const char* p
         char entry[16];
         (void)snprintf(entry, sizeof(entry), "entry%03d", i);
         const char* words[] = {entry, NULL};
-        if (!ic_add_completions(cenv, prefix, words)) {
+        if (!add_matching_words(cenv, prefix, words)) {
             break;
         }
     }
@@ -300,18 +383,18 @@ static void pty_completion_word_provider(ic_completion_env_t* cenv, const char* 
     }
     if (g_completion_mode == COMPLETION_MODE_SINGLE) {
         static const char* single_words[] = {"hello", NULL};
-        (void)ic_add_completions(cenv, prefix, single_words);
+        (void)add_matching_words(cenv, prefix, single_words);
         return;
     }
     if (g_completion_mode == COMPLETION_MODE_WIDTH) {
         const char* short_items[] = {"xa", "xb", NULL};
         const char* long_items[] = {"xy-long-candidate-with-a-visible-ending", "xyb", NULL};
-        (void)ic_add_completions(cenv, prefix, strcmp(prefix, "x") == 0 ? short_items : long_items);
+        (void)add_matching_words(cenv, prefix, strcmp(prefix, "x") == 0 ? short_items : long_items);
         return;
     }
     if (g_completion_mode == COMPLETION_MODE_DUAL) {
         static const char* dual_words[] = {"planet", "planar", NULL};
-        (void)ic_add_completions(cenv, prefix, dual_words);
+        (void)add_matching_words(cenv, prefix, dual_words);
         return;
     }
     if (g_completion_mode == COMPLETION_MODE_MANY) {
@@ -319,7 +402,7 @@ static void pty_completion_word_provider(ic_completion_env_t* cenv, const char* 
             "s01", "s02", "s03", "s04", "s05", "s06", "s07",
             "s08", "s09", "s10", "s11", "s12", NULL,
         };
-        (void)ic_add_completions(cenv, prefix, many_words);
+        (void)add_matching_words(cenv, prefix, many_words);
         return;
     }
     if (g_completion_mode == COMPLETION_MODE_MANY_MULTILINE ||
@@ -428,7 +511,8 @@ static void contextual_menu_highlighter(ic_highlight_env_t* henv, const char* in
     } else if (strcmp(input, "whale [label]") == 0) {
         ic_highlight(henv, 0, 13, "ansi-green");
     } else if (strcmp(input, "widen [styled]") == 0) {
-        ic_highlight_formatted(henv, input, "[i]wide[/][u]n [styled][/u]");
+        ic_highlight(henv, 0, 4, "italic");
+        ic_highlight(henv, 4, 10, "underline");
     }
 }
 
@@ -458,7 +542,11 @@ static void deferred_candidates_completer(ic_completion_env_t* cenv, const char*
 }
 
 static void readline_override_completer(ic_completion_env_t* cenv, const char* prefix) {
-    const char* candidate = ic_completion_arg(cenv);
+    (void)cenv;
+    ic_completer_fun_t* completer = NULL;
+    void* completer_arg = NULL;
+    completions_get_completer(ic_get_env()->completions, &completer, &completer_arg);
+    const char* candidate = completer_arg;
     if (candidate != NULL && strncmp(candidate, prefix, strlen(prefix)) == 0) {
         (void)ic_add_completion_prim(cenv, candidate, NULL, NULL, (long)strlen(prefix), 0);
     }
@@ -510,12 +598,12 @@ static int run_readline_status_case(const char* scenario) {
 
     (void)ic_enable_multiline(false);
     (void)ic_enable_hint(false);
-    (void)ic_enable_inline_help(false);
+    (void)ic_enable_menu_controls(false);
     (void)ic_enable_completion_preview(false);
     (void)ic_enable_auto_tab(false);
     (void)ic_enable_spell_correct_on_enter(false);
     (void)ic_set_mouse_clicking_mode(IC_MOUSE_CLICKING_SIMPLE);
-    (void)ic_enable_mouse_clicking(false);
+    set_mouse_capture_default(false);
     (void)ic_enable_mouse_reporting_status_line(true);
     if (!ic_set_key_binding_profile("emacs")) {
         return 5;
@@ -545,8 +633,8 @@ static int run_readline_status_case(const char* scenario) {
                                       ? 250
                                       : 75);
         if (idle_refresh) {
-            ic_term_writeln("earlier output");
-            ic_term_writeln("previous output");
+            ic_term_write("earlier output\n");
+            ic_term_write("previous output\n");
             // Slow CI runners spend tens of milliseconds on each repaint. Leave room for ticks.
             (void)ic_set_idle_timeout(1000);
             ic_set_prompt_refresh(20, pty_prompt_refresh, NULL);
@@ -573,7 +661,9 @@ static int run_readline_status_case(const char* scenario) {
         }
     } else if (visible_whitespace || visible_whitespace_unicode) {
         (void)ic_enable_visible_whitespace(true);
-        ic_set_whitespace_marker(visible_whitespace_unicode ? "→" : "·");
+        ic_env_t* env = ic_get_env();
+        mem_free(env->mem, env->whitespace_marker);
+        env->whitespace_marker = mem_strdup(env->mem, visible_whitespace_unicode ? "→" : "·");
     } else if (strcmp(scenario, "text") != 0 && strcmp(scenario, "ctrl_c") != 0 &&
                strcmp(scenario, "ctrl_d") != 0) {
         return 2;
@@ -604,15 +694,15 @@ static int run_readline_status_case(const char* scenario) {
     char payload[512];
     if (idle_case) {
         (void)snprintf(payload, sizeof(payload), "%s|%s|cursor=%zu|tty=%d|lost=%d%s",
-                       ic_readline_disposition_name(result.disposition), line, result.cursor_pos,
+                       disposition_name(result.disposition), line, result.cursor_pos,
                        (result.tty_active ? 1 : 0), (result.tty_lost ? 1 : 0),
                        (!idle_refresh && !focus_refresh ? ""
                         : g_prompt_refresh_ticks >= 1   ? "|ticks=ok"
                                                         : "|ticks=none"));
     } else {
         (void)snprintf(payload, sizeof(payload), "%s|%s|tty=%d|lost=%d",
-                       ic_readline_disposition_name(result.disposition), line,
-                       (result.tty_active ? 1 : 0), (result.tty_lost ? 1 : 0));
+                       disposition_name(result.disposition), line, (result.tty_active ? 1 : 0),
+                       (result.tty_lost ? 1 : 0));
     }
     emit_result(payload);
 
@@ -638,26 +728,24 @@ static int run_history_probe_case(const char* scenario) {
     ic_history_clear();
     ic_history_add("echo one");
     ic_history_add("echo two");
+    char entry[64];
 
     if (strcmp(scenario, "history_probe_latest") == 0) {
-        const char* latest = history_get(env->history, 0);
-        emit_result(latest);
+        emit_result(history_entry_text(env->history, 0, entry, sizeof(entry)));
         return 0;
     }
     if (strcmp(scenario, "history_probe_previous") == 0) {
-        const char* prev = history_get(env->history, 1);
-        emit_result(prev);
+        emit_result(history_entry_text(env->history, 1, entry, sizeof(entry)));
         return 0;
     }
     if (strcmp(scenario, "history_probe_remove_last") == 0) {
-        ic_history_remove_last();
-        const char* latest = history_get(env->history, 0);
-        emit_result(latest);
+        history_remove_last(env->history);
+        emit_result(history_entry_text(env->history, 0, entry, sizeof(entry)));
         return 0;
     }
     if (strcmp(scenario, "history_probe_count") == 0) {
         char buf[32];
-        (void)snprintf(buf, sizeof(buf), "%zd", history_count(env->history));
+        (void)snprintf(buf, sizeof(buf), "%zd", history_entry_count(env->history));
         emit_result(buf);
         return 0;
     }
@@ -761,13 +849,10 @@ static int run_case(const char* scenario) {
     }
 
     if (strcmp(scenario, "readline_pipe") == 0) {
-        if (ic_async_stop()) {
-            return 6;
-        }
         for (int i = 0; i < 4; i++) {
             const ic_readline_result_t result = ic_readline_with_status(NULL, NULL, NULL);
-            (void)printf("%s:%zu:%s\n", ic_readline_disposition_name(result.disposition),
-                         result.cursor_pos, result.input == NULL ? "(null)" : result.input);
+            (void)printf("%s:%zu:%s\n", disposition_name(result.disposition), result.cursor_pos,
+                         result.input == NULL ? "(null)" : result.input);
             ic_free(result.input);
         }
         return 0;
@@ -789,7 +874,7 @@ static int run_case(const char* scenario) {
             return 3;
         }
         emit_readline_step_done();
-        char* second = ic_readline("pty", NULL, NULL);
+        char* second = read_line("pty", NULL, NULL);
         const bool correct =
             second != NULL && strcmp(first, local_word) == 0 && strcmp(second, global_word) == 0;
         emit_result(correct ? "overrides-restored" : "unexpected-completion");
@@ -802,9 +887,9 @@ static int run_case(const char* scenario) {
         ic_set_prompt_marker("> ", "... ");
         (void)ic_enable_terminal_region_marking(true);
         ic_print_prompt("pty", false);
-        ic_term_writeln("");
+        ic_term_write("\n");
         ic_print_prompt("pty", true);
-        ic_term_writeln("");
+        ic_term_write("\n");
         emit_result("printed");
         return 0;
     }
@@ -812,7 +897,7 @@ static int run_case(const char* scenario) {
     if (strcmp(scenario, "paste_status_callback") == 0) {
         paste_status_t state = {false, false};
         ic_set_status_message_callback(paste_status_callback, &state);
-        char* line = ic_readline("pty> ", NULL, NULL);
+        char* line = read_line("pty> ", NULL, NULL);
         ic_set_status_message_callback(NULL, NULL);
         const bool complete = line != NULL && strcmp(line, "pasted-status") == 0 &&
                               state.saw_complete && !state.saw_partial;
@@ -899,7 +984,7 @@ static int run_case(const char* scenario) {
     (void)ic_enable_auto_tab(false);
     (void)ic_enable_completion_click_accept(true);
     (void)ic_set_mouse_clicking_mode(IC_MOUSE_CLICKING_SIMPLE);
-    (void)ic_enable_mouse_clicking(false);
+    set_mouse_capture_default(false);
     (void)ic_enable_mouse_reporting_status_line(true);
     if (!ic_set_key_binding_profile(use_vim_profile ? "vim" : "emacs")) {
         return 5;
@@ -936,7 +1021,7 @@ static int run_case(const char* scenario) {
             !ic_bind_key(IC_KEY_F3, IC_KEY_ACTION_COMPLETE)) {
             return 6;
         }
-        (void)ic_enable_mouse_clicking(true);
+        set_mouse_capture_default(true);
         prompt_text = "HELP-HEADER\npty";
         initial_input = "keep";
     } else if (strncmp(scenario, "key_action_", 11) == 0) {
@@ -965,10 +1050,10 @@ static int run_case(const char* scenario) {
             prompt_text = "MENU-BASE-TOP\nMENU-BASE-MIDDLE\npty";
             inline_right_text = "MENU-BASE-RIGHT";
         }
-        (void)ic_enable_inline_help(true);
+        (void)ic_enable_menu_controls(true);
         (void)ic_set_status_hint_mode(IC_STATUS_HINT_OFF);
         (void)ic_enable_mouse_reporting_status_line(false);
-        (void)ic_enable_mouse_clicking(true);
+        set_mouse_capture_default(true);
         ic_set_check_for_continuation_or_return_callback(menu_dismiss_submit_handler, NULL);
         if (strstr(scenario, "_completion") != NULL) {
             ic_set_default_completer(menu_dismiss_completer, NULL);
@@ -1123,10 +1208,10 @@ static int run_case(const char* scenario) {
         } else if (strstr(scenario, "_all_off") != NULL) {
             (void)ic_set_mouse_clicking_mode(IC_MOUSE_CLICKING_DISABLED);
         } else if (strstr(scenario, "_mouse") != NULL) {
-            (void)ic_enable_mouse_clicking(true);
+            set_mouse_capture_default(true);
         } else if (strstr(scenario, "_smart") != NULL) {
             (void)ic_set_mouse_clicking_mode(IC_MOUSE_CLICKING_SMART);
-            (void)ic_enable_mouse_clicking(true);
+            set_mouse_capture_default(true);
         }
         if (strstr(scenario, "_prefix") != NULL) {
             prompt_text = "PREFIX-TOP\nPREFIX-MIDDLE\npty";
@@ -1225,7 +1310,7 @@ static int run_case(const char* scenario) {
             (void)ic_set_mouse_clicking_mode(IC_MOUSE_CLICKING_MENU_ONLY);
         } else if (strstr(scenario, "_smart") != NULL) {
             (void)ic_set_mouse_clicking_mode(IC_MOUSE_CLICKING_SMART);
-            (void)ic_enable_mouse_clicking(true);
+            set_mouse_capture_default(true);
         }
         if (strstr(scenario, "_passive") != NULL) {
             (void)ic_enable_completion_auto_menu(true);
@@ -1284,7 +1369,7 @@ static int run_case(const char* scenario) {
             ic_command_palette_entry_t entries[120] = {0};
             const bool long_tag = (strstr(scenario, "_long_tag") != NULL);
             if (long_tag) {
-                (void)ic_enable_inline_help(true);
+                (void)ic_enable_menu_controls(true);
             }
             for (size_t i = 0; i < 120; ++i) {
                 (void)snprintf(labels[i], sizeof(labels[i]), "entry%03zu", i);
@@ -1327,7 +1412,7 @@ static int run_case(const char* scenario) {
             (void)ic_set_mouse_clicking_mode(strstr(scenario, "_smart") != NULL
                                                  ? IC_MOUSE_CLICKING_SMART
                                                  : IC_MOUSE_CLICKING_SIMPLE);
-            (void)ic_enable_mouse_clicking(true);
+            set_mouse_capture_default(true);
         }
         if (strstr(scenario, "_multiline") != NULL) {
             (void)ic_enable_multiline(true);
@@ -1409,10 +1494,10 @@ static int run_case(const char* scenario) {
                 return 6;
             }
         } else if (strcmp(scenario, "completion_many_menu_mouse_default_on") == 0) {
-            (void)ic_enable_mouse_clicking(true);
+            set_mouse_capture_default(true);
         } else if (strcmp(scenario, "completion_many_menu_smart") == 0) {
             (void)ic_set_mouse_clicking_mode(IC_MOUSE_CLICKING_SMART);
-            (void)ic_enable_mouse_clicking(true);
+            set_mouse_capture_default(true);
         }
     } else if (strcmp(scenario, "history_search_scroll") == 0 ||
                strcmp(scenario, "history_search_menu_off") == 0 ||
@@ -1420,7 +1505,7 @@ static int run_case(const char* scenario) {
                strcmp(scenario, "history_search_footer") == 0 ||
                strcmp(scenario, "history_search_footer_height") == 0) {
         if (strcmp(scenario, "history_search_footer_height") == 0) {
-            (void)ic_enable_history_preview(true);
+            (void)ic_set_history_preview_lines(SIZE_MAX);
             initial_input = "historyheight";
             (void)ic_set_history_menu_max_line_count(9);
         } else {
@@ -1431,7 +1516,7 @@ static int run_case(const char* scenario) {
         } else if (strcmp(scenario, "history_search_all_off") == 0) {
             (void)ic_set_mouse_clicking_mode(IC_MOUSE_CLICKING_DISABLED);
         } else {
-            (void)ic_enable_mouse_clicking(true);
+            set_mouse_capture_default(true);
         }
         ic_history_clear();
         if (strcmp(scenario, "history_search_footer_height") == 0) {
@@ -1445,9 +1530,9 @@ static int run_case(const char* scenario) {
                 entry[target_length] = '\0';
                 ic_history_add(entry);
             }
-            (void)ic_enable_inline_help(true);
+            (void)ic_enable_menu_controls(true);
         } else if (strcmp(scenario, "history_search_footer") == 0) {
-            (void)ic_enable_inline_help(true);
+            (void)ic_enable_menu_controls(true);
             for (int i = 1; i <= 30; ++i) {
                 char entry[32];
                 (void)snprintf(entry, sizeof(entry), "history entry %02d", i);
@@ -1465,16 +1550,16 @@ static int run_case(const char* scenario) {
     } else if (strcmp(scenario, "history_search_wide_tag") == 0) {
         initial_input = "wide";
         (void)ic_enable_history_tag_expansion(false);
-        (void)ic_set_history_search_sort(IC_HISTORY_SEARCH_SORT_METADATA_ASC, "project");
+        set_history_search_sort(IC_HISTORY_SEARCH_SORT_METADATA_ASC, "project");
         ic_history_clear();
         const ic_history_metadata_t metadata[] = {{"project", "界界界界界界界界界界界界界界界界"}};
         ic_history_add_with_metadata("wide command", metadata, 1);
     } else if (strcmp(scenario, "history_search_multiline") == 0 ||
                strcmp(scenario, "history_search_multiline_preview_on") == 0) {
         initial_input = "mlhist";
-        (void)ic_enable_inline_help(true);
+        (void)ic_enable_menu_controls(true);
         if (strcmp(scenario, "history_search_multiline_preview_on") == 0) {
-            (void)ic_enable_history_preview(true);
+            (void)ic_set_history_preview_lines(SIZE_MAX);
             (void)ic_enable_history_tag_expansion(false);
         }
         ic_history_clear();
@@ -1485,7 +1570,7 @@ static int run_case(const char* scenario) {
     } else if (strcmp(scenario, "history_search_tall_multiline") == 0 ||
                strcmp(scenario, "history_search_tall_capped") == 0) {
         initial_input = "tallhist";
-        (void)ic_enable_inline_help(true);
+        (void)ic_enable_menu_controls(true);
         const bool capped = (strcmp(scenario, "history_search_tall_capped") == 0);
         (void)ic_set_history_preview_lines(capped ? 2 : SIZE_MAX);
         ic_history_clear();
@@ -1567,9 +1652,7 @@ static int run_case(const char* scenario) {
         ic_history_add_with_metadata("rank one", rank_one, sizeof(rank_one) / sizeof(rank_one[0]));
         ic_history_add_with_metadata("rank three", rank_three,
                                      sizeof(rank_three) / sizeof(rank_three[0]));
-        if (!ic_set_history_search_sort(IC_HISTORY_SEARCH_SORT_METADATA_ASC, "rank")) {
-            return 6;
-        }
+        set_history_search_sort(IC_HISTORY_SEARCH_SORT_METADATA_ASC, "rank");
     } else if (strcmp(scenario, "history_search_sort_cycle_metadata_tag") == 0) {
         initial_input = "rank";
         ic_history_clear();
@@ -1585,28 +1668,26 @@ static int run_case(const char* scenario) {
         ic_history_add("banana");
         ic_history_add("apple");
         ic_history_add("carrot");
-        if (!ic_set_history_search_sort(IC_HISTORY_SEARCH_SORT_COMMAND_ASC, NULL)) {
-            return 6;
-        }
+        set_history_search_sort(IC_HISTORY_SEARCH_SORT_COMMAND_ASC, NULL);
         history_sort_cycle_nonpersistent = true;
     } else if (strcmp(scenario, "insert_backspace_mouse_default_on_hidden_status") == 0) {
-        (void)ic_enable_mouse_clicking(true);
+        set_mouse_capture_default(true);
         (void)ic_enable_mouse_reporting_status_line(false);
     } else if (strcmp(scenario, "mouse_status_nonempty_buffer") == 0) {
         initial_input = "x";
-        (void)ic_enable_mouse_clicking(true);
+        set_mouse_capture_default(true);
     } else if (strcmp(scenario, "smart_mouse_prompt_selection") == 0 ||
                strcmp(scenario, "smart_mouse_input_click") == 0) {
         initial_input = "abc";
         (void)ic_set_mouse_clicking_mode(IC_MOUSE_CLICKING_SMART);
-        (void)ic_enable_mouse_clicking(true);
+        set_mouse_capture_default(true);
     } else if (strcmp(scenario, "simple_mouse_input_click") == 0) {
         initial_input = "abc";
-        (void)ic_enable_mouse_clicking(true);
+        set_mouse_capture_default(true);
     } else if (strcmp(scenario, "smart_mouse_status_selection") == 0) {
         initial_input = "x";
         (void)ic_set_mouse_clicking_mode(IC_MOUSE_CLICKING_SMART);
-        (void)ic_enable_mouse_clicking(true);
+        set_mouse_capture_default(true);
     } else if (strcmp(scenario, "ctrl_k_delete_to_end") == 0) {
         initial_input = "abcdef";
     } else if (strcmp(scenario, "ctrl_k_then_type") == 0) {
@@ -1647,7 +1728,7 @@ static int run_case(const char* scenario) {
         if (!ic_set_key_binding_profile("vi")) {
             return 5;
         }
-        ic_set_tty_esc_delay(20, 10);
+        set_tty_esc_delay(20, 10);
         if (strcmp(scenario, "vi_initial") == 0) {
             initial_input = "alpha beta gamma";
         } else if (strcmp(scenario, "vi_braces") == 0) {
@@ -1671,7 +1752,7 @@ static int run_case(const char* scenario) {
         if (!ic_set_key_binding_profile("vim")) {
             return 5;
         }
-        ic_set_tty_esc_delay(20, 10);
+        set_tty_esc_delay(20, 10);
         initial_input = "abcd";
     } else if (strcmp(scenario, "yank_last_arg_meta_dot") == 0 ||
                strcmp(scenario, "yank_last_arg_meta_underscore") == 0) {
@@ -1691,7 +1772,7 @@ static int run_case(const char* scenario) {
         ic_history_add("alpha2");
         ic_history_add("ALPHA");
         ic_history_add("cmd | sub & (x); echo \"a\\\"b\" > tail\\ arg");
-        (void)ic_set_history_search_sort(IC_HISTORY_SEARCH_SORT_COMMAND_ASC, NULL);
+        set_history_search_sort(IC_HISTORY_SEARCH_SORT_COMMAND_ASC, NULL);
     } else if (strcmp(scenario, "insert_backspace") == 0 || strcmp(scenario, "ctrl_c") == 0 ||
                strcmp(scenario, "ctrl_d_empty") == 0 || strcmp(scenario, "region_marking") == 0 ||
                strcmp(scenario, "region_marking_multiline") == 0 ||
@@ -1888,7 +1969,7 @@ static int run_case(const char* scenario) {
     char* line = NULL;
     if (external_pre_prompt_output) {
         ic_set_prompt_eol_mark("\n%");
-        char* first = ic_readline("seed", NULL, "seed\r");
+        char* first = read_line("seed", NULL, "seed\r");
         if (first == NULL) {
             return 4;
         }
@@ -1899,31 +1980,31 @@ static int run_case(const char* scenario) {
         (void)fflush(stdout);
         ic_mark_command_finished(0);
 
-        line = ic_readline(prompt_text, NULL, NULL);
+        line = read_line(prompt_text, NULL, NULL);
     } else if (history_interactive_triplet) {
-        char* first = ic_readline(prompt_text, NULL, NULL);
+        char* first = read_line(prompt_text, NULL, NULL);
         if (first == NULL) {
             return 4;
         }
         ic_free(first);
         emit_readline_step_done();
 
-        char* second = ic_readline(prompt_text, NULL, NULL);
+        char* second = read_line(prompt_text, NULL, NULL);
         if (second == NULL) {
             return 4;
         }
         ic_free(second);
         emit_readline_step_done();
 
-        line = ic_readline(prompt_text, NULL, NULL);
+        line = read_line(prompt_text, NULL, NULL);
     } else if (history_sort_cycle_nonpersistent) {
-        char* first = ic_readline(prompt_text, NULL, NULL);
+        char* first = read_line(prompt_text, NULL, NULL);
         if (first == NULL) {
             return 4;
         }
         emit_readline_step_done();
 
-        char* second = ic_readline(prompt_text, NULL, NULL);
+        char* second = read_line(prompt_text, NULL, NULL);
         if (second == NULL) {
             ic_free(first);
             return 4;
@@ -1936,11 +2017,11 @@ static int run_case(const char* scenario) {
         emit_result(payload);
         return 0;
     } else if (typeahead_two_readlines) {
-        char* first = ic_readline(prompt_text, NULL, NULL);
+        char* first = read_line(prompt_text, NULL, NULL);
         if (first == NULL) {
             return 4;
         }
-        char* second = ic_readline(prompt_text, NULL, NULL);
+        char* second = read_line(prompt_text, NULL, NULL);
         if (second == NULL) {
             ic_free(first);
             return 4;
@@ -1960,7 +2041,7 @@ static int run_case(const char* scenario) {
         free(payload);
         return 0;
     } else {
-        line = ic_readline(prompt_text, inline_right_text, initial_input);
+        line = read_line(prompt_text, inline_right_text, initial_input);
     }
     if (line == NULL) {
         return 3;

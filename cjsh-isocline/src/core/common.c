@@ -61,20 +61,6 @@ ic_private void ic_memcpy(void* dest, const void* src, ssize_t n) {
     memcpy(dest, src, to_size_t(n));
 }
 
-ic_private bool ic_strcpy(char* dest, ssize_t dest_size /* including 0 */, const char* src) {
-    assert(dest != NULL && src != NULL);
-    if (dest == NULL || src == NULL || dest_size <= 0) {
-        return false;
-    }
-    ssize_t slen = ic_strlen(src);
-    if (slen >= dest_size) {
-        return false;
-    }
-    memcpy(dest, src, to_size_t(slen + 1));
-    assert(dest[slen] == 0);
-    return true;
-}
-
 ic_private bool ic_strncpy(char* dest, ssize_t dest_size /* including 0 */, const char* src,
                            ssize_t n) {
     assert(dest != NULL && n < dest_size);

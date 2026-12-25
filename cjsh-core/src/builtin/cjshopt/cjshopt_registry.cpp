@@ -400,7 +400,7 @@ const std::vector<CjshoptSubcommandDescriptor>& cjshopt_subcommands() {
             "inline-help", "Status and help:", 39,
             {"Show inline help messages (default: on).", "Toggle inline help", "Enable inline help",
              "Disable inline help"},
-            {ic_inline_help_is_enabled, ic_enable_inline_help, "Inline help messages", true},
+            {ic_menu_controls_are_enabled, ic_enable_menu_controls, "Inline help messages", true},
             ToggleExamples{"Enable inline help messages", "Disable inline help messages"}),
         cjshopt_toggle(
             "menu-controls", "Status and help:", 39,

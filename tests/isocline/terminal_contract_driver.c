@@ -77,36 +77,40 @@ static int write_terminal_styles(const char* palette) {
     if (setenv("COLORTERM", palette, 1) != 0 || unsetenv("NO_COLOR") != 0) {
         return 2;
     }
-    ic_term_init();
-    ic_term_writef("STYLES:%d\n", ic_term_get_color_bits());
-    ic_term_style("bold");
-    ic_term_writeln("style");
-    ic_term_color_ansi(true, 9);
-    ic_term_color_ansi(false, 12);
-    ic_term_writeln("ansi");
-    ic_term_color_ansi(true, 1);
-    ic_term_color_ansi(false, 4);
-    ic_term_writeln("basic");
-    ic_term_color_rgb(true, 0x123456);
-    ic_term_color_rgb(false, 0x654321);
-    ic_term_writeln("rgb");
-    ic_term_underline_color_ansi(9);
-    ic_term_underline_color_rgb(0x123456);
-    ic_term_underline_color_ansi(256);
-    ic_term_writeln("underline-color");
-    ic_term_bold(true);
-    ic_term_italic(true);
-    ic_term_underline(true);
-    ic_term_reverse(true);
-    ic_term_writeln("flags");
-    ic_term_bold(false);
-    ic_term_italic(false);
-    ic_term_underline(false);
-    ic_term_reverse(false);
-    ic_term_reset();
-    ic_term_writeln("reset");
-    ic_term_flush();
-    ic_term_done();
+    ic_env_t* env = ic_get_env();
+    term_t* term = env->term;
+    term_start_raw(term);
+    char header[32];
+    (void)snprintf(header, sizeof(header), "STYLES:%d\n", term_get_color_bits(term));
+    term_write(term, header);
+    term_set_attr(term, bbcode_style(env->bbcode, "bold"));
+    term_writeln(term, "style");
+    term_color(term, color_from_ansi256(9));
+    term_bgcolor(term, color_from_ansi256(12));
+    term_writeln(term, "ansi");
+    term_color(term, color_from_ansi256(1));
+    term_bgcolor(term, color_from_ansi256(4));
+    term_writeln(term, "basic");
+    term_color(term, ic_rgb(0x123456));
+    term_bgcolor(term, ic_rgb(0x654321));
+    term_writeln(term, "rgb");
+    term_underline_color(term, color_from_ansi256(9));
+    term_underline_color(term, ic_rgb(0x123456));
+    term_underline_color(term, color_from_ansi256(256));
+    term_writeln(term, "underline-color");
+    term_bold(term, true);
+    term_italic(term, true);
+    term_underline(term, true);
+    term_reverse(term, true);
+    term_writeln(term, "flags");
+    term_bold(term, false);
+    term_italic(term, false);
+    term_underline(term, false);
+    term_reverse(term, false);
+    term_attr_reset(term);
+    term_writeln(term, "reset");
+    term_flush(term);
+    term_end_raw(term, false);
     return 0;
 }
 
@@ -114,24 +118,25 @@ static int write_styled_text(void) {
     if (setenv("COLORTERM", "truecolor", 1) != 0 || unsetenv("NO_COLOR") != 0) {
         return 2;
     }
-    ic_term_init();
-    ic_term_writeln("PRINT:");
+    ic_env_t* env = ic_get_env();
+    term_start_raw(env->term);
+    term_writeln(env->term, "PRINT:");
     ic_style_def("compound", "ansi-sgr=\"1;31;44\"");
-    ic_style_open("compound");
-    ic_printf("%s=%d", "value", 17);
-    ic_style_close();
+    bbcode_style_open(env->bbcode, "compound");
+    bbcode_printf(env->bbcode, "%s=%d", "value", 17);
+    bbcode_style_close(env->bbcode, NULL);
     ic_println(" plain");
     const char padded[] = "[width=\"6;right;.\"]ok[/]";
-    if (bbcode_column_width(ic_get_env()->bbcode, padded) != 6) {
+    if (bbcode_column_width(env->bbcode, padded) != 6) {
         return 1;
     }
-    ic_print(padded);
+    bbcode_print(env->bbcode, padded);
     ic_println("[ansi-sgr=\"3;4\"]both[/]");
     ic_println("[max-width=\"6;right;.;on\"]abcdefgh[/]");
     ic_println("[max-width=\"6;left;.;on\"]abcdefgh[/]");
     ic_println("[width=\"6;center;.\"]ok[/]");
-    ic_term_flush();
-    ic_term_done();
+    term_flush(env->term);
+    term_end_raw(env->term, false);
     return 0;
 }
 

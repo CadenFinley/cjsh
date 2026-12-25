@@ -144,11 +144,6 @@ static bool qword_add_completion_ex(ic_env_t* env, void* closure, const char* re
                                   delete_after_adjust + delete_after);
 }
 
-ic_public void ic_complete_qword(ic_completion_env_t* cenv, const char* prefix,
-                                 ic_completer_fun_t* fun, ic_is_char_class_fun_t* is_word_char) {
-    ic_complete_qword_ex(cenv, prefix, fun, is_word_char, '\\', NULL);
-}
-
 ic_public void ic_complete_qword_ex(ic_completion_env_t* cenv, const char* prefix,
                                     ic_completer_fun_t* fun, ic_is_char_class_fun_t* is_word_char,
                                     char escape_char, const char* quote_chars) {

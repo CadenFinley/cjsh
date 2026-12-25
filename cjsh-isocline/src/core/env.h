@@ -88,8 +88,7 @@ struct ic_env_s {
     ic_check_for_continuation_or_return_fun_t*
         continuation_check_callback;  // callback that decides whether to submit or continue
     void* continuation_check_arg;     // user state for the continuation callback
-    ic_typeahead_capture_allowed_fun_t*
-        typeahead_capture_allowed_callback;  // callback that gates typeahead capture
+    bool (*typeahead_capture_allowed_callback)(void* arg);  // callback that gates typeahead capture
     void* typeahead_capture_allowed_arg;     // user state for the typeahead gate callback
     ic_status_hint_mode_t status_hint_mode;  // rendering behavior for default hints
     ic_mouse_clicking_mode_t

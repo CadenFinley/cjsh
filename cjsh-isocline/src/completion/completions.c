@@ -537,10 +537,6 @@ ic_public const char* ic_completion_input(ic_completion_env_t* cenv, long* curso
     return cenv->input;
 }
 
-ic_public void* ic_completion_arg(const ic_completion_env_t* cenv) {
-    return (cenv == NULL ? NULL : cenv->env->completions->completer_arg);
-}
-
 ic_public bool ic_completion_is_hint(const ic_completion_env_t* cenv) {
     return cenv != NULL && cenv->is_hint;
 }
@@ -775,20 +771,6 @@ ic_private ssize_t completions_apply_longest_prefix(completions_t* cms, stringbu
     }
 
     return newpos;
-}
-
-ic_public bool ic_add_completions(ic_completion_env_t* cenv, const char* prefix,
-                                  const char** completions) {
-    for (const char** pc = completions; *pc != NULL; pc++) {
-        if (ic_istarts_with(*pc, prefix) && (!ic_add_completion_ex(cenv, *pc, NULL, NULL))) {
-            return false;
-        }
-    }
-    return true;
-}
-
-ic_public bool ic_add_completion(ic_completion_env_t* cenv, const char* replacement) {
-    return ic_add_completion_ex(cenv, replacement, NULL, NULL);
 }
 
 ic_public bool ic_add_completion_ex(ic_completion_env_t* cenv, const char* replacement,

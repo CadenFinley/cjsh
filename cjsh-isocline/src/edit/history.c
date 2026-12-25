@@ -121,9 +121,7 @@ struct history_s {
     ssize_t max_entries;
     ssize_t file_max;   // Record limit of the file, or -1 for no limit.
     bool file_changed;  // Another program changed the file during a transaction.
-    char* scratch;
-    ssize_t scratch_cap;
-    char* pending;  // This session's unfinished readline entry. Never persisted.
+    char* pending;      // This session's unfinished readline entry. Never persisted.
     bool persistence_failed;
     history_store_t* disk_store;
     ssize_t disk_max_entries;
@@ -1114,19 +1112,12 @@ ic_private history_t* history_new(alloc_t* mem) {
     h->fuzzy_case_sensitive = true;
     h->max_entries = IC_DEFAULT_HISTORY;
     h->file_max = IC_HISTORY_FILE_LIMIT_DEFAULT;
-    h->scratch = NULL;
-    h->scratch_cap = 0;
     return h;
 }
 
 ic_private void history_free(history_t* h) {
     if (h == NULL) {
         return;
-    }
-    if (h->scratch != NULL) {
-        mem_free(h->mem, h->scratch);
-        h->scratch = NULL;
-        h->scratch_cap = 0;
     }
     mem_free(h->mem, h->pending);
     mem_free(h->mem, h->directory);
@@ -1233,23 +1224,6 @@ ic_private bool history_set_directory(history_t* h, const char* directory) {
     return copy != NULL;
 }
 
-static const char* history_set_scratch(history_t* h, const char* entry) {
-    if (entry == NULL) {
-        return NULL;
-    }
-    ssize_t needed = ic_strlen(entry) + 1;
-    if (needed > h->scratch_cap) {
-        char* newscratch = mem_realloc_tp(h->mem, char, h->scratch, needed);
-        if (newscratch == NULL) {
-            return NULL;
-        }
-        h->scratch = newscratch;
-        h->scratch_cap = needed;
-    }
-    (void)ic_strncpy(h->scratch, h->scratch_cap, entry, needed - 1);
-    return h->scratch;
-}
-
 ic_private const char* history_get_filename(const history_t* h) {
     return (h != NULL ? h->fname : NULL);
 }
@@ -1304,69 +1278,6 @@ ic_private bool history_visit_entries(history_t* h, ic_history_visit_fun_t* visi
     }
     history_store_release(store);
     return true;
-}
-
-ic_private ssize_t history_count(const history_t* h) {
-    if (history_is_disabled(h)) {
-        return 0;
-    }
-    history_t* mutable_h = (history_t*)h;
-    if (!history_refresh_disk_entries(mutable_h)) {
-        return 0;
-    }
-    ssize_t count = 0;
-    if (mutable_h->disk_store != NULL) {
-        if (!mutable_h->directory_aware) {
-            count = mutable_h->disk_store->count;
-        } else {
-            for (ssize_t i = 0; i < mutable_h->disk_store->count; ++i) {
-                if (history_matches_directory(
-                        mutable_h, history_entry_directory(&mutable_h->disk_store->entries[i]))) {
-                    count++;
-                }
-            }
-        }
-    }
-    if (mutable_h->pending != NULL) {
-        count++;
-    }
-    return count;
-}
-
-ic_private const char* history_get(const history_t* h, ssize_t n) {
-    if (history_is_disabled(h) || n < 0) {
-        return NULL;
-    }
-    history_t* mutable_h = (history_t*)h;
-    if (!history_refresh_disk_entries(mutable_h)) {
-        return NULL;
-    }
-    if (mutable_h->pending != NULL) {
-        if (n == 0) {
-            return history_set_scratch(mutable_h, mutable_h->pending);
-        }
-        n--;
-    }
-    history_store_t* store = mutable_h->disk_store;
-    if (store == NULL || store->entries == NULL) {
-        return NULL;
-    }
-    if (!mutable_h->directory_aware) {
-        if (n >= store->count) {
-            return NULL;
-        }
-        return history_set_scratch(mutable_h, store->entries[store->count - n - 1].command);
-    }
-    ssize_t seen = 0;
-    for (ssize_t i = store->count - 1; i >= 0; --i) {
-        if (history_matches_directory(mutable_h, history_entry_directory(&store->entries[i]))) {
-            if (seen == n) {
-                return history_set_scratch(mutable_h, store->entries[i].command);
-            }
-            seen++;
-        }
-    }
-    return NULL;
 }
 
 static bool history_push_with_metadata_unlocked(history_t* h, const char* entry,
@@ -1565,11 +1476,6 @@ static bool history_remove_at_unlocked(history_t* h, ssize_t n, ssize_t count) {
 static void history_clear_unlocked(history_t* h) {
     if (h == NULL) {
         return;
-    }
-    if (h->scratch != NULL) {
-        mem_free(h->mem, h->scratch);
-        h->scratch = NULL;
-        h->scratch_cap = 0;
     }
     if (h->fname == NULL || history_is_disabled(h)) {
         return;
