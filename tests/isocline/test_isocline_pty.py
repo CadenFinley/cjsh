@@ -1706,12 +1706,16 @@ def assert_menu_viewports(binary: str) -> None:
         # other test workers delay the driver. Observe the expected viewport
         # before allowing the footer/cursor output to settle.
         actions += [("wait_until", viewport_ready), ("idle", 0.1)]
+        # A burst of 119 keys redraws a large menu once per key. On a loaded
+        # host that takes longer than the default limit of 8 s. The limit
+        # matters only when a check fails.
         output = observe_resize_case(
             binary,
             scenario,
             actions,
             initial_rows=rows,
             initial_cols=cols,
+            timeout_s=30.0,
         )
         render = normalize_terminal_output(output).rsplit(marker, 1)[-1]
         entries = [int(value) for value in re.findall(r"^[ →>]+entry(\d{3})", render, re.M)]
