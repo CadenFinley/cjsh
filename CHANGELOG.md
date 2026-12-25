@@ -71,6 +71,11 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Prevent duplicate prompts when the terminal narrows during a command and the right prompt wraps.
 - Redraw the completion menu once when you type a matching character. Reuse script headers from unchanged files when you complete paths such as `./`.
 - Use the parser's reserved words for `type`, `command -V`, highlighting, and alias expansion. `type :` reports a builtin, not a keyword. In POSIX mode, `type select` reports that `select` is not found. Native mode does not expand an alias named `function`, `select`, or `[[`.
+- End the shell at once for a `SIGTERM` or `SIGHUP` that arrives just before it waits for a foreground command. The shell noticed such a signal only when the command ended.
+- Write the output of a builtin before the next command starts. With a pipe or a file as stdout, `umask; /bin/echo x` printed in the wrong order, a subshell repeated the output, and `exec` lost it.
+- Report a failed write of a builtin and return status 1, as in Bash. `umask` with a closed stdout returned 0.
+- Wait for the consumer of an unused `>(...)` that starts slowly. The shell stopped it after 250 ms, and its output was lost.
+- Prevent a hang of `>(...)` on macOS when the system does not report the end of a FIFO to its reader.
 - Accept only ASCII letters, digits, and underscores in a variable name. In a UTF-8 locale, `export` accepted a name that contains a byte such as `\351`, but an assignment rejected it.
 - Reject a number that has trailing text in `SHLVL`, `OPTIND`, `CJSH_POINT`, and the `cjsh-widget` cursor position. A value such as `5x` was read as `5`.
 - Stop marking every word with a `/` as a missing path. Branch names, URLs, `sed` expressions, output files, and partly typed paths now keep the default style. The `path-not-exists` style now applies only to the arguments of `cd`, `pushd`, `source`, and `.`, and to the target of a `<` redirection.

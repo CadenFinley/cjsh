@@ -38,6 +38,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdlib.h>
 #include <string.h>
@@ -54,8 +55,16 @@
 static volatile sig_atomic_t injection_fired = 0;
 static pid_t shell_pid = 0;
 
+static void delay_forked_child(void) {
+    const struct timespec delay = {0, 600000000};
+    (void)nanosleep(&delay, NULL);
+}
+
 __attribute__((constructor)) static void prevent_preload_inheritance(void) {
     shell_pid = getpid();
+    if (getenv("CJSH_TEST_DELAY_FORKED_CHILDREN") != NULL) {
+        (void)pthread_atfork(NULL, NULL, delay_forked_child);
+    }
 #if defined(__APPLE__)
     (void)unsetenv("DYLD_INSERT_LIBRARIES");
 #else
@@ -170,9 +179,16 @@ static pid_t injected_waitpid(pid_t pid, int* status, int options) {
         }
         record_injection(cleanup_marker);
     }
+    const char* early_signal = getenv("CJSH_TEST_SIGNAL_BEFORE_WAIT");
+    if (early_signal != NULL && !injection_fired && getpid() == shell_pid && pid != -1) {
+        // The shell already checked for signals, but does not wait yet.
+        injection_fired = 1;
+        (void)kill(getpid(), (int)strtol(early_signal, NULL, 10));
+    }
     const char* result_path = getenv("CJSH_TEST_WAIT_STOP_RACE_RESULT_FILE");
+    // The foreground wait polls one job. The general reaper polls every child.
     if (!injection_fired && result_path != NULL && pid != 0 && (options & WUNTRACED) != 0 &&
-        (options & WNOHANG) == 0) {
+        ((options & WNOHANG) == 0 || pid != -1)) {
         // Leave a stop report pending, then interrupt the foreground wait. The
         // general SIGCHLD processor must not steal that report from its waiter.
         const idtype_t type = (pid == -1 ? P_ALL : (pid < 0 ? P_PGID : P_PID));

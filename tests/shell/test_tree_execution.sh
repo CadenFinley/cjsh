@@ -1802,9 +1802,10 @@ fi
 
 # C4: appending to a long string takes a time in proportion to the suffix. The
 # legacy expansion copied the whole value several times for each append: twice the
-# appends took about 3.5 times as long. Pair the runs to limit the effect of speed changes.
+# appends took about 3.5 times as long. Other work can only add time to a run, so
+# alternate the two sizes and compare the fastest runs.
 ratio=$(python3 -c '
-import resource, statistics, subprocess, sys
+import resource, subprocess, sys
 def child_cpu_seconds():
     usage = resource.getrusage(resource.RUSAGE_CHILDREN)
     return usage.ru_utime + usage.ru_stime
@@ -1816,7 +1817,8 @@ def run(count):
     if out.strip() != str(count):
         sys.exit("wrong length " + out)
     return elapsed
-print("%.2f" % statistics.median(run(40000) / run(20000) for _ in range(3)))' "$CJSH_BIN")
+pairs = [(run(40000), run(20000)) for _ in range(5)]
+print("%.2f" % (min(large for large, _ in pairs) / min(small for _, small in pairs)))' "$CJSH_BIN")
 if python3 -c 'import sys; sys.exit(0 if float(sys.argv[1]) <= 2.5 else 1)' "$ratio"; then
     PASSED=$((PASSED + 1))
 else

@@ -427,8 +427,9 @@ std::optional<int> wait_for_job(const std::shared_ptr<JobControlJob>& job, JobMa
         const pid_t target = job->process_group ? -job->pgid : *job->remaining_pids.begin();
         int status = 0;
         const int options = WUNTRACED | WCONTINUED;
-        const pid_t pid = trapped_signal != nullptr ? wait_for_child_event(target, &status, options)
-                                                    : waitpid(target, &status, options);
+        const pid_t pid = trapped_signal != nullptr
+                              ? wait_for_child_event(target, &status, options)
+                              : SignalHandler::wait_for_foreground_child(target, &status, options);
         if (pid < 0) {
             if (errno == EINTR) {
                 if (dispatch_signals(true)) {

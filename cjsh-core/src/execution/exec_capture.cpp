@@ -417,7 +417,7 @@ pid_t wait_for_child(pid_t pid, int* status) {
     }
     ForegroundWait foreground_wait;
     for (;;) {
-        const pid_t waited = waitpid(pid, status, 0);
+        const pid_t waited = SignalHandler::wait_for_foreground_child(pid, status, 0);
         if (waited >= 0) {
             ForegroundWait::child_finished(*status);
             return waited;
