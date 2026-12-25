@@ -47,16 +47,6 @@
 #include <stdio.h>
 #include <string.h>
 
-#if defined(_WIN32)
-#include <io.h>
-#include <windows.h>
-#define isatty(fd) _isatty(fd)
-#define read(fd, s, n) _read(fd, s, n)
-#define STDIN_FILENO 0
-#if (_WIN32_WINNT < 0x0600)
-WINBASEAPI ULONGLONG WINAPI GetTickCount64(VOID);
-#endif
-#else
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -66,7 +56,6 @@ WINBASEAPI ULONGLONG WINAPI GetTickCount64(VOID);
 #include <sys/ioctl.h>
 #include <termios.h>
 #include <unistd.h>
-#endif
 
 #include "stringbuf.h"
 
@@ -75,27 +64,18 @@ WINBASEAPI ULONGLONG WINAPI GetTickCount64(VOID);
 
 // ic_push_key_event can run on a worker thread, so lock the key pushback queue.
 // A file-scope lock keeps tty_s unchanged for the tests that mirror its fields.
-#if defined(_WIN32)
-#define tty_push_lock() ((void)0)
-#define tty_push_unlock() ((void)0)
-#else
 static pthread_mutex_t tty_push_mutex = PTHREAD_MUTEX_INITIALIZER;
 #define tty_push_lock() ((void)pthread_mutex_lock(&tty_push_mutex))
 #define tty_push_unlock() ((void)pthread_mutex_unlock(&tty_push_mutex))
-#endif
 
 struct tty_s {
     int fd_in;
     bool raw_enabled;
     bool is_utf8;
     bool has_term_resize_event;
-#if defined(_WIN32)
-    bool term_resize_event;
-#else
     volatile sig_atomic_t term_resize_event;
     volatile sig_atomic_t readline_event;
     volatile sig_atomic_t readline_wakeup_enabled;
-#endif
     bool lost_terminal;
     alloc_t* mem;
     code_t pushbuf[TTY_PUSH_MAX];
@@ -110,15 +90,10 @@ struct tty_s {
     unsigned long key_serial;  // counts the codes that tty_read_timeout returned
 
     long esc_timeout;
-#if defined(_WIN32)
-    HANDLE hcon;
-    DWORD hcon_orig_mode;
-#else
     struct termios orig_ios;
     struct termios raw_ios;
     struct termios typeahead_ios;
     int wake_pipe[2];
-#endif
     bool wake_pipe_initialized;
     bool paste_mode;
     tty_mouse_event_t last_mouse_event;
@@ -129,7 +104,6 @@ struct tty_s {
     bool focus_lost;  // the last focus report was focus-out
 };
 
-#if !defined(_WIN32)
 static bool tty_setup_wakeup_channel(tty_t* tty) {
     tty->wake_pipe[0] = -1;
     tty->wake_pipe[1] = -1;
@@ -179,29 +153,6 @@ static void tty_wakeup(tty_t* tty) {
     uint8_t byte = 1;
     (void)write(tty->wake_pipe[1], &byte, sizeof(byte));
 }
-#else
-static bool tty_setup_wakeup_channel(tty_t* tty) {
-    ic_unused(tty);
-    if (tty != NULL) {
-        tty->wake_pipe_initialized = false;
-    }
-    return true;
-}
-
-static void tty_close_wakeup_channel(tty_t* tty) {
-    if (tty != NULL) {
-        tty->wake_pipe_initialized = false;
-    }
-}
-
-static void tty_drain_wakeup_pipe(tty_t* tty) {
-    ic_unused(tty);
-}
-
-static void tty_wakeup(tty_t* tty) {
-    ic_unused(tty);
-}
-#endif
 
 ic_private bool code_is_ascii_char(code_t c, char* chr) {
     if (c >= ' ' && c <= 0x7F) {
@@ -326,14 +277,10 @@ ic_private bool tty_read_timeout(tty_t* tty, long timeout_ms, code_t* code) {
 }
 
 ic_private bool tty_take_redraw_request(tty_t* tty) {
-#if !defined(_WIN32)
     if (tty != NULL && tty->redraw_request != 0) {
         tty->redraw_request = 0;
         return true;
     }
-#else
-    ic_unused(tty);
-#endif
     return false;
 }
 
@@ -345,14 +292,12 @@ static bool tty_read_timeout_code(tty_t* tty, long timeout_ms, code_t* code) {
     while (true) {
         tty_clear_last_mouse_event(tty);
 
-#if !defined(_WIN32)
         if (!tty->paste_mode && tty->readline_event != 0) {
             tty->readline_event = 0;
             tty_drain_wakeup_pipe(tty);
             *code = KEY_EVENT_READLINE;
             return true;
         }
-#endif
 
         if (tty_code_pop(tty, code)) {
             return true;
@@ -362,26 +307,20 @@ static bool tty_read_timeout_code(tty_t* tty, long timeout_ms, code_t* code) {
 
         // A wakeup may interrupt the wait for a key, but never the remaining
         // bytes of an escape/UTF-8 sequence or a terminal query response.
-#if !defined(_WIN32)
         tty->readline_wakeup_enabled = 1;
         if (!tty->paste_mode && tty->readline_event != 0) {
             tty->readline_wakeup_enabled = 0;
             continue;
         }
-#endif
         const bool have_char = !tty->term_resize_event && tty_readc_noblock(tty, &c, timeout_ms);
-#if !defined(_WIN32)
         tty->readline_wakeup_enabled = 0;
         if (tty->readline_event != 0) {
             tty_drain_wakeup_pipe(tty);
         }
-#endif
         if (!have_char) {
-#if !defined(_WIN32)
             if (!tty->paste_mode && tty->readline_event != 0) {
                 continue;
             }
-#endif
             if (tty->term_resize_event) {
                 *code = KEY_EVENT_RESIZE;
                 tty->term_resize_event = false;
@@ -705,18 +644,6 @@ static void tty_cpush(tty_t* tty, const char* s) {
     tty->cpush_count += len;
 }
 
-#if defined(_WIN32)
-static void tty_cpushf(tty_t* tty, const char* fmt, ...) {
-    va_list args;
-    va_start(args, fmt);
-    char buf[TTY_PUSH_MAX + 1];
-    vsnprintf(buf, TTY_PUSH_MAX, fmt, args);
-    buf[TTY_PUSH_MAX] = 0;
-    tty_cpush(tty, buf);
-    va_end(args);
-}
-#endif
-
 ic_private void tty_cpush_char(tty_t* tty, uint8_t c) {
     uint8_t buf[2];
     buf[0] = c;
@@ -724,53 +651,14 @@ ic_private void tty_cpush_char(tty_t* tty, uint8_t c) {
     tty_cpush(tty, (const char*)buf);
 }
 
-#if defined(_WIN32)
-static unsigned csi_mods(code_t mods) {
-    unsigned m = 1;
-    if (mods & KEY_MOD_SHIFT) {
-        m += 1;
-    }
-    if (mods & KEY_MOD_ALT) {
-        m += 2;
-    }
-    if (mods & KEY_MOD_CTRL) {
-        m += 4;
-    }
-    return m;
-}
-
-static void tty_cpush_csi_vt(tty_t* tty, code_t mods, uint32_t vtcode) {
-    tty_cpushf(tty, "\x1B[%u;%u~", vtcode, csi_mods(mods));
-}
-
-static void tty_cpush_csi_xterm(tty_t* tty, code_t mods, char xcode) {
-    tty_cpushf(tty, "\x1B[1;%u%c", csi_mods(mods), xcode);
-}
-
-static void tty_cpush_csi_unicode(tty_t* tty, code_t mods, uint32_t unicode) {
-    if ((unicode < 0x80 && mods == 0) ||
-        (mods == KEY_MOD_CTRL && unicode < ' ' && unicode != KEY_TAB && unicode != KEY_ENTER &&
-         unicode != KEY_LINEFEED && unicode != KEY_BACKSP) ||
-        (mods == KEY_MOD_SHIFT && unicode >= ' ' && unicode <= KEY_RUBOUT)) {
-        tty_cpush_char(tty, (uint8_t)unicode);
-    } else {
-        tty_cpushf(tty, "\x1B[%u;%uu", unicode, csi_mods(mods));
-    }
-}
-#endif
-
 static bool tty_init_raw(tty_t* tty);
 static void tty_done_raw(tty_t* tty);
 
 static bool tty_init_utf8(tty_t* tty) {
-#ifdef _WIN32
-    tty->is_utf8 = true;
-#else
     const char* loc = setlocale(LC_ALL, "");
     tty->is_utf8 =
         (ic_icontains(loc, "UTF-8") || ic_icontains(loc, "utf8") || ic_stricmp(loc, "C") == 0);
     debug_msg("tty: utf8: %s (loc=%s)\n", tty->is_utf8 ? "true" : "false", loc);
-#endif
     return true;
 }
 
@@ -854,9 +742,6 @@ ic_private bool tty_capture_pending_raw(tty_t* tty, stringbuf_t* out) {
         return false;
     }
 
-#if defined(_WIN32)
-    return false;
-#else
     if (isatty(tty->fd_in) == 0) {
         return false;
     }
@@ -948,7 +833,6 @@ ic_private bool tty_capture_pending_raw(tty_t* tty, stringbuf_t* out) {
         return true;
     }
     return false;
-#endif
 }
 
 ic_private bool tty_lost_terminal(const tty_t* tty) {
@@ -977,8 +861,6 @@ ic_private void tty_set_esc_delay(tty_t* tty, long initial_delay_ms, long follow
     tty->esc_timeout =
         (followup_delay_ms < 0 ? 0 : (followup_delay_ms > 1000 ? 1000 : followup_delay_ms));
 }
-
-#if !defined(_WIN32)
 
 static bool tty_read_from_fd(tty_t* tty, uint8_t* c) {
     for (;;) {
@@ -1285,7 +1167,7 @@ static void signals_restore(void) {
 #endif
 
 ic_public void ic_notify_resize(void) {
-#if !defined(_WIN32) && defined(SIGWINCH) && defined(SA_RESTART)
+#if defined(SIGWINCH) && defined(SA_RESTART)
     const int saved_errno = errno;
     if (sig_tty != NULL) {
         sig_tty->term_resize_event = true;
@@ -1296,7 +1178,7 @@ ic_public void ic_notify_resize(void) {
 }
 
 ic_public void ic_notify_readline(void) {
-#if !defined(_WIN32) && defined(SIGWINCH) && defined(SA_RESTART)
+#if defined(SIGWINCH) && defined(SA_RESTART)
     const int saved_errno = errno;
     if (sig_tty != NULL) {
         sig_tty->readline_event = 1;
@@ -1463,234 +1345,3 @@ static void tty_done_raw(tty_t* tty) {
     ic_unused(tty);
     signals_restore();
 }
-
-#else
-
-// For best portability we push CSI escape sequences directly
-// to the character stream (instead of returning key codes).
-
-ic_private void tty_adopt_external_modes(tty_t* tty) {
-    ic_unused(tty);
-}
-
-static void tty_waitc_console(tty_t* tty, long timeout_ms);
-
-ic_private bool tty_readc_noblock(tty_t* tty, uint8_t* c, long timeout_ms) {
-    if (tty_cpop(tty, c)) {
-        return true;
-    }
-    if (tty_typeahead_replay_pop(tty, c)) {
-        return true;
-    }
-
-    tty_waitc_console(tty, timeout_ms);
-    return tty_cpop(tty, c);
-}
-
-static void tty_waitc_console(tty_t* tty, long timeout_ms) {
-    INPUT_RECORD inp;
-    DWORD count;
-    uint32_t surrogate_hi = 0;
-    while (true) {
-        if (timeout_ms >= 0) {
-            if (!GetNumberOfConsoleInputEvents(tty->hcon, &count)) {
-                return;
-            }
-            if (count == 0) {
-                if (timeout_ms == 0) {
-                    return;
-                } else {
-                    ULONGLONG start_ms = GetTickCount64();
-                    DWORD res = WaitForSingleObject(tty->hcon, (DWORD)timeout_ms);
-                    switch (res) {
-                        case WAIT_OBJECT_0: {
-                            ULONGLONG waited_ms = (GetTickCount64() - start_ms);
-                            timeout_ms -= (long)waited_ms;
-                            if (timeout_ms < 0) {
-                                timeout_ms = 0;
-                            }
-                            break;
-                        }
-                        case WAIT_TIMEOUT:
-                        case WAIT_ABANDONED:
-                        case WAIT_FAILED:
-                        default:
-                            return;
-                    }
-                }
-            }
-        }
-
-        if (!ReadConsoleInputW(tty->hcon, &inp, 1, &count)) {
-            return;
-        }
-        if (count != 1) {
-            return;
-        }
-
-        if (inp.EventType == WINDOW_BUFFER_SIZE_EVENT) {
-            tty->term_resize_event = true;
-            continue;
-        }
-
-        if (inp.EventType != KEY_EVENT) {
-            continue;
-        }
-
-        DWORD modstate = inp.Event.KeyEvent.dwControlKeyState;
-
-        if (!inp.Event.KeyEvent.bKeyDown && inp.Event.KeyEvent.wVirtualKeyCode == VK_SHIFT) {
-            modstate &= (DWORD)~SHIFT_PRESSED;
-        }
-
-        DWORD altgr = LEFT_CTRL_PRESSED | RIGHT_ALT_PRESSED;
-        if ((modstate & altgr) == altgr) {
-            modstate &= ~altgr;
-        }
-
-        code_t mods = 0;
-        if ((modstate & (RIGHT_CTRL_PRESSED | LEFT_CTRL_PRESSED)) != 0) {
-            mods |= KEY_MOD_CTRL;
-        }
-        if ((modstate & (RIGHT_ALT_PRESSED | LEFT_ALT_PRESSED)) != 0) {
-            mods |= KEY_MOD_ALT;
-        }
-        if ((modstate & SHIFT_PRESSED) != 0) {
-            mods |= KEY_MOD_SHIFT;
-        }
-
-        uint32_t chr = (uint32_t)inp.Event.KeyEvent.uChar.UnicodeChar;
-        WORD virt = inp.Event.KeyEvent.wVirtualKeyCode;
-        debug_msg("tty: console %s: %s%s%s virt 0x%04x, chr 0x%04x ('%c')\n",
-                  inp.Event.KeyEvent.bKeyDown ? "down" : "up", mods & KEY_MOD_CTRL ? "ctrl-" : "",
-                  mods & KEY_MOD_ALT ? "alt-" : "", mods & KEY_MOD_SHIFT ? "shift-" : "", virt, chr,
-                  chr);
-
-        if (!inp.Event.KeyEvent.bKeyDown && virt != VK_MENU) {
-            continue;
-        }
-
-        if (chr == 0) {
-            switch (virt) {
-                case VK_UP:
-                    tty_cpush_csi_xterm(tty, mods, 'A');
-                    return;
-                case VK_DOWN:
-                    tty_cpush_csi_xterm(tty, mods, 'B');
-                    return;
-                case VK_RIGHT:
-                    tty_cpush_csi_xterm(tty, mods, 'C');
-                    return;
-                case VK_LEFT:
-                    tty_cpush_csi_xterm(tty, mods, 'D');
-                    return;
-                case VK_END:
-                    tty_cpush_csi_xterm(tty, mods, 'F');
-                    return;
-                case VK_HOME:
-                    tty_cpush_csi_xterm(tty, mods, 'H');
-                    return;
-                case VK_DELETE:
-                    tty_cpush_csi_vt(tty, mods, 3);
-                    return;
-                case VK_PRIOR:
-                    tty_cpush_csi_vt(tty, mods, 5);
-                    return;
-                case VK_NEXT:
-                    tty_cpush_csi_vt(tty, mods, 6);
-                    return;
-                case VK_TAB:
-                    tty_cpush_csi_unicode(tty, mods, 9);
-                    return;
-                case VK_RETURN:
-                    tty_cpush_csi_unicode(tty, mods, 13);
-                    return;
-                default: {
-                    uint32_t vtcode = 0;
-                    if (virt >= VK_F1 && virt <= VK_F5) {
-                        vtcode = 10 + (virt - VK_F1);
-                    } else if (virt >= VK_F6 && virt <= VK_F10) {
-                        vtcode = 17 + (virt - VK_F6);
-                    } else if (virt >= VK_F11 && virt <= VK_F12) {
-                        vtcode = 13 + (virt - VK_F11);
-                    }
-                    if (vtcode > 0) {
-                        tty_cpush_csi_vt(tty, mods, vtcode);
-                        return;
-                    }
-                }
-            }
-
-        }
-
-        else if (chr >= 0xD800 && chr <= 0xDBFF) {
-            surrogate_hi = (chr - 0xD800);
-        }
-
-        else if (chr >= 0xDC00 && chr <= 0xDFFF) {
-            chr = ((surrogate_hi << 10) + (chr - 0xDC00) + 0x10000);
-            tty_cpush_csi_unicode(tty, mods, chr);
-            surrogate_hi = 0;
-            return;
-        }
-
-        else {
-            tty_cpush_csi_unicode(tty, mods, chr);
-            return;
-        }
-    }
-}
-
-ic_private bool tty_async_stop(const tty_t* tty) {
-    INPUT_RECORD events[2];
-    memset(events, 0, 2 * sizeof(INPUT_RECORD));
-    events[0].EventType = KEY_EVENT;
-    events[0].Event.KeyEvent.bKeyDown = TRUE;
-    events[0].Event.KeyEvent.uChar.AsciiChar = KEY_CTRL_C;
-    events[1] = events[0];
-    events[1].Event.KeyEvent.bKeyDown = FALSE;
-    DWORD nwritten = 0;
-    WriteConsoleInput(tty->hcon, events, 2, &nwritten);
-    return (nwritten == 2);
-}
-
-ic_private bool tty_start_raw(tty_t* tty) {
-    if (tty->raw_enabled) {
-        return true;
-    }
-    GetConsoleMode(tty->hcon, &tty->hcon_orig_mode);
-    DWORD mode = ENABLE_QUICK_EDIT_MODE | ENABLE_WINDOW_INPUT
-
-        ;
-    SetConsoleMode(tty->hcon, mode);
-    tty->raw_enabled = true;
-    return true;
-}
-
-ic_private void tty_enable_typeahead_capture_mode(tty_t* tty, bool enable) {
-    if (tty == NULL) {
-        return;
-    }
-    tty->typeahead_capture_mode = enable;
-    tty->typeahead_crlf_swapped = false;
-}
-
-ic_private void tty_end_raw(tty_t* tty) {
-    if (!tty->raw_enabled) {
-        return;
-    }
-    SetConsoleMode(tty->hcon, tty->hcon_orig_mode);
-    tty->raw_enabled = false;
-}
-
-static bool tty_init_raw(tty_t* tty) {
-    tty->hcon = GetStdHandle(STD_INPUT_HANDLE);
-    tty->has_term_resize_event = true;
-    return true;
-}
-
-static void tty_done_raw(tty_t* tty) {
-    ic_unused(tty);
-}
-
-#endif

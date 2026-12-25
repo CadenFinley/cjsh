@@ -111,7 +111,7 @@ function(cjsh_apply_build_profile)
     endif()
 
     if(CJSH_ENABLE_UBSAN)
-        if(MSVC OR NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+        if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
             message(FATAL_ERROR "CJSH_ENABLE_UBSAN requires a Clang or GNU toolchain")
         endif()
         target_compile_options(${CJSH_PROFILE_TARGET} INTERFACE
@@ -135,48 +135,106 @@ function(cjsh_apply_build_profile)
         )
     endif()
 
-    if(MSVC)
+    target_compile_options(
+        ${CJSH_PROFILE_TARGET}
+        INTERFACE
+            "$<$<CONFIG:Debug>:-O0>"
+            "$<$<CONFIG:Debug>:-g>"
+            "$<$<CONFIG:Debug>:-fsanitize=address>"
+            "$<$<CONFIG:Debug>:-fno-omit-frame-pointer>"
+    )
+    target_link_options(
+        ${CJSH_PROFILE_TARGET}
+        INTERFACE
+            "$<$<CONFIG:Debug>:-fsanitize=address>"
+    )
+
+    if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU" AND CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+        target_compile_definitions(
+            ${CJSH_PROFILE_TARGET}
+            INTERFACE
+                "$<$<NOT:$<CONFIG:Debug>>:_FORTIFY_SOURCE=2>"
+        )
+
+        set(
+            _cjsh_non_debug_c_opts
+            -ffunction-sections
+            -fdata-sections
+            -fomit-frame-pointer
+            -fmerge-all-constants
+            -fvisibility=hidden
+        )
+        foreach(_cjsh_opt IN LISTS _cjsh_non_debug_c_opts)
+            target_compile_options(
+                ${CJSH_PROFILE_TARGET}
+                INTERFACE
+                    "$<$<AND:$<NOT:$<CONFIG:Debug>>,$<COMPILE_LANGUAGE:C>>:${_cjsh_opt}>"
+            )
+        endforeach()
+
+        set(
+            _cjsh_non_debug_cxx_opts
+            -ffunction-sections
+            -fdata-sections
+            -fomit-frame-pointer
+            -fmerge-all-constants
+            -fvisibility=hidden
+            -fvisibility-inlines-hidden
+        )
+        # Keep RTTI enabled: libc++ exceptions thrown across the library
+        # boundary may not match typed catch handlers with -fno-rtti.
+        foreach(_cjsh_opt IN LISTS _cjsh_non_debug_cxx_opts)
+            target_compile_options(
+                ${CJSH_PROFILE_TARGET}
+                INTERFACE
+                    "$<$<AND:$<NOT:$<CONFIG:Debug>>,$<COMPILE_LANGUAGE:CXX>>:${_cjsh_opt}>"
+            )
+        endforeach()
+
+        if(APPLE)
+            set(_target_architectures "${CMAKE_OSX_ARCHITECTURES}")
+            if(NOT _target_architectures)
+                set(_target_architectures "${CMAKE_SYSTEM_PROCESSOR}")
+            endif()
+            if("x86_64" IN_LIST _target_architectures)
+                # The macOS unwinder crashes when an exception crosses an x86_64 frame that
+                # is larger than one page and has no frame pointer.
+                target_compile_options(
+                    ${CJSH_PROFILE_TARGET}
+                    INTERFACE
+                        "$<$<NOT:$<CONFIG:Debug>>:SHELL:-Xarch_x86_64 -fno-omit-frame-pointer>"
+                )
+            endif()
+            target_link_options(
+                ${CJSH_PROFILE_TARGET}
+                INTERFACE
+                    "$<$<NOT:$<CONFIG:Debug>>:-Wl,-dead_strip>"
+                    "$<$<NOT:$<CONFIG:Debug>>:-Wl,-dead_strip_dylibs>"
+            )
+        elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+            target_link_options(
+                ${CJSH_PROFILE_TARGET}
+                INTERFACE
+                    "$<$<NOT:$<CONFIG:Debug>>:-Wl,--gc-sections>"
+                    "$<$<NOT:$<CONFIG:Debug>>:-Wl,--as-needed>"
+            )
+        endif()
+    endif()
+
+    if(CJSH_PROFILE_MINIMAL_BUILD)
         target_compile_options(
             ${CJSH_PROFILE_TARGET}
             INTERFACE
-                "$<$<CONFIG:Debug>:/Od>"
-                "$<$<CONFIG:Debug>:/Zi>"
-                "$<$<CONFIG:Release>:/O2>"
-                "$<$<CONFIG:RelWithDebInfo>:/O2>"
-                "$<$<CONFIG:RelWithDebInfo>:/Zi>"
-                "$<$<CONFIG:MinSizeRel>:/O1>"
-        )
-    else()
-        target_compile_options(
-            ${CJSH_PROFILE_TARGET}
-            INTERFACE
-                "$<$<CONFIG:Debug>:-O0>"
-                "$<$<CONFIG:Debug>:-g>"
-                "$<$<CONFIG:Debug>:-fsanitize=address>"
-                "$<$<CONFIG:Debug>:-fno-omit-frame-pointer>"
-        )
-        target_link_options(
-            ${CJSH_PROFILE_TARGET}
-            INTERFACE
-                "$<$<CONFIG:Debug>:-fsanitize=address>"
+                "$<$<NOT:$<CONFIG:Debug>>:-Oz>"
         )
 
         if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU" AND CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
-            target_compile_definitions(
-                ${CJSH_PROFILE_TARGET}
-                INTERFACE
-                    "$<$<NOT:$<CONFIG:Debug>>:_FORTIFY_SOURCE=2>"
-            )
-
             set(
-                _cjsh_non_debug_c_opts
-                -ffunction-sections
-                -fdata-sections
-                -fomit-frame-pointer
-                -fmerge-all-constants
-                -fvisibility=hidden
+                _cjsh_minimal_c_opts
+                -fno-unwind-tables
+                -fno-asynchronous-unwind-tables
             )
-            foreach(_cjsh_opt IN LISTS _cjsh_non_debug_c_opts)
+            foreach(_cjsh_opt IN LISTS _cjsh_minimal_c_opts)
                 target_compile_options(
                     ${CJSH_PROFILE_TARGET}
                     INTERFACE
@@ -185,17 +243,13 @@ function(cjsh_apply_build_profile)
             endforeach()
 
             set(
-                _cjsh_non_debug_cxx_opts
-                -ffunction-sections
-                -fdata-sections
-                -fomit-frame-pointer
-                -fmerge-all-constants
-                -fvisibility=hidden
-                -fvisibility-inlines-hidden
+                _cjsh_minimal_cxx_opts
+                -fno-unwind-tables
+                -fno-asynchronous-unwind-tables
+                -ftemplate-depth=64
+                -fno-threadsafe-statics
             )
-            # Keep RTTI enabled: libc++ exceptions thrown across the library
-            # boundary may not match typed catch handlers with -fno-rtti.
-            foreach(_cjsh_opt IN LISTS _cjsh_non_debug_cxx_opts)
+            foreach(_cjsh_opt IN LISTS _cjsh_minimal_cxx_opts)
                 target_compile_options(
                     ${CJSH_PROFILE_TARGET}
                     INTERFACE
@@ -204,110 +258,39 @@ function(cjsh_apply_build_profile)
             endforeach()
 
             if(APPLE)
-                set(_target_architectures "${CMAKE_OSX_ARCHITECTURES}")
-                if(NOT _target_architectures)
-                    set(_target_architectures "${CMAKE_SYSTEM_PROCESSOR}")
-                endif()
-                if("x86_64" IN_LIST _target_architectures)
-                    # The macOS unwinder crashes when an exception crosses an x86_64 frame that
-                    # is larger than one page and has no frame pointer.
-                    target_compile_options(
-                        ${CJSH_PROFILE_TARGET}
-                        INTERFACE
-                            "$<$<NOT:$<CONFIG:Debug>>:SHELL:-Xarch_x86_64 -fno-omit-frame-pointer>"
-                    )
-                endif()
                 target_link_options(
                     ${CJSH_PROFILE_TARGET}
                     INTERFACE
-                        "$<$<NOT:$<CONFIG:Debug>>:-Wl,-dead_strip>"
-                        "$<$<NOT:$<CONFIG:Debug>>:-Wl,-dead_strip_dylibs>"
+                        "$<$<NOT:$<CONFIG:Debug>>:-Wl,-no_compact_unwind>"
+                        "$<$<NOT:$<CONFIG:Debug>>:-Wl,-no_function_starts>"
                 )
             elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
                 target_link_options(
                     ${CJSH_PROFILE_TARGET}
                     INTERFACE
-                        "$<$<NOT:$<CONFIG:Debug>>:-Wl,--gc-sections>"
-                        "$<$<NOT:$<CONFIG:Debug>>:-Wl,--as-needed>"
+                        "$<$<NOT:$<CONFIG:Debug>>:-Wl,--strip-all>"
+                        "$<$<NOT:$<CONFIG:Debug>>:-Wl,--discard-all>"
+                        "$<$<NOT:$<CONFIG:Debug>>:-Wl,--no-undefined>"
+                        "$<$<NOT:$<CONFIG:Debug>>:-Wl,--compress-debug-sections=zlib>"
+                        "$<$<NOT:$<CONFIG:Debug>>:-Wl,-O2>"
+                        "$<$<NOT:$<CONFIG:Debug>>:-Wl,--hash-style=gnu>"
                 )
             endif()
         endif()
-
-        if(CJSH_PROFILE_MINIMAL_BUILD)
-            target_compile_options(
-                ${CJSH_PROFILE_TARGET}
-                INTERFACE
-                    "$<$<NOT:$<CONFIG:Debug>>:-Oz>"
-            )
-
-            if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU" AND CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
-                set(
-                    _cjsh_minimal_c_opts
-                    -fno-unwind-tables
-                    -fno-asynchronous-unwind-tables
-                )
-                foreach(_cjsh_opt IN LISTS _cjsh_minimal_c_opts)
-                    target_compile_options(
-                        ${CJSH_PROFILE_TARGET}
-                        INTERFACE
-                            "$<$<AND:$<NOT:$<CONFIG:Debug>>,$<COMPILE_LANGUAGE:C>>:${_cjsh_opt}>"
-                    )
-                endforeach()
-
-                set(
-                    _cjsh_minimal_cxx_opts
-                    -fno-unwind-tables
-                    -fno-asynchronous-unwind-tables
-                    -ftemplate-depth=64
-                    -fno-threadsafe-statics
-                )
-                foreach(_cjsh_opt IN LISTS _cjsh_minimal_cxx_opts)
-                    target_compile_options(
-                        ${CJSH_PROFILE_TARGET}
-                        INTERFACE
-                            "$<$<AND:$<NOT:$<CONFIG:Debug>>,$<COMPILE_LANGUAGE:CXX>>:${_cjsh_opt}>"
-                    )
-                endforeach()
-
-                if(APPLE)
-                    target_link_options(
-                        ${CJSH_PROFILE_TARGET}
-                        INTERFACE
-                            "$<$<NOT:$<CONFIG:Debug>>:-Wl,-no_compact_unwind>"
-                            "$<$<NOT:$<CONFIG:Debug>>:-Wl,-no_function_starts>"
-                    )
-                elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-                    target_link_options(
-                        ${CJSH_PROFILE_TARGET}
-                        INTERFACE
-                            "$<$<NOT:$<CONFIG:Debug>>:-Wl,--strip-all>"
-                            "$<$<NOT:$<CONFIG:Debug>>:-Wl,--discard-all>"
-                            "$<$<NOT:$<CONFIG:Debug>>:-Wl,--no-undefined>"
-                            "$<$<NOT:$<CONFIG:Debug>>:-Wl,--compress-debug-sections=zlib>"
-                            "$<$<NOT:$<CONFIG:Debug>>:-Wl,-O2>"
-                            "$<$<NOT:$<CONFIG:Debug>>:-Wl,--hash-style=gnu>"
-                    )
-                endif()
-            endif()
-        else()
-            target_compile_options(
-                ${CJSH_PROFILE_TARGET}
-                INTERFACE
-                    "$<$<CONFIG:Release>:-O3>"
-                    "$<$<CONFIG:RelWithDebInfo>:-O3>"
-                    "$<$<CONFIG:MinSizeRel>:-Oz>"
-            )
-        endif()
+    else()
+        target_compile_options(
+            ${CJSH_PROFILE_TARGET}
+            INTERFACE
+                "$<$<CONFIG:Release>:-O3>"
+                "$<$<CONFIG:RelWithDebInfo>:-O3>"
+                "$<$<CONFIG:MinSizeRel>:-Oz>"
+        )
     endif()
 endfunction()
 
 function(cjsh_enable_binary_stripping target_name)
     if(NOT TARGET ${target_name})
         message(FATAL_ERROR "cjsh_enable_binary_stripping expected an existing target")
-    endif()
-
-    if(MSVC)
-        return()
     endif()
 
     find_program(_cjsh_strip_tool strip)

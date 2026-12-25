@@ -892,10 +892,6 @@ ic_private ssize_t completions_generate_hint(struct ic_env_s* env, completions_t
 
 // The default completer when no completer is set
 static void default_filename_completer(ic_completion_env_t* cenv, const char* prefix) {
-#ifdef _WIN32
-    const char sep = '\\';
-#else
     const char sep = '/';
-#endif
     ic_complete_filename(cenv, prefix, sep, ".", NULL);
 }

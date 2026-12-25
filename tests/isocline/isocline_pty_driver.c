@@ -39,14 +39,12 @@
 #include "keybindings.h"
 #include "keycodes.h"
 
-#if !defined(_WIN32)
 #include <errno.h>
 #include <pthread.h>
 #include <sys/select.h>  // IWYU pragma: keep
 #include <sys/time.h>    // IWYU pragma: keep
 #include <termios.h>
 #include <unistd.h>
-#endif
 
 #include "env.h"
 #include "history.h"
@@ -562,11 +560,7 @@ static int run_readline_status_case(const char* scenario) {
             g_completion_mode = COMPLETION_MODE_MANY;
             ic_set_default_completer(pty_completion_dispatcher, NULL);
         } else if (idle_history_menu) {
-#if defined(_WIN32)
-            const char* history_path = "cjsh_isocline_pty_idle_history.tmp";
-#else
             const char* history_path = "/tmp/cjsh_isocline_pty_idle_history.tmp";
-#endif
             (void)remove(history_path);
             ic_set_history(history_path, 20);
             ic_history_clear();
@@ -630,13 +624,9 @@ static int run_readline_status_case(const char* scenario) {
 }
 
 static int run_history_probe_case(const char* scenario) {
-#if defined(_WIN32)
-    const char* history_path = "cjsh_isocline_pty_history.tmp";
-#else
     char history_path[128];
     (void)snprintf(history_path, sizeof(history_path), "/tmp/cjsh_isocline_pty_history_%ld.tmp",
                    (long)getpid());
-#endif
     (void)remove(history_path);
     ic_set_history(history_path, 200);
     ic_env_t* env = ic_get_env();
@@ -676,7 +666,6 @@ static int run_history_probe_case(const char* scenario) {
     return 0;
 }
 
-#if !defined(_WIN32)
 static int run_paste_wakeup_case(void) {
     ic_env_t* env = ic_get_env();
     if (env == NULL || env->tty == NULL || !tty_start_raw(env->tty)) {
@@ -765,7 +754,6 @@ static int run_cross_thread_events_case(void) {
     emit_result(result);
     return 0;
 }
-#endif
 
 static int run_case(const char* scenario) {
     if (scenario == NULL) {
@@ -833,7 +821,6 @@ static int run_case(const char* scenario) {
         return 0;
     }
 
-#if !defined(_WIN32)
     if (strcmp(scenario, "typeahead_capture_empty") == 0) {
         ic_env_t* env = ic_get_env();
         if (env == NULL || env->tty == NULL) {
@@ -851,7 +838,6 @@ static int run_case(const char* scenario) {
     if (strcmp(scenario, "cross_thread_events") == 0) {
         return run_cross_thread_events_case();
     }
-#endif
 
     if (strncmp(scenario, "status_", 7) == 0) {
         return run_readline_status_case(scenario + 7);
@@ -918,13 +904,9 @@ static int run_case(const char* scenario) {
     if (!ic_set_key_binding_profile(use_vim_profile ? "vim" : "emacs")) {
         return 5;
     }
-#if defined(_WIN32)
-    const char* history_path = "cjsh_isocline_pty_history.tmp";
-#else
     char history_path[128];
     (void)snprintf(history_path, sizeof(history_path), "/tmp/cjsh_isocline_pty_history_%ld.tmp",
                    (long)getpid());
-#endif
     (void)remove(history_path);
     ic_set_history(history_path, 200);
     g_completion_mode = COMPLETION_MODE_NONE;
@@ -1837,10 +1819,8 @@ static int run_case(const char* scenario) {
             }
             (void)ic_enable_typeahead(true);
             emit_typeahead_capture_ready();
-#if !defined(_WIN32)
             const struct timespec capture_delay = {.tv_sec = 0, .tv_nsec = 200000000L};
             (void)nanosleep(&capture_delay, NULL);
-#endif
             if (!ic_typeahead_capture_available_input()) {
                 return 9;
             }
@@ -2009,11 +1989,9 @@ int main(int argc, char** argv) {
         return 2;
     }
     int rc = run_case(argv[1]);
-#if !defined(_WIN32)
     // macOS can drop unread PTY output when the driver exits first.
     // Wait until the test harness reads all output.
     (void)fflush(stdout);
     (void)tcdrain(STDOUT_FILENO);
-#endif
     return rc;
 }

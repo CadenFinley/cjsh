@@ -39,21 +39,17 @@
 
 #include <ctype.h>
 #include <errno.h>
+#include <fcntl.h>  // IWYU pragma: keep
 #include <limits.h>
 #include <stdalign.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>  // IWYU pragma: keep
 #include <sys/stat.h>
 #include <time.h>
-#ifndef _WIN32
-#include <fcntl.h>     // IWYU pragma: keep
-#include <sys/file.h>  // IWYU pragma: keep
-#include <unistd.h>    // IWYU pragma: keep
-#else
-#include <windows.h>
-#endif
+#include <unistd.h>  // IWYU pragma: keep
 
 #include "common.h"
 #include "fuzzy_match.h"  // IWYU pragma: keep
@@ -744,11 +740,9 @@ static bool history_file_same(const struct stat* a, const struct stat* b, bool c
 #if defined(__APPLE__)
     return a->st_mtimespec.tv_nsec == b->st_mtimespec.tv_nsec &&
            (!check_ctime || a->st_ctimespec.tv_nsec == b->st_ctimespec.tv_nsec);
-#elif !defined(_WIN32)
+#else
     return a->st_mtim.tv_nsec == b->st_mtim.tv_nsec &&
            (!check_ctime || a->st_ctim.tv_nsec == b->st_ctim.tv_nsec);
-#else
-    return true;
 #endif
 }
 

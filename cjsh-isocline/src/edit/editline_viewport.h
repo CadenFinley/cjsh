@@ -32,10 +32,6 @@
 #include <stddef.h>
 #include <sys/types.h>
 
-#if defined(_MSC_VER)
-#include "common.h"  // Provides ssize_t on MSVC.
-#endif
-
 typedef struct editline_viewport_s {
     ssize_t input_first_row;
     ssize_t input_row_count;

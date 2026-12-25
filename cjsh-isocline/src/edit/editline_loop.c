@@ -342,11 +342,9 @@ static char* edit_line(ic_env_t* env, const char* prompt_text, const char* inlin
             }
         } else {
             char fallback_mark = '%';
-#if !defined(_WIN32)
             if (geteuid() == 0) {
                 fallback_mark = '#';
             }
-#endif
 
             attr_t eol_attr = attr_default();
             eol_attr.x.bold = IC_ON;

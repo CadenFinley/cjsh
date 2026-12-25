@@ -187,11 +187,7 @@ static ssize_t char_column_width(const char* s, ssize_t n) {
         return 1;  // printable ASCII needs neither UTF-8 decoding nor Unicode tables
     } else {
         ssize_t w = utf8_char_width(s, n);
-#ifdef _WIN32
-        return (w <= 0 ? 1 : w);  // windows console seems to use at least one column
-#else
         return w;
-#endif
     }
 }
 

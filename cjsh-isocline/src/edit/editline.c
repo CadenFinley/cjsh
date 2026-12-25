@@ -48,11 +48,7 @@
 #include "keycodes.h"
 #include "unicode.h"  // IWYU pragma: keep
 
-#if defined(_WIN32)
-#include <windows.h>
-#else
 #include <unistd.h>  // IWYU pragma: keep
-#endif
 
 #include "common.h"
 #include "completions.h"
@@ -537,15 +533,11 @@ static bool sbuf_ends_with_newline(stringbuf_t* sbuf);
 static bool edit_update_status_message(ic_env_t* env, editor_t* eb);
 
 static int64_t edit_monotonic_time_ms(void) {
-#if defined(_WIN32)
-    return (int64_t)GetTickCount64();
-#else
     struct timespec now;
     if (clock_gettime(CLOCK_MONOTONIC, &now) == 0) {
         return ((int64_t)now.tv_sec * 1000) + ((int64_t)now.tv_nsec / 1000000);
     }
     return (int64_t)time(NULL) * 1000;
-#endif
 }
 
 static long edit_milliseconds_until(int64_t deadline_ms) {

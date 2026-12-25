@@ -242,24 +242,6 @@ ic_public void ic_complete_qword_ex(ic_completion_env_t* cenv, const char* prefi
             wpos += ofs;
         }
     }
-#ifdef _WIN32
-    else {
-        // remove inner quote: "c:\Program Files\"Win
-        ssize_t wlen = len - pos;
-        ssize_t wpos = 0;
-        while (wpos < wlen) {
-            ssize_t ofs = str_next_ofs(word, wlen, wpos, NULL);
-            if (ofs <= 0) {
-                break;
-            }
-            if (word[wpos] == escape_char && word[wpos + 1] == quote) {
-                word[wpos + 1] = escape_char;
-                ic_memmove(word + wpos, word + wpos + 1, wlen - wpos /* including 0 */);
-            }
-            wpos += ofs;
-        }
-    }
-#endif
 
     qword_closure_t wenv;
     wenv.quote = quote;
@@ -287,58 +269,6 @@ ic_public void ic_complete_qword_ex(ic_completion_env_t* cenv, const char* prefi
 }
 
 #include <stdlib.h>
-
-#if defined(_WIN32)
-#include <io.h>
-#include <sys/stat.h>
-
-static bool os_is_dir(const char* cpath) {
-    struct _stat64 st = {0};
-    _stat64(cpath, &st);
-    return ((st.st_mode & _S_IFDIR) != 0);
-}
-
-#define dir_cursor intptr_t
-#define dir_entry struct __finddata64_t
-
-static bool os_findfirst(alloc_t* mem, const char* path, dir_cursor* d, dir_entry* entry) {
-    stringbuf_t* spath = sbuf_new(mem);
-    if (spath == NULL) {
-        return false;
-    }
-    sbuf_append(spath, path);
-    sbuf_append(spath, "\\*");
-    *d = _findfirsti64(sbuf_string(spath), entry);
-    mem_free(mem, spath);
-    return (*d != -1);
-}
-
-static bool os_findnext(dir_cursor d, dir_entry* entry) {
-    return (_findnexti64(d, entry) == 0);
-}
-
-static void os_findclose(dir_cursor d) {
-    _findclose(d);
-}
-
-static const char* os_direntry_name(dir_entry* entry) {
-    return entry->name;
-}
-
-static bool os_path_is_absolute(const char* path) {
-    if (path != NULL && path[0] != 0 && path[1] == ':' &&
-        (path[2] == '\\' || path[2] == '/' || path[2] == 0)) {
-        char drive = path[0];
-        return ((drive >= 'A' && drive <= 'Z') || (drive >= 'a' && drive <= 'z'));
-    } else {
-        return false;
-    }
-}
-
-static char ic_dirsep(void) {
-    return '\\';
-}
-#else
 
 #include <dirent.h>
 #include <sys/stat.h>
@@ -383,7 +313,6 @@ static bool os_path_is_absolute(const char* path) {
 static char ic_dirsep(void) {
     return '/';
 }
-#endif
 
 static bool ends_with_n(const char* name, ssize_t name_len, const char* ending, ssize_t len) {
     if (name_len < len) {
@@ -395,15 +324,9 @@ static bool ends_with_n(const char* name, ssize_t name_len, const char* ending, 
     for (ssize_t i = 1; i <= len; i++) {
         char c1 = name[name_len - i];
         char c2 = ending[len - i];
-#ifdef _WIN32
-        if (ic_tolower(c1) != ic_tolower(c2)) {
-            return false;
-        }
-#else
         if (c1 != c2) {
             return false;
         }
-#endif
     }
     return true;
 }
@@ -490,12 +413,6 @@ static void filename_completer(ic_completion_env_t* cenv, const char* prefix) {
     stringbuf_t* display = sbuf_new(cenv->env->mem);
     if (root_dir != NULL && dir_prefix != NULL && display != NULL) {
         const char* base = strrchr(prefix, '/');
-#ifdef _WIN32
-        const char* base2 = strrchr(prefix, '\\');
-        if (base == NULL || base2 > base) {
-            base = base2;
-        }
-#endif
         if (base != NULL) {
             base++;
             (void)sbuf_append_n(dir_prefix, prefix,

@@ -65,10 +65,6 @@
 #define ic_maybe_unused
 #endif
 
-#if defined(_MSC_VER)
-typedef intptr_t ssize_t;
-#endif
-
 #define ssizeof(tp) (ssize_t)(sizeof(tp))
 static inline size_t to_size_t(ssize_t sz) {
     return (sz >= 0 ? (size_t)sz : 0);
