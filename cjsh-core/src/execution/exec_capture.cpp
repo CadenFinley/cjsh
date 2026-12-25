@@ -269,7 +269,9 @@ CommandOutput execute_with_stdout_capture_impl(const std::function<int()>& child
                 signal_substitutions({pid}, signum);
                 termination_forwarded = true;
             }
-            if ((!child_exited && cancellation_callback && cancellation_callback()) ||
+            // Descendants can hold the pipes after the executor exits, so read Ctrl-C until then.
+            if (((!child_exited || !cancellation_requested) && cancellation_callback &&
+                 cancellation_callback()) ||
                 (!cancellation_requested && startup_cancellable &&
                  SignalHandler::startup_interrupted())) {
                 cancellation_requested = true;
