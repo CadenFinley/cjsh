@@ -188,6 +188,38 @@ for mode in --posix "--dialect bash"; do
   fi
 done
 rm -rf "$tilde_root"
+# cd reports the system error for a path it cannot inspect or enter, as bash does.
+deny_root=$(mktemp -d) || exit 1
+mkdir "$deny_root/locked"
+long_name=$(printf 'a%.0s' $(seq 300))
+# musl and glibc use different words for this error.
+long_reason=$(cat "$long_name" 2>&1)
+long_reason=${long_reason##*: }
+if [ "$(id -u)" -eq 0 ]; then
+  echo "SKIP: permission checks do not apply to root"
+else
+  chmod 000 "$deny_root/locked"
+  for mode in '' --posix; do
+    for row in "search|locked/x|Permission denied" "enter|locked|Permission denied" \
+        "long|$long_name|$long_reason"; do
+      label=${row%%|*}
+      rest=${row#*|}
+      target=${rest%%|*}
+      reason=${rest#*|}
+      ERR=$(cd "$deny_root" && "$CJSH_PATH" $mode --no-config -c 'cd "$1"; echo "status=$?"' \
+        cjsh "$target" 2>&1)
+      if printf '%s\n' "$ERR" | grep -Fq "cd: $target: $reason" &&
+          printf '%s\n' "$ERR" | grep -Fxq 'status=1' &&
+          ! printf '%s\n' "$ERR" | grep -Fq 'runtime error'; then
+        pass_test "cd reports '$reason' for the $label case (${mode:-native})"
+      else
+        fail_test "cd $label case (${mode:-native}) reported '$ERR'"
+      fi
+    done
+  done
+  chmod 700 "$deny_root/locked"
+fi
+rm -rf "$deny_root"
 
 echo ""
 echo "CD Edge Cases Tests Summary:"

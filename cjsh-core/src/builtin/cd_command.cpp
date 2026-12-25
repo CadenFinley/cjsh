@@ -334,7 +334,18 @@ int change_directory(const std::string& dir, std::string& current_directory,
             dir_path = normalize_logical_directory(dir_path);
         }
 
-        if (!std::filesystem::exists(dir_path)) {
+        // like bash, report the system error for a path that cd cannot inspect.
+        std::error_code status_error;
+        const std::filesystem::file_status status = std::filesystem::status(dir_path, status_error);
+        if (status_error && status_error != std::errc::no_such_file_or_directory) {
+            print_error({ErrorType::UNKNOWN_ERROR,
+                         "cd",
+                         requested_dir + ": " + status_error.message(),
+                         {}});
+            return 1;
+        }
+
+        if (!std::filesystem::exists(status)) {
             std::vector<std::string> suggestions;
             if (shell && shell->get_interactive_mode() && config::smart_cd_enabled() &&
                 config::error_suggestions_enabled && !config::minimal_mode &&
@@ -347,7 +358,7 @@ int change_directory(const std::string& dir, std::string& current_directory,
             return 1;
         }
 
-        if (!std::filesystem::is_directory(dir_path)) {
+        if (!std::filesystem::is_directory(status)) {
             ErrorInfo error = {
                 ErrorType::INVALID_ARGUMENT, "cd", requested_dir + ": not a directory", {}};
             print_error(error);
@@ -357,7 +368,7 @@ int change_directory(const std::string& dir, std::string& current_directory,
         std::string old_directory = current_directory;
 
         if (chdir(dir_path.c_str()) != 0) {
-            print_error_errno({ErrorType::RUNTIME_ERROR, "cd", "chdir", {}});
+            print_error_errno({ErrorType::UNKNOWN_ERROR, "cd", requested_dir, {}});
             return 1;
         }
 

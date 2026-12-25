@@ -357,11 +357,13 @@ void setup_environment_variables(const char* argv0) {
             }
             if (!argv0_str.empty()) {
                 if (argv0_str.find('/') != std::string::npos) {
-                    std::filesystem::path path_candidate(argv0_str);
-                    if (!path_candidate.is_absolute()) {
-                        path_candidate = std::filesystem::absolute(path_candidate);
+                    // without a current directory, a relative path names no fixed file.
+                    std::error_code absolute_error;
+                    const std::filesystem::path path_candidate =
+                        std::filesystem::absolute(argv0_str, absolute_error);
+                    if (!absolute_error) {
+                        candidate_shell = path_candidate.lexically_normal().string();
                     }
-                    candidate_shell = path_candidate.lexically_normal().string();
                 } else {
                     std::string resolved_shell =
                         cjsh_filesystem::find_executable_in_path(argv0_str);

@@ -140,6 +140,18 @@ else
     fail_test "--no-exec should skip pipeline execution"
 fi
 
+# A relative argv0 cannot name a file when the working directory is gone.
+gone_dir="$TMP_ROOT/gone"
+mkdir "$gone_dir"
+OUT=$(cd "$gone_dir" && rmdir "$gone_dir" &&
+    env -u SHELL bash -c 'exec -a ./cjsh "$0" --no-config -c "echo started"' "$CJSH_PATH" 2>&1)
+STATUS=$?
+if [ $STATUS -eq 0 ] && printf '%s\n' "$OUT" | grep -Fxq started; then
+    pass_test "startup survives a removed working directory with a relative argv0"
+else
+    fail_test "startup in a removed directory failed (status=$STATUS, out='$OUT')"
+fi
+
 echo ""
 echo "=== Test Summary ==="
 TOTAL_TESTS=$((TESTS_PASSED + TESTS_FAILED))

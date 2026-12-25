@@ -35,6 +35,7 @@
 #include <functional>
 #include <iostream>
 #include <string>
+#include <system_error>
 #include <vector>
 
 #include "cjsh_filesystem.h"
@@ -87,7 +88,15 @@ int handle_generate_command_common(
     const std::filesystem::path& target_path =
         use_alternate ? alternate_target_path : default_target_path;
 
-    bool file_exists = std::filesystem::exists(target_path);
+    std::error_code status_error;
+    const bool file_exists = std::filesystem::exists(target_path, status_error);
+    if (status_error) {
+        print_error({ErrorType::RUNTIME_ERROR,
+                     command_name,
+                     target_path.string() + ": " + status_error.message(),
+                     {}});
+        return 1;
+    }
     if (file_exists && !force) {
         print_error({ErrorType::INVALID_ARGUMENT,
                      command_name,

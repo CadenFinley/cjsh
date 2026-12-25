@@ -324,6 +324,23 @@ if [ "$FC_STATUS" -eq 7 ] && [ -n "$FC_TEMP_FILE" ] && [ ! -e "$FC_TEMP_FILE" ];
 else
     fail_test "fc editor failure cleanup (status=$FC_STATUS)"
 fi
+if [ "$(id -u)" -ne 0 ]; then
+    cat > "$FC_EDITOR" <<'EOF'
+#!/bin/sh
+dirname "$1" > "$FC_PATH_RECORD"
+chmod 500 "$(dirname "$1")"
+exit 7
+EOF
+    OUT=$(FCEDIT="$FC_EDITOR" FC_PATH_RECORD="$FC_PATH_RECORD" HOME="$FC_TEST_DIR/home" \
+        "$CJSH_PATH" --no-source --no-history -c "fc -c 'printf unused'" 2>&1)
+    FC_STATUS=$?
+    chmod 700 "$(cat "$FC_PATH_RECORD")"
+    if [ "$FC_STATUS" -eq 7 ] && [ -z "$OUT" ]; then
+        pass_test "fc keeps the editor status when it cannot remove its temporary file"
+    else
+        fail_test "fc with an unremovable temporary file (status=$FC_STATUS, out='$OUT')"
+    fi
+fi
 cat > "$FC_EDITOR" <<'EOF'
 #!/bin/sh
 cp "$1" "$FC_PATH_RECORD" && : > "$1"
@@ -1022,6 +1039,23 @@ if OUT=$(HOME="$GEN_TMP" CJSH_CONFIG_HOME="$GEN_TMP/cfg" "$CJSH_PATH" --no-confi
     pass_test "cjshopt generate-rc --alt --force overwrites the existing file"
 else
     fail_test "cjshopt generate-rc --alt --force reported '$OUT'"
+fi
+
+if [ "$(id -u)" -ne 0 ]; then
+    mkdir "$GEN_TMP/locked"
+    chmod 000 "$GEN_TMP/locked"
+    OUT=$(HOME="$GEN_TMP" CJSH_CONFIG_HOME="$GEN_TMP/locked/cfg" "$CJSH_PATH" --no-config -c '
+    cjshopt generate-rc --alt
+    echo "status=$?"
+' 2>&1)
+    chmod 700 "$GEN_TMP/locked"
+    if printf '%s\n' "$OUT" | grep -Fq 'locked/cfg/.cjshrc: Permission denied' &&
+        printf '%s\n' "$OUT" | grep -Fxq 'status=1' &&
+        ! printf '%s\n' "$OUT" | grep -Fq 'filesystem error'; then
+        pass_test "cjshopt generate-rc reports a target it cannot inspect"
+    else
+        fail_test "cjshopt generate-rc with a locked target reported '$OUT'"
+    fi
 fi
 rm -rf "$GEN_TMP"
 
