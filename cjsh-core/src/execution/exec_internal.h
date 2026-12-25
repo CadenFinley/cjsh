@@ -37,10 +37,14 @@
 
 struct CommandRedirection;
 
-// Helpers that exec.cpp shares with exec_capture.cpp. They are not part of the Exec interface.
+// Helpers that exec.cpp shares with other shell core files. They are not part of the Exec
+// interface.
 namespace exec_internal {
 
 int extract_exit_code(int status);
+
+// Flush a command's output. Report a failed write and return the command's final status.
+int flush_command_output(const std::string& command_name, int status);
 
 // Flush the C++ and C output streams so a forked child cannot repeat pending text.
 void flush_standard_streams_before_fork();

@@ -110,8 +110,7 @@ namespace {
 // Flush the C++ and C standard streams. When a write failed, as to a closed stdout,
 // drop the unwritten bytes and clear the error state, so later output still works.
 // Return the errno of the failure, or 0.
-int flush_command_streams() {
-    read_command_flush_buffer();
+int flush_output_streams() {
     int error = 0;
     (void)std::cout.flush();
     (void)std::cerr.flush();
@@ -139,6 +138,18 @@ int flush_command_streams() {
         }
     }
     return error;
+}
+
+// Report a failed write of a command's output and return the command's final status.
+int report_write_error(const std::string& command_name, int write_error, int status) {
+    if (write_error == 0) {
+        return status;
+    }
+    print_error({ErrorType::RUNTIME_ERROR,
+                 command_name,
+                 std::string("write error: ") + std::strerror(write_error),
+                 {}});
+    return status == 0 ? EXIT_FAILURE : status;
 }
 
 pid_t fork_command_child(bool background = false) {
@@ -1035,7 +1046,9 @@ bool open_unused_output_substitution_fifo(const std::string& path, int readiness
             continue;
         }
 
-        if (std::chrono::steady_clock::now() >= unopened_deadline) {
+        // The readiness pipe reports a helper that opened the FIFO or exited, however late.
+        // Only without that pipe is a time limit necessary.
+        if (readiness_fd < 0 && std::chrono::steady_clock::now() >= unopened_deadline) {
             return false;
         }
 
@@ -1506,6 +1519,17 @@ int extract_exit_code(int status) {
     return wait_status_utils::to_exit_code(status, 1);
 }
 
+int flush_command_output(const std::string& command_name, int status) {
+    // stderr has no buffer, so only stdout can hold output.
+    errno = 0;
+    if (fflush(stdout) == 0 && ferror(stdout) == 0 && !std::cout.fail()) {
+        return status;
+    }
+    const int flush_error = errno;
+    const int stream_error = flush_output_streams();
+    return report_write_error(command_name, flush_error != 0 ? flush_error : stream_error, status);
+}
+
 // captured children inherit stdio buffers as well as descriptors. drain parent
 // output before fork so a child's later flush cannot duplicate already pending text.
 void flush_standard_streams_before_fork() {
@@ -1874,7 +1898,7 @@ int Exec::execute_prepared_command_sync(cjsh_env::PreparedCommand command) {
             return true;
         };
         if (!check_reaped()) {
-            wpid = waitpid(pid, &status, 0);
+            wpid = SignalHandler::wait_for_foreground_child(pid, &status, 0);
             while (wpid == -1 && errno == EINTR) {
                 process_wait_signals();
                 if (cjsh_env::exit_requested()) {
@@ -1883,7 +1907,7 @@ int Exec::execute_prepared_command_sync(cjsh_env::PreparedCommand command) {
                 if (check_reaped()) {
                     break;
                 }
-                wpid = waitpid(pid, &status, 0);
+                wpid = SignalHandler::wait_for_foreground_child(pid, &status, 0);
             }
             if (wpid == -1 && errno == ECHILD) {
                 (void)check_reaped();
@@ -2232,7 +2256,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                 return true;
             };
             if (!check_reaped()) {
-                wpid = waitpid(pid, &status, wait_options);
+                wpid = SignalHandler::wait_for_foreground_child(pid, &status, wait_options);
                 while (wpid == -1 && errno == EINTR) {
                     process_wait_signals();
                     if (cjsh_env::exit_requested()) {
@@ -2241,7 +2265,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                     if (check_reaped()) {
                         break;
                     }
-                    wpid = waitpid(pid, &status, wait_options);
+                    wpid = SignalHandler::wait_for_foreground_child(pid, &status, wait_options);
                 }
                 if (wpid == -1 && errno == ECHILD) {
                     (void)check_reaped();
@@ -2686,7 +2710,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                 }
                 int status = 0;
                 bool reaped_by_trap = false;
-                pid_t wpid = waitpid(child_pid, &status, 0);
+                pid_t wpid = SignalHandler::wait_for_foreground_child(child_pid, &status, 0);
                 while (wpid == -1 && errno == EINTR) {
                     process_wait_signals();
                     if (cjsh_env::exit_requested()) {
@@ -2696,7 +2720,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                         reaped_by_trap = true;
                         break;
                     }
-                    wpid = waitpid(child_pid, &status, 0);
+                    wpid = SignalHandler::wait_for_foreground_child(child_pid, &status, 0);
                 }
                 if (reaped_by_trap) {
                     continue;
@@ -2931,7 +2955,8 @@ int Exec::run_with_command_redirections(Command& cmd, const std::function<int()>
 
     try {
         // earlier output belongs to the current descriptors, not to the redirections.
-        (void)flush_command_streams();
+        read_command_flush_buffer();
+        (void)flush_output_streams();
         proc_resources = setup_process_substitutions(cmd);
 
         ErrorInfo redirection_error;
@@ -2953,15 +2978,8 @@ int Exec::run_with_command_redirections(Command& cmd, const std::function<int()>
 
         // flush the action's output before returning descriptors to their caller;
         // buffered bytes must not leak to the restored destination afterward.
-        if (const int write_error = flush_command_streams()) {
-            print_error({ErrorType::RUNTIME_ERROR,
-                         command_name,
-                         std::string("write error: ") + std::strerror(write_error),
-                         {}});
-            if (exit_code == 0) {
-                exit_code = 1;
-            }
-        }
+        read_command_flush_buffer();
+        exit_code = report_write_error(command_name, flush_output_streams(), exit_code);
 
         restore_descriptors(false);
         return exit_code;

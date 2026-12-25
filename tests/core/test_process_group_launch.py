@@ -28,6 +28,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 from pathlib import Path
 import shlex
@@ -124,6 +125,37 @@ print('launched', flush=True)
                 subprocess.run([self.binary, "--no-source", "--minimal", "-c", command],
                                env=env, check=True, timeout=5)
                 self.assertTrue(marker.exists(), f"{name} cleanup stopped after EINTR")
+
+    def test_signal_before_the_foreground_wait(self) -> None:
+        preload = "DYLD_INSERT_LIBRARIES" if sys.platform == "darwin" else "LD_PRELOAD"
+        for command in ("sleep 5", "A=1 sleep 5", "sleep 5 | sleep 5", "cat <(sleep 5)", "(sleep 5)",
+                        "set -m; sleep 5"):
+            for sig in (signal.SIGTERM, signal.SIGHUP):
+                with self.subTest(command=command, signal=sig):
+                    env = {**os.environ, preload: self.injector, "HOME": str(self.root),
+                           "CJSH_TEST_SIGNAL_BEFORE_WAIT": str(int(sig))}
+                    process = subprocess.Popen(
+                        [self.binary, "--no-source", "--minimal", "-c", command + "; echo unexpected"],
+                        env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                        start_new_session=True)
+                    try:
+                        # A shell that missed the signal waits for the whole command.
+                        self.assertEqual(process.wait(timeout=3), -sig)
+                    finally:
+                        with contextlib.suppress(ProcessLookupError, PermissionError):
+                            os.killpg(process.pid, signal.SIGKILL)
+                        output = process.communicate()[0]
+                    self.assertEqual(output, b"")
+
+    def test_slow_output_substitution_still_runs(self) -> None:
+        preload = "DYLD_INSERT_LIBRARIES" if sys.platform == "darwin" else "LD_PRELOAD"
+        env = {**os.environ, preload: self.injector, "HOME": str(self.root),
+               "CJSH_TEST_DELAY_FORKED_CHILDREN": "1"}
+        # The consumer opens its FIFO late, as on a busy machine.
+        result = subprocess.run(
+            [self.binary, "--no-source", "--minimal", "-c", ": >(read line; echo woke); echo done"],
+            env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20)
+        self.assertEqual((result.returncode, result.stdout), (0, "woke\ndone\n"), result.stderr)
 
     def test_file_scanning_function_preserves_counts(self) -> None:
         sample = self.root / "sample"
