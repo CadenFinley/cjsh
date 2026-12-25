@@ -492,10 +492,16 @@ def run_control_character_case(binary: str) -> ControlCharacterResult:
             # Wait for the editor at each handoff. Sending setup text during a
             # cursor query or terminal recovery can consume its first bytes.
             if not initial_command_sent and prompt_input_start in output:
+                # The job is one process that starts nothing after it is ready. A Ctrl-Z
+                # during a vfork stops only the child, and one during an exec can be lost.
+                job = (
+                    "import signal, time; signal.signal(signal.SIGINT, signal.SIG_DFL); "
+                    'print("foreground-" + "ready", flush=True); time.sleep(300)'
+                )
                 os.write(
                     master_fd,
-                    b"\x1b[200~sh -c 'printf \"foreground-%s\\n\" ready; "
-                    b"while :; do sleep 1; done'\x1b[201~\r",
+                    b"\x1b[200~" + f"{shlex.quote(sys.executable)} -c '{job}'".encode()
+                    + b"\x1b[201~\r",
                 )
                 initial_command_sent = True
                 deadline = time.monotonic() + 10.0
