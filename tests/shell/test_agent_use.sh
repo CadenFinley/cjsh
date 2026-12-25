@@ -114,6 +114,21 @@ class AgentUse(unittest.TestCase):
             out, err = child.communicate(timeout=4)
             return child.returncode, out, err
 
+    def assert_killed(self, pid, start, limit, message):
+        # The shell can exit before the kernel finishes killing a process.
+        while True:
+            try:
+                if sys.platform.startswith("linux"):
+                    state = Path(f"/proc/{pid}/stat").read_bytes().rsplit(b") ", 1)[1][:1]
+                    if state == b"Z":
+                        return
+                else:
+                    os.kill(pid, 0)
+            except (FileNotFoundError, ProcessLookupError):
+                return
+            self.assertLess(time.monotonic() - start, limit, message)
+            time.sleep(.01)
+
     def test_substitution_signals(self):
         delay = 5
         sleeper = f"""sh -c 'echo "$$ $PPID" > starting; mv starting ready; exec sleep {delay}'"""
@@ -144,23 +159,9 @@ class AgentUse(unittest.TestCase):
                     self.assertLess(time.monotonic() - start, delay / 5)
                     self.assertEqual((child.returncode, out), (-sig, ""), err)
                     if worker != child.pid:
-                        with self.assertRaises(ProcessLookupError, msg=f"Worker {worker} remained"):
-                            os.kill(worker, 0)
+                        self.assert_killed(worker, start, delay / 5, f"Worker {worker} remained")
                     for pid in pids:
-                        if sys.platform.startswith("linux") and pid != worker:
-                            # The shell can reap its worker before Linux finishes killing a grandchild.
-                            while True:
-                                try:
-                                    state = Path(f"/proc/{pid}/stat").read_bytes().rsplit(b") ", 1)[1][:1]
-                                except (FileNotFoundError, ProcessLookupError):
-                                    break
-                                if state == b"Z":
-                                    break
-                                self.assertLess(time.monotonic() - start, delay / 5, f"PID {pid} survived")
-                                time.sleep(.01)
-                        else:
-                            with self.assertRaises(ProcessLookupError, msg=f"PID {pid} survived"):
-                                os.kill(pid, 0)
+                        self.assert_killed(pid, start, delay / 5, f"PID {pid} survived")
 
     def test_substitution_sigint_delivery(self):
         for target_group in (False, True):
