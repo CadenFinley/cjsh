@@ -629,8 +629,9 @@ std::array<int, 2> make_launch_barrier(bool foreground_job_control, int shell_te
 
 // POSIX: without job control, an asynchronous list ignores SIGINT and SIGQUIT.
 void ignore_interrupts_in_async_list() {
-    (void)signal(SIGINT, SIG_IGN);
-    (void)signal(SIGQUIT, SIG_IGN);
+    // Record the dispositions so that the commands in the list also ignore these signals.
+    SignalHandler::ignore_signal(SIGINT);
+    SignalHandler::ignore_signal(SIGQUIT);
 }
 
 void wait_for_launch_and_reset_signals(const std::array<int, 2>& barrier) {

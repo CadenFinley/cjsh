@@ -263,6 +263,16 @@ echo survived
         script = "sh -c 'kill -s INT $$; kill -s QUIT $$; echo survived' &\nwait $!\necho status=$?\n"
         self.assert_result(script, "survived\nstatus=0\n")
 
+    def test_async_list_commands_inherit_ignored_signals(self) -> None:
+        # yash sig*-p.tst: a command in the list also ignores SIGINT and SIGQUIT until the list resets them.
+        child = "sh -c 'kill -s {0} $$; echo survived'"
+        for name, status in (("INT", 130), ("QUIT", 131)):
+            for reset, stdout in (("", "survived\nstatus=0\n"),
+                                  (f"trap - {name}; ", f"status={status}\n")):
+                with self.subTest(signal=name, reset=reset):
+                    self.assert_result(f"{{ {reset}{child.format(name)}; }} &\nwait $!\n"
+                                       "echo status=$?\n", stdout)
+
     def test_trap_runs_for_signal_without_own_flag(self) -> None:
         # yash sigurg*-p.tst: the handler recorded SIGURG but never ran its trap.
         self.assert_result('trap "echo trapped" URG\nkill -s URG $$\necho ok\n', "trapped\nok\n")

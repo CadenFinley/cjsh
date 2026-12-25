@@ -240,6 +240,13 @@ void trap_manager_remove_trap(int signal) {
         state.original_actions.erase(original);
     } else if (signal > 0 && config::interactive_mode && SignalHandler::inherited_ignored(signal)) {
         SignalHandler::set_signal_disposition(signal, SignalDisposition::DEFAULT);
+    } else if (signal > 0 && !SignalHandler::inherited_ignored(signal) &&
+               SignalHandler::child_ignored(signal)) {
+        // An asynchronous list ignores this signal without a trap.
+        struct sigaction action{};
+        action.sa_handler = SIG_DFL;
+        sigemptyset(&action.sa_mask);
+        SignalHandler::restore_signal_disposition(signal, action);
     }
 
     if (signal == 0) {
