@@ -208,6 +208,23 @@ else
     esac
 fi
 
+# The editor appends at the history limit, so the file can hold older records past the limit.
+HISTORY_INDEX=0
+while [ "$HISTORY_INDEX" -lt 1002 ]; do
+    printf '# frequency=1\necho %d\n' "$HISTORY_INDEX"
+    HISTORY_INDEX=$((HISTORY_INDEX + 1))
+done >"$FC_HISTORY_FILE"
+expect_fc_output 'fc -l 0 1' '    0  echo 2
+    1  echo 3'
+expect_fc_output 'history 2' '  998  echo 1000
+  999  echo 1001'
+expect_fc_output 'history -d 0; fc -l 0 0' '    0  echo 3'
+if [ "$(grep -c '^echo' "$FC_HISTORY_FILE")" = "999" ]; then
+    pass_test "history -d removes the records past the limit from the file"
+else
+    fail_test "history -d left $(grep -c '^echo' "$FC_HISTORY_FILE") records in the file"
+fi
+
 OUT=$("$CJSH_PATH" -c 'readonly alpha=beta; readonly' 2>/dev/null)
 if echo "$OUT" | grep -q "readonly alpha=beta"; then
     pass_test "readonly default listing format"

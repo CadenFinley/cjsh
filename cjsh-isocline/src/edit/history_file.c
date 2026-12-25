@@ -785,10 +785,14 @@ static bool history_collect_disk_entries(history_t* h, history_store_t** store_o
         }
     }
 
+    store->file_records = store->count;
     history_store_prune_to_max(h, store);
     if (!history_store_remove_duplicates(h, store)) {
         history_store_release(store);
         return false;
+    }
+    if (history_file_needs_compaction(h, store->file_records, store->count)) {
+        store->needs_rewrite = true;
     }
 
     store->has_raw_slices = !store->needs_rewrite;
@@ -1004,6 +1008,8 @@ static bool history_append_single_entry(history_t* h, history_store_t* store,
         new_entry->raw_offset = old_len;
         new_entry->raw_end = store->raw_len;
         store->entries[store->count++] = *new_entry;
+        store->file_records++;
+        history_store_prune_to_max(h, store);
         store->file_status = current;
         store->has_file_status = true;
         store->needs_rewrite = false;
@@ -1177,6 +1183,7 @@ static bool history_write_store(history_t* h, history_store_t* store, bool cache
             store->file_status = current;
             store->has_file_status = true;
             store->needs_rewrite = false;
+            store->file_records = store->count;
             history_set_disk_store(h, history_store_retain(store));
         } else {
             mem_free(h->mem, out.data);

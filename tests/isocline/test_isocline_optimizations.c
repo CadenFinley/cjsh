@@ -35,6 +35,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -1343,6 +1344,153 @@ static bool test_history_cache_invalidation(void) {
     return true;
 }
 
+static size_t history_file_records(const char* filename) {
+    FILE* file = fopen(filename, "r");
+    CHECK(file != NULL);
+    size_t records = 0;
+    int previous = '\n';
+    int c = 0;
+    while ((c = fgetc(file)) != EOF) {
+        if (previous == '\n' && c == '#') {
+            records++;
+        }
+        previous = c;
+    }
+    CHECK(fclose(file) == 0);
+    return records;
+}
+
+static ino_t history_file_inode(const char* filename) {
+    struct stat status;
+    CHECK(stat(filename, &status) == 0);
+    return status.st_ino;
+}
+
+// Compare the newest-first view of a handle with the expected commands.
+static bool history_shows(history_t* h, const char* const* expected, ssize_t count) {
+    history_snapshot_t snap = {0};
+    bool matches = history_snapshot_refresh(h, &snap, true) && snap.count == count;
+    for (ssize_t i = 0; matches && i < count; ++i) {
+        matches = strcmp(history_snapshot_get(&snap, i)->command, expected[i]) == 0;
+    }
+    history_snapshot_free(h, &snap);
+    return matches;
+}
+
+static bool test_history_append_past_limit(void) {
+    const char* filename = "./isocline_optimization_append_limit.log";
+    const char* lockname = "./isocline_optimization_append_limit.log.lock";
+    (void)remove(filename);
+    (void)remove(lockname);
+    char names[25][16];
+    for (int i = 0; i < 25; ++i) {
+        CHECK(snprintf(names[i], sizeof(names[i]), "cmd %d", i) > 0);
+    }
+    history_t* writer = history_new(&allocator);
+    history_t* reader = history_new(&allocator);
+    CHECK(writer != NULL && reader != NULL);
+    history_load_from(writer, filename, 16);
+    for (int i = 0; i < 16; ++i) {
+        CHECK(history_push(writer, names[i]));
+    }
+    history_load_from(reader, filename, 16);
+    const ino_t inode = history_file_inode(filename);
+
+    // At the limit, each new entry appends one record and does not replace the file.
+    for (int i = 16; i < 20; ++i) {
+        CHECK(history_push(writer, names[i]));
+        CHECK(history_file_inode(filename) == inode);
+        CHECK(history_file_records(filename) == (size_t)i + 1);
+    }
+    const char* appended[] = {names[19], names[18], names[17], names[16], names[15], names[14],
+                              names[13], names[12], names[11], names[10], names[9],  names[8],
+                              names[7],  names[6],  names[5],  names[4]};
+    CHECK(history_shows(writer, appended, 16));
+    CHECK(history_shows(reader, appended, 16));
+    CHECK(history_count(reader) == 16 && strcmp(history_get(reader, 15), names[4]) == 0);
+
+    // A repeated entry still rewrites the file without the earlier record.
+    CHECK(history_push(writer, names[10]));
+    const ino_t repeated_inode = history_file_inode(filename);
+    CHECK(repeated_inode != inode && history_file_records(filename) == 16);
+    const char* repeated[] = {names[10], names[19], names[18], names[17], names[16], names[15],
+                              names[14], names[13], names[12], names[11], names[9],  names[8],
+                              names[7],  names[6],  names[5],  names[4]};
+    CHECK(history_shows(reader, repeated, 16));
+    history_snapshot_t snap = {0};
+    CHECK(history_snapshot_refresh(reader, &snap, true));
+    CHECK(strcmp(history_entry_get_metadata(history_snapshot_get(&snap, 0), "frequency"), "2") ==
+          0);
+    history_snapshot_free(reader, &snap);
+
+    // When the old records pass a quarter of the limit, the next entry rewrites the file.
+    for (int i = 20; i < 24; ++i) {
+        CHECK(history_push(writer, names[i]));
+    }
+    CHECK(history_file_inode(filename) == repeated_inode && history_file_records(filename) == 20);
+    CHECK(history_push(writer, names[24]));
+    CHECK(history_file_inode(filename) != repeated_inode && history_file_records(filename) == 16);
+    const char* compacted[] = {names[24], names[23], names[22], names[21], names[20], names[10],
+                               names[19], names[18], names[17], names[16], names[15], names[14],
+                               names[13], names[12], names[11], names[9]};
+    CHECK(history_shows(reader, compacted, 16));
+    CHECK(history_shows(writer, compacted, 16));
+
+    history_free(reader);
+    history_free(writer);
+    CHECK(remove(filename) == 0);
+    CHECK(remove(lockname) == 0);
+    return true;
+}
+
+static bool test_history_shared_file_past_limit(void) {
+    const char* filename = "./isocline_optimization_shared_limit.log";
+    const char* lockname = "./isocline_optimization_shared_limit.log.lock";
+    (void)remove(filename);
+    (void)remove(lockname);
+    history_t* first = history_new(&allocator);
+    history_t* second = history_new(&allocator);
+    CHECK(first != NULL && second != NULL);
+    history_load_from(first, filename, 8);
+    history_load_from(second, filename, 8);
+
+    // Two shells take turns past the limit. Neither loses the entries of the other.
+    char names[2][12][16];
+    for (int round = 0; round < 12; ++round) {
+        CHECK(snprintf(names[0][round], sizeof(names[0][round]), "first %d", round) > 0);
+        CHECK(snprintf(names[1][round], sizeof(names[1][round]), "second %d", round) > 0);
+        CHECK(history_push(first, names[0][round]));
+        CHECK(history_push(second, names[1][round]));
+        CHECK(history_file_records(filename) <= 10);
+    }
+    const char* newest[] = {names[1][11], names[0][11], names[1][10], names[0][10],
+                            names[1][9],  names[0][9],  names[1][8],  names[0][8]};
+    CHECK(history_shows(first, newest, 8));
+    CHECK(history_shows(second, newest, 8));
+    history_t* late = history_new(&allocator);
+    CHECK(late != NULL);
+    history_load_from(late, filename, 8);
+    CHECK(history_shows(late, newest, 8));
+    history_free(late);
+
+    // A lower limit hides old entries, and the load removes them from the file.
+    history_load_from(second, filename, 2);
+    CHECK(history_file_records(filename) == 2);
+    history_load_from(second, filename, 8);
+    CHECK(history_shows(second, newest, 2));
+
+    // A disabled history neither shows nor changes the file.
+    history_load_from(second, filename, 0);
+    CHECK(history_count(second) == 0 && !history_push(second, "ignored"));
+    CHECK(history_file_records(filename) == 2);
+
+    history_free(first);
+    history_free(second);
+    CHECK(remove(filename) == 0);
+    CHECK(remove(lockname) == 0);
+    return true;
+}
+
 int main(void) {
     const struct {
         const char* name;
@@ -1368,6 +1516,8 @@ int main(void) {
         {"history_write_allocation_failures", test_history_write_allocation_failures},
         {"history_update_allocation_failures", test_history_update_allocation_failures},
         {"history_cache_invalidation", test_history_cache_invalidation},
+        {"history_append_past_limit", test_history_append_past_limit},
+        {"history_shared_file_past_limit", test_history_shared_file_past_limit},
         {"option_updates_survive_allocation_failure",
          test_option_updates_survive_allocation_failure},
         {"line_count_limits", test_line_count_limits},

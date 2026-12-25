@@ -29,12 +29,16 @@
 #ifndef CJSH_CORE_SRC_UTILS_HISTORY_FILE_UTILS_H
 #define CJSH_CORE_SRC_UTILS_HISTORY_FILE_UTILS_H
 
+#include <cstddef>
 #include <string>
 #include <vector>
 
 namespace history_file_utils {
 
 std::vector<std::string> parse_history_entries(const std::string& history_content);
+// The editor appends at the history limit, so the file can hold older records past the limit.
+// Return the index of the oldest entry that the limit keeps.
+size_t first_kept_history_entry(size_t entry_count);
 std::vector<std::string> read_history_entries(const std::string& history_path);
 
 }  // namespace history_file_utils

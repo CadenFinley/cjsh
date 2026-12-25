@@ -127,6 +127,9 @@ int history_command(const std::vector<std::string>& args) {
                     const auto& path = cjsh_filesystem::g_cjsh_history_path();
                     auto read_result = cjsh_filesystem::read_file_content(path.string(), true);
                     if (read_result.is_ok()) {
+                        // Drop the records past the limit, so that the offsets match the list.
+                        const size_t first_kept = history_file_utils::first_kept_history_entry(
+                            history_file_utils::parse_history_entries(read_result.value()).size());
                         std::istringstream stream(read_result.value());
                         std::vector<std::string> kept_lines;
                         std::vector<std::string> pending_comments;
@@ -151,7 +154,9 @@ int history_command(const std::vector<std::string>& args) {
                                 kept_lines.push_back(raw_line);
                                 continue;
                             }
-                            if (entry_index == static_cast<size_t>(offset)) {
+                            if (entry_index < first_kept) {
+                                pending_comments.clear();
+                            } else if (entry_index - first_kept == static_cast<size_t>(offset)) {
                                 pending_comments.clear();
                                 deleted = true;
                             } else {
@@ -188,7 +193,7 @@ int history_command(const std::vector<std::string>& args) {
             return 2;
         }
 
-        std::string content;
+        std::vector<std::string> entries;
         // --secure and --no-history must not expose the saved history file.
         if (config::history_enabled && completion_history::get_history_max_entries() > 0 &&
             !cjsh_filesystem::g_user_home_path().empty()) {
@@ -196,7 +201,11 @@ int history_command(const std::vector<std::string>& args) {
             const auto& path = cjsh_filesystem::g_cjsh_history_path();
             auto read_result = cjsh_filesystem::read_file_content(path.string(), true);
             if (read_result.is_ok()) {
-                content = std::move(read_result.value());
+                entries = history_file_utils::parse_history_entries(read_result.value());
+                const auto first_kept =
+                    history_file_utils::first_kept_history_entry(entries.size());
+                entries.erase(entries.begin(),
+                              entries.begin() + static_cast<std::ptrdiff_t>(first_kept));
             } else if (!config::history_persistence_enabled) {
                 return 1;
             } else if (cjsh_filesystem::file_exists(path)) {
@@ -204,8 +213,6 @@ int history_command(const std::vector<std::string>& args) {
                 return 1;
             }
         }
-
-        std::vector<std::string> entries = history_file_utils::parse_history_entries(content);
 
         int limit = static_cast<int>(entries.size());
         if (args.size() > 1) {

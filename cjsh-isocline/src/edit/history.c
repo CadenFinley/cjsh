@@ -90,6 +90,7 @@ struct history_store_s {
     bool has_file_status;
     bool needs_rewrite;
     size_t mutations_since_compact;
+    ssize_t file_records;  // Records in the file, including records past the limit.
 };
 
 struct history_s {
@@ -558,7 +559,12 @@ static void history_store_prune_to_max(history_t* h, history_store_t* store) {
                 (size_t)h->max_entries * sizeof(*store->entries));
     }
     store->count = h->max_entries;
-    store->needs_rewrite = true;
+}
+
+// Appends at the limit leave old records in the file. Readers skip them until a rewrite.
+static bool history_file_needs_compaction(const history_t* h, ssize_t file_records, ssize_t kept) {
+    const ssize_t limit = (h->max_entries < 0 ? kept : h->max_entries);
+    return file_records - kept > limit / 4;
 }
 
 static bool history_entries_same_identity(const history_entry_t* lhs, const history_entry_t* rhs) {
@@ -763,6 +769,7 @@ static bool history_store_clone(history_t* h, const history_store_t* src,
     dst->file_status = src->file_status;
     dst->has_file_status = src->has_file_status;
     dst->needs_rewrite = src->needs_rewrite;
+    dst->file_records = src->file_records;
     *dst_out = dst;
     return true;
 }
@@ -1391,10 +1398,15 @@ static bool history_push_with_metadata_unlocked(history_t* h, const char* entry,
         return false;
     }
 
-    // Use O_APPEND when adding one clean entry below the retention limit.
+    // Use O_APPEND to add one clean entry. At the limit, readers skip the oldest records, so
+    // a rewrite is necessary only when too many collect. A removed duplicate needs a rewrite:
+    // a reader that keeps duplicates cannot tell that the earlier record was removed.
+    const ssize_t kept_after_append =
+        (h->max_entries >= 0 && store->count >= h->max_entries) ? h->max_entries : store->count + 1;
     const bool can_try_append =
         !removed_duplicate && store->has_file_status && store->has_raw_slices &&
-        !store->needs_rewrite && (h->max_entries < 0 || store->count < h->max_entries) &&
+        !store->needs_rewrite &&
+        !history_file_needs_compaction(h, store->file_records + 1, kept_after_append) &&
         store->raw_buf != NULL && store->raw_len > 0 && store->raw_buf[store->raw_len - 1] == '\n';
     if (can_try_append) {
         char* record_buf = NULL;

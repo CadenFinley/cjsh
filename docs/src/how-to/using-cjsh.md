@@ -122,6 +122,10 @@ If a saved command contains an invalid escape, cjsh skips that command and reads
 Set `HISTFILE` to select a file when `CJSH_HISTORY_FILE` is unset.
 Set `HISTSIZE` to limit the number of entries. A value of zero disables history storage.
 Cjsh caps `HISTSIZE` at 5,000 and applies the limit before it loads interactive history.
+At the limit, cjsh appends each new entry and keeps the oldest records in the file. When these
+records exceed a quarter of the limit, cjsh rewrites the file without them. History commands and
+recall show only the newest entries up to the limit. If you raise the limit before the rewrite,
+the kept records appear again.
 
 The editor suppresses duplicate entries by default. Set `HISTCONTROL` to change which entries it records.
 `ignorespace` skips commands with a leading space. `ignoredups` suppresses duplicate entries.

@@ -67,6 +67,11 @@ std::vector<std::string> parse_history_entries(const std::string& history_conten
     return entries;
 }
 
+size_t first_kept_history_entry(size_t entry_count) {
+    const auto limit = static_cast<size_t>(completion_history::get_history_max_entries());
+    return entry_count > limit ? entry_count - limit : 0;
+}
+
 std::vector<std::string> read_history_entries(const std::string& history_path) {
     // --secure and --no-history must not expose the saved history file.
     if (!config::history_enabled || history_path.empty() ||
@@ -78,7 +83,10 @@ std::vector<std::string> read_history_entries(const std::string& history_path) {
         return {};
     }
 
-    return parse_history_entries(read_result.value());
+    auto entries = parse_history_entries(read_result.value());
+    const auto first_kept = static_cast<std::ptrdiff_t>(first_kept_history_entry(entries.size()));
+    entries.erase(entries.begin(), entries.begin() + first_kept);
+    return entries;
 }
 
 }  // namespace history_file_utils

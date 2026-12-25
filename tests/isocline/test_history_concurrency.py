@@ -79,11 +79,19 @@ class HistoryConcurrencyTests(unittest.TestCase):
     def test_startup_preserves_clean_history_and_trims_import(self):
         entries = [
             f"# timestamp=1700000000 frequency=1\necho item-{i}\n"
-            for i in range(6000)
+            for i in range(7000)
         ]
+        # Up to a quarter of the limit, records past the limit stay in the file.
+        self.path.write_text("".join(entries[-6250:]))
+        self.path.chmod(0o600)
+        status = self.path.stat()
+        self.assertEqual(self.start("load", 0).wait(timeout=10), 0)
+        self.assertEqual(self.path.stat().st_ino, status.st_ino)
+        self.assertEqual(self.path.read_text(), "".join(entries[-6250:]))
+
+        self.path.unlink()
         self.path.write_text("".join(entries))
         self.path.chmod(0o600)
-
         self.assertEqual(self.start("trim", 0).wait(timeout=10), 0)
         self.assertEqual(self.path.read_text(), "".join(entries[-5000:]))
         status = self.path.stat()
@@ -123,14 +131,15 @@ class HistoryConcurrencyTests(unittest.TestCase):
         self.assertIn("rewrite-0", by_command)
 
     def test_retention_and_concurrent_readers(self):
+        # Appends at the limit keep up to a quarter of the limit in older records.
         workers = [self.start(i, 100, maximum=37) for i in range(6)]
         while any(p.poll() is None for p in workers):
             if self.path.exists():
-                self.assertLessEqual(len(self.records()), 37)
+                self.assertLessEqual(len(self.records()), 37 + 37 // 4)
             time.sleep(.002)
         for p in workers:
             self.assertEqual(p.wait(timeout=20), 0)
-        self.assertEqual(len(self.records()), 37)
+        self.assertIn(len(self.records()), range(37, 37 + 37 // 4 + 1))
 
     def test_interrupted_writer_keeps_committed_records(self):
         self.assertEqual(self.start("seed", 20).wait(timeout=10), 0)
