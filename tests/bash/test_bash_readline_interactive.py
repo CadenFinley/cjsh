@@ -163,12 +163,19 @@ def run_interactive_suite(binary: str, home: Path) -> tuple[int, int]:
         "x='a   b'",
         "alias ll='echo LL'",
         "dump_line() {",
+        '  printf \'%s\' "$?" >"$HOME/status"',
         '  printf \'%s|%s\' "$READLINE_POINT" "$READLINE_LINE" >"$HOME/expanded"',
         "  READLINE_LINE='echo DUMPED'",
         "  READLINE_POINT=11",
         "}",
         "bind -m emacs -x '\"\\C-x\\C-d\": dump_line'",
         "bind -m emacs '\"\\ee\": shell-expand-line'",
+        "set_line() {",
+        '  READLINE_LINE=$(cat "$HOME/line"; printf x)',
+        "  READLINE_LINE=${READLINE_LINE%x}",
+        "  READLINE_POINT=${#READLINE_LINE}",
+        "}",
+        "bind -m emacs -x '\"\\C-x\\C-l\": set_line'",
     ]
     (home / ".cjshrc").write_text("\n".join(rc_lines) + "\n")
 
@@ -382,7 +389,51 @@ def run_interactive_suite(binary: str, home: Path) -> tuple[int, int]:
         )
         check_expand_line(b"echo $x tail\x01" + b"\x06" * 5, "6|echo a b tail", "shell-expand-line word")
 
-        # 19. Real-world fzf --bash integration (when fzf is available).
+        # 19. As in bash, an expansion error discards the line, sets $? to 1, and goes to
+        # stderr. $? is the status of the last command substitution. An unclosed quote loses
+        # its last character. set_line puts the line in the buffer without brace insertion.
+        session.run_command(b'exec 7>&2 2>"$HOME/err"')
+
+        def check_expand_text(line: str, expected: str, status: str | None, error: str, label: str) -> None:
+            nonlocal passed
+            (home / "line").write_text(line)
+            (home / "err").write_text("")
+            start = len(session.output)
+            send_keys_and_wait(b"\x18\x0c\x1be\x18\x04\r", b"DUMPED", label)
+            dumped = (home / "expanded").read_text()
+            got_status = (home / "status").read_text()
+            errors = (home / "err").read_text()
+            screen = normalize_terminal_output(bytes(session.output[start:]))
+            if (
+                dumped != expected
+                or (status is not None and got_status != status)
+                or (error and error not in errors)
+                or (not error and errors)
+                or (error and error.encode() in screen)
+            ):
+                raise AssertionError(
+                    f"{label}: expected {expected!r} status {status!r} error {error!r}, "
+                    f"got {dumped!r} status {got_status!r} error {errors!r}"
+                )
+            passed += 1
+
+        check_expand_text("echo $((1/0)) x", "0|", "1", "Division by zero", "shell-expand-line arithmetic error")
+        check_expand_text("echo ${zz?msg} x", "0|", "1", "zz: msg", "shell-expand-line ${name?word} error")
+        session.run_command(b"set -u")
+        check_expand_text("echo $zz x", "0|", "1", "zz: parameter not set", "shell-expand-line set -u error")
+        session.run_command(b"set +u")
+        check_expand_text(
+            "echo ${x", "0|", "1", "unterminated parameter expansion", "shell-expand-line unclosed expansion"
+        )
+        check_expand_text("echo $x $(exit 7)", "9|echo a b ", "7", "", "shell-expand-line substitution status")
+        check_expand_text('echo "a$x', "7|echo a$", None, "", "shell-expand-line unclosed quote")
+        check_expand_text('echo $"ab" x', "9|echo ab x", None, "", "shell-expand-line $\"...\"")
+        check_expand_text(
+            "echo !zzzq $x", "14|echo !zzzq a b", None, "", "shell-expand-line history error"
+        )
+        session.run_command(b"exec 2>&7 7>&-")
+
+        # 20. Real-world fzf --bash integration (when fzf is available).
         if shutil.which("fzf"):
             start = len(session.output)
             session.run_command(

@@ -2588,71 +2588,156 @@ ShellScriptInterpreter::BashCommandScope::~BashCommandScope() {
 
 namespace {
 
-// Return TEXT as the source of one word. Each character outside quotes and expansions
-// becomes literal. With TILDE_PREFIX, a ~ at the start stays a tilde prefix.
-std::string literal_word_source(std::string_view text, bool tilde_prefix) {
-    std::string word;
-    size_t pos = 0;
-    const auto append_literal = [&](size_t end) {
-        for (; pos < end; ++pos) {
-            const auto ch = static_cast<unsigned char>(text[pos]);
-            if (ch == '\n') {
-                word += "'\n'";
-            } else if (std::isalnum(ch) != 0 || ch >= 0x80 ||
-                       (ch == '~' && pos == 0 && tilde_prefix)) {
-                word += static_cast<char>(ch);
-            } else {
-                word += '\\';
-                word += static_cast<char>(ch);
+bool is_expansion_region(const syntax::Region& region, std::string_view text) {
+    switch (region.kind) {
+        case syntax::RegionKind::Parameter:
+        case syntax::RegionKind::CommandSubstitution:
+        case syntax::RegionKind::Backquote:
+        case syntax::RegionKind::ProcessSubstitution:
+            return true;
+        case syntax::RegionKind::Arithmetic:
+            // The (( )) command is literal text. Only $(( )) expands.
+            return text[region.span.begin] == '$';
+        default:
+            return false;
+    }
+}
+
+[[noreturn]] void throw_unclosed_expansion(const syntax::Region& region) {
+    switch (region.kind) {
+        case syntax::RegionKind::Parameter:
+            throw syntax::SyntaxError("unterminated parameter expansion: missing '}'",
+                                      region.span.begin);
+        case syntax::RegionKind::Backquote:
+            throw syntax::SyntaxError("unterminated backquote", region.span.begin);
+        default:
+            throw syntax::SyntaxError("unexpected end of file (expected ')')", region.span.begin);
+    }
+}
+
+// Return TEXT with the unclosed quote or escape at BEGIN closed as bash closes it in
+// shell-expand-line. Bash drops the last character of an unclosed '...' or "...".
+// After a literal $, it keeps the text, and the $ stays literal. A backslash at the
+// end escapes nothing and goes away.
+std::string close_unclosed_region(const std::string& text, const syntax::Region& region,
+                                  bool literal_dollar) {
+    const size_t begin = region.span.begin;
+    switch (region.kind) {
+        case syntax::RegionKind::Escape:
+            return text.substr(0, begin);
+        case syntax::RegionKind::SingleQuoted: {
+            std::string content = text.substr(begin + 1);
+            if (!content.empty()) {
+                content.pop_back();
             }
+            return text.substr(0, begin + 1) + content + "'";
         }
-    };
-    for (const auto& region : syntax::scan_words(text).regions) {
-        if (region.span.begin < pos) {
-            continue;
-        }
-        switch (region.kind) {
-            case syntax::RegionKind::Escape:
-            case syntax::RegionKind::SingleQuoted:
-            case syntax::RegionKind::DollarSingleQuoted:
-            case syntax::RegionKind::DoubleQuoted:
-            case syntax::RegionKind::Parameter:
-            case syntax::RegionKind::CommandSubstitution:
-            case syntax::RegionKind::Backquote:
-            case syntax::RegionKind::ProcessSubstitution:
-                break;
-            case syntax::RegionKind::Arithmetic:
-                // The (( )) command is literal text. Only $(( )) expands.
-                if (text[region.span.begin] != '$') {
-                    continue;
+        case syntax::RegionKind::DollarSingleQuoted:
+            // The $ becomes literal, and the next ' starts a plain single quote.
+            if (text.find('\'', begin + 2) == std::string::npos) {
+                return text.substr(0, begin) + "\\" + text.substr(begin) + "'";
+            }
+            return text.substr(0, begin) + "\\" + text.substr(begin);
+        default: {
+            std::string content = text.substr(begin + 1);
+            if (!literal_dollar && !content.empty()) {
+                content.pop_back();
+            }
+            const size_t last = content.find_last_not_of('\\');
+            const size_t backslashes = content.size() - (last == std::string::npos ? 0 : last + 1);
+            if (backslashes % 2 != 0) {
+                content.pop_back();
+            }
+            std::string closed =
+                literal_dollar ? text.substr(0, begin - 1) + "\\$" : text.substr(0, begin);
+            closed += '"' + content + '"';
+            // A construct that the quote cuts or leaves open is an error, as in bash.
+            for (const auto& inner : syntax::scan_words(closed).regions) {
+                if (inner.span.begin > closed.size() - content.size() - 2 && !inner.closed &&
+                    is_expansion_region(inner, closed)) {
+                    throw_unclosed_expansion(inner);
                 }
-                break;
-            case syntax::RegionKind::Comment:
-                // In one word, # is literal and the rest of the comment expands.
-                append_literal(region.span.begin + 1);
-                word += literal_word_source(text.substr(pos, region.span.end - pos), false);
-                pos = region.span.end;
+            }
+            return closed;
+        }
+    }
+}
+
+// Return the line as the source of one word, as bash reads it in shell-expand-line.
+// Each character outside quotes and expansions becomes literal. With TILDE_PREFIX, a ~
+// at the start stays a tilde prefix. Throw syntax::SyntaxError for an unclosed expansion.
+std::string literal_word_source(std::string text, bool tilde_prefix) {
+    for (;;) {
+        std::string word;
+        size_t pos = 0;
+        const auto append_literal = [&](size_t end) {
+            for (; pos < end; ++pos) {
+                const auto ch = static_cast<unsigned char>(text[pos]);
+                if (ch == '\n') {
+                    word += "'\n'";
+                } else if (std::isalnum(ch) != 0 || ch >= 0x80 ||
+                           (ch == '~' && pos == 0 && tilde_prefix)) {
+                    word += static_cast<char>(ch);
+                } else {
+                    word += '\\';
+                    word += static_cast<char>(ch);
+                }
+            }
+        };
+        std::optional<std::string> rewritten;
+        for (const auto& region : syntax::scan_words(text).regions) {
+            const size_t begin = region.span.begin;
+            if (begin < pos) {
                 continue;
-            default:
+            }
+            const bool expansion = is_expansion_region(region, text);
+            const bool quote = region.kind == syntax::RegionKind::Escape ||
+                               region.kind == syntax::RegionKind::SingleQuoted ||
+                               region.kind == syntax::RegionKind::DollarSingleQuoted ||
+                               region.kind == syntax::RegionKind::DoubleQuoted;
+            const bool literal_dollar = region.kind == syntax::RegionKind::DoubleQuoted &&
+                                        begin > pos && text[begin - 1] == '$';
+            if (!region.closed && expansion) {
+                throw_unclosed_expansion(region);
+            }
+            if (!region.closed && quote) {
+                rewritten = close_unclosed_region(text, region, literal_dollar);
+                break;
+            }
+            if (region.kind == syntax::RegionKind::Comment) {
+                // In one word, # is literal and the rest of the line expands.
+                append_literal(begin + 1);
+                return word + literal_word_source(text.substr(pos), false);
+            }
+            if (!expansion && !quote) {
                 // The inner regions of the other constructs still expand.
                 continue;
+            }
+            // As in bash, $"..." expands as "...".
+            append_literal(literal_dollar ? begin - 1 : begin);
+            word.append(text, begin, region.span.end - begin);
+            pos = region.span.end;
         }
-        append_literal(region.span.begin);
-        word.append(text.substr(region.span.begin, region.span.end - region.span.begin));
-        pos = region.span.end;
+        if (rewritten) {
+            text = std::move(*rewritten);
+            continue;
+        }
+        append_literal(text.size());
+        return word;
     }
-    append_literal(text.size());
-    return word;
 }
 
 }  // namespace
 
 std::optional<std::string> ShellScriptInterpreter::expand_line_as_word(std::string_view line) {
-    const std::string source = ": " + literal_word_source(line, true);
+    std::string source;
     syntax::List list;
     try {
+        source = ": " + literal_word_source(std::string(line), true);
         list = syntax::parse_program(source, syntax::current_grammar_rules());
-    } catch (const syntax::SyntaxError&) {
+    } catch (const syntax::SyntaxError& error) {
+        print_error({ErrorType::SYNTAX_ERROR, "", error.what(), {}});
+        set_last_status(1);
         return std::nullopt;
     }
     if (list.items.size() != 1 || list.items.front().and_or.pipelines.size() != 1 ||
@@ -2677,13 +2762,19 @@ std::optional<std::string> ShellScriptInterpreter::expand_line_as_word(std::stri
             }
         } noglob{shell->get_shell_option(ShellOption::Noglob)};
         shell->set_shell_option(ShellOption::Noglob, true);
+        pending_assignment_exit_status.reset();
         try {
             expand_word_fields(command.words[1], source, printf_command.args,
                                &printf_command.process_substitutions);
         } catch (const std::runtime_error& error) {
-            print_error({ErrorType::RUNTIME_ERROR, "shell-expand-line", error.what(), {}});
+            // Report the error as a command with this word reports it.
+            set_last_status(handle_runtime_exception(error));
             return std::nullopt;
         }
+    }
+    // As in bash, $? is the status of the last command substitution.
+    if (pending_assignment_exit_status) {
+        set_last_status(*std::exchange(pending_assignment_exit_status, std::nullopt));
     }
 
     std::vector<std::string> fields(printf_command.args.begin() + first_field,

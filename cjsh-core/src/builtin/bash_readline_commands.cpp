@@ -1119,18 +1119,17 @@ bool execute_shell_expand_line(Shell* shell) {
 
     const bool terminal_suspended = ic_suspend_readline_terminal();
     if (const Parser* parser = shell->get_parser()) {
+        // After a history expansion error, bash keeps the line and prints no error.
         const auto history = parser->perform_history_expansion(line);
-        if (history.has_error) {
-            print_error({ErrorType::RUNTIME_ERROR, "history-expansion", history.error_message, {}});
-        } else {
+        if (!history.has_error) {
             line = history.expanded_command;
         }
         // Bash expands aliases here even when expand_aliases is off.
         line = parser->expand_aliases(line, false);
     }
-    if (auto expanded = shell->get_interpreter()->expand_line_as_word(line)) {
-        line = std::move(*expanded);
-    }
+    // After an expansion error, bash discards the line.
+    auto expanded = shell->get_interpreter()->expand_line_as_word(line);
+    line = expanded ? std::move(*expanded) : std::string{};
     if (terminal_suspended) {
         (void)ic_resume_readline_terminal();
     }
