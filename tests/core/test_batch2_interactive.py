@@ -598,6 +598,22 @@ class InteractiveTests(unittest.TestCase):
                 start = session.run_command(b"echo alive")
                 session.wait_for_normalized(b"\nalive\n", start)
 
+    def test_ignoreeof_counts_only_consecutive_eofs(self):
+        session = self.session()
+        session.run_command(b"set -o ignoreeof; IGNOREEOF=1")
+        for _ in range(2):
+            start = len(session.output)
+            session.write(b"\x04")
+            session.wait_for(b"Use 'exit'", start)
+            session.run_command(b"true")
+        # Blank and comment lines run no command, so the count continues.
+        start = len(session.output)
+        session.write(b"\x04")
+        session.wait_for(b"Use 'exit'", start)
+        session.run_command(b"# comment")
+        session.write(b"\x04")
+        self.assertEqual(session.wait_for_exit(), 0)
+
     def test_no_config_keeps_history_enabled(self):
         session = self.session(history=True)
         session.run_command(b"echo persisted-without-config")
