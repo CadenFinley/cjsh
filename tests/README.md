@@ -258,7 +258,7 @@ For a custom build directory, configure with `-DCJSH_REQUIRE_CONFORMANCE=ON` to 
 The release workflow runs the external suites on macOS arm64. Debug and other packaging builds
 with optional conformance tests disable each suite whose checkout path is empty.
 `CJSH_CONFORMANCE_LOCALE` sets `LC_ALL` for the Oils runs (default `en_US.UTF-8`; use `C.UTF-8`
-where `en_US.UTF-8` is not installed). CI checks the existing macOS pass lists on macOS.
+where `en_US.UTF-8` is not installed). The macOS coverage job checks the macOS pass lists.
 Linux CI runs the same pinned suites and reports its own results for each dialect.
 
 A pass list is a ratchet. A case on the list must keep passing, and the list only grows.

@@ -37,38 +37,56 @@ case $CJSH_PATH in
 esac
 WORK_DIR=$(mktemp -d "${TMPDIR:-/tmp}/cjsh-script-flow.XXXXXX") || exit 1
 trap 'rm -rf "$WORK_DIR"' EXIT HUP INT TERM
-PASSED=0
-FAILED=0
+CASES=0
+# Cases run in parallel. Each token in the slots FIFO lets one case run.
+SLOTS=$(getconf _NPROCESSORS_ONLN 2>/dev/null) || SLOTS=4
+mkfifo "$WORK_DIR/slots" || exit 1
+exec 3<>"$WORK_DIR/slots"
+i=0
+while [ "$i" -lt "$SLOTS" ]; do
+    echo >&3
+    i=$((i + 1))
+done
+# Background jobs of a non-interactive shell ignore SIGINT and SIGQUIT.
+# The watchdog restores them because the SIGINT cases need the default action.
+# It also stops a case that hangs. perl exits with status 142 then.
+WATCHDOG='$SIG{INT} = $SIG{QUIT} = "DEFAULT"; alarm 10; exec @ARGV'
 
 # check DIALECT DESCRIPTION SCRIPT STATUS STDOUT [STDERR [FILES [C_STATUS]]]
 # An empty STDERR requires empty stderr. '*' accepts any stderr. Otherwise stderr
 # must contain STDERR.
 # FILES, when given, is the sorted list of new files in the work directory.
 check() {
+    CASES=$((CASES + 1))
+    # The offset keeps the result files in case order when the shell sorts them.
+    job="$WORK_DIR/$((CASES + 10000))"
+    read -r _ <&3
+    { run_check "$@"; echo >&3; } >"$job.out" 2>&1 &
+}
+
+run_check() {
     dialect=$1 description=$2 script=$3 expected_status=$4 expected_output=$5
     expected_error=${6:-} expected_files=${7:-}
     expected_c_status=${8:-$expected_status}
+    # Each mode gets a new work directory.
+    mkdir -p "$job/c/.home" "$job/file/.home" "$job/stdin/.home"
+    printf '%s\n' "$script" >"$job/script"
     for mode in c file stdin; do
-        dir="$WORK_DIR/case"
-        rm -rf "$dir"
-        mkdir -p "$dir/.home"
-        printf '%s\n' "$script" >"$WORK_DIR/script"
+        dir="$job/$mode"
         set -- --no-source
         [ "$dialect" = posix ] && set -- "$@" --posix
-        # a watchdog ends a case that hangs. perl exits with status 142 then.
         case $mode in
-            c) output=$(cd "$dir" && HOME="$dir/.home" perl -e 'alarm 10; exec @ARGV' \
-                   "$CJSH_PATH" "$@" -c "$script" 2>"$WORK_DIR/stderr" </dev/null) ;;
-            file) output=$(cd "$dir" && HOME="$dir/.home" perl -e 'alarm 10; exec @ARGV' \
-                   "$CJSH_PATH" "$@" "$WORK_DIR/script" 2>"$WORK_DIR/stderr" </dev/null) ;;
-            stdin) output=$(cd "$dir" && HOME="$dir/.home" perl -e 'alarm 10; exec @ARGV' \
-                   "$CJSH_PATH" "$@" 2>"$WORK_DIR/stderr" <"$WORK_DIR/script") ;;
+            c) output=$(cd "$dir" && HOME="$dir/.home" perl -e "$WATCHDOG" \
+                   "$CJSH_PATH" "$@" -c "$script" 2>"$job/stderr" </dev/null 3>&-) ;;
+            file) output=$(cd "$dir" && HOME="$dir/.home" perl -e "$WATCHDOG" \
+                   "$CJSH_PATH" "$@" "$job/script" 2>"$job/stderr" </dev/null 3>&-) ;;
+            stdin) output=$(cd "$dir" && HOME="$dir/.home" perl -e "$WATCHDOG" \
+                   "$CJSH_PATH" "$@" 2>"$job/stderr" <"$job/script" 3>&-) ;;
         esac
         status=$?
         mode_status=$expected_status
         [ "$mode" = c ] && mode_status=$expected_c_status
-        diagnostic=$(cat "$WORK_DIR/stderr")
-        files=$(cd "$dir" && ls | tr '\n' ' ')
+        diagnostic=$(cat "$job/stderr")
         ok=true
         [ "$status" -eq "$mode_status" ] || ok=false
         [ "$output" = "$expected_output" ] || ok=false
@@ -82,14 +100,16 @@ check() {
                 *) ok=false ;;
             esac
         fi
+        files=
+        if [ -n "$expected_files" ] || ! $ok; then
+            files=$(cd "$dir" && ls | tr '\n' ' ')
+        fi
         if [ -n "$expected_files" ] && [ "$files" != "$expected_files" ]; then
             ok=false
         fi
         if $ok; then
-            PASSED=$((PASSED + 1))
             printf 'PASS: %s %s: %s\n' "$dialect" "$mode" "$description"
         else
-            FAILED=$((FAILED + 1))
             printf 'FAIL: %s %s: %s (status %s, expected %s)\n' "$dialect" "$mode" \
                 "$description" "$status" "$mode_status"
             printf 'Expected stdout: <%s>\nActual stdout: <%s>\nStderr: <%s>\nFiles: <%s>\n' \
@@ -387,5 +407,16 @@ after'
         'f() { kill -INT $$; echo in-f; }; f; echo after' 130 ''
 done
 
+wait
+exec 3>&-
+cat "$WORK_DIR"/*.out >"$WORK_DIR/results"
+cat "$WORK_DIR/results"
+PASSED=$(grep -c '^PASS: ' "$WORK_DIR/results")
+FAILED=$(grep -c '^FAIL: ' "$WORK_DIR/results")
 printf 'Passed: %s\nFailed: %s\n' "$PASSED" "$FAILED"
+# A case that ends without a result line must not go unnoticed.
+[ "$((PASSED + FAILED))" -eq "$((CASES * 3))" ] || {
+    printf 'FAIL: expected %s results\n' "$((CASES * 3))"
+    exit 1
+}
 [ "$FAILED" -eq 0 ]
