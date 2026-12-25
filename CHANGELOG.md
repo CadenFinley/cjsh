@@ -67,6 +67,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Evaluate `$((name + 1))` and other one-operator expressions of names and decimal numbers without the full arithmetic parser.
 - Run a single `name=value` assignment, and expand a word that is only `$name` or `"$name"`, without the general expansion path.
 - Pause `cjshopt prompt-refresh` while the terminal reports that cjsh does not have focus. In tmux, set `focus-events on` so that only the active pane refreshes.
+- Copy only the selected elements for `${name[@]:offset:length}` and `${@:offset:length}`. A slice of one element from a 100,000-element array took about 40M instructions and now takes about 3,400.
 
 ### Fixed
 
