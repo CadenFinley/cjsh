@@ -114,6 +114,8 @@ endforeach()
 
 # Regressions exercise loop termination as well as status propagation.
 set_tests_properties(shell.test_control_flow_status PROPERTIES TIMEOUT 120)
+# This suite runs its cases in parallel, one per online CPU.
+set_tests_properties(shell.test_script_control_flow PROPERTIES PROCESSORS 4)
 # Normally about 35 seconds; each cjsh in it also has a 120-second watchdog.
 set_tests_properties(shell.test_tree_execution PROPERTIES TIMEOUT 600)
 
@@ -572,14 +574,14 @@ if(Python3_Interpreter_FOUND)
     # Values are approximate CI seconds. Local cost data takes priority.
     foreach(_slow_test IN ITEMS
             build_system_configuration_tests:380
-            shell.test_script_control_flow:265
             completion_tests:70
             agent_mode_interactive_tests:60
             completion_round_trip_tests:55
             isocline_input_scrollbar_tests:45
             completion_latency_tests:42
             execution_jobs_signals_tests:41
-            terminal_recovery_tests:40)
+            terminal_recovery_tests:40
+            shell.test_script_control_flow:30)
         string(REPLACE ":" ";" _slow_test "${_slow_test}")
         list(GET _slow_test 0 _slow_name)
         list(GET _slow_test 1 _slow_cost)
