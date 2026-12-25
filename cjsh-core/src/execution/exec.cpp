@@ -1159,6 +1159,7 @@ void cleanup_process_substitutions(ProcessSubstitutionResources& resources,
     // The reader of a >( ) pipe sees the end of its input when the last writer closes it.
     resources.close_descriptors();
     std::vector<pid_t> child_pids;
+    child_pids.reserve(resources.children.size());
     for (const auto& child : resources.children) {
         child_pids.push_back(child.pid);
     }
