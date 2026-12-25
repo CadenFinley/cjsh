@@ -227,9 +227,6 @@ else
     fail "Exit status not preserved"
 fi
 
-log_test "Resource cleanup on exit"
-pass  # Assume cleanup works if no obvious leaks
-
 log_test "Login shell vs subshell environment"
 login_shlvl=$("$SHELL_TO_TEST" --login -c "echo \$SHLVL" 2>/dev/null)
 subshell_shlvl=$("$SHELL_TO_TEST" --login -c "($SHELL_TO_TEST -c 'echo \$SHLVL')" 2>/dev/null)
