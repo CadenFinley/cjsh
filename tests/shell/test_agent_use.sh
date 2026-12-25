@@ -185,8 +185,14 @@ class AgentUse(unittest.TestCase):
                                 self.assertLess(time.monotonic() - start, delay / 5, f"PID {pid} survived")
                                 time.sleep(.01)
                         else:
-                            with self.assertRaises(ProcessLookupError, msg=f"PID {pid} survived"):
-                                os.kill(pid, 0)
+                            # A killed process can also stay visible for a moment on macOS.
+                            while True:
+                                try:
+                                    os.kill(pid, 0)
+                                except ProcessLookupError:
+                                    break
+                                self.assertLess(time.monotonic() - start, delay / 5, f"PID {pid} survived")
+                                time.sleep(.01)
 
     def test_substitution_sigint_delivery(self):
         for target_group in (False, True):

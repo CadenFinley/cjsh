@@ -450,7 +450,7 @@ sleep 2
 EOF
 chmod +x "$test_hup_script"
 
-"$SHELL_TO_TEST" -c "$test_hup_script /tmp/hup_caught_$$ /tmp/hup_ready_$$ & echo \$! > /tmp/child_pid_$$; sleep 1" &
+"$SHELL_TO_TEST" -c "$test_hup_script /tmp/hup_caught_$$ /tmp/hup_ready_$$ & echo \$! > /tmp/child_pid_$$; sleep 5" &
 shell_pid=$!
 ready_attempt=0
 while [ ! -f "/tmp/hup_ready_$$" ] && [ "$ready_attempt" -lt 100 ]; do
