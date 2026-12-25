@@ -910,8 +910,9 @@ pid_t SignalHandler::fork_substitution_member(bool background) {
     }
     const pid_t pid = fork();
     const int fork_error = errno;
-    if (pid != 0 && setpgid(0, original_group) < 0) {
-        // The original group vanished while its shell was exiting.
+    if (pid != 0 && setpgid(0, original_group) < 0 && exec_utils::is_capture_child()) {
+        // The original group vanished while its shell was exiting, so nothing reads the capture.
+        // A process substitution of "exec" outlives its shell, and continues in its own group.
         (void)kill(-substitution_owner, SIGKILL);
         _exit(128 + SIGHUP);
     }
