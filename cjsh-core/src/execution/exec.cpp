@@ -550,12 +550,35 @@ bool prints_job_notices() {
     return config::interactive_mode || config::force_interactive;
 }
 
+struct RunningSubstitution {
+    pid_t pid{-1};
+    bool is_input{false};  // true for <( ), false for >( )
+    bool is_argument{false};
+    int descriptor{-1};  // the end of the pipe that the command uses, or -1 with a FIFO
+    std::string fifo_path;
+    int readiness_read_fd{-1};
+};
+
 struct ProcessSubstitutionResources {
     std::string directory_path;
-    std::vector<std::string> fifo_paths;
-    std::vector<pid_t> child_pids;
-    std::vector<bool> inputs;  // true for <( ), false for >( )
-    std::vector<int> readiness_read_fds;
+    std::vector<RunningSubstitution> children;
+
+    // Only the command itself may inherit the descriptors of its arguments.
+    void pass_argument_descriptors() const {
+        for (const auto& child : children) {
+            if (child.is_argument && child.descriptor >= 0) {
+                (void)fcntl(child.descriptor, F_SETFD, 0);
+            }
+        }
+    }
+
+    void close_descriptors(bool keep_arguments = false) {
+        for (auto& child : children) {
+            if (!keep_arguments || !child.is_argument) {
+                cjsh_filesystem::safe_close(std::exchange(child.descriptor, -1));
+            }
+        }
+    }
 };
 
 bool open_pipeline_pipe(std::array<int, 2>& ends) {
@@ -841,9 +864,30 @@ bool strip_temporary_env_assignments(
 
 using cjsh_env::TemporaryEnvAssignmentScope;
 
-// replace process-substitution syntax with private FIFO paths and launch producers
+// Connect a substitution by a pipe, and give the command its /dev/fd path. macOS can lose the
+// end-of-file of a FIFO, and the reader then waits forever. A >( ) argument keeps a FIFO: a
+// background process of the command would hold the pipe open. The cleanup handles its end-of-file.
+bool substitution_uses_pipe(const ProcessSubstitution& substitution) {
+    return (substitution.spelling.front() == '<' ||
+            substitution.destination == ProcessSubstitutionDestination::Redirection) &&
+           access("/dev/fd", X_OK) == 0;
+}
+
+// Keep the descriptor away from the numbers that scripts use.
+int move_to_high_descriptor(int fd) {
+    int moved = fcntl(fd, F_DUPFD_CLOEXEC, 63);
+    if (moved < 0) {
+        moved = fcntl(fd, F_DUPFD_CLOEXEC, 10);
+    }
+    const int saved_errno = errno;
+    cjsh_filesystem::safe_close(fd);
+    errno = saved_errno;
+    return moved;
+}
+
+// replace process-substitution syntax with /dev/fd or private FIFO paths and launch producers
 // or consumers in forked shell contexts. update argv and redirection records alike;
-// callers must retain these resources until the command no longer needs the FIFOs.
+// callers must retain these resources until the command no longer needs the paths.
 ProcessSubstitutionResources setup_process_substitutions(
     Command& cmd, const PipelineDescriptors* pipeline_descriptors = nullptr) {
     ProcessSubstitutionResources resources;
@@ -853,29 +897,56 @@ ProcessSubstitutionResources setup_process_substitutions(
     }
 
     try {
-        resources.directory_path = create_process_substitution_directory();
-        resources.fifo_paths.reserve(cmd.process_substitutions.size());
-        resources.child_pids.reserve(cmd.process_substitutions.size());
-        resources.readiness_read_fds.reserve(cmd.process_substitutions.size());
+        std::vector<std::string> paths;
+        resources.children.reserve(cmd.process_substitutions.size());
         for (size_t i = 0; i < cmd.process_substitutions.size(); ++i) {
             const auto& substitution = cmd.process_substitutions[i];
             const std::string& proc_sub = substitution.spelling;
-            const bool is_input = proc_sub.front() == '<';
-            std::string fifo_path = resources.directory_path + "/fifo_" + std::to_string(i);
-            if (mkfifo(fifo_path.c_str(), 0600) == -1) {
-                throw std::runtime_error("cjsh: failed to create FIFO for process substitution '" +
-                                         proc_sub + "': " + std::string(strerror(errno)));
-            }
+            RunningSubstitution running;
+            running.is_input = proc_sub.front() == '<';
+            running.is_argument =
+                substitution.destination == ProcessSubstitutionDestination::Argument;
 
+            int child_descriptor = -1;
             int readiness_pipe[2]{-1, -1};
-            if (!is_input) {
-                auto pipe_result = cjsh_filesystem::create_pipe_cloexec(readiness_pipe);
+            if (substitution_uses_pipe(substitution)) {
+                int ends[2]{-1, -1};
+                auto pipe_result = cjsh_filesystem::create_pipe_cloexec(ends);
                 if (pipe_result.is_error()) {
-                    (void)unlink(fifo_path.c_str());
                     throw std::runtime_error(
-                        "cjsh: failed to create process-substitution readiness pipe: " +
-                        pipe_result.error());
+                        "cjsh: failed to create pipe for process substitution '" + proc_sub +
+                        "': " + pipe_result.error());
                 }
+                child_descriptor = ends[running.is_input ? 1 : 0];
+                running.descriptor = move_to_high_descriptor(ends[running.is_input ? 0 : 1]);
+                if (running.descriptor < 0) {
+                    const int move_error = errno;
+                    cjsh_filesystem::safe_close(child_descriptor);
+                    throw std::runtime_error(
+                        "cjsh: failed to create pipe for process substitution '" + proc_sub +
+                        "': " + std::string(strerror(move_error)));
+                }
+                paths.push_back("/dev/fd/" + std::to_string(running.descriptor));
+            } else {
+                if (resources.directory_path.empty()) {
+                    resources.directory_path = create_process_substitution_directory();
+                }
+                running.fifo_path = resources.directory_path + "/fifo_" + std::to_string(i);
+                if (mkfifo(running.fifo_path.c_str(), 0600) == -1) {
+                    throw std::runtime_error(
+                        "cjsh: failed to create FIFO for process substitution '" + proc_sub +
+                        "': " + std::string(strerror(errno)));
+                }
+                if (!running.is_input) {
+                    auto pipe_result = cjsh_filesystem::create_pipe_cloexec(readiness_pipe);
+                    if (pipe_result.is_error()) {
+                        (void)unlink(running.fifo_path.c_str());
+                        throw std::runtime_error(
+                            "cjsh: failed to create process-substitution readiness pipe: " +
+                            pipe_result.error());
+                    }
+                }
+                paths.push_back(running.fifo_path);
             }
 
             pid_t pid = fork_command_child();
@@ -883,7 +954,11 @@ ProcessSubstitutionResources setup_process_substitutions(
                 const int fork_error = errno;
                 cjsh_filesystem::safe_close(readiness_pipe[0]);
                 cjsh_filesystem::safe_close(readiness_pipe[1]);
-                (void)unlink(fifo_path.c_str());
+                cjsh_filesystem::safe_close(child_descriptor);
+                cjsh_filesystem::safe_close(running.descriptor);
+                if (!running.fifo_path.empty()) {
+                    (void)unlink(running.fifo_path.c_str());
+                }
                 throw std::runtime_error("cjsh: failed to fork for process substitution '" +
                                          proc_sub + "': " + std::string(strerror(fork_error)));
             }
@@ -895,43 +970,32 @@ ProcessSubstitutionResources setup_process_substitutions(
                     cjsh_filesystem::safe_close(pipeline_descriptors->launch_barrier[1]);
                     close_output_pty(pipeline_descriptors->output_pty);
                 }
-                for (const int fd : resources.readiness_read_fds) {
-                    cjsh_filesystem::safe_close(fd);
+                resources.close_descriptors();
+                for (const auto& sibling : resources.children) {
+                    cjsh_filesystem::safe_close(sibling.readiness_read_fd);
                 }
+                cjsh_filesystem::safe_close(running.descriptor);
                 cjsh_filesystem::safe_close(readiness_pipe[0]);
                 reset_child_signals();
                 auto exit_with_error = [&](ErrorType type, const std::string& message) {
                     child_exit_with_error(type, proc_sub, message);
                 };
 
-                if (is_input) {
-                    auto fifo_result = cjsh_filesystem::safe_open(fifo_path, O_WRONLY);
+                if (child_descriptor < 0) {
+                    auto fifo_result = cjsh_filesystem::safe_open(
+                        running.fifo_path, running.is_input ? O_WRONLY : O_RDONLY);
                     if (fifo_result.is_error()) {
-                        exit_with_error(
-                            ErrorType::FILE_NOT_FOUND,
-                            "open: failed to open FIFO for writing: " + fifo_result.error());
+                        exit_with_error(ErrorType::FILE_NOT_FOUND,
+                                        "open: failed to open FIFO: " + fifo_result.error());
                     }
-
-                    auto dup_result = cjsh_filesystem::move_fd(fifo_result.value(), STDOUT_FILENO);
-                    if (dup_result.is_error()) {
-                        exit_with_error(
-                            ErrorType::RUNTIME_ERROR,
-                            "dup2: failed to duplicate stdout descriptor: " + dup_result.error());
-                    }
-                } else {
-                    auto fifo_result = cjsh_filesystem::safe_open(fifo_path, O_RDONLY);
-                    if (fifo_result.is_error()) {
-                        exit_with_error(
-                            ErrorType::FILE_NOT_FOUND,
-                            "open: failed to open FIFO for reading: " + fifo_result.error());
-                    }
-
-                    auto dup_result = cjsh_filesystem::move_fd(fifo_result.value(), STDIN_FILENO);
-                    if (dup_result.is_error()) {
-                        exit_with_error(
-                            ErrorType::RUNTIME_ERROR,
-                            "dup2: failed to duplicate stdin descriptor: " + dup_result.error());
-                    }
+                    child_descriptor = fifo_result.value();
+                }
+                auto dup_result = cjsh_filesystem::move_fd(
+                    child_descriptor, running.is_input ? STDOUT_FILENO : STDIN_FILENO);
+                if (dup_result.is_error()) {
+                    exit_with_error(
+                        ErrorType::RUNTIME_ERROR,
+                        "dup2: failed to connect process substitution: " + dup_result.error());
                 }
 
                 if (readiness_pipe[1] >= 0) {
@@ -951,10 +1015,10 @@ ProcessSubstitutionResources setup_process_substitutions(
             }
 
             cjsh_filesystem::safe_close(readiness_pipe[1]);
-            resources.child_pids.push_back(pid);
-            resources.fifo_paths.push_back(fifo_path);
-            resources.inputs.push_back(is_input);
-            resources.readiness_read_fds.push_back(readiness_pipe[0]);
+            cjsh_filesystem::safe_close(child_descriptor);
+            running.pid = pid;
+            running.readiness_read_fd = readiness_pipe[0];
+            resources.children.push_back(std::move(running));
         }
         // Replace each field from right to left to preserve its original byte offsets.
         std::vector<size_t> order;
@@ -975,7 +1039,7 @@ ProcessSubstitutionResources setup_process_substitutions(
                 field.compare(slot.byte_offset, slot.spelling.size(), slot.spelling) != 0) {
                 throw std::runtime_error("cjsh: invalid process substitution destination");
             }
-            field.replace(slot.byte_offset, slot.spelling.size(), resources.fifo_paths[i]);
+            field.replace(slot.byte_offset, slot.spelling.size(), paths[i]);
         }
     } catch (...) {
         // roll back helpers already launched before propagating a partial setup
@@ -1092,8 +1156,12 @@ bool open_unused_output_substitution_fifo(const std::string& path, int readiness
 
 void cleanup_process_substitutions(ProcessSubstitutionResources& resources,
                                    bool terminate_children) {
-    if (resources.directory_path.empty()) {
-        return;
+    // The reader of a >( ) pipe sees the end of its input when the last writer closes it.
+    resources.close_descriptors();
+    std::vector<pid_t> child_pids;
+    child_pids.reserve(resources.children.size());
+    for (const auto& child : resources.children) {
+        child_pids.push_back(child.pid);
     }
     bool cancelled = false;
     const auto cancel_if_pending = [&] {
@@ -1101,39 +1169,39 @@ void cleanup_process_substitutions(ProcessSubstitutionResources& resources,
             const int pending = SignalHandler::pending_exit_signal();
             const int signum = pending ? pending : SignalHandler::termination_signal();
             if (signum == SIGHUP || signum == SIGTERM) {
-                signal_substitutions(resources.child_pids, signum);
+                signal_substitutions(child_pids, signum);
                 cancelled = true;
             }
         }
         return cancelled;
     };
 
-    for (size_t i = 0; i < resources.child_pids.size() && !cancel_if_pending(); ++i) {
-        // A peer may never have opened the FIFO. Release the writer or supply EOF to the reader.
-        if (!terminate_children && !resources.inputs[i]) {
-            const int readiness_fd = resources.readiness_read_fds[i];
-            if (open_unused_output_substitution_fifo(resources.fifo_paths[i], readiness_fd)) {
-                continue;
-            }
+    for (const auto& child : resources.children) {
+        if (cancel_if_pending()) {
+            break;
         }
-        stop_substitution_child(resources.child_pids[i]);
+        // A peer may never have opened the FIFO. Release the writer or supply EOF to the reader.
+        if (!terminate_children && !child.is_input &&
+            (child.fifo_path.empty() ||
+             open_unused_output_substitution_fifo(child.fifo_path, child.readiness_read_fd))) {
+            continue;
+        }
+        stop_substitution_child(child.pid);
     }
 
     SignalMask mask({SIGCHLD, SIGHUP, SIGTERM});
-    for (size_t i = 0; i < resources.child_pids.size(); ++i) {
-        const pid_t pid = resources.child_pids[i];
+    for (const auto& child : resources.children) {
         int status = 0;
-        while (pid > 0) {
+        while (child.pid > 0) {
             (void)cancel_if_pending();
-            const pid_t waited = waitpid(pid, &status, WNOHANG);
-            if (waited == pid || (waited < 0 && errno != EINTR)) {
+            const pid_t waited = waitpid(child.pid, &status, WNOHANG);
+            if (waited == child.pid || (waited < 0 && errno != EINTR)) {
                 break;
             }
             // macOS can lose the end-of-file of a FIFO, and the consumer then blocks in
             // read forever. Each open and close of the write end supplies it again.
-            if (!resources.inputs[i]) {
-                const int fd =
-                    open(resources.fifo_paths[i].c_str(), O_WRONLY | O_NONBLOCK | O_CLOEXEC);
+            if (!child.is_input && !child.fifo_path.empty()) {
+                const int fd = open(child.fifo_path.c_str(), O_WRONLY | O_NONBLOCK | O_CLOEXEC);
                 if (fd >= 0) {
                     (void)close(fd);
                 }
@@ -1143,21 +1211,34 @@ void cleanup_process_substitutions(ProcessSubstitutionResources& resources,
         }
     }
 
-    for (const std::string& path : resources.fifo_paths) {
-        (void)unlink(path.c_str());
+    for (const auto& child : resources.children) {
+        if (!child.fifo_path.empty()) {
+            (void)unlink(child.fifo_path.c_str());
+        }
+        cjsh_filesystem::safe_close(child.readiness_read_fd);
     }
-    for (const int fd : resources.readiness_read_fds) {
-        cjsh_filesystem::safe_close(fd);
-    }
+    resources.children.clear();
     if (!resources.directory_path.empty()) {
         (void)rmdir(resources.directory_path.c_str());
+        resources.directory_path.clear();
     }
+}
 
-    resources.child_pids.clear();
-    resources.inputs.clear();
-    resources.readiness_read_fds.clear();
-    resources.fifo_paths.clear();
-    resources.directory_path.clear();
+// Descriptors that stay open after "exec" keep their substitutions running, as in bash.
+void detach_redirected_substitutions(ProcessSubstitutionResources& resources) {
+    auto& children = resources.children;
+    for (const auto& child : children) {
+        if (!child.is_argument) {
+            cjsh_filesystem::safe_close(child.descriptor);
+            cjsh_filesystem::safe_close(child.readiness_read_fd);
+            if (!child.fifo_path.empty()) {
+                (void)unlink(child.fifo_path.c_str());
+            }
+        }
+    }
+    children.erase(std::remove_if(children.begin(), children.end(),
+                                  [](const auto& child) { return !child.is_argument; }),
+                   children.end());
 }
 
 // apply operations left to right, including repeated targets and descriptor closes.
@@ -2230,6 +2311,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
             prepare_single_command_child(monitor_mode, launch_barrier, output_pty, command_name);
 
             apply_child_redirections(cmd);
+            proc_resources.pass_argument_descriptors();
 
             if (path_override.has_value() && cached_exec_path.empty()) {
                 report_exec_failure(cmd.args, ENOENT);
@@ -2240,6 +2322,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
         }
 
         cjsh_filesystem::safe_close(launch_barrier[0]);
+        proc_resources.close_descriptors();
 
         if (!monitor_mode) {
             ForegroundWait foreground_wait;
@@ -2460,13 +2543,18 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
             Command cmd = commands[i];
             ActiveLineScope stage_line(cmd.source_line > 0 ? cmd.source_line
                                                            : ActiveLineScope::current_line());
+            ProcessSubstitutionResources* substitutions = nullptr;
             if (!cmd.process_substitutions.empty()) {
                 stage_substitutions.push_back(
                     setup_process_substitutions(cmd, &pipeline_descriptors));
+                substitutions = &stage_substitutions.back();
                 cmd.process_substitutions.clear();
             }
 
             if (run_lastpipe_in_shell && i + 1 == commands.size()) {
+                if (substitutions != nullptr) {
+                    substitutions->pass_argument_descriptors();
+                }
                 lastpipe_stdin_fd = std::exchange(pipes[i - 1][0], -1);
                 lastpipe_command = std::move(cmd);
                 break;
@@ -2494,7 +2582,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
 #if defined(__APPLE__) || defined(__linux__)
             if (!monitor_mode && !shell_is_interactive && !commands.back().background &&
                 !output_pty.has_value() && !cmd.prepare_in_child && !cmd.tree_action &&
-                !cmd.args.empty() && cmd.assignment_word_count == 0 &&
+                !cmd.args.empty() && cmd.assignment_word_count == 0 && substitutions == nullptr &&
                 !SignalHandler::in_substitution()) {
                 ShellScriptInterpreter* interpreter = shell ? shell->get_interpreter() : nullptr;
                 const bool is_function =
@@ -2570,6 +2658,9 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                 // seeing EOF even after the actual producing stage exits. close them
                 // before the redirections, which may reuse the same descriptor numbers.
                 pipeline_descriptors.close_pipes();
+                if (substitutions != nullptr) {
+                    substitutions->pass_argument_descriptors();
+                }
 
                 try {
                     if (cmd.prepare_in_child || cmd.tree_action) {
@@ -2681,6 +2772,9 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
 
             pids.push_back(pid);
             stage_pids[i] = pid;
+            if (substitutions != nullptr) {
+                substitutions->close_descriptors();
+            }
         }
 
         pipeline_descriptors.close_pipes();
@@ -3043,6 +3137,9 @@ int Exec::run_with_command_redirections(Command& cmd, const std::function<int()>
             }
         }
         close_backups();
+        if (persist_fd_changes && !terminate_process_subs) {
+            detach_redirected_substitutions(proc_resources);
+        }
         cleanup_process_substitutions(proc_resources, terminate_process_subs);
     };
 
@@ -3063,6 +3160,8 @@ int Exec::run_with_command_redirections(Command& cmd, const std::function<int()>
             set_error(redirection_error);
             return EXIT_FAILURE;  // a failed redirection is status 1, as in bash
         }
+        proc_resources.close_descriptors(true);
+        proc_resources.pass_argument_descriptors();
 
         int exit_code = action();
         if (action_invoked) {
