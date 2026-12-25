@@ -685,7 +685,7 @@ static void edit_insert_char(ic_env_t* env, editor_t* eb, char c) {
     }
     edit_auto_brace(env, eb, c);
     if (c == '\n') {
-        editor_auto_indent(eb, "{", "}");  // todo: custom auto indent tokens?
+        editor_auto_indent(eb, "{", "}");
     }
     edit_refresh_hint(env, eb);
 }
