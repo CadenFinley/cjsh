@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -70,6 +71,16 @@ INCLUDED_SOURCES = {
     "cjsh-isocline/src/terminal/bbcode_colors.c": "cjsh-isocline/src/terminal/bbcode.c",
     "cjsh-isocline/src/terminal/term_color.c": "cjsh-isocline/src/terminal/term.c",
 }
+INCLUDE = re.compile(r"^[ \t]*#[ \t]*(?:include|include_next|import)\b[ \t]*(.?)(.*)$", re.MULTILINE)
+HAS_INCLUDE = re.compile(r"__has_include(?:_next)?\s*\(\s*[\"<]([^\">]+)[\">]")
+SEARCH_FLAGS = ("-iquote", "-isystem", "-idirafter", "-I")
+FORCED_FLAGS = ("-include", "-imacros")
+CONFIG_NAMES = (".clang-format", "_clang-format")
+# These variables change how the tools find headers and SDKs.
+TOOL_ENVIRONMENT = (
+    "CPATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "OBJC_INCLUDE_PATH",
+    "SDKROOT", "DEVELOPER_DIR", "MACOSX_DEPLOYMENT_TARGET",
+)
 # A deferral marker records a defect that the change did not correct.
 DEFERRAL = re.compile(r"\b(?i:todo|fixme|shortcut|ponytail)\s*:|\b(?:TODO|FIXME)\b")
 
@@ -205,6 +216,153 @@ def add_macos_sdk(commands: dict[Path, dict]) -> None:
             args.extend(["-isystem", str(include_dir)])
 
 
+def digest(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def flag_values(arguments: list[str], flags: tuple[str, ...]) -> list[str]:
+    values = []
+    for index, arg in enumerate(arguments):
+        for flag in flags:
+            if arg == flag and index + 1 < len(arguments):
+                values.append(arguments[index + 1])
+            elif arg.startswith(flag) and arg != flag:
+                values.append(arg[len(flag):])
+    return values
+
+
+class Dependencies:
+    """Find the project files that a translation unit can read.
+
+    The scan follows every include line, including lines in inactive
+    preprocessor branches. It tries each search directory, not only the first
+    match. Thus it can find more files than the compiler reads, but never fewer.
+    """
+
+    def __init__(self, roots: list[Path]):
+        self.roots = roots
+        self.scanned: dict[Path, tuple[str, list[str]] | None] = {}
+        self.found: dict[Path, bool] = {}
+        self.neighbors: dict[tuple[Path, tuple[Path, ...]], list[Path]] = {}
+
+    def scan(self, path: Path) -> tuple[str, list[str]] | None:
+        if path not in self.scanned:
+            data = path.read_bytes()
+            text = data.decode("utf-8", errors="replace")
+            names = []
+            result: tuple[str, list[str]] | None = (digest(data), names)
+            for opener, rest in INCLUDE.findall(text):
+                closer = {'"': '"', "<": ">"}.get(opener)
+                if closer is None or closer not in rest:
+                    # A macro names this include. Text alone cannot show the file.
+                    result = None
+                    break
+                names.append(rest.split(closer, 1)[0])
+            if result is not None:
+                names.extend(HAS_INCLUDE.findall(text))
+            self.scanned[path] = result
+        return self.scanned[path]
+
+    def is_project_file(self, path: Path) -> bool:
+        if path not in self.found:
+            self.found[path] = path.is_file() and any(path.is_relative_to(root) for root in self.roots)
+        return self.found[path]
+
+    def files(self, entry: dict) -> dict[str, str] | None:
+        """Return a content digest for each project file, or None if the scan is incomplete."""
+        directory = Path(entry["directory"])
+        arguments = entry["arguments"]
+        search = [(directory / value).resolve() for value in flag_values(arguments, SEARCH_FLAGS)]
+        pending = [Path(entry["file"])]
+        pending += [(directory / value).resolve() for value in flag_values(arguments, FORCED_FLAGS)]
+        result = {}
+        while pending:
+            path = pending.pop()
+            if str(path) in result:
+                continue
+            if not path.is_file():
+                result[str(path)] = "missing"
+                continue
+            scanned = self.scan(path)
+            if scanned is None:
+                return None
+            result[str(path)] = scanned[0]
+            pending.extend(self.includes(path, tuple(search)))
+        return result
+
+    def includes(self, path: Path, search: tuple[Path, ...]) -> list[Path]:
+        key = (path, search)
+        if key not in self.neighbors:
+            names = self.scan(path)[1]
+            self.neighbors[key] = [
+                candidate for name in names for base in (path.parent, *search)
+                if self.is_project_file(candidate := Path(os.path.normpath(base / name)))
+            ]
+        return self.neighbors[key]
+
+
+def config_files(path: Path, names: tuple[str, ...]) -> dict[str, str]:
+    found = {}
+    for directory in (path.parent, *path.parent.parents):
+        for name in names:
+            config = directory / name
+            if config.is_file():
+                found[str(config)] = digest(config.read_bytes())
+    return found
+
+
+def tool_version(tool: str) -> str | None:
+    try:
+        result = subprocess.run([tool, "--version"], capture_output=True, text=True,
+                                errors="replace", timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return result.stdout + result.stderr if result.returncode == 0 else None
+
+
+def sdk_versions(arguments: list[str]) -> dict[str, str]:
+    versions = {}
+    for value in flag_values(arguments, ("-isysroot", "--sysroot")):
+        sdk = value.removeprefix("=")
+        settings = Path(sdk) / "SDKSettings.json"
+        versions[os.path.realpath(sdk)] = (
+            digest(settings.read_bytes()) if settings.is_file() else "unknown"
+        )
+    return versions
+
+
+def cache_key(label: str, command: list[str], files: dict[str, str] | None,
+              configs: dict[str, str], extra: object = None) -> str | None:
+    """Hash every input that can change the result of one check, or return None."""
+    if files is None:
+        return None
+    return digest(json.dumps({
+        "label": label,
+        "script": digest(Path(__file__).read_bytes()),
+        "command": command,
+        "files": files,
+        "configs": configs,
+        "environment": {name: os.environ.get(name) for name in TOOL_ENVIRONMENT},
+        "extra": extra,
+    }, sort_keys=True).encode())
+
+
+def load_cache(cache_file: Path) -> dict[str, str]:
+    try:
+        stored = json.loads(cache_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return stored if isinstance(stored, dict) else {}
+
+
+def save_cache(cache_file: Path, passed: dict[str, str]) -> None:
+    cache_file.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile("w", dir=cache_file.parent, delete=False,
+                                     encoding="utf-8") as temporary:
+        json.dump(passed, temporary, sort_keys=True)
+    os.replace(temporary.name, cache_file)
+
+
 def check_deferrals(files: list[Path]) -> bool:
     found = [
         f"{path.relative_to(ROOT)}:{number}: {line.strip()}"
@@ -229,18 +387,36 @@ def check_one(command: list[str], timeout: int) -> tuple[bool, str]:
         return False, str(error)
 
 
-def run_checks(label: str, tasks: list[tuple[Path, list[str]]], jobs: int, timeout: int) -> bool:
+def run_checks(label: str, tasks: list[tuple[Path, list[str]]], jobs: int, timeout: int,
+               cache_file: Path | None = None, keys: dict[Path, str | None] | None = None) -> bool:
+    """Run each task. Skip a task if the cache holds a pass for its key.
+
+    The cache stores only passes. A failed or uncached task always runs again.
+    """
+    keys = keys or {}
+    stored = load_cache(cache_file) if cache_file else {}
+    passed = {
+        str(path): keys[path] for path, _ in tasks
+        if keys.get(path) is not None and stored.get(str(path)) == keys[path]
+    }
+    pending_tasks = [(path, command) for path, command in tasks if str(path) not in passed]
     failures = 0
-    print(f"{label}: checking {len(tasks)} files with {jobs} workers", flush=True)
+    cached = f", {len(passed)} passed before with the same inputs" if passed else ""
+    print(f"{label}: checking {len(pending_tasks)} files with {jobs} workers{cached}", flush=True)
     with ThreadPoolExecutor(max_workers=jobs) as pool:
-        pending = {pool.submit(check_one, command, timeout): path for path, command in tasks}
+        pending = {pool.submit(check_one, command, timeout): path for path, command in pending_tasks}
         for index, future in enumerate(as_completed(pending), 1):
-            passed, output = future.result()
-            if not passed:
+            path = pending[future]
+            ok, output = future.result()
+            if not ok:
                 failures += 1
-                print(f"\nFAIL {label}: {pending[future].relative_to(ROOT)}\n{output}", flush=True)
+                print(f"\nFAIL {label}: {path.relative_to(ROOT)}\n{output}", flush=True)
+            elif keys.get(path) is not None:
+                passed[str(path)] = keys[path]
             if index % 50 == 0:
-                print(f"{label}: {index}/{len(tasks)} complete", flush=True)
+                print(f"{label}: {index}/{len(pending_tasks)} complete", flush=True)
+    if cache_file:
+        save_cache(cache_file, passed)
     print(f"{label}: {len(tasks)} checked, {failures} failed", flush=True)
     return failures == 0
 
@@ -262,7 +438,11 @@ def main(argv: list[str] | None = None) -> int:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--format-only", action="store_true")
     mode.add_argument("--tidy-only", action="store_true")
+    parser.add_argument("--no-cache", action="store_true",
+                        help="check every file again and do not store passes")
     args = parser.parse_args(argv)
+    use_cache = not args.no_cache and not os.environ.get("CJSH_LINT_NO_CACHE")
+    cache_dir = args.build_dir.resolve() / "lint-cache"
     try:
         files = discover_files(ROOT)
         if not files:
@@ -292,7 +472,18 @@ def main(argv: list[str] | None = None) -> int:
                 (path, [tools["format"], "--dry-run", "--Werror", "--style=file", str(path)])
                 for path in files
             ]
-            passed = run_checks("clang-format", tasks, args.jobs, args.timeout) and passed
+            cache = {}
+            version = tool_version(tools["format"]) if use_cache else None
+            if version is not None:
+                cache = {
+                    "cache_file": cache_dir / "clang-format.json",
+                    "keys": {
+                        path: cache_key("clang-format", command, {str(path): digest(path.read_bytes())},
+                                        config_files(path, CONFIG_NAMES), version)
+                        for path, command in tasks
+                    },
+                }
+            passed = run_checks("clang-format", tasks, args.jobs, args.timeout, **cache) and passed
         if "tidy" in tools:
             # Do not modify the real compilation database. Headers need their own
             # language/flags; included .c fragments are checked through owners.
@@ -304,7 +495,26 @@ def main(argv: list[str] | None = None) -> int:
                             f"--config-file={ROOT / '.clang-tidy'}", str(path)])
                     for path in sorted(commands)
                 ]
-                passed = run_checks("clang-tidy", tasks, args.jobs, args.timeout) and passed
+                cache = {}
+                version = tool_version(tools["tidy"]) if use_cache else None
+                if version is not None:
+                    dependencies = Dependencies([ROOT, args.build_dir.resolve()])
+                    tidy_config = {str(ROOT / ".clang-tidy"): digest(
+                        (ROOT / ".clang-tidy").read_bytes()) if (ROOT / ".clang-tidy").is_file() else "missing"}
+                    cache = {
+                        "cache_file": cache_dir / "clang-tidy.json",
+                        "keys": {
+                            path: cache_key(
+                                "clang-tidy",
+                                ["<database>" if arg == temporary else arg for arg in command],
+                                dependencies.files(commands[path]),
+                                tidy_config | config_files(path, CONFIG_NAMES),
+                                [version, commands[path], sdk_versions(commands[path]["arguments"])],
+                            )
+                            for path, command in tasks
+                        },
+                    }
+                passed = run_checks("clang-tidy", tasks, args.jobs, args.timeout, **cache) and passed
         return 0 if passed else 1
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
         print(f"lint: {error}", file=sys.stderr)

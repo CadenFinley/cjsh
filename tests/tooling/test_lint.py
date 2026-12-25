@@ -214,6 +214,65 @@ class LintTests(unittest.TestCase):
             self.assertEqual(self.run_main("--tidy-only"), 1)
         self.assertEqual((self.build / "compile_commands.json").read_bytes(), original)
 
+    def fake_tool(self):
+        """Make a tool that logs each file it checks and fails on files that contain BAD."""
+        log = self.root / "checked.log"
+        tool = self.make_file("fake-tool", f"""#!{sys.executable} -S
+import sys
+if sys.argv[1:] == ["--version"]:
+    print("fake 1")
+    raise SystemExit(0)
+with open({str(log)!r}, "a", encoding="utf-8") as log:
+    log.write(sys.argv[-1] + "\\n")
+with open(sys.argv[-1], encoding="utf-8") as source:
+    raise SystemExit("BAD" in source.read())
+""")
+        tool.chmod(0o755)
+        return tool, log
+
+    def checked_by_lint(self, tool, log, *args):
+        log.unlink(missing_ok=True)
+        status = self.run_main("--clang-format", str(tool), "--clang-tidy", str(tool), *args)
+        checked = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+        return status, sorted(checked)
+
+    def test_cache_skips_unchanged_files_and_rechecks_changed_inputs(self):
+        tool, log = self.fake_tool()
+        self.cpp.write_text('#include "example.h"\nint main() { return 0; }\n', encoding="utf-8")
+        everything = sorted(str(path) for path in (self.cpp, self.header, self.c, self.c_header) * 2)
+        self.assertEqual(self.checked_by_lint(tool, log), (0, everything))
+        self.assertEqual(self.checked_by_lint(tool, log), (0, []))
+
+        self.c.write_text("int example(void) { return 1; }\n", encoding="utf-8")
+        self.assertEqual(self.checked_by_lint(tool, log), (0, [str(self.c)] * 2))
+
+        # A header change rechecks the header and each source that includes it.
+        self.header.write_text("#pragma once\nint value;\n", encoding="utf-8")
+        self.assertEqual(self.checked_by_lint(tool, log),
+                         (0, sorted([str(self.header)] * 2 + [str(self.cpp)])))
+
+        self.make_file(".clang-tidy", "Checks: '-*'\n")
+        self.assertEqual(self.checked_by_lint(tool, log, "--tidy-only")[1], everything[::2])
+        self.make_file(".clang-format", "BasedOnStyle: LLVM\n")
+        self.assertEqual(self.checked_by_lint(tool, log)[1], everything)
+
+        self.assertEqual(self.checked_by_lint(tool, log, "--no-cache"), (0, everything))
+        with patch.dict(lint.os.environ, {"CJSH_LINT_NO_CACHE": "1"}):
+            self.assertEqual(self.checked_by_lint(tool, log), (0, everything))
+        self.assertEqual(self.checked_by_lint(tool, log), (0, []))
+
+    def test_cache_never_stores_failures(self):
+        tool, log = self.fake_tool()
+        self.c.write_text("int example(void) { return 0; } /* BAD */\n", encoding="utf-8")
+        self.assertEqual(self.checked_by_lint(tool, log)[0], 1)
+        self.assertEqual(self.checked_by_lint(tool, log), (1, [str(self.c)] * 2))
+
+    def test_macro_include_disables_cache_for_dependents(self):
+        tool, log = self.fake_tool()
+        self.cpp.write_text("#define HEADER <stdio.h>\n#include HEADER\n", encoding="utf-8")
+        self.checked_by_lint(tool, log, "--tidy-only")
+        self.assertEqual(self.checked_by_lint(tool, log, "--tidy-only")[1], [str(self.cpp)])
+
     def test_missing_tool_is_configuration_error(self):
         with patch.object(lint.shutil, "which", return_value=None):
             self.assertEqual(self.run_main(), 2)
