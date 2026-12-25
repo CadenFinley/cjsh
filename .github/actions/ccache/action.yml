@@ -25,7 +25,7 @@
 # SOFTWARE.
 
 name: Compiler cache
-description: Install ccache, which CMake uses when it is installed, and restore the cache of this job. The cache step saves the cache when the job ends.
+description: Install ccache on a macOS runner, where CMake uses it, and restore the cache of this job. The cache step saves the cache when the job ends.
 inputs:
   key:
     description: The name of the job and build configuration. Jobs with different compilers or flags need different keys.
@@ -33,15 +33,21 @@ inputs:
 runs:
   using: composite
   steps:
+    # Homebrew has no Intel macOS bottles and builds ccache from source there.
     - name: Install ccache
       shell: bash
+      env:
+        VERSION: 4.14.4
+        SHA256: de1429cbcd37d761c5b01153aa99f6f7df7b9a6796d0bd6661bea72782954c72
       run: |
         set -euo pipefail
-        if [[ "$RUNNER_OS" == macOS ]]; then
-          HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install ccache
-        else
-          sudo apt-get update && sudo apt-get install -y ccache
-        fi
+        name="ccache-$VERSION-darwin"
+        cd "$RUNNER_TEMP"
+        curl -fsSL --retry 3 -o ccache.tar.gz \
+          "https://github.com/ccache/ccache/releases/download/v$VERSION/$name.tar.gz"
+        echo "$SHA256  ccache.tar.gz" | shasum -a 256 -c -
+        tar xzf ccache.tar.gz "$name/ccache"
+        echo "$RUNNER_TEMP/$name" >> "$GITHUB_PATH"
         printf 'CCACHE_DIR=%s\nCCACHE_MAXSIZE=500M\n' "$RUNNER_TEMP/ccache" >> "$GITHUB_ENV"
 
     - name: Restore the compiler cache
