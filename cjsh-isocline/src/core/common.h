@@ -46,16 +46,11 @@
 #define ic_extern_c
 #endif
 
-#if defined(IC_SEPARATE_OBJS)
 #define ic_public ic_extern_c
 #if defined(__GNUC__)  // includes clang and icc
 #define ic_private __attribute__((visibility("hidden")))
 #else
 #define ic_private
-#endif
-#else
-#define ic_private static
-#define ic_public ic_extern_c
 #endif
 
 #define ic_unused(x) (void)(x)

@@ -723,12 +723,10 @@ ic_private bool tty_input_pending(const tty_t* tty) {
     if (tty_code_pending(tty) || tty->cpush_count > 0 || tty_typeahead_replay_count(tty) > 0) {
         return true;
     }
-#if defined(FIONREAD)
     int navail = 0;
     if (ioctl(tty->fd_in, FIONREAD, &navail) == 0) {
         return (navail > 0);
     }
-#endif
     return false;
 }
 
@@ -879,11 +877,9 @@ static bool tty_read_from_fd(tty_t* tty, uint8_t* c) {
             if (err == EINTR) {
                 continue;
             }
-#if defined(EAGAIN) && defined(EWOULDBLOCK)
             if (err == EAGAIN || err == EWOULDBLOCK) {
                 continue;
             }
-#endif
             if (err == EIO && isatty(tty->fd_in)) {
                 pid_t pgid = getpgrp();
                 if (tcsetpgrp(tty->fd_in, pgid) == 0) {
@@ -968,7 +964,6 @@ ic_private bool tty_readc_noblock(tty_t* tty, uint8_t* c, long timeout_ms) {
         return tty_readc_blocking(tty, c);
     }
 
-#if defined(FIONREAD)
     {
         int navail = 0;
         if (ioctl(tty->fd_in, FIONREAD, &navail) == 0) {
@@ -979,9 +974,6 @@ ic_private bool tty_readc_noblock(tty_t* tty, uint8_t* c, long timeout_ms) {
             }
         }
     }
-#endif
-
-#if defined(POLLIN)
 
     const bool allow_wakeup = (tty->wake_pipe_initialized && tty->readline_wakeup_enabled != 0);
     struct pollfd fds[2] = {{tty->fd_in, POLLIN, 0},
@@ -995,57 +987,13 @@ ic_private bool tty_readc_noblock(tty_t* tty, uint8_t* c, long timeout_ms) {
         }
         return tty_readc_blocking(tty, c);
     }
-#else
-
-    do {
-
-#if defined(FIONREAD)
-        int navail = 0;
-        if (ioctl(tty->fd_in, FIONREAD, &navail) == 0 && navail >= 1) {
-            return tty_readc_blocking(tty, c);
-        }
-#elif defined(O_NONBLOCK)
-
-        int fstatus = fcntl(tty->fd_in, F_GETFL, 0);
-        if (fstatus != -1) {
-            if (fcntl(tty->fd_in, F_SETFL, (fstatus | O_NONBLOCK)) != -1) {
-                char buf[2] = {0, 0};
-                ssize_t nread = read(tty->fd_in, buf, 1);
-                fcntl(tty->fd_in, F_SETFL, fstatus);
-                if (nread >= 1) {
-                    *c = (uint8_t)buf[0];
-                    return true;
-                }
-            }
-        }
-#else
-#error "define an nonblocking read for this platform"
-#endif
-
-        if (timeout_ms > 0) {
-            usleep(50 * 1000L);
-            timeout_ms -= 100;
-            if (timeout_ms < 0) {
-                timeout_ms = 0;
-            }
-        }
-    } while (timeout_ms > 0);
-#endif
     return false;
 }
 
-#if defined(TIOCSTI)
 ic_private bool tty_async_stop(const tty_t* tty) {
     char c = KEY_CTRL_C;
     return (ioctl(tty->fd_in, TIOCSTI, &c) >= 0);
 }
-#else
-ic_private bool tty_async_stop(const tty_t* tty) {
-    return false;
-}
-#endif
-
-#if defined(SIGWINCH) && defined(SA_RESTART)
 
 static tty_t* volatile sig_tty;  // read by signal handlers
 static volatile sig_atomic_t sig_tty_owner;
@@ -1157,28 +1105,16 @@ static void signals_restore(void) {
     sig_tty = NULL;
 }
 
-#else
-static void signals_install(tty_t* tty) {
-    ic_unused(tty);
-}
-static void signals_restore(void) {
-}
-
-#endif
-
 ic_public void ic_notify_resize(void) {
-#if defined(SIGWINCH) && defined(SA_RESTART)
     const int saved_errno = errno;
     if (sig_tty != NULL) {
         sig_tty->term_resize_event = true;
         tty_wakeup(sig_tty);
     }
     errno = saved_errno;
-#endif
 }
 
 ic_public void ic_notify_readline(void) {
-#if defined(SIGWINCH) && defined(SA_RESTART)
     const int saved_errno = errno;
     if (sig_tty != NULL) {
         sig_tty->readline_event = 1;
@@ -1187,7 +1123,6 @@ ic_public void ic_notify_readline(void) {
         }
     }
     errno = saved_errno;
-#endif
 }
 
 // the stop and resume handlers read raw_enabled and change the terminal modes, so
@@ -1195,11 +1130,9 @@ ic_public void ic_notify_readline(void) {
 static void tty_block_mode_signals(sigset_t* previous) {
     sigset_t blocked;
     sigemptyset(&blocked);
-#if defined(SIGWINCH) && defined(SA_RESTART)
     for (signal_handler_t* sh = sighandlers; sh->signum > 0; sh++) {
         sigaddset(&blocked, sh->signum);
     }
-#endif
     (void)pthread_sigmask(SIG_BLOCK, &blocked, previous);
 }
 
