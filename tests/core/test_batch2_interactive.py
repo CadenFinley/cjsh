@@ -614,6 +614,39 @@ class InteractiveTests(unittest.TestCase):
         session.write(b"\x04")
         self.assertEqual(session.wait_for_exit(), 0)
 
+    def test_file_completion_follows_the_effective_command(self):
+        (self.home / "file.txt").write_text("")
+        (self.home / "fidir").mkdir()
+        session = self.session(terminal_size=(24, 160), completions=True)
+        session.run_command(
+            f"cd {shlex.quote(str(self.home))}; ".encode() +
+            b"cjshopt completion-learning off; cjshopt completion-auto-menu off; "
+            b"cjshopt completion-spell off; cjshopt auto-tab off; "
+            b"ls() { printf '<%s>\\n' \"$@\"; }"
+        )
+        start = len(session.output)
+        session.write(b"ls file\t\r")
+        session.wait_for_prompt(start, command_completed=True)
+        self.assertIn(b"<file.txt>", normalize_terminal_output(bytes(session.output[start:])))
+
+        # cd completes only directories after a subshell "(" and prefix assignments.
+        for typed in (b"(cd fi", b"FOO+=x cd fi", b"arr[0]=x cd fi"):
+            with self.subTest(typed=typed):
+                start = len(session.output)
+                session.write(typed + b"\t")
+                session.wait_for_normalized(typed[:-2] + b"fidir/", start)
+                session.write(b"\x03")
+                session.run_command(b":")
+
+        start = len(session.output)
+        session.write(b"(cd fi\t")
+        session.wait_for_normalized(b"(cd fidir/", start)
+        session.write(b" && pwd)\r")
+        session.wait_for_prompt(start, command_completed=True)
+        output = normalize_terminal_output(bytes(session.output[start:]))
+        self.assertIn(f"{self.home}/fidir\n".encode(), output)
+        self.assertNotIn(b"Unknown command", output)
+
     def test_no_config_keeps_history_enabled(self):
         session = self.session(history=True)
         session.run_command(b"echo persisted-without-config")
