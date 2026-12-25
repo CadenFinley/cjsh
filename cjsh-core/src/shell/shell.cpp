@@ -399,12 +399,18 @@ int Shell::run_exit_trap(int status) {
 // evaluate shell text in the current shell. the interpreter owns control flow
 // and expansion; only commands that need simple dispatch come back through the
 // command entry points below.
-int Shell::execute(const std::string& script, bool skip_validation, size_t first_line) {
+int Shell::execute(const std::string& script, bool skip_validation, size_t first_line,
+                   bool input_text) {
     mark_terminal_dirty();
     if (script.empty()) {
         return 0;
     }
+    // With set -v, Bash also writes the text of a trap action. dash and zsh do not.
+    const bool echo_input = input_text || config::is_bash_mode();
     if (get_shell_option(ShellOption::Noexec)) {
+        if (echo_input && get_shell_option(ShellOption::Verbose)) {
+            std::cerr << (script.back() == '\n' ? script : script + '\n');
+        }
         return skip_validation ? 0 : check_syntax(script);
     }
 
@@ -412,11 +418,12 @@ int Shell::execute(const std::string& script, bool skip_validation, size_t first
         print_error(ErrorInfo{ErrorType::FATAL_ERROR, "", "shell not initialized properly", {}});
         return 1;
     }
-    return interpreter->execute_source(script, first_line, false, skip_validation);
+    return interpreter->execute_source(script, first_line, false, skip_validation, false,
+                                       echo_input);
 }
 
 int Shell::execute_commands(const std::string& script, size_t first_line) {
-    return execute(script, false, first_line);
+    return execute(script, false, first_line, true);
 }
 
 // noexec reads the text with the syntax tree parser and runs nothing. A pending
@@ -500,7 +507,9 @@ int Shell::execute_prepared_command(cjsh_env::PreparedCommand command) {
 
     // trace the original words, including assignment prefixes, before noexec can
     // suppress dispatch. the trace prompt is expanded at execution time.
-    trace_command(args, command.assignments.size());
+    if (!command.traced) {
+        trace_command(args, command.assignments.size());
+    }
 
     if (get_shell_option(ShellOption::Noexec)) {
         return 0;
@@ -603,7 +612,7 @@ int Shell::execute_script_content(const std::string& content, const std::string&
     interpreter->push_source_scope();
     interpreter->push_call_frame(sourced_file ? "source" : "main", source_path,
                                  ActiveLineScope::current_line());
-    int exit_code = interpreter->execute_source(content, 0, false, false, sourced_file);
+    int exit_code = interpreter->execute_source(content, 0, false, false, sourced_file, true);
     interpreter->pop_call_frame();
     interpreter->pop_source_scope();
     interpreter->set_error_source(previous_error_source);

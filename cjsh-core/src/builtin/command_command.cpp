@@ -96,7 +96,10 @@ int command_command(const std::vector<std::string>& args, Shell* shell) {
             } else if (resolution.has_function) {
                 kind = "function";
             } else if (resolution.is_builtin) {
-                kind = "shell builtin";
+                // POSIX requires that the text identifies a special built-in utility.
+                kind = config::is_posix_mode() && is_posix_special_builtin(command_name)
+                           ? "special shell builtin"
+                           : "shell builtin";
             } else if (resolution.is_keyword) {
                 kind = "shell keyword";
             }
@@ -164,5 +167,7 @@ int command_command(const std::vector<std::string>& args, Shell* shell) {
     cjsh_env::PreparedCommand prepared;
     prepared.args = std::move(exec_args);
     prepared.default_path = use_default_path;
+    // The trace has the line of `command` itself, as in dash and Bash.
+    prepared.traced = true;
     return shell->execute_prepared_command(std::move(prepared));
 }

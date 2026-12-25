@@ -138,6 +138,9 @@ void safe_close(int fd);
 Result<void> redirect_fd(const std::string& file, int target_fd, int flags,
                          bool force_overwrite = false);
 Result<void> set_close_on_exec(int fd);
+// A read of FD failed because no data is available. Remove O_NONBLOCK from FD, as dash and
+// Bash do for their input. Return true when the caller can read again.
+bool retry_blocking_read(int fd);
 Result<void> create_pipe_cloexec(int pipe_fds[2]);
 void close_pipe(int pipe_fds[2]);
 

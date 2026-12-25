@@ -144,6 +144,15 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Expand an alias in a command substitution of a command that starts with an alias, in each dialect. `alias e=echo` followed by `e $(e text)` reported `e: command not found`.
 - In POSIX mode and the `bash` dialect, read the body of a command substitution again when the body runs. Bash, ksh, and yash in POSIX mode do the same. The aliases of that time apply. An alias that runs again in a substitution of its own value stops after 128 levels. Those shells start processes without end there.
 - In the native dialect, do not apply an alias again in a backquote substitution of its own value. ``alias l='echo `l`'`` started processes without end.
+- Read commands from a standard input that has the `O_NONBLOCK` flag. The shell stopped with `Resource temporarily unavailable` and ran no command. The shell now removes the flag and waits for data, as dash, Bash, ksh, yash, and zsh do. `read` and `mapfile` do the same for their input descriptor.
+- Write each input line one time with `set -v`, when the shell reads the line. The shell wrote each pipeline before the pipeline ran. Comments, blank lines, and the lines of a here-document were absent, and the body of a function appeared at each call.
+- Write one `set -x` line for a command that `command` runs. `command echo hi` wrote the line `+ command echo hi` and the line `+ echo hi`.
+- In POSIX mode, identify a special builtin in the output of `command -V`, as POSIX requires.
+- Accept each function name in `unset -f`. `unset -f` of a name with a dash reported `invalid name`, and that error ended a POSIX shell. The native dialect could not remove a function that has such a name.
+- Accept `-f` and `-v` together in `unset`. POSIX mode applies the last option, as dash, ksh, and yash do. The other dialects report the Bash error with status 1. The two options gave a usage error that ended a POSIX shell.
+- Remove the special meaning of `LINENO` with `unset LINENO`, as dash, Bash, ksh, and yash do. The variable kept its line number.
+- Return status 127 from `wait 0`, as dash, Bash, yash, and zsh do. The status was 2.
+- Include `s` in `$-` when the shell reads its commands from standard input.
 - Read the `}` that closes `${ command; }` also when other text follows it, as Bash does. `"${ command; }"` in double quotes and `${ command; }text` reported a syntax error.
 - Read the next lines of an incomplete command at the `PS2` prompt on a terminal without the line editor, such as `TERM=dumb`. cjsh reported a syntax error for the first line.
 - Keep a tilde that follows an expansion in an assignment value. `a=${empty}~` assigned the home directory.

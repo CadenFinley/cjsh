@@ -185,6 +185,18 @@ At end of input, `read` assigns the partial record and returns status 1.
 It discards an unpaired trailing backslash unless `-r` is active.
 
 `set -` disables tracing and verbose mode. Operands after `set -` replace the positional parameters.
+`set -v` writes each line of shell input to standard error when the shell reads the line.
+The lines include comments, blank lines, and the lines of a here-document.
+The shell writes the text of a function or of a compound command one time.
+In the `bash` dialect, the shell also writes the text that `eval` reads and the text of a trap action, as Bash does.
+`set -x` writes one trace line for a command that `command` runs.
+`$-` contains `s` when the shell reads its commands from standard input.
+When standard input has the `O_NONBLOCK` flag, the shell removes the flag and waits for data, as dash, Bash, ksh, yash, and zsh do.
+`read` and `mapfile` do the same for their input descriptor.
+`wait 0` returns status 127, because no process has the ID 0.
+`unset -f` accepts each function name. A name that no function has is not an error.
+With `-f` and `-v` together, `unset` applies the last option in POSIX mode. The other dialects report an error with status 1, as Bash does.
+`unset LINENO` removes the special meaning of `LINENO`. A later assignment makes an ordinary variable.
 `kill -l 130` prints `INT`. Use `--` to end option parsing in `kill`.
 `jobs` prints nothing when no jobs exist. `export NAME` can export a readonly variable.
 
@@ -282,6 +294,7 @@ In non-POSIX modes, its explicit `-c` and `--command` forms remain available in 
 POSIX mode rejects `-c` and `--command`.
 A negative history number counts back from the current entry. Use `fc -e -` to replay without an editor.
 `command -v` reports functions, aliases, builtins, keywords, and executable paths.
+In POSIX mode, `command -V` identifies a special builtin as a `special shell builtin`.
 In POSIX mode, special builtins such as `eval` take precedence over functions with the same name.
 In native mode, the function takes precedence. Both modes prefer functions over regular builtins.
 `cjsh --posix -n` rejects function definitions that use a special builtin name.

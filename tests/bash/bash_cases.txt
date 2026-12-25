@@ -6570,3 +6570,59 @@ f() { local RANDOM=5 SRANDOM=6 BASH_SUBSHELL=7 BASH_COMMAND=8 SECONDS=9; echo $R
 --- 0
 5 6 7 8 9
 1 0
+=== unset removes the special meaning of LINENO
+unset LINENO; echo "${LINENO-unset}"; LINENO=7; echo $LINENO
+echo $LINENO; f() { echo $LINENO; }; f
+--- 0
+unset
+7
+7
+7
+=== set -v writes each input line one time
+printf '%s\n' 'set -v' '# comment' '' 'echo a; echo b' 'f() {' '  echo in' '}' 'f' 'cat <<E' 'doc' 'E' "eval 'echo evaled'" "trap 'echo trapped' EXIT" '(echo sub)' > s.sh; "$SELF" s.sh 2>&1; echo ---; "$SELF" < s.sh 2>&1
+--- 0
+# comment
+
+echo a; echo b
+a
+b
+f() {
+  echo in
+}
+f
+in
+cat <<E
+doc
+E
+doc
+eval 'echo evaled'
+echo evaled
+evaled
+trap 'echo trapped' EXIT
+(echo sub)
+sub
+echo trapped
+trapped
+---
+# comment
+
+echo a; echo b
+a
+b
+f() {
+  echo in
+}
+f
+in
+cat <<E
+doc
+E
+doc
+eval 'echo evaled'
+echo evaled
+evaled
+trap 'echo trapped' EXIT
+(echo sub)
+sub
+echo trapped
+trapped

@@ -568,6 +568,13 @@ int wait_command(const std::vector<std::string>& args) {
     std::vector<WaitTarget> targets;
     // Bash returns 1 for an operand that is not a process ID or a job. Dash returns 2.
     const int invalid_status = config::is_bash_mode() ? 1 : 2;
+    // POSIX reads an unknown process as one that ended with status 127, without a message.
+    const auto unknown_child = [](const std::string& operand) {
+        if (!config::is_posix_mode()) {
+            print_error(
+                {ErrorType::RUNTIME_ERROR, "wait", operand + ": not a child of this shell", {}});
+        }
+    };
 
     for (size_t i = operand_index; i < args.size(); ++i) {
         const std::string& operand = args[i];
@@ -583,7 +590,13 @@ int wait_command(const std::vector<std::string>& args) {
         }
 
         auto parsed_pid = job_control_helpers::parse_pid_specifier(operand);
-        if (!parsed_pid || *parsed_pid <= 0) {
+        if (parsed_pid && *parsed_pid == 0) {
+            // No process has the ID 0.
+            unknown_child(operand);
+            targets.push_back({nullptr, -1, operand, 127});
+            continue;
+        }
+        if (!parsed_pid || *parsed_pid < 0) {
             print_error({ErrorType::INVALID_ARGUMENT,
                          "wait",
                          operand + ": expected a process ID or job specification",
@@ -636,13 +649,6 @@ int wait_command(const std::vector<std::string>& args) {
 
     // POSIX: a trapped signal ends wait at once with a status above 128. a signal
     // that ends the shell also ends wait, without a diagnostic.
-    // POSIX reads an unknown process as one that ended with status 127, without a message.
-    const auto unknown_child = [](const std::string& operand) {
-        if (!config::is_posix_mode()) {
-            print_error(
-                {ErrorType::RUNTIME_ERROR, "wait", operand + ": not a child of this shell", {}});
-        }
-    };
     auto interrupted_status = [&](int trapped_signal) -> std::optional<int> {
         if (trapped_signal > 0) {
             return 128 + trapped_signal;

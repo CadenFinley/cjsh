@@ -145,6 +145,7 @@ std::string get_special_parameter_value(const std::string& var_name, const Shell
                    std::make_pair(std::isupper(right) != 0, right);
         });
         append_flag('c', !config::is_posix_mode() && config::execute_command);
+        append_flag('s', config::commands_from_stdin);
         return flags;
     }
     if (var_name == "?") {

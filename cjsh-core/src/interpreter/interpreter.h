@@ -77,9 +77,10 @@ class ShellScriptInterpreter {
     // where each one ends and which branches to execute.
     // FIRST_LINE counts the lines before source, for error line numbers. With
     // ALIASES_EXPANDED, the text of its complete commands has its aliases expanded.
+    // With INPUT_TEXT, the source is shell input, and set -v writes its lines.
     int execute_source(const std::string& source, size_t first_line = 0,
                        bool aliases_expanded = false, bool skip_validation = false,
-                       bool sourced_file = false);
+                       bool sourced_file = false, bool input_text = false);
     int execute_eval(const std::string& source);
     bool failure_stops_shell(int status);
     // Expand shell substitutions without word splitting or pathname expansion.
@@ -477,8 +478,6 @@ class ShellScriptInterpreter {
     bool compound_header_failed_ = false;
     bool list_abort_ = false;
     bool arithmetic_abort_ = false;  // an arithmetic error set list_abort_
-    // True while a pipeline that set -v printed runs on another path.
-    bool verbose_printed = false;
     static int block_depth();
 };
 

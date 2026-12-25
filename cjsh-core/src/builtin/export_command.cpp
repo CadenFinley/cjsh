@@ -293,33 +293,43 @@ int unset_command(const std::vector<std::string>& args, Shell* shell) {
     bool nameref_only = false;
     bool functions_only = false;
     bool variables_only = false;
+    bool both_kinds = false;
     size_t operand_start = 1;
-    if (args.size() > 1 && args[1] == "-n") {
-        nameref_only = true;
-        operand_start = 2;
-    } else if (args.size() > 1 && args[1] == "-v") {
-        variables_only = true;
-        operand_start = 2;
-    } else if (args.size() > 1 && args[1] == "--") {
-        operand_start = 2;
-    } else if (args.size() > 1 && args[1] == "-f") {
-        functions_only = true;
-        operand_start = 2;
-    }
-    if (operand_start < args.size() && args[operand_start] == "--") {
-        ++operand_start;
-    } else if (operand_start == 1 && args[1].size() > 1 && args[1][0] == '-') {
-        print_error({ErrorType::INVALID_ARGUMENT, "unset", "invalid option: " + args[1], {}});
+    const bool options_ok =
+        builtin_parse_short_options(args, operand_start, "unset", [&](char option) {
+            switch (option) {
+                case 'n':
+                    nameref_only = true;
+                    return true;
+                case 'f':
+                case 'v':
+                    // With -f and -v, dash, ksh, and yash use the last option.
+                    both_kinds = both_kinds || (option == 'f' ? variables_only : functions_only);
+                    functions_only = option == 'f';
+                    variables_only = option == 'v';
+                    return true;
+                default:
+                    return false;
+            }
+        });
+    if (!options_ok) {
         return 2;
+    }
+    if (both_kinds && !config::is_posix_mode()) {
+        // Bash does not accept the two options together.
+        print_error({ErrorType::INVALID_ARGUMENT,
+                     "unset",
+                     "cannot simultaneously unset a function and a variable",
+                     {}});
+        return 1;
     }
 
     for (size_t i = operand_start; i < args.size(); ++i) {
         const std::string& name = args[i];
         if (functions_only) {
-            if (!config::is_bash_mode() && !cjsh_env::is_valid_env_name(name)) {
-                print_error({ErrorType::INVALID_ARGUMENT, "unset", "invalid name: " + name, {}});
-                success = false;
-            } else if (interpreter && !interpreter->unset_function(name)) {
+            // A function name can have characters that a variable name cannot have. A name
+            // that no function has is not an error, as POSIX requires.
+            if (interpreter && !interpreter->unset_function(name)) {
                 success = false;
             }
             continue;

@@ -289,6 +289,8 @@ class VariableManager {
     bool is_dynamic_bash_scalar(std::string_view name) const;
     // True for a dynamic scalar that an assignment changes and that unset removes.
     bool is_assignable_dynamic_scalar(std::string_view name) const;
+    // True for LINENO while the name has its special meaning.
+    bool is_line_number(std::string_view name) const;
     std::uint32_t next_random() const;
     bool is_dynamic_bash_array(std::string_view name) const;
     std::optional<std::string> read_dynamic_bash_scalar(std::string_view name) const;

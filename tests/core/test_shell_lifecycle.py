@@ -411,6 +411,42 @@ class ShellLifecycleTests(unittest.TestCase):
                             process.kill()
                         process.communicate()
 
+    def test_nonblocking_standard_input(self) -> None:
+        """The shell waits for data on a descriptor that has O_NONBLOCK, as dash and ksh do."""
+        cases = {
+            "commands": ([], "one\ntwo\n", ("", "--posix", "--dialect bash")),
+            "read": (["-c", 'read a; read b; echo "$a"; echo "$b"'], "one\ntwo\n",
+                     ("", "--posix", "--dialect bash")),
+            "mapfile": (["-c", 'mapfile -t lines; printf "%s\\n" "${lines[@]}"'], "one\ntwo\n",
+                        ("", "--dialect bash")),
+        }
+        for name, (args, expected, dialects) in cases.items():
+            for dialect in dialects:
+                with self.subTest(case=name, dialect=dialect):
+                    lines = ["echo one\n", "echo two\n"] if name == "commands" else ["one\n", "two\n"]
+                    read_end, write_end = os.pipe()
+                    os.set_blocking(read_end, False)
+                    process = subprocess.Popen([self.binary, "--no-source", *dialect.split(), *args],
+                                               env=self.env, stdin=read_end, stdout=subprocess.PIPE,
+                                               stderr=subprocess.PIPE, text=True)
+                    os.close(read_end)
+                    try:
+                        # The delay lets the shell read the pipe while the pipe has no data.
+                        for line in lines:
+                            time.sleep(0.2)
+                            os.write(write_end, line.encode())
+                    except BrokenPipeError:
+                        pass
+                    finally:
+                        os.close(write_end)
+                    try:
+                        stdout, stderr = process.communicate(timeout=10)
+                    finally:
+                        if process.poll() is None:
+                            process.kill()
+                            process.communicate()
+                    self.assertEqual((process.returncode, stdout, stderr), (0, expected, ""))
+
     def test_terminal_closure_runs_hooks(self) -> None:
         self.install_hooks()
         session = self.session("-l", source=True)

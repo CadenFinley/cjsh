@@ -1348,6 +1348,14 @@ Result<void> write_file_content(const std::string& path, const std::string& cont
 
 }  // namespace
 
+bool retry_blocking_read(int fd) {
+    if (errno != EAGAIN && errno != EWOULDBLOCK) {
+        return false;
+    }
+    const int flags = fcntl(fd, F_GETFL);
+    return flags >= 0 && (flags & O_NONBLOCK) != 0 && fcntl(fd, F_SETFL, flags & ~O_NONBLOCK) == 0;
+}
+
 // advance through partial writes and retry transient failures until all bytes
 // are accepted. no-progress writes and permanent errors return to the caller;
 // this helper does not close the descriptor or wait for nonblocking readiness.

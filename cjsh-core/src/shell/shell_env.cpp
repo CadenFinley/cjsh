@@ -63,6 +63,7 @@ extern "C" char** environ;
 #include <cwctype>
 #include <filesystem>
 #include <fstream>
+#include <iostream>
 #include <memory>
 #include <optional>
 #include <string>
@@ -98,6 +99,7 @@ bool login_mode = false;
 bool interactive_mode = true;
 bool force_interactive = false;
 bool execute_command = false;
+bool commands_from_stdin = false;
 std::string cmd_to_execute;
 bool no_exec = false;
 bool no_config = false;
@@ -1668,7 +1670,7 @@ int handle_non_interactive_mode(const std::string& script_file) {
             const bool syntax_only = shell->get_shell_option(ShellOption::Noexec);
             const ssize_t count = read(STDIN_FILENO, buffer, syntax_only ? sizeof(buffer) : 1);
             if (count < 0) {
-                if (errno == EINTR) {
+                if (errno == EINTR || cjsh_filesystem::retry_blocking_read(STDIN_FILENO)) {
                     continue;
                 }
                 print_error_errno({ErrorType::RUNTIME_ERROR, "read", "standard input", {}});
@@ -1706,6 +1708,10 @@ int handle_non_interactive_mode(const std::string& script_file) {
             const bool empty = completeness.empty();
             completeness.reset();
             if (empty) {
+                // set -v also writes a line that has no command.
+                if (shell->get_shell_option(ShellOption::Verbose)) {
+                    std::cerr << script_content;
+                }
                 line_offset += chunk_lines;
                 chunk_lines = 0;
                 script_content.clear();

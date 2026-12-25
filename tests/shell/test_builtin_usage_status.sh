@@ -77,6 +77,37 @@ check "wait with a word operand returns 2 in POSIX mode" 'status=2' \
     'wait word; echo "status=$?"' --posix
 check "wait for a process that is not a child returns 127" 'status=127' \
     'wait 999999; echo "status=$?"'
+# No process has the ID 0. POSIX gives the status 127 for an unknown process ID.
+for dialect in '' '--posix' '--dialect bash'; do
+    # shellcheck disable=SC2086
+    check "wait for the process ID 0 returns 127 ($dialect)" 'status=127 last=3' \
+        'wait 0; printf "status=$? "; (exit 3) & wait 0 $!; echo "last=$?"' $dialect
+done
+# With -f and -v, dash, ksh, and yash use the last option. Bash gives an error.
+check "unset uses the last of -f and -v in POSIX mode" '0 [unset] fn
+0 [1] 127' \
+    'x=1; x() { echo fn; }; unset -fv x; echo "$? [${x-unset}] $(x)"; x=1; unset -v -f x; echo "$? [${x-unset}] $(x; echo $?)"' \
+    --posix
+for dialect in cjsh bash; do
+    check "unset with -f and -v is an error in the $dialect dialect" '1 [1] fn' \
+        'x=1; x() { echo fn; }; unset -fv x; echo "$? [${x-unset}] $(x)"' --dialect $dialect
+done
+check "unset takes its options in separate words" '0 [unset] [unset]' \
+    'x=1; y=2; unset -v -- x y; echo "$? [${x-unset}] [${y-unset}]"'
+check "unset with an invalid option returns 2" 'status=2' 'unset -Z x; echo "status=$?"'
+# A function name can have characters that a variable name cannot have.
+for dialect in '' '--posix' '--dialect bash'; do
+    # shellcheck disable=SC2086
+    check "unset -f accepts a name that no function has ($dialect)" '0 0 0 0 continued' \
+        'unset -f a-b; printf "$? "; unset -f 1a; printf "$? "; unset -f a=b; printf "$? "; unset -f ""; echo "$? continued"' \
+        $dialect
+done
+for dialect in cjsh bash; do
+    check "unset -f removes a function with a dash in its name in the $dialect dialect" \
+        'run 0 127' \
+        'a-b() { printf "run "; }; a-b; unset -f a-b; printf "$? "; a-b 2>/dev/null; echo "$?"' \
+        --dialect $dialect
+done
 # An operand that names nothing does not stop the wait for the other operands.
 for dialect in cjsh bash; do
     check "wait still waits for a valid operand after a bad one in the $dialect dialect" \

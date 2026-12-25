@@ -932,14 +932,6 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
             // A failure in a pipeline before && or || is a tested result, not an errexit.
             Shell::ErrexitScope scope(shell.get(), i + 1 < and_or.pipelines.size());
             input_stop_depth = 0;
-            // set -v prints each pipeline as read before it runs.
-            const bool printed_verbose =
-                shell->get_shell_option(ShellOption::Verbose) && !verbose_printed;
-            if (printed_verbose) {
-                std::cerr << source.substr(pipeline.span.begin,
-                                           pipeline.span.end - pipeline.span.begin)
-                          << '\n';
-            }
             if (shell->get_shell_option(ShellOption::Noexec)) {
                 last_code = 0;
                 continue;
@@ -983,15 +975,12 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
                 body_checks_status(pipeline.commands.front().kind) &&
                 pipeline.commands.front().redirections.empty()) {
                 const syntax::Command& command = pipeline.commands.front();
-                const bool previous_verbose =
-                    printed_verbose ? std::exchange(verbose_printed, true) : verbose_printed;
                 subshell_tail_exec_allowed_ = pipeline_tail;
                 compound_header_failed_ = false;
                 last_code =
                     set_last_status(execute_compound(command, source, line_at(command.span.begin)));
                 const bool header_failed = std::exchange(compound_header_failed_, false);
                 subshell_tail_exec_allowed_ = false;
-                verbose_printed = previous_verbose;
                 if (header_failed && last_code != 0 && !control_flow.pending() &&
                     failure_stops_shell(last_code)) {
                     input_stop_depth = block_depth() + 1;
@@ -1599,16 +1588,11 @@ int ShellScriptInterpreter::run_substitution_body(SubstitutionRead read, const s
     struct Restore {
         size_t& depth;
         size_t previous_depth;
-        bool& printed;
-        bool previous_printed;
         ~Restore() {
             depth = previous_depth;
-            printed = previous_printed;
         }
-    } restore{alias_text_depth_, alias_text_depth_, verbose_printed, verbose_printed};
+    } restore{alias_text_depth_, alias_text_depth_};
     alias_text_depth_ += counted ? 1 : 0;
-    // set -v printed the body with the command that holds it.
-    verbose_printed = true;
     subshell_tail_exec_allowed_ = false;
     return execute_source(std::string(text), line, false, true);
 }
@@ -1666,8 +1650,6 @@ std::optional<int> ShellScriptInterpreter::try_alias_pipeline(const syntax::Pipe
         return std::nullopt;
     }
     return with_tree_command(line, [&] {
-        // set -v printed the pipeline as written.
-        const bool printed = std::exchange(verbose_printed, true);
         int status;
         try {
             const auto replacement = syntax::parse_program(
@@ -1678,7 +1660,6 @@ std::optional<int> ShellScriptInterpreter::try_alias_pipeline(const syntax::Pipe
         } catch (const syntax::SyntaxError&) {
             status = execute_source(expanded, line, true, true);
         }
-        verbose_printed = printed;
         return input_stop_depth == block_depth() + 1 ? stop_input(status) : status;
     });
 }
@@ -2135,7 +2116,7 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
 
 int ShellScriptInterpreter::execute_source(const std::string& source, size_t first_line,
                                            bool aliases_expanded, bool skip_validation,
-                                           bool sourced_file) {
+                                           bool sourced_file, bool input_text) {
     ValidationScope validation_scope(skip_validation_mode, skip_validation);
     std::optional<BashCommandScope> command_scope;
     if (sourced_file) {
@@ -2165,6 +2146,33 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
     size_t begin = 0;
     size_t line = first_line;  // the number of source lines before begin
     int status = 0;
+    // set -v writes each input line when the shell reads the line, before the commands of
+    // the line run. A line that the shell read before the option came on is not written.
+    size_t echoed = 0;  // the offset after the last line that the shell read
+    const auto echo_input = [&](size_t end_offset) {
+        const size_t to = std::min(end_offset, source.size());
+        if (to <= echoed) {
+            return;
+        }
+        const size_t from = std::exchange(echoed, to);
+        if (!input_text || !shell->get_shell_option(ShellOption::Verbose)) {
+            return;
+        }
+        std::string lines = source.substr(from, to - from);
+        if (lines.back() != '\n') {
+            lines.push_back('\n');
+        }
+        std::cerr << lines;
+    };
+    // The shell read the line of OFFSET to its end. A syntax error is in that line.
+    const auto echo_line = [&](size_t offset) {
+        const size_t newline = offset < source.size() ? source.find('\n', offset) : source.npos;
+        echo_input(newline == source.npos ? source.size() : newline + 1);
+    };
+    // A quote that stays open makes the parser read to the end of the source.
+    const auto echo_error = [&](size_t offset) {
+        echo_line(std::max(offset, base + tree->offset()));
+    };
     const auto parse_error_message = [&](const syntax::SyntaxError& error, size_t offset) {
         const auto prefix = std::string_view(source).substr(0, std::min(offset, source.size()));
         const size_t error_line =
@@ -2203,6 +2211,7 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
             command = tree->next_complete_command();
             end = base + tree->offset();
         } catch (const syntax::FatalSyntaxError& error) {
+            echo_error(base + error.offset());
             print_error({ErrorType::SYNTAX_ERROR,
                          "",
                          parse_error_message(error, base + error.offset()),
@@ -2210,6 +2219,7 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
             return 2;
         } catch (const syntax::SyntaxError& error) {
             const size_t failed = base + error.offset();
+            echo_error(failed);
             const size_t opener = error.opener_offset() == static_cast<size_t>(-1)
                                       ? source.size()
                                       : std::min(base + error.opener_offset(), source.size());
@@ -2250,6 +2260,7 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
                     parses = false;
                 }
                 if (parses) {
+                    echo_line(stop);
                     status = execute_source(expanded, line, true, skip_validation);
                     if (control_flow.pending() || cjsh_env::exit_requested() ||
                         input_stop_depth == block_depth() + 1 ||
@@ -2303,6 +2314,7 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
             return 2;
         }
         if (!command) {
+            echo_input(source.size());
             return status;
         }
         const std::string_view view = std::string_view(source).substr(base);
@@ -2345,6 +2357,7 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
                 check.reset();
             }
         }
+        echo_input(end);
         if (!expanded.empty() && expanded != text) {
             status = execute_source(expanded, text_line, true);
         } else {
@@ -2585,7 +2598,9 @@ int ShellScriptInterpreter::execute_eval(const std::string& source) {
     const BashCommandScope command_scope(*this);
     // Bash counts the lines from the line of eval. dash and zsh start at 1.
     const size_t line = config::is_bash_mode() ? ActiveLineScope::current_line() : 0;
-    return execute_source(source, line > 0 ? line - 1 : 0);
+    // With set -v, Bash also writes the text that eval reads. dash and zsh do not.
+    return execute_source(source, line > 0 ? line - 1 : 0, false, false, false,
+                          config::is_bash_mode());
 }
 
 bool ShellScriptInterpreter::run_debug_trap() {
@@ -3673,7 +3688,8 @@ void check_parameter_set(std::string_view name) {
     if (set) {
         return;
     }
-    if (is_bash_dynamic_variable(name)) {
+    // The variable manager knows if PPID, OPTIND, or LINENO is set.
+    if (name != "PPID" && name != "OPTIND" && name != "LINENO" && is_bash_dynamic_variable(name)) {
         return;
     }
     throw std::runtime_error(std::string(name) + ": parameter not set");

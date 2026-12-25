@@ -481,6 +481,11 @@ bool VariableManager::is_assignable_dynamic_scalar(std::string_view name) const 
            unset_dynamic_scalars_.count(name) == 0;
 }
 
+// unset removes the special meaning of LINENO, as in dash, Bash, ksh, and yash.
+bool VariableManager::is_line_number(std::string_view name) const {
+    return name == "LINENO" && unset_dynamic_scalars_.count(name) == 0;
+}
+
 void VariableManager::enter_subshell() {
     ++subshell_level_;
     random_state_.reset();
@@ -1480,7 +1485,7 @@ bool VariableManager::unset_variable(const std::string& target, bool* invalid_su
     }
 
     bool removed = false;
-    if (is_assignable_dynamic_scalar(parsed.name)) {
+    if (is_assignable_dynamic_scalar(parsed.name) || is_line_number(parsed.name)) {
         (void)unset_dynamic_scalars_.insert(parsed.name);
         removed = true;
     }
@@ -1563,7 +1568,7 @@ bool VariableManager::in_function_scope() const {
 
 VariableManager::ScalarLookupView VariableManager::find_plain_scalar_ptr(
     const std::string& name) const {
-    if (name == "LINENO" || is_dynamic_bash_scalar(name) || is_dynamic_bash_array(name) ||
+    if (is_line_number(name) || is_dynamic_bash_scalar(name) || is_dynamic_bash_array(name) ||
         has_any_nameref()) {
         return {};
     }
@@ -1717,7 +1722,7 @@ VariableManager::VariableLookup VariableManager::lookup_variable(const std::stri
         return {};
     }
     // LINENO is the line of the command that runs now, as POSIX requires.
-    if (name == "LINENO") {
+    if (is_line_number(name)) {
         return {include_value ? std::to_string(ActiveLineScope::current_line()) : std::string{},
                 true};
     }

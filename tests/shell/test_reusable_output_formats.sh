@@ -169,6 +169,20 @@ check "trap accepts a number with a leading zero" 'ok' \
 check "type names a special builtin in POSIX mode" 'eval is a special shell builtin
 cd is a shell builtin' \
     'type eval cd' --posix
+check "command -V names a special builtin in POSIX mode" 'eval is a special shell builtin
+cd is a shell builtin' \
+    'command -V eval cd' --posix
+check "command -V does not name a special builtin in the native dialect" 'eval is a shell builtin' \
+    'command -V eval'
+for dialect in '' '--posix' '--dialect bash'; do
+    # shellcheck disable=SC2086
+    check "xtrace writes one line for a command that command runs ($dialect)" '+ command echo hi
+hi
++ command -p true
++ command command echo two
+two' \
+        'set -x; command echo hi; command -p true; command command echo two' $dialect
+done
 check "type finds a function before a regular builtin" 'function' \
     'cd() { :; }; type -t cd'
 check "type -p prints nothing for a builtin" 'rc=0' 'type -p cd; echo "rc=$?"'

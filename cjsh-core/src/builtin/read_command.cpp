@@ -59,6 +59,7 @@
 #include <utility>
 #include <vector>
 
+#include "cjsh_filesystem.h"
 #include "error_out.h"
 #include "interpreter.h"
 #include "numeric_utils.h"
@@ -464,7 +465,9 @@ ReadInputStatus collect_input(const ReadOptions& options, std::string& input) {
             ssize_t count = 0;
             do {
                 count = read(options.input_fd, &byte, 1);
-            } while (count < 0 && errno == EINTR && !read_interrupted());
+            } while (count < 0 &&
+                     (errno == EINTR ? !read_interrupted()
+                                     : cjsh_filesystem::retry_blocking_read(options.input_fd)));
             reached_eof = count == 0;
             if (count <= 0) {
                 if (count < 0) {

@@ -54,6 +54,8 @@ extern bool login_mode;
 extern bool interactive_mode;
 extern bool force_interactive;
 extern bool execute_command;
+// The commands come from standard input: no -c option and no script operand.
+extern bool commands_from_stdin;
 extern std::string cmd_to_execute;
 extern bool no_exec;
 extern bool no_config;
@@ -192,6 +194,8 @@ struct PreparedCommand {
     bool tail_exec = false;
     // `command -p`: search the default path of the system for the command.
     bool default_path = false;
+    // The caller wrote the xtrace line. The `command` builtin sets this for the command it runs.
+    bool traced = false;
 
     void set_args(std::vector<std::string> words, size_t assignment_count);
     const std::vector<std::string>& original_args() const {

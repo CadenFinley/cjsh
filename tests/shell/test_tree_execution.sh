@@ -529,6 +529,112 @@ outer' 'set -v
 echo $(echo inner)
 echo outer' "command file stdin"
 
+# set -v writes each input line when the shell reads the line, as in dash and Bash.
+check "verbose input has the comments and the blank lines" '# comment
+
+echo a; echo b
+a
+b
+# last' 'set -v
+# comment
+
+echo a; echo b
+# last' "file stdin"
+check "verbose input has a function one time" 'f() {
+  echo in
+}
+f
+in
+f
+in' 'set -v
+f() {
+  echo in
+}
+f
+f' "file stdin"
+check "verbose input has the lines of a here-document" 'cat <<E; cat <<-F
+one
+E
+	two
+	F
+one
+two
+echo after
+after' 'set -v
+cat <<E; cat <<-F
+one
+E
+	two
+	F
+echo after' "file stdin"
+check "verbose input has a compound command one time" 'for i in 1 2; do
+  ( echo $i ) &&
+    true
+done
+1
+2' 'set -v
+for i in 1 2; do
+  ( echo $i ) &&
+    true
+done' "file stdin"
+check "verbose input stops after set +v" 'set +v
+quiet' 'set -v
+set +v
+echo quiet' "file stdin"
+check "verbose input does not have the line that sets the option" 'same
+echo next
+next' 'set -v; echo same
+echo next' "file stdin"
+printf 'echo in-dot\n# dot comment\n' > "$work/verbose-dot.sh"
+check "verbose input has the lines of a dot file" ". $work/verbose-dot.sh
+echo in-dot
+in-dot
+# dot comment
+echo back
+back" "set -v
+. $work/verbose-dot.sh
+echo back" "file stdin"
+check "verbose input does not have the text of eval or of a trap action" "trap 'echo trapped' EXIT
+eval 'echo evaled'
+evaled
+trapped" "set -v
+trap 'echo trapped' EXIT
+eval 'echo evaled'" "file stdin"
+check "verbose input has the line of an alias" "alias say=echo
+say hi; say there
+hi
+there" 'set -v
+alias say=echo
+say hi; say there' "file stdin"
+printf 'set -v\necho ok\n)\necho not reached\n' > "$work/verbose-error.sh"
+for dialect in "" --posix; do
+    actual=$("$CJSH_PATH" --no-config $dialect "$work/verbose-error.sh" 2>&1)
+    case $actual in
+        *'not reached'*)
+            printf 'FAIL: verbose input stops at a syntax error (%s): <%s>\n' \
+                "${dialect:-native}" "$actual"
+            FAILED=$((FAILED + 1))
+            ;;
+        'echo ok
+ok
+)
+'*) PASSED=$((PASSED + 1)) ;;
+        *)
+            printf 'FAIL: verbose input has the lines before a syntax error (%s): <%s>\n' \
+                "${dialect:-native}" "$actual"
+            FAILED=$((FAILED + 1))
+            ;;
+    esac
+done
+
+# unset removes the special meaning of LINENO, as in dash, Bash, ksh, and yash.
+check "unset removes the special meaning of LINENO" 'unset
+7
+7
+unbound' 'unset LINENO; echo "${LINENO-unset}"; LINENO=7; echo $LINENO
+echo $LINENO
+(set -u; unset LINENO; echo "$LINENO") 2>/dev/null || echo unbound' "command file stdin"
+
 # In POSIX mode, an alias that an earlier part of the same command defines does
 # not expand, as in dash and the legacy path.
 actual=$("$CJSH_PATH" --no-config --posix -c 'alias x=echo; x hi' 2>&1)
@@ -1456,11 +1562,10 @@ case $actual in
         FAILED=$((FAILED + 1))
         ;;
 esac
-# set -v prints each pipeline once before it runs, also through an alias.
+# set -v prints each input line once before its commands run, also through an alias.
 check_tree "verbose execution on the tree" "say hi
 hi
 ( echo sub )
-echo sub
 sub" 'alias say=echo
 set -v
 say hi

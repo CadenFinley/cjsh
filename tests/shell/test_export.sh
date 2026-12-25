@@ -121,7 +121,6 @@ unset ''|invalid name
 unset 'array['|invalid name
 unset 'array[]'|invalid name
 unset 'bad-name[2]'|invalid name
-unset -f -- bad-name|invalid name: bad-name
 protect() { :; }; readonly -f protect; unset -f -- protect|protect: readonly function
 EOF
 

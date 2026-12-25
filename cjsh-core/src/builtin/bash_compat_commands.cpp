@@ -40,6 +40,7 @@
 #include "arithmetic_evaluator.h"
 #include "builtin.h"
 #include "builtin_help.h"
+#include "cjsh_filesystem.h"
 #include "error_out.h"
 #include "exit_command.h"
 #include "interpreter.h"
@@ -329,7 +330,7 @@ int mapfile_command(const std::vector<std::string>& args, Shell* shell) {
         }
         const ssize_t n = read(input_fd, &ch, 1);
         if (n < 0) {
-            if (errno == EINTR) {
+            if (errno == EINTR || cjsh_filesystem::retry_blocking_read(input_fd)) {
                 continue;
             }
             print_error_errno({ErrorType::RUNTIME_ERROR, command_name, "read error", {}});

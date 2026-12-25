@@ -154,8 +154,10 @@ class Shell {
     // Run the EXIT trap that this subshell set. Return the exit status that results.
     int run_exit_trap(int status);
     bool has_active_exit_handlers() const;
-    int execute(const std::string& script, bool skip_validation = false, size_t first_line = 0);
-    // Run each complete command of the script in turn. The syntax tree decides
+    // Run shell text. With INPUT_TEXT, the text is shell input, and set -v writes its lines.
+    int execute(const std::string& script, bool skip_validation = false, size_t first_line = 0,
+                bool input_text = false);
+    // Run each complete command of the shell input in turn. The syntax tree decides
     // where each one ends.
     int execute_commands(const std::string& script, size_t first_line = 0);
     int execute_command(std::vector<std::string> args);

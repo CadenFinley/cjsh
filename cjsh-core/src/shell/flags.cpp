@@ -528,6 +528,8 @@ ParseResult parse_arguments(int argc, char* argv[]) {
         }
     }
 
+    config::commands_from_stdin = !config::execute_command && !result.script_file;
+
     // --secure wins over options in any order: no history expansion and no
     // interpreter chosen from a file extension.
     if (config::secure_mode) {
