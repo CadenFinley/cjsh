@@ -209,11 +209,11 @@ int setpgid(pid_t pid, pid_t pgid) {
     return injected_setpgid(pid, pgid);
 }
 
-int tcsetpgrp(int fd, pid_t pgrp) {
-    return injected_tcsetpgrp(fd, pgrp);
+int tcsetpgrp(int fd, pid_t pgrp_id) {
+    return injected_tcsetpgrp(fd, pgrp_id);
 }
 
-pid_t waitpid(pid_t pid, int* status, int options) {
-    return injected_waitpid(pid, status, options);
+pid_t waitpid(pid_t pid, int* stat_loc, int options) {
+    return injected_waitpid(pid, stat_loc, options);
 }
 #endif
