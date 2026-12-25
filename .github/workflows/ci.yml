@@ -110,6 +110,11 @@ jobs:
       - name: Prepare pinned conformance suites
         run: sh .github/scripts/setup-conformance.sh
 
+      - name: Set up the compiler cache
+        uses: ./.github/actions/ccache
+        with:
+          key: coverage
+
       - name: Configure coverage build
         run: cmake --preset coverage
 
@@ -404,6 +409,12 @@ jobs:
         uses: actions/setup-python@v6
         with:
           python-version: "3.13"
+
+      - name: Set up the compiler cache
+        if: *build
+        uses: ./.github/actions/ccache
+        with:
+          key: ${{ matrix.target }}
 
       - name: Configure
         if: *build
