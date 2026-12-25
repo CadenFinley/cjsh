@@ -328,8 +328,7 @@ static void attrbuf_update_set_at(attrbuf_t* ab, ssize_t pos, ssize_t count, att
         return;
     }
     ssize_t i;
-    // initialize if end is beyond the count (todo: avoid duplicate init and set
-    // if update==false?)
+    // initialize if end is beyond the count
     if (ab->count < end) {
         for (i = ab->count; i < end; i++) {
             ab->attrs[i] = attr_none();

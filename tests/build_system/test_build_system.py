@@ -28,6 +28,7 @@
 
 from __future__ import annotations
 
+import concurrent.futures
 import json
 import os
 import platform
@@ -38,6 +39,8 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
@@ -109,9 +112,10 @@ def load_cpp_compile_arguments(build_dir: Path) -> list[str]:
             fallback_entry = entry
         source_parts = source_file.parts
         if (
-            len(source_parts) >= 2
-            and source_parts[-2] == "src"
-            and source_parts[-1] == "builtin.cpp"
+            len(source_parts) >= 3
+            and source_parts[-3] == "src"
+            and source_parts[-2] == "builtin"
+            and source_parts[-1] == "version_command.cpp"
         ):
             selected_entry = entry
             break
@@ -221,12 +225,23 @@ exit \"${CJSH_FAKE_GIT_DEFAULT_EXIT:-1}\"
     return fake_git_path
 
 
+# Keep this count aligned with the CTest PROCESSORS reservation.
+TEST_JOBS = 4
+
+
+def generator_args() -> list[str]:
+    if shutil.which("ninja") is not None:
+        return ["-G", "Ninja"]
+    return []
+
+
 def configure_cmake(
     source_dir: Path,
     cmake_args: list[str],
     env_overrides: Mapping[str, str] | None = None,
+    parent_dir: Path | None = None,
 ) -> Path:
-    build_dir = Path(tempfile.mkdtemp(prefix="cjsh-build-system-test-"))
+    build_dir = Path(tempfile.mkdtemp(prefix="cjsh-build-system-test-", dir=parent_dir))
     command = ["cmake", "-S", str(source_dir), "-B", str(build_dir), *cmake_args]
     env = os.environ.copy()
     if env_overrides:
@@ -251,6 +266,8 @@ def configure_cmake(
 
 class BuildSystemConfigurationTests(unittest.TestCase):
     source_dir: Path = Path()
+    _release_tree_lock = threading.Lock()
+    _release_tree: Path | None = None
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -261,12 +278,30 @@ class BuildSystemConfigurationTests(unittest.TestCase):
                 f"CMakeLists.txt was not found under {cls.source_dir}"
             )
 
+    @classmethod
+    def tearDownClass(cls) -> None:
+        if cls._release_tree is not None:
+            shutil.rmtree(cls._release_tree, True)
+            cls._release_tree = None
+
+    def release_tree_definitions(self) -> tuple[Path, list[str], dict[str, str]]:
+        # Tests that only read a plain Release tree share one configure.
+        cls = type(self)
+        with cls._release_tree_lock:
+            if cls._release_tree is None:
+                cls._release_tree = configure_cmake(
+                    self.source_dir, ["-DCMAKE_BUILD_TYPE=Release"]
+                )
+        args = load_cpp_compile_arguments(cls._release_tree)
+        return cls._release_tree, args, extract_definitions(args)
+
     def configure_project(
         self,
         cmake_args: list[str],
         env_overrides: Mapping[str, str] | None = None,
+        parent_dir: Path | None = None,
     ) -> Path:
-        build_dir = configure_cmake(self.source_dir, cmake_args, env_overrides)
+        build_dir = configure_cmake(self.source_dir, cmake_args, env_overrides, parent_dir)
         self.addCleanup(shutil.rmtree, build_dir, True)
         return build_dir
 
@@ -274,18 +309,29 @@ class BuildSystemConfigurationTests(unittest.TestCase):
         self,
         cmake_args: list[str],
         env_overrides: Mapping[str, str] | None = None,
+        parent_dir: Path | None = None,
     ) -> tuple[Path, dict[str, str]]:
-        build_dir = self.configure_project(cmake_args, env_overrides)
+        build_dir = self.configure_project(cmake_args, env_overrides, parent_dir)
         args = load_cpp_compile_arguments(build_dir)
         return build_dir, extract_definitions(args)
 
-    def build_project(self, build_dir: Path, config: str = "Release") -> None:
+    def build_project(self, build_dir: Path, target: str, config: str = "Release") -> None:
         # This build runs inside CTest alongside other suites. A bare --parallel
         # gives Make an unlimited job count and can starve the interactive tests.
-        # Keep this count aligned with the CTest PROCESSORS reservation.
-        command = ["cmake", "--build", str(build_dir), "--config", config, "--parallel", "2"]
+        command = [
+            "cmake", "--build", str(build_dir), "--config", config,
+            "--parallel", str(TEST_JOBS), "--target", target,
+        ]
+        # ccache hashes paths relative to the source tree and skips cwd hashing.
+        # This lets separate worktrees reuse cached objects directly.
+        env = dict(
+            os.environ,
+            CCACHE_BASEDIR=str(self.source_dir),
+            CCACHE_NOHASHDIR="1",
+        )
         completed = subprocess.run(
             command,
+            env=env,
             text=True,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
@@ -369,9 +415,7 @@ class BuildSystemConfigurationTests(unittest.TestCase):
         self.assertRegex(definitions["CJSH_BUILD_TIME"], TIMESTAMP_PATTERN)
 
     def test_metadata_definitions_without_override_have_expected_shape(self) -> None:
-        _build_dir, definitions = self.configure_and_get_definitions(
-            ["-DCMAKE_BUILD_TYPE=Release"]
-        )
+        _build_dir, _args, definitions = self.release_tree_definitions()
 
         for key in METADATA_DEFINITION_KEYS:
             self.assertIn(key, definitions, f"Missing build metadata definition: {key}")
@@ -395,9 +439,7 @@ class BuildSystemConfigurationTests(unittest.TestCase):
             )
 
     def test_metadata_build_time_is_recent_utc_timestamp(self) -> None:
-        _build_dir, definitions = self.configure_and_get_definitions(
-            ["-DCMAKE_BUILD_TYPE=Release"]
-        )
+        _build_dir, _args, definitions = self.release_tree_definitions()
 
         build_time = definitions["CJSH_BUILD_TIME"]
         self.assertRegex(build_time, TIMESTAMP_PATTERN)
@@ -425,9 +467,7 @@ class BuildSystemConfigurationTests(unittest.TestCase):
         self.assertEqual(definitions["CJSH_BUILD_TYPE"], "MinSizeRel")
 
     def test_metadata_platform_matches_cmake_system_name(self) -> None:
-        _build_dir, definitions = self.configure_and_get_definitions(
-            ["-DCMAKE_BUILD_TYPE=Release"]
-        )
+        _build_dir, _args, definitions = self.release_tree_definitions()
 
         system_name = platform.system()
         self.assertEqual(
@@ -435,9 +475,7 @@ class BuildSystemConfigurationTests(unittest.TestCase):
         )
 
     def test_metadata_arch_matches_cmake_system_processor(self) -> None:
-        _build_dir, definitions = self.configure_and_get_definitions(
-            ["-DCMAKE_BUILD_TYPE=Release"]
-        )
+        _build_dir, _args, definitions = self.release_tree_definitions()
 
         system_processor = platform.machine()
         self.assertNotEqual(system_processor, "")
@@ -457,9 +495,7 @@ class BuildSystemConfigurationTests(unittest.TestCase):
         self.assertEqual(definitions["CJSH_BUILD_ARCH"], "universal2")
 
     def test_metadata_compiler_and_standard_are_populated(self) -> None:
-        build_dir, definitions = self.configure_and_get_definitions(
-            ["-DCMAKE_BUILD_TYPE=Release"]
-        )
+        build_dir, _args, definitions = self.release_tree_definitions()
         cache = parse_cmake_cache(build_dir / "CMakeCache.txt")
 
         compiler_string = definitions["CJSH_BUILD_COMPILER"]
@@ -476,29 +512,62 @@ class BuildSystemConfigurationTests(unittest.TestCase):
         else:
             self.assertEqual(definitions["CJSH_CXX_STANDARD"], "17")
 
-    def test_metadata_propagates_to_test_targets(self) -> None:
+    def test_metadata_isolated_to_version_command(self) -> None:
         build_dir = self.configure_project(
             [
                 "-DCMAKE_BUILD_TYPE=Release",
                 "-DCJSH_BUILD_TESTS=ON",
                 "-DBUILD_TESTING=ON",
-            ]
+            ],
+            env_overrides={"CJSH_GIT_HASH_OVERRIDE": "isolated-meta-hash"},
         )
 
-        main_definitions = extract_definitions(load_cpp_compile_arguments(build_dir))
-        completion_args = load_compile_arguments_for_source_suffix(
-            build_dir,
+        version_definitions = extract_definitions(
+            load_compile_arguments_for_source_suffix(
+                build_dir,
+                "cjsh-core/src/builtin/version_command.cpp",
+            )
+        )
+        all_metadata_keys = (
+            *METADATA_DEFINITION_KEYS,
+            "CJSH_VERSION_BASE",
+            "CJSH_PRE_RELEASE",
+        )
+        for key in all_metadata_keys:
+            self.assertIn(key, version_definitions, f"Missing metadata definition: {key}")
+
+        other_sources = (
+            "cjsh-core/src/builtin/builtin.cpp",
+            "cjsh-isocline/src/core/isocline.c",
             "tests/completions/test_completions.cpp",
         )
-        completion_definitions = extract_definitions(completion_args)
-
-        for key in METADATA_DEFINITION_KEYS:
-            self.assertIn(key, completion_definitions)
-            self.assertEqual(
-                completion_definitions[key],
-                main_definitions[key],
-                f"Metadata key did not propagate to test target: {key}",
+        for source_suffix in other_sources:
+            definitions = extract_definitions(
+                load_compile_arguments_for_source_suffix(build_dir, source_suffix)
             )
+            for key in all_metadata_keys:
+                self.assertNotIn(
+                    key,
+                    definitions,
+                    f"Volatile metadata leaked into {source_suffix}: {key}",
+                )
+
+    @unittest.skipUnless(
+        shutil.which("ccache") and shutil.which("ninja"),
+        "Cross-worktree ccache launcher check requires ccache and ninja",
+    )
+    def test_ccache_launcher_enables_cross_worktree_reuse(self) -> None:
+        build_dir = self.configure_project(
+            ["-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release"],
+            env_overrides={
+                "CMAKE_C_COMPILER_LAUNCHER": "",
+                "CMAKE_CXX_COMPILER_LAUNCHER": "",
+            },
+        )
+        ninja_rules = (build_dir / "build.ninja").read_text(encoding="utf-8")
+        self.assertIn(f"CCACHE_BASEDIR={self.source_dir.resolve()}", ninja_rules)
+        self.assertIn("CCACHE_NOHASHDIR=1", ninja_rules)
+        self.assertIn("CCACHE_SLOPPINESS=", ninja_rules)
 
     @unittest.skipUnless(shutil.which("bash") and shutil.which("git"), "Local CI needs Bash and Git.")
     def test_local_ci_finds_llvm_and_preserves_conformance_paths(self) -> None:
@@ -576,31 +645,6 @@ class BuildSystemConfigurationTests(unittest.TestCase):
         self.assertIn("conformance.oils.bash", result.stdout)
         self.assertIn("-DCJSH_OILS_SPEC_DIR=", result.stdout)
         self.assertIn("-DCJSH_YASH_SRC_DIR=", result.stdout)
-
-    def test_metadata_propagates_to_c_sources(self) -> None:
-        build_dir = self.configure_project(
-            ["-DCMAKE_BUILD_TYPE=Release"],
-            env_overrides={"CJSH_GIT_HASH_OVERRIDE": "c-source-meta-hash"},
-        )
-
-        main_definitions = extract_definitions(load_cpp_compile_arguments(build_dir))
-        isocline_c_args = load_compile_arguments_for_source_suffix(
-            build_dir,
-            "cjsh-isocline/src/core/isocline.c",
-        )
-        isocline_c_definitions = extract_definitions(isocline_c_args)
-
-        for key in METADATA_DEFINITION_KEYS:
-            self.assertIn(
-                key,
-                isocline_c_definitions,
-                f"Missing metadata definition for C source: {key}",
-            )
-            self.assertEqual(
-                isocline_c_definitions[key],
-                main_definitions[key],
-                f"Metadata key did not match between C and C++ targets: {key}",
-            )
 
     def test_metadata_fake_git_dirty_status_appends_dirty_suffix(self) -> None:
         fake_full_hash = "1234567890abcdef1234567890abcdef12345678"
@@ -718,11 +762,20 @@ class BuildSystemConfigurationTests(unittest.TestCase):
 
     def test_runtime_version_fields_match_compiled_metadata(self) -> None:
         forced_hash = "runtime-meta-hash-42"
+        # A tree under build/ keeps source paths at a fixed relative depth.
+        # A fixed build time keeps compile commands equal between runs.
+        # Both let ccache reuse objects without a preprocessor pass.
+        parent_dir = self.source_dir / "build"
+        parent_dir.mkdir(exist_ok=True)
         build_dir, definitions = self.configure_and_get_definitions(
-            ["-DCMAKE_BUILD_TYPE=Release"],
-            env_overrides={"CJSH_GIT_HASH_OVERRIDE": forced_hash},
+            ["-DCMAKE_BUILD_TYPE=Release", *generator_args()],
+            env_overrides={
+                "CJSH_GIT_HASH_OVERRIDE": forced_hash,
+                "SOURCE_DATE_EPOCH": "1767225600",
+            },
+            parent_dir=parent_dir,
         )
-        self.build_project(build_dir, config="Release")
+        self.build_project(build_dir, "cjsh", config="Release")
 
         cjsh_binary = build_dir / "cjsh"
         self.assertTrue(cjsh_binary.exists(), f"Missing cjsh binary at {cjsh_binary}")
@@ -778,9 +831,7 @@ class BuildSystemConfigurationTests(unittest.TestCase):
         self.assertEqual(cache.get("BUILD_TESTING"), "ON")
 
     def test_release_preset_settings(self) -> None:
-        build_dir = self.configure_project(["-DCMAKE_BUILD_TYPE=Release"])
-        args = load_cpp_compile_arguments(build_dir)
-        definitions = extract_definitions(args)
+        _build_dir, args, definitions = self.release_tree_definitions()
 
         self.assertIn("-O3", args)
         self.assertIn("-DNDEBUG", args)
@@ -830,14 +881,56 @@ def resolve_source_dir(argv: list[str]) -> Path:
     return Path(__file__).resolve().parents[2]
 
 
+class ConcurrentSuite(unittest.TestSuite):
+    """Run each test in a worker thread and report the results in order."""
+
+    def run(self, result: unittest.TestResult, debug: bool = False) -> unittest.TestResult:
+        cls = BuildSystemConfigurationTests
+        try:
+            cls.setUpClass()
+        except unittest.SkipTest as skip:
+            for test in self:
+                result.addSkip(test, str(skip))
+            return result
+
+        def run_one(test: unittest.TestCase) -> tuple[unittest.TestResult, float]:
+            own_result = unittest.TestResult()
+            started = time.monotonic()
+            test(own_result)
+            return own_result, time.monotonic() - started
+
+        try:
+            with concurrent.futures.ThreadPoolExecutor(TEST_JOBS) as pool:
+                for test, (own_result, seconds) in zip(self, pool.map(run_one, self)):
+                    if own_result.failures:
+                        status = "FAIL"
+                    elif own_result.errors:
+                        status = "ERROR"
+                    elif own_result.skipped:
+                        status = f"skipped {own_result.skipped[0][1]!r}"
+                    else:
+                        status = "ok"
+                    result.stream.writeln(f"{test} ... {status} ({seconds:.1f}s)")
+                    result.testsRun += own_result.testsRun
+                    for name in ("failures", "errors", "skipped",
+                                 "expectedFailures", "unexpectedSuccesses"):
+                        getattr(result, name).extend(getattr(own_result, name))
+        finally:
+            cls.tearDownClass()
+        return result
+
+
 def main(argv: list[str]) -> int:
     source_dir = resolve_source_dir(argv)
     BuildSystemConfigurationTests.source_dir = source_dir
 
-    test_suite = unittest.defaultTestLoader.loadTestsFromTestCase(
+    tests = unittest.defaultTestLoader.loadTestsFromTestCase(
         BuildSystemConfigurationTests
     )
-    result = unittest.TextTestRunner(verbosity=2).run(test_suite)
+    # The compile case takes longest. Start it first so the other cases overlap it.
+    first = "test_runtime_version_fields_match_compiled_metadata"
+    ordered = sorted(tests, key=lambda test: test.id().rpartition(".")[2] != first)
+    result = unittest.TextTestRunner(verbosity=2).run(ConcurrentSuite(ordered))
     return 0 if result.wasSuccessful() else 1
 
 

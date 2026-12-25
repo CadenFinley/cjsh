@@ -39,6 +39,23 @@ if(CMAKE_BUILD_TYPE STREQUAL "Coverage")
         endif()
     endforeach()
 endif()
+option(CJSH_USE_CCACHE "Compile through ccache when ccache is installed" ON)
+if(CJSH_USE_CCACHE AND NOT CMAKE_C_COMPILER_LAUNCHER AND NOT CMAKE_CXX_COMPILER_LAUNCHER)
+    find_program(CJSH_CCACHE_PROGRAM ccache)
+    if(CJSH_CCACHE_PROGRAM)
+        # Keep paths relative and ignore worktree cwd and checkout timestamps so
+        # worktrees share direct ccache hits.
+        set(_cjsh_launcher
+            "${CMAKE_COMMAND}" -E env
+            "CCACHE_BASEDIR=${CMAKE_SOURCE_DIR}"
+            "CCACHE_NOHASHDIR=1"
+            "CCACHE_SLOPPINESS=pch_defines,time_macros,include_file_ctime,include_file_mtime"
+            "${CJSH_CCACHE_PROGRAM}"
+        )
+        set(CMAKE_C_COMPILER_LAUNCHER "${_cjsh_launcher}")
+        set(CMAKE_CXX_COMPILER_LAUNCHER "${_cjsh_launcher}")
+    endif()
+endif()
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
@@ -147,7 +164,7 @@ cjsh_apply_build_profile(
 )
 
 add_library(cjsh_build_settings INTERFACE)
-target_link_libraries(cjsh_build_settings INTERFACE cjsh_build_metadata cjsh_build_profile)
+target_link_libraries(cjsh_build_settings INTERFACE cjsh_build_profile)
 
 add_subdirectory(cjsh-isocline "${CMAKE_BINARY_DIR}/modules/cjsh-isocline")
 add_subdirectory(cjsh-core "${CMAKE_BINARY_DIR}/modules/cjsh-core")

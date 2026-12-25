@@ -119,6 +119,12 @@ def finish_pty_child(
     return JobControlResult(return_code, sanitize_output(output.decode(errors="replace")), timed_out)
 
 
+# A slow machine can start a background job late. Wait for the state, not for a fixed time.
+# A child shell sends the probe, so that the tested shell reaps the job by its usual path.
+WAIT_FOR_EXIT = 'while sh -c "kill -0 $!" 2>/dev/null; do sleep 0.01; done'
+WAIT_FOR_STOP = 'until [ -n "$(jobs -s)" ]; do sleep 0.01; done'
+
+
 def abort_command() -> str:
     # Exercise a real SIGABRT without collecting an intentional crash. RLIMIT_CORE
     # alone does not suppress Linux piped core handlers or macOS crash dialogs.
@@ -185,34 +191,26 @@ def run_job_control_case(
             close_fds=True,
             start_new_session=True,
         )
-
-        # Keep the slave open: macOS can discard unread output when the last
-        # slave descriptor closes. Check for exit before the read, so that an
-        # empty read after exit means that all output was read.
+        # Keep slave_fd open until the drain. macOS drops unread output at the last close.
         deadline = time.monotonic() + 10.0
         while time.monotonic() < deadline:
-            exited = process.poll() is not None
+            # PTY closure can precede process exit. Wait for the child status.
             chunk = read_pty_chunk(master_fd, 65536)
 
             if chunk:
                 output.extend(chunk)
-            elif exited:
+            elif process.poll() is not None:
                 break
             else:
                 time.sleep(0.02)
 
         if process.poll() is None:
             timed_out = True
+        else:
+            drain_pty_output(master_fd, output)
     finally:
-        if slave_fd >= 0:
-            try:
-                os.close(slave_fd)
-            except OSError:
-                pass
-        try:
-            os.close(master_fd)
-        except OSError:
-            pass
+        os.close(slave_fd)
+        os.close(master_fd)
 
         if process is not None and process.poll() is None:
             process.kill()
@@ -494,10 +492,16 @@ def run_control_character_case(binary: str) -> ControlCharacterResult:
             # Wait for the editor at each handoff. Sending setup text during a
             # cursor query or terminal recovery can consume its first bytes.
             if not initial_command_sent and prompt_input_start in output:
+                # The job is one process that starts nothing after it is ready. A Ctrl-Z
+                # during a vfork stops only the child, and one during an exec can be lost.
+                job = (
+                    "import signal, time; signal.signal(signal.SIGINT, signal.SIG_DFL); "
+                    'print("foreground-" + "ready", flush=True); time.sleep(300)'
+                )
                 os.write(
                     master_fd,
-                    b"\x1b[200~sh -c 'printf \"foreground-%s\\n\" ready; "
-                    b"while :; do sleep 1; done'\x1b[201~\r",
+                    b"\x1b[200~" + f"{shlex.quote(sys.executable)} -c '{job}'".encode()
+                    + b"\x1b[201~\r",
                 )
                 initial_command_sent = True
                 deadline = time.monotonic() + 10.0
@@ -844,21 +848,21 @@ def main(argv: list[str]) -> int:
         term_result = run_job_control_case(argv[0], "sh -c 'kill -TERM $$'")
         kill_result = run_job_control_case(argv[0], "sh -c 'kill -KILL $$'")
         background_term_result = run_job_control_case(
-            argv[0], "sh -c 'kill -TERM $$' & sleep 0.1"
+            argv[0], "sh -c 'kill -TERM $$' & " + WAIT_FOR_EXIT
         )
         background_exit_result = run_job_control_case(
-            argv[0], "sh -c 'exit 42' & sleep 0.1"
+            argv[0], "sh -c 'exit 42' & " + WAIT_FOR_EXIT
         )
         foreground_exit_result = run_job_control_case(argv[0], "sh -c 'exit 42'")
         ownership_result = run_noninteractive_terminal_ownership_case(argv[0])
         sigttin_result = run_controlling_terminal_case(
             argv[0],
-            "cat & sleep 0.1; jobs -s; "
+            "cat & " + WAIT_FOR_STOP + "; jobs -s; "
             "kill -CONT %1; kill -TERM %1; wait %1; exit 0",
         )
         sigttou_result = run_controlling_terminal_case(
             argv[0],
-            "sh -c 'printf background-writer\\n' & sleep 0.1; "
+            "sh -c 'printf background-writer\\n' & " + WAIT_FOR_STOP + "; "
             "printf 'sigttou-jobs-begin\\n'; jobs -s %1; "
             "printf 'sigttou-jobs-end\\n'; "
             "kill -KILL %1; wait %1; exit 0",
