@@ -129,10 +129,7 @@ ic_public bool ic_suspend_readline_terminal(void) {
 
     edit_set_mouse_focus_reporting(env, eb, false);
     edit_set_mouse_reporting_enabled(env, eb, false);
-    if (env->bracketed_paste_enabled && term_is_interactive(env->term)) {
-        term_write(env->term, "\x1b[?2004l");
-        env->bracketed_paste_enabled = false;
-    }
+    edit_set_bracketed_paste(env, false);
     term_attr_reset(env->term);
     term_flush(env->term);
 
@@ -161,10 +158,7 @@ ic_public bool ic_resume_readline_terminal(void) {
     if (env->typeahead_enabled) {
         tty_enable_typeahead_capture_mode(env->tty, true);
     }
-    if (term_is_interactive(env->term)) {
-        term_write(env->term, "\x1b[?2004h");
-        env->bracketed_paste_enabled = true;
-    }
+    edit_set_bracketed_paste(env, true);
 
     env->readline_terminal_suspended = false;
     env->readline_event_pending = (env->readline_event_callback != NULL);

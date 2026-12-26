@@ -241,6 +241,19 @@ class EditorSessionTests(unittest.TestCase):
         self.assertNotIn(b"secret", session.output)
         self.assertIn(b"keys:abc", session.output)
 
+    def test_commands_run_without_bracketed_paste(self):
+        session = self.session()
+        for _ in range(2):
+            start = len(session.output)
+            # The octal digits keep the output apart from the echo of the command.
+            session.write(b"sh -c 'printf \"child\\137output\\n\"'\r")
+            session.wait_for_prompt(start, command_completed=True)
+            output = bytes(session.output)
+            child = output.index(b"child_output", start)
+            self.assertGreater(output.rfind(b"\x1b[?2004l", start, child),
+                               output.rfind(b"\x1b[?2004h", 0, child))
+            self.assertIn(b"\x1b[?2004h", output[child:])
+
 
 if __name__ == "__main__":
     if len(sys.argv) < 2:

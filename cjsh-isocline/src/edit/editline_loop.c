@@ -369,10 +369,7 @@ static char* edit_line(ic_env_t* env, const char* prompt_text, const char* inlin
     term_attr_reset(env->term);
     term_clear_lines_to_end(env->term);
 
-    if (!env->bracketed_paste_enabled && env->term != NULL && term_is_interactive(env->term)) {
-        term_write(env->term, "\x1b[?2004h");
-        env->bracketed_paste_enabled = true;
-    }
+    edit_set_bracketed_paste(env, true);
 
     // Handle multi-line prompts: print prefix lines and use only the last line
     // as the prompt
