@@ -8137,7 +8137,7 @@ for i in {1..3} {a..c} {3..1} {01..03} {1..10..4} {a..e..2} {c..a} {-1..1} x{1,2
 9223372036854775806 9223372036854775807
 1 3 5 5 3 1 001 006
 === pathname patterns with directories
-mkdir d1 d2 .hid; touch d1/a d1/b.txt d2/c.txt '*lit' 'b[1]' -- -dash; echo d*/*.txt; echo ./d?/; echo */; echo "d1"/*; echo d1/[ab]*; echo \*lit; echo b\[1\]; echo b[[]1]; echo [[:punct:]]*; echo d[!2]/a; echo d[^2]/a; echo no*match; set -f; echo *; set +f; echo .h*; echo d1/../d2/*; x='d*'; echo $x; echo "$x"; v='d1/*'; for f in $v; do echo "$f"; done; echo d{1,2}/*; echo d1/a*/ nofile*/; cd d1; echo ../d2/*; shopt -s dotglob; echo ../.h* ../*; shopt -s globstar; echo ../**/c*
+mkdir d1 d2 .hid; touch -- d1/a d1/b.txt d2/c.txt '*lit' 'b[1]' -dash; echo d*/*.txt; echo ./d?/; echo */; echo "d1"/*; echo d1/[ab]*; echo \*lit; echo b\[1\]; echo b[[]1]; echo [[:punct:]]*; echo d[!2]/a; echo d[^2]/a; echo no*match; set -f; echo *; set +f; echo .h*; echo d1/../d2/*; x='d*'; echo $x; echo "$x"; v='d1/*'; for f in $v; do echo "$f"; done; echo d{1,2}/*; echo d1/a*/ nofile*/; cd d1; echo ../d2/*; shopt -s dotglob; echo ../.h* ../*; shopt -s globstar; echo ../**/c*
 --- 0
 d1/b.txt d2/c.txt
 ./d1/ ./d2/
@@ -8147,7 +8147,7 @@ d1/a d1/b.txt
 *lit
 b[1]
 b[1]
-*lit -- -dash
+*lit -dash
 d1/a
 d1/a
 no*match
@@ -8161,7 +8161,7 @@ d1/b.txt
 d1/a d1/b.txt d2/c.txt
 d1/a*/ nofile*/
 ../d2/c.txt
-../.hid ../*lit ../-- ../-dash ../.hid ../b[1] ../d1 ../d2
+../.hid ../*lit ../-dash ../.hid ../b[1] ../d1 ../d2
 ../d2/c.txt
 === positional parameters in quotes and slices
 set -- a 'b c' "" d; echo $# "$*" $*; IFS=:; echo "$*"; IFS=; echo "$*" $*; unset IFS; for x in "$@"; do echo "[$x]"; done; for x in $@; do echo "<$x>"; done; for x in "p$@q"; do echo "($x)"; done; echo "${@:2:2}" "${@: -2}"; echo "${#@}" "${#1}" ${#*}; shift 2; echo "$1" $#; shift 5; echo $? $#; set --; for x in "$@"; do echo no; done; for x in "$*"; do echo "star[$x]"; done; echo "a$@b"; set -- 1 2 3 4 5 6 7 8 9 10 11; echo ${10} $10 ${11}; echo "${@/1/x}"; echo ${@#1} ${*%0}; IFS=, ; x="${*:1:3}"; echo "$x"; y=$*; echo "$y"
@@ -8939,7 +8939,7 @@ hi
 0
 1
 === marker bytes in patterns
-case $'\001*' in $'\001'\*) echo 1;; esac; case $'\001a' in $'\001'*) echo 2;; esac; x=$'\001\001'; echo ${#x} "${x//$'\001'/-}"; case "a$x" in a??) echo 3;; esac; [[ $x == "$x" ]] && echo 4; [[ $x == $x* ]] && echo 5; touch $'q\001w'; for i in q*; do echo ${#i}; done; for i in q$'\001'*; do echo ${#i}; done; y=$x; for i in $y; do echo ${#i}; done; x=$'a\177b\001\177'; echo ${#x}; set -- $x "$x" $x"$x"; echo $# ${#1} ${#2} ${#3}; echo ${x%$'\177'} | od -An -tx1 | tr -s ' ' | sed 's/ $//'
+case $'\001*' in $'\001'\*) echo 1;; esac; case $'\001a' in $'\001'*) echo 2;; esac; x=$'\001\001'; echo ${#x} "${x//$'\001'/-}"; case "a$x" in a??) echo 3;; esac; [[ $x == "$x" ]] && echo 4; [[ $x == $x* ]] && echo 5; touch $'q\001w'; for i in q*; do echo ${#i}; done; for i in q$'\001'*; do echo ${#i}; done; y=$x; for i in $y; do echo ${#i}; done; x=$'a\177b\001\177'; echo ${#x}; set -- $x "$x" $x"$x"; echo $# ${#1} ${#2} ${#3}; echo ${x%$'\177'} | od -An -tx1 | tr -d ' \n'; echo
 --- 0
 1
 2
@@ -8952,8 +8952,7 @@ case $'\001*' in $'\001'\*) echo 1;; esac; case $'\001a' in $'\001'*) echo 2;; e
 2
 5
 3 5 5 10
- 61 7f 62 01 0a
-
+617f62010a
 === tilde prefixes
 x=~/a:~/b; echo $x; x=~nosuch/a; echo $x; echo ~nosuch ~/x ~"/x" '~' \~ "~/x" a~ ~a/b; cd /; cd /usr; echo ~+ ~- ~+/x ~-/y; pushd /bin > /dev/null; echo ~0 ~1 ~+1 ~-0 ~-1 ~9 ~+9 ~1/x ~1x; pushd /usr/bin > /dev/null; echo ~0 ~1 ~2 ~-0 ~-1 ~-2 ~-3; popd > /dev/null; PATH=~/p:$PATH; echo ${PATH%%:*}; export y=~/z; echo $y; declare z=~/q; echo $z; echo a=~/b --p=~/c; for i in ~/a ~; do echo $i; done; case $HOME in ~) echo m;; esac; [[ $HOME == ~ ]] && echo n; echo ${nosuch:-~} ${nosuch-~/x} "${nosuch:-~}"; echo ~/{a,b} > /dev/null
 --- 0
@@ -9551,7 +9550,7 @@ el
 x
 l1 l2
 === printf conversions and errors
-printf '%d %d %d\n' "'a" '"b' "'"; printf '%d\n' "'ab" 2>&1 ; printf '%s %d\n' a 1 b 2 c; printf '%5s|%-5s|%05d|%+d|% d|%x|%X|%o|%#x\n' a b 3 4 5 255 255 8 255; printf '%.2f %e %g %G %a\n' 1.005 12345.678 0.0001 1e20 1 ; printf '%*d|%-*d|%.*f\n' 5 1 5 2 2 3.14159; printf '%b|%q|%c\n' 'a\tb\0101' "a b" xyz; printf '%%|%5%|\n' 2>/dev/null; printf -v v '%s-%s' a b; echo $v; printf -v 'a[2]' x; echo ${a[2]}; readonly rr; printf -v rr x 2>/dev/null; echo $?; printf -v 1x a 2>/dev/null; echo $?; printf '%(%Y)T\n' 0; printf '%(%Y)T' abc 2>/dev/null; echo $?; printf '%z' 2>/dev/null; echo $?; printf '%' 2>/dev/null; echo $?; printf '\101\x41\u0041\n'; printf 'a\cb'; echo; printf '%s\n'; printf '%d\n' 0x1f 010 -5 +7; printf '%u\n' -1; printf '%i\n' 3; printf '%s' "$(printf '%0200d' 7)" | wc -c | tr -d ' '; printf '%.3s|\n' abcdef; printf '%.0s|\n' abc; printf '%ld %lld %hd\n' 1 2 3
+export TZ=UTC0; printf '%d %d %d\n' "'a" '"b' "'"; printf '%d\n' "'ab" 2>&1 ; printf '%s %d\n' a 1 b 2 c; printf '%5s|%-5s|%05d|%+d|% d|%x|%X|%o|%#x\n' a b 3 4 5 255 255 8 255; printf '%.2f %e %g %G %a\n' 1.005 12345.678 0.0001 1e20 1 ; printf '%*d|%-*d|%.*f\n' 5 1 5 2 2 3.14159; printf '%b|%q|%c\n' 'a\tb\0101' "a b" xyz; printf '%%|%5%|\n' 2>/dev/null; printf -v v '%s-%s' a b; echo $v; printf -v 'a[2]' x; echo ${a[2]}; readonly rr; printf -v rr x 2>/dev/null; echo $?; printf -v 1x a 2>/dev/null; echo $?; printf '%(%Y)T\n' 0; printf '%(%Y)T' abc 2>/dev/null; echo $?; printf '%z' 2>/dev/null; echo $?; printf '%' 2>/dev/null; echo $?; printf '\101\x41\u0041\n'; printf 'a\cb'; echo; printf '%s\n'; printf '%d\n' 0x1f 010 -5 +7; printf '%u\n' -1; printf '%i\n' 3; printf '%s' "$(printf '%0200d' 7)" | wc -c | tr -d ' '; printf '%.3s|\n' abcdef; printf '%.0s|\n' abc; printf '%ld %lld %hd\n' 1 2 3
 --- 0
 97 98 0
 97
@@ -9566,8 +9565,8 @@ a	bA|a\ b|x
 x
 1
 2
-1969
-19691
+1970
+19701
 1
 1
 AAA

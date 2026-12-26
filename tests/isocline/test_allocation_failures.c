@@ -400,7 +400,7 @@ static const session_t sessions[] = {
      "\x05\x1b<\x1b>" F2 CLICK(8, 2) "\r"},
     {"words", prepare_words, "alphabte ls -l ", "alphabte \x7f ll \r"},
     {"spelling", prepare_words, "alphabet", "alphabte\t\t\r\r"},
-    {"file completion", prepare_files, "cat apple", "cat app\t\t" DOWN "\r\r"},
+    {"file completion", prepare_files, "cat applet", "cat app\t\tt\r\r"},
     {"long menu", prepare_long_menu, "101",
      "1\t" PAGE_DOWN WHEEL_DOWN CLICK(60, 12) CLICK(4, 6) PAGE_UP "2" DOWN "\r\r"},
     {"loop requests", prepare_loop_requests, "nextde", "ab" F3 "c" F6 F4 "d" F5 "e\r"},
