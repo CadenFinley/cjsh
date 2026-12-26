@@ -7,12 +7,15 @@ Test each setting before you add it to [your interactive startup file](configuri
 
 ## From Bash
 
-Bash uses `~/.bashrc` for interactive settings. Copy simple aliases. Replace `HISTSIZE=2000` with a cjsh history limit.
+Bash uses `~/.bashrc` for interactive settings. Copy simple aliases and your history limits.
 
 ```sh
 alias ll='ls -lah'
-cjshopt set-history-max 2000
+HISTSIZE=2000
+HISTFILESIZE=20000
 ```
+
+`HISTFILESIZE` limits the history file, as in Bash. Set it before you point `HISTFILE` at your Bash history file. Without a limit from you, cjsh keeps only the newest 1,000 records. See [History](using-cjsh.md#history).
 
 Cjsh supports common Bash command syntax, arrays, arithmetic, and prompt escapes. Check the [language compatibility reference](../reference/language-compatibility.md) before you rely on less common Bash behavior. In particular, `RANDOM` and `SECONDS` are ordinary variables in cjsh.
 

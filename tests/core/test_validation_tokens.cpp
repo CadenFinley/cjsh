@@ -276,6 +276,10 @@ bool test_variable_diagnostics() {
                 "undefined reads and unused assignments retain diagnostics") &&
          ok;
 
+    ok = expect(interpreter->validate_variable_usage({"HISTSIZE=10; HISTFILESIZE=20"}).empty(),
+                "the shell reads the history limits") &&
+         ok;
+
     const auto declaration_query = interpreter->validate_variable_usage(
         {"declare -p __audit_declared; declare -f __audit_function; : $__audit_declared"});
     ok = expect(std::any_of(declaration_query.begin(), declaration_query.end(),

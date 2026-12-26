@@ -62,6 +62,9 @@
 #define IC_DEFAULT_HISTORY (200)
 #define IC_HISTORY_ARENA_CHUNK_SIZE (65536)
 #define IC_HISTORY_COMPACT_MUTATIONS (512)
+#define IC_HISTORY_BLANK_FILE_SIZE (1024 * 1024)
+#define IC_HISTORY_WRITE_ATTEMPTS (8)
+#define IC_HISTORY_FILE_LIMIT_DEFAULT (-2)
 
 typedef struct history_arena_chunk_s {
     struct history_arena_chunk_s* next;
@@ -75,6 +78,14 @@ typedef struct history_arena_s {
     size_t total_allocated;
 } history_arena_t;
 
+// A part of the file that a rewrite omits. A blank part already holds only a comment line.
+typedef struct history_range_s {
+    size_t start;
+    size_t end;
+    bool blank;
+} history_range_t;
+
+// The store holds the newest entries. Older records stay on disk, and a rewrite copies them.
 struct history_store_s {
     alloc_t* mem;
     size_t refcount;
@@ -82,14 +93,22 @@ struct history_store_s {
     history_entry_t* entries;
     ssize_t count;
     ssize_t capacity;
-    char* raw_buf;
-    size_t raw_len;
-    size_t raw_capacity;
-    bool has_raw_slices;
     struct stat file_status;
-    bool has_file_status;
+    bool has_file_status;  // The file did not change during the read.
+    bool file_exists;
+    bool replace_file;  // Write the entries of the store only, and drop the old file.
     bool needs_rewrite;
+    bool missing_newline;
     size_t mutations_since_compact;
+    size_t loaded_bytes;
+    size_t window_start;  // File offset of the part that was loaded.
+    history_range_t* omitted;
+    ssize_t omitted_count;
+    ssize_t omitted_capacity;
+    ssize_t window_records;   // Records in the part that was loaded.
+    ssize_t removed_records;  // Records that are still in the file, but that the store removed.
+    ssize_t file_records;     // Other records in the file, or -1 when the count is unknown.
+    ssize_t file_limit;       // Limit that the last writer recorded, or -1 when it is unknown.
 };
 
 struct history_s {
@@ -104,6 +123,8 @@ struct history_s {
     char* directory;
     size_t directory_revision;
     ssize_t max_entries;
+    ssize_t file_max;   // Record limit of the file, or -1 for no limit.
+    bool file_changed;  // Another program changed the file during a transaction.
     char* scratch;
     ssize_t scratch_cap;
     char* pending;  // This session's unfinished readline entry. Never persisted.
@@ -480,6 +501,8 @@ static history_store_t* history_store_new(alloc_t* mem) {
     }
     store->mem = mem;
     store->refcount = 1;
+    store->file_records = -1;
+    store->file_limit = -1;
     history_arena_init(&store->arena);
     return store;
 }
@@ -501,7 +524,7 @@ static void history_store_release(history_store_t* store) {
     }
     alloc_t* mem = store->mem;
     mem_free(mem, store->entries);
-    mem_free(mem, store->raw_buf);
+    mem_free(mem, store->omitted);
     history_arena_free(mem, &store->arena);
     mem_free(mem, store);
 }
@@ -548,17 +571,81 @@ static void history_store_remove_at(history_store_t* store, ssize_t idx) {
     store->entries[store->count] = (history_entry_t){0};
 }
 
-static void history_store_prune_to_max(history_t* h, history_store_t* store) {
-    if (h->max_entries < 0 || store->count <= h->max_entries) {
+static void history_store_prune(history_store_t* store, ssize_t keep) {
+    if (keep < 0 || store->count <= keep) {
         return;
     }
-    const ssize_t discard = store->count - h->max_entries;
-    if (h->max_entries > 0) {
-        memmove(store->entries, store->entries + discard,
-                (size_t)h->max_entries * sizeof(*store->entries));
+    const ssize_t discard = store->count - keep;
+    if (keep > 0) {
+        memmove(store->entries, store->entries + discard, (size_t)keep * sizeof(*store->entries));
     }
-    store->count = h->max_entries;
-    store->needs_rewrite = true;
+    store->count = keep;
+}
+
+static void history_store_prune_to_max(history_t* h, history_store_t* store) {
+    history_store_prune(store, h->max_entries);
+}
+
+static ssize_t history_file_max(const history_t* h) {
+    return h->file_max == IC_HISTORY_FILE_LIMIT_DEFAULT ? h->max_entries : h->file_max;
+}
+
+// The editor reads its entries from the file. During a session the file thus keeps at least the
+// entries that the editor can show. history_load() applies a smaller file limit.
+static ssize_t history_session_limit(const history_t* h) {
+    const ssize_t limit = history_file_max(h);
+    return (limit < 0 || limit > h->max_entries) ? limit : h->max_entries;
+}
+
+// Appends at the limit leave old records in the file. Readers skip them until a rewrite.
+static ssize_t history_hidden_records(const history_store_t* store) {
+    if (store->file_limit <= 0 || store->file_records < 0) {
+        return 0;
+    }
+    const ssize_t hidden = store->file_records + store->removed_records - store->file_limit;
+    return hidden > 0 ? hidden : 0;
+}
+
+static bool history_store_omit(history_store_t* store, size_t start, size_t end, bool blank) {
+    if (store->omitted_count == store->omitted_capacity) {
+        const ssize_t capacity = store->omitted_capacity == 0 ? 16 : store->omitted_capacity * 2;
+        history_range_t* resized =
+            mem_realloc_tp(store->mem, history_range_t, store->omitted, capacity);
+        if (resized == NULL) {
+            return false;
+        }
+        store->omitted = resized;
+        store->omitted_capacity = capacity;
+    }
+    store->omitted[store->omitted_count++] = (history_range_t){start, end, blank};
+    return true;
+}
+
+// Mark the record of an entry for removal from the file.
+static bool history_store_omit_entry(history_store_t* store, const history_entry_t* entry) {
+    if (entry->raw_end == 0) {
+        return true;
+    }
+    if (!history_store_omit(store, entry->raw_offset, entry->raw_end, false)) {
+        return false;
+    }
+    if (entry->counted) {
+        store->window_records--;
+        store->removed_records++;
+        if (store->file_records > 0) {
+            store->file_records--;
+        }
+    }
+    return true;
+}
+
+static bool history_store_has_removals(const history_store_t* store) {
+    for (ssize_t i = 0; i < store->omitted_count; ++i) {
+        if (!store->omitted[i].blank) {
+            return true;
+        }
+    }
+    return false;
 }
 
 static bool history_entries_same_identity(const history_entry_t* lhs, const history_entry_t* rhs) {
@@ -592,6 +679,7 @@ static bool history_store_remove_duplicates(history_t* h, history_store_t* store
     }
 
     const size_t mask = table_size - 1;
+    bool ok = true;
     bool removed_any = false;
     for (ssize_t i = store->count - 1; i >= 0; --i) {
         history_entry_t* entry = &store->entries[i];
@@ -606,6 +694,7 @@ static bool history_store_remove_duplicates(history_t* h, history_store_t* store
                 break;
             }
             if (history_entries_same_identity(&store->entries[existing], entry)) {
+                ok = ok && (entry->foreign || history_store_omit_entry(store, entry));
                 entry->command = NULL;
                 removed_any = true;
                 break;
@@ -615,8 +704,8 @@ static bool history_store_remove_duplicates(history_t* h, history_store_t* store
     }
     mem_free(h->mem, table);
 
-    if (!removed_any) {
-        return true;
+    if (!removed_any || !ok) {
+        return ok;
     }
 
     ssize_t kept = 0;
@@ -629,13 +718,16 @@ static bool history_store_remove_duplicates(history_t* h, history_store_t* store
             kept++;
         }
     }
-    store->needs_rewrite = true;
     store->count = kept;
     return true;
 }
 
 static void history_persistence_error(history_t* h);
-static bool history_write_store(history_t* h, history_store_t* store, bool cache_result);
+static bool history_write_store(history_t* h, history_store_t* store, ssize_t keep,
+                                bool cache_result);
+static bool history_count_file(history_t* h, history_store_t* store);
+static bool history_can_blank(const history_store_t* store);
+static bool history_blank_omitted(history_t* h, history_store_t* store);
 static bool history_collect_disk_entries(history_t* h, history_store_t** store_out);
 static bool history_append_single_entry(history_t* h, history_store_t* store,
                                         history_entry_t* new_entry, const char* record_buf,
@@ -693,25 +785,23 @@ static bool history_refresh_disk_entries(history_t* h) {
     return false;
 }
 
+// Set *last_frequency_out to the frequency of the newest removed entry, or to 0.
 static bool history_store_remove_value(history_store_t* store, const history_entry_t* value,
                                        long long* last_frequency_out) {
-    if (store == NULL || value == NULL) {
-        return false;
-    }
-    bool removed = false;
-    bool captured_frequency = false;
+    *last_frequency_out = 0;
     for (ssize_t i = store->count - 1; i >= 0; --i) {
-        if (store->entries[i].command != NULL &&
-            history_entries_same_identity(&store->entries[i], value)) {
-            if (!captured_frequency && last_frequency_out != NULL) {
-                *last_frequency_out = history_entry_frequency(&store->entries[i]);
-                captured_frequency = true;
+        const history_entry_t* entry = &store->entries[i];
+        if (entry->command != NULL && history_entries_same_identity(entry, value)) {
+            if (*last_frequency_out == 0) {
+                *last_frequency_out = history_entry_frequency(entry);
+            }
+            if (!entry->foreign && !history_store_omit_entry(store, entry)) {
+                return false;
             }
             history_store_remove_at(store, i);
-            removed = true;
         }
     }
-    return removed;
+    return true;
 }
 
 static bool history_store_clone(history_t* h, const history_store_t* src,
@@ -746,23 +836,28 @@ static bool history_store_clone(history_t* h, const history_store_t* src,
         de.identity_hash = se->identity_hash;
         de.raw_offset = se->raw_offset;
         de.raw_end = se->raw_end;
+        de.foreign = se->foreign;
+        de.counted = se->counted;
         dst->entries[dst->count++] = de;
     }
-    if (src->has_raw_slices && src->raw_buf != NULL && src->raw_len > 0) {
-        dst->raw_buf = mem_malloc_tp_n(h->mem, char, (ssize_t)src->raw_len + 1);
-        if (dst->raw_buf == NULL) {
+    for (ssize_t i = 0; i < src->omitted_count; ++i) {
+        const history_range_t* range = &src->omitted[i];
+        if (!history_store_omit(dst, range->start, range->end, range->blank)) {
             history_store_release(dst);
             return false;
         }
-        memcpy(dst->raw_buf, src->raw_buf, src->raw_len);
-        dst->raw_buf[src->raw_len] = '\0';
-        dst->raw_len = src->raw_len;
-        dst->raw_capacity = src->raw_len + 1;
-        dst->has_raw_slices = true;
     }
     dst->file_status = src->file_status;
     dst->has_file_status = src->has_file_status;
+    dst->file_exists = src->file_exists;
     dst->needs_rewrite = src->needs_rewrite;
+    dst->missing_newline = src->missing_newline;
+    dst->loaded_bytes = src->loaded_bytes;
+    dst->window_start = src->window_start;
+    dst->window_records = src->window_records;
+    dst->removed_records = src->removed_records;
+    dst->file_records = src->file_records;
+    dst->file_limit = src->file_limit;
     *dst_out = dst;
     return true;
 }
@@ -994,8 +1089,7 @@ static char* history_entry_dup_trimmed_arena(alloc_t* mem, history_arena_t* aren
 }
 
 static bool history_entry_normalize_metadata(alloc_t* mem, history_arena_t* arena,
-                                             history_entry_t* entry, long long default_frequency,
-                                             bool* changed) {
+                                             history_entry_t* entry, long long default_frequency) {
     if (entry == NULL) {
         return false;
     }
@@ -1006,9 +1100,6 @@ static bool history_entry_normalize_metadata(alloc_t* mem, history_arena_t* aren
 
     const bool set_timestamp = use_defaults || (timestamp != NULL && strcmp(timestamp, "0") == 0);
     const bool set_frequency = use_defaults || (frequency != NULL && strcmp(frequency, "0") == 0);
-    if (changed != NULL && (set_timestamp || set_frequency)) {
-        *changed = true;
-    }
     if (set_timestamp && !history_entry_set_current_timestamp(mem, arena, entry)) {
         return false;
     }
@@ -1028,6 +1119,7 @@ ic_private history_t* history_new(alloc_t* mem) {
     h->auto_add = true;
     h->fuzzy_case_sensitive = true;
     h->max_entries = IC_DEFAULT_HISTORY;
+    h->file_max = IC_HISTORY_FILE_LIMIT_DEFAULT;
     h->scratch = NULL;
     h->scratch_cap = 0;
     return h;
@@ -1285,7 +1377,7 @@ ic_private const char* history_get(const history_t* h, ssize_t n) {
 
 static bool history_push_with_metadata_unlocked(history_t* h, const char* entry,
                                                 const ic_history_metadata_t* metadata,
-                                                size_t metadata_count);
+                                                size_t metadata_count, bool last_attempt);
 
 static bool history_update_unlocked(history_t* h, const char* entry) {
     if (h == NULL || entry == NULL || history_is_disabled(h)) {
@@ -1299,7 +1391,7 @@ static bool history_update_unlocked(history_t* h, const char* entry) {
 
     if (store->count == 0) {
         history_store_release(store);
-        return history_push_with_metadata_unlocked(h, entry, NULL, 0);
+        return history_push_with_metadata_unlocked(h, entry, NULL, 0, false);
     }
 
     char* normalized =
@@ -1310,19 +1402,18 @@ static bool history_update_unlocked(history_t* h, const char* entry) {
     }
 
     history_entry_t* last = &store->entries[store->count - 1];
+    if (!history_store_omit_entry(store, last)) {
+        history_store_release(store);
+        return false;
+    }
     last->command = normalized;
     last->raw_offset = 0;
     last->raw_end = 0;
     history_entry_refresh_identity_hash(last);
-    store->has_raw_slices = false;
 
-    history_store_prune_to_max(h, store);
-
-    bool ok = history_write_store(h, store, false);
-    if (ok) {
-        history_store_release(h->disk_store);
-        h->disk_store = NULL;
-    }
+    const bool ok = history_write_store(h, store, history_session_limit(h), false);
+    history_store_release(h->disk_store);
+    h->disk_store = NULL;
     history_store_release(store);
     return ok;
 }
@@ -1333,7 +1424,7 @@ ic_private bool history_push(history_t* h, const char* entry) {
 
 static bool history_push_with_metadata_unlocked(history_t* h, const char* entry,
                                                 const ic_history_metadata_t* metadata,
-                                                size_t metadata_count) {
+                                                size_t metadata_count, bool last_attempt) {
     if (h == NULL || entry == NULL || history_is_disabled(h)) {
         return false;
     }
@@ -1346,7 +1437,7 @@ static bool history_push_with_metadata_unlocked(history_t* h, const char* entry,
     const bool needs_compact =
         h->disk_store != NULL &&
         (h->disk_store->mutations_since_compact >= IC_HISTORY_COMPACT_MUTATIONS ||
-         h->disk_store->arena.total_allocated > h->disk_store->raw_len * 2 + 131072);
+         h->disk_store->arena.total_allocated > h->disk_store->loaded_bytes * 2 + 131072);
     if (h->disk_store != NULL && h->disk_store->refcount == 1 && !needs_compact) {
         store = h->disk_store;
         h->disk_store = NULL;
@@ -1376,26 +1467,35 @@ static bool history_push_with_metadata_unlocked(history_t* h, const char* entry,
     }
     history_entry_refresh_identity_hash(&new_entry);
 
-    long long next_frequency = 1;
-    bool removed_duplicate = false;
-    if (!h->allow_duplicates) {
-        long long previous_frequency = 0;
-        removed_duplicate = history_store_remove_value(store, &new_entry, &previous_frequency);
-        if (removed_duplicate) {
-            next_frequency = (previous_frequency >= LLONG_MAX ? LLONG_MAX : previous_frequency + 1);
-        }
+    long long previous_frequency = 0;
+    if (!h->allow_duplicates &&
+        !history_store_remove_value(store, &new_entry, &previous_frequency)) {
+        history_store_release(store);
+        return false;
     }
-    if (!history_entry_normalize_metadata(h->mem, &store->arena, &new_entry, next_frequency,
-                                          NULL)) {
+    const long long next_frequency =
+        previous_frequency >= LLONG_MAX ? LLONG_MAX : previous_frequency + 1;
+    if (!history_entry_normalize_metadata(h->mem, &store->arena, &new_entry, next_frequency)) {
         history_store_release(store);
         return false;
     }
 
-    // Use O_APPEND when adding one clean entry below the retention limit.
+    // Use O_APPEND to add one clean entry. At the limit, readers skip the oldest records, so
+    // a rewrite is necessary only when too many collect. A removed duplicate needs a rewrite:
+    // a reader that keeps duplicates cannot tell that the earlier record was removed. In a large
+    // file, a comment line replaces the earlier record, which costs less than a copy.
+    const ssize_t limit = history_session_limit(h);
+    if ((limit >= 0 || store->file_limit > 0) && !history_count_file(h, store)) {
+        history_store_release(store);
+        return false;
+    }
+    // A writer with another limit removes the hidden records first, so that they stay hidden. When
+    // other programs change the file during each rewrite, the last attempt only appends.
     const bool can_try_append =
-        !removed_duplicate && store->has_file_status && store->has_raw_slices &&
-        !store->needs_rewrite && (h->max_entries < 0 || store->count < h->max_entries) &&
-        store->raw_buf != NULL && store->raw_len > 0 && store->raw_buf[store->raw_len - 1] == '\n';
+        store->file_exists && !store->needs_rewrite &&
+        (store->file_limit == limit || history_hidden_records(store) == 0) &&
+        (!history_store_has_removals(store) || history_can_blank(store)) &&
+        (limit < 0 || last_attempt || store->file_records + 1 - limit <= limit / 4);
     if (can_try_append) {
         char* record_buf = NULL;
         size_t record_len = 0;
@@ -1413,7 +1513,6 @@ static bool history_push_with_metadata_unlocked(history_t* h, const char* entry,
             }
             if (appended) {
                 mem_free(h->mem, record_buf);
-                store->mutations_since_compact++;
                 return true;
             }
         }
@@ -1427,32 +1526,46 @@ static bool history_push_with_metadata_unlocked(history_t* h, const char* entry,
 
     history_store_prune_to_max(h, store);
     store->mutations_since_compact++;
-    bool ok = history_write_store(h, store, true);
+    const bool ok = history_write_store(h, store, limit, true);
     history_store_release(store);
     return ok;
 }
 
-static void history_remove_last_unlocked(history_t* h) {
-    if (history_is_disabled(h)) {
-        return;
-    }
+// Remove `count` entries that are not empty, from the nth newest to older ones. Remove the last
+// entry when n is negative.
+static bool history_remove_at_unlocked(history_t* h, ssize_t n, ssize_t count) {
     history_store_t* store = NULL;
     const bool previous_allow_duplicates = h->allow_duplicates;
-    h->allow_duplicates = true;
+    h->allow_duplicates = previous_allow_duplicates || n < 0;
     // Keep earlier duplicates intact while removing the transient current-line entry.
     // Collapsing first would discard the accumulated frequency of older commands.
     const bool collected = history_collect_disk_entries(h, &store);
     h->allow_duplicates = previous_allow_duplicates;
     if (!collected) {
-        return;
+        return false;
     }
-    if (store->count > 0) {
-        history_store_remove_at(store, store->count - 1);
-        (void)history_write_store(h, store, false);
+    const bool skip_empty = n >= 0;
+    bool ok = true;
+    for (ssize_t idx = store->count - 1; ok && count > 0 && idx >= 0; idx--) {
+        if (skip_empty && (store->entries[idx].command[0] == '\0' || n-- > 0)) {
+            continue;
+        }
+        ok = history_store_omit_entry(store, &store->entries[idx]);
+        history_store_remove_at(store, idx);
+        count--;
+    }
+    ok = ok && count == 0;
+    if (ok) {
+        const ssize_t limit = history_session_limit(h);
+        ok = (limit < 0 && store->file_limit <= 0) || history_count_file(h, store);
+        // Without a new entry, a hidden record would take the place of a blank one.
+        ok = ok && ((history_hidden_records(store) == 0 && history_blank_omitted(h, store)) ||
+                    history_write_store(h, store, limit, false));
         history_store_release(h->disk_store);
         h->disk_store = NULL;
     }
     history_store_release(store);
+    return ok;
 }
 
 static void history_clear_unlocked(history_t* h) {
@@ -1471,7 +1584,8 @@ static void history_clear_unlocked(history_t* h) {
     if (empty == NULL) {
         return;
     }
-    (void)history_write_store(h, empty, false);
+    empty->replace_file = true;
+    (void)history_write_store(h, empty, -1, false);
     history_store_release(h->disk_store);
     h->disk_store = NULL;
     history_store_release(empty);
@@ -1513,23 +1627,16 @@ ic_private bool history_update(history_t* h, const char* entry) {
         h->pending = copy;
         return true;
     }
-    int fd = history_lock(h);
+    const int fd = history_begin_transaction(h);
     if (fd < 0) {
         return false;
     }
-    const uint64_t lock_gen = history_lock_read_gen(fd);
-    if (!h->has_disk_lock_gen || lock_gen != h->disk_lock_gen) {
-        history_store_release(h->disk_store);
-        h->disk_store = NULL;
-    }
-    bool ok = history_update_unlocked(h, entry);
-    if (ok) {
-        h->disk_lock_gen = history_lock_bump_gen(fd);
-        h->has_disk_lock_gen = true;
-    } else {
-        history_persistence_error(h);
-    }
-    history_unlock(fd);
+    bool ok = false;
+    int attempts = 0;
+    do {
+        ok = history_update_unlocked(h, entry);
+    } while (!ok && history_retry_transaction(h, &attempts));
+    history_end_transaction(h, fd, ok);
     return ok;
 }
 
@@ -1539,25 +1646,49 @@ ic_private bool history_push_with_metadata(history_t* h, const char* entry,
     if (entry == NULL) {
         return false;
     }
-    int fd = history_lock(h);
+    const int fd = history_begin_transaction(h);
     if (fd < 0) {
         return false;
     }
-    // Revalidate against the lock-file generation counter so same-tick, same-size,
-    // inode-reusing replacements by concurrent writers never reuse a stale cache.
-    const uint64_t lock_gen = history_lock_read_gen(fd);
-    if (!h->has_disk_lock_gen || lock_gen != h->disk_lock_gen) {
-        history_store_release(h->disk_store);
-        h->disk_store = NULL;
+    bool ok = false;
+    int attempts = 0;
+    do {
+        ok = history_push_with_metadata_unlocked(h, entry, metadata, metadata_count,
+                                                 attempts == IC_HISTORY_WRITE_ATTEMPTS - 1);
+    } while (!ok && history_retry_transaction(h, &attempts));
+    history_end_transaction(h, fd, ok);
+    return ok;
+}
+
+// Remove `count` entries that are not empty from the file, from the nth newest to older ones.
+ic_private bool history_remove_at(history_t* h, ssize_t n, ssize_t count) {
+    const int fd = history_begin_transaction(h);
+    if (fd < 0) {
+        return false;
     }
-    bool ok = history_push_with_metadata_unlocked(h, entry, metadata, metadata_count);
+    bool ok = false;
+    int attempts = 0;
+    do {
+        ok = history_remove_at_unlocked(h, n, count);
+    } while (!ok && history_retry_transaction(h, &attempts));
     if (ok) {
-        h->disk_lock_gen = history_lock_bump_gen(fd);
-        h->has_disk_lock_gen = true;
-    } else {
-        history_persistence_error(h);
+        history_lock_commit(h, fd);
     }
     history_unlock(fd);
+    return ok;
+}
+
+ic_private bool history_remove_from_file(alloc_t* mem, const char* fname, ssize_t n,
+                                         ssize_t count) {
+    history_t* h = history_new(mem);
+    if (h == NULL) {
+        return false;
+    }
+    h->allow_duplicates = true;
+    h->max_entries = -1;
+    h->file_max = -1;
+    const bool ok = history_set_filename(h, fname) && history_remove_at(h, n, count);
+    history_free(h);
     return ok;
 }
 
@@ -1570,14 +1701,7 @@ ic_private void history_remove_last(history_t* h) {
         h->pending = NULL;
         return;
     }
-    int fd = history_lock(h);
-    if (fd < 0) {
-        return;
-    }
-    history_remove_last_unlocked(h);
-    h->disk_lock_gen = history_lock_bump_gen(fd);
-    h->has_disk_lock_gen = true;
-    history_unlock(fd);
+    (void)history_remove_at(h, -1, 1);
 }
 
 ic_private void history_clear(history_t* h) {
@@ -1586,36 +1710,77 @@ ic_private void history_clear(history_t* h) {
     }
     mem_free(h->mem, h->pending);
     h->pending = NULL;
-    int fd = history_lock(h);
+    const int fd = history_begin_transaction(h);
     if (fd < 0) {
         return;
     }
     history_clear_unlocked(h);
-    h->disk_lock_gen = history_lock_bump_gen(fd);
+    history_lock_commit(h, fd);
+    history_unlock(fd);
+}
+
+// Load the file, and remove the records past the file limit.
+static bool history_load_unlocked(history_t* h, bool* changed) {
+    if (!history_refresh_disk_entries(h)) {
+        return false;
+    }
+    history_store_t* store = h->disk_store;
+    const ssize_t limit = history_file_max(h);
+    const ssize_t session_limit = history_session_limit(h);
+    const bool was_counted = store->file_records >= 0;
+    if ((limit >= 0 || store->file_limit > 0) && !history_count_file(h, store)) {
+        return false;
+    }
+    // A changed limit removes the hidden records first, so a larger limit cannot show them.
+    const bool limit_changed = store->file_limit != session_limit;
+    const bool has_removals = history_store_has_removals(store);
+    *changed = true;
+    if (!store->file_exists || store->needs_rewrite ||
+        (limit >= 0 && store->file_records > limit) ||
+        (limit_changed && history_hidden_records(store) > 0) ||
+        (has_removals && (history_hidden_records(store) > 0 || !history_blank_omitted(h, store)))) {
+        return history_write_store(h, store, limit, true);
+    }
+    store->file_limit = session_limit;
+    *changed = limit_changed || has_removals || was_counted != (store->file_records >= 0);
+    return true;
+}
+
+static void history_load(history_t* h) {
+    const int fd = history_begin_transaction(h);
+    if (fd < 0) {
+        return;
+    }
+    bool ok = false;
+    bool changed = false;
+    int attempts = 0;
+    do {
+        ok = history_load_unlocked(h, &changed);
+    } while (!ok && history_retry_transaction(h, &attempts));
+    if (!ok || changed) {
+        history_end_transaction(h, fd, ok);
+        return;
+    }
+    h->disk_lock_gen = history_lock_read_gen(fd);
     h->has_disk_lock_gen = true;
     history_unlock(fd);
 }
 
-static void history_load(history_t* h) {
-    int fd = history_lock(h);
-    if (fd < 0) {
+// Set the record limit of the file for the next load. Use -1 for no limit.
+ic_private void history_set_file_limit(history_t* h, long max_records) {
+    if (h != NULL) {
+        h->file_max = max_records < 0 ? -1 : max_records;
+    }
+}
+
+ic_private void history_apply_file_limit(history_t* h) {
+    if (h == NULL || h->fname == NULL || history_is_disabled(h) || history_file_max(h) < 0) {
         return;
     }
-    history_store_t* store = NULL;
-    if (history_collect_disk_entries(h, &store)) {
-        if (!store->has_file_status || store->needs_rewrite) {
-            if (history_write_store(h, store, true)) {
-                h->disk_lock_gen = history_lock_bump_gen(fd);
-                h->has_disk_lock_gen = true;
-            }
-        } else {
-            history_set_disk_store(h, history_store_retain(store));
-            h->disk_lock_gen = history_lock_read_gen(fd);
-            h->has_disk_lock_gen = true;
-        }
-        history_store_release(store);
-    } else {
-        history_persistence_error(h);
+    if (h->disk_store != NULL && h->disk_store->refcount > 1) {
+        // A snapshot uses this store, so do not change it.
+        history_store_release(h->disk_store);
+        h->disk_store = NULL;
     }
-    history_unlock(fd);
+    history_load(h);
 }

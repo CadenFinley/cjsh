@@ -545,6 +545,22 @@ void ic_style_close(void);
 /// select the default (200). Values above IC_HISTORY_MAX_ENTRIES use that limit.
 void ic_set_history(const char* fname, long max_entries);
 
+/// Set the maximum number of records in the history file. Call it before ic_set_history().
+/// Use -1 for no limit. Without this call, the file has the same limit as the editor.
+/// A load and ic_history_apply_file_limit() remove the oldest records past the limit. Between
+/// them, the file can hold more records: a quarter of the limit, and the entries of the editor.
+void ic_set_history_file_limit(long max_records);
+
+/// Remove the oldest records past the file limit, for example at the end of a session.
+void ic_history_apply_file_limit(void);
+
+/// Remove `count` entries from the history file `fname`, or from the history of the editor when
+/// `fname` is NULL. `index` counts back from the newest entry, which is 0, and skips empty entries.
+/// The function removes the entry at `index` and the `count` - 1 entries before it.
+/// The history of the editor follows ic_enable_history_duplicates(). A file shows all records.
+/// Returns false, and removes nothing, when an entry does not exist or cannot be removed.
+bool ic_history_remove_at(const char* fname, long index, long count);
+
 /// Remove the last entry in the history.
 /// The last returned input from ic_readline() is automatically added to the
 /// history; this function removes it.
@@ -896,6 +912,11 @@ typedef bool(ic_history_visit_fun_t)(const ic_history_record_view_t* record, voi
 /// Visit the editor's cached history entries without re-reading the file when unchanged.
 /// Returns false when history is unavailable or cannot be refreshed.
 bool ic_history_visit_entries(ic_history_visit_fun_t* visitor, void* arg, bool newest_first);
+
+/// Return the number of newest records that readers keep from the history file `fname`, as its
+/// last writer recorded it. Older records can stay in the file until a rewrite removes them.
+/// Returns -1 when the limit is unknown, for example for a file that an older version wrote.
+long ic_history_file_limit(const char* fname);
 
 /// Return the resolved history filename currently configured in isocline, or NULL if unset.
 const char* ic_history_get_filename(void);

@@ -40,6 +40,12 @@ long get_history_default_history_limit();
 long get_history_min_history_limit();
 void enforce_history_limit();
 void apply_pending_history_limit();
+// Apply HISTSIZE and HISTFILESIZE after a startup file or a command can have changed them.
+void apply_environment_history_limits();
+// Return the maximum number of records in the history file, or -1 for no limit.
+long history_file_limit();
+// Remove the records past the file limit before the shell ends or another program replaces it.
+void apply_file_limit_at_exit();
 bool is_editor_history_loaded_for(const std::filesystem::path& path);
 
 }  // namespace completion_history

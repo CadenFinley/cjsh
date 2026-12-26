@@ -38,6 +38,7 @@
 #include <vector>
 
 #include "cjsh_completions.h"
+#include "completion_history.h"
 #include "error_out.h"
 #include "isocline/isocline.h"
 #include "shell_env.h"
@@ -368,11 +369,28 @@ int handle_numeric_limit_command(const std::vector<std::string>& args,
 
 }  // namespace
 
+namespace {
+
+// HISTFILESIZE and a large HISTSIZE give the file another limit than the editor.
+std::string history_limit_description(long entries, const std::string& verb) {
+    const long file_limit = completion_history::history_file_limit();
+    if (file_limit == entries) {
+        return "History file " + verb + " up to " + std::to_string(entries) + " entries.\n";
+    }
+    return "The editor shows up to " + std::to_string(entries) + " entries. " +
+           (file_limit < 0
+                ? "The history file has no limit.\n"
+                : "The limit of the history file is " + std::to_string(file_limit) + " entries.\n");
+}
+
+}  // namespace
+
 int set_history_max_command(const std::vector<std::string>& args) {
     static const std::vector<std::string> usage_lines = {
         cjshopt_subcommand_usage("set-history-max"),
         "",
-        "Configure the maximum number of entries written to the history file.",
+        "Configure the maximum number of entries in the editor and the history file.",
+        "HISTFILESIZE replaces the limit of the history file.",
         "Use 0 to disable history persistence and preserve the file.",
         "Use 'default' to restore the built-in limit (" +
             std::to_string(get_history_default_history_limit()) + " entries).",
@@ -390,14 +408,14 @@ int set_history_max_command(const std::vector<std::string>& args) {
             if (current_limit <= 0) {
                 std::cout << "History persistence is currently disabled.\n";
             } else {
-                std::cout << "History file retains up to " << current_limit << " entries.\n";
+                std::cout << history_limit_description(current_limit, "retains");
             }
         },
         [](long applied_limit) {
             if (applied_limit <= 0) {
                 std::cout << "History persistence disabled.\n";
             } else {
-                std::cout << "History file will retain up to " << applied_limit << " entries.\n";
+                std::cout << history_limit_description(applied_limit, "will retain");
             }
         }};
 

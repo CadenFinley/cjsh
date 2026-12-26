@@ -30,11 +30,15 @@
 #define _POSIX_C_SOURCE 200809L
 #endif
 
+#include <fcntl.h>
+#include <stdarg.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <sys/uio.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -75,10 +79,71 @@ static struct {
     size_t live_blocks;
     size_t fail_at;
     size_t fail_size;
+    size_t write_at;     // Append `written_text` to a file, as a program that uses no lock does.
+    bool write_at_each;  // Do the same at each allocation.
+    const char* written_file;
+    const char* written_text;
+    bool write_at_rename;
+    bool write_at_append;
+    const char* replace_at_open;  // Rename this file to `written_file` before an open to change it.
 } allocation;
+
+static void write_from_another_program(void) {
+    FILE* file = fopen(allocation.written_file, "a");
+    CHECK(file != NULL && fputs(allocation.written_text, file) >= 0);
+    CHECK(fclose(file) == 0);
+}
+
+// A file system can give a new file the inode number of a removed file. Count the renames to
+// find out whether the history file was replaced.
+static size_t rename_count;
+
+// Replace the library function to count renames and to change the file immediately before one.
+// NOLINTNEXTLINE(readability-inconsistent-declaration-parameter-name)
+int rename(const char* from, const char* to) {
+    if (allocation.write_at_rename) {
+        allocation.write_at_rename = false;
+        write_from_another_program();
+    }
+    rename_count++;
+    return renameat(AT_FDCWD, from, AT_FDCWD, to);  // NOLINT(misc-include-cleaner)
+}
+
+// Replace the library function to change the file immediately before an append.
+// NOLINTNEXTLINE(readability-inconsistent-declaration-parameter-name)
+ssize_t write(int fd, const void* data, size_t size) {
+    if (allocation.write_at_append) {
+        allocation.write_at_append = false;
+        write_from_another_program();
+    }
+    const struct iovec part = {.iov_base = (void*)data, .iov_len = size};
+    return writev(fd, &part, 1);
+}
+
+// Replace the library function to replace the file immediately before it is opened to change it.
+// NOLINTNEXTLINE(readability-inconsistent-declaration-parameter-name)
+int open(const char* path, int flags, ...) {
+    mode_t mode = 0;
+    if ((flags & O_CREAT) != 0) {
+        va_list args;
+        va_start(args, flags);
+        mode = (mode_t)va_arg(args, int);
+        va_end(args);
+    }
+    if (allocation.replace_at_open != NULL && (flags & O_ACCMODE) == O_WRONLY &&
+        (flags & O_APPEND) == 0) {
+        const char* replacement = allocation.replace_at_open;
+        allocation.replace_at_open = NULL;
+        CHECK(renameat(AT_FDCWD, replacement, AT_FDCWD, allocation.written_file) == 0);
+    }
+    return openat(AT_FDCWD, path, flags, mode);
+}
 
 static bool allocation_fails(size_t size) {
     allocation.attempts++;
+    if (allocation.write_at_each || allocation.attempts == allocation.write_at) {
+        write_from_another_program();
+    }
     return allocation.attempts == allocation.fail_at ||
            (allocation.fail_size != 0 && size == allocation.fail_size);
 }
@@ -1208,16 +1273,22 @@ static bool test_history_write_allocation_failures(void) {
     return true;
 }
 
+static char* read_text(const char* filename) {
+    FILE* file = fopen(filename, "rb");
+    CHECK(file != NULL && fseek(file, 0, SEEK_END) == 0);
+    const long size = ftell(file);
+    CHECK(size >= 0 && fseek(file, 0, SEEK_SET) == 0);
+    char* text = calloc((size_t)size + 1, 1);
+    CHECK(text != NULL && fread(text, 1, (size_t)size, file) == (size_t)size);
+    CHECK(fclose(file) == 0);
+    return text;
+}
+
 static bool file_matches_text(const char* filename, const char* text) {
-    FILE* file = fopen(filename, "r");
-    if (file == NULL) {
-        return false;
-    }
-    while (*text != 0 && fgetc(file) == (unsigned char)*text) {
-        ++text;
-    }
-    const bool matches = *text == 0 && fgetc(file) == EOF && !ferror(file);
-    return fclose(file) == 0 && matches;
+    char* content = read_text(filename);
+    const bool matches = strcmp(content, text) == 0;
+    free(content);
+    return matches;
 }
 
 static bool test_history_update_allocation_failures(void) {
@@ -1343,6 +1414,633 @@ static bool test_history_cache_invalidation(void) {
     return true;
 }
 
+static size_t history_file_records(const char* filename) {
+    FILE* file = fopen(filename, "r");
+    CHECK(file != NULL);
+    size_t records = 0;
+    int previous = '\n';
+    int c = 0;
+    while ((c = fgetc(file)) != EOF) {
+        if (previous == '\n' && c == '#') {
+            records++;
+        }
+        previous = c;
+    }
+    CHECK(fclose(file) == 0);
+    return records;
+}
+
+static ino_t history_file_inode(const char* filename) {
+    struct stat status;
+    CHECK(stat(filename, &status) == 0);
+    return status.st_ino;
+}
+
+// Compare the newest-first view of a handle with the expected commands.
+static bool history_shows(history_t* h, const char* const* expected, ssize_t count) {
+    history_snapshot_t snap = {0};
+    bool matches = history_snapshot_refresh(h, &snap, true) && snap.count == count;
+    for (ssize_t i = 0; matches && i < count; ++i) {
+        matches = strcmp(history_snapshot_get(&snap, i)->command, expected[i]) == 0;
+    }
+    history_snapshot_free(h, &snap);
+    return matches;
+}
+
+static bool test_history_append_past_limit(void) {
+    const char* filename = "./isocline_optimization_append_limit.log";
+    const char* lockname = "./isocline_optimization_append_limit.log.lock";
+    (void)remove(filename);
+    (void)remove(lockname);
+    char names[25][16];
+    for (int i = 0; i < 25; ++i) {
+        CHECK(snprintf(names[i], sizeof(names[i]), "cmd %d", i) > 0);
+    }
+    history_t* writer = history_new(&allocator);
+    history_t* reader = history_new(&allocator);
+    CHECK(writer != NULL && reader != NULL);
+    history_load_from(writer, filename, 16);
+    for (int i = 0; i < 16; ++i) {
+        CHECK(history_push(writer, names[i]));
+    }
+    history_load_from(reader, filename, 16);
+    const ino_t inode = history_file_inode(filename);
+
+    // At the limit, each new entry appends one record and does not replace the file.
+    for (int i = 16; i < 20; ++i) {
+        CHECK(history_push(writer, names[i]));
+        CHECK(history_file_inode(filename) == inode);
+        CHECK(history_file_records(filename) == (size_t)i + 1);
+    }
+    const char* appended[] = {names[19], names[18], names[17], names[16], names[15], names[14],
+                              names[13], names[12], names[11], names[10], names[9],  names[8],
+                              names[7],  names[6],  names[5],  names[4]};
+    CHECK(history_shows(writer, appended, 16));
+    CHECK(history_shows(reader, appended, 16));
+    CHECK(history_count(reader) == 16 && strcmp(history_get(reader, 15), names[4]) == 0);
+
+    // A repeated entry still rewrites the file without the earlier record.
+    CHECK(history_push(writer, names[10]));
+    const ino_t repeated_inode = history_file_inode(filename);
+    CHECK(repeated_inode != inode && history_file_records(filename) == 16);
+    const char* repeated[] = {names[10], names[19], names[18], names[17], names[16], names[15],
+                              names[14], names[13], names[12], names[11], names[9],  names[8],
+                              names[7],  names[6],  names[5],  names[4]};
+    CHECK(history_shows(reader, repeated, 16));
+    history_snapshot_t snap = {0};
+    CHECK(history_snapshot_refresh(reader, &snap, true));
+    CHECK(strcmp(history_entry_get_metadata(history_snapshot_get(&snap, 0), "frequency"), "2") ==
+          0);
+    history_snapshot_free(reader, &snap);
+
+    // When the old records pass a quarter of the limit, the next entry rewrites the file.
+    for (int i = 20; i < 24; ++i) {
+        CHECK(history_push(writer, names[i]));
+    }
+    CHECK(history_file_inode(filename) == repeated_inode && history_file_records(filename) == 20);
+    CHECK(history_push(writer, names[24]));
+    CHECK(history_file_inode(filename) != repeated_inode && history_file_records(filename) == 16);
+    const char* compacted[] = {names[24], names[23], names[22], names[21], names[20], names[10],
+                               names[19], names[18], names[17], names[16], names[15], names[14],
+                               names[13], names[12], names[11], names[9]};
+    CHECK(history_shows(reader, compacted, 16));
+    CHECK(history_shows(writer, compacted, 16));
+
+    history_free(reader);
+    history_free(writer);
+    CHECK(remove(filename) == 0);
+    CHECK(remove(lockname) == 0);
+    return true;
+}
+
+static bool test_history_shared_file_past_limit(void) {
+    const char* filename = "./isocline_optimization_shared_limit.log";
+    const char* lockname = "./isocline_optimization_shared_limit.log.lock";
+    (void)remove(filename);
+    (void)remove(lockname);
+    history_t* first = history_new(&allocator);
+    history_t* second = history_new(&allocator);
+    CHECK(first != NULL && second != NULL);
+    history_load_from(first, filename, 8);
+    history_load_from(second, filename, 8);
+
+    // Two shells take turns past the limit. Neither loses the entries of the other.
+    char names[2][12][16];
+    for (int round = 0; round < 12; ++round) {
+        CHECK(snprintf(names[0][round], sizeof(names[0][round]), "first %d", round) > 0);
+        CHECK(snprintf(names[1][round], sizeof(names[1][round]), "second %d", round) > 0);
+        CHECK(history_push(first, names[0][round]));
+        CHECK(history_push(second, names[1][round]));
+        CHECK(history_file_records(filename) <= 10);
+    }
+    const char* newest[] = {names[1][11], names[0][11], names[1][10], names[0][10],
+                            names[1][9],  names[0][9],  names[1][8],  names[0][8]};
+    CHECK(history_shows(first, newest, 8));
+    CHECK(history_shows(second, newest, 8));
+    history_t* late = history_new(&allocator);
+    CHECK(late != NULL);
+    history_load_from(late, filename, 8);
+    CHECK(history_shows(late, newest, 8));
+    history_free(late);
+
+    // A lower limit hides old entries, and the load removes them from the file.
+    history_load_from(second, filename, 2);
+    CHECK(history_file_records(filename) == 2);
+    history_load_from(second, filename, 8);
+    CHECK(history_shows(second, newest, 2));
+
+    // A disabled history neither shows nor changes the file.
+    history_load_from(second, filename, 0);
+    CHECK(history_count(second) == 0 && !history_push(second, "ignored"));
+    CHECK(history_file_records(filename) == 2);
+
+    history_free(first);
+    history_free(second);
+    CHECK(remove(filename) == 0);
+    CHECK(remove(lockname) == 0);
+    return true;
+}
+
+static void history_append_plain_records(const char* filename, const char* prefix, int count) {
+    FILE* file = fopen(filename, "a");
+    CHECK(file != NULL);
+    for (int i = 0; i < count; ++i) {
+        CHECK(fprintf(file, "# frequency=1\n%s %d\n", prefix, i) > 0);
+    }
+    CHECK(fclose(file) == 0);
+}
+
+static bool test_history_limit_change_keeps_hidden_records_hidden(void) {
+    const char* filename = "./isocline_optimization_limit_change.log";
+    const char* lockname = "./isocline_optimization_limit_change.log.lock";
+    (void)remove(filename);
+    (void)remove(lockname);
+    char names[20][16];
+    for (int i = 0; i < 20; ++i) {
+        CHECK(snprintf(names[i], sizeof(names[i]), "cmd %d", i) > 0);
+    }
+    history_t* small = history_new(&allocator);
+    history_t* large = history_new(&allocator);
+    CHECK(small != NULL && large != NULL);
+    history_load_from(small, filename, 16);
+    for (int i = 0; i < 20; ++i) {
+        CHECK(history_push(small, names[i]));
+    }
+    CHECK(history_file_records(filename) == 20);
+
+    // A larger limit does not show the records that the smaller limit hid.
+    history_load_from(large, filename, 32);
+    CHECK(history_count(large) == 16 && strcmp(history_get(large, 15), names[4]) == 0);
+    CHECK(history_file_records(filename) == 16);
+    CHECK(history_count(small) == 16 && strcmp(history_get(small, 15), names[4]) == 0);
+
+    // Lowering and then raising the limit keeps only the entries of the lower limit.
+    history_load_from(small, filename, 12);
+    CHECK(history_file_records(filename) == 12);
+    history_load_from(small, filename, 16);
+    CHECK(history_count(small) == 12 && strcmp(history_get(small, 11), names[8]) == 0);
+    CHECK(history_count(large) == 12);
+
+    // An older writer changes only the first generation, so its records are not hidden.
+    const int lock = open(lockname, O_RDWR);
+    CHECK(lock >= 0);
+    uint64_t generation = 0;
+    CHECK(pread(lock, &generation, sizeof(generation), 0) == (ssize_t)sizeof(generation));
+    generation++;
+    CHECK(pwrite(lock, &generation, sizeof(generation), 0) == (ssize_t)sizeof(generation));
+    CHECK(close(lock) == 0);
+    history_append_plain_records(filename, "older", 6);
+    CHECK(ic_history_file_limit(filename) == -1);
+    history_load_from(large, filename, 32);
+    CHECK(history_count(large) == 18 && strcmp(history_get(large, 0), "older 5") == 0);
+    CHECK(ic_history_file_limit(filename) == 32);
+
+    history_free(small);
+    history_free(large);
+    CHECK(remove(filename) == 0);
+    CHECK(remove(lockname) == 0);
+    return true;
+}
+
+static size_t count_text(const char* text, const char* wanted) {
+    size_t count = 0;
+    while ((text = strstr(text, wanted)) != NULL) {
+        text += strlen(wanted);
+        count++;
+    }
+    return count;
+}
+
+// Check that the file holds `prefix`, then `added` other records, and return its other text.
+static bool file_keeps_prefix(const char* filename, const char* prefix, size_t added) {
+    char* text = read_text(filename);
+    const bool kept = strncmp(text, prefix, strlen(prefix)) == 0 &&
+                      count_text(text + strlen(prefix), "\nadded ") == added;
+    free(text);
+    return kept;
+}
+
+// Write bash history: most records have a time line, and some repeat or do not decode.
+static char* write_shared_history(const char* filename, const char* lockname, int count) {
+    (void)remove(filename);
+    (void)remove(lockname);
+    FILE* file = fopen(filename, "w");
+    CHECK(file != NULL && fchmod(fileno(file), 0600) == 0);
+    for (int i = 0; i < count; ++i) {
+        if (i % 5 != 0) {
+            CHECK(fprintf(file, "#%d\n", 1700000000 + i) > 0);
+        }
+        if (i % 7 == 0) {
+            CHECK(fputs("# a comment that the user typed\n", file) >= 0);
+        }
+        CHECK(fprintf(file, i % 11 == 0 ? "ls -l\n" : "grep '\\d' old-%05d.txt\n", i) > 0);
+        CHECK(fprintf(file, "echo old command with a long argument %05d\n", i) > 0);
+    }
+    CHECK(fclose(file) == 0);
+    return read_text(filename);
+}
+
+static bool test_history_file_limit_keeps_unloaded_records(void) {
+    const char* filename = "./isocline_optimization_file_limit.log";
+    const char* lockname = "./isocline_optimization_file_limit.log.lock";
+    // The editor loads 16 entries from the end of a file with 4000 records.
+    char* original = write_shared_history(filename, lockname, 2000);
+    const size_t renames = rename_count;
+    history_t* first = history_new(&allocator);
+    history_t* second = history_new(&allocator);
+    CHECK(first != NULL && second != NULL);
+    history_set_file_limit(first, -1);
+    history_set_file_limit(second, -1);
+    reset_measurements();
+    history_load_from(first, filename, 16);
+    CHECK(allocation.peak_bytes < strlen(original));
+    history_load_from(second, filename, 16);
+    CHECK(file_matches_text(filename, original) && rename_count == renames);
+    CHECK(strcmp(history_get(first, 0), "echo old command with a long argument 01999") == 0);
+    history_snapshot_t snap = {0};
+    CHECK(history_snapshot_refresh(first, &snap, true));
+    CHECK(history_entry_get_metadata(history_snapshot_get(&snap, 0), "timestamp") == NULL);
+    history_snapshot_free(first, &snap);
+
+    // An append, a repeated command, an update, and a removal keep all other records.
+    CHECK(history_push(first, "added 1") && history_push(second, "added 2"));
+    CHECK(rename_count == renames && file_keeps_prefix(filename, original, 2));
+    CHECK(history_push(first, "added 1") && history_push(second, "added 1"));
+    CHECK(rename_count == renames && file_keeps_prefix(filename, original, 2));
+    CHECK(strcmp(history_get(first, 0), "added 1") == 0);
+    CHECK(strcmp(history_get(first, 1), "added 2") == 0);
+    CHECK(history_update(first, "added 3") && file_keeps_prefix(filename, original, 2));
+    history_remove_last(second);
+    CHECK(strcmp(history_get(second, 0), "added 2") == 0);
+    CHECK(file_keeps_prefix(filename, original, 1));
+    CHECK(history_remove_at(first, 0, 1) && file_keeps_prefix(filename, original, 0));
+    // The user can also remove a record of another shell.
+    CHECK(history_remove_at(second, 0, 1));
+    char* text = read_text(filename);
+    const size_t kept =
+        (size_t)(strstr(original, "echo old command with a long argument 01999") - original);
+    CHECK(strncmp(text, original, kept) == 0 && strstr(text, "argument 01999") == NULL);
+    free(text);
+    CHECK(history_remove_from_file(&allocator, filename, 0, 1));
+    text = read_text(filename);
+    CHECK(strstr(text, "argument 01998") == NULL && strstr(text, "argument 01997") != NULL);
+    CHECK(strstr(text, "old-01999.txt") != NULL);
+    free(text);
+    CHECK(!history_remove_from_file(&allocator, filename, 100000, 1));
+    // A range goes in one change, and a range past the oldest entry removes nothing.
+    CHECK(history_remove_from_file(&allocator, filename, 1, 3));
+    text = read_text(filename);
+    CHECK(strstr(text, "argument 01997") != NULL && strstr(text, "argument 01993") != NULL);
+    CHECK(strstr(text, "argument 01996") == NULL && strstr(text, "argument 01995") == NULL);
+    CHECK(strstr(text, "argument 01994") == NULL);
+    CHECK(!history_remove_from_file(&allocator, filename, 0, 100000));
+    CHECK(file_matches_text(filename, text));
+    free(text);
+
+    history_clear(first);
+    CHECK(file_matches_text(filename, "") && history_count(second) == 0);
+    history_free(first);
+    history_free(second);
+    free(original);
+    CHECK(remove(filename) == 0 && remove(lockname) == 0);
+    return true;
+}
+
+static size_t count_shared_records(const char* filename) {
+    char* text = read_text(filename);
+    size_t records = 0;
+    for (const char* line = text; *line != '\0'; line = strchr(line, '\n') + 1) {
+        records += *line != '#' ? 1 : 0;
+    }
+    free(text);
+    return records;
+}
+
+static bool test_history_file_limit_values(void) {
+    const char* filename = "./isocline_optimization_file_limit_values.log";
+    const char* lockname = "./isocline_optimization_file_limit_values.log.lock";
+    char* original = write_shared_history(filename, lockname, 2000);
+    history_t* history = history_new(&allocator);
+    CHECK(history != NULL);
+
+    // The file keeps exactly the newest records, byte for byte.
+    history_set_file_limit(history, 3001);
+    history_load_from(history, filename, 16);
+    CHECK(count_shared_records(filename) == 3001);
+    char* text = read_text(filename);
+    CHECK(strcmp(original + strlen(original) - strlen(text), text) == 0);
+    free(text);
+
+    // Appends past the limit rewrite the file only after a quarter of the limit.
+    const size_t renames = rename_count;
+    CHECK(history_push(history, "added 1") && history_push(history, "added 2"));
+    CHECK(rename_count == renames && count_shared_records(filename) == 3003);
+    CHECK(history_push(history, "added 1") && count_shared_records(filename) == 3003);
+    CHECK(history_push(history, "added 3") && count_shared_records(filename) == 3004);
+    CHECK(rename_count == renames);
+    history_apply_file_limit(history);
+    CHECK(count_shared_records(filename) == 3001 &&
+          strcmp(history_get(history, 2), "added 2") == 0);
+
+    // A limit below the entries of the editor applies when the session starts and ends.
+    history_set_file_limit(history, 5);
+    history_load_from(history, filename, 16);
+    // One of the five records does not decode, so the editor does not show it.
+    CHECK(count_shared_records(filename) == 5 && history_count(history) == 4);
+    char name[16];
+    for (int i = 0; i < 8; ++i) {
+        CHECK(snprintf(name, sizeof(name), "added %d", 10 + i) > 0);
+        CHECK(history_push(history, name));
+    }
+    CHECK(history_count(history) == 12);
+    history_apply_file_limit(history);
+    CHECK(count_shared_records(filename) == 5 && strcmp(history_get(history, 4), "added 13") == 0);
+
+    history_set_file_limit(history, 0);
+    history_load_from(history, filename, 16);
+    CHECK(file_matches_text(filename, "") && history_count(history) == 0);
+    CHECK(history_push(history, "added 1") && strcmp(history_get(history, 0), "added 1") == 0);
+    history_apply_file_limit(history);
+    CHECK(file_matches_text(filename, ""));
+
+    // Records that another shell adds are not hidden by an earlier, lower limit.
+    history_set_file_limit(history, 20);
+    history_load_from(history, filename, 16);
+    for (int i = 0; i < 23; ++i) {
+        CHECK(snprintf(name, sizeof(name), "added %d", i) > 0);
+        CHECK(history_push(history, name));
+    }
+    CHECK(count_shared_records(filename) == 23 && ic_history_file_limit(filename) == 20);
+    FILE* file = fopen(filename, "a");
+    CHECK(file != NULL && fputs("echo bash\n", file) >= 0 && fclose(file) == 0);
+    CHECK(ic_history_file_limit(filename) == -1);
+    history_set_file_limit(history, -1);
+    history_load_from(history, filename, 16);
+    CHECK(count_shared_records(filename) == 24);
+
+    history_free(history);
+    free(original);
+    CHECK(remove(filename) == 0 && remove(lockname) == 0);
+    return true;
+}
+
+static bool test_history_large_file(void) {
+    const char* filename = "./isocline_optimization_large_file.log";
+    const char* lockname = "./isocline_optimization_large_file.log.lock";
+    char* original = write_shared_history(filename, lockname, 20000);
+    CHECK(strlen(original) > (size_t)1024 * 1024);
+    const size_t renames = rename_count;
+    history_t* writer = history_new(&allocator);
+    history_t* reader = history_new(&allocator);
+    CHECK(writer != NULL && reader != NULL);
+    (void)history_enable_duplicates(reader, true);
+    history_set_file_limit(writer, -1);
+    history_set_file_limit(reader, -1);
+    history_load_from(writer, filename, 100);
+
+    // A repeated command does not copy a large file, and each reader sees one record.
+    reset_measurements();
+    for (int i = 0; i < 50; ++i) {
+        CHECK(history_push(writer, "added 1") && history_push(writer, "added 2"));
+    }
+    CHECK(allocation.peak_bytes < (size_t)1024 * 1024);
+    CHECK(rename_count == renames && file_keeps_prefix(filename, original, 2));
+    history_load_from(reader, filename, 100);
+    // Half of the old records do not decode, and the editor still gets 100 entries.
+    CHECK(history_count(reader) == 100 && strcmp(history_get(reader, 0), "added 2") == 0);
+    CHECK(strcmp(history_get(reader, 1), "added 1") == 0);
+    CHECK(strcmp(history_get(reader, 2), "echo old command with a long argument 19999") == 0);
+    history_snapshot_t snap = {0};
+    CHECK(history_snapshot_refresh(reader, &snap, true));
+    CHECK(strcmp(history_entry_get_metadata(history_snapshot_get(&snap, 0), "frequency"), "50") ==
+          0);
+    history_snapshot_free(reader, &snap);
+    CHECK(history_remove_at(reader, 0, 1) && rename_count == renames);
+    CHECK(file_keeps_prefix(filename, original, 1));
+
+    // A rewrite also removes the comment lines that replaced the removed records.
+    history_set_file_limit(writer, 40001);
+    history_load_from(writer, filename, 100);
+    CHECK(rename_count == renames && count_shared_records(filename) == 40001);
+    history_set_file_limit(writer, 40000);
+    history_load_from(writer, filename, 100);
+    CHECK(count_shared_records(filename) == 40000);
+    char* text = read_text(filename);
+    CHECK(strstr(text, "#     ") == NULL && count_text(text, "\nadded ") == 1);
+    free(text);
+
+    history_free(writer);
+    history_free(reader);
+    free(original);
+    CHECK(remove(filename) == 0 && remove(lockname) == 0);
+    return true;
+}
+
+static bool test_history_write_from_another_program(void) {
+    const char* filename = "./isocline_optimization_other_program.log";
+    const char* lockname = "./isocline_optimization_other_program.log.lock";
+    char* original = write_shared_history(filename, lockname, 1000);
+    // The mode is wrong, so the second push of "added 1" rewrites the file. Change the file at the
+    // rename and at each allocation.
+    size_t attempts = 0;
+    for (size_t at = 0; at <= attempts; ++at) {
+        free(write_shared_history(filename, lockname, 1000));
+        history_t* history = history_new(&allocator);
+        CHECK(history != NULL);
+        history_set_file_limit(history, -1);
+        history_load_from(history, filename, 16);
+        CHECK(history_push(history, "added 1") && history_push(history, "added 2"));
+        CHECK(chmod(filename, 0644) == 0);
+        reset_measurements();
+        allocation.written_file = filename;
+        allocation.written_text = "echo other program\n";
+        allocation.write_at = at;
+        allocation.write_at_rename = at == 0;
+        CHECK(history_push(history, "added 1"));
+        CHECK(!allocation.write_at_rename);
+        allocation.write_at = 0;
+        if (at == 0) {
+            attempts = allocation.attempts;
+            CHECK(attempts > 0);
+        }
+        CHECK(at != 0 || strcmp(history_get(history, 0), "echo other program") == 0);
+        CHECK(file_keeps_prefix(filename, original, 2));
+        char* text = read_text(filename);
+        CHECK(count_text(text, "\necho other program\n") == 1);
+        free(text);
+        history_free(history);
+    }
+    free(original);
+    CHECK(remove(filename) == 0 && remove(lockname) == 0);
+    return true;
+}
+
+// An append and the removal of the earlier record do not replace the file. Another program can
+// write before each step.
+static bool test_history_write_during_append(void) {
+    const char* filename = "./isocline_optimization_append_race.log";
+    const char* lockname = "./isocline_optimization_append_race.log.lock";
+    // The first run counts the allocations. The next runs write at each allocation, and the last
+    // run writes immediately before the append.
+    size_t attempts = 0;
+    for (size_t at = 0; at <= attempts + 1; ++at) {
+        const bool other = at > 0;
+        char* original = write_shared_history(filename, lockname, 100);
+        history_t* history = history_new(&allocator);
+        CHECK(history != NULL);
+        history_set_file_limit(history, -1);
+        history_load_from(history, filename, 16);
+        CHECK(history_push(history, "added 1") && history_push(history, "added 2"));
+        const size_t renames = rename_count;
+        reset_measurements();
+        allocation.written_file = filename;
+        allocation.written_text = "echo other program\n";
+        allocation.write_at = at;
+        allocation.write_at_append = other && at > attempts;
+        CHECK(history_push(history, "added 1"));
+        CHECK(!allocation.write_at_append);
+        allocation.write_at = 0;
+        if (!other) {
+            attempts = allocation.attempts;
+            CHECK(attempts > 0);
+        }
+        CHECK(!other || strcmp(history_get(history, 0), "echo other program") == 0 ||
+              strcmp(history_get(history, 1), "echo other program") == 0);
+        // The removal of the earlier record must not change the record of the other program.
+        CHECK(history_push(history, "added 1"));
+        CHECK(strcmp(history_get(history, 0), "added 1") == 0);
+        CHECK(!other || strcmp(history_get(history, 1), "echo other program") == 0);
+        CHECK(strcmp(history_get(history, other ? 2 : 1), "added 2") == 0);
+        CHECK(rename_count == renames && file_keeps_prefix(filename, original, 2));
+        char* text = read_text(filename);
+        CHECK(count_text(text, "\necho other program\n") == (other ? 1 : 0));
+        CHECK(count_text(text, "\nadded 1\n") == 1);
+        free(text);
+        free(original);
+        history_free(history);
+    }
+    CHECK(remove(filename) == 0 && remove(lockname) == 0);
+    return true;
+}
+
+// A program that writes all the time must not stop the history of the session.
+static bool test_history_busy_file(void) {
+    const char* filename = "./isocline_optimization_busy.log";
+    const char* lockname = "./isocline_optimization_busy.log.lock";
+    for (int limited = 0; limited < 2; ++limited) {
+        char* original = write_shared_history(filename, lockname, 100);
+        history_t* history = history_new(&allocator);
+        CHECK(history != NULL);
+        history_set_file_limit(history, limited != 0 ? 200 : -1);
+        history_load_from(history, filename, 16);
+        CHECK(history_push(history, "added 1"));
+        // With a limit, the additional records make a rewrite necessary.
+        allocation.written_file = filename;
+        allocation.written_text = "echo other program\n";
+        for (int i = 0; i < 100; ++i) {
+            write_from_another_program();
+        }
+        const size_t renames = rename_count;
+        allocation.write_at_each = true;
+        CHECK(history_push(history, "added 2") && history_push(history, "added 1"));
+        CHECK(rename_count == renames);
+
+        // A wrong mode needs a rewrite, which fails while the file changes. The next push succeeds.
+        CHECK(chmod(filename, 0644) == 0);
+        CHECK(!history_push(history, "added 3"));
+        allocation.write_at_each = false;
+        CHECK(history_push(history, "added 4") && rename_count > renames);
+        CHECK(strcmp(history_get(history, 0), "added 4") == 0);
+        char* text = read_text(filename);
+        CHECK(count_text(text, "\nadded 3\n") == 0 && count_text(text, "\nadded 4\n") == 1);
+        CHECK(limited != 0 ||
+              (count_text(text, "\nadded 1\n") >= 1 && count_text(text, "\nadded 2\n") == 1 &&
+               strncmp(text, original, strlen(original)) == 0));
+        CHECK(limited == 0 || count_shared_records(filename) == 200);
+        free(text);
+        history_free(history);
+        free(original);
+    }
+    CHECK(remove(filename) == 0 && remove(lockname) == 0);
+    return true;
+}
+
+// Bash replaces the file when it applies its own limit. The removal of a record must not write to a
+// file that replaced the checked one.
+static bool test_history_replaced_during_removal(void) {
+    const char* filename = "./isocline_optimization_replaced.log";
+    const char* lockname = "./isocline_optimization_replaced.log.lock";
+    const char* replacement = "./isocline_optimization_replacement.log";
+    for (int push = 0; push < 2; ++push) {
+        char* original = write_shared_history(replacement, lockname, 200);
+        free(write_shared_history(filename, lockname, 100));
+        history_t* history = history_new(&allocator);
+        CHECK(history != NULL);
+        history_set_file_limit(history, -1);
+        history_load_from(history, filename, 16);
+        CHECK(history_push(history, "added 1") && history_push(history, "added 2"));
+        allocation.written_file = filename;
+        allocation.replace_at_open = replacement;
+        CHECK(push != 0 ? history_push(history, "added 1") : history_remove_at(history, 1, 1));
+        CHECK(allocation.replace_at_open == NULL);
+        // The removal starts again in the new file, and it removes one record there.
+        CHECK(push == 0 || file_matches_text(filename, original));
+        CHECK(count_shared_records(filename) == (push != 0 ? 400 : 399));
+        history_free(history);
+        free(original);
+    }
+    CHECK(remove(filename) == 0 && remove(lockname) == 0);
+    return true;
+}
+
+// Bash opens the file, then writes to it, and does not use the lock. A replaced file loses a record
+// that bash writes between these steps.
+static bool test_history_shared_file_is_not_replaced(void) {
+    const char* filename = "./isocline_optimization_shared_file.log";
+    const char* lockname = "./isocline_optimization_shared_file.log.lock";
+    char* original = write_shared_history(filename, lockname, 100);
+    history_t* history = history_new(&allocator);
+    CHECK(history != NULL);
+    history_set_file_limit(history, -1);
+    history_load_from(history, filename, 16);
+    CHECK(history_push(history, "added 1") && history_push(history, "added 2"));
+    const size_t renames = rename_count;
+    FILE* other = fopen(filename, "a");
+    CHECK(other != NULL && history_push(history, "added 1"));
+    CHECK(fputs("echo other program\n", other) >= 0 && fclose(other) == 0);
+    char* text = read_text(filename);
+    CHECK(count_text(text, "\necho other program\n") == 1);
+    free(text);
+    CHECK(rename_count == renames && file_keeps_prefix(filename, original, 2));
+    CHECK(strcmp(history_get(history, 0), "echo other program") == 0);
+    CHECK(strcmp(history_get(history, 1), "added 1") == 0);
+    CHECK(strcmp(history_get(history, 2), "added 2") == 0);
+    history_free(history);
+    free(original);
+    CHECK(remove(filename) == 0 && remove(lockname) == 0);
+    return true;
+}
+
 int main(void) {
     const struct {
         const char* name;
@@ -1368,6 +2066,19 @@ int main(void) {
         {"history_write_allocation_failures", test_history_write_allocation_failures},
         {"history_update_allocation_failures", test_history_update_allocation_failures},
         {"history_cache_invalidation", test_history_cache_invalidation},
+        {"history_append_past_limit", test_history_append_past_limit},
+        {"history_shared_file_past_limit", test_history_shared_file_past_limit},
+        {"history_limit_change_keeps_hidden_records_hidden",
+         test_history_limit_change_keeps_hidden_records_hidden},
+        {"history_file_limit_keeps_unloaded_records",
+         test_history_file_limit_keeps_unloaded_records},
+        {"history_file_limit_values", test_history_file_limit_values},
+        {"history_large_file", test_history_large_file},
+        {"history_write_from_another_program", test_history_write_from_another_program},
+        {"history_write_during_append", test_history_write_during_append},
+        {"history_busy_file", test_history_busy_file},
+        {"history_replaced_during_removal", test_history_replaced_during_removal},
+        {"history_shared_file_is_not_replaced", test_history_shared_file_is_not_replaced},
         {"option_updates_survive_allocation_failure",
          test_option_updates_survive_allocation_failure},
         {"line_count_limits", test_line_count_limits},

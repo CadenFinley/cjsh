@@ -26,10 +26,13 @@
   SOFTWARE.
 */
 
+#include <sys/stat.h>
 #include <sys/types.h>
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -1678,6 +1681,61 @@ static bool test_history_file_refresh() {
                 "large histories retain their final unterminated record and streaming ranking");
     EXPECT_TRUE(write_completion_history(""), test_name, "truncate history");
     EXPECT_TRUE(expect_history({}), test_name, "discard truncated history");
+    return true;
+}
+
+static bool test_history_file_hidden_records() {
+    const char* test_name = "history_file_hidden_records";
+    const auto& history_path = cjsh_filesystem::g_cjsh_history_path();
+    const std::string lock_path = history_path.string() + ".lock";
+    const auto write_lock = [&](uint64_t first, uint64_t limit, uint64_t last) {
+        struct stat status{};
+        if (stat(history_path.c_str(), &status) != 0) {
+            return false;
+        }
+#if defined(__APPLE__)
+        const auto time = status.st_mtimespec;
+#else
+        const auto time = status.st_mtim;
+#endif
+        const std::array<uint64_t, 6> words = {
+            first,
+            limit,
+            last,
+            static_cast<uint64_t>(status.st_size),
+            static_cast<uint64_t>(time.tv_sec) * 1000000000U + static_cast<uint64_t>(time.tv_nsec),
+            0};
+        std::ofstream lock(lock_path, std::ios::binary | std::ios::trunc);
+        lock.write(reinterpret_cast<const char*>(words.data()), sizeof(words));
+        return lock.good();
+    };
+    const auto expect_history = [&](const std::vector<std::string>& expected) {
+        (void)run_completion_generation("", &cjsh_default_completer, 256);
+        const bool ok = generated_completion_replacements() == expected;
+        clear_generated_completions();
+        return ok;
+    };
+    // The editor appends at its limit and records the limit in the lock file.
+    EXPECT_TRUE(write_completion_history("echo old\necho mid\necho new\n"), test_name,
+                "write history past the limit");
+    EXPECT_TRUE(write_lock(1, 2, 1), test_name, "write lock with a limit of two");
+    EXPECT_TRUE(expect_history({"echo new", "echo mid"}), test_name,
+                "hide the records past the recorded limit");
+    // A lock from an older writer has no valid limit, so all records stay visible.
+    EXPECT_TRUE(write_completion_history("echo old\necho mid\necho last\n"), test_name,
+                "write history from an older writer");
+    EXPECT_TRUE(write_lock(2, 2, 1), test_name, "write lock without a valid limit");
+    EXPECT_TRUE(expect_history({"echo last", "echo mid", "echo old"}), test_name,
+                "show all records without a valid limit");
+    // Another shell, such as bash, does not change the lock when it writes the file.
+    EXPECT_TRUE(write_lock(3, 2, 3), test_name, "write lock with a valid limit");
+    EXPECT_TRUE(write_completion_history("echo old\necho mid\necho another shell\n"), test_name,
+                "write history from another shell");
+    EXPECT_TRUE(expect_history({"echo another shell", "echo mid", "echo old"}), test_name,
+                "show all records after another shell wrote the file");
+    std::error_code ec;
+    std::filesystem::remove(lock_path, ec);
+    EXPECT_TRUE(write_completion_history(""), test_name, "truncate history");
     return true;
 }
 
@@ -4558,6 +4616,7 @@ static const test_case_t kTests[] = {
      test_successful_history_prefers_executable_completion},
     {"history_command_with_arguments_priority", test_history_command_with_arguments_priority},
     {"history_file_refresh", test_history_file_refresh},
+    {"history_file_hidden_records", test_history_file_hidden_records},
     {"empty_prompt_history_limits", test_empty_prompt_history_limits},
     {"empty_prompt_legacy_history", test_empty_prompt_legacy_history},
     {"empty_prompt_without_history", test_empty_prompt_without_history},

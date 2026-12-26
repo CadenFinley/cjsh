@@ -59,8 +59,10 @@ typedef struct history_entry_s {
     const char* cached_frequency;
     const char* cached_code;
     uint64_t identity_hash;
-    size_t raw_offset;
+    size_t raw_offset;  // File range of the record. Both are zero for an unsaved entry.
     size_t raw_end;
+    bool foreign;  // Another shell wrote the record, so only the user or the file limit removes it.
+    bool counted;  // The command line is not empty, so the record counts toward the file limit.
 } history_entry_t;
 
 typedef struct history_snapshot_s {
@@ -102,6 +104,10 @@ ic_private const char* history_get_filename(const history_t* h);
 ic_private ssize_t history_count(const history_t* h);
 
 ic_private void history_load_from(history_t* h, const char* fname, long max_entries);
+ic_private void history_set_file_limit(history_t* h, long max_records);
+ic_private void history_apply_file_limit(history_t* h);
+ic_private bool history_remove_at(history_t* h, ssize_t n, ssize_t count);
+ic_private bool history_remove_from_file(alloc_t* mem, const char* fname, ssize_t n, ssize_t count);
 
 ic_private bool history_push(history_t* h, const char* entry);
 ic_private bool history_push_with_metadata(history_t* h, const char* entry,
