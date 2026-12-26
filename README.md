@@ -26,7 +26,7 @@
   SOFTWARE.
 -->
 
-# CJ's Shell (cjsh) <a href="https://github.com/CadenFinley/cjsh/actions/workflows/ci.yml"><img src="https://github.com/CadenFinley/cjsh/actions/workflows/ci.yml/badge.svg" alt="CI"></a> <a href="https://cadenfinley.github.io/cjsh/"><img src="https://img.shields.io/badge/docs-GitHub%20Pages-blue" alt="Documentation"></a> <img src="https://img.shields.io/github/repo-size/CadenFinley/cjsh" alt="Repo Size">
+# CJ's Shell (cjsh) <a href="https://github.com/cjshell/cjsh/actions/workflows/ci.yml"><img src="https://github.com/cjshell/cjsh/actions/workflows/ci.yml/badge.svg" alt="CI"></a> <a href="https://cjshell.github.io/cjsh/"><img src="https://img.shields.io/badge/docs-GitHub%20Pages-blue" alt="Documentation"></a> <img src="https://img.shields.io/github/repo-size/cjshell/cjsh" alt="Repo Size">
 
 <p align="center"><strong>POSIX-first scripting with a modern interactive shell experience</strong></p>
 <p align="center"><img src="docs/src/cjsh_recording.svg" alt="Terminal recording showing CJ's Shell features"></p>
@@ -77,7 +77,7 @@ Press `Alt+P` to search every editor action by name. Press `F1` to show all key 
 
 ### Agent mode
 
-cjsh can send a request to an AI command-line tool that you configure, such as `claude -p` or `copilot --prompt`. Start a line with your trigger prefix, or press `Alt+A` on the current buffer. Suggested commands open in a menu and load into the editor for review. A command runs only when you press `Enter`. cjsh prints answers to general questions as text. See [Agent-assisted command writing](https://cadenfinley.github.io/cjsh/how-to/editing/#agent-assisted-command-writing).
+cjsh can send a request to an AI command-line tool that you configure, such as `claude -p` or `copilot --prompt`. Start a line with your trigger prefix, or press `Alt+A` on the current buffer. Suggested commands open in a menu and load into the editor for review. A command runs only when you press `Enter`. cjsh prints answers to general questions as text. See [Agent-assisted command writing](https://cjshell.github.io/cjsh/how-to/editing/#agent-assisted-command-writing).
 
 <p align="center"><img src="docs/src/demos/agent.svg" alt="Terminal recording of agent mode suggesting a command to count lines in C files, turning a plain-language buffer into a tar command with Alt+A, and answering a question about git stash"></p>
 
@@ -89,7 +89,7 @@ Prompts use the standard `PS1` and `RPS1` variables with BBCode-style color mark
 
 ## Install
 
-Detailed install and onboarding guides are available in the [documentation site](https://cadenfinley.github.io/cjsh/how-to/install/).
+Detailed install and onboarding guides are available in the [documentation site](https://cjshell.github.io/cjsh/how-to/install/).
 
 ### Prebuilt binaries
 
@@ -99,12 +99,12 @@ x86-64 and ARM64 with either glibc or a fully static musl build. Every release a
 `SHA256SUMS` manifest, and its artifacts have GitHub build-provenance attestations.
 
 Download the appropriate archive from the
-[latest release](https://github.com/CadenFinley/cjsh/releases/latest), extract it, and place the
+[latest release](https://github.com/cjshell/cjsh/releases/latest), extract it, and place the
 included `cjsh` executable somewhere on your `PATH`.
 
 ### Homebrew (macOS/Linux)
 ```bash
-brew tap CadenFinley/tap
+brew tap cjshell/tap
 brew install cjsh
 ```
 
@@ -131,7 +131,7 @@ Choose [`cjsh`](https://aur.archlinux.org/packages/cjsh) if you prefer to build 
 ### Build
 
 ```bash
-git clone https://github.com/CadenFinley/cjsh && cd cjsh
+git clone https://github.com/cjshell/cjsh && cd cjsh
 cmake --preset release
 cmake --build --preset release --parallel
 ```
@@ -165,7 +165,7 @@ for filtering, serial runs, and repeating failures.
 
 ## Documentation
 
-Project documentation is published at [cadenfinley.github.io/cjsh](https://cadenfinley.github.io/cjsh/).
+Project documentation is published at [cjshell.github.io/cjsh](https://cjshell.github.io/cjsh/).
 
 ## Contributing
 

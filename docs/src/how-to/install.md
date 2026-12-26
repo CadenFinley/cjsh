@@ -33,7 +33,7 @@ build it from source. Pick whichever fits your machine.
 
 ## Prebuilt binaries
 
-Every [GitHub release](https://github.com/CadenFinley/cjsh/releases/latest) includes ready-to-run
+Every [GitHub release](https://github.com/cjshell/cjsh/releases/latest) includes ready-to-run
 archives:
 
 - **macOS:** Intel on macOS 12+, Apple Silicon on macOS 15+, and Universal2 on macOS 12+.
@@ -44,10 +44,17 @@ checks the binary's integrity. It does not identify the publisher or provide App
 
 1. Download the archive for your platform.
 2. Use the GitHub CLI to verify that the cjsh release workflow produced the archive.
-   Replace `ARCHIVE` with the filename.
+   Replace `ARCHIVE` with the filename. For releases from the cjshell organization, run this command.
 
     ```bash
-    gh attestation verify ARCHIVE --repo CadenFinley/cjsh \
+    gh attestation verify ARCHIVE --repo cjshell/cjsh \
+      --signer-workflow cjshell/cjsh/.github/workflows/release.yml
+    ```
+
+    For releases through v2.0.3, verify the attestation under the original owner instead.
+
+    ```bash
+    gh attestation verify ARCHIVE --owner CadenFinley \
       --signer-workflow CadenFinley/cjsh/.github/workflows/release.yml
     ```
 
@@ -59,9 +66,11 @@ checks the binary's integrity. It does not identify the publisher or provide App
 ### Homebrew (macOS and Linux)
 
 ```bash
-brew tap CadenFinley/tap
+brew tap cjshell/tap
 brew install cjsh
 ```
+
+If you use `CadenFinley/tap`, see the [Homebrew migration guide](https://github.com/cjshell/homebrew-tap/blob/main/MIGRATION.md).
 
 ### Arch Linux (AUR)
 
@@ -111,7 +120,7 @@ For a source build, replace `cjsh-bin` with `cjsh` in the first two commands.
 cjsh vendors its line-editing dependency, so there is no external shell framework to install.
 
 ```bash
-git clone https://github.com/CadenFinley/cjsh && cd cjsh
+git clone https://github.com/cjshell/cjsh && cd cjsh
 
 # Configure an optimized Release build in ./build/release
 cmake --preset release
@@ -143,7 +152,7 @@ Other presets:
 | `minsizerel` | Size-optimized release build |
 
 List them with `cmake --list-presets`. To test from source, configure the pinned Oils and yash
-checkouts described in [the test guide](https://github.com/CadenFinley/cjsh/blob/master/tests/README.md#conformance-corpus-and-crash-matrix-tests),
+checkouts described in [the test guide](https://github.com/cjshell/cjsh/blob/master/tests/README.md#conformance-corpus-and-crash-matrix-tests),
 then run:
 
 ```bash

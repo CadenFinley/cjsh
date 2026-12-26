@@ -38,7 +38,7 @@ hide:
 === "Homebrew"
 
     ```sh
-    brew install CadenFinley/tap/cjsh
+    brew install cjshell/tap/cjsh
     ```
 
 === "Arch Linux"
@@ -52,7 +52,7 @@ hide:
 === "From source"
 
     ```sh
-    git clone https://github.com/CadenFinley/cjsh && cd cjsh
+    git clone https://github.com/cjshell/cjsh && cd cjsh
     cmake --preset release
     cmake --build --preset release --parallel
     ./build/release/cjsh
