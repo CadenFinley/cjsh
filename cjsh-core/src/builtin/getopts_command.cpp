@@ -183,6 +183,12 @@ int getopts_parse(const std::vector<std::string>& args, Shell* shell) {
     char_index++;
 
     const bool silent_errors = !optstring.empty() && optstring.front() == ':';
+    const auto report = [&](const std::string& message) {
+        // OPTERR is a Bash variable. POSIX mode ignores it.
+        if (config::is_posix_mode() || cjsh_env::get_shell_variable_value("OPTERR") != "0") {
+            print_error({ErrorType::INVALID_ARGUMENT, "getopts", message + opt, {}});
+        }
+    };
     const size_t opt_pos = opt == ':' ? std::string::npos : optstring.find(opt);
     if (opt_pos == std::string::npos) {
         set_special_var(shell, name, "?", true);
@@ -205,8 +211,7 @@ int getopts_parse(const std::vector<std::string>& args, Shell* shell) {
             return 0;
         }
 
-        print_error(
-            {ErrorType::INVALID_ARGUMENT, "getopts", std::string("illegal option -- ") + opt, {}});
+        report("illegal option -- ");
         return 0;
     }
 
@@ -230,10 +235,7 @@ int getopts_parse(const std::vector<std::string>& args, Shell* shell) {
                     set_special_var(shell, name, ":", true);
                     set_special_var(shell, "OPTARG", opt_val);
                 } else {
-                    print_error({ErrorType::INVALID_ARGUMENT,
-                                 "getopts",
-                                 std::string("option requires an argument -- ") + opt,
-                                 {}});
+                    report("option requires an argument -- ");
                     set_special_var(shell, name, "?", true);
                     unset_special_var(shell, "OPTARG");
                 }

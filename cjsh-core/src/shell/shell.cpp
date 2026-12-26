@@ -596,20 +596,22 @@ int Shell::execute_script_file(const std::filesystem::path& path, bool optional)
     file.close();
     std::string content = buffer.str();
     remove_null_bytes(content);
-    return execute_script_content(content, display_path, true);
+    return execute_script_content(content, display_path, path.string());
 }
 
 int Shell::execute_script_content(const std::string& content, const std::string& source_path,
-                                  bool sourced_file) {
+                                  const std::string& sourced_as) {
     if (!interpreter) {
         print_error({ErrorType::FATAL_ERROR, "", "shell not initialized properly", {}});
     }
     // nested source calls temporarily replace diagnostic context and establish a
     // return boundary without discarding the surrounding shell's state.
+    const bool sourced_file = !sourced_as.empty();
     const std::string previous_error_source = interpreter->get_error_source();
     interpreter->set_error_source(source_path);
     interpreter->push_source_scope();
-    interpreter->push_call_frame(sourced_file ? "source" : "main", source_path,
+    interpreter->push_call_frame(sourced_file ? "source" : "main",
+                                 sourced_file ? sourced_as : source_path,
                                  ActiveLineScope::current_line());
     int exit_code = interpreter->execute_source(content, 0, false, false, sourced_file, true);
     interpreter->pop_call_frame();

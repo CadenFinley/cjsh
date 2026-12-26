@@ -8271,3 +8271,486 @@ b2[1] y
 --- 1
 1
 1
+=== kill lists and rejects signals
+kill -l TERM; kill -L 15; kill -l 137; kill -l 1 2 3; kill -l foo 2>/dev/null; echo $?; kill -l 999 2>/dev/null; echo $?; kill 2>/dev/null; echo $?; kill -s NOPE $$ 2>/dev/null; echo $?; kill abc 2>/dev/null; echo $?; kill %9 2>/dev/null; echo $?; sleep 5 & kill -n 15 $!; wait $!; echo $?; sleep 5 & kill -s SIGHUP %1 2>/dev/null; wait $! 2>/dev/null; echo $?; kill -0 $$; echo $?; kill -- -999999 2>/dev/null; echo $?
+--- 0
+15
+TERM
+KILL
+HUP
+INT
+QUIT
+1
+1
+2
+1
+1
+1
+143
+129
+0
+1
+=== wait for the next job and for unknown jobs
+(exit 3) & a=$!; (exit 4) & b=$!; wait -n $a; echo $?; wait $b; echo $?; wait -n; echo $?; sleep 0.05 & wait -n -p v; [[ $v == "$!" ]]; echo $?; wait %4 2>/dev/null; echo $?; wait 999999 2>/dev/null; echo $?; wait abc 2>/dev/null; echo $?; (exit 7) & c=$!; sleep 0.1; wait -f $c; echo $?; wait -x 2>/dev/null; echo $?
+--- 0
+3
+4
+127
+0
+127
+127
+1
+7
+2
+=== disown and jobs without a job
+disown 2>/dev/null; echo $?; disown %1 2>/dev/null; echo $?; sleep 0.2 & disown; jobs; echo $?; sleep 0.2 & disown -h %1 2>/dev/null; echo $?; disown -a; jobs | wc -l | tr -d ' '; disown -r; echo $?; disown -z 2>/dev/null; echo $?; jobs %3 2>/dev/null; echo $?; jobs -z 2>/dev/null; echo $?; bg 2>/dev/null; echo $?; fg 2>/dev/null; echo $?
+--- 0
+1
+1
+0
+0
+0
+0
+2
+1
+2
+1
+1
+=== control characters in quoted output
+x=$'\e\a\b\f\v\\\'\t\n\r\001\177'; echo "${x@Q}"; declare -p x; set | grep '^x='; printf '%q\n' "$x"; echo "${x@A}"; a=($'\e' $'a\nb' "it's" '$x' '`' '"' '\' '!' '' ' '); declare -p a; echo "${a[@]@Q}"; echo "${a[@]@K}"; declare -A m=([$'k\n']=$'v\t'); declare -p m; echo "${m[@]@K}"; export x; export -p | grep ' x='; alias q=$'a\'b'; alias q; trap $'echo \'a\'' USR1; trap -p USR1
+--- 0
+$'\E\a\b\f\v\\\'\t\n\r\001\177'
+declare -- x=$'\E\a\b\f\v\\\'\t\n\r\001\177'
+x=$'\E\a\b\f\v\\\'\t\n\r\001\177'
+$'\E\a\b\f\v\\\'\t\n\r\001\177'
+x=$'\E\a\b\f\v\\\'\t\n\r\001\177'
+declare -a a=([0]=$'\E' [1]=$'a\nb' [2]="it's" [3]="\$x" [4]="\`" [5]="\"" [6]="\\" [7]="!" [8]="" [9]=" ")
+$'\E' $'a\nb' 'it'\''s' '$x' '`' '"' '\' '!' '' ' '
+0 $'\E' 1 $'a\nb' 2 "it's" 3 "\$x" 4 "\`" 5 "\"" 6 "\\" 7 "!" 8 "" 9 " "
+declare -A m=([$'k\n']=$'v\t' )
+$'k\n' $'v\t' 
+declare -x x=$'\E\a\b\f\v\\\'\t\n\r\001\177'
+alias q='a'\''b'
+trap -- 'echo '\''a'\''' SIGUSR1
+=== ulimit values and errors
+ulimit -c 0; ulimit -c; ulimit -Sc; ulimit -Hc hard 2>/dev/null; echo $?; ulimit -c abc 2>/dev/null; echo $?; ulimit -c -1 2>/dev/null; echo $?; ulimit -a | wc -l | tr -d ' ' | sed 's/^..*$/lines/'; ulimit -a | grep -c open; ulimit -Sn 64; ulimit -n; ulimit -Sn; ulimit -Sn 32 -c 0; ulimit -n; ulimit -c; ulimit -f 100; ulimit -f; ulimit -f 200 2>/dev/null; echo $?; ulimit -c 0 1 2>/dev/null; echo $?
+--- 0
+0
+0
+0
+1
+2
+lines
+1
+64
+64
+32
+0
+100
+1
+0
+=== test operators and their errors
+for t in '1 -eq a' '" 1 " -eq 1' '"" -eq 0' '1 -eq' '( a )' '( a' 'a -a' '! ' '! !' '-o history' '-o nosuch' '-v 1' '-v arr[1]' '-v arr[7]' '-v arr[@]' 'a = a b' 'a -xx b' '-z' '-n ""' '1 -lt 2 -a 3 -gt 2' '1 -lt 2 -o x -eq 1' '! a = b' '! ( a = b )' '( ! a )' '-t 99' '-t x' '-N /etc/hosts' '/ -ef /.' '/ -nt /nonexistent' '/nonexistent -ot /' 'a \< b' 'b \> a' 'a == a' '-R x' '-a /' '1 -ne 01' 'a b' 'a b c d' '-f / -o -d /' '-f a b c'; do set -- p; arr=(1 2); eval "test $(echo "$t" | sed 's/[()]/\\&/g')" 2>/dev/null; echo "$t: $?"; done
+--- 0
+1 -eq a: 2
+" 1 " -eq 1: 0
+"" -eq 0: 2
+1 -eq: 2
+( a ): 0
+( a: 2
+a -a: 2
+! : 0
+! !: 1
+-o history: 1
+-o nosuch: 1
+-v 1: 0
+-v arr[1]: 0
+-v arr[7]: 1
+-v arr[@]: 0
+a = a b: 2
+a -xx b: 2
+-z: 0
+-n "": 1
+1 -lt 2 -a 3 -gt 2: 0
+1 -lt 2 -o x -eq 1: 2
+! a = b: 0
+! ( a = b ): 0
+( ! a ): 1
+-t 99: 1
+-t x: 2
+-N /etc/hosts: 1
+/ -ef /.: 0
+/ -nt /nonexistent: 0
+/nonexistent -ot /: 0
+a \< b: 0
+b \> a: 0
+a == a: 0
+-R x: 1
+-a /: 0
+1 -ne 01: 1
+a b: 2
+a b c d: 2
+-f / -o -d /: 0
+-f a b c: 2
+=== getopts options and errors
+f() { local o OPTIND=1; while getopts "$1" o "${@:2}"; do echo "$o:${OPTARG-none}:$OPTIND"; done; echo "end $o $OPTIND"; }; f ab:c -a -b x -c y; f :ab: -b 2>/dev/null; f :a -z; f a -z 2>/dev/null; f a: -a 2>/dev/null; f a -- -a; f ab -ab -b - x; f a: -ax -a '' z; f ''; OPTERR=0; f a -q; set -- -x -y; while getopts xy o; do echo $o; [[ $o == x ]] && OPTIND=1 && set -- -y; done; echo $OPTIND; getopts a 2>/dev/null; echo $?; getopts a '1x' -a 2>/dev/null; echo $?; OPTIND=9; getopts a o -a; echo $? $OPTIND; OPTIND=0; getopts a o -a; echo $? $OPTIND
+--- 0
+a:none:2
+b:x:4
+c:none:5
+end ? 5
+::b:2
+end ? 2
+?:z:2
+end ? 2
+?:none:2
+end ? 2
+?:none:2
+end ? 2
+end ? 2
+a:none:1
+b:none:2
+b:none:3
+end ? 3
+a:x:2
+a::4
+end ? 4
+end ? 1
+?:none:2
+end ? 2
+x
+y
+2
+2
+1
+1 2
+0 2
+=== type and hash for a program in the directory
+printf '#!/bin/sh\necho ran\n' > prog; chmod +x prog; type ./prog; type -t ./prog; type -P ./prog; type -p ./prog; type -a ./prog; command -v ./prog; command -V ./prog; PATH=$PWD:$PATH; type prog | sed "s|$PWD|.|"; type -t prog; type -ap prog | sed "s|$PWD|.|"; prog; hash -t prog | sed "s|$PWD|.|"; prog() { :; }; type -a prog | sed "s|$PWD|.|"; type -ft prog; type -t if prog cd nosuch; echo $?; type nosuch 2>/dev/null; echo $?; alias prog='x y'; shopt -s expand_aliases; type -a prog | head -1; type -z 2>/dev/null; echo $?; hash -d prog; echo $?; hash -d nosuch 2>/dev/null; echo $?; hash -t nosuch 2>/dev/null; echo $?; hash -p /bin/ls zz; hash -t zz; hash -l | grep zz; hash -r; hash
+--- 0
+./prog is ./prog
+file
+./prog
+./prog
+./prog is ./prog
+./prog
+./prog is ./prog
+prog is ./prog
+file
+./prog
+ran
+./prog
+prog is a function
+prog () 
+{ 
+    :
+}
+prog is ./prog
+file
+keyword
+function
+builtin
+1
+1
+prog is aliased to `x y'
+2
+0
+1
+1
+/bin/ls
+builtin hash -p /bin/ls zz
+hash: hash table empty
+=== traps for signals, errors, and returns
+trap 'echo dbg' DEBUG; :; trap - DEBUG; trap 'echo err $?' ERR; false; (false); f() { return 3; }; f; set -E; g() { false; :; }; g; set +E; trap - ERR; trap 'echo ret' RETURN; f; echo 'false' > s; . ./s; trap - RETURN; trap -- '' INT; trap; trap INT; trap; trap 'x' 99 2>/dev/null; echo $?; trap 'x' NOPE 2>/dev/null; echo $?; trap -l | tr -s ' \t\n' '\n' | grep -c SIGINT; trap -p EXIT; trap 'echo bye' 0; trap -p EXIT; trap -z 2>/dev/null; echo $?; trap 'echo a' USR1 USR2; trap -p USR2 USR1; kill -USR1 $$; trap - USR1 USR2 0; trap -p
+--- 0
+dbg
+dbg
+err 1
+err 1
+err 3
+err 1
+ret
+trap -- '' SIGINT
+1
+1
+1
+trap -- 'echo bye' EXIT
+2
+trap -- 'echo a' SIGUSR2
+trap -- 'echo a' SIGUSR1
+a
+=== source with paths, parameters, and errors
+mkdir d; . ./d 2>/dev/null; echo $?; . ./missing 2>/dev/null; echo $?; . 2>/dev/null; echo $?; echo 'echo in $# $1; return 5; echo no' > s; . ./s a b; echo $?; mkdir p; echo 'echo from path' > p/lib; PATH=$PWD/p:$PATH; . lib; source -p "$PWD/p" lib; echo $?; source -p d lib 2>/dev/null; echo $?; printf 'echo "$BASH_SOURCE $LINENO"\n' > t; . ./t; printf 'if' > bad; . ./bad 2>/dev/null; echo $?; : > empty; false; . ./empty; echo $?; chmod 000 empty; . ./empty 2>/dev/null; echo $?
+--- 0
+1
+1
+2
+in 2 a
+5
+from path
+from path
+0
+1
+./t 1
+2
+0
+1
+=== verbose mode and noexec
+set -v; eval 'echo a'; set +v; set -n; echo no
+--- 0
+a
+=== noclobber and redirection errors
+set -C; echo a > f; echo b > f 2>/dev/null; echo $?; echo c >| f; cat f; echo d >> f; cat f; echo e > /dev/null; echo $?; ln -s nowhere l; echo g > l 2>/dev/null; echo $?; echo h &> f 2>/dev/null; echo $?; set +C; echo i > l; cat nowhere; exec 9>&-; echo x >&9 2>/dev/null; echo $?; cat <&9 2>/dev/null; echo $?; exec 8<>rw; echo data >&8; cat rw; exec 8>&-; echo z > d/none 2>/dev/null; echo $?; cat < none 2>/dev/null; echo $?; exec < none 2>/dev/null; echo $?; echo a > "" 2>/dev/null; echo $?; v='a b'; echo x > $v 2>/dev/null; echo $?; ls
+--- 0
+1
+c
+c
+d
+0
+1
+1
+i
+1
+1
+data
+1
+1
+1
+1
+1
+f
+l
+nowhere
+rw
+=== cd with CDPATH, links, and errors
+mkdir -p a/b; cd a/b; cd ../..; cd nosuch 2>/dev/null; echo $?; cd a b 2>/dev/null; echo $?; CDPATH=a; cd b | sed "s|.*/a|a|"; cd b > /dev/null; pwd | sed "s|.*/a|a|"; cd - > /dev/null; unset CDPATH; ln -s a/b l; cd l; pwd | sed 's|.*/||'; pwd -P | sed 's|.*/a|a|'; cd ..; cd -P l; pwd | sed 's|.*/a|a|'; cd ../..; cd -L l/..; ls; cd -z 2>/dev/null; echo $?; HOME=; cd; echo $?; unset HOME; cd 2>/dev/null; echo $?; unset OLDPWD; cd - 2>/dev/null; echo $?; mkdir gone; cd gone; rmdir ../gone; cd /; cd -e -P / ; echo $?; pwd -z 2>/dev/null; echo $?
+--- 0
+1
+2
+a/b
+a/b
+l
+a/b
+a/b
+a
+l
+2
+0
+1
+1
+0
+2
+=== compgen actions and filters
+compgen -W "aa 'a b' a\ c bb" a; compgen -W 'one two' -P pre- -S -suf t; compgen -X 'b*' -W 'ba ab bc'; compgen -X '!b*' -W 'ba ab bc'; compgen -X 'b\&' -W 'b& ba' b; compgen -W 'x y' z; echo $?; compgen -W 2>/dev/null; echo $?; compgen -P 2>/dev/null; echo $?; compgen -A nosuch 2>/dev/null; echo $?; compgen -o nosuch 2>/dev/null; echo $?; compgen -A keyword wh; compgen -b shop; compgen -k se; f_one() { COMPREPLY=(r1 r2); }; compgen -F f_one 2>/dev/null; compgen -C 'echo c1; echo c2' 2>/dev/null; compgen -A function f_; touch file1 file2; mkdir dir1; compgen -f fi; compgen -d d; compgen -G 'fi*' | sort; compgen -A signal SIGU | sort; compgen -A shopt autoc; compgen -A setopt no | sort | head -3; compgen -A helptopic shop; arrv=(1); compgen -A arrayvar arrv; compgen -A enabled shop; compgen -A disabled; enable -n shopt; compgen -A disabled; compgen -A binding self-ins; compgen -a; alias zed=1; compgen -a z; compgen -e HOM; compgen -A stopped; compgen -z 2>/dev/null; echo $?
+--- 0
+aa
+a b
+a c
+pre-two-suf
+ab
+ba
+bc
+ba
+1
+2
+2
+2
+2
+while
+shopt
+select
+r1
+r2
+c1
+c2 compgen  
+f_one
+file2
+file1
+dir1
+file1
+file2
+SIGURG
+SIGUSR1
+SIGUSR2
+autocd
+noclobber
+noexec
+noglob
+shopt
+arrv
+shopt
+shopt
+self-insert
+zed
+HOME
+2
+=== complete and compopt definitions
+complete -W 'a b' c1; complete -F fn -o nospace -o default c2; complete -A file -X '*.o' c3; complete -C cmd -P p -S s c4; complete -G '*.c' c5; complete -D -F dflt; complete -E -W e; complete -I -W i; complete -p c1 c2 c3 c4 c5; complete -p -D; complete -p nosuch 2>/dev/null; echo $?; complete | sort; complete -r c1; complete -p c1 2>/dev/null; echo $?; complete -r nosuch 2>/dev/null; echo $?; compopt -o nospace c2; complete -p c2; compopt +o nospace c2; complete -p c2; compopt -o bad c2 2>/dev/null; echo $?; compopt -o nospace 2>/dev/null; echo $?; compopt -o nospace nosuch 2>/dev/null; echo $?; complete -r; complete; complete -W 2>/dev/null; echo $?; complete -z 2>/dev/null; echo $?; complete -W 'a' 2>/dev/null; echo $?
+--- 0
+complete -W 'a b' c1
+complete -o default -o nospace -F fn c2
+complete -f -X '*.o' c3
+complete -P 'p' -S 's' -C 'cmd' c4
+complete -G '*.c' c5
+complete -F dflt -D
+1
+complete -F dflt -D
+complete -G '*.c' c5
+complete -P 'p' -S 's' -C 'cmd' c4
+complete -W 'a b' c1
+complete -W 'e' -E
+complete -W 'i' -I
+complete -f -X '*.o' c3
+complete -o default -o nospace -F fn c2
+1
+1
+complete -o default -o nospace -F fn c2
+complete -o default -F fn c2
+2
+1
+1
+2
+2
+2
+=== read options and errors
+printf 'a:b:c\nd\n' > f; IFS=: read x y < f; echo "$x|$y"; read -d : x < f; echo $x; read -n 2 x < f; echo $x; read -N 5 x < f; echo "$x"; read -a arr < f; declare -p arr; read -u 9 x 2>/dev/null; echo $?; read -t 0 < f; echo $?; read -t -1 2>/dev/null; echo $?; read -t abc 2>/dev/null; echo $?; read -n abc 2>/dev/null; echo $?; read -z 2>/dev/null; echo $?; read 1x < f 2>/dev/null; echo $?; readonly ro=1; read ro < f 2>/dev/null; echo $? $ro; printf 'a\\\nb\\c\n' > g; read x < g; echo $x; read -r x < g; echo "$x"; read -p prompt x < f; echo $x; read < f; echo "[$REPLY]"; printf 'no newline' | { read x; echo $? $x; }; read x y z < /dev/null; echo $? "[$x]"; printf 'a  b  c  \n' | { read x y; echo "[$x][$y]"; }; printf ' a : b : \n' | { IFS=' :' read x y; echo "[$x][$y]"; }; printf 'x\0y\n' | { read -d '' q; echo $q; }; read -t 0.05 x < <(sleep 0.3); echo $?; read -i init x < f; echo $x; read -e x < f; echo $x; read -s x < f; echo $x; read -n 0 x < f; echo "$? [$x]"
+--- 0
+a|b:c
+a
+a:
+a:b:c
+declare -a arr=([0]="a:b:c")
+1
+0
+1
+1
+1
+2
+1
+1 1
+abc
+a\
+a:b:c
+[a:b:c]
+1 no newline
+1 []
+[a][b  c]
+[a][b]
+x
+142
+a:b:c
+a:b:c
+a:b:c
+0 []
+=== mapfile options and errors
+mapfile -t a < <(printf '1\n2\n3\n4\n'); echo ${a[@]}; mapfile -n 2 a < <(printf '1\n2\n3\n'); echo ${#a[@]}; mapfile -s 1 -t a < <(printf '1\n2\n3\n'); echo ${a[@]}; mapfile -O 5 -t a < <(printf 'x\n'); declare -p a; mapfile -d : -t a < <(printf 'p:q:r'); declare -p a; cb() { echo "cb $1 $2"; }; mapfile -C cb -c 2 -t a < <(printf '1\n2\n3\n4\n5\n'); mapfile -t -u 7 a 7< <(echo seven); echo $a; mapfile -n x 2>/dev/null; echo $?; mapfile -O x 2>/dev/null; echo $?; mapfile -c 0 2>/dev/null; echo $?; mapfile -u 99 2>/dev/null; echo $?; mapfile -z 2>/dev/null; echo $?; mapfile 1x < /dev/null 2>/dev/null; echo $?; mapfile < <(echo m); declare -p MAPFILE; readarray -t r < <(echo m); echo $r; readonly -a ro=(1); mapfile ro < /dev/null 2>/dev/null; echo $?; declare -A as; mapfile as < /dev/null 2>/dev/null; echo $?
+--- 0
+1 2 3 4
+2
+2 3
+declare -a a=([0]="2" [1]="3" [5]="x")
+declare -a a=([0]="p" [1]="q" [2]="r")
+cb 1 2
+cb 3 4
+seven
+1
+1
+1
+1
+2
+1
+declare -a MAPFILE=([0]=$'m\n')
+m
+1
+1
+=== let, enable, builtin, and umask
+let; echo $?; let 'x=1+2' 'x*=2'; echo $? $x; let 'x=0'; echo $?; let 1/0 2>/dev/null; echo $?; f() { caller 1; echo $?; caller x 2>/dev/null; echo $?; }; f | sed 's|/.*/||; s/ [^ ]*sh$//'; enable -n echo; enable -n | grep echo; type -t echo; enable echo; enable -p | head -1; enable -s | grep -c -E ' (eval|exec|set|trap)$'; enable nosuch 2>/dev/null; echo $?; enable -z 2>/dev/null; echo $?; builtin nosuch 2>/dev/null; echo $?; builtin; echo $?; builtin echo hi; logout 2>/dev/null; echo $?; times | wc -l | tr -d ' '; umask 022; umask; umask -S; umask u=rwx,g=,o=; umask; umask -p; umask 9 2>/dev/null; echo $?; umask u+z 2>/dev/null; echo $?; suspend 2>/dev/null; echo $?
+--- 0
+1
+0 6
+1
+1
+1
+2
+enable -n echo
+file
+enable .
+4
+1
+2
+1
+0
+hi
+1
+2
+0022
+u=rwx,g=rx,o=rx
+0077
+umask 0077
+1
+1
+1
+=== shift and set options
+set -- a b c d; shift; echo $*; shift 2; echo $*; shift 5; echo $? $*; shift -1 2>/dev/null; echo $?; shift x 2>/dev/null; echo $?; shift 1 2 2>/dev/null; echo $?; set -o | head -2; set +o | head -2; set -o nosuch 2>/dev/null; echo $?; set -Z 2>/dev/null; echo $?; set -eu -o pipefail; echo $-; set +eu +o pipefail; echo ${SHELLOPTS//interactive-comments:/}; set -- -a -b; echo $*; set - x y; echo $*; set -x -; echo $*; set +; echo $?; set -f; echo *; set +f; set -a; v=1; set +a; export -p | grep ' v='; set -k; f() { echo $# $q; }; f a q=1; set +k; set -b; set +b; set -T; set +T; set -B; set +B; echo {a,b}; set -h; set +h; set -P; set +P; set -m; set +m
+--- 1
+b c d
+d
+1 d
+1
+2
+=== shopt queries and changes
+shopt -s nosuch 2>/dev/null; echo $?; shopt extglob; shopt -s extglob; shopt extglob; shopt -q extglob; echo $?; shopt -u extglob; shopt -q extglob; echo $?; shopt -p extglob nullglob; echo $?; shopt -o noglob; shopt -s -o noglob; shopt -o noglob; shopt -po noglob; shopt -u -o noglob; shopt -s -u extglob 2>/dev/null; echo $?; shopt -z 2>/dev/null; echo $?; shopt -s | grep -c .  | sed 's/..*/n/'; shopt -s nullglob dotglob; shopt | grep -E '^(null|dot)glob'; shopt -- nullglob; shopt -qo pipefail; echo $?; shopt -o nosuch 2>/dev/null; echo $?; shopt -q nosuch 2>/dev/null; echo $?
+--- 0
+1
+extglob             	off
+extglob             	on
+0
+1
+shopt -u extglob
+shopt -u nullglob
+1
+noglob              	off
+noglob              	on
+set -o noglob
+1
+2
+n
+dotglob             	on
+nullglob            	on
+nullglob            	on
+1
+1
+1
+=== unset variables, elements, and functions
+unset -v x; unset -f f; unset; echo $?; unset 1x 2>/dev/null; echo $?; a=(1 2 3); unset a[1]; declare -p a; unset 'a[7]'; echo $?; unset 'a[x y]' 2>/dev/null; echo $?; unset 'a[@]'; declare -p a 2>/dev/null; declare -A m=([a]=1 [b]=2); unset 'm[a]'; declare -p m; unset 'm[@]'; declare -p m; readonly r=1; unset r 2>/dev/null; echo $?; f() { :; }; readonly -f f; unset -f f 2>/dev/null; echo $?; unset -vf x 2>/dev/null; echo $?; unset -z 2>/dev/null; echo $?; g() { :; }; unset g; type g 2>/dev/null; echo $?; x=5; f2() { local x=1; unset x; echo ${x-unset}; }; f2; echo $x; h() { local x=2; f3; echo ${x-none}; }; f3() { unset x; echo $x; }; h; declare -n n=x; unset n; echo ${x-gone}; unset -n n; echo $?
+--- 1
+0
+0
+declare -a a=([0]="1" [2]="3")
+0
+=== BASH_SOURCE keeps the given path
+echo 'echo $BASH_SOURCE' > t; . ./t; . t; mkdir d; echo 'echo $BASH_SOURCE' > d/t; . d/t; . ./d/../d/t; cd d; . ../d/t; cd ..; echo '. ./u; echo ${BASH_SOURCE[@]}' > t; echo 'echo ${BASH_SOURCE[@]}' > u; . ./t
+--- 0
+./t
+t
+d/t
+./d/../d/t
+../d/t
+./u ./t
+./t
+=== getopts obeys OPTERR
+f() { getopts a: o "$@" 2>&1 | sed 's/.*: //'; }; OPTERR=1; f -x; f -a; OPTERR=0; f -x; f -a; getopts a: o -x; echo "$? $o ${OPTARG-none}"; OPTIND=1; getopts a: o -a; echo "$? $o ${OPTARG-none}"; unset OPTERR; f -x
+--- 0
+illegal option -- x
+option requires an argument -- a
+0 ? none
+0 ? none
+=== test for a name reference
+declare -n r=x; x=1; y=2; test -R r; echo $?; test -R x; echo $?; [ -R nosuch ]; echo $?; [ ! -R r ]; echo $?; [ -R r -a -v x ]; echo $?; [[ -R r && -v y ]]; echo $?
+--- 0
+0
+1
+1
+1
+0
+0

@@ -111,6 +111,9 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ### Fixed
 
+- Print no `getopts` error when `OPTERR` is 0 in non-POSIX modes, as Bash does.
+- Set `BASH_SOURCE` to the path that the `source` operand gives, as Bash does. The path was always absolute.
+- Accept the `-R` operator in `test` and `[` in non-POSIX modes, as Bash does.
 - In a `for` loop whose variable is a name reference, make the variable refer to each word in turn, as Bash does. The loop assigned the words to the first target.
 - Expand `${!ref}` to the last name in a chain of name references, and report an error for a circular chain, as Bash does.
 - Accept each `printf` flag and a precision with each conversion, such as `%#d` and `%.0c`, as dash and Bash do. The command gave an error.
