@@ -27,7 +27,7 @@
 site_name: CJ's Shell Documentation
 site_description: 'A POSIX-first shell with built-in completions, syntax highlighting, and multiline editing.'
 site_author: 'Caden Finley'
-site_url: 'https://cadenfinley.github.io/cjsh'
+site_url: 'https://cjshell.github.io/cjsh'
 
 docs_dir: src
 site_dir: site
@@ -45,8 +45,8 @@ validation:
   links:
     anchors: warn
 
-repo_name: 'CadenFinley/cjsh'
-repo_url: 'https://github.com/CadenFinley/cjsh'
+repo_name: 'cjshell/cjsh'
+repo_url: 'https://github.com/cjshell/cjsh'
 edit_uri: 'edit/master/docs/src/'
 
 copyright: '© 2026 Caden Finley. Licensed under MIT License.'
@@ -144,14 +144,14 @@ nav:
       - cjshopt: reference/cjshopt.md
       - Compatibility: reference/language-compatibility.md
   - Resources:
-      - Releases: https://github.com/CadenFinley/cjsh/releases
+      - Releases: https://github.com/cjshell/cjsh/releases
       - Changelog: changelog.md
-      - Report an issue: https://github.com/CadenFinley/cjsh/issues
+      - Report an issue: https://github.com/cjshell/cjsh/issues
 
 extra:
   social:
     - icon: fontawesome/brands/github
-      link: https://github.com/CadenFinley/cjsh
+      link: https://github.com/cjshell/cjsh
     - icon: fontawesome/solid/globe
       link: https://cadenfinley.com
     - icon: fontawesome/solid/envelope
