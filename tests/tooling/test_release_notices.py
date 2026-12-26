@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tarfile
@@ -48,6 +49,8 @@ class ReleaseNoticeTests(unittest.TestCase):
         self.directory = Path(self.temporary.name)
         for name in ("LICENSE", "THIRD_PARTY_NOTICES", "README.md"):
             shutil.copyfile(ROOT / name, self.directory / name)
+        (self.directory / "man").mkdir()
+        shutil.copyfile(ROOT / "man/cjsh.1", self.directory / "man/cjsh.1")
         self.binary = self.directory / "cjsh"
         self.binary.write_text("#!/bin/sh\nprintf '%s\\n' \"$CJSH_TEST_TAG\"\n", encoding="utf-8")
         self.binary.chmod(0o755)
@@ -67,6 +70,10 @@ class ReleaseNoticeTests(unittest.TestCase):
             base = "cjsh-v9.8.7-test-target"
             for name in ("LICENSE", "THIRD_PARTY_NOTICES", "README.md"):
                 self.assertEqual(package.extractfile(f"{base}/{name}").read(), (ROOT / name).read_bytes())
+            self.assertEqual(
+                package.extractfile(f"{base}/cjsh.1").read(),
+                (ROOT / "man/cjsh.1").read_bytes(),
+            )
             self.assertEqual(package.getmember(f"{base}/cjsh").mode & 0o777, 0o755)
         notices = (ROOT / "THIRD_PARTY_NOTICES").read_text(encoding="utf-8")
         self.assertIn("Copyright (c) 2021 Daan Leijen", notices)
@@ -133,6 +140,51 @@ class ReleaseNoticeTests(unittest.TestCase):
                 for name in ("LICENSE", "THIRD_PARTY_NOTICES"):
                     installed = stage / "cjsh-test-prefix" / datadir / "licenses/cjsh" / name
                     self.assertEqual(installed.read_bytes(), (ROOT / name).read_bytes())
+
+    def test_cmake_installs_man_page_with_prefix_mandir_and_destdir(self):
+        man_source = ROOT / "man/cjsh.1"
+        self.assertTrue(man_source.is_file(), "Missing man/cjsh.1")
+        build = self.directory / "build-man"
+        for mandir in ("share/man", "custom-man"):
+            with self.subTest(mandir=mandir):
+                configure = subprocess.run(
+                    ["cmake", "-S", str(ROOT), "-B", str(build), "-G", "Ninja",
+                     "-DCJSH_BUILD_TESTS=OFF", "-DBUILD_TESTING=OFF",
+                     f"-DCMAKE_INSTALL_MANDIR={mandir}"],
+                    text=True, capture_output=True, timeout=120,
+                )
+                self.assertEqual(configure.returncode, 0, configure.stdout + configure.stderr)
+                stage = self.directory / "stage-man"
+                env = dict(os.environ, DESTDIR=str(stage))
+                install = subprocess.run(
+                    ["cmake", "--install", str(build), "--prefix", "/cjsh-test-prefix",
+                     "--component", "documentation"],
+                    env=env, text=True, capture_output=True, timeout=30,
+                )
+                self.assertEqual(install.returncode, 0, install.stdout + install.stderr)
+                installed = stage / "cjsh-test-prefix" / mandir / "man1/cjsh.1"
+                self.assertEqual(installed.read_bytes(), man_source.read_bytes())
+
+    def test_man_page_covers_cli_options_and_passes_mandoc_lint(self):
+        man_source = ROOT / "man/cjsh.1"
+        man_text = man_source.read_text(encoding="utf-8")
+        flags_source = (ROOT / "cjsh-core/src/shell/flags.cpp").read_text(encoding="utf-8")
+        table = flags_source.split("static struct option long_options[] = {", 1)[1].split(
+            "{nullptr, 0, nullptr, 0}};", 1
+        )[0]
+        long_options = re.findall(r'\{"([a-z0-9-]+)"', table)
+        self.assertGreater(len(long_options), 20)
+        normalized_man = man_text.replace(r"\-", "-")
+        for option in long_options:
+            self.assertIn(f"--{option}", normalized_man, f"man/cjsh.1 omits --{option}")
+        mandoc = shutil.which("mandoc")
+        if mandoc:
+            lint = subprocess.run(
+                [mandoc, "-T", "lint", "-W", "warning", str(man_source)],
+                text=True, capture_output=True, timeout=30,
+            )
+            self.assertEqual(lint.returncode, 0, lint.stdout + lint.stderr)
+            self.assertEqual(lint.stderr.strip(), "", lint.stderr)
 
 
 if __name__ == "__main__":

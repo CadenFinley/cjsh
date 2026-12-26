@@ -48,6 +48,7 @@ The full suite needs a terminal and more tools. See the [test guide](tests/READM
 The build installs these files:
 
 - `bin/cjsh`
+- `share/man/man1/cjsh.1`
 - `share/licenses/cjsh/LICENSE`
 - `share/licenses/cjsh/THIRD_PARTY_NOTICES`
 

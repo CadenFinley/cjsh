@@ -1,0 +1,447 @@
+.\" cjsh.1
+.\"
+.\" This file is part of cjsh, CJ's Shell
+.\"
+.\" MIT License
+.\"
+.\" Copyright (c) 2026 Caden Finley
+.\"
+.\" Permission is hereby granted, free of charge, to any person obtaining a copy
+.\" of this software and associated documentation files (the "Software"), to deal
+.\" in the Software without restriction, including without limitation the rights
+.\" to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+.\" copies of the Software, and to permit persons to whom the Software is
+.\" furnished to do so, subject to the following conditions:
+.\"
+.\" The above copyright notice and this permission notice shall be included in all
+.\" copies or substantial portions of the Software.
+.\"
+.\" THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+.\" IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+.\" FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+.\" AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+.\" LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+.\" OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+.\" SOFTWARE.
+.\"
+.TH CJSH 1 "2026-12-26" "cjsh" "User Commands"
+.SH NAME
+cjsh \- POSIX-compatible command interpreter with interactive editing
+.SH SYNOPSIS
+.B cjsh
+.RI [ options ]
+.RI [ script_file
+.RI [ argument ...]]
+.br
+.B cjsh
+.RI [ options ]
+.B \-c
+.I command_string
+.RI [ command_name
+.RI [ argument ...]]
+.br
+.B cjsh
+.RI [ options ]
+.B \-s
+.RI [ argument ...]
+.SH DESCRIPTION
+.B cjsh
+is a POSIX-compatible shell that combines standard scripting with an interactive
+line editor.
+It executes commands read from the standard input, from a file, or from the
+.B \-c
+option argument.
+.PP
+In interactive sessions,
+.B cjsh
+provides syntax highlighting, tab completion, inline hints, fuzzy history
+search, abbreviations, hooks, and configurable prompts.
+When invoked as
+.BR sh ,
+.B cjsh
+selects POSIX.1-2024 mode.
+When invoked as
+.BR bash ,
+.B cjsh
+selects experimental Bash compatibility mode.
+.SH OPTIONS
+Short shell options use
+.B \-
+to enable an option and
+.B +
+to disable it.
+A lone
+.B \-\-
+or
+.B \-
+ends option processing.
+.SS General Options
+.TP
+.B \-\-help
+Print usage information and exit.
+.TP
+.B \-\-version
+Print version information and exit.
+.TP
+.BR \-l ", " \-\-login
+Start as a login shell.
+Load
+.I ~/.cjprofile
+at startup and
+.I ~/.cjlogout
+on exit.
+.TP
+.BR \-i ", " \-\-interactive
+Force interactive mode.
+.TP
+.BR \-c ", " \-\-command " \fIcommand\fR"
+Read commands from
+.I command
+and exit.
+This option disables history expansion.
+Remaining operands set
+.B $0
+and positional parameters.
+.TP
+.B \-s
+Read commands from standard input.
+Remaining operands become positional parameters instead of a script path.
+.TP
+.BR \-n ", " \-\-no\-exec
+Parse commands and check syntax without executing them.
+Skip startup files.
+Interactive sessions ignore this option with a warning.
+.TP
+.B \-\-no\-config
+Skip all automatic startup and logout files.
+.TP
+.BI \-\-config\-dir " dir"
+Read native startup and logout files from
+.IR dir .
+This option overrides
+.BR CJSH_CONFIG_HOME .
+.TP
+.B \-\-no\-system\-paths
+Do not read system
+.B PATH
+entries from
+.I /etc/paths
+and
+.IR /etc/paths.d .
+.TP
+.BI \-\-dialect " name"
+Select the shell dialect.
+Accepted values are
+.BR cjsh ,
+.B posix
+(alias
+.BR sh ),
+and
+.B bash
+(experimental).
+.TP
+.B \-\-posix
+Select strict POSIX.1-2024 mode.
+.TP
+.BR \-o " \fIoption\fR, " +o " \fIoption\fR"
+Enable or disable the named shell option.
+Without an argument, print the current option settings.
+.TP
+.BR \-O " \fIoption\fR, " +O " \fIoption\fR"
+Enable or disable the named
+.B shopt
+option.
+Without an argument, print the current
+.B shopt
+settings.
+Not available in POSIX mode.
+.TP
+.BR \-abBCEefhHmnuvx ", " +abBCEefhHmnuvx
+Enable or disable standard single-letter shell options such as
+.B \-e
+(errexit),
+.B \-u
+(nounset),
+.B \-x
+(xtrace),
+.B \-v
+(verbose),
+.B \-C
+(noclobber),
+.B \-m
+(monitor), and
+.B \-h
+(hashall).
+.SS Feature Control Options
+.TP
+.B \-\-minimal
+Disable interactive extras: colors, completions, completion learning, syntax
+highlighting, smart cd, rc sourcing, title line, history expansion, status
+line, multiline line numbers, startup time banner, error suggestions, prompt
+variables, and special handlers.
+.TP
+.B \-\-no\-prompt\-vars
+Ignore
+.B PS1
+and
+.B PS2
+and use fixed prompts.
+.TP
+.B \-\-no\-colors
+Disable color output.
+.TP
+.BR \-N ", " \-\-no\-source
+Do not source
+.IR ~/.cjshrc .
+.TP
+.B \-\-no\-completions
+Disable tab completion.
+.TP
+.B \-\-no\-completion\-learning
+Disable on-demand completion learning from manual pages.
+.TP
+.B \-\-no\-smart\-cd
+Disable interactive directory suggestions for
+.BR cd .
+.TP
+.B \-\-script\-extension\-interpreter
+Enable interpreter selection based on script file extensions.
+.TP
+.B \-\-no\-script\-extension\-interpreter
+Disable interpreter selection based on script file extensions.
+.TP
+.BR \-S ", " \-\-no\-syntax\-highlighting
+Disable command-line syntax highlighting.
+.TP
+.B \-\-no\-error\-suggestions
+Disable error suggestions.
+.TP
+.B \-\-no\-agent
+Disable interactive agent assistance.
+.TP
+.B \-\-no\-history\-expansion
+Disable
+.B !
+history expansion.
+.TP
+.B \-\-no\-history
+Disable history recording and history expansion.
+.TP
+.BR \-W ", " \-\-no\-sh\-warning
+Suppress the startup warning when invoked as
+.BR sh .
+.SS Output Options
+.TP
+.BR \-L ", " \-\-no\-titleline
+Hide the startup title line.
+.TP
+.BR \-U ", " \-\-show\-startup\-time
+Show shell startup time.
+.SS Security Options
+.TP
+.B \-\-secure
+Start in secure mode.
+Skip
+.IR ~/.cjshenv ,
+.IR ~/.cjprofile ,
+.IR ~/.cjshrc ,
+and
+.IR ~/.cjlogout .
+Disable history, history expansion, completion learning, the cache directory,
+smart cd, special handlers, and extension-based script interpreters.
+Ignore
+.BR PROMPT_COMMAND ,
+.BR CJSH_MAN_PATH ,
+.BR CJSH_ERROR_LOG ,
+and inherited
+.BR SHELLOPTS .
+This mode is not a sandbox.
+.SH DIALECTS
+.TP
+.B cjsh
+Default native mode.
+Supports POSIX scripting plus interactive extensions,
+.BR cjshopt ,
+abbreviations, and hooks.
+.TP
+.B posix
+Strict POSIX.1-2024 mode.
+Disable non-POSIX extensions and Bash-only options.
+.TP
+.B bash
+Experimental Bash compatibility mode.
+.SH INTERACTIVE FEATURES
+Run
+.B help
+inside
+.B cjsh
+to list built-in commands, or run
+.B help
+.I builtin
+for usage details.
+Run
+.B cjshopt \-\-help
+to inspect and toggle interactive editor features at runtime.
+.PP
+Default interactive bindings use Emacs-style keys:
+.B Tab
+completes words,
+.B Ctrl+R
+opens fuzzy history search,
+.B Alt+P
+opens the command palette, and
+.B F1
+shows the key-binding summary.
+Use
+.B cjshopt keybind profile set vi
+for modal Vi editing.
+.SH FILES
+Each native configuration file also has an alternate location under
+.I ~/.config/cjsh/
+(or
+.IR $XDG_CONFIG_HOME/cjsh/ ).
+.TP
+.I ~/.cjshenv
+Sourced on every shell startup before login and interactive setup.
+.TP
+.I ~/.cjprofile
+Sourced by login shells before interactive setup.
+.TP
+.I ~/.cjshrc
+Sourced by interactive shells unless
+.B \-\-no\-source
+or
+.B \-\-no\-config
+is set.
+.TP
+.I ~/.cjlogout
+Sourced when a login shell exits.
+.TP
+.I ~/.cache/cjsh/history.txt
+Default command history file (or
+.IR $XDG_CACHE_HOME/cjsh/history.txt ).
+.TP
+.IR /etc/paths ", " /etc/paths.d
+System path entries loaded on startup unless
+.B \-\-no\-system\-paths
+is set.
+.SH ENVIRONMENT
+.TP
+.B CJSH_ENV
+Override the path of the startup environment file.
+.TP
+.B CJSH_CONFIG_HOME
+Override the directory for native startup and logout files when
+.B \-\-config\-dir
+is absent.
+.TP
+.B CJSH_HISTORY_FILE
+Override the command history file path.
+Takes precedence over
+.BR HISTFILE .
+.TP
+.B CJSH_ERROR_LOG
+Write shell error diagnostics to this log path when set.
+Ignored in secure mode.
+.TP
+.B CJSH_MAN_PATH
+Additional manual-page search path for completion learning.
+Ignored in secure mode.
+.TP
+.B CJSH_VERSION
+Current
+.B cjsh
+version string.
+.TP
+.BR XDG_CONFIG_HOME ", " XDG_CACHE_HOME
+Base directories for alternate configuration files and cache files when set to
+absolute paths.
+.TP
+.BR HISTFILE ", " HISTSIZE ", " HISTFILESIZE ", " HISTCONTROL ", " HISTIGNORE
+Control history file location, entry limits, deduplication, and ignored
+patterns.
+.TP
+.B SHELLOPTS
+Colon-separated list of enabled shell options inherited from the environment in
+native and Bash modes when not in secure mode.
+.TP
+.BR PS1 ", " PS2 ", " PS3 ", " PS4 ", " RPS1 ", " PROMPT_COMMAND ", " PROMPT_EOL_MARK
+Prompt templates, pre-prompt command, and partial-line marker.
+.TP
+.BR PATH ", " HOME ", " EDITOR ", " FCEDIT
+Standard command lookup path, home directory, and editor variables used by
+.BR fc .
+.SH EXIT STATUS
+.B cjsh
+returns the exit status of the last executed command.
+If no command runs, it returns
+.BR 0 .
+.TP
+.B 0
+Successful execution.
+.TP
+.B 1\-125
+Command failure, builtin error, or startup option error.
+In POSIX and Bash dialects, syntax errors and invalid startup options return
+.BR 2 .
+.TP
+.B 126
+Command found but not executable.
+.TP
+.B 127
+Command not found.
+.TP
+.BI 128+ N
+Command terminated by signal
+.IR N .
+.SH EXAMPLES
+Start an interactive shell:
+.PP
+.RS
+.nf
+cjsh
+.fi
+.RE
+.PP
+Run a script with arguments:
+.PP
+.RS
+.nf
+cjsh script.sh arg1 arg2
+.fi
+.RE
+.PP
+Execute a single command string:
+.PP
+.RS
+.nf
+cjsh \-c 'echo hello'
+.fi
+.RE
+.PP
+Start a strict POSIX shell without startup files:
+.PP
+.RS
+.nf
+cjsh \-\-posix \-\-no\-config
+.fi
+.RE
+.PP
+Start in minimal or secure mode:
+.PP
+.RS
+.nf
+cjsh \-\-minimal
+cjsh \-\-secure
+.fi
+.RE
+.SH SEE ALSO
+.BR sh (1)
+.PP
+Online documentation:
+.I https://cjshell.github.io/cjsh/
+.PP
+Source repository:
+.I https://github.com/cjshell/cjsh
+.SH AUTHORS
+Caden Finley and contributors.
