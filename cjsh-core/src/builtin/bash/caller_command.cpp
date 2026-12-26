@@ -49,10 +49,6 @@ int caller_command(const std::vector<std::string>& args, Shell* shell) {
         ++arg_index;
     }
 
-    if (shell == nullptr || shell->get_interpreter() == nullptr) {
-        return 1;
-    }
-
     const auto& stack = shell->get_interpreter()->get_call_stack();
     if (stack.empty()) {
         return 1;

@@ -240,10 +240,6 @@ int set_command(const std::vector<std::string>& args, Shell* shell) {
                    "  --errexit-severity=LEVEL  Set errexit sensitivity level"})) {
         return 0;
     }
-    if (shell == nullptr) {
-        print_error({ErrorType::FATAL_ERROR, "set", "shell not initialized properly", {}});
-        return 1;
-    }
 
     if (args.size() == 1) {
         auto& manager = shell->get_interpreter()->get_variable_manager();
@@ -436,10 +432,6 @@ int shift_command(const std::vector<std::string>& args, Shell* shell) {
     if (builtin_handle_help(args, {"Usage: shift [--] [N]",
                                    "Discard the first N positional parameters (default 1)."})) {
         return 0;
-    }
-    if (shell == nullptr) {
-        print_error({ErrorType::FATAL_ERROR, "shift", "shell not initialized properly", {}});
-        return 1;
     }
 
     const size_t first = (args.size() > 1 && args[1] == "--") ? 2 : 1;

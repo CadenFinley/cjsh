@@ -230,12 +230,6 @@ int mapfile_command(const std::vector<std::string>& args, Shell* shell) {
         return 1;
     }
 
-    if (shell == nullptr || shell->get_interpreter() == nullptr) {
-        print_error(
-            {ErrorType::RUNTIME_ERROR, command_name, "shell interpreter not available", {}});
-        return 1;
-    }
-
     auto& variables = shell->get_interpreter()->get_variable_manager();
     if (!readonly_manager_can_assign(target_name, command_name) ||
         !variables.writable(target_name, command_name.c_str())) {

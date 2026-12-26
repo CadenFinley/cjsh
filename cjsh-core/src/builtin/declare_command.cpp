@@ -572,12 +572,6 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
         return 0;
     }
 
-    if (shell == nullptr || shell->get_interpreter() == nullptr) {
-        print_error(
-            {ErrorType::RUNTIME_ERROR, command_name, "shell interpreter not available", {}});
-        return 1;
-    }
-
     const bool without_filter = std::all_of(args.begin() + 1, args.end(),
                                             [](const std::string& arg) { return arg == "-g"; });
     if (without_filter && command_name != "local" && config::is_bash_mode()) {

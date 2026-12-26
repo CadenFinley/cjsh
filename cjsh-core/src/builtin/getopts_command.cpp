@@ -111,10 +111,6 @@ int getopts_parse(const std::vector<std::string>& args, Shell* shell) {
                              "With no ARG values, uses the shell's positional parameters."})) {
         return 0;
     }
-    if (!shell) {
-        print_error({ErrorType::FATAL_ERROR, "getopts", "shell not initialized properly", {}});
-        return 1;
-    }
 
     if (args.size() < 3) {
         print_error({ErrorType::INVALID_ARGUMENT,

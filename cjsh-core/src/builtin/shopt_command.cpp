@@ -50,9 +50,6 @@ int shopt_command(const std::vector<std::string>& args, Shell* shell) {
              "  -p  print reusable shopt commands", "  -o  operate on set -o option names"})) {
         return 0;
     }
-    if (!shell) {
-        return 1;
-    }
     bool reusable = false, quiet = false, set_options = false;
     std::optional<bool> change;
     size_t first = 1;
