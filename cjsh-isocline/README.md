@@ -39,6 +39,8 @@ the revision record for this fork.
 
 ## Maintenance
 
+- Develop the editor here. The [standalone library](https://github.com/cjshell/isocline)
+  publishes the same source under the matching cjsh release tag.
 - Treat this as maintained project code: changes need review and tests under
   `tests/isocline/` or the relevant interactive shell suite.
 - Review applicable upstream fixes rather than replacing this directory with an
