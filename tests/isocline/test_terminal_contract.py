@@ -30,6 +30,7 @@
 import contextlib
 import os
 from pathlib import Path
+import select
 import signal
 import subprocess
 import sys
@@ -38,6 +39,7 @@ import termios
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "core"))
+from pty_support import read_pty_chunk
 from test_idle_hook_interactive import IdleHookSession, normalize_terminal_output
 
 
@@ -104,8 +106,12 @@ class TerminalContractTests(unittest.TestCase):
             session = self.open_session("styles", "16color")
             for index, color in enumerate(colors):
                 query = b"\x1b]4;%d;?\x1b\\" % index
+                # The sleeps of session.pump use most of the 40 ms that a reply can take.
                 while query not in session.output and b"STYLES:" not in session.output:
-                    session.pump(0.001)
+                    self.assertTrue(select.select([session.fd], [], [], 10)[0])
+                    chunk = read_pty_chunk(session.fd)
+                    self.assertIsNotNone(chunk, bytes(session.output))
+                    session.output.extend(chunk)
                 if b"STYLES:" in session.output:
                     break
                 with contextlib.suppress(OSError):  # a late reply has no reader
@@ -117,7 +123,7 @@ class TerminalContractTests(unittest.TestCase):
         for bad in (b"12/34", b"12/34/56/78", b"1/2/34567", b"12/34/"):
             with self.subTest(bad=bad):
                 self.assertEqual(rgb_line([bad]), (1, b"\x1b[34m\x1b[43mrgb"))
-        # A reply must come in 40 ms, so a slow machine can need more than one attempt.
+        # A slow machine can need more than one attempt to send each reply in time.
         colors = [b"00/00/00", b"12/34/56", b"6500/4300/2100", *[b"00/00/00"] * 13]
         self.assertIn((16, b"\x1b[31m\x1b[42mrgb"), (rgb_line(colors) for _ in range(20)))
 

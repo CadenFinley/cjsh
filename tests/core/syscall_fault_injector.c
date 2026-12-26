@@ -32,6 +32,7 @@
 // script runs "umask 0123", which does not change the mask here. The first fault makes the file
 // CJSH_TEST_FAULT_MARK, so that a test knows that the fault happened.
 #define _DARWIN_C_SOURCE
+#define _GNU_SOURCE
 
 #include <errno.h>
 #include <fcntl.h>
@@ -158,12 +159,18 @@ static char* injected_getcwd(char* path, size_t size) {
     return must_fail("getcwd") ? NULL : getcwd(path, size);
 }
 
-#define INTERPOSE(function)                                                   \
-    __attribute__((used)) static struct {                                     \
-        const void* replacement;                                              \
-        const void* original;                                                 \
-    } interpose_##function __attribute__((section("__DATA,__interpose"))) = { \
-        (const void*)&injected_##function, (const void*)&function};
+#if defined(__APPLE__)
+#define INTERPOSE_SECTION __attribute__((section("__DATA,__interpose")))
+#else
+#define INTERPOSE_SECTION
+#endif
+
+#define INTERPOSE(function)                                                        \
+    __attribute__((used)) static struct {                                          \
+        const void* replacement;                                                   \
+        const void* original;                                                      \
+    } interpose_##function INTERPOSE_SECTION = {(const void*)&injected_##function, \
+                                                (const void*)&function};
 
 #define FAULT(type, function, parameters, arguments)           \
     static type injected_##function parameters {               \

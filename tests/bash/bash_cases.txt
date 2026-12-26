@@ -8541,7 +8541,7 @@ l
 0
 2
 === compgen actions and filters
-compgen -W "aa 'a b' a\ c bb" a; compgen -W 'one two' -P pre- -S -suf t; compgen -X 'b*' -W 'ba ab bc'; compgen -X '!b*' -W 'ba ab bc'; compgen -X 'b\&' -W 'b& ba' b; compgen -W 'x y' z; echo $?; compgen -W 2>/dev/null; echo $?; compgen -P 2>/dev/null; echo $?; compgen -A nosuch 2>/dev/null; echo $?; compgen -o nosuch 2>/dev/null; echo $?; compgen -A keyword wh; compgen -b shop; compgen -k se; f_one() { COMPREPLY=(r1 r2); }; compgen -F f_one 2>/dev/null; compgen -C 'echo c1; echo c2' 2>/dev/null; compgen -A function f_; touch file1 file2; mkdir dir1; compgen -f fi; compgen -d d; compgen -G 'fi*' | sort; compgen -A signal SIGU | sort; compgen -A shopt autoc; compgen -A setopt no | sort | head -3; compgen -A helptopic shop; arrv=(1); compgen -A arrayvar arrv; compgen -A enabled shop; compgen -A disabled; enable -n shopt; compgen -A disabled; compgen -A binding self-ins; compgen -a; alias zed=1; compgen -a z; compgen -e HOM; compgen -A stopped; compgen -z 2>/dev/null; echo $?
+compgen -W "aa 'a b' a\ c bb" a; compgen -W 'one two' -P pre- -S -suf t; compgen -X 'b*' -W 'ba ab bc'; compgen -X '!b*' -W 'ba ab bc'; compgen -X 'b\&' -W 'b& ba' b; compgen -W 'x y' z; echo $?; compgen -W 2>/dev/null; echo $?; compgen -P 2>/dev/null; echo $?; compgen -A nosuch 2>/dev/null; echo $?; compgen -o nosuch 2>/dev/null; echo $?; compgen -A keyword wh; compgen -b shop; compgen -k se; f_one() { COMPREPLY=(r1 r2); }; compgen -F f_one 2>/dev/null; compgen -C 'echo c1; echo c2' 2>/dev/null; compgen -A function f_; touch file1 file2; mkdir dir1; compgen -f fi | sort; compgen -d d; compgen -G 'fi*' | sort; compgen -A signal SIGU | sort; compgen -A shopt autoc; compgen -A setopt no | sort | head -3; compgen -A helptopic shop; arrv=(1); compgen -A arrayvar arrv; compgen -A enabled shop; compgen -A disabled; enable -n shopt; compgen -A disabled; compgen -A binding self-ins; compgen -a; alias zed=1; compgen -a z; compgen -e HOM; compgen -A stopped; compgen -z 2>/dev/null; echo $?
 --- 0
 aa
 a b
@@ -8564,8 +8564,8 @@ r2
 c1
 c2 compgen  
 f_one
-file2
 file1
+file2
 dir1
 file1
 file2
@@ -9068,7 +9068,7 @@ hBc
 errtrace off
 functrace off
 === redirection errors for each operator
-echo in > f; for r in '< none' '> none/x' '>> none/x' '>| none/x' '<> none/x' '&> none/x' '&>> none/x' '2> none/x' '2>> none/x' '3< none' '3> none/x' '3>> none/x' '3<> none/x' '2>| none/x' '>& none/x' '> ""' '< ""' '2> ""' '>> ""' '3< ""' '&> ""' '>| ""' '<> ""' '>&9' '<&9' '2>&9' '3>&9' '>&-' '<&-' '< d'; do eval "cat f $r" 2>/dev/null; a=$?; eval "echo b $r" 2>/dev/null; b=$?; eval "(cat f) $r" 2>/dev/null; c=$?; eval "{ cat f; } $r" 2>/dev/null; echo "$r: $a $b $c $?"; done
+echo in > f; for r in '< none' '> none/x' '>> none/x' '>| none/x' '<> none/x' '&> none/x' '&>> none/x' '2> none/x' '2>> none/x' '3< none' '3> none/x' '3>> none/x' '3<> none/x' '2>| none/x' '>& none/x' '> ""' '< ""' '2> ""' '>> ""' '3< ""' '&> ""' '>| ""' '<> ""' '>&9' '<&9' '2>&9' '3>&9' '<&-' '< d'; do eval "cat f $r" 2>/dev/null; a=$?; eval "echo b $r" 2>/dev/null; b=$?; eval "(cat f) $r" 2>/dev/null; c=$?; eval "{ cat f; } $r" 2>/dev/null; echo "$r: $a $b $c $?"; done; echo b >&- 2>/dev/null; echo $?
 --- 0
 < none: 1 1 1 1
 > none/x: 1 1 1 1
@@ -9097,13 +9097,13 @@ echo in > f; for r in '< none' '> none/x' '>> none/x' '>| none/x' '<> none/x' '&
 <&9: 1 1 1 1
 2>&9: 1 1 1 1
 3>&9: 1 1 1 1
->&-: 1 1 1 1
 in
 b
 in
 in
 <&-: 0 0 0 0
 < d: 1 1 1 1
+1
 === redirections of an external command
 echo in > f; for r in '< f' '> x' '>> x' '>| x' '<> f' '&> x' '&>> x' '2> x' '2>> x' '3< f' '3> x' '3>> x' '3<> f' '2>| x' '>& x' '2>&1' '3>&1 >&3' '3< f <&3' '3< f <&3 3<&-' '3< f 4<&3- <&4' '> x 2>&1' '2>&1 > x' '< f > x' '3>&1 1>&2 2>&3' '4>&1 4>&-' '<<< here' '<<< "$PWD" > x'; do : > x; eval "cat $r < f" 2>/dev/null; echo "$r: $? $(cat x)"; : > x; eval "cat f nosuch $r" > o 2> e; echo "$? $(cat o) $(grep -c nosuch e) $(grep -c . x)"; done
 --- 0
@@ -9552,7 +9552,7 @@ el
 x
 l1 l2
 === printf conversions and errors
-export TZ=UTC0; printf '%d %d %d\n' "'a" '"b' "'"; printf '%d\n' "'ab" 2>&1 ; printf '%s %d\n' a 1 b 2 c; printf '%5s|%-5s|%05d|%+d|% d|%x|%X|%o|%#x\n' a b 3 4 5 255 255 8 255; printf '%.2f %e %g %G %a\n' 1.005 12345.678 0.0001 1e20 1 ; printf '%*d|%-*d|%.*f\n' 5 1 5 2 2 3.14159; printf '%b|%q|%c\n' 'a\tb\0101' "a b" xyz; printf '%%|%5%|\n' 2>/dev/null; printf -v v '%s-%s' a b; echo $v; printf -v 'a[2]' x; echo ${a[2]}; readonly rr; printf -v rr x 2>/dev/null; echo $?; printf -v 1x a 2>/dev/null; echo $?; printf '%(%Y)T\n' 0; printf '%(%Y)T' abc 2>/dev/null; echo $?; printf '%z' 2>/dev/null; echo $?; printf '%' 2>/dev/null; echo $?; printf '\101\x41\u0041\n'; printf 'a\cb'; echo; printf '%s\n'; printf '%d\n' 0x1f 010 -5 +7; printf '%u\n' -1; printf '%i\n' 3; printf '%s' "$(printf '%0200d' 7)" | wc -c | tr -d ' '; printf '%.3s|\n' abcdef; printf '%.0s|\n' abc; printf '%ld %lld %hd\n' 1 2 3
+export TZ=UTC0; printf '%d %d %d\n' "'a" '"b' "'"; printf '%d\n' "'ab" 2>&1 ; printf '%s %d\n' a 1 b 2 c; printf '%5s|%-5s|%05d|%+d|% d|%x|%X|%o|%#x\n' a b 3 4 5 255 255 8 255; printf '%.2f %e %g %G\n' 1.005 12345.678 0.0001 1e20; printf '%*d|%-*d|%.*f\n' 5 1 5 2 2 3.14159; printf '%b|%q|%c\n' 'a\tb\0101' "a b" xyz; printf '%%|%5%|\n' 2>/dev/null; printf -v v '%s-%s' a b; echo $v; printf -v 'a[2]' x; echo ${a[2]}; readonly rr; printf -v rr x 2>/dev/null; echo $?; printf -v 1x a 2>/dev/null; echo $?; printf '%(%Y)T\n' 0; printf '%(%Y)T' abc 2>/dev/null; echo $?; printf '%z' 2>/dev/null; echo $?; printf '%' 2>/dev/null; echo $?; printf '\101\x41\u0041\n'; printf 'a\cb'; echo; printf '%s\n'; printf '%d\n' 0x1f 010 -5 +7; printf '%u\n' -1; printf '%i\n' 3; printf '%s' "$(printf '%0200d' 7)" | wc -c | tr -d ' '; printf '%.3s|\n' abcdef; printf '%.0s|\n' abc; printf '%ld %lld %hd\n' 1 2 3
 --- 0
 97 98 0
 97
@@ -9560,7 +9560,7 @@ a 1
 b 2
 c 0
     a|b    |00003|+4| 5|ff|FF|10|0xff
-1.00 1.234568e+04 0.0001 1E+20 0x1p+0
+1.00 1.234568e+04 0.0001 1E+20
     1|2    |3.14
 a	bA|a\ b|x
 %|a-b

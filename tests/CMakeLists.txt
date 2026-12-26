@@ -159,9 +159,8 @@ if(UNIX)
         "${CMAKE_CURRENT_SOURCE_DIR}/core/fg_terminal_race_injector.c"
     )
     set_target_properties(fg_terminal_race_injector PROPERTIES PREFIX "")
-endif()
-if(APPLE)
-    # The libraries of Linux use other names for some of the functions that this injector replaces.
+    # Only the macOS test uses this injector. The libraries of Linux use other names for some of the
+    # functions that it replaces. Linux builds it for the linter.
     add_library(syscall_fault_injector SHARED "${CMAKE_CURRENT_SOURCE_DIR}/core/syscall_fault_injector.c")
     set_target_properties(syscall_fault_injector PROPERTIES PREFIX "")
 endif()
@@ -580,7 +579,7 @@ if(Python3_Interpreter_FOUND)
         )
     endif()
 
-    if(TARGET syscall_fault_injector)
+    if(APPLE AND TARGET syscall_fault_injector)
         cjsh_add_test(
             NAME syscall_fault_tests
             COMMAND
