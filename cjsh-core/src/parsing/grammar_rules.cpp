@@ -56,6 +56,7 @@ static GrammarRules enable_native_extensions(GrammarRules rules) {
     rules.auto_background = rules.dialect != config::ShellDialect::Bash;
     rules.bash_parameter_operators = true;
     rules.reject_special_builtin_function = false;
+    rules.reject_local_options = false;
     return rules;
 }
 

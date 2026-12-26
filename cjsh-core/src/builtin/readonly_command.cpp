@@ -363,29 +363,32 @@ int readonly_command(const std::vector<std::string>& args) {
                 if (!ok) {
                     return 1;
                 }
-            } else if (!cjsh_env::set_shell_variable_value(target_name, value)) {
+            } else if (!cjsh_env::set_shell_or_local_variable_value(shell.get(), target_name,
+                                                                    value)) {
                 print_error(
                     {ErrorType::FATAL_ERROR, "readonly", "shell not initialized properly", {}});
                 return 1;
             }
 
-            readonly_manager_set(target_name);
+            auto& variables = shell->get_interpreter()->get_variable_manager();
+            variables.mark_readonly(variables.write_target_name(target_name));
         } else {
             if (!cjsh_env::is_valid_env_name(target_name)) {
                 print_error(
                     {ErrorType::INVALID_ARGUMENT, "readonly", "invalid name: " + operand.name, {}});
                 return 1;
             }
-            if (!shell) {
+            if (!shell || !shell->get_interpreter()) {
                 print_error(
                     {ErrorType::FATAL_ERROR, "readonly", "shell not initialized properly", {}});
                 return 1;
             }
-            if (!config::is_posix_mode() && shell->get_interpreter() != nullptr) {
-                shell->get_interpreter()->get_variable_manager().declare_global_unset(target_name);
+            auto& variables = shell->get_interpreter()->get_variable_manager();
+            if (!config::is_posix_mode() && !variables.is_local_variable(target_name)) {
+                variables.declare_global_unset(target_name);
             }
             // As in Bash, -a and -A do not change a variable without a value.
-            readonly_manager_set(target_name);
+            variables.mark_readonly(variables.write_target_name(target_name));
         }
     }
 
