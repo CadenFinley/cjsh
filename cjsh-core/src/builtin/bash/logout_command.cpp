@@ -1,5 +1,5 @@
 /*
-  bash_compat_commands.h
+  logout_command.cpp
 
   This file is part of cjsh, CJ's Shell
 
@@ -26,19 +26,22 @@
   SOFTWARE.
 */
 
-#ifndef CJSH_CORE_SRC_BUILTIN_BASH_COMPAT_COMMANDS_H
-#define CJSH_CORE_SRC_BUILTIN_BASH_COMPAT_COMMANDS_H
-
 #include <string>
 #include <vector>
 
-class Built_ins;
-class Shell;
+#include "bash_commands.h"
+#include "builtin_help.h"
+#include "error_out.h"
+#include "exit_command.h"
+#include "shell_env.h"
 
-int let_command(const std::vector<std::string>& args, Shell* shell);
-int mapfile_command(const std::vector<std::string>& args, Shell* shell);
-int caller_command(const std::vector<std::string>& args, Shell* shell);
-int logout_command(const std::vector<std::string>& args);
-int enable_command(const std::vector<std::string>& args, Built_ins* builtins);
-
-#endif  // CJSH_CORE_SRC_BUILTIN_BASH_COMPAT_COMMANDS_H
+int logout_command(const std::vector<std::string>& args) {
+    if (builtin_handle_help(args, {"Usage: logout [N]", "Exit a login shell."})) {
+        return 0;
+    }
+    if (!config::login_mode) {
+        print_error({ErrorType::INVALID_ARGUMENT, "logout", "not login shell: use `exit'", {}});
+        return 1;
+    }
+    return exit_command(args);
+}
