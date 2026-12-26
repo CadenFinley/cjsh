@@ -176,8 +176,13 @@ def run_case(sh_label, argv, case, idx, spec, tmp_root, home, path_env):
         'LC_ALL': os.environ.get('LOCALE', 'en_US.UTF-8'), 'REPO_ROOT': os.environ['OILS_ROOT'],
     }
     code = case['code']
-    if spec == 'background' and case['line'] in (85, 261):
-        # Keep the completion order predictable when the runner schedules jobs late.
+    # These two cases expect an order from the sleeps of concurrent jobs. A loaded runner
+    # starts a job late, so each sleep is longer here. The expected output is the same.
+    if spec == 'background' and case['line'] == 85:
+        # The three jobs end 1 s apart. With sleeps of 0.3, 0.2, and 0.1 s, the job with the
+        # sleep of 0.2 s ended last in a coverage run on macOS.
+        code = code.replace('sleep 0.0$i', 'sleep $i')
+    if spec == 'background' and case['line'] == 261:
         code = code.replace('sleep 0.0', 'sleep 0.')
     expected_stdout = case.get('stdout')
     expected_status = case.get('status', 0)
