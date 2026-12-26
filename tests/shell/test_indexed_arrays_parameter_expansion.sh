@@ -265,6 +265,39 @@ LC_ALL="${utf8_locale:-C.UTF-8}" expect_output "substring counts characters and 
     'x=αβγδε; n=1; printf "%s|%s" "${x:n:2}" "${x:1:-1}"' \
     'βγ|βγδ'
 
+# A subscript is an arithmetic expression. A variable in it is evaluated as $(( )) does.
+expect_output "an octal subscript variable selects an octal index" \
+    'i=010; a[i]=x; echo ${!a[@]}; b=(0 1 2 3 4 5 6 7 8 9); echo "${b[i]}"' \
+    "8
+8"
+
+expect_output "a subscript variable that holds an expression is evaluated" \
+    'x=1+2; a=(a b c d); echo "${a[x]}"; a[x]=Z; echo "${a[@]}"; y=2*1+1; unset "a[y]"; echo "${a[@]}"; k=0x1; echo "${a[k]}"' \
+    "d
+a b c Z
+a b c
+b"
+
+expect_output "set -u checks names in a subscript" \
+    '(set -u; a=(1); : "${a[zz]}"; echo after) 2>/dev/null || echo read; (set -u; a[zz]=1; echo after) 2>/dev/null || echo write; (set -u; a=(1); unset "a[zz]"; echo after) 2>/dev/null || echo unset' \
+    "read
+write
+unset"
+
+expect_output "an arithmetic error in a subscript is reported" \
+    'a=(a b); echo "${a[1/0]}"' \
+    "cjsh: line 1: runtime error: Division by zero"
+
+TOTAL=$((TOTAL + 1))
+output=$("$CJSH_PATH" --dialect=bash -c 'a=(a b); echo "${a[1/0]}"; echo after' 2>/dev/null)
+status=$?
+if [ -z "$output" ] && [ "$status" -eq 1 ]; then
+    pass "an arithmetic error in a subscript stops a bash dialect script"
+else
+    fail "an arithmetic error in a subscript stops a bash dialect script" \
+        "status $status, output: [$output]"
+fi
+
 printf "\nIndexed parameter expansion summary: %d passed, %d failed, %d total\n" \
     "$PASSED" "$FAILED" "$TOTAL"
 

@@ -2182,10 +2182,8 @@ std::optional<long long> VariableManager::evaluate_array_index_expression(
     if (is_valid_identifier(trimmed)) {
         const std::string var_name(trimmed);
         const auto lookup = find_plain_scalar_ptr(var_name);
-        if (lookup.resolved) {
-            if (lookup.value == nullptr || lookup.value->empty()) {
-                return 0;
-            }
+        // The evaluator reports an unset name when set -u is on.
+        if (lookup.resolved && lookup.value != nullptr) {
             const std::string_view raw = trim_ascii_view(*lookup.value);
             if (raw.empty()) {
                 return 0;

@@ -227,6 +227,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Report from `read -t 0` whether a descriptor above 1023 has input on macOS. For a device such as `/dev/null`, the check returned status 1.
 - Expand the `case` subject one time. An `unset` or an assignment in a `;;&` body, or an assignment in a pattern, changed the subject of later patterns. The `unset` form read freed memory.
 - Give the correct result for an arithmetic expression that a variable value nests more than 255 levels deep. A different expression at that depth replaced the code that outer levels still ran.
+- Apply `set -u` to a name in the subscript of an array assignment or of `unset`. `set -u; a[name]=x` used index 0 when `name` was not set. As in bash, it is now an error.
 
 ## [2.0.3] - 2026-12-09
 
