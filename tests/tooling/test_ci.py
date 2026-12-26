@@ -26,7 +26,7 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-"""Check the CI decision for documentation changes."""
+"""Check CI jobs and triggers."""
 
 from pathlib import Path
 import subprocess
@@ -44,6 +44,40 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("runs-on: ubuntu-24.04", lint)
         for tool in ("clang-format-23", "clang-tidy-23"):
             self.assertIn(tool, lint)
+
+    def test_platform_schedule(self):
+        ci = (ROOT / ".github/workflows/ci.yml").read_text()
+        self.assertNotIn("\n  push:", ci)
+        self.assertIn("    - cron: '37 6 * * *'", ci)
+        self.assertIn("  workflow_dispatch:", ci)
+        self.assertIn("if: github.event_name == 'pull_request'", ci)
+        self.assertIn("if: &platform ${{ !cancelled() && !inputs.source_ref && needs.changes.outputs.docs_only != 'true' }}", ci)
+        self.assertIn("if: &extra ${{ !cancelled() && !inputs.source_ref && github.event_name != 'pull_request' }}", ci)
+        self.assertIn("github.event_name == 'pull_request' && '120' || '600'", ci)
+        for target, condition in (
+            ("macos-x86_64", "&platform"),
+            ("macos-arm64", "*platform"),
+            ("linux-gnu-x86_64", "*platform"),
+            ("linux-musl-x86_64", "*platform"),
+            ("macos-universal2", "&extra"),
+            ("linux-gnu-arm64", "*extra"),
+            ("linux-musl-arm64", "*extra"),
+            ("windows-wsl2-ubuntu-24.04-x86_64", "github.event_name != 'pull_request'"),
+        ):
+            job = ci.split(f"    name: Test {target}\n")[1].split("    runs-on:")[0]
+            self.assertIn(f"    if: {condition}", job)
+
+    def test_release_checks(self):
+        release = (ROOT / ".github/workflows/release.yml").read_text()
+        self.assertIn("uses: ./.github/workflows/ci.yml", release)
+        self.assertIn("source_ref: ${{ needs.prepare.outputs.source_ref }}", release)
+        self.assertIn("      - checks", release.split("  assemble:\n")[1].split("    runs-on:")[0])
+
+    def test_master_smoke(self):
+        smoke = (ROOT / ".github/workflows/smoke.yml").read_text()
+        self.assertIn("  push:\n    branches: [master]", smoke)
+        self.assertIn("--target cjsh cjsh_test_runner", smoke)
+        self.assertIn("ctest --preset release-artifact --no-tests=error", smoke)
 
     def test_docs_only(self):
         with tempfile.TemporaryDirectory() as directory:
