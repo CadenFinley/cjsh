@@ -111,6 +111,10 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ### Fixed
 
+- Expand `~N`, `~+N`, and `~-N` to an entry of the directory stack in non-POSIX modes, as Bash does.
+- Export functions with `export -f` and remove the export with `export -nf` in non-POSIX modes, as Bash does. Only `declare -fx` worked.
+- Enable `functrace` and `errtrace` with `shopt -s extdebug`, as Bash does. A `DEBUG` trap did not control the commands of a function.
+- Stop the command when `${NAME=word}` assigns to a readonly variable or a positional parameter in non-POSIX modes, as Bash does. The shell printed an error and continued with the word.
 - Print no `getopts` error when `OPTERR` is 0 in non-POSIX modes, as Bash does.
 - Set `BASH_SOURCE` to the path that the `source` operand gives, as Bash does. The path was always absolute.
 - Accept the `-R` operator in `test` and `[` in non-POSIX modes, as Bash does.

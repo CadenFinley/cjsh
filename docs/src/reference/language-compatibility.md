@@ -97,7 +97,7 @@ All dialects enable `hashall` by default. Use `set +h` to disable automatic comm
 | Named file descriptors | Supported extension | Supports `{fd}>file`, `{fd}<file`, and `{fd}>&-` to allocate and close descriptors `>= 10` dynamically. Disabled in POSIX mode. |
 | No-fork command substitution | Supported extension | Supports `$(< file)`, `${ cmd; }`, and `${| cmd; }` without forking a subshell. As in Bash, the `}` closes the substitution where a reserved word can be, also before other text. Disabled in POSIX mode. |
 | `shopt` options | Supported extension | Supports `assoc_expand_once`, `autocd`, `cdspell`, `checkwinsize`, `cmdhist`, `dotglob`, `expand_aliases`, `extdebug`, `extglob`, `failglob`, `globasciiranges`, `globskipdots`, `globstar`, `histappend`, `huponexit`, `inherit_errexit`, `interactive_comments`, `lastpipe`, `nocaseglob`, `nocasematch`, `nullglob`, `patsub_replacement`, `progcomp`, `promptvars`, and `sourcepath`, plus `shopt -o` for `set -o` options. Disabled in POSIX mode. |
-| `DEBUG` and `RETURN` traps | Supported extension | `trap COMMAND DEBUG` runs before commands and `trap COMMAND RETURN` runs after functions or sourced files in native and `bash` modes. Functions inherit `DEBUG` and `RETURN` traps only when `set -T` (`functrace`) is active. With `shopt -s extdebug`, a nonzero `DEBUG` trap skips the next command. Rejected in POSIX mode. |
+| `DEBUG` and `RETURN` traps | Supported extension | `trap COMMAND DEBUG` runs before commands and `trap COMMAND RETURN` runs after functions or sourced files in native and `bash` modes. Functions inherit `DEBUG` and `RETURN` traps only when `set -T` (`functrace`) is active. `shopt -s extdebug` also enables `functrace` and `errtrace`. A nonzero `DEBUG` trap then skips the next command. Rejected in POSIX mode. |
 | Case continuation | POSIX.1-2024 and extension | `;&` executes the next clause body without testing its pattern and is available in POSIX mode. `;;&` continues testing subsequent patterns and is rejected in POSIX mode. |
 | ANSI-C and locale quoting | POSIX.1-2024 and extension | `$'…'` decodes escapes such as `\n`, `\t`, `\e`, `\x41`, `\101`, `\u00e9`, `\U0001F600`, `\'`, and `\cA` in all dialects. The `$` that ends `$$` does not start one, so `$$'x'` is the process ID followed by `x`. `$"…"` performs double-quoted expansion in non-POSIX modes. |
 | Brace range strides | Supported extension | Numeric and character ranges accept `{start..end..stride}`. Direction is inferred, and numeric zero padding is preserved. |
@@ -459,6 +459,7 @@ In both dialects, a pipeline stage that runs `exit N` supplies status N to the p
 For example, `true | exit 7` returns 7 and the surrounding shell can continue.
 In POSIX mode, `case` expands a leading unquoted tilde in the subject and each tested pattern.
 Pattern characters from the home directory match literally.
+In non-POSIX modes, `~+` and `~-` give `PWD` and `OLDPWD`. `~N`, `~+N`, and `~-N` give an entry of the directory stack.
 In an assignment value, a tilde starts a tilde prefix only at the start of the value or after an unquoted colon.
 A tilde that follows an expansion stays a tilde, also when the expansion gives no text: `a=${empty}~` assigns `~`.
 The native dialect ends a tilde prefix at an escaped slash, so `~\/x` is a path below the home directory. POSIX mode and the `bash` dialect keep `~/x`.

@@ -174,7 +174,7 @@ printf 'before%.1000001s-after' abc|precision too large
 printf 'before%1025$s-after' abc|positional argument index too large
 printf 'before%*1025$s-after' abc|positional argument index too large
 printf 'before%.*1025$s-after' abc|positional argument index too large
-printf "before%'s-after" abc|invalid conversion specification
+printf 'before%y-after' abc|invalid conversion specification
 EOF
 
 if help_output=$("$CJSH_PATH" --secure -c 'printf --help') &&

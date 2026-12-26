@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 
-# test_startup_interrupt.py
+# test_syscall_faults.py
 #
 # This file is part of cjsh, CJ's Shell
 #

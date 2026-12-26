@@ -3480,6 +3480,21 @@ std::optional<std::string> home_of_prefix(std::string_view prefix) {
         }
         return std::nullopt;
     }
+    // As in Bash, ~N and ~+N count from the start of the directory stack, and ~-N from the end.
+    const size_t sign = prefix.size() > 1 && (prefix[1] == '+' || prefix[1] == '-') ? 2 : 1;
+    int index = 0;
+    if (!config::is_posix_mode() && prefix.size() > sign && std::isdigit(prefix[sign]) != 0 &&
+        numeric_utils::parse_int_strict(std::string(prefix.substr(sign)), index)) {
+        const auto& stack = shell->get_directory_stack();
+        const auto entry = static_cast<size_t>(index);
+        if (entry > stack.size()) {
+            return std::nullopt;
+        }
+        // The current directory comes first. The last element of the stack follows it.
+        const size_t below = prefix[1] == '-' ? entry : stack.size() - entry;
+        return below == stack.size() ? shell->get_builtins()->get_current_directory()
+                                     : stack[below];
+    }
     if (prefix.size() > 1) {
         if (const passwd* entry = getpwnam(std::string(prefix.substr(1)).c_str())) {
             return entry->pw_dir;

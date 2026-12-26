@@ -1004,12 +1004,8 @@ std::string ShellScriptInterpreter::expand_parameter_expression(
             return variable_manager.get_variable_value(name);
         };
         auto var_writer = [this](const std::string& name, const std::string& value) {
-            if (!readonly_manager_can_assign(name, "parameter expansion")) {
-                if (config::is_posix_mode()) {
-                    throw std::runtime_error("parameter expansion error: " + name +
-                                             ": readonly variable");
-                }
-                return;
+            if (readonly_manager_is(name)) {
+                throw std::runtime_error(name + ": readonly variable");
             }
 
             (void)variable_manager.assign_variable(name, value, false);

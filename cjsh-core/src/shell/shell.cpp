@@ -1089,6 +1089,11 @@ void Shell::change_shell_option(ShellOption option, bool value) {
     if (option == ShellOption::LoginShell) {
         return;  // Only the invocation decides this.
     }
+    if (option == ShellOption::Extdebug) {
+        // As in Bash, functions then inherit the DEBUG, RETURN, and ERR traps.
+        change_shell_option(ShellOption::Functrace, value);
+        change_shell_option(ShellOption::Errtrace, value);
+    }
     shell_options[to_index(option)] = value;
 }
 
