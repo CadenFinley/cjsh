@@ -66,6 +66,9 @@ int set_loop_control_level(const std::vector<std::string>& args, const std::stri
         return 0;
     }
     const size_t first = !config::is_posix_mode() && args.size() > 1 && args[1] == "--" ? 2 : 1;
+    // In POSIX mode, the command prefix removes the exit after a bad count. The loops then
+    // continue, as in dash, ksh, yash, and zsh.
+    const bool through_command = config::is_posix_mode() && !special_builtin_error_is_fatal();
     int level = 1;
     if (args.size() > first) {
         const std::string& operand = args[first];
@@ -75,6 +78,9 @@ int set_loop_control_level(const std::vector<std::string>& args, const std::stri
                          command,
                          operand + ": numeric argument required",
                          {}});
+            if (through_command) {
+                return 1;
+            }
             leave_loops();
             // bash exits with status 2. the Oils ratchet case loop#251 expects 1 in POSIX mode.
             return cjsh_env::script_error_exit(config::is_posix_mode() ? 1 : 2);
@@ -82,6 +88,9 @@ int set_loop_control_level(const std::vector<std::string>& args, const std::stri
         if (value < 1) {
             print_error(
                 {ErrorType::INVALID_ARGUMENT, command, operand + ": loop count out of range", {}});
+            if (through_command) {
+                return 2;
+            }
             leave_loops();
             // dash ends the script. bash leaves the loops with status 1.
             return config::is_posix_mode() ? cjsh_env::script_error_exit(2) : 1;

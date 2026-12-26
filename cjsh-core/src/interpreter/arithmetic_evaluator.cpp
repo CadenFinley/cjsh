@@ -711,7 +711,19 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::binary(int min_prec) {
     }();
     Value left = unary();
     for (;;) {
-        const OpToken tok = peek_op();
+        OpToken tok = peek_op();
+        // postfix() takes ++ and -- after a variable. After another operand, bash and dash
+        // read a binary sign and a unary sign, so 7--3 is 10. bash does not do this before
+        // a variable.
+        if (tok.op == Op::Inc || tok.op == Op::Dec) {
+            size_t next = pos_ + tok.len;
+            while (next < text_.size() && is_ascii_space(text_[next])) {
+                ++next;
+            }
+            if (next == text_.size() || !is_valid_identifier_start(text_[next])) {
+                tok = {tok.op == Op::Inc ? Op::Add : Op::Sub, 1};
+            }
+        }
         const int prec = kBinaryPrec[static_cast<size_t>(tok.op)];
         if (prec < min_prec) {
             // Report an invalid character before an enclosing assignment writes a value.

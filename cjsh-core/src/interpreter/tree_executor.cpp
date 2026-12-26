@@ -3644,6 +3644,22 @@ bool is_array_transform(std::string_view operation) {
            std::string_view("+-=?").find(operation[symbol]) == std::string_view::npos;
 }
 
+// POSIX mode expands a test of $@ or $*, such as ${@-word}, as one text. That text cannot
+// give one field for each of two or more positional parameters, as dash and Bash do.
+std::optional<ArrayFields> posix_positional_test_fields(std::string_view text) {
+    if (!config::is_posix_mode() || flags::get_positional_parameter_count() < 2 ||
+        parameter_open_brace(text) == std::string_view::npos) {
+        return std::nullopt;
+    }
+    const std::string_view expr = parameter_name(text);
+    if (expr.size() < 2 || (expr.front() != '@' && expr.front() != '*') ||
+        is_array_transform(expr.substr(1))) {
+        return std::nullopt;
+    }
+    return ArrayFields{std::string(expr.substr(0, 1)), false, expr.front() == '*', expr.substr(1),
+                       false};
+}
+
 // A slice whose offset and length cannot assign a variable or run a command. Such a
 // slice reads only the elements that it selects, so its callers skip array_values.
 // Other slices copy the values first and evaluate the offset and length after that.
@@ -7517,7 +7533,10 @@ void ShellScriptInterpreter::expand_complex_word(const syntax::Word& word, std::
                     }
                 };
                 std::optional<IndirectParameter> indirect;
-                const auto array = parameter_array(part, source, logical_text, indirect);
+                auto array = parameter_array(part, source, logical_text, indirect);
+                if (!array) {
+                    array = posix_positional_test_fields(logical_text);
+                }
                 const IndirectParameter* parameter = indirect ? &*indirect : nullptr;
                 if (quoted && (!array || array->star)) {
                     fields.mark_started();

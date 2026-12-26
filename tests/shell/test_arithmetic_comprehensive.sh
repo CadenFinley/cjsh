@@ -233,6 +233,26 @@ expect_output "Binary minus before a negative operand" \
     'x=5; echo $((a = x - -1)) $x' \
     "6 5"
 
+# $(($x-$y)) becomes 7--3 for a negative y. bash and dash read a binary sign and a unary sign.
+expect_output "Doubled signs after an operand that is not a variable" \
+    'x=7; y=-3; echo $(($x-$y)) $((1--1)) $((1++1)) $((7---3)) $((7+++3)) $((7 -- 3)) $(((x)--3))' \
+    "10 2 2 4 10 10 10"
+
+expect_output "Doubled signs in a command, a subscript, and a slice" \
+    '(( z = 7--3 )); a=(10 20 30 40); s=abcdef; echo "$z ${a[1--1]} ${a[2++1]} ${s:1--1:1++1}"' \
+    "10 30 40 cd"
+
+# bash keeps ++ and -- as one operator next to a variable, so these stay errors. The second
+# expression decrements x before the error.
+expect_output "Doubled signs next to a variable stay one operator" \
+    'x=5
+{ echo $((7--x)); } 2>/dev/null
+echo "status=$? x=$x"
+{ echo $((x--3)); } 2>/dev/null
+echo "status=$? x=$x"' \
+    "status=1 x=5
+status=1 x=4"
+
 expect_output "Short-circuit operators skip side effects" \
     'x=0; y=0; echo $((0 && x++)) $((1 || (y=5))) $((1 ? 2 : (x=9))) $x $y' \
     "0 1 2 0 0"

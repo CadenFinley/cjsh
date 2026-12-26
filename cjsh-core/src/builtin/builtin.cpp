@@ -550,6 +550,10 @@ int posix_special_builtin_error(int status) {
     return executing_special_builtin ? cjsh_env::posix_error_exit(status) : status;
 }
 
+bool special_builtin_error_is_fatal() {
+    return executing_special_builtin;
+}
+
 int posix_eval_syntax_error(int status) {
     return command_prefix_depth == 0 ? posix_special_builtin_error(status) : status;
 }
