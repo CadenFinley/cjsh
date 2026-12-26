@@ -143,6 +143,30 @@ check "xtrace prints the path of a process substitution" '+ cat PATH
 check "xtrace counts a process substitution as a level in the bash dialect" '+ cat PATH
 ++ echo ps' \
     '( set -x; cat <(echo ps) > /dev/null ) 2> err; sed "s|cat /.*|cat PATH|" err | sort' --dialect bash
+for dialect in cjsh bash; do
+    check "xtrace prints the head of a compound command in the $dialect dialect" \
+        '+ for i in 1 "$x"
++ [[ ! -n 1 ]]
++ [[ -z 1 ]]
++ ((  n+=1  ))
++ for i in 1 "$x"
++ [[ ! -n '\'\'' ]]
++ case "$i" in
++ (( j=0 ))
++ (( j<1 ))
++ :
++ (( j++ ))
++ (( j<1 ))' \
+        'set -x; for i in 1 "$x"; do [[ ! $i || -z $i ]] || (( n+=$i )); done
+        case "$i" in *) ;; esac; for ((j=0; j<$n; j++)); do :; done' --dialect "$dialect"
+    check "xtrace quotes the elements of an array declaration in the $dialect dialect" \
+        "+ a+=('2' ['5']='x y')
++ declare a" \
+        'x="x y"; set -x; declare a+=(2 [5]=$x)' --dialect "$dialect"
+done
+check "xtrace has no line for the head of a compound command in POSIX mode" '+ :
++ :' \
+    'set -x; for i in 1; do :; done; case "$i" in *) :;; esac' --posix
 check "xtrace prints a redirected command in POSIX mode" "+ echo 'a b'" \
     'set -x; echo "a b" > /dev/null' --posix
 check "xtrace keeps one prefix in eval in native mode" '+ eval '\''echo e'\''

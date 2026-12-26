@@ -223,6 +223,11 @@ run_expect_fail "help builtin disabled" "help" "not available in POSIX mode"
 run_expect_fail "version builtin disabled" "version" "not available in POSIX mode"
 run_expect_fail "history builtin disabled" "history" "not available in POSIX mode"
 run_expect_fail "restart builtin disabled" "restart" "not available in POSIX mode"
+run_expect_literal "a hidden builtin gives the status of a missing command" \
+    'PATH=; for name in history shopt pushd builtin; do $name; printf "%s " "$?"; done' \
+    "127 127 127 127 "
+run_expect_literal "a disabled read option gives an error status" \
+    'for option in n t u a; do echo | read "-$option" 1 x; printf "%s " "$?"; done' "2 2 2 2 "
 run_expect_literal "XSI type builtin available" 'type echo >/dev/null; echo "$?"' "0"
 run_expect_fail "which builtin disabled without external binary" "PATH=''; which echo" "not available in POSIX mode"
 run_expect_fail "jobname builtin disabled" "jobname %1 test-name" "not available in POSIX mode"

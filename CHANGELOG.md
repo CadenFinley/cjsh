@@ -109,6 +109,11 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ### Fixed
 
+- Trace `[[ ]]`, `(( ))`, and the heads of `for`, `select`, and `case` with `set -x` in non-POSIX modes, as Bash does. These commands had no trace line.
+- Trace the expanded and quoted elements of an array declaration, such as `declare a+=(2)`, as Bash 5.3 does.
+- Expand `${!name=word}` and `${!name:=word}` when `name` refers to a present array element or a positional parameter. The shell reported an invalid variable name.
+- In POSIX mode, return status 127 for an extension builtin such as `history` or `shopt` when no external command has the name. The status was 1.
+- In POSIX mode, return status 2 from `read` with an option that this mode disables. POSIX uses status 1 for the end of the input.
 - Print all aliases in reusable form, ignore operands, and return status 0 for `alias -p`, as Bash 5.3 does.
 - Support flags, field width, precision, embedded NUL bytes, and `\c` termination in `printf %b`. Accept one to four hex digits for `\u`, one to eight hex digits for `\U`, and `\E` in `printf` and `$'...'`.
 - Fail with status 1 and an error on standard error for `pwd -P` in a deleted directory, and for `pwd`, `pwd -L`, and `pwd -P` in POSIX mode. Keep printing the last known path for `pwd` and `pwd -L` outside POSIX mode.

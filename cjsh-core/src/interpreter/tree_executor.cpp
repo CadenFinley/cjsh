@@ -2467,11 +2467,26 @@ int ShellScriptInterpreter::execute_conditional(const std::vector<syntax::Word>&
         return words[i].parts.size() == 1 &&
                words[i].parts.front().kind == syntax::WordPartKind::Literal;
     };
+    // The parity of the ! operators directly before a term.
+    bool inverted = false;
+    const auto trace = [&](std::string_view left, std::string_view op, std::string_view right) {
+        const auto operand = [](std::string_view text) { return text.empty() ? "''" : text; };
+        std::string line = std::exchange(inverted, false) ? "[[ ! " : "[[ ";
+        line.append(left).append(op) += ' ';
+        prompt::write_trace_line(line.append(operand(right)) + " ]]");
+    };
     const auto binary = [&](size_t left_word, std::string_view op) {
         const auto left = value(left_word);
         const size_t right_word = left_word + 2;
+        const auto trace_with = [&](std::string_view right) {
+            if (traces()) {
+                trace((left.empty() ? "''" : left) + " ", op, right);
+            }
+        };
         if (op == "=~") {
-            return match_regular_expression(left, regex_word(right_word));
+            const auto expression = regex_word(right_word);
+            trace_with(expression);
+            return match_regular_expression(left, expression);
         }
         if (op == "==" || op == "=" || op == "!=") {
             struct ScopedExtglob {
@@ -2482,6 +2497,7 @@ int ShellScriptInterpreter::execute_conditional(const std::vector<syntax::Word>&
             } extglob_guard{config::extglob_enabled};
             config::extglob_enabled = true;
             const auto pattern = expand_match_word(words[right_word], source, true, true);
+            trace_with(pattern);
             const bool nocasematch =
                 shell != nullptr && shell->get_shell_option(ShellOption::Nocasematch);
             const bool match =
@@ -2491,6 +2507,7 @@ int ShellScriptInterpreter::execute_conditional(const std::vector<syntax::Word>&
             return match == (op != "!=") ? 0 : 1;
         }
         const auto right = value(right_word);
+        trace_with(right);
         if (op == "<" || op == ">") {
             const int order = std::strcoll(left.c_str(), right.c_str());
             return (op == "<" ? order < 0 : order > 0) ? 0 : 1;
@@ -2511,6 +2528,9 @@ int ShellScriptInterpreter::execute_conditional(const std::vector<syntax::Word>&
     };
     const auto unary = [&](std::string_view op, size_t operand_word) {
         auto operand = value(operand_word);
+        if (traces()) {
+            trace("", op, operand);
+        }
         if (op == "-v" && literal_start(words[operand_word])) {
             // The expansion of m[$key] is the key itself. A quoted 'm[$key]' is data.
             operand = variable_manager.quote_associative_subscript(std::move(operand));
@@ -2526,11 +2546,13 @@ int ShellScriptInterpreter::execute_conditional(const std::vector<syntax::Word>&
     const auto term = [&](const auto& self, const auto& list, bool run) -> int {
         if (literal(pos) && text(pos) == "!") {
             ++pos;
+            inverted = !inverted;
             const int status = self(self, list, run);
             return status <= 1 ? static_cast<int>(status == 0) : status;
         }
         if (is_operator("(")) {
             ++pos;
+            inverted = false;
             const int status = list(self, list, run);
             ++pos;
             return status;
@@ -2548,7 +2570,7 @@ int ShellScriptInterpreter::execute_conditional(const std::vector<syntax::Word>&
             pos += 2;
             return run ? binary(first, op) : 0;
         }
-        return run && value(first).empty() ? 1 : 0;
+        return run ? unary("-n", first) : 0;
     };
     const auto list = [&](const auto& term_function, const auto& self, bool run) -> int {
         const auto conjunction = [&](bool active) {
@@ -2898,6 +2920,15 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
         return run_debug_trap();
     };
     const auto head = [&] { return syntax::print_command_head(command, source); };
+    // Trace and announce the head of a loop or a case command. dash has no trace for a head.
+    const auto announce_head = [&] {
+        if (traces() && !config::is_posix_mode()) {
+            std::string text = head();
+            text.resize(text.find_last_not_of(' ') + 1);
+            prompt::write_trace_line(text);
+        }
+        return announce(head);
+    };
     // True when the command must not go on after a list returned status.
     const auto stopped = [&](int status) {
         return control_flow.pending() || cjsh_env::exit_requested() || list_abort_ ||
@@ -3009,7 +3040,7 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
             const auto run_body = prepare_loop_list(command.lists.front());
             int status = 0;
             bool show_menu = true;
-            if (!is_for && !announce(head)) {
+            if (!is_for && !announce_head()) {
                 return 0;
             }
             for (size_t i = 0; is_for ? i < items.size() : !items.empty(); ++i) {
@@ -3018,7 +3049,7 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
                     return set_last_status(*signal);
                 }
                 if (is_for) {
-                    if (!announce(head)) {
+                    if (!announce_head()) {
                         continue;
                     }
                     if (!assign_loop_variable(command.name, items[i])) {
@@ -3064,7 +3095,7 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
             return status;
         }
         case syntax::CommandKind::Case: {
-            if (!announce(head)) {
+            if (!announce_head()) {
                 return 0;
             }
             const syntax::Word& subject_word = command.words.front();
@@ -3179,7 +3210,8 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
         case syntax::CommandKind::Arithmetic: {
             long long value = 0;
             try {
-                if (!evaluate_arithmetic_part(command.words.front().parts.front(), source, value)) {
+                if (!evaluate_arithmetic_part(command.words.front().parts.front(), source, value,
+                                              traces())) {
                     return 1;
                 }
             } catch (const ArithmeticError& error) {
@@ -3216,9 +3248,13 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
                     }
                     expression = expression_storage;
                 }
-                if (expression.find_first_not_of(" \t\n") == std::string_view::npos) {
-                    value = 1;
-                    return true;
+                expression.remove_prefix(
+                    std::min(expression.find_first_not_of(" \t\n"), expression.size()));
+                if (expression.empty()) {
+                    expression = "1";
+                }
+                if (traces()) {
+                    trace_arithmetic_command(expression);
                 }
                 try {
                     value = evaluate_arithmetic_expression(expression);
@@ -4302,7 +4338,11 @@ std::string ShellScriptInterpreter::expand_tree_parameter(
                 throw std::runtime_error(parameter->label + ": invalid indirect expansion");
             }
             if (!is_valid_identifier(parameter->name)) {
-                throw std::runtime_error(parameter->name + ": invalid variable name");
+                // Only an assignment needs a name. A present value stays.
+                const auto value = variable_manager.get_variable_if_set(parameter->name);
+                if (!value || (symbol != op && value->empty())) {
+                    throw std::runtime_error(parameter->name + ": invalid variable name");
+                }
             }
             return expand_resolved(parameter->name);
         }
@@ -5360,7 +5400,8 @@ bool ShellScriptInterpreter::expand_arithmetic_text(const std::vector<syntax::Wo
 }
 
 bool ShellScriptInterpreter::evaluate_arithmetic_part(const syntax::WordPart& part,
-                                                      std::string_view source, long long& out) {
+                                                      std::string_view source, long long& out,
+                                                      bool trace) {
     // The grammar permits a line continuation between either pair of parentheses.
     size_t pos = 0;
     size_t end = 0;
@@ -5399,6 +5440,9 @@ bool ShellScriptInterpreter::evaluate_arithmetic_part(const syntax::WordPart& pa
             return false;
         }
         expression = expression_storage;
+    }
+    if (trace) {
+        trace_arithmetic_command(expression);
     }
     const auto describe = [&](const std::runtime_error& error) {
         return std::string(error.what()) + " while evaluating $((" +
@@ -7005,14 +7049,31 @@ std::vector<VariableManager::ArrayElement> ShellScriptInterpreter::expand_array_
     return expand_array_elements(*array, source, name);
 }
 
+bool ShellScriptInterpreter::traces() const {
+    return shell && shell->get_shell_option(ShellOption::Xtrace);
+}
+
+void ShellScriptInterpreter::trace_arithmetic_command(std::string_view expression) {
+    prompt::write_trace_line("(( " + std::string(expression) + " ))");
+}
+
 void ShellScriptInterpreter::trace_array_assignment(
     const std::string& target, const syntax::WordPart& array, std::string_view source,
-    const std::vector<VariableManager::ArrayElement>& elements) const {
-    if (!shell || !shell->get_shell_option(ShellOption::Xtrace)) {
+    const std::vector<VariableManager::ArrayElement>& elements, bool declaration) const {
+    if (!traces()) {
         return;
     }
     std::string line = target + "(";
-    if (config::is_bash_mode()) {
+    if (declaration) {
+        // Bash quotes each expanded element of a declaration utility.
+        for (const auto& element : elements) {
+            if (element.key) {
+                line += "[" + cjsh_env::quote_shell_value(*element.key) +
+                        (element.append ? "]+=" : "]=");
+            }
+            line += cjsh_env::quote_shell_value(element.value) + " ";
+        }
+    } else if (config::is_bash_mode()) {
         // Bash traces the text of the elements.
         for (const auto& word : std::get<syntax::WordPart::Elements>(array.payload)) {
             line.append(source.substr(word.span.begin, word.span.end - word.span.begin)) += ' ';
@@ -7086,7 +7147,7 @@ void ShellScriptInterpreter::assign_declaration_array(const std::string& utility
             }
         }
         const auto elements = expand_array_elements(array, source, name);
-        trace_array_assignment(text, array, source, elements);
+        trace_array_assignment(text, array, source, elements, true);
         if (!variable_manager.assign_array_literal(name, elements, append, makes_local && global)) {
             throw std::runtime_error(name + ": array declaration failed");
         }

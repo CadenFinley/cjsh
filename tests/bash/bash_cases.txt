@@ -2790,9 +2790,104 @@ declare -A y=([0]="6" )
 1
 0
 1
-=== array literal trace
-set -x; a=(1 "x y" [7]=q); declare -a b=(1 'x y' [5]=z); m+=([d]=); x=1; c=($x "$x"); export E=(1 2); declare -A h=([k]="v w"); a+=(3); f() { local l=(1 $x); }; f; readonly rr=(1); a=(); declare z=(); a[1]=5; a[x]+=6
+=== compound command trace
+exec 2>&1; PS4='+$LINENO '; set -x; x='a b' e=
+[[ -d / && ! -f $x ]]; [[ ! ( -n $x && $e ) ]]; [[ $x == "a"* || y ]]; [[ x =~ "a.b" ]]; [[ "$x" != 'a*' ]]
+[[ $e == "$e" ]]; [[ -z $e && 1+1 -eq 2 && b > a && -v x ]]; if [[ ! ! $e ]]; then :; fi
+(( n = 1 )); ((n+=$n)) && (( n > 5 )) || (( `echo 0` )); (( ))
+for i in "$x" 2; do [[ $i ]]; done; for i in; do :; done; set -- p; for i; do continue; done
+for ((i = 0; i<$n ;i++)); do :; done; for ((;;)); do break; done; until ((n--<2)); do :; done
+case "$x" in (a*) echo 1;; esac; case $x in esac
+select i in a b; do break; done <<< 2
+f() { [[ $1 ]]; }; f 1
 --- 0
++1 x='a b'
++1 e=
++2 [[ -d / ]]
++2 [[ ! -f a b ]]
++2 [[ -n a b ]]
++2 [[ -n '' ]]
++2 [[ a b == a* ]]
++2 [[ x =~ a\.b ]]
++2 [[ a b != a\* ]]
++3 [[ '' == '' ]]
++3 [[ -z '' ]]
++3 [[ 1+1 -eq 2 ]]
++3 [[ b > a ]]
++3 [[ -v x ]]
++3 [[ -n '' ]]
++4 ((  n = 1  ))
++4 (( n+=1 ))
++4 ((  n > 5  ))
+++4 echo 0
++4 ((  0  ))
++4 ((   ))
++5 for i in "$x" 2
++5 [[ -n a b ]]
++5 for i in "$x" 2
++5 [[ -n 2 ]]
++5 set -- p
++5 for i in "$@"
++5 continue
++6 (( i = 0 ))
++6 (( i<2  ))
++6 :
++6 (( i++ ))
++6 (( i<2  ))
++6 :
++6 (( i++ ))
++6 (( i<2  ))
++6 (( 1 ))
++6 (( 1 ))
++6 break
++6 (( n--<2 ))
++6 :
++6 (( n--<2 ))
++7 case "$x" in
++7 echo 1
+1
++7 case $x in
++8 select i in a b
+1) a
+2) b
+#? +8 break
++9 f 1
++9 [[ -n 1 ]]
+=== assign through a reference to an element
+a=(x '') b=1; r='a[0]'; echo "${!r:=n}" "${!r=n}"; r='a[1]'; echo "[${!r=n}]"; r=b; unset b; echo "${!r:=n} $b"; declare -A m=([k]=v); r='m[k]'; echo "${!r:=n}"; set -- p; r=1; echo "${!r=n}"; r='a[1]'; echo "${!r:=n}"; echo no
+--- 1
+x x
+[]
+n n
+v
+p
+=== assign through a reference to a missing element
+a=(x); r='a[4]'; echo "${!r=n}"; echo no
+--- 1
+=== array literal trace
+exec 2>&1; set -x; a=(1 "x y" [7]=q); declare -a b=(1 'x y' [5]=z); m+=([d]=); x=1; c=($x "$x"); export E=(1 2); declare -A h=([k]="v w"); a+=(3); f() { local l=(1 $x); }; f; readonly rr=(1); a=(); declare z=(); a[1]=5; a[x]+=6
+--- 0
++ a=(1 "x y" [7]=q)
++ b=('1' 'x y' ['5']='z')
++ declare -a b
++ m+=([d]=)
++ x=1
++ c=($x "$x")
++ E=('1' '2')
++ export E
++ h=(['k']='v w')
++ declare -A h
++ a+=(3)
++ f
++ l=('1' '1')
++ local l
++ rr=('1')
++ readonly rr
++ a=()
++ z=()
++ declare z
++ a[1]=5
++ a[x]+=6
 === array literal text
 declare -a "x=(1 2)"; declare -p x; declare -a x="(3 '4 5' [7]=\$HOME)"; declare -p x; declare "y=(1 2)"; declare -p y; declare "x=(9 8)"; declare -p x; declare -A "m=([a]=1 [b c]='d e')"; declare -p m; f() { local -a l="(1 2)"; declare -p l; readonly -a rl="(3 4)"; declare -p rl; }; f; export 'x=(1 2)'; declare -p x; declare -a w='(* a{1,2})'; declare -p w; q='5 6'; declare -a v='($q "$q")'; declare -p v; declare -a u=plain; declare -p u; declare -a t='(1 2'; declare -p t; declare -a "x+=(7)"; declare -p x
 --- 0
