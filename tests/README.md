@@ -53,13 +53,33 @@ repository root after configuring and building a preset. See
 | `coverage.py` | Line coverage and function timing checks for the `coverage` preset |
 | `test_history_expansion.cpp` | Focused history-expansion tests |
 
-The `time_startup_binaries.py` and `time_test_binaries.py` scripts are manual timing
-utilities, not additional CTest suites. Use their `--help` output for options;
-performance comparisons need controlled, otherwise-idle environments.
+### Compare shell performance
+
+Run the manual timing scripts on an idle machine.
 Run `python3 tests/time_startup_binaries.py --external` to measure elapsed time from launch to the first prompt input marker.
 The timer sends `exit 42` at the marker and checks the exit status.
-`time_test_binaries.py` tests the built cjsh in the `cjsh`, `posix`, and `bash` dialects.
-It also tests shed when it finds `shed` on `PATH`.
+
+Run `python3 tests/time_test_binaries.py` to compare the release build in all three dialects with available shells on `PATH`.
+Use `--help` to list the shell and workload names.
+For example, compare noninteractive startup and pipelines with Bash and Dash.
+
+```sh
+python3 tests/time_test_binaries.py --shell bash --shell dash \
+    --workload exit --workload pipeline --warmup 2 --runs 50 --csv samples.csv
+```
+
+Each workload includes shell startup.
+The runner validates the output before timing.
+It discards one warmup by default, then rotates the shell order between rounds.
+Keep the default of one worker for comparisons.
+Concurrent shells compete for resources.
+
+The table sorts shells by median wall time.
+A ratio of `2.00x` means the shell took twice as long as native cjsh for that workload.
+P95 uses the nearest rank, so it equals the maximum for fewer than 20 runs.
+StdDev shows the population standard deviation of wall time.
+The CSV file contains one row per measured run for each shell that completed the workload.
+
 The `vampire_numbers` workload uses CJsh, Bash 4 or later, Zsh, and OSH to find vampire numbers up to 125460.
 It skips the cjsh `posix` dialect because that dialect rejects `[[` conditionals.
 
