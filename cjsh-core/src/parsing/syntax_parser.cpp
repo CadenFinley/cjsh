@@ -1029,7 +1029,8 @@ Word Parser::scan_word() {
             const bool test_negated_group = in_double_bracket_ && !expect_test_pattern_ &&
                                             !rules_.condition_extended_glob &&
                                             word.span.begin + 1 == pos_ && source_[pos_ - 1] == '!';
-            if (!test_negated_group && rules_.extended_glob && after_literal &&
+            if (!test_negated_group && (rules_.extended_glob || expect_test_pattern_) &&
+                after_literal &&
                 std::string_view("?*+@!").find(source_[pos_ - 1]) != std::string_view::npos) {
                 word.parts.push_back(scan_extended_glob(pos_));
                 continue;
@@ -1184,7 +1185,8 @@ void Parser::scan_word_discard_ast(Token& token) {
             const bool test_negated_group = in_double_bracket_ && !expect_test_pattern_ &&
                                             !rules_.condition_extended_glob &&
                                             word_begin + 1 == pos_ && data[pos_ - 1] == '!';
-            if (!test_negated_group && rules_.extended_glob && after_literal &&
+            if (!test_negated_group && (rules_.extended_glob || expect_test_pattern_) &&
+                after_literal &&
                 std::string_view("?*+@!").find(data[pos_ - 1]) != std::string_view::npos) {
                 all_literal = false;
                 (void)scan_extended_glob(pos_);

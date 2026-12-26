@@ -107,6 +107,15 @@ else
     fail_test "extended glob assignment remains a pattern in a test"
 fi
 
+for dialect in cjsh bash; do
+    if "$CJSH_PATH" --no-config --dialect "$dialect" -n -c '[[ a == @(a|b) && b != !(a) ]]' \
+        2>/dev/null; then
+        pass_test "the syntax check accepts an extended glob in a pattern ($dialect)"
+    else
+        fail_test "the syntax check accepts an extended glob in a pattern ($dialect)"
+    fi
+done
+
 comparison_dir=$(mktemp -d) || exit 1
 diagnostic=$(PATH="$comparison_dir" "$CJSH_PATH" --no-config --no-system-paths -c 'name=[[; $name foo == foo ]]' 2>&1)
 if [ "$?" -eq 127 ] && printf '%s\n' "$diagnostic" | grep -Fq '[[: command not found'; then
