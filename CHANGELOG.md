@@ -111,6 +111,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ### Fixed
 
+- Print a message when a command substitution cannot start because the system has no free process or pipe. The value was empty, and the shell gave no message. A coprocess that cannot connect its pipes also gives a message.
 - Keep the input of a here-document or here-string on a descriptor that the shell opened for its own pipe, such as `exec 4<<EOF`. The descriptor was closed, and a later read failed.
 - Keep the positional parameters that `set` assigns in a file that `source` or `.` reads with arguments, as Bash does. A function still gets its own parameters back.
 - Write the newline at the end of the input of `select` to standard output, as Bash does.

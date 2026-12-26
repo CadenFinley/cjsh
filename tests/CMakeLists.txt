@@ -157,6 +157,11 @@ if(UNIX)
     )
     set_target_properties(fg_terminal_race_injector PROPERTIES PREFIX "")
 endif()
+if(APPLE)
+    # The libraries of Linux use other names for some of the functions that this injector replaces.
+    add_library(syscall_fault_injector SHARED "${CMAKE_CURRENT_SOURCE_DIR}/core/syscall_fault_injector.c")
+    set_target_properties(syscall_fault_injector PROPERTIES PREFIX "")
+endif()
 
 add_executable(
     completion_tests
@@ -568,6 +573,16 @@ if(Python3_Interpreter_FOUND)
                 "${Python3_EXECUTABLE}"
                 "${CMAKE_CURRENT_SOURCE_DIR}/core/test_generate_completions.py"
                 $<TARGET_FILE:cjsh>
+        )
+    endif()
+
+    if(TARGET syscall_fault_injector)
+        cjsh_add_test(
+            NAME syscall_fault_tests
+            COMMAND
+                "${Python3_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/core/test_syscall_faults.py"
+                $<TARGET_FILE:cjsh> $<TARGET_FILE:syscall_fault_injector>
         )
     endif()
 

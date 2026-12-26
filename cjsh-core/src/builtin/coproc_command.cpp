@@ -133,6 +133,10 @@ int launch_coprocess(const std::string& variable_name, const std::string& comman
         if (child_input < 0 || child_output < 0 ||
             cjsh_filesystem::move_fd(child_input, STDIN_FILENO).is_error() ||
             cjsh_filesystem::move_fd(child_output, STDOUT_FILENO).is_error()) {
+            print_error({ErrorType::RUNTIME_ERROR,
+                         "coproc",
+                         "failed to connect pipes: " + std::string(std::strerror(errno)),
+                         {}});
             _exit(1);
         }
         int status = 0;
