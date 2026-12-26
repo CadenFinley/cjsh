@@ -2266,6 +2266,12 @@ set -- a b; shift 5; echo $? $#; shift -1; echo $? $#; shift 0; echo $? $#; shop
 1
 1
 no
+=== xpg-pipeline
+shopt -s xpg_echo; echo 'a\tb' '\c' x | cat; echo; echo -n 'x\ty' | cat; echo; echo -E 'a\tb' | cat
+--- 0
+a	b 
+x	y
+a\tb
 === xpg
 shopt -s xpg_echo; echo 'a\tb' '\c' x; echo -E 'a\tb'; echo -e 'a\tb'; echo -n 'a\n'; echo '\101 \0101 \x41'; shopt -so posix; echo -n 'x\ty'; echo -e 'p\tq'
 --- 0

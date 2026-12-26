@@ -75,6 +75,7 @@
 
 #include "builtin.h"
 #include "cjsh_filesystem.h"
+#include "echo_command.h"
 #include "error_out.h"
 #include "exec_internal.h"
 #include "interpreter.h"
@@ -228,75 +229,17 @@ bool can_tail_exec_external(bool monitor_mode, const std::string& cached_exec_pa
                        [](const auto& assignment) { return assignment.first != "PATH"; });
 }
 
-bool is_simple_echo_option(std::string_view option) {
-    if (option.size() <= 1 || option[0] != '-') {
-        return false;
-    }
-    for (size_t i = 1; i < option.size(); ++i) {
-        const char flag = option[i];
-        if (flag != 'n' && flag != 'e' && flag != 'E') {
-            return false;
-        }
-    }
-    return true;
-}
-
-bool try_format_inline_pipeline_echo(const std::vector<std::string>& args, std::string& payload) {
+// Return the output of an echo stage that fits in an empty pipe.
+std::optional<std::string> inline_pipeline_echo(const std::vector<std::string>& args) {
     constexpr size_t kMaxInlinePipeBytes = 4096;
-    if (args.empty() || args[0] != "echo") {
-        return false;
+    if (args[0] != "echo" || (args.size() == 2 && (args[1] == "--help" || args[1] == "-h"))) {
+        return std::nullopt;
     }
-    static const std::string kPosixlyCorrect = "POSIXLY_CORRECT";
-    if (cjsh_env::shell_variable_is_set(kPosixlyCorrect)) {
-        return false;
+    std::string payload = format_echo(args);
+    if (payload.size() > kMaxInlinePipeBytes) {
+        return std::nullopt;
     }
-    if (args.size() == 2 && (args[1] == "--help" || args[1] == "-h")) {
-        return false;
-    }
-
-    bool append_newline = true;
-    bool interpret_escapes = false;
-    size_t arg_idx = 1;
-    while (arg_idx < args.size() && is_simple_echo_option(args[arg_idx])) {
-        for (size_t i = 1; i < args[arg_idx].size(); ++i) {
-            const char flag = args[arg_idx][i];
-            if (flag == 'n') {
-                append_newline = false;
-            } else if (flag == 'e') {
-                interpret_escapes = true;
-            } else if (flag == 'E') {
-                interpret_escapes = false;
-            }
-        }
-        ++arg_idx;
-    }
-    if (interpret_escapes) {
-        return false;
-    }
-
-    size_t total = append_newline ? 1 : 0;
-    for (size_t i = arg_idx; i < args.size(); ++i) {
-        if (i > arg_idx) {
-            ++total;
-        }
-        total += args[i].size();
-        if (total > kMaxInlinePipeBytes) {
-            return false;
-        }
-    }
-
-    payload.clear();
-    payload.reserve(total);
-    for (size_t i = arg_idx; i < args.size(); ++i) {
-        if (i > arg_idx) {
-            payload.push_back(' ');
-        }
-        payload.append(args[i]);
-    }
-    if (append_newline) {
-        payload.push_back('\n');
-    }
-    return true;
+    return payload;
 }
 
 bool try_write_inline_pipe_stage(int write_fd, std::string_view payload) {
@@ -2708,9 +2651,8 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                 ShellScriptInterpreter* interpreter = shell ? shell->get_interpreter() : nullptr;
                 const bool is_function =
                     interpreter != nullptr && interpreter->resolves_to_function("echo");
-                std::string payload;
-                if (!is_function && try_format_inline_pipeline_echo(cmd.args, payload) &&
-                    try_write_inline_pipe_stage(pipes[0][1], payload)) {
+                const auto payload = is_function ? std::nullopt : inline_pipeline_echo(cmd.args);
+                if (payload && try_write_inline_pipe_stage(pipes[0][1], *payload)) {
                     cjsh_filesystem::safe_close(std::exchange(pipes[0][1], -1));
                     stage_statuses[0] = 0;
                     continue;

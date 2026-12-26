@@ -34,4 +34,7 @@
 
 int echo_command(const std::vector<std::string>& args);
 
+// Return the text that echo_command writes for args.
+std::string format_echo(const std::vector<std::string>& args);
+
 #endif  // CJSH_CORE_SRC_BUILTIN_ECHO_COMMAND_H
