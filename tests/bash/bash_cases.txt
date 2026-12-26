@@ -1441,7 +1441,7 @@ ok
 exec 2>&1; PS4='+'; set -x; echo a 'b c' "" '$x'; x=1; y=(1 2); for i in 1; case a in a) :;; esac; f() { :; }; f 1; z=$(echo q); : > f; if true; then :; fi; test a = a; set +x
 --- 2
 === job control in a script
-set -m; sleep 0.1 & fg >/dev/null; echo $?; (sleep 0.2; exit 4) & fg >/dev/null 2>&1; echo $?; jobs | grep -c Stopped; jobs -r | grep -c sleep; jobs -s; echo $?
+set -m; sleep 0.6 & fg >/dev/null; echo $?; (sleep 0.6; exit 4) & fg >/dev/null 2>&1; echo $?; jobs | grep -c Stopped; jobs -r | grep -c sleep; jobs -s; echo $?
 --- 0
 0
 4
@@ -8303,7 +8303,7 @@ QUIT
 7
 2
 === disown and jobs without a job
-disown 2>/dev/null; echo $?; disown %1 2>/dev/null; echo $?; sleep 0.9 & disown; jobs; echo $?; sleep 0.9 & disown -h %1 2>/dev/null; echo $?; disown -a; jobs | wc -l | tr -d ' '; disown -r; echo $?; disown -z 2>/dev/null; echo $?; jobs %3 2>/dev/null; echo $?; jobs -z 2>/dev/null; echo $?; bg 2>/dev/null; echo $?; fg 2>/dev/null; echo $?
+disown 2>/dev/null; echo $?; disown %1 2>/dev/null; echo $?; sleep 3 > /dev/null 2>&1 & disown; jobs; echo $?; sleep 3 > /dev/null 2>&1 & disown -h %1 2>/dev/null; echo $?; disown -a; jobs | wc -l | tr -d ' '; disown -r; echo $?; disown -z 2>/dev/null; echo $?; jobs %3 2>/dev/null; echo $?; jobs -z 2>/dev/null; echo $?; bg 2>/dev/null; echo $?; fg 2>/dev/null; echo $?
 --- 0
 1
 1
@@ -8613,7 +8613,7 @@ complete -o default -F fn c2
 2
 2
 === read options and errors
-printf 'a:b:c\nd\n' > f; IFS=: read x y < f; echo "$x|$y"; read -d : x < f; echo $x; read -n 2 x < f; echo $x; read -N 5 x < f; echo "$x"; read -a arr < f; declare -p arr; read -u 9 x 2>/dev/null; echo $?; read -t 0 < f; echo $?; read -t -1 2>/dev/null; echo $?; read -t abc 2>/dev/null; echo $?; read -n abc 2>/dev/null; echo $?; read -z 2>/dev/null; echo $?; read 1x < f 2>/dev/null; echo $?; readonly ro=1; read ro < f 2>/dev/null; echo $? $ro; printf 'a\\\nb\\c\n' > g; read x < g; echo $x; read -r x < g; echo "$x"; read -p prompt x < f; echo $x; read < f; echo "[$REPLY]"; printf 'no newline' | { read x; echo $? $x; }; read x y z < /dev/null; echo $? "[$x]"; printf 'a  b  c  \n' | { read x y; echo "[$x][$y]"; }; printf ' a : b : \n' | { IFS=' :' read x y; echo "[$x][$y]"; }; printf 'x\0y\n' | { read -d '' q; echo $q; }; read -t 0.05 x < <(sleep 0.3); echo $?; read -i init x < f; echo $x; read -e x < f; echo $x; read -s x < f; echo $x; read -n 0 x < f; echo "$? [$x]"
+printf 'a:b:c\nd\n' > f; IFS=: read x y < f; echo "$x|$y"; read -d : x < f; echo $x; read -n 2 x < f; echo $x; read -N 5 x < f; echo "$x"; read -a arr < f; declare -p arr; read -u 9 x 2>/dev/null; echo $?; read -t 0 < f; echo $?; read -t -1 2>/dev/null; echo $?; read -t abc 2>/dev/null; echo $?; read -n abc 2>/dev/null; echo $?; read -z 2>/dev/null; echo $?; read 1x < f 2>/dev/null; echo $?; readonly ro=1; read ro < f 2>/dev/null; echo $? $ro; printf 'a\\\nb\\c\n' > g; read x < g; echo $x; read -r x < g; echo "$x"; read -p prompt x < f; echo $x; read < f; echo "[$REPLY]"; printf 'no newline' | { read x; echo $? $x; }; read x y z < /dev/null; echo $? "[$x]"; printf 'a  b  c  \n' | { read x y; echo "[$x][$y]"; }; printf ' a : b : \n' | { IFS=' :' read x y; echo "[$x][$y]"; }; printf 'x\0y\n' | { read -d '' q; echo $q; }; read -t 0.05 x < <(sleep 1); echo $?; read -i init x < f; echo $x; read -e x < f; echo $x; read -s x < f; echo $x; read -n 0 x < f; echo "$? [$x]"
 --- 0
 a|b:c
 a
@@ -9617,7 +9617,7 @@ chld
 1
 129
 === fg and bg in a script
-set -m; (exit 3) & wait %1; echo $?; sleep 0.6 & fg %% > /dev/null; echo $?; sleep 0.6 & fg > /dev/null; echo $?; (exit 4) & fg 2>/dev/null > /dev/null; echo $?; fg %9 2>/dev/null; echo $?; bg %9 2>/dev/null; echo $?; sleep 9 & bg 2>/dev/null; echo $?; kill %%
+set -m; (exit 3) & wait %1; echo $?; sleep 0.6 & fg %% > /dev/null; echo $?; sleep 0.6 & fg > /dev/null; echo $?; (sleep 0.6; exit 4) & fg 2>/dev/null > /dev/null; echo $?; fg %9 2>/dev/null; echo $?; bg %9 2>/dev/null; echo $?; sleep 9 & bg 2>/dev/null; echo $?; kill %%
 --- 0
 3
 0
@@ -10906,11 +10906,12 @@ Running
 1
 1
 === fg and bg of jobs that end
-set -m; (exit 3) & fg %1 >/dev/null; echo $?; sleep 0.1 & fg > /dev/null; echo $?; sleep 9 & kill -STOP %%; until jobs -s | grep -q sleep; do sleep 0.1; done; bg > /dev/null; echo $?; kill %%; fg > /dev/null 2>&1; echo $?; sleep 0.2 | (exit 5) & fg %- > /dev/null 2>&1; echo $?; jobs | wc -l | tr -d ' '
+set -m; (sleep 0.6; exit 3) & fg %1 >/dev/null; echo $?; sleep 0.6 & fg > /dev/null; echo $?; sleep 9 & kill -STOP %%; until jobs -s | grep -q sleep; do sleep 0.1; done; bg > /dev/null; echo $?; p=$!; kill $p; wait $p 2>/dev/null; echo $?; (sleep 0.6; kill $BASHPID) & fg > /dev/null 2>&1; echo $?; sleep 0.6 | (exit 5) & fg %- > /dev/null 2>&1; echo $?; jobs | wc -l | tr -d ' '
 --- 0
 3
 0
 0
+143
 143
 5
 0
