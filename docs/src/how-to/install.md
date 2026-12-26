@@ -119,6 +119,32 @@ For a source build, replace `cjsh-bin` with `cjsh` in the first two commands.
 
 cjsh vendors its line-editing dependency, so there is no external shell framework to install.
 
+### Official source archives
+
+For distribution packages, use `cjsh-vX.Y.Z-source.tar.gz` from the
+[release assets](https://github.com/cjshell/cjsh/releases). The release workflow writes the
+version from the validated Git tag to `cjsh-X.Y.Z/VERSION`. CMake reads that file without
+Git or network access.
+
+Replace `X.Y.Z` with the release version. Check that `--version` shows `cjsh vX.Y.Z`
+without a prerelease label. The Git hash can read `unknown`.
+
+```bash
+tar -xzf cjsh-vX.Y.Z-source.tar.gz
+cd cjsh-X.Y.Z
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --target cjsh --parallel 2
+./build/cjsh --version
+```
+
+GitHub also generates **Source code (tar.gz)** and **Source code (zip)** downloads.
+They omit both Git history and `VERSION`, so cjsh can report `dev (no version found)`.
+
+### Git checkouts
+
+CMake uses Git tags in a checkout. Fetch the full tag history to identify the latest
+reachable release. A commit after that release gets the next patch version and a prerelease label.
+
 ```bash
 git clone https://github.com/cjshell/cjsh && cd cjsh
 
