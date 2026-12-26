@@ -27,9 +27,13 @@
 name: CI Build and Test
 
 on:
-  push:
-    branches:
-      - master
+  schedule:
+    - cron: '37 6 * * *'
+  workflow_call:
+    inputs:
+      source_ref:
+        required: true
+        type: string
   pull_request:
   workflow_dispatch:
 
@@ -37,11 +41,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name }}-${{ inputs.source_ref || github.ref }}
   cancel-in-progress: true
 
 jobs:
   changes:
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     outputs:
       docs_only: ${{ steps.diff.outputs.docs_only }}
@@ -52,7 +57,7 @@ jobs:
           persist-credentials: false
       - id: diff
         env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BASE: ${{ github.event.pull_request.base.sha }}
         run: sh .github/scripts/ci-changes.sh "$BASE" >> "$GITHUB_OUTPUT"
 
   runtime-coverage:
@@ -62,9 +67,11 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 180
     steps:
-      - name: Checkout repository
+      - &checkout
+        name: Checkout repository
         uses: actions/checkout@v7
         with:
+          ref: ${{ inputs.source_ref || github.sha }}
           fetch-depth: 0
           persist-credentials: false
 
@@ -80,7 +87,7 @@ jobs:
 
       - name: Check the coverage floor against the base commit
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before || 'origin/master' }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || 'origin/master' }}
         run: |
           file=tests/coverage-floor.txt
           floor=$(cat "$file")
@@ -123,7 +130,7 @@ jobs:
 
       - name: Run tests and check coverage and function timings
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before || 'origin/master' }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || 'origin/master' }}
         run: python3 tests/coverage.py
 
       - name: Save coverage report
@@ -143,11 +150,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-          persist-credentials: false
+      - *checkout
 
       - name: Set up Python
         uses: actions/setup-python@v6
@@ -191,11 +194,7 @@ jobs:
       ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
       UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-          persist-credentials: false
+      - *checkout
 
       - name: Install sanitizer toolchain
         run: sudo apt-get update && sudo apt-get install -y clang libclang-rt-dev ninja-build
@@ -231,11 +230,7 @@ jobs:
       ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
       UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-          persist-credentials: false
+      - *checkout
 
       - name: Install fuzzing toolchain
         run: sudo apt-get update && sudo apt-get install -y clang libclang-rt-dev ninja-build
@@ -251,6 +246,8 @@ jobs:
       # libFuzzer uses one core, so the four fuzzers run at the same time on four vCPUs.
       - name: Fuzz the parser, syntax validation, execution, and pattern matching
         shell: bash
+        env:
+          FUZZ_SECONDS: ${{ github.event_name == 'pull_request' && '120' || '600' }}
         run: |
           set -euo pipefail
           mkdir -p build/fuzz-artifacts build/fuzz-logs
@@ -262,7 +259,7 @@ jobs:
           fuzz() {
             local name=$1 max_len=$2
             "build/ci-linux-clang-debug/tests/${name}_fuzzer" "build/fuzz-corpus-$name" \
-              -max_total_time=120 -timeout=5 -max_len="$max_len" \
+              -max_total_time="$FUZZ_SECONDS" -timeout=5 -max_len="$max_len" \
               -rss_limit_mb=2048 -artifact_prefix=build/fuzz-artifacts/ \
               > "build/fuzz-logs/$name.log" 2>&1
           }
@@ -312,11 +309,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-          persist-credentials: false
+      - *checkout
 
       - name: Set up Python
         uses: actions/setup-python@v6
@@ -364,153 +357,118 @@ jobs:
             printf '```\n'
           } >> "$GITHUB_STEP_SUMMARY"
 
+  # Static names let GitHub report skipped required checks without a runner.
   build-macos:
     needs: changes
-    # Expand each required matrix name even when documentation changes skip the steps.
-    if: ${{ !cancelled() }}
-    name: Test ${{ matrix.target }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - target: macos-x86_64
-            runner: macos-15-intel
-            architectures: x86_64
-            verify_architectures: x86_64
-            architecture_count: 1
-            deployment_target: "12.0"
-            ctest_args: "-E ^build_system_configuration_tests$"
-          - target: macos-arm64
-            runner: macos-15
-            architectures: arm64
-            verify_architectures: arm64
-            architecture_count: 1
-            deployment_target: "15.0"
-            ctest_args: ""
-          - target: macos-universal2
-            runner: macos-15
-            architectures: "x86_64;arm64"
-            verify_architectures: "x86_64 arm64"
-            architecture_count: 2
-            deployment_target: "12.0"
-            # The arm64 slice runs on the same runner as macos-arm64, so this
-            # target only builds and checks the binary.
-            skip_tests: true
-    runs-on: ${{ needs.changes.outputs.docs_only == 'true' && 'ubuntu-24.04' || matrix.runner }}
+    name: Test macos-x86_64
+    # Release builds already test all seven archive targets.
+    if: &platform ${{ !cancelled() && !inputs.source_ref && needs.changes.outputs.docs_only != 'true' }}
+    runs-on: macos-15-intel
     timeout-minutes: 60
-    steps:
-      - name: Checkout repository
-        if: &build needs.changes.outputs.docs_only != 'true'
-        uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-          persist-credentials: false
+    env:
+      TARGET: macos-x86_64
+      OSX_ARCHITECTURES: x86_64
+      OSX_DEPLOYMENT_TARGET: "12.0"
+      CTEST_ARGS: "-E ^build_system_configuration_tests$"
+    steps: &macos
+      - *checkout
 
       - name: Set up Python
-        if: *build
         uses: actions/setup-python@v6
         with:
           python-version: "3.13"
 
       - name: Set up the compiler cache
-        if: *build
         uses: ./.github/actions/ccache
         with:
-          key: ${{ matrix.target }}
+          key: ${{ env.TARGET }}
 
       - name: Configure
-        if: *build
-        env:
-          OSX_ARCHITECTURES: ${{ matrix.architectures }}
-          OSX_DEPLOYMENT_TARGET: ${{ matrix.deployment_target }}
         run: |
           cmake --preset release-artifact \
             -DCMAKE_OSX_ARCHITECTURES="$OSX_ARCHITECTURES" \
             -DCMAKE_OSX_DEPLOYMENT_TARGET="$OSX_DEPLOYMENT_TARGET"
 
       - name: Build
-        if: *build
         run: cmake --build --preset release-artifact --parallel
 
       - name: Run all tests in parallel
-        if: needs.changes.outputs.docs_only != 'true' && !matrix.skip_tests
-        env:
-          CTEST_ARGS: ${{ matrix.ctest_args }}
+        if: env.TARGET != 'macos-universal2'
         # Only one Linux and one macOS target run the slow build-system suite.
         run: ctest --preset release-artifact --parallel 4 $CTEST_ARGS
 
       - name: Verify Mach-O architectures and minimum macOS version
-        if: *build
-        env:
-          EXPECTED_ARCHITECTURES: ${{ matrix.verify_architectures }}
-          EXPECTED_ARCHITECTURE_COUNT: ${{ matrix.architecture_count }}
-          EXPECTED_DEPLOYMENT_TARGET: ${{ matrix.deployment_target }}
         run: |
           set -euo pipefail
           binary=build/release-artifact/cjsh
-          read -r -a expected_architectures <<< "$EXPECTED_ARCHITECTURES"
+          IFS=';' read -r -a expected_architectures <<< "$OSX_ARCHITECTURES"
           lipo "$binary" -verify_arch "${expected_architectures[@]}"
           architecture_count=$(lipo -archs "$binary" | wc -w | tr -d ' ')
-          if [[ "$architecture_count" != "$EXPECTED_ARCHITECTURE_COUNT" ]]; then
-            echo "Expected $EXPECTED_ARCHITECTURE_COUNT Mach-O slices, found $architecture_count" >&2
+          if [[ "$architecture_count" != "${#expected_architectures[@]}" ]]; then
+            echo "Expected ${#expected_architectures[@]} Mach-O slices, found $architecture_count" >&2
             exit 1
           fi
           minimum_versions=$(otool -arch all -l "$binary" | awk '$1 == "minos" { print $2 }' | sort -u)
-          if [[ "$minimum_versions" != "$EXPECTED_DEPLOYMENT_TARGET" ]]; then
-            echo "Expected macOS $EXPECTED_DEPLOYMENT_TARGET minimum, found: $minimum_versions" >&2
+          if [[ "$minimum_versions" != "$OSX_DEPLOYMENT_TARGET" ]]; then
+            echo "Expected macOS $OSX_DEPLOYMENT_TARGET minimum, found: $minimum_versions" >&2
             exit 1
           fi
           file "$binary"
 
+  build-macos-arm64:
+    needs: changes
+    name: Test macos-arm64
+    if: *platform
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      TARGET: macos-arm64
+      OSX_ARCHITECTURES: arm64
+      OSX_DEPLOYMENT_TARGET: "15.0"
+      CTEST_ARGS: ""
+    steps: *macos
+
+  build-macos-universal2:
+    needs: changes
+    name: Test macos-universal2
+    if: &extra ${{ !cancelled() && !inputs.source_ref && github.event_name != 'pull_request' }}
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      TARGET: macos-universal2
+      OSX_ARCHITECTURES: "x86_64;arm64"
+      OSX_DEPLOYMENT_TARGET: "12.0"
+    steps: *macos
+
   build-linux-gnu:
     needs: changes
-    if: ${{ !cancelled() }}
-    name: Test ${{ matrix.target }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - target: linux-gnu-x86_64
-            runner: ubuntu-22.04
-            machine: x86_64
-            ctest_args: ""
-          - target: linux-gnu-arm64
-            runner: ubuntu-22.04-arm
-            machine: aarch64
-            ctest_args: "-E ^build_system_configuration_tests$"
-    runs-on: ${{ needs.changes.outputs.docs_only == 'true' && 'ubuntu-24.04' || matrix.runner }}
+    name: Test linux-gnu-x86_64
+    if: *platform
+    runs-on: ubuntu-22.04
     timeout-minutes: 60
-    steps:
-      - name: Checkout repository
-        if: *build
-        uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-          persist-credentials: false
+    env:
+      EXPECTED_MACHINE: x86_64
+      CTEST_ARGS: ""
+    steps: &gnu
+      - *checkout
 
       - name: Set up Python
-        if: *build
         uses: actions/setup-python@v6
         with:
           python-version: "3.13"
 
       - name: Configure
-        if: *build
         run: cmake --preset release-artifact
 
       - name: Build
-        if: *build
         run: cmake --build --preset release-artifact --parallel
 
       - name: Run all tests in parallel
-        if: *build
-        env:
-          CTEST_ARGS: ${{ matrix.ctest_args }}
         # Only one Linux and one macOS target run the slow build-system suite.
         run: ctest --preset release-artifact --parallel 4 $CTEST_ARGS
 
       - name: Collect function timings
-        if: needs.changes.outputs.docs_only != 'true' && matrix.target == 'linux-gnu-x86_64'
+        if: env.EXPECTED_MACHINE == 'x86_64'
         shell: bash
         run: |
           echo 'function,workload,ns_per_call' > function-timings.csv
@@ -518,16 +476,13 @@ jobs:
             cut -d, -f2- | LC_ALL=C sort >> function-timings.csv
 
       - name: Preserve function timings
-        if: needs.changes.outputs.docs_only != 'true' && matrix.target == 'linux-gnu-x86_64'
+        if: env.EXPECTED_MACHINE == 'x86_64'
         uses: actions/upload-artifact@v4
         with:
           name: function-timings-linux-gnu-x86_64
           path: function-timings.csv
 
       - name: Verify glibc ELF binary
-        if: *build
-        env:
-          EXPECTED_MACHINE: ${{ matrix.machine }}
         run: |
           set -euo pipefail
           binary=build/release-artifact/cjsh
@@ -543,21 +498,27 @@ jobs:
           file "$binary"
           ldd "$binary"
 
-  build-windows-wsl:
+  build-linux-gnu-arm64:
     needs: changes
-    if: *run-ci
+    name: Test linux-gnu-arm64
+    if: *extra
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 60
+    env:
+      EXPECTED_MACHINE: aarch64
+      CTEST_ARGS: "-E ^build_system_configuration_tests$"
+    steps: *gnu
+
+  build-windows-wsl:
     name: Test windows-wsl2-ubuntu-24.04-x86_64
+    if: github.event_name != 'pull_request'
     runs-on: windows-2025
     timeout-minutes: 60
     defaults:
       run:
         shell: wsl-bash_Ubuntu-24.04 {0}
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-          persist-credentials: false
+      - *checkout
 
       - name: Set up Ubuntu in WSL 2
         uses: Vampire/setup-wsl@d1da7f2c0322a5ee4f24975344f67fc0f5baf364 # v7.0.0
@@ -610,35 +571,17 @@ jobs:
 
   build-linux-musl:
     needs: changes
-    if: ${{ !cancelled() }}
-    name: Test ${{ matrix.target }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - target: linux-musl-x86_64
-            runner: ubuntu-22.04
-            docker_platform: linux/amd64
-            machine: x86_64
-          - target: linux-musl-arm64
-            runner: ubuntu-22.04-arm
-            docker_platform: linux/arm64
-            machine: aarch64
-    runs-on: ${{ needs.changes.outputs.docs_only == 'true' && 'ubuntu-24.04' || matrix.runner }}
+    name: Test linux-musl-x86_64
+    if: *platform
+    runs-on: ubuntu-22.04
     timeout-minutes: 60
-    steps:
-      - name: Checkout repository
-        if: *build
-        uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-          persist-credentials: false
+    env:
+      DOCKER_PLATFORM: linux/amd64
+      EXPECTED_MACHINE: x86_64
+    steps: &musl
+      - *checkout
 
       - name: Build and test static musl binary
-        if: *build
-        env:
-          DOCKER_PLATFORM: ${{ matrix.docker_platform }}
-          EXPECTED_MACHINE: ${{ matrix.machine }}
         run: |
           set -euo pipefail
           docker run --rm \
@@ -670,6 +613,17 @@ jobs:
               file build/release-static/cjsh
             '
 
+  build-linux-musl-arm64:
+    needs: changes
+    name: Test linux-musl-arm64
+    if: *extra
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 60
+    env:
+      DOCKER_PLATFORM: linux/arm64
+      EXPECTED_MACHINE: aarch64
+    steps: *musl
+
   build-minimal:
     needs: changes
     if: *run-ci
@@ -677,11 +631,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-          persist-credentials: false
+      - *checkout
 
       - name: Set up Python
         uses: actions/setup-python@v6

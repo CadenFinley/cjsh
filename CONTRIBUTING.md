@@ -277,11 +277,22 @@ Administrators must also enable **Private vulnerability reporting** in GitHub's
 repository security settings so the reporting link in [SECURITY.md](SECURITY.md) works.
 Do not use public issues for sensitive vulnerability details.
 
-The CI workflow also builds and runs the full CTest suite on a Windows 2025 runner
-using Ubuntu 24.04 under WSL 2. It uses the `release-artifact` preset and four test
-workers, with a regular Linux user and a checkout inside the Linux filesystem so
-file permissions and executable bits behave as expected. To reproduce locally in
-WSL, clone the repository under your Linux home directory and use the same preset.
+### CI schedule
+
+- For code changes, pull requests test Intel and ARM64 macOS and x86-64 Linux with glibc and musl.
+  CI also checks the minimal build, lint, coverage, sanitizers, conformance, and four fuzz targets.
+  Each fuzzer runs for two minutes.
+- After a merge, a Linux smoke test checks pipelines, POSIX arithmetic, and command substitution on `master`.
+- Daily at 06:37 UTC and on manual runs, CI also tests ARM64 Linux with both libraries and Ubuntu 24.04 under WSL 2.
+  It verifies both slices of the Universal2 binary. Each fuzzer runs for ten minutes.
+- Before release, the release workflow tests the seven archive targets. It calls CI for the remaining checks on the same commit.
+
+GitHub reports the four deferred platform checks as skipped on pull requests.
+To test all platforms before a merge, run **CI Build and Test** manually on the branch.
+
+WSL 2 tests use a regular Linux user and four test workers on Windows 2025.
+To reproduce the tests, clone the repository under your Linux home directory in WSL.
+Use the `release-artifact` preset.
 
 ## Releases
 
