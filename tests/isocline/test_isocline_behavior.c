@@ -6022,6 +6022,128 @@ static bool test_term_color_bits_and_toggle_roundtrip(void) {
     return true;
 }
 
+typedef struct plain_reader_s {
+    ic_env_t* env;
+    tty_t* tty;
+    bool noedit;
+    int saved_stdin;
+    int writer;
+    struct sigaction saved_alarm;
+    struct sigaction saved_usr1;
+} plain_reader_t;
+
+static volatile sig_atomic_t g_plain_reader_signal = 0;
+static volatile sig_atomic_t g_plain_reader_timeout = 0;
+static bool g_plain_reader_raise = false;
+
+static void plain_reader_handler(int signum) {
+    if (signum == SIGALRM) {
+        g_plain_reader_timeout = 1;
+    } else {
+        g_plain_reader_signal = 1;
+    }
+}
+
+static void plain_reader_event(void* arg) {
+    (void)arg;
+    if (g_plain_reader_raise) {
+        // The signal comes after the event check, and before the reader waits.
+        g_plain_reader_raise = false;
+        (void)raise(SIGUSR1);
+    } else if (g_plain_reader_signal != 0 || g_plain_reader_timeout != 0) {
+        (void)ic_push_key_event(IC_KEY_EVENT_INTERRUPT);
+    }
+}
+
+// Read from a pipe without the editor. An alarm ends a read that blocks.
+static bool plain_reader_start(plain_reader_t* reader) {
+    int fds[2];
+    reader->env = ensure_env();
+    if (reader->env == NULL || pipe(fds) != 0) {
+        return false;
+    }
+    reader->tty = reader->env->tty;
+    reader->noedit = reader->env->noedit;
+    reader->env->tty = NULL;
+    reader->env->noedit = true;
+    reader->saved_stdin = dup(STDIN_FILENO);
+    (void)dup2(fds[0], STDIN_FILENO);
+    (void)close(fds[0]);
+    reader->writer = fds[1];
+    g_plain_reader_signal = 0;
+    g_plain_reader_timeout = 0;
+    struct sigaction action;
+    memset(&action, 0, sizeof(action));
+    action.sa_handler = plain_reader_handler;
+    (void)sigemptyset(&action.sa_mask);
+    (void)sigaction(SIGALRM, &action, &reader->saved_alarm);
+    (void)sigaction(SIGUSR1, &action, &reader->saved_usr1);
+    ic_set_readline_event_callback(plain_reader_event, NULL);
+    (void)alarm(5);
+    return true;
+}
+
+static void plain_reader_stop(plain_reader_t* reader) {
+    (void)alarm(0);
+    ic_set_readline_event_callback(NULL, NULL);
+    (void)sigaction(SIGALRM, &reader->saved_alarm, NULL);
+    (void)sigaction(SIGUSR1, &reader->saved_usr1, NULL);
+    if (reader->writer >= 0) {
+        (void)close(reader->writer);
+    }
+    if (reader->saved_stdin >= 0) {
+        (void)dup2(reader->saved_stdin, STDIN_FILENO);
+        (void)close(reader->saved_stdin);
+    } else {
+        (void)close(STDIN_FILENO);
+    }
+    reader->env->tty = reader->tty;
+    reader->env->noedit = reader->noedit;
+}
+
+static bool plain_reader_gives(const char* text, ic_readline_disposition_t disposition) {
+    const ic_readline_result_t result = ic_readline_with_status("", NULL, NULL);
+    const bool matches = result.disposition == disposition && result.input != NULL &&
+                         strcmp(result.input, text) == 0;
+    if (!matches) {
+        expect_safe_log("expected '%s' (%d), got '%s' (%d)\n", text, (int)disposition,
+                        result.input == NULL ? "" : result.input, (int)result.disposition);
+    }
+    ic_free(result.input);
+    return matches;
+}
+
+static bool test_plain_reader_keeps_a_signal_before_the_wait(void) {
+    plain_reader_t reader;
+    EXPECT_TRUE(plain_reader_start(&reader), "start a reader without the editor");
+    g_plain_reader_raise = true;
+    const bool interrupted =
+        plain_reader_gives(IC_READLINE_TOKEN_CTRL_C, IC_READLINE_DISPOSITION_INTERRUPT);
+    const bool timeout = g_plain_reader_timeout != 0;
+    plain_reader_stop(&reader);
+    EXPECT_TRUE(interrupted, "a signal should interrupt the read");
+    EXPECT_FALSE(timeout, "a signal between the event check and the wait should end the wait");
+    return true;
+}
+
+static bool test_plain_reader_holds_input_between_lines(void) {
+    plain_reader_t reader;
+    EXPECT_TRUE(plain_reader_start(&reader), "start a reader without the editor");
+    // The pipe stays open, so a wait with a line in the buffer does not end.
+    bool matches = write(reader.writer, "one\ntwo\npar", 11) == 11 &&
+                   plain_reader_gives("one", IC_READLINE_DISPOSITION_SUBMIT) &&
+                   plain_reader_gives("two", IC_READLINE_DISPOSITION_SUBMIT) &&
+                   write(reader.writer, "tial\nend", 8) == 8 &&
+                   plain_reader_gives("partial", IC_READLINE_DISPOSITION_SUBMIT);
+    (void)close(reader.writer);
+    reader.writer = -1;
+    matches = matches && plain_reader_gives("end", IC_READLINE_DISPOSITION_SUBMIT) &&
+              plain_reader_gives(IC_READLINE_TOKEN_CTRL_D, IC_READLINE_DISPOSITION_EOF);
+    plain_reader_stop(&reader);
+    EXPECT_TRUE(matches, "the reader should give each line, the partial line, and the end");
+    return true;
+}
+
 static bool test_history_entry_decoder(void) {
     const char* encoded = "a\\n\\t\\r\\\\\\x23\\xAf ";
     const char expected[] = {'a', '\n', '\t', '\\', '#', (char)0xAF, ' ', '\0'};
@@ -6363,6 +6485,9 @@ static const test_case_t kTests[] = {
      test_custom_menu_rejects_calls_without_active_editor},
     {"status_message_callback_registration", test_status_message_callback_registration},
     {"term_color_bits_and_toggle_roundtrip", test_term_color_bits_and_toggle_roundtrip},
+    {"plain_reader_keeps_a_signal_before_the_wait",
+     test_plain_reader_keeps_a_signal_before_the_wait},
+    {"plain_reader_holds_input_between_lines", test_plain_reader_holds_input_between_lines},
 };
 
 int main(void) {
