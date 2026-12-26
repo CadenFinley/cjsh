@@ -27,7 +27,9 @@
 
 
 import argparse
-from concurrent.futures import ThreadPoolExecutor, as_completed
+import csv
+import math
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 import os
 import shlex
@@ -36,12 +38,15 @@ import statistics
 import subprocess
 import sys
 import time
-from typing import List, Tuple, Dict, Optional
+from typing import List, Tuple, Optional
 
 RUNS = 50
 
 SHELL_COMMANDS = {
     "posix": {
+        "arithmetic": "-c 'total=0; i=1; while [ $i -le 1000 ]; do total=$((total+i)); i=$((i+1)); done; echo $total'",
+        "parameter_expansion": """-c 'i=1; while [ $i -le 500 ]; do file=/tmp/src/name$i.txt; base=${file##*/}; echo "${base%.txt}"; i=$((i+1)); done'""",
+        "command_substitution": """-c 'i=1; while [ $i -le 50 ]; do value=$(echo "$i"); echo "$value"; i=$((i+1)); done'""",
         "loop": "-c 'i=1; while [ $i -le 5000 ]; do echo $i; i=$((i+1)); done'",
         "loop_even": "-c 'i=1; while [ $i -le 5000 ]; do if [ $((i % 2)) -eq 0 ]; then echo $i; fi; i=$((i+1)); done'",
         "prime_sieve": '-c \'MAX=1000; primes=""; i=2; while [ $i -le $MAX ]; do is_prime=1; for p in $primes; do if [ $((p*p)) -gt $i ]; then break; fi; if [ $((i % p)) -eq 0 ]; then is_prime=0; break; fi; done; if [ $is_prime -eq 1 ]; then echo $i; primes="$primes $i"; fi; i=$((i+1)); done\'',
@@ -50,6 +55,9 @@ SHELL_COMMANDS = {
         "subshell_traversal": '-c \'for dir in /bin /usr/bin /usr/sbin; do if [ -d "$dir" ]; then (cd "$dir" && ls >/dev/null); fi; done\'',
     },
     "fish": {
+        "arithmetic": '-c \'set total 0; for i in (seq 1000); set total (math "$total + $i"); end; echo $total\'',
+        "parameter_expansion": "-c 'for i in (seq 500); path basename -E /tmp/src/name$i.txt; end'",
+        "command_substitution": "-c 'for i in (seq 50); set value (echo $i); echo $value; end'",
         "loop": "-c 'for i in (seq 5000); echo $i; end'",
         "loop_even": "-c 'for i in (seq 5000); if test (math \"$i % 2\") -eq 0; echo $i; end; end'",
         "prime_sieve": '-c \'set MAX 1000; set primes; set i 2; while test $i -le $MAX; set is_prime 1; for p in $primes; if test (math "$p * $p") -gt $i; break; end; if test (math "$i % $p") -eq 0; set is_prime 0; break; end; end; if test $is_prime -eq 1; echo $i; set primes $primes $i; end; set i (math "$i + 1"); end\'',
@@ -58,32 +66,53 @@ SHELL_COMMANDS = {
         "subshell_traversal": "-c 'for dir in /bin /usr/bin /usr/sbin; if test -d $dir; pushd $dir >/dev/null; ls >/dev/null; popd >/dev/null; end; end'",
     },
     "nu": {
-        "loop": "-c '1..5000 | each { |i| echo $i }'",
-        "loop_even": "-c '1..5000 | where { |i| $i mod 2 == 0 } | each { |i| echo $i }'",
-        "prime_sieve": "-c 'let MAX = 1000; mut primes = []; mut i = 2; while $i <= $MAX { mut is_prime = true; for p in $primes { if ($p * $p) > $i { break }; if ($i mod $p) == 0 { $is_prime = false; break } }; if $is_prime { echo $i; $primes = ($primes | append $i) }; $i = $i + 1 }'",
+        "arithmetic": "-c 'mut total = 0; for i in 1..1000 { $total += $i }; print $total'",
+        "parameter_expansion": """-c 'for i in 1..500 { print ($"/tmp/src/name($i).txt" | path parse | get stem) }'""",
+        "command_substitution": "-c 'for i in 1..50 { let value = (echo $i); print $value }'",
+        "loop": "-c 'for i in 1..5000 { print $i }'",
+        "loop_even": "-c 'for i in 1..5000 { if ($i mod 2 == 0) { print $i } }'",
+        "prime_sieve": "-c 'let MAX = 1000; mut primes = []; mut i = 2; while $i <= $MAX { mut is_prime = true; for p in $primes { if ($p * $p) > $i { break }; if ($i mod $p) == 0 { $is_prime = false; break } }; if $is_prime { print $i; $primes = ($primes | append $i) }; $i = $i + 1 }'",
         "branching": "-c 'mut count = 0; for i in 1..2000 { if (($i mod 15) == 0) { $count += 1 } else if (($i mod 3) == 0) { } else if (($i mod 5) == 0) { } }; echo $count'",
         "function_calls": "-c 'def sum [values: list<int>] { mut out = 0; for v in $values { $out += $v }; $out }; for _ in 1..400 { sum [1 2 3 4 5] | ignore }'",
         "subshell_traversal": "-c 'for dir in [/bin /usr/bin /usr/sbin] { if ($dir | path exists) { cd $dir; ls | ignore } }'",
     },
     "elvish": {
-        "loop": "-c \"sh -c 'i=1; while [ $i -le 5000 ]; do echo $i; i=$((i+1)); done'\"",
-        "loop_even": "-c \"sh -c 'i=1; while [ $i -le 5000 ]; do if [ $((i % 2)) -eq 0 ]; then echo $i; fi; i=$((i+1)); done'\"",
-        "prime_sieve": "-c \"sh -c 'MAX=1000; i=2; while [ $i -le $MAX ]; do is_prime=1; j=2; while [ $((j*j)) -le $i ]; do if [ $((i % j)) -eq 0 ]; then is_prime=0; break; fi; j=$((j+1)); done; if [ $is_prime -eq 1 ]; then echo $i; fi; i=$((i+1)); done'\"",
-        "branching": "-c \"sh -c 'count=0; i=1; while [ $i -le 2000 ]; do if [ $((i % 15)) -eq 0 ]; then count=$((count+1)); elif [ $((i % 3)) -eq 0 ]; then :; elif [ $((i % 5)) -eq 0 ]; then :; fi; i=$((i+1)); done; echo $count'\"",
-        "function_calls": "-c \"sh -c 'sum(){ out=0; for n in $@; do out=$((out+n)); done; echo $out; }; i=1; while [ $i -le 400 ]; do sum 1 2 3 4 5 >/dev/null; i=$((i+1)); done'\"",
-        "subshell_traversal": "-c \"sh -c 'for dir in /bin /usr/bin /usr/sbin; do if [ -d $dir ]; then (cd $dir && ls >/dev/null); fi; done'\"",
+        "parameter_expansion": "-c 'use path; use str; for i [(range 1 501)] { echo (str:trim-suffix (path:base /tmp/src/name$i.txt) .txt) }'",
+        "prime_sieve": "-c 'var primes = []; for i [(range 2 1001)] { var prime = 1; for p $primes { if (> (* $p $p) $i) { break }; if (== (% $i $p) 0) { set prime = 0; break } }; if (== $prime 1) { echo $i; set primes = [$@primes $i] } }'",
+        "subshell_traversal": "-c 'var old = $pwd; for dir [/bin /usr/bin /usr/sbin] { cd $dir; ls >/dev/null; cd $old }'",
+        "arithmetic": "-c 'var sum = 0; for i [(range 1 1001)] { set sum = (+ $sum $i) }; echo $sum'",
+        "command_substitution": "-c 'for i [(range 1 51)] { var value = (echo $i); echo $value }'",
+        "loop": "-c 'for i [(range 1 5001)] { echo $i }'",
+        "loop_even": "-c 'for i [(range 1 5001)] { if (== (% $i 2) 0) { echo $i } }'",
+        "branching": "-c 'var count = 0; for i [(range 1 2001)] { if (== (% $i 15) 0) { set count = (+ $count 1) } elif (== (% $i 3) 0) { } elif (== (% $i 5) 0) { } }; echo $count'",
+        "function_calls": "-c 'fn sum {|a b c d e| var total = 0; for n [$a $b $c $d $e] { set total = (+ $total $n) }; echo $total }; for i [(range 1 401)] { sum 1 2 3 4 5 >/dev/null }'",
     },
     "ion": {
-        "loop": "-c \"sh -c 'i=1; while [ $i -le 5000 ]; do echo $i; i=$((i+1)); done'\"",
-        "loop_even": "-c \"sh -c 'i=1; while [ $i -le 5000 ]; do if [ $((i % 2)) -eq 0 ]; then echo $i; fi; i=$((i+1)); done'\"",
-        "prime_sieve": "-c \"sh -c 'MAX=1000; i=2; while [ $i -le $MAX ]; do is_prime=1; j=2; while [ $((j*j)) -le $i ]; do if [ $((i % j)) -eq 0 ]; then is_prime=0; break; fi; j=$((j+1)); done; if [ $is_prime -eq 1 ]; then echo $i; fi; i=$((i+1)); done'\"",
-        "branching": "-c \"sh -c 'count=0; i=1; while [ $i -le 2000 ]; do if [ $((i % 15)) -eq 0 ]; then count=$((count+1)); elif [ $((i % 3)) -eq 0 ]; then :; elif [ $((i % 5)) -eq 0 ]; then :; fi; i=$((i+1)); done; echo $count'\"",
-        "function_calls": "-c \"sh -c 'sum(){ out=0; for n in $@; do out=$((out+n)); done; echo $out; }; i=1; while [ $i -le 400 ]; do sum 1 2 3 4 5 >/dev/null; i=$((i+1)); done'\"",
-        "subshell_traversal": "-c \"sh -c 'for dir in /bin /usr/bin /usr/sbin; do if [ -d $dir ]; then (cd $dir && ls >/dev/null); fi; done'\"",
+        "parameter_expansion": """-c 'for i in 1..501; let file = /tmp/src/name${i}.txt; echo $replace($basename($file) .txt ""); end'""",
+        "prime_sieve": "-c 'let primes = []; for i in 2..1001; let is_prime = 1; for p in @primes; if test $((p*p)) -gt $i; break; end; if test $((i % p)) -eq 0; let is_prime = 0; break; end; end; if test $is_prime -eq 1; echo $i; let primes ++= [$i]; end; end; test @primes[-1] -eq 997'",
+        "subshell_traversal": "-c 'for dir in /bin /usr/bin /usr/sbin; pushd $dir >/dev/null; ls >/dev/null; popd >/dev/null; end'",
+        "arithmetic": "-c 'let total = 0; for i in 1..1001; let total += $i; end; echo $total'",
+        "command_substitution": "-c 'for i in 1..51; let value = $(echo $i); echo $value; end'",
+        "loop": "-c 'for i in 1..5001; echo $i; end'",
+        "loop_even": "-c 'for i in 1..5001; if test $((i % 2)) -eq 0; echo $i; end; end'",
+        "branching": "-c 'let count = 0; for i in 1..2001; if test $((i % 15)) -eq 0; let count += 1; else if test $((i % 3)) -eq 0; true; else if test $((i % 5)) -eq 0; true; end; end; echo $count'",
+        "function_calls": "-c 'fn sum a b c d e; let total = 0; for n in $a $b $c $d $e; let total += $n; end; echo $total; end; for i in 1..401; sum 1 2 3 4 5 >/dev/null; end'",
     },
 }
 
+COMMON_COMMANDS = {
+    "exit": "-c 'exit 0'",
+    "pipeline": "-c 'printf cjsh | tr cjsh CJSH | cat'",
+    "external_commands": "-c '" + "; ".join(["basename /tmp/cjsh"] * 10) + "'",
+}
+
 COMMAND_PLAN = [
+    {"key": "exit", "description": "Start a noninteractive shell and exit"},
+    {"key": "arithmetic", "description": "Sum the integers from 1 to 1000"},
+    {"key": "parameter_expansion", "description": "Remove a directory and suffix from 500 paths"},
+    {"key": "command_substitution", "description": "Capture command output 50 times"},
+    {"key": "pipeline", "description": "Run a three-stage pipeline"},
+    {"key": "external_commands", "description": "Launch basename 10 times"},
     {"key": "loop", "description": "High-iteration loop with stdout output"},
     {"key": "loop_even", "description": "Loop with conditional filtering"},
     {
@@ -101,13 +130,11 @@ COMMAND_PLAN = [
         "description": "Traverse directories using subshells or directory stack",
     },
 ]
-BASELINE_SHELLS = ["cjsh", "bash", "zsh", "fish", "nu", "osh", "yash", "dash", "elvish", "ion"]
-if shutil.which("shed"):
-    BASELINE_SHELLS.append("shed")
+BASELINE_SHELLS = ["cjsh", "bash", "zsh", "ksh", "fish", "nu", "osh", "yash", "dash", "elvish", "ion", "shed"]
 CJSH_BINARY = "./build/release/cjsh"
 CJSH_DIALECTS = ["cjsh", "posix", "bash"]
 
-ENABLE_BASELINE_TESTS = True
+NATIVE = "./cjsh --dialect cjsh"
 
 
 @dataclass
@@ -130,18 +157,19 @@ class ShellResult:
     runs: List[RunMetrics]
 
     @property
-    def average_time(self) -> float:
-        return statistics.mean(run.elapsed_ms for run in self.runs)
-
-
-all_results: List[List[ShellResult]] = []
-all_commands: List[Dict[str, str]] = []
+    def median_ms(self) -> float:
+        return statistics.median(run.elapsed_ms for run in self.runs)
 
 
 EXPECTED_OUTPUTS = {
-    "hello": {"contains": "hello world"},
-    "loop": {"line_count": 5000, "tolerance": 0},
-    "loop_even": {"line_count": 2500, "tolerance": 0},
+    "exit": {"stdout": ""},
+    "arithmetic": {"stdout": "500500\n"},
+    "parameter_expansion": {"stdout": "".join(f"name{i}\n" for i in range(1, 501))},
+    "command_substitution": {"stdout": "".join(f"{i}\n" for i in range(1, 51))},
+    "pipeline": {"stdout": "CJSH"},
+    "external_commands": {"stdout": "cjsh\n" * 10},
+    "loop": {"stdout": "".join(f"{i}\n" for i in range(1, 5001))},
+    "loop_even": {"stdout": "".join(f"{i}\n" for i in range(2, 5001, 2))},
     "prime_sieve": {"line_count": 168, "tolerance": 0, "contains": "997"},
     "vampire_numbers": {
         "line_count": 24,
@@ -149,7 +177,7 @@ EXPECTED_OUTPUTS = {
     },
     "branching": {"stdout": "133\n"},
     "function_calls": {"stdout": ""},
-    "exit": {"returncode": 0},
+    "subshell_traversal": {"stdout": ""},
 }
 
 
@@ -160,7 +188,7 @@ def validate_command_output(
     Validate that a command produces expected output.
     Returns (is_valid, error_message)
     """
-    expected = EXPECTED_OUTPUTS.get(command_key, {})
+    expected = EXPECTED_OUTPUTS[command_key]
 
     try:
         result = subprocess.run(
@@ -186,7 +214,7 @@ def validate_command_output(
     if "stdout" in expected and result.stdout != expected["stdout"]:
         return (
             False,
-            f"Expected stdout {expected['stdout']!r}, got: {result.stdout[:100]!r}",
+            f"Expected stdout {expected['stdout'][:100]!r}, got: {result.stdout[:100]!r}",
         )
 
     if "contains" in expected and expected["contains"] not in result.stdout:
@@ -253,230 +281,143 @@ def get_shell_command(shell: str, command_key: str) -> Optional[str]:
         if shell in {"cjsh", "bash", "zsh", "osh"} or shell.startswith("./cjsh"):
             return "tests/shell/resources/vampire_numbers.sh"
         return None
-    if shell in ["bash", "zsh", "ksh", "osh", "yash", "dash"] or shell.startswith("./cjsh"):
-        return SHELL_COMMANDS["posix"].get(command_key)
-    if shell in ["fish", "../fish-shell/build/fish"]:
-        return SHELL_COMMANDS["fish"].get(command_key)
-    if shell == "nu":
-        return SHELL_COMMANDS["nu"].get(command_key)
-    if shell == "elvish":
-        return SHELL_COMMANDS["elvish"].get(command_key)
-    if shell == "ion":
-        return SHELL_COMMANDS["ion"].get(command_key)
-    if shell == "xonsh":
-        return SHELL_COMMANDS["xonsh"].get(command_key)
-    if shell in ["tcsh", "csh"]:
-        return SHELL_COMMANDS["csh"].get(command_key)
-    return SHELL_COMMANDS["posix"].get(command_key)
+    if command_key in COMMON_COMMANDS:
+        return COMMON_COMMANDS[command_key]
+    if shell == "zsh" and command_key == "prime_sieve":
+        # The POSIX loop splits the list of primes at spaces.
+        return "-o SH_WORD_SPLIT " + SHELL_COMMANDS["posix"][command_key]
+    return SHELL_COMMANDS.get(shell, SHELL_COMMANDS["posix"]).get(command_key)
 
 
-def measure_shell(shell_name: str, shell_path: str, command: str, runs: int) -> ShellResult:
-    # Keep repetitions sequential within a shell; concurrency is across shells.
-    return ShellResult(
-        shell_name, [run_command_with_timing(shell_path, command) for _ in range(runs)]
-    )
-
-
-def test_command(command_spec: Dict[str, str], runs: int = RUNS, jobs: int = 1) -> None:
-    command_key = command_spec["key"]
-    results: List[ShellResult] = []
-
-    print("----------------------------------------------------------------------")
-    print(f"Testing command: {command_key}")
-    description = command_spec.get("description", "")
-    if description:
-        print(description)
-    print("----------------------------------------------------------------------")
-
-    shells = [(f"./cjsh --dialect {dialect}", CJSH_BINARY) for dialect in CJSH_DIALECTS]
-    if ENABLE_BASELINE_TESTS:
-        shells.extend((shell, shell) for shell in BASELINE_SHELLS)
-
-    # Finish validation before measuring so captured-output validation runs do
-    # not compete with the measured workloads.
-    validated_shells = []
-    for shell_name, shell_path in shells:
-        command = get_shell_command(shell_name, command_key)
-
+def test_command(key, shells, runs, warmup, jobs) -> List[ShellResult]:
+    print(f"Validating {key}")
+    commands = {}
+    for name, path in shells:
+        command = get_shell_command(name, key)
         if command is None:
-            print(f"Skipping {shell_name}: command '{command_key}' not defined")
+            print(f"  Skipping {name} (no native workload)")
             continue
-
-        print()
-        print(f"Validating {shell_name} {command}")
-        is_valid, error_msg = validate_command_output(shell_path, command, command_key)
-        if not is_valid:
-            print(f"  VALIDATION FAILED: {error_msg}")
-            print(f"  Skipping performance test for {shell_name}")
+        valid, error = validate_command_output(path, command, key)
+        if not valid:
+            print(f"  Validation failed for {name} ({error})")
             continue
-        print("  Validation passed")
-        validated_shells.append((shell_name, shell_path, command))
+        print(f"  {name} ({path}) {command}")
+        commands[name] = (path, command)
 
-    if validated_shells:
-        workers = min(jobs, len(validated_shells))
-        print(f"Measuring time and resource usage with up to {workers} shells at a time...")
-        print()
-
-        with ThreadPoolExecutor(max_workers=workers) as executor:
+    results = {name: ShellResult(name, []) for name in commands}
+    print(f"Measuring {key} with {len(results)} shells", flush=True)
+    with ThreadPoolExecutor(max_workers=jobs) as executor:
+        for index in range(warmup + runs):
+            if not results:
+                break
+            # Rotate the first shell so a change in machine load affects all shells.
+            names = list(results)
+            start = index % len(names)
             futures = {
-                executor.submit(measure_shell, shell_name, shell_path, command, runs): shell_name
-                for shell_name, shell_path, command in validated_shells
+                name: executor.submit(run_command_with_timing, *commands[name])
+                for name in names[start:] + names[:start]
             }
-            # Only the main thread prints and updates shared results.
-            for future in as_completed(futures):
-                shell_name = futures[future]
+            for name, future in futures.items():
                 try:
-                    results.append(future.result())
+                    sample = future.result()
                 except (OSError, subprocess.CalledProcessError) as exc:
-                    print(f"  MEASUREMENT FAILED for {shell_name}: {exc}")
-                    print(f"  Skipping performance results for {shell_name}")
+                    print(f"  Measurement failed for {name} ({exc})")
+                    del results[name]
                     continue
-                print(f"  Completed {shell_name}: {runs} runs")
+                if index >= warmup:
+                    results[name].runs.append(sample)
 
-    print("----------------------------------------------------------------------")
-
-    results.sort(key=lambda result: result.average_time)
-
-    all_commands.append(command_spec)
-    all_results.append(results)
-
-    print(f"Completed testing: {command_key}")
-    print()
+    return sorted(results.values(), key=lambda result: result.median_ms)
 
 
-def get_cjsh_version() -> str:
-    try:
-        result = subprocess.run(
-            "./build/release/cjsh --version",
-            shell=True,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        return result.stdout.strip() if result.stdout else "Version unavailable"
-    except Exception:
-        return "Version unavailable"
-
-
-def print_summary(runs: int = RUNS, jobs: int = 1) -> None:
-    print("======================================================================")
-    print("                           FINAL RESULTS SUMMARY")
-    print("======================================================================")
-    print(f"Total runs per command: {runs}")
-    print(f"Maximum concurrent shells: {jobs}")
-    if jobs > 1:
-        print("Concurrent workloads share system resources and can affect timing comparisons.")
-    print(get_cjsh_version())
-    print("CPU usage: mean of (user + system CPU time) / wall time per run; 100% = one core.")
-    print("Resources include child processes accounted for by the OS when the shell waits.")
-    print("Memory: per-run peak resident set size (RSS), in MiB; not summed process-tree memory.")
-    print("Measured runs launch shells directly with stdout/stderr discarded.")
-    print("======================================================================")
-
-    for i, command_spec in enumerate(all_commands):
-        command_key = command_spec["key"]
-        print()
-        description = command_spec.get("description", "")
-        if description:
-            print(f"Command: {command_key} - {description}")
-        else:
-            print(f"Command: {command_key}")
-        print("----------------------------------------------------------------------")
-
-        if not all_results[i]:
+def print_summary(results, descriptions):
+    print("\nWall and CPU times use milliseconds. RSS uses MiB.")
+    print("Ratio divides each median by the native cjsh median. Lower values mean less time.")
+    print("CPU includes children that the shell waits for. 100% represents one core.")
+    print("RSS measures peak resident memory per run. The OS does not sum the process tree.")
+    for key, group in results.items():
+        print(f"\n{key} — {descriptions[key]}")
+        if not group:
             print("No successful measurements for this command.")
-        else:
-            for result in all_results[i]:
-                shell = result.shell
-                times = [run.elapsed_ms for run in result.runs]
-                user_cpu = statistics.mean(run.user_cpu_ms for run in result.runs)
-                system_cpu = statistics.mean(run.system_cpu_ms for run in result.runs)
-                cpu_percent = statistics.mean(run.cpu_percent for run in result.runs)
-                peak_rss = [run.peak_rss_mib for run in result.runs]
-                actual_command = get_shell_command(shell, command_key) or "N/A"
-                print(f"{shell} ({actual_command}):")
-                print(f"  Avg time: {result.average_time:.3f} ms")
-                print(f"  Min time: {min(times):.3f} ms")
-                print(f"  Max time: {max(times):.3f} ms")
-                print(f"  Avg user CPU time: {user_cpu:.3f} ms")
-                print(f"  Avg system CPU time: {system_cpu:.3f} ms")
-                print(f"  Avg CPU usage: {cpu_percent:.2f}%")
-                print(f"  Avg peak RSS: {statistics.mean(peak_rss):.3f} MiB")
-                print(f"  Max peak RSS: {max(peak_rss):.3f} MiB")
-
-        print("----------------------------------------------------------------------")
-
-    print("======================================================================")
+            continue
+        baseline = next((r.median_ms for r in group if r.shell == NATIVE), None)
+        print(f"{'Shell':<23} {'Median':>9} {'Ratio':>7} {'P95':>9} {'Mean':>9} {'StdDev':>9}"
+              f" {'Min':>9} {'Max':>9} {'User':>9} {'System':>9} {'CPU %':>7} {'Avg RSS':>8} {'Max RSS':>8}")
+        for result in group:
+            times = sorted(run.elapsed_ms for run in result.runs)
+            p95 = times[math.ceil(0.95 * len(times)) - 1]
+            ratio = f"{result.median_ms / baseline:.2f}x" if baseline else "n/a"
+            user = statistics.mean(run.user_cpu_ms for run in result.runs)
+            system = statistics.mean(run.system_cpu_ms for run in result.runs)
+            cpu = statistics.mean(run.cpu_percent for run in result.runs)
+            rss = [run.peak_rss_mib for run in result.runs]
+            print(f"{result.shell:<23} {result.median_ms:9.3f} {ratio:>7} {p95:9.3f}"
+                  f" {statistics.mean(times):9.3f} {statistics.pstdev(times):9.3f}"
+                  f" {min(times):9.3f} {max(times):9.3f} {user:9.3f} {system:9.3f}"
+                  f" {cpu:7.2f} {statistics.mean(rss):8.3f} {max(rss):8.3f}")
 
 
-def check_binaries_exist() -> bool:
-    missing_binaries = []
-
-    if not os.path.isfile(CJSH_BINARY):
-        missing_binaries.append(CJSH_BINARY)
-    elif not os.access(CJSH_BINARY, os.X_OK):
-        print(f"Warning: {CJSH_BINARY} exists but is not executable")
-
-    if ENABLE_BASELINE_TESTS:
-        for shell in BASELINE_SHELLS:
-            try:
-                result = subprocess.run(
-                    f"which {shell}", shell=True, capture_output=True, check=False
-                )
-                if result.returncode != 0:
-                    missing_binaries.append(shell)
-            except Exception:
-                missing_binaries.append(shell)
-
-    if missing_binaries:
-        print("Error: The following required binaries are missing or not accessible:")
-        for binary in missing_binaries:
-            if binary.startswith("./build/"):
-                print(f"  {binary} (build the project first)")
-            else:
-                print(f"  {binary} (install or check PATH)")
-        print()
-        print("Please ensure all required binaries are available before running tests.")
-        return False
-
-    return True
+def write_csv(path, results):
+    with open(path, "w", newline="", encoding="utf-8") as stream:
+        writer = csv.writer(stream)
+        writer.writerow(["workload", "shell", "run", "elapsed_ms", "user_cpu_ms",
+                         "system_cpu_ms", "cpu_percent", "peak_rss_mib"])
+        for key, group in results.items():
+            for result in group:
+                for number, run in enumerate(result.runs, 1):
+                    writer.writerow([key, result.shell, number, run.elapsed_ms, run.user_cpu_ms,
+                                     run.system_cpu_ms, run.cpu_percent, run.peak_rss_mib])
 
 
 def main(argv: Optional[List[str]] = None) -> None:
+    descriptions = {spec["key"]: spec["description"] for spec in COMMAND_PLAN}
     parser = argparse.ArgumentParser(description="Compare shell timing, CPU usage, and peak memory.")
-    parser.add_argument(
-        "-j", "--jobs", type=int, default=1,
-        help="Maximum shells to measure concurrently (default: %(default)s); shared load affects timing",
-    )
-    parser.add_argument(
-        "--runs", type=int, default=RUNS,
-        help="Measured runs per shell and command (default: %(default)s)",
-    )
+    parser.add_argument("-j", "--jobs", type=int, default=1,
+                        help="Measure up to this many shells concurrently (default: %(default)s)")
+    parser.add_argument("--runs", type=int, default=RUNS,
+                        help="Measure each shell this many times per workload (default: %(default)s)")
+    parser.add_argument("--warmup", type=int, default=1,
+                        help="Discard this many runs after validation (default: %(default)s)")
+    parser.add_argument("--shell", action="append", choices=BASELINE_SHELLS,
+                        help="Compare a shell with all three cjsh dialects. Repeat to select more shells.")
+    parser.add_argument("--workload", action="append", choices=descriptions,
+                        help="Select a workload. Repeat to select more workloads.")
+    parser.add_argument("--csv", type=os.path.abspath, metavar="FILE",
+                        help="Write individual measurements to a CSV file")
     args = parser.parse_args(argv)
-    if args.jobs <= 0:
-        parser.error("--jobs must be greater than 0")
-    if args.runs <= 0:
-        parser.error("--runs must be greater than 0")
-
+    if args.jobs <= 0 or args.runs <= 0:
+        parser.error("--jobs and --runs must exceed zero")
+    if args.warmup < 0:
+        parser.error("--warmup must be zero or more")
     if not hasattr(os, "wait4"):
-        print("Resource measurement requires os.wait4 (macOS, Linux, or BSD).", file=sys.stderr)
-        sys.exit(1)
+        parser.error("Resource measurement requires os.wait4 (macOS, Linux, or BSD).")
 
-    script_dir = os.path.dirname(os.path.abspath(__file__))
-    parent_dir = os.path.dirname(script_dir)
-    os.chdir(parent_dir)
+    os.chdir(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    if not os.access(CJSH_BINARY, os.X_OK) or not os.path.isfile(CJSH_BINARY):
+        parser.error(f"Build {CJSH_BINARY} before you run the benchmark.")
+    shells = [(f"./cjsh --dialect {dialect}", CJSH_BINARY) for dialect in CJSH_DIALECTS]
+    for name in dict.fromkeys(args.shell or BASELINE_SHELLS):
+        path = shutil.which(name)
+        if path:
+            shells.append((name, path))
+        elif args.shell:
+            parser.error(f"Cannot find {name} on PATH.")
+        else:
+            print(f"Skipping {name} (missing from PATH)")
 
-    if not check_binaries_exist():
-        sys.exit(1)
-
-    print("All required binaries found. Starting performance tests...")
-    print(f"Maximum concurrent shells: {args.jobs}")
-    print()
-
-    for command_spec in COMMAND_PLAN:
-        test_command(command_spec, runs=args.runs, jobs=args.jobs)
-
-    print_summary(runs=args.runs, jobs=args.jobs)
+    print(subprocess.check_output([CJSH_BINARY, "--version"], text=True).strip())
+    print(f"Runs per workload: {args.runs}. Warmup runs: {args.warmup}. Concurrent shells: {args.jobs}.")
+    if args.jobs > 1:
+        print("Concurrent workloads share resources and can affect timing comparisons.")
+    results = {
+        key: test_command(key, shells, args.runs, args.warmup, args.jobs)
+        for key in dict.fromkeys(args.workload or descriptions)
+    }
+    print_summary(results, descriptions)
+    if args.csv:
+        write_csv(args.csv, results)
+    if not all(any(r.shell == NATIVE for r in group) for group in results.values()):
+        sys.exit("Native cjsh did not complete every workload.")
 
 
 if __name__ == "__main__":
