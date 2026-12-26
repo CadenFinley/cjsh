@@ -169,5 +169,31 @@ else
     exit 1
 fi
 
+# An assignment uses the same substitution rules as an argument.
+OUT=$("$CJSH_PATH" --dialect=bash -c 'x=abc; y=${x/b/&&}; z=${x//b/&}; f() { local w=${x/b/<&>}; echo "$w"; }; f; printf "%s:%s\n" "$y" "$z"' 2>&1)
+if [ "$OUT" = "$(printf 'a<b>c\nabbc:abc')" ]; then
+    echo "PASS: patsub_replacement in an assignment"
+else
+    echo "FAIL: patsub_replacement in an assignment (got: '$OUT')"
+    exit 1
+fi
+
+OUT=$("$CJSH_PATH" -c 'x=abc; y=${x/b/&}; echo "$y"' 2>&1)
+if [ "$OUT" = "a&c" ]; then
+    echo "PASS: native substitution keeps a literal ampersand"
+else
+    echo "FAIL: native substitution keeps a literal ampersand (got: '$OUT')"
+    exit 1
+fi
+
+OUT=$("$CJSH_PATH" -c 'set -u; unset v; p=a; x=${v//$p/}; echo after' 2>/dev/null)
+STATUS=$?
+if [ -z "$OUT" ] && [ "$STATUS" -ne 0 ]; then
+    echo "PASS: set -u checks a substitution in an assignment"
+else
+    echo "FAIL: set -u checks a substitution in an assignment (status $STATUS, got: '$OUT')"
+    exit 1
+fi
+
 echo "PASS: advanced parameter expansion tests completed"
 exit 0
