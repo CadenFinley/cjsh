@@ -821,20 +821,6 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::primary() {
     if (is_ascii_digit(c)) {
         return {number_literal(), {}};
     }
-    // Some callers pass $name or ${name} unexpanded, as in a for (( )) header.
-    if (c == '$' && pos_ + 1 < text_.size()) {
-        const bool braced = text_[pos_ + 1] == '{';
-        const size_t name_start = pos_ + (braced ? 2 : 1);
-        size_t name_end = name_start;
-        while (name_end < text_.size() && is_valid_identifier_char(text_[name_end])) {
-            ++name_end;
-        }
-        if (name_end > name_start &&
-            (!braced || (name_end < text_.size() && text_[name_end] == '}'))) {
-            pos_ = name_end + (braced ? 1 : 0);
-            return {read(text_.substr(name_start, name_end - name_start)), {}};
-        }
-    }
     if (!is_valid_identifier_start(c)) {
         fail("syntax error: operand expected");
     }
@@ -1335,24 +1321,6 @@ bool ArithmeticEvaluator::evaluate_cached_bytecode(std::string_view expr, long l
                 ins.imm = number;
                 (void)emit(ins, 1);
                 return {};
-            }
-            if (c == '$' && pos + 1 < text.size()) {
-                const bool braced = text[pos + 1] == '{';
-                const size_t name_start = pos + (braced ? 2 : 1);
-                size_t name_end = name_start;
-                while (name_end < text.size() && is_valid_identifier_char(text[name_end])) {
-                    ++name_end;
-                }
-                if (name_end > name_start &&
-                    (!braced || (name_end < text.size() && text[name_end] == '}'))) {
-                    pos = name_end + (braced ? 1 : 0);
-                    BytecodeOp ins;
-                    ins.kind = BytecodeKind::LoadVar;
-                    ins.arg1 = static_cast<std::uint16_t>(name_start);
-                    ins.arg2 = static_cast<std::uint16_t>(name_end - name_start);
-                    (void)emit(ins, 1);
-                    return {};
-                }
             }
             if (!is_valid_identifier_start(c)) {
                 ok = false;

@@ -111,6 +111,10 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ### Fixed
 
+- `return` with an operand that is not a number ends the function with status 2 in non-POSIX modes, as in Bash. The function continued.
+- `select NAME in; do` accepts an empty list, as Bash does.
+- A backslash in the value of a replacement quotes `&` and itself, as in Bash. With `r='\&'`, `${x/a/$r}` gives `&` in place of `a`.
+- Arithmetic text from a value expands each array subscript, such as `let 'x=a[$((i+1))]'`. It rejects `$name` outside a subscript, as Bash does.
 - The line editor keeps the text and its colors aligned when the system has no free memory.
 - A control key without a binding, such as Ctrl+X, no longer puts a control character in the line or in the query of a menu. Ctrl+U clears the query of the history search and of other menus.
 - The line editor uses the history again after a change of the history file, when an earlier access to the storage failed.

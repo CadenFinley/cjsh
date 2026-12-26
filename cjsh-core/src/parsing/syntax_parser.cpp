@@ -3061,9 +3061,6 @@ Command Parser::parse_for(CommandKind kind) {
             next();
             command.has_in = true;
             read_for_words(command);
-            if (kind == CommandKind::Select && command.words.empty()) {
-                fail("'select' requires a list after 'in'", peek().span.begin);
-            }
         } else if (peek().kind == TokenKind::Word && !peek_keyword("do")) {
             unexpected(peek(), "'do'");
         }

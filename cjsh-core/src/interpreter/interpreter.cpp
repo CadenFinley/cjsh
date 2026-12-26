@@ -942,7 +942,7 @@ long long ShellScriptInterpreter::evaluate_arithmetic_expression(std::string_vie
         if (subscript_expr == "@" || subscript_expr == "*") {
             return {};
         }
-        const long long index = self->evaluate_subscript(subscript_expr);
+        const long long index = self->evaluate_value_subscript(subscript_expr);
         return base + "[" + std::to_string(index) + "]";
     };
 
@@ -962,6 +962,14 @@ long long ShellScriptInterpreter::evaluate_subscript(std::string_view expr) {
     } catch (const ArithmeticError& error) {
         throw SubscriptError(error.what());
     }
+}
+
+// The executor expands the subscripts of a command. A subscript that a value holds, as in
+// printf -v 'a[$((i))]' or let 'x=a[$i]', still needs its expansions.
+long long ShellScriptInterpreter::evaluate_value_subscript(std::string_view expr) {
+    return evaluate_subscript(expr.find_first_of("$`") == std::string_view::npos
+                                  ? std::string(expr)
+                                  : expand_subscript(expr, true));
 }
 
 // publish scalar status together with the executor's most recent pipeline vector.

@@ -171,6 +171,7 @@ class ShellScriptInterpreter {
     long long evaluate_arithmetic_expression(std::string_view expr);
     // Evaluate the subscript of an indexed array. Errors throw SubscriptError.
     long long evaluate_subscript(std::string_view expr);
+    long long evaluate_value_subscript(std::string_view expr);
     // Report an error of a command and return its status.
     int handle_runtime_exception(const std::runtime_error& error);
 

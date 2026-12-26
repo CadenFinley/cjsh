@@ -162,6 +162,9 @@ int return_command(const std::vector<std::string>& args) {
             value.find_first_not_of("0123456789", digits) != std::string::npos ||
             !numeric_utils::parse_long_strict(value, parsed_status)) {
             print_error({ErrorType::INVALID_ARGUMENT, "return", "invalid exit code: " + value, {}});
+            if (!config::is_posix_mode()) {
+                interpreter->control_flow_state().request_return(2);
+            }
             return posix_special_builtin_error(2);
         }
         if (args.size() > first + 1 && !config::is_posix_mode()) {

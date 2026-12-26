@@ -2260,12 +2260,7 @@ std::optional<long long> VariableManager::evaluate_array_index_expression(
 
     long long result = 0;
     if (auto* interpreter = shell ? shell->get_interpreter() : nullptr; interpreter != nullptr) {
-        // The executor expands the subscripts of a command. A subscript that a value holds,
-        // as in printf -v 'a[$((i))]', still needs its expansions.
-        result =
-            interpreter->evaluate_subscript(trimmed.find_first_of("$`") == std::string_view::npos
-                                                ? std::string(trimmed)
-                                                : interpreter->expand_subscript(trimmed, true));
+        result = interpreter->evaluate_value_subscript(trimmed);
     }
     if (result < 0 && array != nullptr && !array->empty()) {
         result = array->rbegin()->first + (result + 1);

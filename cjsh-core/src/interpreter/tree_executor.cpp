@@ -4797,8 +4797,12 @@ std::string ShellScriptInterpreter::expand_parameter_operand(
             result.append(piece);
             return;
         }
-        for (char ch : piece) {
-            if (ch == '\x1F' || (quote_ampersand && ch == '&')) {
+        for (size_t i = 0; i < piece.size(); ++i) {
+            // A backslash in the value of an expansion quotes & and itself, as in bash.
+            const bool escaped = !quote_ampersand && piece[i] == '\\' && i + 1 < piece.size() &&
+                                 (piece[i + 1] == '&' || piece[i + 1] == '\\');
+            const char ch = piece[escaped ? ++i : i];
+            if (ch == '\x1F' || ((quote_ampersand || escaped) && ch == '&')) {
                 result.push_back('\x1F');
             }
             result.push_back(ch);
