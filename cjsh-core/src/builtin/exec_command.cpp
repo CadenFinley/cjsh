@@ -53,7 +53,9 @@
 #include "shell_env.h"
 #include "signal_handler.h"
 
+#if !defined(__GLIBC__) || !defined(_GNU_SOURCE)
 extern char** environ;
+#endif
 
 namespace {
 

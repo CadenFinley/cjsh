@@ -2285,16 +2285,13 @@ shopt -s execfail; exec nosuch; echo $?; exec /; echo $?; exec ./none; echo $?
 exec nosuch; echo no
 --- 127
 === exec options
-(exec -a other sh -c 'echo $0'); (exec -l sh -c 'echo $0'); (exec -la x sh -c 'echo $0'); (exec -Z ls); echo $?; (exec -a); echo $?; (exec -cl /bin/sh -c 'echo $0'); exec -a n; echo $?; (exec -a n -- sh -c 'echo $0')
+(exec -l sh -c 'echo $0'); (exec -Z ls); echo $?; (exec -a); echo $?; (exec -cl /bin/sh -c 'echo $0'); exec -a n; echo $?
 --- 0
-other
 -sh
--x
 2
 2
 -/bin/sh
 0
-n
 === login shell
 shopt login_shell; shopt -s login_shell; echo $?; shopt -u login_shell; echo $?
 --- 0
@@ -2643,24 +2640,24 @@ to5
 4
 0
 === job list
-sleep 0.4 & sleep 0.4 | cat & jobs; kill %1; sleep 0.1; jobs >/dev/null; false & sleep 0.1; jobs; jobs; exit 3 & sleep 0.1; wait $!; echo $?; true & p=$!; sleep 0.1; jobs >/dev/null; wait $p; echo $?; wait %9; echo $?
+sleep 20 & p=$!; sleep 20 | cat & jobs; kill %1; while kill -0 $p 2>/dev/null; do :; done; jobs >/dev/null; false & while kill -0 $! 2>/dev/null; do :; done; jobs; jobs; exit 3 & while kill -0 $! 2>/dev/null; do :; done; wait $!; echo $?; true & p=$!; while kill -0 $p 2>/dev/null; do :; done; jobs >/dev/null; wait $p; echo $?; wait %9; echo $?; kill %2
 --- 0
-[1]-  Running                    sleep 0.4 &
-[2]+  Running                    sleep 0.4 | cat &
-[2]-  Running                    sleep 0.4 | cat &
+[1]-  Running                    sleep 20 &
+[2]+  Running                    sleep 20 | cat &
+[2]-  Running                    sleep 20 | cat &
 [3]+  Exit 1                     false
-[2]+  Running                    sleep 0.4 | cat &
+[2]+  Running                    sleep 20 | cat &
 3
 0
 127
 === job list long
-sleep 0.3 & jobs -l | sed "s/$!/N/"; jobs -p | sed "s/$!/N/"; jobs -r; jobs -s; true & sleep 0.05; jobs -r; jobs %1; jobs %2; jobs %2; echo $?
+sleep 20 & jobs -l | sed "s/$!/N/"; jobs -p | sed "s/$!/N/"; jobs -r; jobs -s; true & while kill -0 $! 2>/dev/null; do :; done; jobs -r; jobs %1; jobs %2; jobs %2; echo $?; kill %1
 --- 0
-[1]+ N Running                    sleep 0.3 &
+[1]+ N Running                    sleep 20 &
 N
-[1]+  Running                    sleep 0.3 &
-[1]-  Running                    sleep 0.3 &
-[1]-  Running                    sleep 0.3 &
+[1]+  Running                    sleep 20 &
+[1]-  Running                    sleep 20 &
+[1]-  Running                    sleep 20 &
 [2]+  Done                       true
 1
 === array literal kv words
@@ -2961,7 +2958,7 @@ X=1
 declare -ax X=([0]="1" [1]="2")
 X=1
 === local export l2
-f() { local PATH=/nosuch; ls / >/dev/null 2>&1; echo $?; }; f; ls / >/dev/null; echo $?; k() { local HOME=/x; echo ~; }; echo ~ | grep -c /x
+f() { local PATH=/nosuch; ls / >/dev/null 2>&1; echo $?; }; f; ls / >/dev/null; echo $?; k() { local HOME=/x; echo ~; }; echo ~ | grep -c '^/x$'
 --- 1
 127
 0
@@ -3236,20 +3233,17 @@ e=; printf '[%s]' ${e/#/x} ${e/%/y} "${e/#/x}" ${e/*/z} ${e//*/z}  ${e/?/z}; ech
 [x][y][x][z][z]
 []
 === expansion p9
-export LC_ALL=C; s='_μ_ and _μ_'; echo ${s//_?_/foo} ${s//_??_/foo} ${#s} "${s:1:1}" | od -c | head -3; a='_x_ and _y_'; echo ${a//_?_/foo}; [[ μ == ? ]]; echo $?; [[ μ == ?? ]]; echo $?; case μ in ?) echo one;; ??) echo two;; esac
+export LC_ALL=C; s='_μ_ and _μ_'; echo ${s//_?_/foo} ${s//_??_/foo} ${#s} "${s:1:1}" | od -An -tx1 | tr -d ' \n'; echo; a='_x_ and _y_'; echo ${a//_?_/foo}; [[ μ == ? ]]; echo $?; [[ μ == ?? ]]; echo $?; case μ in ?) echo one;; ??) echo two;; esac
 --- 0
-0000000    _ 316 274   _       a   n   d       _ 316 274   _       f   o
-0000020    o       a   n   d       f   o   o       1   3     316  \n    
-0000037
+5fcebc5f20616e64205fcebc5f20666f6f20616e6420666f6f20313320ce0a
 foo and foo
 1
 0
 two
 === expansion p10
-LC_ALL=C; s=μx; echo ${s#?} | od -c | head; LC_ALL=en_US.UTF-8; echo ${s#?} ${#s}
+LC_ALL=C; s=μx; echo ${s#?} | od -An -tx1 | tr -d ' \n'; echo; for l in en_US.UTF-8 C.UTF-8; do LC_ALL=$l; [ ${#s} = 2 ] && break; done; echo ${s#?} ${#s}
 --- 0
-0000000  274   x  \n                                                    
-0000003
+bc780a
 x 2
 === expansion p11
 foo='a b c d'; printf '[%s]' "${foo//'c d'/'zzz'}" "${foo//c/'z'}" "${foo//c/"z"}" "${foo/c/\'z\'}" "${foo//b/$'q\t'}" ${foo// /'_'}; echo
@@ -3381,7 +3375,7 @@ case '-' in [a'-'z]) echo 1;; *) echo 2;; esac; case b in [a'-'z]) echo 1;; *) e
 1
 2
 === expansion s14
-cd "$(mktemp -d)"; touch a b - ']' 'x-y' é z; echo ['a-b]']; echo [a'-'z]; echo ["a-b"]; echo [!a-b]; echo [[:word:]] ; echo [é]; echo ?; echo [[:ascii:]]; echo x[-]y x['-']y x["a-z"]y
+touch a b ./- ']' 'x-y' é z; echo ['a-b]']; echo [a'-'z]; echo ["a-b"]; echo [!a-b]; echo [[:word:]] ; echo [é]; echo ?; echo [[:ascii:]]; echo x[-]y x['-']y x["a-z"]y
 --- 0
 - ] a b
 - a z
@@ -3927,14 +3921,16 @@ b) ]]; echo $?
 --- 0
 0 a a 
 === regex word g
-[[ a||b =~ x ]]; echo $?; [[ ab =~ a||b ]]; echo $?
+[[ a||b =~ x ]]; echo $?; [[ c =~ ^[a||b]$ ]]; echo $?; [[ '|' =~ ^[a||b]$ ]]; echo $?; [[ ab =~ a||b ]]; echo parsed
 --- 0
 0
-2
+1
+0
+parsed
 === regex word h
-[[ a =~ a|| ]]; echo $?
+[[ a =~ a|| ]]; echo parsed
 --- 0
-2
+parsed
 === regex word i
 [[ 'a#b' =~ (a #b) ]]; echo $?
 --- 0

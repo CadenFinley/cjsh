@@ -276,9 +276,16 @@ echo survived
         for name, status, message in (("INT", 130, ""), ("QUIT", 131, quit_message)):
             for reset, stdout, stderr in (("", "survived\nstatus=0\n", ""),
                                           (f"trap - {name}; ", f"status={status}\n", message)):
-                with self.subTest(signal=name, reset=reset):
-                    self.assert_result(f"ulimit -c 0; {{ {reset}{child.format(name)}; }} &\n"
-                                       "wait $!\necho status=$?\n", stdout, stderr)
+                script = (f"ulimit -c 0; {{ {reset}{child.format(name)}; }} &\n"
+                          "wait $!\necho status=$?\n")
+                for dialect in DIALECTS:
+                    with self.subTest(signal=name, reset=reset, dialect=dialect):
+                        result, _ = self.run_shell(script, dialect)
+                        # Linux sets the core flag also with a core limit of 0, when a
+                        # program reads the core.
+                        error = result.stderr.replace(" (core dumped)", "")
+                        self.assertEqual((result.stdout, error, result.returncode),
+                                         (stdout, stderr, 0))
 
     def test_trap_runs_for_signal_without_own_flag(self) -> None:
         # yash sigurg*-p.tst: the handler recorded SIGURG but never ran its trap.

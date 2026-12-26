@@ -277,6 +277,24 @@ for mode in '' --posix; do
     fi
 done
 
+# The sh of BusyBox selects an applet by the name that exec gives, so the target is cjsh.
+for dialect in cjsh bash; do
+    OUT=$(HOME="$TMP_DIR" "$CJSH_PATH" --no-config --dialect "$dialect" -c '
+        (exec -a other "$1" --no-config -c "echo \$0")
+        (exec -l "$1" --no-config -c "echo \$0")
+        (exec -la x "$1" --no-config -c "echo \$0")
+        (exec -a n -- "$1" --no-config -c "echo \$0")
+    ' cjsh "$CJSH_PATH" 2>&1)
+    if [ "$OUT" = "other
+-$CJSH_PATH
+-x
+n" ]; then
+        pass_test "exec -a and -l set the name of the command ($dialect)"
+    else
+        fail_test "exec -a and -l set the name of the command ($dialect, got '$OUT')"
+    fi
+done
+
 echo ""
 echo "================================"
 echo "Strict Builtin Compatibility Summary:"

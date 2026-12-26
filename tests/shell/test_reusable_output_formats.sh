@@ -157,12 +157,13 @@ check "xtrace repeats the prefix in a command substitution in the bash dialect" 
 + x=s' \
     'set -x; x=$(echo s)' --dialect bash
 
+# HUP, INT, ALRM, and TERM have the numbers 1, 2, 14, and 15 on each platform.
 check "trap lists EXIT first and then the signals by number" "trap -- 'echo t' EXIT
+trap -- '' HUP
 trap -- 'echo t' INT
-trap -- 'echo t' TERM
-trap -- '' USR1
-trap -- '' USR2" \
-    'trap "echo t" TERM 2 EXIT; trap "" USR2 USR1; trap; trap - EXIT'
+trap -- '' ALRM
+trap -- 'echo t' TERM" \
+    'trap "echo t" TERM 2 EXIT; trap "" ALRM HUP; trap; trap - EXIT'
 check "trap accepts a number with a leading zero" 'ok' \
     'trap "echo no" EXIT; trap 00 EXIT; trap 07 2; echo ok'
 
