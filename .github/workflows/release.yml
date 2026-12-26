@@ -112,6 +112,12 @@ jobs:
           path: ${{ runner.temp }}/cjsh-${{ steps.release.outputs.tag }}-source.tar.gz
           if-no-files-found: error
 
+  checks:
+    needs: prepare
+    uses: ./.github/workflows/ci.yml
+    with:
+      source_ref: ${{ needs.prepare.outputs.source_ref }}
+
   build-macos:
     name: Build ${{ matrix.target }}
     needs: prepare
@@ -387,6 +393,7 @@ jobs:
     name: Verify release bundle
     needs:
       - prepare
+      - checks
       - build-macos
       - build-linux-gnu
       - build-linux-musl
