@@ -200,6 +200,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - In POSIX mode, continue the script after `command break` or `command continue` with an invalid count, as dash, ksh, yash, and zsh do. The shell ended with status 1 or 2. In a loop, the loop also continues.
 - In POSIX mode, give one field for each positional parameter from `"${@:-word}"`, `"${@-word}"`, `"${@:?word}"`, and `"${@?word}"`, as dash, Bash, ksh, yash, and zsh do. With two or more parameters, the expansion gave one field, so `for arg in "${@:-.}"` ran one time. An unquoted `${@:-word}` also joined the parameters when `IFS` was empty.
 - Read `--` and `++` after a number or a group in parentheses as a binary sign and a unary sign in an arithmetic expression, as bash and dash do. `$(($x-$y))` with a negative `y` gave a syntax error in each dialect.
+- In POSIX mode, continue the script after `.` with a directory as its operand, as dash, Bash, yash, and zsh do. The status is 1, as in `bash --posix`. The shell ended.
 - Read the `}` that closes `${ command; }` also when other text follows it, as Bash does. `"${ command; }"` in double quotes and `${ command; }text` reported a syntax error.
 - Read the next lines of an incomplete command at the `PS2` prompt on a terminal without the line editor, such as `TERM=dumb`. cjsh reported a syntax error for the first line.
 - Keep a tilde that follows an expansion in an assignment value. `a=${empty}~` assigned the home directory.

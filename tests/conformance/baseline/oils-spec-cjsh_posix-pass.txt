@@ -284,6 +284,7 @@ builtin-eval-source#224	Eval with syntax error
 builtin-eval-source#311	source looks in PATH for files
 builtin-eval-source#321	source finds files in PATH before current dir
 builtin-eval-source#334	source works for files in subdirectory
+builtin-eval-source#343	source doesn't crash when targeting a directory
 builtin-eval-source#351	sourcing along PATH should ignore directories
 builtin-eval-source#4	Eval
 builtin-eval-source#9	eval accepts/ignores --
