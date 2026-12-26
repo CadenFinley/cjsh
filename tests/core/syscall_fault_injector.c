@@ -1,5 +1,5 @@
 /*
-  startup_policy_injector.c
+  syscall_fault_injector.c
 
   This file is part of cjsh, CJ's Shell
 
