@@ -154,10 +154,12 @@ int main() {
           "publishing a negated pipeline retains both stage statuses");
     shell->set_shell_option(ShellOption::Noexec, false);
     stage.negate_pipeline = false;
-    check(executor.execute_pipeline({stage, Command{}}) == 1,
-          "a missing final command fails the pipeline");
-    check(executor.get_last_pipeline_statuses() == std::vector<int>({23, 1}),
-          "a missing final command preserves the preceding stage status");
+    Command empty;
+    empty.empty_command_status = 5;
+    check(executor.execute_pipeline({stage, empty}) == 5,
+          "a final command without words gives the status of its expansion");
+    check(executor.get_last_pipeline_statuses() == std::vector<int>({23, 5}),
+          "a final command without words preserves the preceding stage status");
 
     cjsh_env::request_exit();
     for (const auto dialect : {config::ShellDialect::Cjsh, config::ShellDialect::Posix}) {

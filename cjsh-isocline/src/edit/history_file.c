@@ -50,6 +50,7 @@ ic_private void history_load_from(history_t* h, const char* fname, long max_entr
     h->disk_store = NULL;
     h->disk_lock_gen = 0;
     h->has_disk_lock_gen = false;
+    h->persistence_failed = false;  // An earlier failure does not disable the new storage.
     mem_free(h->mem, h->fname);
     h->fname = NULL;
 

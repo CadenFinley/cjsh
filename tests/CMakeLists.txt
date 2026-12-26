@@ -138,6 +138,9 @@ target_link_libraries(isocline_behavior_tests PRIVATE cjsh_isocline)
 add_executable(isocline_optimization_tests "${CMAKE_CURRENT_SOURCE_DIR}/isocline/test_isocline_optimizations.c")
 target_link_libraries(isocline_optimization_tests PRIVATE cjsh_isocline)
 
+add_executable(isocline_allocation_tests "${CMAKE_CURRENT_SOURCE_DIR}/isocline/test_allocation_failures.c")
+target_link_libraries(isocline_allocation_tests PRIVATE cjsh_isocline Threads::Threads)
+
 add_executable(isocline_pty_driver "${CMAKE_CURRENT_SOURCE_DIR}/isocline/isocline_pty_driver.c")
 target_link_libraries(isocline_pty_driver PRIVATE cjsh_isocline Threads::Threads)
 
@@ -233,6 +236,7 @@ target_link_libraries(syntax_validation_probe PRIVATE cjsh_core cjsh_isocline)
 foreach(suite IN ITEMS
         isocline_behavior_tests
         isocline_optimization_tests
+        isocline_allocation_tests
         completion_tests
         syntax_highlighting_tests
         history_expansion_tests

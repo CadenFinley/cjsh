@@ -167,18 +167,13 @@ ic_private bool code_is_ascii_char(code_t c, char* chr) {
     }
 }
 
+// Control characters are keys and not text.
 ic_private bool code_is_unicode(code_t c, unicode_t* uchr) {
-    if (c <= KEY_UNICODE_MAX) {
-        if (uchr != NULL) {
-            *uchr = c;
-        }
-        return true;
-    } else {
-        if (uchr != NULL) {
-            *uchr = 0;
-        }
-        return false;
+    const bool is_text = (c >= ' ' && c < 0x7F) || (c >= 0xA0 && c <= KEY_UNICODE_MAX);
+    if (uchr != NULL) {
+        *uchr = is_text ? c : 0;
     }
+    return is_text;
 }
 
 ic_private bool code_is_virt_key(code_t c) {

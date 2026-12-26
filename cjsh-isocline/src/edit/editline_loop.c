@@ -212,8 +212,7 @@ static bool edit_update_status_message(ic_env_t* env, editor_t* eb) {
 
 // Text keys and backspace only edit the buffer. A burst of them can share one redraw.
 static bool edit_key_is_burst_edit(code_t c) {
-    unicode_t u = 0;
-    return c == KEY_BACKSP || (code_is_unicode(c, &u) && ((u >= ' ' && u < 0x7F) || u >= 0xA0));
+    return c == KEY_BACKSP || code_is_unicode(c, NULL);
 }
 
 // Do the hint, status, and redraw that typed-ahead keys postponed.
@@ -635,8 +634,7 @@ edit_loop_entry:
                 unicode_t uchr = 0;
                 if (c == KEY_TAB || (c == KEY_LINEFEED && !env->singleline_only)) {
                     edit_insert_unicode(env, &eb, c == KEY_TAB ? '\t' : '\n');
-                } else if (code_is_unicode(c, &uchr) &&
-                           ((uchr >= ' ' && uchr < 0x7F) || uchr >= 0xA0)) {
+                } else if (code_is_unicode(c, &uchr)) {
                     edit_insert_unicode(env, &eb, uchr);
                 }
                 continue;

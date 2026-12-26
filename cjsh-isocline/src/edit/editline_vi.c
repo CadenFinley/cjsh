@@ -796,7 +796,7 @@ static bool edit_vi_handle_key(ic_env_t* env, editor_t* eb, code_t c) {
         const int count = edit_vi_effective_count(eb);
         edit_vi_reset_pending(eb);
         unicode_t uchr = 0;
-        if (code_is_unicode(c, &uchr) && ((uchr >= ' ' && uchr < 0x7F) || uchr >= 0xA0)) {
+        if (code_is_unicode(c, &uchr)) {
             ssize_t line_start = 0;
             ssize_t line_end = 0;
             if (edit_get_line_bounds(eb, &line_start, &line_end) && eb->pos < line_end) {
@@ -827,7 +827,7 @@ static bool edit_vi_handle_key(ic_env_t* env, editor_t* eb, code_t c) {
         const int count = edit_vi_effective_count(eb);
         edit_vi_reset_pending(eb);
         unicode_t uchr = 0;
-        if (code_is_unicode(c, &uchr) && ((uchr >= ' ' && uchr < 0x7F) || uchr >= 0xA0)) {
+        if (code_is_unicode(c, &uchr)) {
             eb->vi_last_find_op = find_op;
             eb->vi_last_find_char = uchr;
             ssize_t found = 0;
