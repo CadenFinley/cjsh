@@ -8,6 +8,9 @@ from urllib.parse import unquote, urljoin, urlsplit
 from bs4 import BeautifulSoup
 
 root = Path("docs/site").resolve()
+isocline_url = "https://github.com/cjshell/isocline"
+for source in ("src/edit/editline_help.c", "src/isocline.h"):
+    assert isocline_url in (Path("cjsh-isocline") / source).read_text(), source
 base = "https://cjshell.github.io/cjsh/"
 pages = {path: BeautifulSoup(path.read_text(), "html.parser") for path in root.rglob("*.html")}
 ids = {path: {tag["id"] for tag in page.select("[id]")} for path, page in pages.items()}
@@ -40,6 +43,7 @@ for path, page in pages.items():
                 assert unquote(url.fragment) in ids[dest], (path, link)
             targets.add((dest, url.fragment))
 
+assert pages[root / "how-to/editing/index.html"].find("a", href=isocline_url)
 home = pages[root / "index.html"]
 assert home.select_one('link[rel="canonical"]')["href"] == base
 recordings = {Path(tag["data-recording"]).name for tag in home.select("[data-recording]")}

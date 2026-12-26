@@ -89,7 +89,7 @@ Isocline C API reference.
 Isocline is a pure C library that can be used as an alternative to the GNU
 readline library.
 
-See the [Github repository](https://github.com/cadenfinley/isocline#readme)
+See the [GitHub repository](https://github.com/cjshell/isocline#readme)
 for general information and building the library.
 
 Contents:
