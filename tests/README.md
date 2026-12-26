@@ -275,6 +275,7 @@ Linux CI runs the same pinned suites and reports its own results for each dialec
 
 A pass list is a ratchet. A case on the list must keep passing, and the list only grows.
 For `background#85` and `background#261`, the harness increases the sleep durations tenfold to reduce scheduling failures.
+The harness also increases the sleep durations of the three `builtin-trap` cases that run a script from `spec/testdata`.
 It checks the original output order and exit statuses.
 A pass-list failure triggers one serial retry of its test file.
 The harness prints `FLAKY` for a case it accepts after a retry.

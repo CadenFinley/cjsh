@@ -91,6 +91,24 @@ class RunCaseTests(unittest.TestCase):
         self.assertEqual(self.verdict("echo b; kill -TERM $$", "a\n", -15), "CRASH")
         self.assertEqual(self.verdict("echo a; kill -TERM $$", "a\n"), "CRASH")
 
+    def test_a_signal_script_gets_longer_sleeps(self) -> None:
+        case = {
+            "code": "\n$REPO_ROOT/spec/testdata/signal.sh\n",
+            "line": 1,
+            "expect": {"stdout": "sleep 0.5\nsleep 2\n"},
+            "variants": {},
+        }
+        with tempfile.TemporaryDirectory(prefix="cjsh-oils-runner-") as work, mock.patch.dict(
+            os.environ, {"OILS_ROOT": work}
+        ):
+            script = Path(work, "spec/testdata/signal.sh")
+            script.parent.mkdir(parents=True)
+            script.write_text('sed -n "s/^: //p" "$0"\n: sleep 0.1\n: sleep 0.2\n')
+            result = run_spec.run_case(
+                "cjsh", ["/bin/sh"], case, 0, "builtin-trap", work, work, "/usr/bin:/bin"
+            )
+        self.assertEqual(result[0], "PASS", result[1])
+
 
 class ReferenceRuleTests(unittest.TestCase):
     SPEC_TEXT = """#### one

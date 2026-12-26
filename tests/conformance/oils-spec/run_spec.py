@@ -173,6 +173,15 @@ def run_case(sh_label, argv, case, idx, spec, tmp_root, home, path_env):
         code = code.replace('sleep 0.0$i', 'sleep $i')
     if spec == 'background' and case['line'] == 261:
         code = code.replace('sleep 0.0', 'sleep 0.')
+    if spec == 'builtin-trap' and '/spec/testdata/' in code:
+        # The script sends a signal after 0.1 s to a shell that ends after 0.2 s. In a coverage
+        # run on macOS the shell ended first. This copy of the script gives the signal 1.5 s.
+        name = os.path.basename(code.strip())
+        with open(os.path.join(env['REPO_ROOT'], 'spec', 'testdata', name)) as f:
+            text = f.read().replace('sleep 0.1', 'sleep 0.5').replace('sleep 0.2', 'sleep 2')
+        with open(os.path.join(d, name), 'w') as f:
+            f.write(text)
+        code = '/bin/sh "$TMP/%s"\n' % name
     accepted = accepted_results(case, spec, sh_label)
     if spec == 'builtin-type-bash' and 'touch /tmp/{mv,tar,grep}\n' in code:
         # Both type cases need three executables. POSIX shells keep the fixture braces literal.
