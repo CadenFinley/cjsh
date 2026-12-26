@@ -1707,7 +1707,12 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
             if (stage.kind == syntax::CommandKind::Subshell) {
                 prepared.original_text =
                     source.substr(stage.span.begin, stage.span.end - stage.span.begin);
-                prepared.subshell_job = shell->is_job_control_enabled();
+                // A subshell with redirections also runs in a child of the executor. That child
+                // does the redirections, as in dash, Bash, and zsh. A copy of a replaced
+                // descriptor in this process would stay open in each background command of
+                // the subshell.
+                prepared.subshell_job =
+                    shell->is_job_control_enabled() || !stage.redirections.empty();
                 prepared.subshell_stage = true;
                 prepared.tree_action = [this, &stage, source, stage_line,
                                         job = prepared.subshell_job] {

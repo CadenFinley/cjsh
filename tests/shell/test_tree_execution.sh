@@ -1381,6 +1381,18 @@ x=\$( $background >/dev/null 2>&1 & echo started )
 echo \"\$x\"
 : > \"\$g\""
 done
+# A foreground subshell does its redirections in its own process, as in dash, Bash, and zsh.
+# A copy of the pipe in the shell would stay open in a background command of the subshell.
+for background in '(./hold "$g"; :)' '{ ./hold "$g"; :; }' 'f'; do
+    check_tree "the caller does not wait for: ( $background & ) >/dev/null 2>&1" 'started' \
+        "cd '$work/gates' || exit
+g=gate.\$\$
+mkfifo \"\$g\" || exit
+f() { ./hold \"\$g\"; :; }
+x=\$( ( $background & ) >/dev/null 2>&1; echo started )
+echo \"\$x\"
+: > \"\$g\""
+done
 unset CJSH_TEST_COMMAND_TIMEOUT
 
 # The redirections of a forked command stay in effect for its EXIT trap, as in Bash. A copy
