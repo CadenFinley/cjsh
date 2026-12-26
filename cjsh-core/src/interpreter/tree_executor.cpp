@@ -1721,7 +1721,7 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                             return execute_tree_list(stage.lists.front(), source, stage.span.begin,
                                                      stage_line);
                         },
-                        job);
+                        job, source.substr(stage.span.begin, stage.span.end - stage.span.begin));
                 };
             } else if (stage.kind != syntax::CommandKind::Simple || stage.words.empty()) {
                 TreeNode node{&stage, source, stage_line, i + 1, stage_count, 0};

@@ -355,7 +355,8 @@ class ShellScriptInterpreter {
         std::string saved_;
     };
     int execute_compound(const syntax::Command& command, std::string_view source, size_t line);
-    int execute_subshell_body(cjsh::FunctionRef<int()> body, bool job_child);
+    // text is the source of the subshell, for the message after a signal ends it.
+    int execute_subshell_body(cjsh::FunctionRef<int()> body, bool job_child, std::string_view text);
     // Read $(< file) or $(< <(cmd)) directly in non-POSIX modes without an external cat.
     bool try_input_redirection_substitution(const syntax::List& body, std::string_view source,
                                             std::string& output, int& status);

@@ -3103,8 +3103,9 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                 last_foreground_sigint = WIFSIGNALED(last_stage_wait_status) &&
                                          WTERMSIG(last_stage_wait_status) == SIGINT;
                 const Command& last = commands.back();
-                set_error_from_wait_status(last.args.empty() ? job_name : last.args.front(),
-                                           last_stage_wait_status);
+                set_error_from_wait_status(
+                    last.args.empty() ? last.original_text : last.args.front(),
+                    last_stage_wait_status);
             }
         }
 

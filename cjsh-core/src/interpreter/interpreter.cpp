@@ -354,7 +354,8 @@ VariableManager& ShellScriptInterpreter::get_variable_manager() {
     return variable_manager;
 }
 
-int ShellScriptInterpreter::execute_subshell_body(cjsh::FunctionRef<int()> body, bool job_child) {
+int ShellScriptInterpreter::execute_subshell_body(cjsh::FunctionRef<int()> body, bool job_child,
+                                                  std::string_view text) {
     // Read the request also for a job child. If it stays set, the first subshell in the body
     // runs in this process, and its exit ends the body.
     const bool in_place = std::exchange(run_next_subshell_in_place_, false);
@@ -374,6 +375,11 @@ int ShellScriptInterpreter::execute_subshell_body(cjsh::FunctionRef<int()> body,
             int status = 0;
             if (exec_utils::wait_for_child(pid, &status) < 0) {
                 return set_last_status(1);
+            }
+            // The executor prints the same message for each other foreground command.
+            if (const std::string message = wait_status_utils::signal_message(status);
+                !message.empty()) {
+                print_error({ErrorType::UNKNOWN_ERROR, std::string(text), message, {}});
             }
             return set_last_status(wait_status_utils::to_exit_code(status, 1));
         }
