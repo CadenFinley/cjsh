@@ -208,6 +208,49 @@ else
     esac
 fi
 
+# The editor appends at the history limit, so the file can hold older records past the limit.
+# The lock file holds {generation, limit, generation, size, time, records + 1} as 64-bit words.
+write_history_past_limit() {
+    HISTORY_INDEX=0
+    while [ "$HISTORY_INDEX" -lt 1002 ]; do
+        printf '# frequency=1\necho %d\n' "$HISTORY_INDEX"
+        HISTORY_INDEX=$((HISTORY_INDEX + 1))
+    done >"$FC_HISTORY_FILE"
+    rm -f "$FC_HISTORY_FILE.lock"
+    if [ -n "$1" ]; then
+        python3 -c 'import os, struct, sys
+status = os.stat(sys.argv[1])
+with open(sys.argv[1] + ".lock", "wb") as lock:
+    lock.write(struct.pack("=6Q", 1, int(sys.argv[2]), 1, status.st_size, status.st_mtime_ns, 1003))
+' "$FC_HISTORY_FILE" "$1"
+    fi
+}
+expect_plain_history() {
+    if OUT=$(CJSH_HISTORY_FILE="$FC_HISTORY_FILE" "$CJSH_PATH" -c 'history 2' 2>&1) &&
+        [ "$OUT" = "$2" ]; then
+        pass_test "history 2 shows $1"
+    else
+        fail_test "history 2 for $1 produced '$OUT'"
+    fi
+}
+ALL_RECORDS=' 1000  echo 1000
+ 1001  echo 1001'
+write_history_past_limit
+expect_plain_history "all records without a recorded limit" "$ALL_RECORDS"
+write_history_past_limit 5000
+expect_plain_history "all records within a recorded limit of 5000" "$ALL_RECORDS"
+write_history_past_limit 1000
+expect_fc_output 'fc -l 0 1' '    0  echo 2
+    1  echo 3'
+expect_fc_output 'history 2' '  998  echo 1000
+  999  echo 1001'
+expect_fc_output 'history -d 0; fc -l 0 0' '    0  echo 3'
+if [ "$(grep -c '^echo' "$FC_HISTORY_FILE")" = "999" ]; then
+    pass_test "history -d removes the records past the limit from the file"
+else
+    fail_test "history -d left $(grep -c '^echo' "$FC_HISTORY_FILE") records in the file"
+fi
+
 OUT=$("$CJSH_PATH" -c 'readonly alpha=beta; readonly' 2>/dev/null)
 if echo "$OUT" | grep -q "readonly alpha=beta"; then
     pass_test "readonly default listing format"

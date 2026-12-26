@@ -108,6 +108,8 @@ void cleanup_resources() {
     shell->run_exit_handlers(status);
     cleanup_exit_status = read_exit_code_or(status);
 
+    completion_history::apply_file_limit_at_exit();
+
     // destruction handles remaining jobs and restores the terminal. detach the
     // trap manager afterward so it cannot retain a pointer to the destroyed shell.
     shell.reset();

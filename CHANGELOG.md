@@ -127,6 +127,8 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Apply `CJSH_POINT` when a `bind -x` command changes only the `CJSH_*` variables.
 - Report status 126 for a binary file that the system cannot execute, as in Bash. On Linux, cjsh ran the file as a `/bin/sh` script.
 - Keep frame pointers in Intel macOS builds. An error in `echo $((1/0))` could crash the shell, because the macOS unwinder misread a frame without one.
+- Use `HISTFILESIZE` to limit the history file, as in Bash. A negative, empty, or non-numeric value means no limit. `HISTSIZE` and the maximum of 5,000 entries now limit only the entries in the editor. Earlier versions removed the older records of a file that Bash also uses.
+- Preserve history records that Bash or another program writes, and their time lines, when cjsh rewrites the file.
 - Prevent duplicate prompts when the terminal narrows during a command and the right prompt wraps.
 - Write the output of each builtin before the next command starts. When standard output was a pipe or a file, the output of builtins such as `type`, `umask`, and `declare -p` came after the output of later commands, and a pipeline or a subshell printed it a second time. A builtin now reports a write error with status 1.
 - Trace each command with `set -x`. cjsh printed no trace line for a command with a redirection, a pipeline stage, a negated command, a background command, or a function call.

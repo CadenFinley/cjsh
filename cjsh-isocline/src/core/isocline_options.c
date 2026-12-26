@@ -407,6 +407,29 @@ ic_public void ic_set_history(const char* fname, long max_entries) {
     history_load_from(env->history, fname, max_entries);
 }
 
+ic_public void ic_set_history_file_limit(long max_records) {
+    ic_env_t* env = ic_get_env();
+    if (env != NULL) {
+        history_set_file_limit(env->history, max_records);
+    }
+}
+
+ic_public void ic_history_apply_file_limit(void) {
+    ic_env_t* env = ic_get_env();
+    if (env != NULL) {
+        history_apply_file_limit(env->history);
+    }
+}
+
+ic_public bool ic_history_remove_at(const char* fname, long index, long count) {
+    ic_env_t* env = ic_get_env();
+    if (env == NULL || index < 0 || count < 1) {
+        return false;
+    }
+    return fname == NULL ? history_remove_at(env->history, index, count)
+                         : history_remove_from_file(env->mem, fname, index, count);
+}
+
 ic_public bool ic_history_visit_entries(ic_history_visit_fun_t* visitor, void* arg,
                                         bool newest_first) {
     ic_env_t* env = ic_get_env();

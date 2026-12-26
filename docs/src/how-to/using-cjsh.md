@@ -120,8 +120,36 @@ The default history file is `~/.cache/cjsh/history.txt`. Each entry records its 
 If the shell cannot allocate memory for a history update, it retains the previous file.
 If a saved command contains an invalid escape, cjsh skips that command and reads the next record.
 Set `HISTFILE` to select a file when `CJSH_HISTORY_FILE` is unset.
-Set `HISTSIZE` to limit the number of entries. A value of zero disables history storage.
-Cjsh caps `HISTSIZE` at 5,000 and applies the limit before it loads interactive history.
+
+Two variables limit history:
+
+- `HISTSIZE` limits the entries that the editor shows. The editor shows at most 5,000 entries.
+  A value of zero disables history storage and does not change the file.
+- `HISTFILESIZE` limits the records in the history file. Older records stay in the file when the
+  editor does not show them.
+
+| `HISTFILESIZE` | History file |
+| --- | --- |
+| A number | Keeps the newest records up to that number |
+| `0` | Becomes empty when the session starts and when it ends |
+| Negative, empty, or not a number | Has no limit |
+| Unset at startup | Uses `HISTSIZE` without the maximum of 5,000, or the `set-history-max` limit |
+| Unset during a session | Has no limit |
+
+A `HISTSIZE` value that is negative, empty, or not a number also gives the file no limit when
+`HISTFILESIZE` is unset. If you share one history file with Bash, set both variables to the values
+that you use in Bash. Without these variables, cjsh keeps the newest 1,000 records.
+
+Cjsh applies the file limit when an interactive session starts, when the limit changes, and when the session ends.
+During the session, cjsh appends each new entry. It rewrites the file when the
+records past the limit exceed a quarter of the limit. If `HISTFILESIZE` is less than `HISTSIZE`,
+the file can hold up to `HISTSIZE` records and this quarter until the session ends.
+History commands and recall show only the newest entries up to the limit.
+
+Cjsh does not change the records that another shell wrote, and it keeps their `#<seconds>` time lines.
+It removes such a record only when the file limit applies or when you use `history -d` or `history -c`.
+In a file with such records, or in a file larger than 1 MiB, cjsh can replace a removed record with a
+comment line of the same length.
 
 The editor suppresses duplicate entries by default. Set `HISTCONTROL` to change which entries it records.
 `ignorespace` skips commands with a leading space. `ignoredups` suppresses duplicate entries.
@@ -169,7 +197,8 @@ cjshopt history-search-case on|off|status
 cjshopt set-history-max <number|default|status>
 ```
 
-`set-history-max` accepts 0 to 5000 (default 1000). A value of 0 stops new writes without erasing
+`set-history-max` accepts 0 to 5000 (default 1000). It limits the entries in the editor. It also
+limits the history file when `HISTFILESIZE` is unset. A value of 0 stops new writes without erasing
 what is already saved.
 
 ### History expansion
