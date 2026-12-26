@@ -28,10 +28,9 @@
 
 # Editing
 
-cjsh uses the embedded [isocline](https://github.com/cadenfinley/isocline) editor. That is where
-multiline input, syntax highlighting, completions, hints, menus, and key bindings come from. This
-page covers the editor itself; [Using cjsh](using-cjsh.md) covers completions and history from the
-user's side.
+cjsh embeds [Isocline](https://github.com/cjshell/isocline) for multiline input, syntax highlighting,
+completions, hints, menus, and key bindings. You do not need to install it separately.
+See [Using cjsh](using-cjsh.md) for completions and history.
 
 ## Multiline editing
 
