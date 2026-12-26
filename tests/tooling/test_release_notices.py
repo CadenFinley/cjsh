@@ -34,6 +34,7 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+import textwrap
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -77,6 +78,30 @@ class ReleaseNoticeTests(unittest.TestCase):
         archive = self.directory / "dist/cjsh-dev-test-target.tar.gz"
         with tarfile.open(archive, "r:gz") as package:
             self.assertIn("cjsh-dev-test-target/cjsh", package.getnames())
+
+    def test_release_bundle_requires_source_only_for_releases(self):
+        workflow = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        step = workflow.split("      - name: Verify release archive set\n")[1].split("\n      - name:")[0]
+        script = textwrap.dedent(step.split("run: |\n")[1])
+        dist = self.directory / "dist"
+        dist.mkdir()
+        for target in ("linux-gnu-arm64", "linux-gnu-x86_64", "linux-musl-arm64",
+                       "linux-musl-x86_64", "macos-arm64", "macos-universal2", "macos-x86_64"):
+            (dist / f"cjsh-v9.8.7-{target}.tar.gz").touch()
+
+        def verify(tag):
+            return subprocess.run(
+                ["bash", "-c", script], cwd=self.directory, capture_output=True, text=True,
+                env=dict(os.environ, ARCHIVE_VERSION="v9.8.7", RELEASE_TAG=tag), timeout=30,
+            ).returncode
+
+        self.assertEqual(verify(""), 0)
+        self.assertNotEqual(verify("v9.8.7"), 0)
+        (dist / "cjsh-v9.8.7-source.tar.gz").touch()
+        self.assertEqual(verify("v9.8.7"), 0)
+        self.assertNotEqual(verify(""), 0)
+        (dist / "cjsh-v9.8.7-macos-arm64.tar.gz").unlink()
+        self.assertNotEqual(verify("v9.8.7"), 0)
 
     def test_missing_notices_prevent_archive_creation(self):
         (self.directory / "THIRD_PARTY_NOTICES").unlink()
