@@ -66,6 +66,13 @@ POSIX_RESULTS = {
     ('sh-options', 15): {'stdout': 'hu\n'},
     # POSIX mode fails with status 1 for pwd in a deleted directory, as bash --posix does.
     ('builtin-cd', 194): {'stdout': '/tmp/oil-spec-test/pwd\nstatus=0\nstatus=1\n'},
+    # These cases stop at their first line in dash, so the suite has no result for dash.
+    # Without that line, dash gives status 127 for "builtin" and status 2 for "read -t" and "read -n".
+    ('builtin-kill', 102): {'stdout': '127\n'},
+    ('builtin-read', 605): {'stdout': '2\n'},
+    ('builtin-read', 794): {'stdout': 'status=2\n'},
+    # The commands "builtin write" fail. The suite expects status 1, and POSIX mode has no "builtin".
+    ('extglob-files', 293): {'status': 127, 'stdout': ''},
 }
 EXCEPTIONS = {
     'cjsh': NATIVE_AND_BASH_RESULTS,
