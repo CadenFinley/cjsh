@@ -341,8 +341,12 @@ The workflow tests and packages these builds.
 - glibc x86-64 and ARM64 Linux
 - Static musl x86-64 and ARM64 Linux
 
-The workflow publishes a draft after it creates all seven archives, their checksums, and
-their provenance attestations.
+For stable releases, the workflow creates seven binary archives and `cjsh-vX.Y.Z-source.tar.gz`.
+It adds `cjsh-X.Y.Z/VERSION` to the source archive from the validated tag. CMake reads this file
+only outside a Git checkout. Do not commit `VERSION`.
+
+The workflow publishes the draft after it verifies the archives and creates their checksums
+and provenance attestations.
 
 Every archive includes `LICENSE` and `THIRD_PARTY_NOTICES`. CMake installs both to
 `${CMAKE_INSTALL_DATADIR}/licenses/cjsh` (normally `share/licenses/cjsh` under the install
@@ -351,10 +355,10 @@ packages. When adding or updating vendored code, review its notices and update
 `THIRD_PARTY_NOTICES`; see [the isocline fork notes](cjsh-isocline/README.md).
 
 The **Release Binaries** workflow can also be dispatched manually. A dry run uses the version
-derived from the selected branch. It ignores tag input and retains all seven archives as workflow
-artifacts after it builds, tests, and attests them. It does not create a GitHub Release. Manual
-publishing requires a stable tag. The workflow validates the tag before it publishes the
-release. The workflow preserves existing published releases.
+derived from the selected branch. It ignores tag input and retains all seven binary archives as
+workflow artifacts after it builds, tests, and attests them. It does not create a GitHub Release
+or a source archive. Manual publishing requires a stable tag. The workflow validates the tag
+before it publishes the release. The workflow preserves existing published releases.
 
 ## Security
 

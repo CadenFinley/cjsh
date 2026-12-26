@@ -767,24 +767,53 @@ class BuildSystemConfigurationTests(unittest.TestCase):
         self.assertEqual(definitions["CJSH_GIT_HASH_FULL"], forced_hash)
 
     def test_runtime_version_fields_match_compiled_metadata(self) -> None:
-        forced_hash = "runtime-meta-hash-42"
-        # A tree under build/ keeps source paths at a fixed relative depth.
-        # A fixed build time keeps compile commands equal between runs.
-        # Both let ccache reuse objects without a preprocessor pass.
-        parent_dir = self.source_dir / "build"
-        parent_dir.mkdir(exist_ok=True)
+        # Use the one runtime build to test the complete source package.
+        temporary = tempfile.TemporaryDirectory(prefix="cjsh-source-release-")
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        repo = root / "repo"
+        repo.mkdir()
+        for name in ("CMakeLists.txt", "LICENSE", "THIRD_PARTY_NOTICES", "README.md"):
+            shutil.copyfile(self.source_dir / name, repo / name)
+        for name in ("cmake", "cjsh-core", "cjsh-isocline", "tests"):
+            shutil.copytree(
+                self.source_dir / name, repo / name, symlinks=True,
+                ignore=shutil.ignore_patterns("node_modules", "__pycache__", "build"),
+            )
+
+        def git(*args: str) -> None:
+            subprocess.run(["git", *args], cwd=repo, check=True, timeout=30)
+
+        tag = "v9.8.7"
+        git("init", "-q")
+        git("add", ".")
+        git("-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+            "commit", "-qm", "source", "--no-gpg-sign")
+        git("-c", "tag.gpgsign=false", "tag", tag)
+        script = self.source_dir / ".github/scripts/create-source-archive.sh"
+        subprocess.run(["sh", str(script), tag, str(root)], cwd=repo, check=True, timeout=30)
+        archive = root / f"cjsh-{tag}-source.tar.gz"
+        subprocess.run(["tar", "-xzf", str(archive)], cwd=root, check=True, timeout=30)
+        self.source_dir = root / f"cjsh-{tag[1:]}"
+        self.assertFalse((self.source_dir / ".git").exists())
         build_dir, definitions = self.configure_and_get_definitions(
-            ["-DCMAKE_BUILD_TYPE=Release", *generator_args()],
+            ["-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_DISABLE_FIND_PACKAGE_Git=ON", *generator_args()],
             env_overrides={
-                "CJSH_GIT_HASH_OVERRIDE": forced_hash,
+                "CJSH_RELEASE_TAG": "",
+                "CJSH_GIT_HASH_OVERRIDE": "runtime-meta-hash-42",
                 "SOURCE_DATE_EPOCH": "1767225600",
             },
-            parent_dir=parent_dir,
+            parent_dir=root,
         )
         self.build_project(build_dir, "cjsh", config="Release")
-
-        cjsh_binary = build_dir / "cjsh"
-        self.assertTrue(cjsh_binary.exists(), f"Missing cjsh binary at {cjsh_binary}")
+        stage = root / "stage"
+        subprocess.run(
+            ["cmake", "--install", str(build_dir), "--prefix", str(stage)], check=True, timeout=30,
+        )
+        cjsh_binary = stage / "bin/cjsh"
+        version = subprocess.check_output([str(cjsh_binary), "--version"], text=True, timeout=30)
+        self.assertTrue(version.startswith(f"cjsh {tag} (git "), version)
+        self.assertNotRegex(version, r"dev|pre-release")
 
         summary_output = self.run_cjsh_command(cjsh_binary, "version")
         summary_lines = [
