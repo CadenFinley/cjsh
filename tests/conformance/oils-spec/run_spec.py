@@ -37,6 +37,9 @@ import sys
 
 KV = re.compile(r'##\s+(?:(OK(?:-\d)?|BUG(?:-\d)?|N-I)\s+([\w+/]+)\s+)?([\w\-]+):\s*(.*)')
 END = re.compile(r'##\s+END')
+# The LLVM profile runtime of a coverage build sets this variable in each process of the
+# shell. A case that lists the variables then prints one more line.
+PROFILE_RUNTIME_LINE = re.compile(r'^__LLVM_PROFILE_RT_INIT_ONCE=.*\n?', re.M)
 
 
 LOCAL_UNSET_CASES = {
@@ -241,7 +244,7 @@ def run_case(sh_label, argv, case, idx, spec, tmp_root, home, path_env):
     try:
         p = subprocess.run(run_argv, input=stdin_data,
                            cwd=d, env=env, capture_output=True, timeout=5)
-        out = p.stdout.decode('utf-8', 'surrogateescape')
+        out = PROFILE_RUNTIME_LINE.sub('', p.stdout.decode('utf-8', 'surrogateescape'))
         err = p.stderr.decode('utf-8', 'surrogateescape')
         status = p.returncode
     except subprocess.TimeoutExpired:
