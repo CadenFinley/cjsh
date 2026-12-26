@@ -6626,3 +6626,7 @@ trap 'echo trapped' EXIT
 sub
 echo trapped
 trapped
+=== the EXIT trap of a forked command writes to the redirected output
+trap 'echo a' EXIT >/dev/null & wait; { trap 'echo b' EXIT; :; } >/dev/null & wait; f() { trap 'echo c' EXIT; }; f >/dev/null & wait; eval 'trap "echo d" EXIT' >/dev/null & wait; trap 'echo e' EXIT >/dev/null | cat; { trap 'echo f' EXIT; :; } >/dev/null | cat; echo end
+--- 0
+end

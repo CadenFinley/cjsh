@@ -187,7 +187,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Match a symbolic link whose target does not exist in pathname expansion.
 - With `globstar`, do not search below a symbolic link to a directory. After a directory prefix, the link itself is a match, as in Bash.
 - Set the shell variable `PATH` to the default path of the system when the environment has no `PATH`, as bash and dash do. cjsh does not export the value.
-- Run the `EXIT` trap of each subshell environment: a background command, a command substitution, and a subshell in an `EXIT` trap action.
+- Run the `EXIT` trap of each subshell environment: a background command, a command substitution, and a subshell in an `EXIT` trap action. The redirections of a background command or a pipeline stage stay in effect for its `EXIT` trap, as in Bash. In POSIX mode, the redirections of a `trap` command end with that command, as in dash.
 - Set the status of an assignment to 128 plus the signal number when a signal ends its command substitution. The status was 0.
 - Change the locale of the shell when `export`, `unset`, or a prefix assignment changes `LC_ALL`, `LC_CTYPE`, or `LANG`. The length of a string still used the locale from startup.
 - In POSIX mode, apply `%`, `%%`, `#`, and `##` to each positional parameter in an expansion such as `${@%pattern}`, as Bash, ksh, and yash do. `"${@%pattern}"` gave one field.

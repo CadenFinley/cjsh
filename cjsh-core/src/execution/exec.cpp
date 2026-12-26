@@ -473,49 +473,13 @@ CommandExecutionPlan resolve_command_exec_plan(
     return plan;
 }
 
-// The descriptors that a shell command replaced in its forked child, with their copies.
-// A copy of -1 marks a descriptor that was closed.
-std::vector<std::pair<int, int>> g_child_saved_descriptors;
-
-// Keep the descriptors that the redirections of the command replace. The EXIT trap of the
-// child runs after the command, so the redirections of the command do not apply to it.
-void save_child_descriptors(const Command& command) {
-    const auto save = [](int fd) {
-        const auto same = [fd](const auto& saved) { return saved.first == fd; };
-        if (fd < 0 ||
-            std::any_of(g_child_saved_descriptors.begin(), g_child_saved_descriptors.end(), same)) {
-            return;
-        }
-        g_child_saved_descriptors.emplace_back(fd, fcntl(fd, F_DUPFD_CLOEXEC, 10));
-    };
-    for (const auto& redirection : command.redirection_order) {
-        save(redirection.destination_fd());
-        if (redirection.type == CommandRedirectionType::BothOutput) {
-            save(STDERR_FILENO);
-        }
-    }
-}
-
-void restore_child_descriptors() {
-    read_command_flush_buffer();
-    (void)flush_output_streams();
-    for (const auto& [fd, copy] : g_child_saved_descriptors) {
-        if (copy < 0) {
-            cjsh_filesystem::safe_close(fd);
-        } else {
-            (void)cjsh_filesystem::safe_dup2(copy, fd);
-            cjsh_filesystem::safe_close(copy);
-        }
-    }
-    g_child_saved_descriptors.clear();
-}
-
+// The redirections of the command stay in effect for the EXIT trap of the child, as in Bash.
+// A copy of the replaced descriptors would keep a pipe of the parent open while the child runs.
 [[noreturn]] void finish_shell_child(int status) {
     if (cjsh_env::exit_requested()) {
         status = read_exit_code_or(status);
     }
     if (shell && trap_manager_has_active_exit_trap_for_current_pid()) {
-        restore_child_descriptors();
         status = shell->run_exit_trap(status);
     }
     (void)fflush(stdout);
@@ -1896,7 +1860,8 @@ bool Exec::can_execute_in_process(const Command& cmd) const {
     return false;
 }
 
-static bool exec_keeps_redirections(const std::vector<std::string>& args) {
+// The index of the name that a sequence of "command" words runs.
+static size_t command_name_index(const std::vector<std::string>& args) {
     size_t i = 0;
     while (i < args.size() && args[i] == "command") {
         ++i;
@@ -1909,6 +1874,11 @@ static bool exec_keeps_redirections(const std::vector<std::string>& args) {
             ++i;
         }
     }
+    return i;
+}
+
+static bool exec_keeps_redirections(const std::vector<std::string>& args) {
+    const size_t i = command_name_index(args);
     return i < args.size() && args[i] == "exec" &&
            (i + 1 == args.size() || (i + 2 == args.size() && args.back() == "--"));
 }
@@ -2863,13 +2833,19 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                     }
                     ShellScriptInterpreter* interpreter =
                         shell ? shell->get_interpreter() : nullptr;
-                    // Only a command that the shell runs itself can set an EXIT trap.
-                    if (!cmd.redirection_order.empty() &&
-                        (cmd.tree_action ||
-                         (interpreter && interpreter->resolves_to_function(cmd.args[0])) ||
-                         (shell && shell->get_builtins() &&
-                          shell->get_builtins()->is_builtin_command(cmd.args[0]) != 0))) {
-                        save_child_descriptors(cmd);
+                    // POSIX: the redirections of trap end with the command. The EXIT trap action
+                    // then writes to the descriptors of the subshell, as in dash and yash. trap
+                    // starts no command, so the copies cannot keep a pipe of a caller open.
+                    if (config::is_posix_mode() && !cmd.tree_action &&
+                        !cmd.redirection_order.empty()) {
+                        const size_t name = command_name_index(cmd.args);
+                        if (name < cmd.args.size() && cmd.args[name] == "trap" &&
+                            (name > 0 ||
+                             !(interpreter && interpreter->resolves_to_function("trap")))) {
+                            SignalHandler::enter_subshell();
+                            trap_manager_enter_subshell();
+                            finish_shell_child(execute_builtin_with_redirections(std::move(cmd)));
+                        }
                     }
                     // explicit redirections override pipeline wiring in source order.
                     // a stage can intentionally read from a file instead of its upstream pipe.

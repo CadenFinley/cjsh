@@ -1350,10 +1350,50 @@ b
 c
 d
 e
-f
 inner' '{ trap "echo a" EXIT; } & wait $!; trap "echo b" EXIT & wait $!; x=$(trap "echo c" EXIT); echo "$x"
-trap "echo d" EXIT | cat; echo x | trap "echo e" EXIT; trap "echo f" EXIT >/dev/null & wait $!
+trap "echo d" EXIT | cat; echo x | trap "echo e" EXIT
 trap "(trap \"echo inner\" EXIT)" EXIT'
+
+# A background command with redirected output does not keep the pipe of a command
+# substitution open. Each command blocks until the script opens a FIFO, so the result does
+# not depend on the speed of the machine. A shell that keeps the pipe open does not get to
+# that line. The alarm then ends the reader, and the time limit ends the shell.
+mkdir "$work/gates" || exit 1
+printf '%s\n' '#!/bin/sh' "exec perl -e 'alarm 10; exec @ARGV' cat \"\$1\"" > "$work/gates/hold"
+chmod +x "$work/gates/hold"
+CJSH_TEST_COMMAND_TIMEOUT=20
+export CJSH_TEST_COMMAND_TIMEOUT
+for background in '{ ./hold "$g"; }' '(./hold "$g"; :)' 'f' "eval './hold \"\$g\"; :'" \
+    'while :; do ./hold "$g"; break; done'; do
+    check_tree "the caller does not wait for: $background >/dev/null 2>&1 &" 'started' \
+        "cd '$work/gates' || exit
+g=gate.\$\$
+mkfifo \"\$g\" || exit
+f() { ./hold \"\$g\"; :; }
+x=\$( $background >/dev/null 2>&1 & echo started )
+echo \"\$x\"
+: > \"\$g\""
+done
+unset CJSH_TEST_COMMAND_TIMEOUT
+
+# The redirections of a forked command stay in effect for its EXIT trap, as in Bash. A copy
+# of the replaced descriptors would keep a pipe of the caller open.
+check_tree "the EXIT trap of a forked command writes to the redirected output" 'end' \
+    '{ trap "echo a" EXIT; :; } >/dev/null & wait $!
+f() { trap "echo b" EXIT; }; f >/dev/null & wait $!
+eval "trap \"echo c\" EXIT" >/dev/null & wait $!
+{ trap "echo d" EXIT; :; } >/dev/null | cat
+echo end'
+check_tree "the EXIT trap that trap sets in a forked command writes to the redirected output" \
+    'end' 'trap "echo f" EXIT >/dev/null & wait $!
+trap "echo g" EXIT >/dev/null | cat
+echo end' native
+# POSIX: the redirections of trap end with the command, as in dash and yash.
+check_tree "the redirections of trap end with the command in a forked command" 'f
+g
+h' 'trap "echo f" EXIT >/dev/null & wait $!
+trap "echo g" EXIT >/dev/null | cat
+command trap "echo h" EXIT >/dev/null & wait $!' posix
 
 check_tree "a command substitution reports the signal that ended it" '143:
 129:' 'x=$(sh -c "kill -s TERM \$PPID"; echo no); echo "$?:$x"
