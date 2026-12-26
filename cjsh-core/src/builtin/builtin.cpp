@@ -41,8 +41,7 @@
 
 #include "alias_abbr_commands.h"
 #include "approot_command.h"
-#include "bash_compat_commands.h"
-#include "bash_readline_commands.h"
+#include "bash/bash_commands.h"
 #include "boolean_commands.h"
 #include "cd_command.h"
 #include "cjsh_filesystem.h"
