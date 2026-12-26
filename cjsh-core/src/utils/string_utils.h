@@ -55,6 +55,34 @@ inline size_t character_length(std::string_view text, std::mbstate_t& state) {
     return length;
 }
 
+// Counts the leading bytes that are one character each: ASCII other than ESC, in the
+// initial shift state. A skipped byte does not change the state.
+inline size_t single_byte_run(std::string_view text, const std::mbstate_t& state) {
+    const auto single = [](char ch) {
+        const auto byte = static_cast<unsigned char>(ch);
+        return byte < 0x80 && byte != 0x1B;
+    };
+    if (text.empty() || !single(text[0]) || std::mbsinit(&state) == 0) {
+        return 0;
+    }
+    size_t length = 1;
+    // Check blocks of 16 bytes with no early exit so that the compiler can vectorize the check.
+    while (text.size() - length >= 16) {
+        bool stop = false;
+        for (size_t i = 0; i < 16; ++i) {
+            stop |= !single(text[length + i]);
+        }
+        if (stop) {
+            break;
+        }
+        length += 16;
+    }
+    while (length < text.size() && single(text[length])) {
+        ++length;
+    }
+    return length;
+}
+
 inline std::string_view first_character(std::string_view text) {
     std::mbstate_t state{};
     return text.empty() ? text : text.substr(0, character_length(text, state));
@@ -66,16 +94,14 @@ inline size_t character_count(std::string_view text) {
     }
     size_t count = 0;
     std::mbstate_t state{};
-    const char* const data = text.data();
-    const size_t size = text.size();
-    for (size_t pos = 0; pos < size;) {
-        const unsigned char lead = static_cast<unsigned char>(data[pos]);
-        if (lead < 0x80 && lead != 0x1B && std::mbsinit(&state) != 0) {
-            ++pos;
-            ++count;
+    for (size_t pos = 0; pos < text.size();) {
+        const std::string_view rest = text.substr(pos);
+        if (const size_t run = single_byte_run(rest, state); run > 0) {
+            pos += run;
+            count += run;
             continue;
         }
-        pos += character_length(text.substr(pos), state);
+        pos += character_length(rest, state);
         ++count;
     }
     return count;
@@ -92,16 +118,15 @@ inline std::vector<size_t> character_offsets(std::string_view text) {
         return offsets;
     }
     std::mbstate_t state{};
-    const char* const data = text.data();
-    const size_t size = text.size();
-    for (size_t pos = 0; pos < size;) {
-        const unsigned char lead = static_cast<unsigned char>(data[pos]);
-        if (lead < 0x80 && lead != 0x1B && std::mbsinit(&state) != 0) {
-            ++pos;
-            offsets.push_back(pos);
+    for (size_t pos = 0; pos < text.size();) {
+        const std::string_view rest = text.substr(pos);
+        if (const size_t run = single_byte_run(rest, state); run > 0) {
+            for (const size_t end = pos + run; pos < end;) {
+                offsets.push_back(++pos);
+            }
             continue;
         }
-        pos += character_length(text.substr(pos), state);
+        pos += character_length(rest, state);
         offsets.push_back(pos);
     }
     return offsets;

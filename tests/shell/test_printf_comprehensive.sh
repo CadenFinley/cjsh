@@ -104,12 +104,58 @@ if [ "$CJSH_TEST_SANITIZERS" = 1 ]; then
 else
     output=$("$CJSH_PATH" --no-config -c 'value=saved; ulimit -n 3 || exit 2
         printf -v value changed; status=$?; echo "$status:$value"' 2>"$PRINTF_ERROR")
-    if [ "$output" = "1:saved" ] && grep -Fq 'cannot capture formatted output' "$PRINTF_ERROR"; then
-        pass_test "printf preserves the variable after a capture failure"
+    if [ "$output" = "0:changed" ] && [ ! -s "$PRINTF_ERROR" ]; then
+        pass_test "printf -v captures output without a free file descriptor"
     else
         fail_test "unexpected printf capture result '$output' with errors '$(cat "$PRINTF_ERROR")'"
     fi
 fi
+if [ "$CJSH_TEST_SANITIZERS" = 1 ] || [ "$(uname -s)" != Linux ]; then
+    echo "SKIP: printf -v memory exhaustion needs an enforced address space limit"
+    TESTS_SKIPPED=$((TESTS_SKIPPED + 1))
+else
+    output=$("$CJSH_PATH" --no-config -c 'value=saved; fields=()
+        for i in {1..200}; do fields+=(a); done
+        ulimit -v 150000 || exit 2
+        printf -v value "%1000000s" "${fields[@]}"; echo "$?:${#value}"' 2>"$PRINTF_ERROR")
+    if [ "$output" = "1:5" ] && grep -Fq 'cannot capture formatted output' "$PRINTF_ERROR"; then
+        pass_test "printf -v preserves the variable when memory runs out"
+    else
+        fail_test "printf -v without memory gave '$output' with errors '$(cat "$PRINTF_ERROR")'"
+    fi
+fi
+PRINTF_TMPDIR=$(mktemp -d) || exit 1
+chmod 500 "$PRINTF_TMPDIR"
+output=$(TMPDIR="$PRINTF_TMPDIR" "$CJSH_PATH" --no-config -c 'printf -v value "%05d" 42; echo "$?:$value"' 2>"$PRINTF_ERROR")
+chmod 700 "$PRINTF_TMPDIR"
+rmdir "$PRINTF_TMPDIR"
+if [ "$output" = "0:00042" ] && [ ! -s "$PRINTF_ERROR" ]; then
+    pass_test "printf -v does not need a writable TMPDIR"
+else
+    fail_test "printf -v with a read-only TMPDIR gave '$output' with errors '$(cat "$PRINTF_ERROR")'"
+fi
+while IFS='|' read -r script expected diagnostic; do
+    status=0
+    output=$("$CJSH_PATH" --no-config -c "$script" 2>"$PRINTF_ERROR") || status=$?
+    if [ -n "$diagnostic" ]; then
+        grep -Fq "$diagnostic" "$PRINTF_ERROR" || status="$status, no diagnostic"
+    elif [ -s "$PRINTF_ERROR" ]; then
+        status="$status, errors '$(cat "$PRINTF_ERROR")'"
+    fi
+    if [ "$status" = 0 ] && [ "$output" = "$expected" ]; then
+        pass_test "printf -v: $script"
+    else
+        fail_test "printf -v: $script gave '$output' with status $status, expected '$expected'"
+    fi
+done <<'EOF_CAPTURE_CASES'
+printf -v x 'a%db' zz; echo "$?:$x"|1:a0b|expected a numeric value: zz
+printf -v x 'a\0b'; echo "${#x}"|3
+printf -v x '%s-' 1 2 3; echo "$x"|1-2-3-
+printf -v x 'a%bc' 'q\cz' tail; echo "$?:$x"|0:aq
+a=(); printf -v 'a[3]' %s hi; echo "${a[3]}:${#a[@]}"|hi:1
+printf -v x -- '%s' -n; echo "[$x]"|[-n]
+printf -v x '%1000000s' a; echo "${#x}"|1000000
+EOF_CAPTURE_CASES
 while IFS='|' read -r script diagnostic; do
     status=0
     output=$("$CJSH_PATH" --secure -c "$script" 2>"$PRINTF_ERROR") || status=$?

@@ -26,6 +26,7 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
+import os
 import re
 import shlex
 import socket
@@ -116,6 +117,68 @@ def check_git_prompt(binary: str, root: Path, dirty: bool) -> None:
             session.pump(0.25)
             if b"GIT-HEADER" in session.output[start:] or b"\r\x1b[K" in session.output[start:]:
                 raise AssertionError("A clean Git status cleared or repainted the prompt.")
+    finally:
+        session.close()
+
+
+def check_git_status_runs_one_at_a_time(binary: str, root: Path) -> None:
+    repo = root / "repo"
+    (repo / ".git").mkdir(parents=True)
+    (repo / ".git" / "HEAD").write_text("ref: refs/heads/serial-test\n")
+    git = root / "git"
+    release = root / "release-status"
+    runs = root / "runs"
+    running = root / "running"
+    runs.mkdir()
+    running.mkdir()
+    git.write_text(
+        "#!/bin/sh\n"
+        'test "$4" = config && exit 1\n'
+        f"runs={shlex.quote(str(runs))}\n"
+        f"running={shlex.quote(str(running))}\n"
+        # Each run records how many status runs are active when it starts.
+        'mkdir "$running/$$"\n'
+        'echo "$(ls "$running" | wc -l)" > "$runs/start.$$"\n'
+        "attempt=0\n"
+        f"while [ ! -f {shlex.quote(str(release))} ] && [ \"$attempt\" -lt 1000 ]; do\n"
+        "  attempt=$((attempt + 1))\n"
+        "  sleep 0.01\n"
+        "done\n"
+        # Only a run that started after the first one reports a change.
+        'test "$(ls "$runs" | grep -c start)" -gt 1 && printf "?? probe\\n"\n'
+        'rmdir "$running/$$"\n'
+        'touch "$runs/end.$$"\n'
+    )
+    git.chmod(0o755)
+    (root / ".cjshrc").write_text(
+        f"export PATH={shlex.quote(str(root))}:$PATH\n"
+        "PS1='git \\g> '\n"
+        "unset RPROMPT RPS1 RPS1_FINAL PS1_FINAL\n"
+    )
+
+    def names(prefix: str) -> list[str]:
+        return [name for name in os.listdir(runs) if name.startswith(prefix)]
+
+    session = Session(binary, str(root), cwd=str(repo), prompt_vars=True, columns=80)
+    try:
+        session.wait_for(PROMPT_INPUT_START)
+        # Each new prompt finds no fresh status while the first run waits.
+        for _ in range(3):
+            start = len(session.output)
+            session.write(b"\r")
+            session.wait_for_next_prompt(start)
+        # Give any extra runs time to start before the first run ends.
+        session.pump(0.5)
+        start = len(session.output)
+        release.touch()
+        session.wait_for_normalized("git git:(serial-test) ✗ >".encode(), start=start)
+        session.pump(0.25)
+        counts = [int((runs / name).read_text()) for name in names("start.")]
+        if len(counts) != 2 or max(counts) != 1 or len(names("end.")) != 2:
+            raise AssertionError(
+                "The prompt must run one Git status at a time, then one run for the newest "
+                f"prompt. Active runs at each start: {counts}."
+            )
     finally:
         session.close()
 
@@ -221,6 +284,9 @@ class PromptRedrawTests(unittest.TestCase):
 
     def test_dirty_git_prompt(self):
         check_git_prompt(self.binary, self.root, dirty=True)
+
+    def test_git_status_runs_one_at_a_time(self):
+        check_git_status_runs_one_at_a_time(self.binary, self.root)
 
     def test_menu_and_final_prompts(self):
         check_menu_and_final_prompts(self.binary, self.root)

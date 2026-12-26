@@ -28,11 +28,14 @@
 
 #include "bash_compat_commands.h"
 
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <algorithm>
 #include <cerrno>
 #include <cstddef>
+#include <cstdio>
+#include <cstring>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -46,6 +49,7 @@
 #include "interpreter.h"
 #include "numeric_utils.h"
 #include "parser_utils.h"
+#include "read_command.h"
 #include "readonly_command.h"
 #include "shell.h"
 #include "shell_env.h"
@@ -296,6 +300,26 @@ int mapfile_command(const std::vector<std::string>& args, Shell* shell) {
     long long stored = 0;
     long long next_index = origin;
     std::string record;
+    // The read builtin can hold buffered bytes of this descriptor. Return them first.
+    read_command_flush_buffer();
+    struct stat input_stat{};
+    const bool seekable = fstat(input_fd, &input_stat) == 0 && S_ISREG(input_stat.st_mode) &&
+                          lseek(input_fd, 0, SEEK_CUR) >= 0;
+    char buffer[8192];
+    // Bytes read past an early stop must stay available to the next reader. Only a
+    // seekable file can return them, so other inputs read one byte when mapfile can stop
+    // early or a callback can read the same descriptor.
+    const size_t chunk_size =
+        (seekable || (max_count == 0 && callback.empty())) ? sizeof(buffer) : 1;
+    size_t pos = 0;
+    size_t len = 0;
+    auto give_back_unread = [&] {
+        if (seekable && pos < len) {
+            (void)lseek(input_fd, -static_cast<off_t>(len - pos), SEEK_CUR);
+        }
+        pos = 0;
+        len = 0;
+    };
 
     auto flush_record = [&](bool had_delim) -> bool {
         if (skipped < skip_count) {
@@ -316,39 +340,58 @@ int mapfile_command(const std::vector<std::string>& args, Shell* shell) {
         if (!callback.empty() && quantum > 0 && (stored % quantum) == 0) {
             const std::string cb_cmd = callback + " " + std::to_string(next_index) + " " +
                                        cjsh_env::quote_shell_value(record);
+            give_back_unread();
             (void)shell->execute(cb_cmd);
+            // A read builtin in the callback can buffer bytes that mapfile must read next.
+            read_command_flush_buffer();
         }
         ++next_index;
         record.clear();
         return true;
     };
 
-    char ch = '\0';
+    int status = 0;
     for (;;) {
         if (max_count > 0 && stored >= max_count) {
             break;
         }
-        const ssize_t n = read(input_fd, &ch, 1);
-        if (n < 0) {
-            if (errno == EINTR || cjsh_filesystem::retry_blocking_read(input_fd)) {
-                continue;
+        if (pos == len) {
+            const ssize_t n = read(input_fd, buffer, chunk_size);
+            if (n < 0) {
+                if (errno == EINTR || cjsh_filesystem::retry_blocking_read(input_fd)) {
+                    continue;
+                }
+                print_error_errno({ErrorType::RUNTIME_ERROR, command_name, "read error", {}});
+                status = 1;
+                break;
             }
-            print_error_errno({ErrorType::RUNTIME_ERROR, command_name, "read error", {}});
-            return 1;
+            if (n == 0) {
+                if (!record.empty() && !flush_record(false)) {
+                    status = 1;
+                }
+                break;
+            }
+            pos = 0;
+            len = static_cast<size_t>(n);
         }
-        if (n == 0) {
-            if (!record.empty() && !flush_record(false)) {
-                return 1;
-            }
+        const char* start = buffer + pos;
+        const void* hit = std::memchr(start, static_cast<unsigned char>(delimiter), len - pos);
+        if (hit == nullptr) {
+            record.append(start, len - pos);
+            pos = len;
+            continue;
+        }
+        const size_t take = static_cast<size_t>(static_cast<const char*>(hit) - start) + 1;
+        record.append(start, take);
+        pos += take;
+        if (!flush_record(true)) {
+            status = 1;
             break;
-        }
-        record.push_back(ch);
-        if (ch == delimiter && !flush_record(true)) {
-            return 1;
         }
     }
 
-    return 0;
+    give_back_unread();
+    return status;
 }
 
 int caller_command(const std::vector<std::string>& args, Shell* shell) {

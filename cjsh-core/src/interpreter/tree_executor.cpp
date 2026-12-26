@@ -46,6 +46,7 @@
 #include <functional>
 #include <iostream>
 #include <iterator>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -3397,6 +3398,24 @@ bool is_array_transform(std::string_view operation) {
            std::string_view("+-=?").find(operation[symbol]) == std::string_view::npos;
 }
 
+// A slice whose offset and length cannot assign a variable or run a command. Such a
+// slice reads only the elements that it selects, so its callers skip array_values.
+// Other slices copy the values first and evaluate the offset and length after that.
+bool is_array_slice(std::string_view operation) {
+    if (!is_array_transform(operation) || operation.front() != ':') {
+        return false;
+    }
+    for (size_t i = 0; i < operation.size(); ++i) {
+        const char ch = operation[i];
+        const char next = i + 1 < operation.size() ? operation[i + 1] : '\0';
+        if (ch == '=' || ch == '`' || ((ch == '+' || ch == '-') && next == ch) ||
+            (ch == '$' && next == '(' && operation.substr(i, 3) != "$((")) {
+            return false;
+        }
+    }
+    return true;
+}
+
 std::vector<std::string> array_values(const VariableManager& variables, const ArrayFields& array) {
     if (array.prefix_names) {
         std::vector<std::string> matches;
@@ -4317,7 +4336,47 @@ void ShellScriptInterpreter::transform_array_fields(const syntax::WordPart& part
     const std::string range = expand_parameter_operand(
         part, source, true, operand_span(part, source, operation.size() - 1), {});
     const size_t separator = arithmetic_slice_separator(range);
+    const auto evaluate_length = [&] {
+        long long length = std::numeric_limits<long long>::max();
+        if (separator != std::string::npos) {
+            length = evaluate_arithmetic_expression(range.substr(separator + 1));
+            if (length < 0) {
+                throw ArithmeticError(std::to_string(length) + ": substring expression < 0");
+            }
+        }
+        return length;
+    };
     long long start = evaluate_arithmetic_expression(range.substr(0, separator));
+    std::optional<long long> length;
+    if (is_array_slice(operation)) {
+        // The caller did not copy the values. Copy only the selected elements of the
+        // positional parameters or of a stored indexed array.
+        length = evaluate_length();
+        if (positional_values) {
+            values.clear();
+            const auto count = static_cast<long long>(flags::get_positional_parameter_count());
+            long long remaining = *length;
+            if (start == 0) {
+                if (remaining > 0) {
+                    values.push_back(variable_manager.get_variable_value("0"));
+                    --remaining;
+                }
+            } else {
+                start += start > 0 ? -1 : count;
+            }
+            for (; start >= 0 && start < count && remaining > 0; ++start, --remaining) {
+                values.push_back(flags::get_positional_parameter(static_cast<size_t>(start)));
+            }
+            return;
+        }
+        if (!array.keys && !array.prefix_names && variable_manager.is_indexed_array(name)) {
+            if (auto selected = variable_manager.get_indexed_array_slice(name, start, *length)) {
+                values = std::move(*selected);
+                return;
+            }
+        }
+        values = array_values(variable_manager, array);
+    }
     if (positional_values && start == 0) {
         values.insert(values.begin(), variable_manager.get_variable_value("0"));
     } else if (start > 0 && (positional_values || variable_manager.is_associative_array(name))) {
@@ -4339,19 +4398,15 @@ void ShellScriptInterpreter::transform_array_fields(const syntax::WordPart& part
     } else if (start < 0) {
         start += size;
     }
-    long long length = size;
-    if (separator != std::string::npos) {
-        length = evaluate_arithmetic_expression(range.substr(separator + 1));
-        if (length < 0) {
-            throw ArithmeticError(std::to_string(length) + ": substring expression < 0");
-        }
+    if (!length) {
+        length = evaluate_length();
     }
     if (start < 0 || start >= size) {
         values.clear();
     } else {
         values.erase(values.begin(), values.begin() + start);
-        if (length < static_cast<long long>(values.size())) {
-            values.resize(static_cast<size_t>(length));
+        if (*length < static_cast<long long>(values.size())) {
+            values.resize(static_cast<size_t>(*length));
         }
     }
 }
@@ -5213,7 +5268,8 @@ bool ShellScriptInterpreter::expand_parameter_value(
     const auto array = parameter_array(part, source, logical_text, indirect);
     const IndirectParameter* parameter = indirect ? &*indirect : nullptr;
     if (array) {
-        auto values = array_values(variable_manager, *array);
+        auto values = is_array_slice(array->operation) ? std::vector<std::string>{}
+                                                       : array_values(variable_manager, *array);
         const auto operand = apply_array_operation(part, source, quoted, *array, parameter, values);
         out += operand ? expand_parameter_operand(part, source, quoted, *operand, emit_default)
                        : join_array(values, *array, quoted);
@@ -5884,10 +5940,9 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(const syntax::Co
             }
             if (shell && shell->get_shell_option(ShellOption::Xtrace)) {
                 const std::string new_value = variable_manager.get_variable_value(name);
-                std::cerr << prompt::render_trace_prompt() + name + '=' +
-                                 (new_value.empty() ? std::string()
-                                                    : cjsh_env::quote_trace_value(new_value)) +
-                                 '\n';
+                prompt::write_trace_line(
+                    name + '=' +
+                    (new_value.empty() ? std::string() : cjsh_env::quote_trace_value(new_value)));
             }
             const int status = pending_assignment_exit_status.value_or(default_status);
             pending_assignment_exit_status.reset();
@@ -5970,8 +6025,8 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(const syntax::Co
         }
         const std::string rhs_value = assignments[i].substr(rhs_start);
         if (xtrace_enabled) {
-            std::cerr << prompt::render_trace_prompt() + normalized_target + (append ? "+=" : "=") +
-                             trace_xtrace_value(rhs_value) + '\n';
+            prompt::write_trace_line(normalized_target + (append ? "+=" : "=") +
+                                     trace_xtrace_value(rhs_value));
         }
         // A readonly target, or a nameref to one, reports its error and ends the command.
         if (readonly_manager_is(name) ||
@@ -6710,7 +6765,7 @@ void ShellScriptInterpreter::trace_array_assignment(
     if (line.back() == ' ') {
         line.pop_back();
     }
-    std::cerr << prompt::render_trace_prompt() + line + ")\n";
+    prompt::write_trace_line(line + ")");
 }
 
 // Assign the array of a declaration operand such as declare -a name=( ... ). The variable
@@ -7221,7 +7276,9 @@ void ShellScriptInterpreter::expand_complex_word(const syntax::Word& word, std::
                     fields.mark_started();
                 }
                 if (array) {
-                    auto values = array_values(variable_manager, *array);
+                    auto values = is_array_slice(array->operation)
+                                      ? std::vector<std::string>{}
+                                      : array_values(variable_manager, *array);
                     if (const auto operand = apply_array_operation(part, source, quoted, *array,
                                                                    parameter, values)) {
                         if (quoted && operand->begin == operand->end) {

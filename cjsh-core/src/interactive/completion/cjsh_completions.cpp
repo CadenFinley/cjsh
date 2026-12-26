@@ -35,6 +35,7 @@
 #include <cerrno>
 #include <charconv>
 #include <clocale>
+#include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -343,12 +344,13 @@ void process_command_candidates(
     }
 }
 
-// Names in recently listed directories. Reuse requires a valid snapshot and prefix.
+// Names in recently listed directories. Reuse requires a valid snapshot.
 struct DirectoryListing {
     cjsh_filesystem::FileSnapshot snapshot;
     std::string locale;
-    std::string scanned_prefix;
     std::vector<std::string> names;
+    // The readdir d_type of each name. DT_LNK and DT_UNKNOWN need a stat to find the type.
+    std::vector<unsigned char> types;
     // Lowercase names with their positions, sorted, to find prefix matches quickly.
     std::vector<std::pair<std::string, size_t>> sorted_keys;
 
@@ -372,25 +374,22 @@ struct DirectoryListing {
     }
 };
 
-const DirectoryListing* list_directory(const std::filesystem::path& dir_path,
-                                       const std::string& match_prefix) {
+const DirectoryListing* list_directory(const std::filesystem::path& dir_path) {
     constexpr size_t max_listings = 8;
     static std::unordered_map<std::string, DirectoryListing> listings;
     const auto snapshot = cjsh_filesystem::FileSnapshot::read(dir_path);
     const auto found = listings.find(dir_path.string());
-    const std::string key = string_utils::to_lower_copy(match_prefix);
     const char* locale = std::setlocale(LC_CTYPE, nullptr);
     if (found != listings.end() && locale != nullptr && found->second.locale == locale &&
         found->second.snapshot.error == 0 &&
-        found->second.snapshot.can_reuse_cached_data(snapshot) &&
-        key.compare(0, found->second.scanned_prefix.size(), found->second.scanned_prefix) == 0) {
+        found->second.snapshot.can_reuse_cached_data(snapshot)) {
         return &found->second;
     }
     std::unique_ptr<DIR, decltype(&closedir)> directory(opendir(dir_path.c_str()), &closedir);
     if (!directory) {
         return nullptr;
     }
-    DirectoryListing listing{snapshot, locale != nullptr ? locale : "", key, {}, {}};
+    DirectoryListing listing{snapshot, locale != nullptr ? locale : "", {}, {}, {}};
     const int directory_fd = dirfd(directory.get());
     listing.snapshot.error =
         directory_fd >= 0 && fstat(directory_fd, &listing.snapshot.info) == 0 ? 0 : errno;
@@ -404,10 +403,11 @@ const DirectoryListing* list_directory(const std::filesystem::path& dir_path,
             break;
         }
         const std::string_view name(entry->d_name);
-        if (name == "." || name == ".." || !string_utils::starts_with_case_insensitive(name, key)) {
+        if (name == "." || name == "..") {
             continue;
         }
         listing.names.emplace_back(name);
+        listing.types.push_back(entry->d_type);
         listing.sorted_keys.emplace_back(string_utils::to_lower_copy(listing.names.back()),
                                          listing.names.size() - 1);
     }
@@ -424,7 +424,7 @@ bool iterate_directory_entries(ic_completion_env_t* cenv, const std::filesystem:
                                bool restrict_to_executables = false,
                                bool prioritize_runnable_entries = false) {
     namespace fs = std::filesystem;
-    const auto* listing = list_directory(dir_path, match_prefix);
+    const auto* listing = list_directory(dir_path);
     if (listing == nullptr) {
         return true;
     }
@@ -442,28 +442,38 @@ bool iterate_directory_entries(ic_completion_env_t* cenv, const std::filesystem:
                                 ? CompletionInspection::RunnableAndSource
                                 : CompletionInspection::Source;
     for (const size_t index : listing->candidates(match_prefix)) {
-        if (ic_stop_completing(cenv) || completion_tracker::completion_limit_hit()) {
-            return false;
-        }
-        std::string filename = listing->names[index];
-        if (filename.empty() ||
+        const std::string& filename = listing->names[index];
+        const unsigned char type = listing->types[index];
+        // Only a directory, a symlink, or an unknown type can be a directory.
+        if ((directories_only && type != DT_DIR && type != DT_LNK && type != DT_UNKNOWN) ||
+            filename.empty() ||
             (skip_hidden_without_prefix && match_prefix.empty() && filename[0] == '.') ||
             (!match_prefix.empty() &&
              !completion_utils::matches_completion_prefix(filename, match_prefix))) {
             continue;
         }
-
-        std::error_code ec;
-        const fs::directory_entry directory_entry(dir_path / filename, ec);
-        if (ec) {
-            continue;
+        if (ic_stop_completing(cenv) || completion_tracker::completion_limit_hit()) {
+            return false;
         }
-        auto entry = inspect_completion_entry(directory_entry, inspection);
+
+        CompletionEntry entry;
+        if (type == DT_DIR) {
+            // A directory needs no stat: completion uses only its type.
+            entry.directory = true;
+            entry.source = "directory";
+        } else {
+            std::error_code ec;
+            const fs::directory_entry directory_entry(dir_path / filename, ec);
+            if (ec) {
+                continue;
+            }
+            entry = inspect_completion_entry(directory_entry, inspection);
+        }
         if ((directories_only && !entry.directory) ||
             (restrict_to_executables && !entry.directory && !entry.runnable)) {
             continue;
         }
-        entry.filename = std::move(filename);
+        entry.filename = filename;
         if (prioritize_runnable_entries) {
             entry.sort_key = g_completion_case_sensitive
                                  ? entry.filename
@@ -659,15 +669,20 @@ void add_command_spell_corrections(ic_completion_env_t* cenv,
         std::function<bool(const std::string&)>{}, normalized_prefix, spell_matches,
         high_confidence_only);
 
+    // Rank PATH names before the executable check. Only the names that can be shown cost a
+    // lookup. A shell command stays valid when a nonexecutable PATH file has the same name.
+    auto matches = spell_matches;
     completion_spell::collect_spell_correction_candidates(
         sources.executables_in_path, [](const std::string& value) { return value; },
-        [&](const std::string& candidate) {
-            return !cjsh_filesystem::find_executable_in_path(candidate).empty();
-        },
-        normalized_prefix, spell_matches, high_confidence_only);
+        std::function<bool(const std::string&)>{}, normalized_prefix, matches,
+        high_confidence_only);
 
-    if (!spell_matches.empty()) {
-        completion_spell::add_spell_correction_matches(cenv, spell_matches, delete_before_length);
+    if (!matches.empty()) {
+        completion_spell::add_spell_correction_matches(
+            cenv, matches, delete_before_length, [&](const std::string& candidate) {
+                return spell_matches.count(candidate) != 0 ||
+                       !cjsh_filesystem::find_executable_in_path(candidate).empty();
+            });
     }
 }
 
@@ -731,6 +746,7 @@ void add_command_name_completions(ic_completion_env_t* cenv,
         const CandidateGroup* group;
         std::string sort_key;
         bool preferred;
+        size_t index;
     };
     std::vector<Candidate> candidates;
     for (const auto& group : groups) {
@@ -739,28 +755,41 @@ void add_command_name_completions(ic_completion_env_t* cenv,
                 candidates.push_back({&name, &group,
                                       completion_utils::normalize_for_comparison(name),
                                       completion_tracker::is_completion_preferred(
-                                          name.c_str(), delete_before_length)});
+                                          name.c_str(), delete_before_length),
+                                      candidates.size()});
             }
         }
     }
-    // Rank all matching command names before spending the result budget. A
-    // two-result hint must see the same leading candidates as a full menu.
-    // Stability preserves source precedence when the same name occurs twice.
-    std::stable_sort(candidates.begin(), candidates.end(),
-                     [](const Candidate& lhs, const Candidate& rhs) {
-                         if (lhs.preferred != rhs.preferred) {
-                             return lhs.preferred;
-                         }
-                         if (lhs.name->size() != rhs.name->size()) {
-                             return lhs.name->size() < rhs.name->size();
-                         }
-                         return lhs.sort_key == rhs.sort_key ? *lhs.name < *rhs.name
-                                                             : lhs.sort_key < rhs.sort_key;
-                     });
-    for (const auto& candidate : candidates) {
+    // A two-result hint must see the same leading candidates as a full menu. The index
+    // keeps source precedence when the same name occurs twice, as a stable sort would.
+    const auto ranks_before = [](const Candidate& lhs, const Candidate& rhs) {
+        if (lhs.preferred != rhs.preferred) {
+            return lhs.preferred;
+        }
+        if (lhs.name->size() != rhs.name->size()) {
+            return lhs.name->size() < rhs.name->size();
+        }
+        if (lhs.sort_key != rhs.sort_key) {
+            return lhs.sort_key < rhs.sort_key;
+        }
+        if (*lhs.name != *rhs.name) {
+            return *lhs.name < *rhs.name;
+        }
+        return lhs.index < rhs.index;
+    };
+    // Rank in blocks that double in size, so a short hint does not sort every match.
+    size_t ranked = 0;
+    for (size_t i = 0; i < candidates.size(); ++i) {
         if (completion_tracker::completion_limit_hit() || ic_stop_completing(cenv)) {
             break;
         }
+        if (i == ranked) {
+            ranked = std::min(candidates.size(), std::max<size_t>(16, ranked * 2));
+            std::partial_sort(candidates.begin() + static_cast<std::ptrdiff_t>(i),
+                              candidates.begin() + static_cast<std::ptrdiff_t>(ranked),
+                              candidates.end(), ranks_before);
+        }
+        const auto& candidate = candidates[i];
         const auto& group = *candidate.group;
         const auto& name = *candidate.name;
         // Validate only candidates we can emit; ranking must not stat every

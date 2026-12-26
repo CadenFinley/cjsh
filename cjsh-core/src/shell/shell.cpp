@@ -477,8 +477,7 @@ void Shell::trace_command(const std::vector<std::string>& args, size_t assignmen
         }
         trace_line += format_trace_token(args[i], i < assignment_count);
     }
-    // One write for the line. A child process can write its trace at the same time.
-    std::cerr << prompt::render_trace_prompt() + trace_line + '\n';
+    prompt::write_trace_line(trace_line);
 }
 
 int Shell::execute_command(std::vector<std::string> args) {

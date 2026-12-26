@@ -41,6 +41,7 @@
 #include <cstring>
 #include <ctime>
 #include <cwchar>
+#include <new>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -58,23 +59,36 @@ namespace {
 
 static int exit_status = 0;
 static bool output_stopped = false;
-static FILE* output_file = stdout;
+// The string that receives the output of `printf -v`, or null for standard output.
+static std::string* capture = nullptr;
 
-class ScopedPrintfOutput {
+class ScopedPrintfCapture {
    public:
-    explicit ScopedPrintfOutput(FILE* output) : previous_(output_file) {
-        output_file = output;
+    explicit ScopedPrintfCapture(std::string& output) : previous_(capture) {
+        capture = &output;
     }
-    ~ScopedPrintfOutput() {
-        output_file = previous_;
+    ~ScopedPrintfCapture() {
+        capture = previous_;
     }
 
    private:
-    FILE* previous_;
+    std::string* previous_;
 };
 
-static int printf_putchar(int value) {
-    return fputc(value, output_file);
+static void printf_write(std::string_view text) {
+    if (capture != nullptr) {
+        capture->append(text);
+    } else {
+        (void)fwrite(text.data(), 1, text.size(), stdout);
+    }
+}
+
+static void printf_putchar(int value) {
+    if (capture != nullptr) {
+        capture->push_back(static_cast<char>(value));
+    } else {
+        (void)fputc(value, stdout);
+    }
 }
 
 constexpr long long kMaxPrintfFieldWidth = 1'000'000;
@@ -192,53 +206,53 @@ static long double vstrtold(const char* s) {
 static void print_esc_char(char c) {
     switch (c) {
         case 'a':
-            (void)printf_putchar('\a');
+            printf_putchar('\a');
             break;
         case 'b':
-            (void)printf_putchar('\b');
+            printf_putchar('\b');
             break;
         case 'c':
             output_stopped = true;
             break;
         case 'e':
-            (void)printf_putchar('\x1B');
+            printf_putchar('\x1B');
             break;
         case 'f':
-            (void)printf_putchar('\f');
+            printf_putchar('\f');
             break;
         case 'n':
-            (void)printf_putchar('\n');
+            printf_putchar('\n');
             break;
         case 'r':
-            (void)printf_putchar('\r');
+            printf_putchar('\r');
             break;
         case 't':
-            (void)printf_putchar('\t');
+            printf_putchar('\t');
             break;
         case 'v':
-            (void)printf_putchar('\v');
+            printf_putchar('\v');
             break;
         default:
-            (void)printf_putchar(c);
+            printf_putchar(c);
             break;
     }
 }
 
 static void print_unicode_char(uint32_t code) {
     if (code <= 0x7F) {
-        (void)printf_putchar(static_cast<int>(code));
+        printf_putchar(static_cast<int>(code));
     } else if (code <= 0x7FF) {
-        (void)printf_putchar(static_cast<int>(0xC0 | (code >> 6)));
-        (void)printf_putchar(static_cast<int>(0x80 | (code & 0x3F)));
+        printf_putchar(static_cast<int>(0xC0 | (code >> 6)));
+        printf_putchar(static_cast<int>(0x80 | (code & 0x3F)));
     } else if (code <= 0xFFFF) {
-        (void)printf_putchar(static_cast<int>(0xE0 | (code >> 12)));
-        (void)printf_putchar(static_cast<int>(0x80 | ((code >> 6) & 0x3F)));
-        (void)printf_putchar(static_cast<int>(0x80 | (code & 0x3F)));
+        printf_putchar(static_cast<int>(0xE0 | (code >> 12)));
+        printf_putchar(static_cast<int>(0x80 | ((code >> 6) & 0x3F)));
+        printf_putchar(static_cast<int>(0x80 | (code & 0x3F)));
     } else if (code <= 0x10FFFF) {
-        (void)printf_putchar(static_cast<int>(0xF0 | (code >> 18)));
-        (void)printf_putchar(static_cast<int>(0x80 | ((code >> 12) & 0x3F)));
-        (void)printf_putchar(static_cast<int>(0x80 | ((code >> 6) & 0x3F)));
-        (void)printf_putchar(static_cast<int>(0x80 | (code & 0x3F)));
+        printf_putchar(static_cast<int>(0xF0 | (code >> 18)));
+        printf_putchar(static_cast<int>(0x80 | ((code >> 12) & 0x3F)));
+        printf_putchar(static_cast<int>(0x80 | ((code >> 6) & 0x3F)));
+        printf_putchar(static_cast<int>(0x80 | (code & 0x3F)));
     }
 }
 
@@ -260,13 +274,13 @@ static int print_esc(const char* escstart, bool octal_0) {
             output_stopped = true;
             return static_cast<int>(p - escstart - 1);
         }
-        (void)printf_putchar(esc_value);
+        printf_putchar(esc_value);
     } else if (is_octal_digit(*p)) {
         for (esc_length = 0, p += octal_0 && *p == '0'; esc_length < 3 && is_octal_digit(*p);
              ++esc_length, ++p) {
             esc_value = esc_value * 8 + from_octal(*p);
         }
-        (void)printf_putchar(esc_value);
+        printf_putchar(esc_value);
     } else if (*p != '\0' && (strchr("\\abefnrtv", *p) != nullptr || *p == (octal_0 ? 'c' : '"'))) {
         // Only a %b operand stops the output with \c, as in Bash and dash. Only the format
         // reads \" as a quote, as in Bash.
@@ -298,9 +312,9 @@ static int print_esc(const char* escstart, bool octal_0) {
 
         print_unicode_char(uni_value);
     } else {
-        (void)printf_putchar('\\');
+        printf_putchar('\\');
         if (*p) {
-            (void)printf_putchar(*p);
+            printf_putchar(*p);
             p++;
         }
     }
@@ -312,7 +326,7 @@ static void print_esc_string(const char* str) {
         if (*str == '\\') {
             str += print_esc(str, true);
         } else {
-            (void)printf_putchar(*str);
+            printf_putchar(*str);
         }
     }
 }
@@ -358,7 +372,20 @@ static void printf_value(const char* fmt, T value) {
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wformat-nonliteral"
 #endif
-    (void)fprintf(output_file, fmt, value);
+    if (capture == nullptr) {
+        (void)fprintf(stdout, fmt, value);
+    } else {
+        std::array<char, 256> buffer{};
+        const int length = snprintf(buffer.data(), buffer.size(), fmt, value);
+        if (length >= static_cast<int>(buffer.size())) {
+            const size_t start = capture->size();
+            capture->resize(start + static_cast<size_t>(length) + 1);
+            (void)snprintf(capture->data() + start, static_cast<size_t>(length) + 1, fmt, value);
+            capture->pop_back();
+        } else if (length > 0) {
+            capture->append(buffer.data(), static_cast<size_t>(length));
+        }
+    }
 #if defined(__clang__)
 #pragma clang diagnostic pop
 #elif defined(__GNUC__)
@@ -370,7 +397,7 @@ static void print_direc(std::string_view flags, char conversion, std::optional<i
                         std::optional<int> precision, const char* argument) {
     if (flags.empty() && !field_width && !precision) {
         if (conversion == 's') {
-            (void)fputs(argument ? argument : "", output_file);
+            printf_write(argument ? argument : "");
             return;
         }
         if (conversion == 'd' || conversion == 'i') {
@@ -378,7 +405,7 @@ static void print_direc(std::string_view flags, char conversion, std::optional<i
             char digits[32];
             const auto parsed = std::to_chars(digits, digits + sizeof(digits), val);
             if (parsed.ec == std::errc()) {
-                (void)fwrite(digits, 1, static_cast<size_t>(parsed.ptr - digits), output_file);
+                printf_write({digits, static_cast<size_t>(parsed.ptr - digits)});
                 return;
             }
         }
@@ -485,9 +512,9 @@ static void print_direc(std::string_view flags, char conversion, std::optional<i
                 const bool left = width < 0 || flags.find('-') != std::string_view::npos;
                 const std::string padding(static_cast<size_t>(std::max(std::abs(width) - 1, 0)),
                                           ' ');
-                (void)fputs(left ? "" : padding.c_str(), output_file);
-                (void)printf_putchar('\0');
-                (void)fputs(left ? padding.c_str() : "", output_file);
+                printf_write(left ? std::string_view() : padding);
+                printf_putchar('\0');
+                printf_write(left ? padding : std::string_view());
                 break;
             }
             printf_value(fmt_ptr, first.c_str());
@@ -580,7 +607,7 @@ static int print_formatted(const char* format, int argc, char** argv) {
             ac.f++;
 
             if (*ac.f == '%') {
-                (void)printf_putchar('%');
+                printf_putchar('%');
                 continue;
             }
 
@@ -612,7 +639,7 @@ static int print_formatted(const char* format, int argc, char** argv) {
                     return -1;
                 }
                 if (ac.curr_arg >= 0 && ac.curr_arg < argc) {
-                    (void)fputs(shell_escape(argv[ac.curr_arg]).c_str(), output_file);
+                    printf_write(shell_escape(argv[ac.curr_arg]));
                 }
                 continue;
             }
@@ -817,8 +844,7 @@ static int print_formatted(const char* format, int argc, char** argv) {
             while (ac.f[1] != '\0' && ac.f[1] != '%' && ac.f[1] != '\\') {
                 ++ac.f;
             }
-            (void)fwrite(literal_start, 1, static_cast<size_t>(ac.f - literal_start + 1),
-                         output_file);
+            printf_write({literal_start, static_cast<size_t>(ac.f - literal_start + 1)});
         }
     }
 
@@ -934,7 +960,9 @@ int printf_command(const std::vector<std::string>& args) {
             argc -= args_used;
             argv += args_used;
         } while (args_used > 0 && argc > 0);
-        (void)fflush(output_file);
+        if (capture == nullptr) {
+            (void)fflush(stdout);
+        }
         return exit_status;
     };
 
@@ -942,37 +970,15 @@ int printf_command(const std::vector<std::string>& args) {
         return format_output();
     }
 
-    FILE* capture = tmpfile();
-    if (capture == nullptr) {
-        print_error({ErrorType::RUNTIME_ERROR, "printf", "cannot capture formatted output", {}});
-        return 1;
-    }
-
     int status = 1;
-    {
-        ScopedPrintfOutput scoped_output(capture);
-        status = format_output();
-    }
-    if (fflush(capture) != 0 || ferror(capture)) {
-        (void)fclose(capture);
-        print_error({ErrorType::RUNTIME_ERROR, "printf", "cannot capture formatted output", {}});
-        return 1;
-    }
-    if (fseek(capture, 0, SEEK_SET) != 0) {
-        (void)fclose(capture);
-        print_error({ErrorType::RUNTIME_ERROR, "printf", "cannot read formatted output", {}});
-        return 1;
-    }
     std::string value;
-    char buffer[4096];
-    size_t count = 0;
-    while ((count = fread(buffer, 1, sizeof(buffer), capture)) != 0) {
-        value.append(buffer, count);
-    }
-    const bool read_failed = ferror(capture) != 0;
-    (void)fclose(capture);
-    if (read_failed) {
-        print_error({ErrorType::RUNTIME_ERROR, "printf", "cannot read formatted output", {}});
+    try {
+        const ScopedPrintfCapture scoped_capture(value);
+        status = format_output();
+    } catch (const std::bad_alloc&) {
+        // Release the partial value first, because the error report allocates memory.
+        value = std::string();
+        print_error({ErrorType::RUNTIME_ERROR, "printf", "cannot capture formatted output", {}});
         return 1;
     }
     if (!cjsh_env::set_shell_or_local_variable_value(shell.get(), variable, value)) {

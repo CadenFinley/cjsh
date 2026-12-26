@@ -1296,6 +1296,31 @@ std::vector<std::pair<std::string, std::string>> VariableManager::get_array_entr
     return entries;
 }
 
+std::optional<std::vector<std::string>> VariableManager::get_indexed_array_slice(
+    const std::string& name, long long start, long long count) const {
+    std::string resolved = resolve_nameref_reference(name);
+    const std::string& array_name = resolved.empty() ? name : resolved;
+    if (is_dynamic_bash_array(array_name)) {
+        return std::nullopt;
+    }
+    const IndexedArray* indexed =
+        is_local_variable(array_name) ? get_local_array(array_name) : get_global_array(array_name);
+    if (indexed == nullptr) {
+        return std::nullopt;
+    }
+    std::vector<std::string> values;
+    if (start < 0 && !indexed->empty()) {
+        start += indexed->rbegin()->first + 1;
+    }
+    if (start < 0) {
+        return values;
+    }
+    for (auto it = indexed->lower_bound(start); it != indexed->end() && count > 0; ++it, --count) {
+        values.push_back(it->second);
+    }
+    return values;
+}
+
 void VariableManager::assign_indexed_elements(const std::string& name, size_t frame,
                                               IndexedArray& array,
                                               const std::vector<ArrayElement>& elements) {

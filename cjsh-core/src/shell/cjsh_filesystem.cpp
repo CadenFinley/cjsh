@@ -577,6 +577,7 @@ class PathHashCache {
                 !shell->get_shell_option(ShellOption::Checkhash)) {
                 return it->second.path;
             }
+            note_key_change_locked(name);
             (void)entries_.erase(it);
         }
 
@@ -630,6 +631,9 @@ class PathHashCache {
             entry.path = resolved;
             entry.hits = (usage == CacheUsage::Execution) ? 1 : 0;
             entry.manually_added = (usage == CacheUsage::Manual);
+            if (entries_.find(name) == entries_.end()) {
+                note_key_change_locked(name);
+            }
             entries_[name] = std::move(entry);
         }
 
@@ -722,6 +726,7 @@ class PathHashCache {
 
     void reset_interactive() {
         std::lock_guard<std::mutex> lock(mutex_);
+        ++generation_;
         if (!interactive_names_ready_) {
             reset_interactive_locked();
             return;
@@ -738,6 +743,14 @@ class PathHashCache {
                         })) {
             reset_interactive_locked();
         }
+    }
+
+    // the value changes whenever a lookup or the candidate list can change.
+    std::uint64_t generation() {
+        const std::string current_path = current_path_env_value();
+        std::lock_guard<std::mutex> lock(mutex_);
+        ensure_snapshot_locked(current_path);
+        return generation_;
     }
 
     // return names cheaply; directory enumeration alone does not establish that
@@ -906,6 +919,7 @@ class PathHashCache {
     }
 
     void reset_interactive_locked() {
+        ++generation_;
         interactive_results_.clear();
         interactive_name_buf_.clear();
         interactive_entries_.clear();
@@ -961,6 +975,13 @@ class PathHashCache {
                 return false;
             });
             interactive_names_ready_ = true;
+        }
+    }
+
+    // completion candidates list hashed names that the name index does not hold.
+    void note_key_change_locked(const std::string& name) {
+        if (find_interactive_name_locked(name) == kInvalidNameIdx) {
+            ++generation_;
         }
     }
 
@@ -1048,6 +1069,7 @@ class PathHashCache {
         });
 
         seeded_ = true;
+        ++generation_;
     }
 
     std::mutex mutex_;
@@ -1065,6 +1087,7 @@ class PathHashCache {
     std::vector<std::pair<std::string, FileSnapshot>> interactive_directories_;
     bool interactive_names_ready_{false};
     bool interactive_index_complete_{true};
+    std::uint64_t generation_{0};
 };
 
 PathHashCache g_path_hash_cache;
@@ -1113,6 +1136,10 @@ void reset_interactive_path_cache() {
 
 std::vector<std::string> get_path_completion_candidates() {
     return path_hash_cache().completion_candidates();
+}
+
+std::uint64_t path_lookup_generation() {
+    return path_hash_cache().generation();
 }
 
 std::vector<std::string> get_path_completion_candidates_with_prefix(std::string_view prefix,

@@ -68,6 +68,7 @@ class ScopedPositionalParameters {
 
    private:
     std::vector<std::string> saved_;
+    size_t saved_offset_;
 };
 
 }  // namespace flags
