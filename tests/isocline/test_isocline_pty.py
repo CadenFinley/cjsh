@@ -2290,7 +2290,7 @@ def assert_bound_editor_actions(binary: str) -> None:
     ):
         assert_case(binary, action, "key_action_" + action, before + F3 + after + b"\r", expected)
 
-    for action, message in (("show-help", "cursor-match-brace"),
+    for action, message in (("show-help", "jump to matching brace"),
                             ("toggle-mouse-reporting", "Mouse clicking is enabled")):
         result, output = run_case(binary, "key_action_" + action, F3 + b"X\r", capture_output=True)
         if result != "abc\ndef ghiX" or message not in output:

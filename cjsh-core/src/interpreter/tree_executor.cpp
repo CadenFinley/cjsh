@@ -4016,6 +4016,7 @@ std::vector<ShellScriptInterpreter::PromptExpansion> ShellScriptInterpreter::exp
     std::string_view text) {
     std::vector<PromptExpansion> values;
     const auto saved_status = pending_assignment_exit_status;
+    const int last_status = pipeline_status_utils::last_status();
     try {
         syntax::Parser reader(text,
                               syntax::with_runtime_extensions(syntax::current_grammar_rules()));
@@ -4030,6 +4031,7 @@ std::vector<ShellScriptInterpreter::PromptExpansion> ShellScriptInterpreter::exp
         // Keep invalid expressions visible so the user can correct PS1.
     }
     pending_assignment_exit_status = saved_status;
+    (void)set_last_status(last_status);
     return values;
 }
 
