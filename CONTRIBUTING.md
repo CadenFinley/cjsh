@@ -263,6 +263,16 @@ The branch ruleset accepts changes to `master` only through a pull request.
 It requires the lint, build and test, coverage, sanitizer, and fuzzing jobs to pass, and the administrator role cannot bypass it. The branch must contain the latest `master`.
 Use a squash merge. GitHub signs the squash commit, so the commits of the pull request do not need a signature.
 
+The ruleset also requires signed commits. GitHub reports a pull request with unsigned commits as blocked, even after all required checks pass.
+Because of this status, `gh pr merge --squash` refuses the merge. Use the GitHub merge API instead:
+
+```bash
+gh api -X PUT repos/CadenFinley/cjsh/pulls/<number>/merge -f merge_method=squash -f sha=<head commit>
+```
+
+GitHub applies every rule of the ruleset to this request. The `sha` value prevents a merge if the branch changed after the last check.
+Do not use `gh pr merge --admin`.
+
 Administrators must also enable **Private vulnerability reporting** in GitHub's
 repository security settings so the reporting link in [SECURITY.md](SECURITY.md) works.
 Do not use public issues for sensitive vulnerability details.
