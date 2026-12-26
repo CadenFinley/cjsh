@@ -88,6 +88,8 @@ GrammarRules with_runtime_extensions(GrammarRules rules) {
     rules.extended_glob = true;
     rules = enable_native_extensions(rules);
     if (rules.dialect == config::ShellDialect::Posix) {
+        rules.redirect_output_and_error = false;
+        rules.ampersand_ends_command = true;
         rules.repeated_bang = false;
         rules.any_function_name = false;
         rules.coprocess = false;

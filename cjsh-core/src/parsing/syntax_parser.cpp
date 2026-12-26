@@ -681,7 +681,7 @@ std::string_view Parser::match_operator(size_t& end) {
         case '&': {
             const size_t p1 = next_pos(p0 + 1);
             if (p1 < size) {
-                if (data[p1] == '>') {
+                if (data[p1] == '>' && !rules_.ampersand_ends_command) {
                     const size_t p2 = next_pos(p1 + 1);
                     if (p2 < size && data[p2] == '>' &&
                         accept_gated("&>>", rules_.redirect_output_and_error, p2 + 1)) {
