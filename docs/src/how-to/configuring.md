@@ -366,4 +366,4 @@ cjsh --no-source # skip only ~/.cjshrc
 - It takes priority over `-H` and `--script-extension-interpreter`, in any order.
 
 `--secure` is not a sandbox. Commands that you run still have your permissions. See
-[SECURITY.md](https://github.com/CadenFinley/CJsShell/blob/master/SECURITY.md).
+[SECURITY.md](https://github.com/cjshell/cjsh/blob/master/SECURITY.md).
