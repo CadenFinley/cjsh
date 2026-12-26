@@ -266,11 +266,7 @@ int ShellScriptInterpreter::handle_runtime_exception(const std::runtime_error& e
         (shell && shell->get_shell_option(ShellOption::Nounset) &&
          message.find(": parameter not set") != std::string::npos)) {
         status = cjsh_env::parameter_error_exit();
-        if (config::interactive_mode && config::execute_command) {
-            list_abort_ = true;  // -i -c continues at the next line, as an interactive shell does
-        } else {
-            g_parameter_expansion_fatal_error = true;
-        }
+        abandon_line();
     } else if (ends_with(": ambiguous redirect") || ends_with(": cannot assign file descriptor")) {
         status = 1;
     } else if (!config::is_posix_mode() && ends_with(": bad substitution")) {
@@ -295,7 +291,7 @@ int ShellScriptInterpreter::handle_runtime_exception(const std::runtime_error& e
         status = 1;
         list_abort_ = true;
     } else if (config::is_posix_mode()) {
-        (void)cjsh_env::posix_error_exit(2);
+        (void)cjsh_env::posix_line_error_exit(2);
     }
 
     print_error({ErrorType::RUNTIME_ERROR, ErrorSeverity::ERROR, "", message, {}});
@@ -318,6 +314,14 @@ void ShellScriptInterpreter::set_error_source(const std::string& source) {
 
 const std::string& ShellScriptInterpreter::get_error_source() const {
     return error_source;
+}
+
+void ShellScriptInterpreter::abandon_line() {
+    if (config::interactive_mode && config::execute_command) {
+        list_abort_ = true;  // -i -c continues at the next line, as an interactive shell does
+    } else {
+        g_parameter_expansion_fatal_error = true;
+    }
 }
 
 int ShellScriptInterpreter::stop_input(int status) {

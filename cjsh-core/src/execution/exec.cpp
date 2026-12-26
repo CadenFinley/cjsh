@@ -2246,7 +2246,9 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
 
     auto finalize_exit = [&](int exit_code) -> int {
         int effective = exit_code;
-        if (pipeline_negated) {
+        // An error that stops the line keeps its status, as in dash and Bash.
+        const ShellScriptInterpreter* interpreter = shell ? shell->get_interpreter() : nullptr;
+        if (pipeline_negated && (interpreter == nullptr || !interpreter->line_stopped())) {
             effective = (exit_code == 0) ? 1 : 0;
         }
         last_exit_code = effective;

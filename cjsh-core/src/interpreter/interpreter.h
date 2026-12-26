@@ -224,6 +224,12 @@ class ShellScriptInterpreter {
     void drop_line() {
         list_abort_ = true;
     }
+    // Stop the commands of the input line after a fatal error.
+    void abandon_line();
+    // True after an error stopped the commands of the line.
+    bool line_stopped() const {
+        return list_abort_ || parameter_expansion_failed();
+    }
 
     VariableManager& get_variable_manager();
 

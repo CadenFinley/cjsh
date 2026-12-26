@@ -179,6 +179,8 @@ int errexit_exit(int status);
 int parameter_error_exit();
 // POSIX shell errors terminate a noninteractive execution environment, independent of -e.
 int posix_error_exit(int status);
+// An assignment or expansion error. An interactive POSIX shell skips the rest of the line.
+int posix_line_error_exit(int status);
 // The status after an assignment to a readonly variable. The error ends a POSIX shell.
 int readonly_assignment_exit();
 

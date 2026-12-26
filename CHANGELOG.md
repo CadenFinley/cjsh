@@ -169,6 +169,11 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Continue the command list after a trapped or ignored `SIGINT`, as dash, Bash, and zsh do. `trap 'echo int' INT; (kill -INT $$; exit 130); echo after` ended before `echo after`.
 - In an interactive shell that traps or ignores `SIGINT`, run the rest of the line after Ctrl-C ends the foreground job, as Bash does. The line stopped.
 - Report an error from `fg` and `bg` in a pipeline member for a job of the parent shell, as dash and Bash do. `fg` printed the command of the job.
+- In an interactive POSIX shell, stop the command line after an assignment to a readonly variable or an error in `$((expression))`. dash, Bash, ksh, yash, and zsh do the same. The shell ran the rest of the line.
+- End a subshell of an interactive shell after an error that ends a non-interactive shell, as POSIX requires. In POSIX mode, `(r=2; echo next)` printed `next` for a readonly `r`.
+- Keep the error status of a command line that an error stopped. A leading `!` changed the status to 0.
+- Warn about stopped jobs when `exit` runs in an interactive POSIX shell, as dash, Bash, ksh, and yash do. A second `exit` ends the shell. The first `exit` ended the shell.
+- Set `$?` to 130 after Ctrl-C at the prompt, as dash, Bash, and zsh do. `$?` kept its value.
 - Read the `}` that closes `${ command; }` also when other text follows it, as Bash does. `"${ command; }"` in double quotes and `${ command; }text` reported a syntax error.
 - Read the next lines of an incomplete command at the `PS2` prompt on a terminal without the line editor, such as `TERM=dumb`. cjsh reported a syntax error for the first line.
 - Keep a tilde that follows an expansion in an assignment value. `a=${empty}~` assigned the home directory.

@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -55,6 +56,11 @@ class ControlFlowInteractiveTests(unittest.TestCase):
 
     def output_since(self, session: IdleHookSession, start: int) -> bytes:
         return bytes(session.output[start:])
+
+    def command_output(self, session: IdleHookSession, command: bytes) -> bytes:
+        # The terminal echoes the command before the command-start marker.
+        output = self.output_since(session, session.run_command(command))
+        return output[output.index(b"\x1b]133;C"):]
 
     def test_reserved_word_after_redirection_keeps_shell_alive(self) -> None:
         session = self.session()
@@ -86,6 +92,94 @@ class ControlFlowInteractiveTests(unittest.TestCase):
                 self.assertEqual(session.wait_for_exit(), 3)
                 output = self.output_since(session, start)
                 self.assertNotIn(b"NOT-REACHED", output[output.index(b"\x1b]133;C"):])
+
+    def test_a_fatal_posix_error_stops_the_line_of_an_interactive_shell(self) -> None:
+        # An assignment or expansion error ends a non-interactive POSIX shell. An interactive
+        # shell does not run the rest of the line, as dash, Bash, ksh, yash, and zsh do.
+        session = self.session("--posix")
+        session.run_command(b"readonly r=1")
+        for command in (b"r=2", b"r=2 :", b"r=2 true", b"! r=2", b"r=2 || echo IN-LINE",
+                        b"echo $((1/0))", b"{ r=2; echo IN-LINE; }",
+                        b"f() { r=2; echo IN-LINE; }; f", b"eval 'r=2; echo IN-LINE'",
+                        b"while r=2; do echo IN-LINE; break; done"):
+            with self.subTest(command=command):
+                output = self.command_output(session, command + b"; echo NOT-REACHED")
+                self.assertNotIn(b"NOT-REACHED", output)
+                self.assertNotIn(b"IN-LINE", output)
+                self.assertIn(b"status-2", self.command_output(session, b"echo status-$?"))
+
+    def test_a_subshell_of_an_interactive_posix_shell_ends_after_a_fatal_error(self) -> None:
+        # POSIX: a subshell of an interactive shell behaves as a non-interactive shell.
+        session = self.session("--posix")
+        session.run_command(b"readonly r=1")
+        for command, result in ((b"(r=2; echo IN-SUBSHELL)", b"AFTER-2"),
+                                (b"(echo $((1/0)); echo IN-SUBSHELL)", b"AFTER-2"),
+                                (b"(export r=2; echo IN-SUBSHELL)", b"AFTER-1"),
+                                (b"(unset r; echo IN-SUBSHELL)", b"AFTER-1"),
+                                (b"(exec 3</cjsh/no/such; echo IN-SUBSHELL)", b"AFTER-1"),
+                                (b"(shift 5; echo IN-SUBSHELL)", b"AFTER-1"),
+                                (b"(. /cjsh/no/such; echo IN-SUBSHELL)", b"AFTER-1"),
+                                (b"(eval 'fi'; echo IN-SUBSHELL)", b"AFTER-2"),
+                                (b"echo x | { r=2; echo IN-SUBSHELL; }", b"AFTER-2"),
+                                (b'x=$(r=2; echo IN-SUBSHELL); echo "[$x]"', b"[]")):
+            with self.subTest(command=command):
+                output = self.command_output(session, command + b"; echo AFTER-$?")
+                self.assertNotIn(b"IN-SUBSHELL", output)
+                self.assertIn(result, output)
+
+    def test_fatal_posix_errors_of_an_interactive_shell_without_a_terminal(self) -> None:
+        # The same rules apply to -i with a command string and to -i with a pipe.
+        cases = (("r=2; echo NOT-REACHED", "next 2\n"),
+                 ("echo $((1/0)); echo NOT-REACHED", "next 2\n"),
+                 ("! r=2; echo NOT-REACHED", "next 2\n"),
+                 ('(r=2; echo NOT-REACHED); echo "after $?"', "after 2\nnext 0\n"),
+                 ('x=$(r=2; echo NOT-REACHED); echo "[$x] $?"', "[] 2\nnext 0\n"),
+                 ('echo x | { r=2; echo NOT-REACHED; }; echo "after $?"', "after 2\nnext 0\n"))
+        environment = {**os.environ, "HOME": str(self.home)}
+        for body, expected in cases:
+            script = f'readonly r=1\n{body}\necho "next $?"\n'
+            for arguments, text in ((["-c", script], None), ([], script)):
+                with self.subTest(body=body, arguments=arguments[:1]):
+                    result = subprocess.run(
+                        [self.binary, "--no-config", "--posix", "-i", *arguments], input=text,
+                        stdin=None if text is not None else subprocess.DEVNULL,
+                        capture_output=True, text=True, env=environment, timeout=20, check=False)
+                    self.assertEqual(result.stdout, expected)
+
+    def stop_foreground_job(self, session: IdleHookSession) -> None:
+        start = len(session.output)
+        session.write(b"sh -c 'echo ready; exec sleep 30'\r")
+        session.wait_for(b"\x1b]133;C", start)
+        session.wait_for(b"ready", session.output.index(b"\x1b]133;C", start))
+        session.write(b"\x1a")
+        session.wait_for_prompt(start, command_completed=True)
+
+    def test_exit_with_a_stopped_job_asks_in_an_interactive_posix_shell(self) -> None:
+        # dash, Bash, ksh, and yash warn about stopped jobs. A running job does not stop exit.
+        session = self.session("--posix")
+        self.stop_foreground_job(session)
+        start = session.run_command(b"exit 3")
+        self.assertIn(b"There are stopped jobs", self.output_since(session, start))
+        # A different command between the two requests starts the count again.
+        session.run_command(b":")
+        start = session.run_command(b"exit 3")
+        self.assertIn(b"There are stopped jobs", self.output_since(session, start))
+        session.write(b"exit 3\r")
+        self.assertEqual(session.wait_for_exit(), 3)
+        session = self.session("--posix")
+        session.run_command(b"sleep 30 &")
+        session.write(b"exit 4\r")
+        self.assertEqual(session.wait_for_exit(), 4)
+
+    def test_interrupt_at_the_prompt_gives_status_130(self) -> None:
+        # dash, Bash, and zsh give the status of SIGINT after Ctrl-C at the prompt.
+        for dialect in ((), ("--posix",), ("--dialect", "bash")):
+            with self.subTest(dialect=dialect):
+                session = self.session(*dialect)
+                start = len(session.output)
+                session.write(b"echo partial\x03")
+                session.wait_for_prompt(start)
+                self.assertIn(b"status-130", self.command_output(session, b"echo status-$?"))
 
     def test_exit_with_jobs_asks_in_an_interactive_shell(self) -> None:
         session = self.session()

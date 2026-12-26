@@ -475,6 +475,10 @@ std::optional<std::string> get_next_command() {
         shell->mark_terminal_dirty();
 
         char* input = readline_result.input;
+        // An interrupted read gives the status of SIGINT, as dash, Bash, and zsh do.
+        if (readline_result.disposition == IC_READLINE_DISPOSITION_INTERRUPT) {
+            pipeline_status_utils::set_last_status_env(128 + SIGINT);
+        }
         // idle is a temporary handoff, not a submission. retain the buffer and
         // cursor, release editor-owned memory, and resume after running the hooks.
         if (readline_result.disposition == IC_READLINE_DISPOSITION_IDLE) {

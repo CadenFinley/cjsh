@@ -251,6 +251,7 @@ The same rule applies to a job that `fg` waits for.
 The `SIGINT` trap action does not run in that case, because the shell did not receive the signal.
 After a trapped or ignored `SIGINT`, the commands that follow continue.
 An interactive shell that traps or ignores `SIGINT` runs the rest of the line after Ctrl-C ends the foreground job, as in Bash.
+Ctrl-C at the prompt sets `$?` to 130, as in dash, Bash, and zsh.
 A trapped signal interrupts `wait`. The status is 128 plus the signal number.
 A signal that arrives while a trap action runs starts its action in that action, as in dash and Bash.
 As in Bash, `WINCH` and `CHLD` do not start their action again in that action.
@@ -283,8 +284,18 @@ exit after these errors. It stops the current command line and shows a new promp
 For the two parameter errors above, the child exits with status 1 in native mode and 2
 in `--posix` mode.
 
-`exit` asks for confirmation only in an interactive top-level native or `bash` shell.
-Interactive POSIX shells, scripts, and subshells exit immediately even when background jobs run.
+A subshell of an interactive shell follows the rules for a non-interactive shell, as POSIX requires.
+An error that ends a non-interactive shell ends that subshell, and the interactive shell continues.
+In `--posix` mode, an interactive shell also stops the command line after an assignment to a readonly variable or an error in `$((expression))`.
+The status is 2. dash, Bash, ksh, yash, and zsh stop the line too.
+After an error in a special builtin, an interactive `--posix` shell continues the line, as Bash does. dash stops the line.
+An error that stops the line keeps its status. A leading `!` does not change it.
+
+`exit` asks for confirmation only in an interactive top-level shell.
+A native or `bash` shell asks when it has a running job or a stopped job.
+A POSIX shell asks only when it has a stopped job, as dash, Bash, ksh, and yash do.
+A second `exit` directly after the warning ends the shell.
+Scripts and subshells exit immediately.
 
 In `--posix` mode, an error in a special builtin ends a non-interactive shell, as in dash.
 A syntax error in `eval`, or in a file that `.` reads, ends the shell with status 2.
