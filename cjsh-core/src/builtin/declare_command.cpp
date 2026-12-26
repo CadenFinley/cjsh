@@ -625,9 +625,12 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
         }
 
         const bool associative = opts.associative_action == AttributeAction::Set;
-        // Like Bash, name[index] without a value declares the array.
+        // Like Bash, name[index] declares the array. An assignment keeps a global value and
+        // an associative array.
         const bool indexed = opts.array_action == AttributeAction::Set ||
-                             (!operand.has_assignment && target_has_index(normalized_target));
+                             (target_has_index(normalized_target) &&
+                              (!operand.has_assignment ||
+                               (local_scope && !variable_manager.is_associative_array(base_name))));
 
         // a readonly name keeps its value and type, and a function cannot shadow it.
         if (readonly_manager_is_declared(base_name) &&

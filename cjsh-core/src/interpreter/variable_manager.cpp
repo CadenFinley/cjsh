@@ -205,61 +205,37 @@ void VariableManager::set_local_variable(const std::string& name, const std::str
         return;
     }
 
-    if (is_valid_identifier(name)) {
-        const size_t top = local_variable_stack.size() - 1;
-        if (!local_nameref_stack[top].empty() && local_nameref_stack[top].count(name) != 0) {
-            (void)assign_variable(name, value);
-            return;
-        }
-        if ((local_array_stack[top].empty() || local_array_stack[top].count(name) == 0) &&
-            (local_associative_array_stack[top].empty() ||
-             local_associative_array_stack[top].count(name) == 0)) {
-            if (!writable(name)) {
-                return;
-            }
-            const auto [local, created] = local_variable_stack[top].try_emplace(name);
-            if (created) {
-                inherit_export(name);
-                save_local_getopts_pos(name);
-            }
-            auto& slot = local->second;
-            const std::string current = slot ? *slot : std::string{};
-            slot = transform_assigned_value(name, top, current, value, false);
-            reset_getopts_pos_if_optind(name, *slot);
-            if (shell && shell->get_shell_option(ShellOption::Allexport)) {
-                mark_local_as_exported(name);
-            }
-            const auto& exported = exported_locals_stack[top];
-            if (!exported.empty() &&
-                std::find(exported.begin(), exported.end(), name) != exported.end()) {
-                (void)cjsh_env::set_process_env(name.c_str(), slot->c_str(), 1);
-            }
-            return;
-        }
-        (void)assign_scalar_in_frame(name, value, false, top);
-        return;
-    }
-
-    ParsedArrayReference parsed;
-    if (!parse_array_reference(name, parsed)) {
-        return;
-    }
-    const bool created = !is_current_local_variable(parsed.name);
-    if (created) {
-        local_variable_stack.back().try_emplace(parsed.name);
-        inherit_export(parsed.name);
-    }
-    if (!local_nameref_stack.back().empty() && local_nameref_stack.back().count(parsed.name) != 0) {
+    const size_t top = local_variable_stack.size() - 1;
+    if (!local_nameref_stack[top].empty() && local_nameref_stack[top].count(name) != 0) {
         (void)assign_variable(name, value);
-    } else if (parsed.has_index) {
-        // A new local array has no element 0: local arr[1]=x has one element (bash 5.3).
-        if (created) {
-            (void)prepare_indexed_array(parsed.name, true, false);
-        }
-        (void)assign_array_element_value(parsed.name, parsed.index, value, false, true);
-    } else {
-        (void)assign_scalar_value(parsed.name, value, false, true);
+        return;
     }
+    if ((local_array_stack[top].empty() || local_array_stack[top].count(name) == 0) &&
+        (local_associative_array_stack[top].empty() ||
+         local_associative_array_stack[top].count(name) == 0)) {
+        if (!writable(name)) {
+            return;
+        }
+        const auto [local, created] = local_variable_stack[top].try_emplace(name);
+        if (created) {
+            inherit_export(name);
+            save_local_getopts_pos(name);
+        }
+        auto& slot = local->second;
+        const std::string current = slot ? *slot : std::string{};
+        slot = transform_assigned_value(name, top, current, value, false);
+        reset_getopts_pos_if_optind(name, *slot);
+        if (shell && shell->get_shell_option(ShellOption::Allexport)) {
+            mark_local_as_exported(name);
+        }
+        const auto& exported = exported_locals_stack[top];
+        if (!exported.empty() &&
+            std::find(exported.begin(), exported.end(), name) != exported.end()) {
+            (void)cjsh_env::set_process_env(name.c_str(), slot->c_str(), 1);
+        }
+        return;
+    }
+    (void)assign_scalar_in_frame(name, value, false, top);
 }
 
 void VariableManager::declare_local_unset(const std::string& name) {
@@ -1075,51 +1051,31 @@ bool VariableManager::declare_array_attribute(const std::string& name, bool asso
     const bool use_local = local_scope && !force_global && !local_variable_stack.empty();
     if (use_local) {
         const size_t frame = local_variable_stack.size() - 1;
-        if (associative) {
-            if (local_array_stack[frame].count(name) != 0) {
-                return false;
-            }
-            if (local_associative_array_stack[frame].count(name) != 0) {
-                return true;
-            }
-            auto& target = local_associative_array_stack[frame][name];
-            auto& scalars = local_variable_stack[frame];
-            if (const auto scalar = scalars.find(name); scalar != scalars.end()) {
-                if (scalar->second.has_value()) {
-                    target["0"] = *scalar->second;
-                }
-                scalars.erase(scalar);
-            } else {
-                inherit_export(name);
-            }
-            if (!target.empty()) {
-                hide_exported_array(name, frame);
-            }
-            (void)local_nameref_stack[frame].erase(name);
-            set_unassigned_attribute(name, frame, target.empty());
-            return true;
+        if (local_array_stack[frame].count(name) != 0) {
+            return !associative;
         }
         if (local_associative_array_stack[frame].count(name) != 0) {
-            return false;
+            return associative;
         }
-        if (local_array_stack[frame].count(name) != 0) {
-            return true;
+        if (associative) {
+            (void)local_associative_array_stack[frame][name];
+        } else {
+            (void)local_array_stack[frame][name];
         }
-        auto& target = local_array_stack[frame][name];
+        // As in bash, a local scalar that becomes an array loses its value.
         auto& scalars = local_variable_stack[frame];
+        bool assigned = false;
         if (const auto scalar = scalars.find(name); scalar != scalars.end()) {
-            if (scalar->second.has_value()) {
-                target[0] = *scalar->second;
-            }
+            assigned = scalar->second.has_value();
             scalars.erase(scalar);
         } else {
             inherit_export(name);
         }
-        if (!target.empty()) {
+        if (assigned) {
             hide_exported_array(name, frame);
         }
         (void)local_nameref_stack[frame].erase(name);
-        set_unassigned_attribute(name, frame, target.empty());
+        set_unassigned_attribute(name, frame, !assigned);
         return true;
     }
 

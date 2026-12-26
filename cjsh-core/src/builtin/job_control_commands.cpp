@@ -493,43 +493,19 @@ int wait_command(const std::vector<std::string>& args) {
     bool force_completion = false;
     std::string result_variable;
     size_t operand_index = 1;
-    for (; operand_index < args.size(); ++operand_index) {
-        const std::string& arg = args[operand_index];
-        if (arg == "--") {
-            ++operand_index;
-            break;
+    std::vector<BuiltinParsedShortOption> options;
+    if (!builtin_parse_short_options_ex(
+            args, operand_index, "wait",
+            [](char option) { return option == 'n' || option == 'f' || option == 'p'; },
+            [](char option) { return option == 'p'; }, options)) {
+        return 2;
+    }
+    for (const auto& option : options) {
+        wait_next = wait_next || option.option == 'n';
+        force_completion = force_completion || option.option == 'f';
+        if (option.option == 'p') {
+            result_variable = option.value.value_or("");
         }
-        if (arg == "-n") {
-            wait_next = true;
-            continue;
-        }
-        if (arg == "-f") {
-            force_completion = true;
-            continue;
-        }
-        if (arg == "-p" || arg.rfind("-p", 0) == 0) {
-            if (arg == "-p") {
-                if (++operand_index >= args.size()) {
-                    print_error({ErrorType::INVALID_ARGUMENT,
-                                 "wait",
-                                 "-p requires a variable name",
-                                 {"Usage: wait [-fn] [-p VARNAME] [ID ...]"}});
-                    return 2;
-                }
-                result_variable = args[operand_index];
-            } else {
-                result_variable = arg.substr(2);
-            }
-            continue;
-        }
-        if (!arg.empty() && arg[0] == '-') {
-            print_error({ErrorType::INVALID_ARGUMENT,
-                         "wait",
-                         "invalid option: " + arg,
-                         {"Usage: wait [-fn] [-p VARNAME] [ID ...]"}});
-            return 2;
-        }
-        break;
     }
 
     if (!result_variable.empty()) {

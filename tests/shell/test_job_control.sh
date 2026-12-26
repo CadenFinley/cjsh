@@ -1247,7 +1247,7 @@ while IFS='|' read -r command expected_status diagnostic; do
 done <<'EOF'
 suspend|1|requires an interactive shell with a controlling terminal
 suspend -z|2|Usage: suspend [-f]
-wait -p|2|-p requires a variable name
+wait -p|2|option requires an argument: -p
 wait -pbad-name|2|'bad-name' is not a valid variable name
 kill|2|no targets specified
 kill --|2|no targets specified

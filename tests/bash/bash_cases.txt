@@ -11071,3 +11071,274 @@ printf '#!/no/such/interpreter\n' > u; chmod +x u; ./u 2>/dev/null; echo $?; PAT
 126
 126
 127
+=== file tests of test and conditions
+[ -t 0 ]; echo $?; [ -t 99 ]; echo $?; [ -t x ] 2>/dev/null; echo $?; [[ -t 1 ]]; echo $?; test -t 0 -o -t 1; echo $?; [ -N no ]; echo $?; [ -O . -a -G . ]; echo $?; [ -k no ]; echo $?; [ -u no ]; echo $?; [ -g no ]; echo $?; [ -S no ]; echo $?; [ -b no ]; echo $?; [ -c /dev/null ]; echo $?; [ -p no ]; echo $?; [ -h no ]; echo $?; [ no -ot . ]; echo $?; [ . -nt no ]; echo $?; [ . -ef ./ ]; echo $?; [ no -ef no ]; echo $?
+--- 0
+1
+1
+2
+1
+1
+1
+0
+1
+1
+1
+1
+1
+0
+1
+1
+0
+0
+0
+1
+=== hash output formats
+hash -l cat | sed 's/ -p .*bin/ -p bin/'; hash -l nosuch 2>/dev/null; echo $?; hash -t cat | sed 's/.*bin/bin/'; hash -r cat; hash -t cat | sed 's/.*bin/bin/'; hash cd; echo $?; f() { :; }; hash f; echo $?; hash -d nosuch 2>/dev/null; echo $?; hash -t 2>/dev/null; echo $?; hash -d 2>/dev/null; echo $?; hash -p /x 2>/dev/null; echo $?; hash -lt cat | sed 's/ -p .*bin/ -p bin/'
+--- 0
+1
+bin/cat
+0
+0
+1
+1
+1
+2
+builtin hash -p bin/cat cat
+=== indexes of dynamic arrays
+f() { local IFS=; echo "[${BASH_ARGV[*]}]"; }; echo "${!FUNCNAME[@]}|${!BASH_SOURCE[@]}|${!BASH_LINENO[@]}"; g() { echo "${!FUNCNAME[@]}|${!BASH_LINENO[@]}|${#FUNCNAME[@]}|${FUNCNAME[-1]}"; h; }; h() { echo "${!FUNCNAME[@]}|${FUNCNAME[*]}|${FUNCNAME[@]:1}"; for i in "${!FUNCNAME[@]}"; do echo "$i"; done; }; g; echo "${!PIPESTATUS[@]}"; true | false | true; echo "${PIPESTATUS[@]}"; echo "${!DIRSTACK[@]}"
+--- 0
+||
+0|0|1|g
+0 1|h g|g
+0
+1
+0
+0 1 0
+0
+=== local array elements
+f() { local a[1]=x b[2+1]=y; declare -p a b; local c[0]=z; echo "${!c[@]}"; local d; d[4]=q; declare -p d; local -a e=(1 2) e[5]=9; declare -p e; local s=1 s[1]=2 2>/dev/null; echo $?; declare -p s; local -A m m[k]=v; declare -p m; local -i n=2+3 n+=4; echo $n; local -u u=abc; u+=d; echo $u; local -n r=n; r=5+5; echo $n; }; f; declare -p a 2>/dev/null; echo $?
+--- 0
+declare -a a=([1]="x")
+declare -a b=([3]="y")
+0
+declare -a d=([4]="q")
+declare -a e=([0]="1" [1]="2" [5]="9")
+0
+declare -a s=([1]="2")
+declare -A m=([k]="v" )
+9
+ABCD
+10
+1
+=== NUL bytes in input
+x=$(printf 'a\0b\0'); echo "$x"; x=`printf 'a\0b'`; echo "$x"; printf 'c\0d\n' > n; x=$(<n); echo "$x"; x=${ printf 'e\0f\n'; }; echo "$x"; read y < n; echo "$y"; mapfile -d '' z < n; echo "${#z[@]} ${z[0]}"; cat <<< "$(printf 'g\0h')"
+--- 0
+ab
+ab
+cd
+ef
+cd
+2 c
+gh
+=== assignments from an expanded word
+a='x=1'; $a 2>/dev/null; echo $?; b='y+=2'; $b 2>/dev/null; echo $?; eval "$a $b"; echo $x$y; e=; $e z=3; echo $z; $e z[1]=4; echo ${z[1]}; readonly r=1; $e r=2 2>/dev/null; echo $? $r; $e z+=5; echo $z; "" 2>/dev/null; echo $?
+--- 0
+127
+127
+12
+
+
+127 1
+
+127
+=== aliases in backquotes
+alias e='echo a'; shopt -s expand_aliases
+e `e`; e "`e \"q\"`"; e $(e); e `e \`e\``; v=V; e "`e \\\\$v`"; alias s='echo `echo s`' t='echo "`echo \"t\"`"' u='echo $(e' 
+s; t; u); alias v='e `e ' 
+v`; alias w='e "' 
+w x"; alias y='e ' z='y y'
+z e; y e
+--- 2
+a a
+a a q
+a a
+a a a
+a a \V
+s
+t
+a
+=== replacements with extended patterns
+x='a b'; echo ${x//+(a|b)/<&>} 2>/dev/null; shopt -s extglob
+echo "${x//+(a|b)/<&>}" "${x//@(a|b| )/-}" "${x/?(a|b)/-}" "${x//*(a|b)/-}" "${x//!(a|b)/-}" "${x/#?(a|b)/-}" "${x/%?(a|b)/-}" "${x//@(|a)b/-}" "${x//@(a|)@( |b)/-}" "${x##*(a| )}" "${x%%*(b| )}" "${x#@(a|a b)}" "${x##@(a|a b)}"; y=foobarfoo; echo "${y//@(foo|bar)/[&]}" "${y//@(fo|foo)/.}" "${y/%@(foo|oo)/.}" "${y//+(o)/0}" "${y//@(f*(o))/F}"
+--- 0
+a b
+<a> <b> --- - b -- - - - b a - a - -- b a  b 
+[foo][bar][foo] .bar. foobar. f0barf0 FbarF
+=== case changes of bytes in the C locale
+x='äbc Ä'; LC_ALL=C; echo "${x^^}" | od -An -tx1 | tr -s ' '; echo "${x,,[A-Z]}" "${x^}" | od -An -tx1 | tr -s ' '; y=$'\xff\xfea'; echo "${y^^}" "${y~~}" | od -An -tx1 | tr -s ' '; echo "${#y}" "${y:1:1}" | od -An -tx1 | tr -s ' '
+--- 0
+ c3 a4 42 43 20 c3 84 0a 
+
+ c3 a4 62 63 20 c3 84 20 c3 a4 62 63 20 c3 84 0a
+
+ ff fe 41 20 ff fe 41 0a 
+
+ 33 20 fe 0a 
+
+=== arithmetic with array subscripts
+let 'x = a[1' 2>/dev/null; echo $?; let 'a[2]=3' 'x = a[a[2]-1]'; echo $x; (( a[a[2]]++ )); echo ${a[3]}; (( b = a[3] ? a[2] : 9 )); echo $b; i=0; while (( i < 5 )); do (( a[i] = i * i, i++ )); done; echo ${a[@]}; (( a[i-1] += 5, --a[0], a[1]-- )); echo ${a[@]}; echo $(( ${#a[@]} + ${a[2]} + $(echo 1) + `echo 2` + "3" + '4' )) 2>/dev/null; echo $(( ${#a[@]} + ${a[2]} + $(echo 1) + `echo 2` + "3" )); (( a[ = 1 )) 2>/dev/null; echo $?
+--- 1
+1
+3
+1
+3
+0 1 4 9 16
+-1 0 4 9 21
+=== array elements through builtins
+x='a[$(echo 1)]=2'; eval "$x"; echo ${a[1]}; declare "b[3]=x y"; echo "${b[3]}"; declare 'c=(1 2 "3 4")'; declare -p c; export 'd[1]=2' 2>/dev/null; echo $?; readonly 'e[1]=2'; declare -p e; unset 'b[3]' 'nob[1]'; echo ${#b[@]}; printf -v 'f[2]' %03d 7; declare -p f; read 'g[1]' <<< "in put"; declare -p g; read -a h <<< "1 2 3"; declare -p h; unset 'h[0]' 'h[-1]'; declare -p h
+--- 0
+2
+x y
+declare -- c="(1 2 \"3 4\")"
+1
+0
+declare -a f=([2]="007")
+declare -a g=([1]="in put")
+declare -a h=([0]="1" [1]="2" [2]="3")
+declare -a h=([1]="2")
+=== stop signals from kill
+set -m; s() { sleep 9 & kill -$1 %1; until jobs -s | grep -q sleep; do sleep 0.1; done; jobs | awk '{print $2}'; kill -CONT %1; until jobs -r | grep -q sleep; do sleep 0.1; done; kill -9 %1; wait %1 2>/dev/null; echo $?; }; s TSTP; s TTIN; s TTOU; s STOP; kill -STOP 2>/dev/null; echo $?; kill -s 2>/dev/null; echo $?
+--- 0
+Stopped
+137
+Stopped
+137
+Stopped
+137
+Stopped
+137
+2
+1
+=== wait for one of several jobs
+sleep 9 & a=$!; sleep 0.1 & wait -n %2; echo $?; (exit 4) | (exit 5) & wait -n %%; echo $?; kill $a; wait -n $a 2>/dev/null; echo $?; wait -n; echo $?; (sleep 0.5; exit 6) & a=$!; (exit 7) & b=$!; wait -p v -n $a $b; echo $? $((v == b)); wait -fn -p v; echo $? $((v == a)); wait -f; echo $?
+--- 0
+0
+5
+143
+127
+7 1
+6 1
+0
+=== nested backquotes and quotes
+echo "`echo 'a\\b'`" `echo a\\\\b` "`v=V; echo \$v`"; echo `echo \`echo x\`` "`echo \`echo "y z"\``"; echo "${x:-`echo "q"`}" ${x:-`echo r`} "$(echo "`echo s`")"; x=`cat <<A
+here \\$x \$x
+A
+`; echo "$x"; echo `# comment
+echo t`; echo a`echo b`c"`echo d`"e
+--- 0
+a\b a\b V
+x y z
+q r s
+here $x 
+t
+abcde
+=== command substitution in the current shell
+echo "${ echo a; }b" ${ echo c; echo d; } "${ x=5; }$x" "${| REPLY=r; }" "${|local y=3; REPLY=$y$y; }"; echo "${ echo '}'; }" "${ echo \}; echo "{ }"; }" "${ { echo n; }; }" "${ if true; then echo t; fi; }"; f() { echo "${ local z=1; echo $z; return 3; }" $?; }; f; REPLY=k; echo "${| :; }|" "$REPLY"; echo "${ echo a |cat; }" "${ case x in x) echo c;; esac; }"
+--- 0
+ab c d 5 r 33
+} }
+{ } n t
+1 3
+| k
+a c
+=== cd and pwd with a function and links
+cd() { builtin cd "$@"; }; mkdir -p d/e; cd d/e; cd ..; pwd | sed 's/.*[/]//'; cd ./e/../e; pwd | sed 's/.*[/]//'; cd ../../d//e/; pwd | sed 's/.*[/]//'; readonly OLDPWD; cd .. 2>/dev/null; echo $?; pwd | sed 's/.*[/]//'; pwd -P | sed 's/.*[/]//'; pwd -LP | sed 's/.*[/]//'; pwd a b 2>/dev/null | sed 's/.*[/]//'; pwd -- | sed 's/.*[/]//'
+--- 0
+d
+e
+e
+1
+d
+d
+d
+d
+d
+=== redirected loops and functions
+exec 3<&0 < /dev/null; while read -r l; do echo $l; done <<A
+1
+2
+A
+exec 0<&3 3<&-; { read a; read b; } <<< $'x\ny'; echo $a$b; echo z | { read c; echo $c; }; until read d; do break; done < /dev/null; echo "[$d]"; if read e; then echo $e; fi <<< i; for i in 1 2; do read f; echo $f; done <<< $'p\nq'; case x in x) read g;; esac <<< h; echo $g; (( 1 )) > o; [[ a ]] >> o; f() { read h; echo $h; } <<< fn; f; f
+--- 0
+1
+2
+xy
+z
+[]
+i
+p
+q
+h
+fn
+fn
+=== hash options without a name
+hash -p /x; echo $?; hash -p /x -l; echo $?; hash -l cat; echo $?; hash -t -l -p /x cat; echo $?; hash -lt cat; echo $?; hash -lt nosuch; echo $?; hash -ltr cat; echo $?; hash -l; echo $?
+--- 0
+2
+2
+0
+builtin hash -p BIN/cat cat
+0
+builtin hash -p BIN/cat cat
+0
+1
+1
+0
+=== joined wait options
+wait -pv; echo $?; wait -p; echo $?; wait -np v; echo $?; wait -x; echo $?; wait -np; echo $?; wait -- 1; echo $?; wait -npv; echo $?; wait - ; echo $?
+--- 0
+0
+2
+127
+2
+2
+127
+127
+1
+=== local scalars that become arrays
+f() { local s=1; local s[1]=2; declare -p s; local t=1; local -a t; declare -p t; local u=1; local -a u=(2); declare -p u; local v=1; v[1]=2; declare -p v; local w=1; local w+=2; echo $w; local -A x; local x[k]=1; declare -p x; local y=(1 2); local y[5]=1; declare -p y; }; f; declare s=1; declare s[1]=2; declare -p s; g() { declare z=1 z[2]=3; declare -p z; }; g; q=1; declare -a q; declare -p q
+--- 0
+declare -a s=([1]="2")
+declare -a t=()
+declare -a u=([0]="2")
+declare -a v=([0]="1" [1]="2")
+12
+declare -A x=([k]="1" )
+declare -a y=([0]="1" [1]="2" [5]="1")
+declare -a s=([0]="1" [1]="2")
+declare -a z=([2]="3")
+declare -a q=([0]="1")
+=== local array attributes
+x=5; f() { local -I -a x; declare -p x; local -I x; declare -p x; }; f; g() { local -a x; declare -p x; }; x=6 g; h() { local -A x; declare -p x; }; x=7 h; i() { local x=1; local -A x; declare -p x; }; i; j() { local -I -A x; declare -p x; }; j; k() { local x; local -a x; declare -p x; local y=2; declare -a y+=3; declare -p y; }; k; export x; g; h; l() { local -i n=5; local -a n; n[1]=2+3; declare -p n; }; l; m() { local s=1; declare s[2]; declare -p s; local t=1; typeset -a t[2]=4; declare -p t; }; m; n() { local -A m=([a]=1); local m[b]=2; declare -p m; local -a a=(1 2); local a[3]=4; declare -p a; local a[3]+=5 q+=1 q[2]+=x; declare -p a q; }; n; o() { local z=1; local z=(5 6); declare -p z; local w=1; local -a w=(7); declare -p w; local v=1; local v+=(8); declare -p v; }; o
+--- 0
+declare -a x=()
+declare -a x=()
+declare -ax x=()
+declare -Ax x=()
+declare -A x=()
+declare -A x=()
+declare -a x
+declare -a y=([0]="3")
+declare -ax x
+declare -Ax x
+declare -ai n=([1]="5")
+declare -a s=()
+declare -a t=([2]="4")
+declare -A m=([b]="2" [a]="1" )
+declare -a a=([0]="1" [1]="2" [3]="4")
+declare -a a=([0]="1" [1]="2" [3]="45")
+declare -a q=([2]="x")
+declare -a z=([0]="5" [1]="6")
+declare -a w=([0]="7")
+declare -a v=([0]="8")

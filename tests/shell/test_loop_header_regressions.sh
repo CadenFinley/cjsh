@@ -158,8 +158,6 @@ expect_error 'select missing variable prints a syntax error' \
     'select ; do echo BODY; break; done' 'loop variable'
 expect_error 'select missing variable without whitespace is rejected' \
     'select; do echo BODY; break; done' 'loop variable'
-expect_error 'select explicit empty list prints a syntax error' \
-    'select i in; do echo BODY; break; done' "after 'in'"
 expect_error 'multiline select typo reports the token' \
     'select i n one; do
 echo BODY
@@ -221,6 +219,8 @@ expect_output 'quoted and empty iteration words are preserved' \
     'for _i2 in "one two" "" three; do printf "<%s>" "$_i2"; done' '<one two><><three>'
 expect_output 'empty list expansion is valid for select' \
     'unset empty; select i in $empty; do echo BODY; break; done' ''
+expect_output 'select accepts an explicit empty list, as Bash does' \
+    'select i in; do echo BODY; break; done' ''
 expect_output 'select without positional parameters does nothing successfully' \
     'select i; do echo BODY; break; done' ''
 expect_output 'ordinary C-style loops still work' \

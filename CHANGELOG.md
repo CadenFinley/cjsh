@@ -111,6 +111,11 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ### Fixed
 
+- A local scalar that becomes an array loses its value, as in Bash. `local s=1; local s[1]=2` gives
+  an array with one element.
+- `wait` accepts joined options, such as `wait -fn`.
+- `hash -lt NAME` prints the location in the format of `hash -l`, `hash -l NAME` remembers the
+  location of `NAME`, and `hash -p PATH` without a name gives status 2, as in Bash.
 - A program that starts through a path with a slash gets that path in `$0`. cjsh gave it the
   absolute path, so a script that ran as `./script` printed a different name than in other shells.
 - In the `cjsh` and `bash` dialects, a script whose interpreter does not exist gives status 126 and

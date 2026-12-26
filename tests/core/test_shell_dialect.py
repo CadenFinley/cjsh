@@ -290,10 +290,10 @@ def main():
     native("declare -a preserves existing array and converts scalar",
            'a=(x y); declare -a a; s=hello; declare -a s; '
            'printf "%s:%s:%s\\n" "${a[0]}" "${a[1]}" "${s[0]}"', "x:y:hello\n", flags=bash)
-    native("local arrays keep element zero and reject changes of type",
+    native("local arrays drop a scalar value and reject changes of type",
            'f(){ local x=foo y=bar; declare -a x; declare -A y; declare -a x; declare -A y; '
            'declare -A x; echo $?; declare -a y; echo $?; echo "${x[0]}:${y[0]}"; }; f',
-           "1\n1\nfoo:bar\n", flags=bash)
+           "1\n1\n:\n", flags=bash)
     native("a local nameref retains its target name after declare +n",
            'f(){ local v=one; local -n n=v; echo "${n@a}"; declare +n n; echo "$n"; }; f',
            "\nv\n", flags=bash)
