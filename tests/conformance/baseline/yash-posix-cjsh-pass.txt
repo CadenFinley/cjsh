@@ -972,6 +972,8 @@ param-p.tst:161: ${a-b}
 param-p.tst:169: ${a+b}
 param-p.tst:177: ${a=b}
 param-p.tst:185: ${a:=b}
+param-p.tst:193: assigning to read-only variable
+param-p.tst:198: assigning to positional parameter
 param-p.tst:19: simplest expansion
 param-p.tst:202: assigning to special parameter
 param-p.tst:206: ${a?b}, success

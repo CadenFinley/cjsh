@@ -9198,7 +9198,7 @@ c
 > new 1 0 1 a
 > /dev/null 1 0 0 a
 === echo as a pipeline stage
-big=$(printf '%070000d' 0); echo $big | wc -c | tr -d ' '; echo -n $big$big | wc -c | tr -d ' '; echo -E 'a\tb' | cat; echo -e 'a\tb' | cat; echo -nE x | cat; echo; echo -neE 'x\ty' | cat; echo; echo -x y | cat; echo - | cat; echo -- a | cat; echo | cat; echo "" a | cat; echo a | cat | cat | cat; echo a | (read x; echo $x); echo a | { read x; echo $x; } | cat; echo a | read x; echo "[$x]"; echo ${PIPESTATUS[@]}; echo a | false; echo ${PIPESTATUS[@]} $?; false | echo b | true; echo ${PIPESTATUS[@]}; echo a >&2 2>/dev/null | cat; echo a | tee /dev/null | cat; echo b > f | cat; cat f
+big=$(printf '%070000d' 0); echo $big | wc -c | tr -d ' '; echo -n $big$big | wc -c | tr -d ' '; echo -E 'a\tb' | cat; echo -e 'a\tb' | cat; echo -nE x | cat; echo; echo -neE 'x\ty' | cat; echo; echo -x y | cat; echo - | cat; echo -- a | cat; echo | cat; echo "" a | cat; echo a | cat | cat | cat; echo a | (read x; echo $x); echo a | { read x; echo $x; } | cat; echo a | read x; echo "[$x]"; echo ${PIPESTATUS[@]}; echo a | (read x; false); echo ${PIPESTATUS[@]} $?; false | echo b | read x; echo ${PIPESTATUS[@]}; echo a >&2 2>/dev/null | cat; echo a | tee /dev/null | cat; echo b > f | cat; cat f
 --- 0
 70001
 140000
@@ -10888,10 +10888,10 @@ INT
 129
 143
 === trap during wait
-trap 'echo usr1; ' USR1; (sleep 0.3; kill -USR1 $$) & sleep 9 & p=$!; wait $p; echo $?; kill $p; wait $p 2>/dev/null; echo $?; trap - USR1; trap 'c=$((c+1))' CHLD; /usr/bin/true; /usr/bin/true; trap - CHLD; echo $((c > 0))
+trap 'echo alarm; ' ALRM; (sleep 0.3; kill -ALRM $$) & sleep 9 & p=$!; wait $p; echo $?; kill $p; wait $p 2>/dev/null; echo $?; trap - ALRM; trap 'c=$((c+1))' CHLD; /usr/bin/true; /usr/bin/true; trap - CHLD; echo $((c > 0))
 --- 0
-usr1
-158
+alarm
+142
 143
 1
 === stop and continue a job
@@ -11176,16 +11176,12 @@ a b
 <a> <b> --- - b -- - - - b a - a - -- b a  b 
 [foo][bar][foo] .bar. foobar. f0barf0 FbarF
 === case changes of bytes in the C locale
-x='äbc Ä'; LC_ALL=C; echo "${x^^}" | od -An -tx1 | tr -s ' '; echo "${x,,[A-Z]}" "${x^}" | od -An -tx1 | tr -s ' '; y=$'\xff\xfea'; echo "${y^^}" "${y~~}" | od -An -tx1 | tr -s ' '; echo "${#y}" "${y:1:1}" | od -An -tx1 | tr -s ' '
+x='äbc Ä'; LC_ALL=C; echo "${x^^}" | od -An -tx1 | tr -d ' \n'; echo; echo "${x,,[A-Z]}" "${x^}" | od -An -tx1 | tr -d ' \n'; echo; y=$'\xff\xfea'; echo "${y^^}" "${y~~}" | od -An -tx1 | tr -d ' \n'; echo; echo "${#y}" "${y:1:1}" | od -An -tx1 | tr -d ' \n'; echo
 --- 0
- c3 a4 42 43 20 c3 84 0a 
-
- c3 a4 62 63 20 c3 84 20 c3 a4 62 63 20 c3 84 0a
-
- ff fe 41 20 ff fe 41 0a 
-
- 33 20 fe 0a 
-
+c3a4424320c3840a
+c3a4626320c38420c3a4626320c3840a
+fffe4120fffe410a
+3320fe0a
 === arithmetic with array subscripts
 let 'x = a[1' 2>/dev/null; echo $?; let 'a[2]=3' 'x = a[a[2]-1]'; echo $x; (( a[a[2]]++ )); echo ${a[3]}; (( b = a[3] ? a[2] : 9 )); echo $b; i=0; while (( i < 5 )); do (( a[i] = i * i, i++ )); done; echo ${a[@]}; (( a[i-1] += 5, --a[0], a[1]-- )); echo ${a[@]}; echo $(( ${#a[@]} + ${a[2]} + $(echo 1) + `echo 2` + "3" + '4' )) 2>/dev/null; echo $(( ${#a[@]} + ${a[2]} + $(echo 1) + `echo 2` + "3" )); (( a[ = 1 )) 2>/dev/null; echo $?
 --- 1
