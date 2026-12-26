@@ -56,6 +56,7 @@ class JobManager {
     void remove_finished_job(int job_id);
     // The state of a job as `jobs` and the notices show it.
     static std::string job_state_text(const JobControlJob& job);
+    std::string job_line(const JobControlJob& job, bool long_format) const;
 
     std::shared_ptr<JobControlJob> get_job(int job_id);
 

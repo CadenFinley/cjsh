@@ -28,8 +28,8 @@
   SOFTWARE.
 */
 
+#include <errno.h>
 #include <stdio.h>
-#include <string.h>
 
 #include "bbcode.h"
 #include "common.h"
@@ -38,41 +38,69 @@
 #include "env_internal.h"
 #include "isocline.h"
 #include "isocline_typeahead.h"
+#include "keycodes.h"
 #include "stringbuf.h"
 #include "term.h"
 #include "tty.h"
 
-static char* ic_getline(alloc_t* mem) {
-    stringbuf_t* sb = sbuf_new(mem);
-    int c;
-    int last_char = 0;
-    while (true) {
-        c = fgetc(stdin);
-        if (c == EOF || c == '\n') {
-            last_char = c;
-            break;
-        } else {
-            (void)sbuf_append_char(sb, (char)c);
-        }
+// Ask the shell if the plain read continues. The shell gives a stop event or an interrupt
+// event through ic_push_key_event(), as it does for the editor.
+static ic_readline_disposition_t plain_read_event(ic_env_t* env) {
+    ic_keycode_t event = KEY_NONE;
+    if (env->readline_event_callback != NULL) {
+        env->plain_read_event = &event;
+        env->readline_event_callback(env->readline_event_arg);
+        env->plain_read_event = NULL;
     }
-    if (last_char == EOF && sbuf_len(sb) == 0) {
-        sbuf_free(sb);
-        return mem_strdup(mem, IC_READLINE_TOKEN_CTRL_D);
+    if (event == IC_KEY_EVENT_STOP) {
+        return IC_READLINE_DISPOSITION_STOP;
     }
-    return sbuf_free_dup(sb);
-}
-
-static ic_readline_disposition_t classify_disposition_with_fallback(const char* input) {
-    if (input == NULL) {
-        return IC_READLINE_DISPOSITION_ERROR;
-    }
-    if (strcmp(input, IC_READLINE_TOKEN_CTRL_D) == 0) {
-        return IC_READLINE_DISPOSITION_EOF;
-    }
-    if (strcmp(input, IC_READLINE_TOKEN_CTRL_C) == 0) {
+    if (event == IC_KEY_EVENT_INTERRUPT) {
         return IC_READLINE_DISPOSITION_INTERRUPT;
     }
     return IC_READLINE_DISPOSITION_SUBMIT;
+}
+
+// Read one line without the editor. The result is the line, the token of an interrupt or
+// of the end of the input, or NULL.
+static char* ic_getline(ic_env_t* env, ic_readline_disposition_t* disposition) {
+    stringbuf_t* sb = sbuf_new(env->mem);
+    // The shell can hold an event that came before this read, as it can for the editor.
+    *disposition = plain_read_event(env);
+    while (*disposition == IC_READLINE_DISPOSITION_SUBMIT) {
+        const int c = fgetc(stdin);
+        if (c == '\n') {
+            break;
+        }
+        if (c != EOF) {
+            (void)sbuf_append_char(sb, (char)c);
+        } else if (ferror(stdin) != 0 && errno == EINTR) {
+            // A signal interrupted the read. The read keeps the bytes that it has.
+            clearerr(stdin);
+            *disposition = plain_read_event(env);
+        } else {
+            // The end of the input of a terminal is not permanent. The next read asks again.
+            clearerr(stdin);
+            if (sbuf_len(sb) == 0) {
+                *disposition = IC_READLINE_DISPOSITION_EOF;
+            }
+            break;
+        }
+    }
+    if (*disposition == IC_READLINE_DISPOSITION_SUBMIT) {
+        char* line = sbuf_free_dup(sb);
+        if (line == NULL) {
+            *disposition = IC_READLINE_DISPOSITION_ERROR;
+        }
+        return line;
+    }
+    sbuf_free(sb);
+    if (*disposition == IC_READLINE_DISPOSITION_STOP) {
+        return NULL;
+    }
+    return mem_strdup(env->mem, *disposition == IC_READLINE_DISPOSITION_EOF
+                                    ? IC_READLINE_TOKEN_CTRL_D
+                                    : IC_READLINE_TOKEN_CTRL_C);
 }
 
 static ic_readline_result_t ic_readline_with_status_impl(const char* prompt_text,
@@ -141,11 +169,11 @@ static ic_readline_result_t ic_readline_with_status_impl(const char* prompt_text
         term_end_raw(env->term, false);
     }
 
-    result.input = ic_getline(env->mem);
+    result.input = ic_getline(env, &result.disposition);
     // The editor asks the shell if a command is complete, and adds a line when it is not.
     // Without the editor, read the next lines here. The continuation marker is their prompt.
     while (env->continuation_check_callback != NULL &&
-           classify_disposition_with_fallback(result.input) == IC_READLINE_DISPOSITION_SUBMIT &&
+           result.disposition == IC_READLINE_DISPOSITION_SUBMIT &&
            !env->continuation_check_callback(result.input, env->continuation_check_arg)) {
         if (env->tty != NULL && env->term != NULL) {
             term_start_raw(env->term);
@@ -154,8 +182,17 @@ static ic_readline_result_t ic_readline_with_status_impl(const char* prompt_text
             term_flush(env->term);
             term_end_raw(env->term, false);
         }
-        char* next = ic_getline(env->mem);
-        if (classify_disposition_with_fallback(next) != IC_READLINE_DISPOSITION_SUBMIT) {
+        ic_readline_disposition_t next_disposition;
+        char* next = ic_getline(env, &next_disposition);
+        if (next_disposition == IC_READLINE_DISPOSITION_INTERRUPT ||
+            next_disposition == IC_READLINE_DISPOSITION_STOP) {
+            // An interrupt or a stop drops the incomplete command.
+            mem_free(env->mem, result.input);
+            result.input = next;
+            result.disposition = next_disposition;
+            break;
+        }
+        if (next_disposition != IC_READLINE_DISPOSITION_SUBMIT) {
             // The input ended. The shell reports the incomplete command.
             mem_free(env->mem, next);
             break;
@@ -171,8 +208,18 @@ static ic_readline_result_t ic_readline_with_status_impl(const char* prompt_text
         mem_free(env->mem, result.input);
         mem_free(env->mem, next);
         result.input = sbuf_free_dup(joined);
+        if (result.input == NULL) {
+            result.disposition = IC_READLINE_DISPOSITION_ERROR;
+        }
     }
-    result.disposition = classify_disposition_with_fallback(result.input);
+    if (result.disposition == IC_READLINE_DISPOSITION_INTERRUPT && env->tty != NULL &&
+        env->term != NULL) {
+        // The terminal shows the interrupt character and stays on the line of the prompt.
+        term_start_raw(env->term);
+        term_write(env->term, "\n");
+        term_flush(env->term);
+        term_end_raw(env->term, false);
+    }
     result.cursor_pos = (result.input == NULL ? 0 : to_size_t(ic_strlen(result.input)));
     if (result.disposition != IC_READLINE_DISPOSITION_SUBMIT) {
         ic_term_abort_input_region(env);

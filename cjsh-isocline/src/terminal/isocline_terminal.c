@@ -138,7 +138,15 @@ ic_public void ic_mark_command_finished(int exit_status) {
 
 ic_public bool ic_push_key_event(ic_keycode_t key) {
     ic_env_t* env = ic_get_env();
-    if (env == NULL || env->tty == NULL) {
+    if (env == NULL) {
+        return false;
+    }
+    if (env->plain_read_event != NULL) {
+        // The reader without the editor has no key queue. It reads the event from here.
+        *env->plain_read_event = key;
+        return true;
+    }
+    if (env->tty == NULL) {
         return false;
     }
     tty_code_pushback(env->tty, key);

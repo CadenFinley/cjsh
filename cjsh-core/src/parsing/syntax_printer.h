@@ -42,6 +42,9 @@ std::string print_function(const std::string& name, const Command& body, std::st
 // A command as BASH_COMMAND gives it.
 std::string print_command(const Command& command, std::string_view source);
 
+// A command on one line, without the text of its here-documents, as dash and yash list a job.
+std::string print_command_line(const Command& command, std::string_view source);
+
 // The text before the body of a for, select, or case command.
 std::string print_command_head(const Command& command, std::string_view source);
 

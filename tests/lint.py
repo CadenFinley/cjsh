@@ -83,6 +83,14 @@ TOOL_ENVIRONMENT = (
 )
 # A deferral marker records a defect that the change did not correct.
 DEFERRAL = re.compile(r"\b(?i:todo|fixme|shortcut|ponytail)\s*:|\b(?:TODO|FIXME)\b")
+# A file-name header is a comment line near the start that contains only a file name.
+# C and C++ headers put the name on the line after "/*".
+NAME_HEADER_SUFFIXES = SOURCE_SUFFIXES | HEADER_SUFFIXES | {".py", ".sh"}
+NAME_HEADER = re.compile(
+    r"^(?:#|//|/\*|\*)?\s*([\w.+-]+(?:"
+    + "|".join(re.escape(suffix) for suffix in sorted(NAME_HEADER_SUFFIXES))
+    + r"))\s*$"
+)
 
 
 def discover_files(root: Path) -> list[Path]:
@@ -378,6 +386,22 @@ def check_deferrals(files: list[Path]) -> bool:
     return not found
 
 
+def check_name_headers(root: Path) -> bool:
+    found = []
+    for directory in SOURCE_ROOTS:
+        for path in sorted((root / directory).rglob("*")):
+            if not path.is_file() or path.suffix not in NAME_HEADER_SUFFIXES:
+                continue
+            lines = path.read_text(encoding="utf-8", errors="replace").splitlines()[:5]
+            names = [match.group(1) for match in map(NAME_HEADER.match, lines) if match]
+            if names and names[0] != path.name:
+                found.append(f"{path.relative_to(root)}: header names {names[0]}")
+    if found:
+        print("\nFAIL file-name headers:\n" + "\n".join(found) +
+              "\nMake the header comment name its own file.", flush=True)
+    return not found
+
+
 def check_one(command: list[str], timeout: int) -> tuple[bool, str]:
     try:
         result = subprocess.run(
@@ -467,7 +491,7 @@ def main(argv: list[str] | None = None) -> int:
             }
             commands.update(headers)
             add_macos_sdk(commands)
-        passed = check_deferrals(files)
+        passed = check_deferrals(files) & check_name_headers(ROOT)
         if "format" in tools:
             tasks = [
                 (path, [tools["format"], "--dry-run", "--Werror", "--style=file", str(path)])

@@ -89,12 +89,17 @@ def main() -> int:
         session = Session(os.path.abspath(sys.argv[1]), str(home), cwd=str(root))
         checks = 0
 
-        def assert_snapshot(text: str, point: int, preceding_keys: bytes = b"") -> None:
+        def assert_snapshot(text: str, point: int, preceding_keys: bytes = b"",
+                            widgets: int = 1) -> None:
             snapshot.unlink(missing_ok=True)
             start = len(session.output)
             session.write(preceding_keys + SNAPSHOT_KEY)
             session.wait_for_file(str(snapshot))
-            session.wait_for(b"\x1b[?2004h", start=start)
+            # Each widget gives the terminal back one time. Wait for the last one, because a
+            # Ctrl-C that comes during a widget interrupts the widget and not the editor.
+            for _ in range(widgets):
+                session.wait_for(b"\x1b[?2004h", start=start)
+                start = session.output.index(b"\x1b[?2004h", start) + 1
             actual = snapshot.read_text(encoding="utf-8")
             expected = f"{point}\n{text}"
             if actual != expected:
@@ -161,7 +166,7 @@ def main() -> int:
                 capture.unlink(missing_ok=True)
                 if empty:
                     session.paste(empty.encode())
-                assert_snapshot(empty, len(empty), preceding_keys=BROWSER_KEY)
+                assert_snapshot(empty, len(empty), preceding_keys=BROWSER_KEY, widgets=2)
                 if capture.exists():
                     raise AssertionError("empty buffer launched a browser")
                 clear_input()

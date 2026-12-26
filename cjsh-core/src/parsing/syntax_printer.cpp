@@ -98,6 +98,11 @@ class Printer {
         return std::move(out_);
     }
 
+    // The text without the here-documents that wait for the end of the line.
+    std::string line() {
+        return std::move(out_);
+    }
+
     std::string word(const Word& value) {
         std::string text;
         parts(value.parts, value.span, text, false);
@@ -575,6 +580,12 @@ std::string print_command(const Command& command, std::string_view source) {
     Printer printer(source, true);
     printer.command(command);
     return printer.finish();
+}
+
+std::string print_command_line(const Command& command, std::string_view source) {
+    Printer printer(source, true);
+    printer.command(command);
+    return printer.line();
 }
 
 std::string print_command_head(const Command& command, std::string_view source) {

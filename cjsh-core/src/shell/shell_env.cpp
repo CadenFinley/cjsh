@@ -1521,8 +1521,9 @@ void clear_exit_code() {
 
 // a fatal script error ends a non-interactive shell in both dialects. request exit
 // rather than terminating here so evaluation can unwind and cleanup can run.
+// A subshell of an interactive shell behaves as a non-interactive shell, as POSIX requires.
 int script_error_exit(int status) {
-    if (status != 0 && !config::interactive_mode) {
+    if (status != 0 && (!config::interactive_mode || SignalHandler::is_forked_child())) {
         set_exit_code(status);
         request_exit();
     }
@@ -1553,9 +1554,21 @@ int posix_error_exit(int status) {
     return config::is_posix_mode() ? script_error_exit(status) : status;
 }
 
+// The reference shells do not run the rest of the line in an interactive shell.
+int posix_line_error_exit(int status) {
+    if (!config::is_posix_mode()) {
+        return status;
+    }
+    if (status != 0 && config::interactive_mode && !SignalHandler::is_forked_child() && shell &&
+        shell->get_interpreter() != nullptr) {
+        shell->get_interpreter()->abandon_line();
+    }
+    return script_error_exit(status);
+}
+
 // dash and yash end the shell with status 2. Bash continues with status 1.
 int readonly_assignment_exit() {
-    return config::is_posix_mode() ? script_error_exit(2) : 1;
+    return config::is_posix_mode() ? posix_line_error_exit(2) : 1;
 }
 
 // replacing this shell via exec should not add a nesting level if the replacement

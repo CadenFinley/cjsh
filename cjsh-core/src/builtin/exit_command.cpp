@@ -119,11 +119,13 @@ int exit_command(const std::vector<std::string>& args) {
         std::find(initial_args.begin(), initial_args.end(), "-c") != initial_args.end();
     const bool running_dash_c =
         config::execute_command || !config::cmd_to_execute.empty() || invoked_with_dash_c;
-    // only an interactive top-level native shell asks before it leaves jobs behind.
+    // Only an interactive top-level shell asks before it leaves jobs behind. In POSIX mode
+    // only stopped jobs count, as in dash, Bash, ksh, and yash.
+    const bool posix = config::is_posix_mode();
     const bool should_check_confirmation =
-        config::interactive_mode && !config::is_posix_mode() && !SignalHandler::is_forked_child() &&
-        !force_exit && !running_dash_c && !cjsh_env::startup_active() &&
-        !SignalHandler::shutting_down() && !SignalHandler::executing_trap() &&
+        config::interactive_mode && !SignalHandler::is_forked_child() && !force_exit &&
+        !running_dash_c && !cjsh_env::startup_active() && !SignalHandler::shutting_down() &&
+        !SignalHandler::executing_trap() &&
         config::exit_confirmation_mode != config::ExitConfirmationMode::Never;
     const std::uint64_t current_command_sequence = cjsh_env::command_sequence();
 
@@ -149,7 +151,7 @@ int exit_command(const std::vector<std::string>& args) {
             const JobState state = job->state.load(std::memory_order_relaxed);
             if (state == JobState::STOPPED) {
                 has_stopped_jobs = true;
-            } else if (state == JobState::RUNNING) {
+            } else if (state == JobState::RUNNING && !posix) {
                 has_running_jobs = true;
             }
         }
@@ -157,7 +159,7 @@ int exit_command(const std::vector<std::string>& args) {
         const bool has_blocking_jobs = has_stopped_jobs || has_running_jobs;
         const bool confirmation_required =
             has_blocking_jobs ||
-            config::exit_confirmation_mode == config::ExitConfirmationMode::Always;
+            (!posix && config::exit_confirmation_mode == config::ExitConfirmationMode::Always);
         if (!confirmation_required) {
             g_last_exit_warning = ExitWarningState::NONE;
             g_last_exit_warning_command = 0;

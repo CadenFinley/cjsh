@@ -858,8 +858,8 @@ bool run_agent(bool require_prefix) {
             g_pending_warning = kDroppedKeys;
         }
     }
-    // The child reports a failed execve with status 127 and the strerror text.
-    if (output.exit_code == 127 &&
+    // The child reports a failed execve with this status and the strerror text.
+    if (output.exit_code == exec_utils::exec_failure_exit_code(E2BIG) &&
         output.error_output.find(std::string("execution failed: ") + std::strerror(E2BIG)) !=
             std::string::npos) {
         return print_agent_message("agent request too long", true);

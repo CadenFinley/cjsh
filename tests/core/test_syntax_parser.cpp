@@ -482,6 +482,16 @@ void test_dialect_rules() {
     expect(error_of("echo @(a|b)", syntax::grammar_rules(config::ShellDialect::Cjsh, true)).empty(),
            "extglob groups with the option");
     expect(!error_of("echo @(a|b)", native()).empty(), "no extglob groups without the option");
+    // Bash reads the pattern of =, ==, and != in [[ ]] as if the option were set.
+    for (const char* source :
+         {"[[ a == @(a|b) ]]", "[[ a != !(b) ]]", "[[ ( -5 = ?(-)+([0-9]) && a == *(a) ) ]]"}) {
+        expect(error_of(source, native()).empty(),
+               std::string("extglob group in a [[ ]] pattern without the option: ") + source);
+    }
+    for (const char* source : {"[[ @(a) == a ]]", "[[ a == b ]]; echo @(a|b)", "[[ -n @(a) ]]"}) {
+        expect(!error_of(source, native()).empty(),
+               std::string("no extglob group outside a [[ ]] pattern: ") + source);
+    }
 }
 
 // After an arithmetic parse fails, the parser reads the input as a command substitution.

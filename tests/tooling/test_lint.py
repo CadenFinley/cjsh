@@ -189,6 +189,20 @@ class LintTests(unittest.TestCase):
                 self.make_file("tests/deferred.cpp", f"int deferred;  {marker}\n")
                 self.assertEqual(self.run_main("--format-only"), 1, marker)
 
+    def test_wrong_file_name_header_fails_when_tools_pass(self):
+        with patch.object(lint.shutil, "which", return_value="/fake/tool"), \
+                patch.object(lint, "run_checks", return_value=True):
+            self.make_file("tests/core/test_named.py", "#!/usr/bin/env python3\n\n# test_named.py\n")
+            self.assertEqual(self.run_main(), 0)
+            self.make_file("tests/core/test_named.py", "#!/usr/bin/env python3\n\n# test_other.py\n")
+            self.assertEqual(self.run_main("--format-only"), 1)
+            self.make_file("tests/core/test_named.py", "#!/usr/bin/env python3\n\n# test_named.py\n")
+            # Tidy needs a compile command for a new source, so check format only.
+            self.make_file("tests/named.cpp", "/*\n  named.cpp\n*/\nint named;\n")
+            self.assertEqual(self.run_main("--format-only"), 0)
+            self.make_file("tests/named.cpp", "/*\n  other.cpp\n*/\nint named;\n")
+            self.assertEqual(self.run_main("--format-only"), 1)
+
     def test_both_checks_run_and_any_failure_fails(self):
         with patch.object(lint.shutil, "which", return_value="/fake/tool"), \
                 patch.object(lint, "run_checks", side_effect=[False, True]) as checks:

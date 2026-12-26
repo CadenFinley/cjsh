@@ -193,9 +193,18 @@ def expected_arch(system_processor: str, pointer_size: int | None) -> str:
     return "unknown"
 
 
+def write_executable(path: Path, text: str) -> None:
+    # The tests run in threads. A process that a thread starts holds each open file of this
+    # process until it calls exec, and Linux does not start a script that a process has open
+    # for writing. Thus a child process writes the script.
+    subprocess.run(["/bin/sh", "-c", 'cat > "$0" && chmod 755 "$0"', str(path)],
+                   input=text, encoding="utf-8", check=True)
+
+
 def create_fake_git_binary(directory: Path) -> Path:
     fake_git_path = directory / "git"
-    fake_git_path.write_text(
+    write_executable(
+        fake_git_path,
         """#!/usr/bin/env sh
 set -eu
 
@@ -219,9 +228,7 @@ fi
 
 exit \"${CJSH_FAKE_GIT_DEFAULT_EXIT:-1}\"
 """,
-        encoding="utf-8",
     )
-    fake_git_path.chmod(0o755)
     return fake_git_path
 
 
@@ -586,8 +593,7 @@ class BuildSystemConfigurationTests(unittest.TestCase):
                 (tools / tool).symlink_to(shutil.which(tool))
 
             def executable(path: Path, command: str) -> None:
-                path.write_text("#!/bin/sh\nset -eu\n" + command + "\n", encoding="utf-8")
-                path.chmod(0o755)
+                write_executable(path, "#!/bin/sh\nset -eu\n" + command + "\n")
 
             llvm = root / "llvm/bin"
             llvm.mkdir(parents=True)

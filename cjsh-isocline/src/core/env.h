@@ -40,6 +40,7 @@
 #include "history.h"
 #include "isocline.h"
 #include "keybindings.h"
+#include "keycodes.h"
 #include "stringbuf.h"
 #include "term.h"
 #include "tty.h"
@@ -82,6 +83,7 @@ struct ic_env_s {
     ic_readline_event_fun_t* readline_event_callback;
     void* readline_event_arg;
     bool readline_event_pending;                       // deferred while a nested menu is open
+    ic_keycode_t* plain_read_event;                    // event of the plain reader callback
     stringbuf_t* notifications;                        // text queued on the readline thread
     ic_status_message_fun_t* status_message_callback;  // callback for status message text
     void* status_message_arg;                          // user state for status callback

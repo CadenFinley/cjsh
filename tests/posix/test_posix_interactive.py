@@ -89,6 +89,8 @@ class PosixInteractiveTests(unittest.TestCase):
                     session.run_command(b"set -b" if notify else b"set +b")
                     start = session.run_command(b"sleep 60 &")
                     pid = int(re.search(rb"\[\d+\] (\d+)", session.output[start:]).group(1))
+                    # POSIX: the notice has the format of the jobs utility.
+                    notice = f"[1] + {signal.strsignal(signal.SIGTERM)} sleep 60".encode()
                     try:
                         session.write(b"echo ready")
                         session.pump(0.1)
@@ -96,13 +98,13 @@ class PosixInteractiveTests(unittest.TestCase):
                         os.kill(pid, signal.SIGTERM)
                         session.pump(0.3)
                         if notify:
-                            session.wait_for(b"SIGTERM", start)
+                            session.wait_for(notice, start)
                         else:
-                            self.assertNotIn(b"SIGTERM", session.output[start:])
+                            self.assertNotIn(notice, session.output[start:])
                         session.write(b"\r")
                         session.wait_for_prompt(start, command_completed=True)
-                        session.wait_for(b"SIGTERM", start)
-                        self.assertEqual(session.output[start:].count(b"SIGTERM"), 1)
+                        session.wait_for(notice, start)
+                        self.assertEqual(session.output[start:].count(notice), 1)
                         start = session.run_command(f'wait {pid}; echo "status:$?"'.encode())
                         session.wait_for_normalized(f"\nstatus:{128 + signal.SIGTERM}\n".encode(), start)
                     finally:
