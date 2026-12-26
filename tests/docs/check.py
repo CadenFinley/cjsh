@@ -46,6 +46,17 @@ recordings = {Path(tag["data-recording"]).name for tag in home.select("[data-rec
 assets = {path.name for path in Path("docs/src/demos").glob("*.svg")}
 assert recordings == assets, recordings ^ assets
 
+compatibility = pages[root / "reference/language-compatibility/index.html"]
+scores = compatibility.find(id="conformance-tests").find_next("table")
+for cell in scores.select("tbody td:not(:first-child)"):
+    score = cell.get_text(strip=True).replace(",", "")
+    if score == "No yash suite":
+        continue
+    match = re.fullmatch(r"(\d+) / (\d+) \((\d+\.\d%)\)", score)
+    assert match, score
+    passed, total, rate = match.groups()
+    assert rate == f"{int(passed) / int(total):.1%}", score
+
 index = json.loads((root / "search/search_index.json").read_text())
 locations = {doc["location"] for doc in index["docs"]}
 for name in ("builtins", "cjshopt"):
