@@ -231,6 +231,17 @@ class AgentUse(unittest.TestCase):
                 waited, result = os.waitpid(pid, os.WNOHANG)
                 if waited:
                     status = result
+            # The program can write its last output after the read above and before its exit.
+            while status is not None and select.select([master], [], [], 0)[0]:
+                try:
+                    chunk = os.read(master, 4096)
+                except OSError as error:
+                    if error.errno != errno.EIO:
+                        raise
+                    break
+                if not chunk:
+                    break
+                output.extend(chunk)
             self.assertEqual(seen, set(markers), f"PTY markers missed deadline: {output!r}")
             self.assertTrue(sent, f"PTY input was not sent: {output!r}")
             reap_deadline = time.monotonic() + 1
