@@ -267,7 +267,6 @@ CommandOutput execute_with_stdout_capture_impl(const std::function<int()>& child
         bool child_exited = false;
         bool io_failed = false;
         bool cancellation_requested = false;
-        bool descendants_killed = false;
         bool termination_forwarded = false;
 
         // child exit and pipe EOF are separate events: descendants may still hold
@@ -289,10 +288,10 @@ CommandOutput execute_with_stdout_capture_impl(const std::function<int()>& child
                 }
             }
             // A descendant can ignore or miss the interrupt and keep the pipes open.
-            // The direct child is not reaped yet, so its group ID is still reserved.
-            if (cancellation_requested && child_exited && private_group && !descendants_killed) {
+            // The direct child is not reaped yet, so its group ID is still reserved. Repeat the
+            // signal until the pipes close, because one signal can miss a new process.
+            if (cancellation_requested && child_exited && private_group) {
                 (void)kill(-pid, SIGKILL);
-                descendants_killed = true;
             }
 
             int poll_result =
