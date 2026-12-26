@@ -7308,3 +7308,85 @@ q\n
 AA
 a	b
 a\tb
+=== compgen filters and errors
+compgen -W 'alpha beta alp' al; compgen -W 'a b' z; echo $?; compgen -P '<' -S '>' -W 'x y'; compgen -X 'a*' -W 'ab cd ae'; compgen -X '!a*' -W 'ab cd ae'; compgen -A 2>/dev/null; echo $?; compgen -A nosuch 2>/dev/null; echo $?; compgen -o nosuch 2>/dev/null; echo $?; compgen -q 2>/dev/null; echo $?
+--- 0
+alpha
+alp
+1
+<x>
+<y>
+cd
+ab
+ae
+2
+2
+2
+2
+=== compgen words, commands, and arrays
+compgen -W 'one\ two "three four" '"'five six'"'' ; compgen -W '$(echo p q) ${HOME:+home}' ; compgen -X '&*' -W 'ab cd ae' a; compgen -X '\&*' -W '&b cd ae'; compgen -C 'printf "%s\n" c1 c2' c 2>/dev/null; compgen -V arr -W 'v1 v2'; echo ${arr[@]}
+--- 0
+one two
+three four
+five six
+p
+q
+home
+cd
+ae
+c1
+c2
+compgen
+c
+v1 v2
+=== compgen functions and names
+f() { COMPREPLY=(r1 r2 "$1" "$2" "$3"); }; compgen -F f x 2>/dev/null; compgen -F nof x 2>/dev/null; echo $?; compgen -A function; compgen -b ech; compgen -k whi; compgen -A shopt nullg; compgen -A setopt noun; compgen -A signal SIGHU
+--- 0
+r1
+r2
+compgen
+x
+
+1
+f
+echo
+while
+nullglob
+nounset
+SIGHUP
+=== complete prints and removes specifications
+complete -W 'a b' foo; complete -p foo; complete -F fn -o nospace -o filenames bar; complete -p bar; complete -d -X '*.o' -P p -S s baz; complete -p baz; complete -r foo; complete -p foo 2>/dev/null; echo $?; complete -C 'cmd arg' -G '*.c' q; complete -p q; complete -A user -A hostname z; complete -p z; complete -r; complete; echo $?
+--- 0
+complete -W 'a b' foo
+complete -o filenames -o nospace -F fn bar
+complete -d -P 'p' -S 's' -X '*.o' baz
+1
+complete -G '*.c' -C 'cmd arg' q
+complete -u -A hostname z
+0
+=== complete defaults and errors
+complete -E -W x; complete -p -E; complete -D -F d; complete -p -D; complete -I -W i; complete -p -I; complete -o 2>/dev/null; echo $?; complete -o bad x 2>/dev/null; echo $?; complete -A bad x 2>/dev/null; echo $?; complete -W 2>/dev/null; echo $?; complete -Q 2>/dev/null; echo $?
+--- 0
+complete -W 'x' -E
+complete -F d -D
+complete -W 'i' -I
+2
+2
+2
+2
+2
+=== compopt changes a specification
+compopt -o nospace 2>/dev/null; echo $?; complete -W 'a' cc; compopt -o nospace cc; complete -p cc; compopt +o nospace cc; complete -p cc; compopt nocc 2>/dev/null; echo $?; compopt -o bad cc 2>/dev/null; echo $?
+--- 0
+1
+complete -o nospace -W 'a' cc
+complete -W 'a' cc
+1
+2
+=== complete with each action and option
+complete -W "it's" n; complete -p n; complete -a -b -c -d -e -f -g -j -k -s -u -v all; complete -p all; complete -o default -o dirnames -o bashdefault -o plusdirs -o noquote -o nosort o; complete -p o; complete -r nosuch 2>/dev/null; echo $?
+--- 0
+complete -W 'it'\''s' n
+complete -a -b -c -d -e -f -g -j -k -s -u -v all
+complete -o bashdefault -o default -o dirnames -o noquote -o nosort -o plusdirs o
+1
