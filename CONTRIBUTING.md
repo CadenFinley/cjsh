@@ -360,6 +360,16 @@ workflow artifacts after it builds, tests, and attests them. It does not create 
 or a source archive. Manual publishing requires a stable tag. The workflow validates the tag
 before it publishes the release. The workflow preserves existing published releases.
 
+### Update the packages
+
+After the release workflow publishes a stable release, update each package that the project owns:
+
+1. In [homebrew-tap](https://github.com/cjshell/homebrew-tap), run `ruby update_cjsh_formula.rb`. Open a pull request with the result.
+2. In [packaging](https://github.com/cjshell/packaging), follow the release steps in the README for Linux, Arch Linux, and Nix.
+3. Publish the Arch Linux recipe to the [AUR package](https://aur.archlinux.org/packages/cjsh).
+
+[PACKAGING.md](PACKAGING.md) contains the instructions for people who maintain packages elsewhere.
+
 ## Security
 
 Report suspected vulnerabilities privately using [SECURITY.md](SECURITY.md), rather than
