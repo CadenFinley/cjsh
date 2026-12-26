@@ -1466,6 +1466,8 @@ Result<void> setup_here_document_stdin(std::string_view content, int target_fd) 
         ScopedFd reader(pipe_fds[0]);
         ScopedFd writer(pipe_fds[1]);
         auto written = write_all(writer.get(), content);
+        // The target can be the number of the writer, which must not close it later.
+        safe_close(writer.release());
         return written.is_error() ? written : install_here_input(reader, target_fd);
     }
 

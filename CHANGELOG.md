@@ -111,6 +111,16 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ### Fixed
 
+- Keep the input of a here-document or here-string on a descriptor that the shell opened for its own pipe, such as `exec 4<<EOF`. The descriptor was closed, and a later read failed.
+- Keep the positional parameters that `set` assigns in a file that `source` or `.` reads with arguments, as Bash does. A function still gets its own parameters back.
+- Write the newline at the end of the input of `select` to standard output, as Bash does.
+- Report `$((16#))` as an error, as Bash 5.3 does. The value was 0.
+- Decode `$'\c'` as Bash does. `\c` takes the next character, and a quote can follow it.
+- Give `${value@E}` the same escapes as `$'...'`, and end the value at a NUL byte.
+- Remove quotes from the pattern of `${name^pattern}`, `${name,pattern}`, `${name~pattern}`, and `${name/pattern/text}` in double quotes, such as `"${name/$'\''/X}"`.
+- Do not add `text` after the value for an empty match in `${name//pattern/text}`, as Bash does. `${name//*(z)/-}` of `abc` is `-a-b-c`.
+- Print the variables or functions for `declare -g` and `declare -gf` without names, and keep the type of a global associative array in `declare -g name+=([key]=value)`.
+- Print the positional parameters for `${@@A}`, and print the attributes and the elements for `${name[@]@A}`, as Bash does.
 - Trace `[[ ]]`, `(( ))`, and the heads of `for`, `select`, and `case` with `set -x` in non-POSIX modes, as Bash does. These commands had no trace line.
 - Trace the expanded and quoted elements of an array declaration, such as `declare a+=(2)`, as Bash 5.3 does.
 - Expand `${!name=word}` and `${!name:=word}` when `name` refers to a present array element or a positional parameter. The shell reported an invalid variable name.

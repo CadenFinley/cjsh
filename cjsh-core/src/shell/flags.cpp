@@ -84,6 +84,7 @@ constexpr int kOptScriptExtensionInterpreter = 277;
 // positional_parameters[positional_offset] is $1.
 std::vector<std::string> positional_parameters;
 std::size_t positional_offset = 0;
+bool positional_assigned = false;
 // retain the launcher's leading-dash identity separately from mutable login mode.
 bool login_shell_invocation = false;
 bool sh_invocation = false;
@@ -627,17 +628,30 @@ void compact_positional_parameters() {
 void set_positional_parameters(const std::vector<std::string>& params) {
     positional_parameters = params;
     positional_offset = 0;
+    positional_assigned = true;
 }
 
 ScopedPositionalParameters::ScopedPositionalParameters(std::vector<std::string> params)
-    : saved_(std::move(params)), saved_offset_(positional_offset) {
+    : saved_(std::move(params)),
+      saved_offset_(positional_offset),
+      saved_assigned_(positional_assigned) {
     positional_parameters.swap(saved_);
     positional_offset = 0;
+    positional_assigned = false;
+}
+
+void ScopedPositionalParameters::keep_assignment() {
+    keep_ = positional_assigned;
 }
 
 ScopedPositionalParameters::~ScopedPositionalParameters() {
+    if (keep_) {
+        positional_assigned = false;
+        return;
+    }
     positional_parameters.swap(saved_);
     positional_offset = saved_offset_;
+    positional_assigned = saved_assigned_;
 }
 
 // discard leading positional arguments without changing $0. this storage helper

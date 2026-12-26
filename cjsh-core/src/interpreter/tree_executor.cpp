@@ -3040,7 +3040,7 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
                     // Read the line as bash does, with the read builtin. Later readers of
                     // standard input then get the bytes after this line.
                     if (read_command({"read"}, shell.get()) != 0) {
-                        std::cerr << '\n';
+                        std::cout << '\n' << std::flush;
                         return 1;
                     }
                     const std::string reply = variable_manager.get_variable_value("REPLY");

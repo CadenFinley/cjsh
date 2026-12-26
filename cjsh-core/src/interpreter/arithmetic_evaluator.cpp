@@ -927,7 +927,7 @@ long long ArithmeticEvaluator::number_literal() {
         base = 8;
         digits = literal.substr(1);
     }
-    if (digits.empty() && base != 16) {
+    if (literal.back() == '#') {
         pos_ = start;
         fail("invalid integer constant");
     }
@@ -1283,7 +1283,7 @@ bool ArithmeticEvaluator::evaluate_cached_bytecode(std::string_view expr, long l
                 base = 8;
                 digits = literal.substr(1);
             }
-            if (digits.empty() && base != 16) {
+            if (literal.back() == '#') {
                 ok = false;
                 return false;
             }
