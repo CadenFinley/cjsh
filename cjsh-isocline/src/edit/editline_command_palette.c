@@ -371,9 +371,6 @@ static void edit_command_palette(ic_env_t* env, editor_t* eb) {
 
 again:;
 
-    last_display_count = 0;
-    last_max_scroll = 0;
-
     if (palette_generation != env->command_palette_generation) {
         palette_generation = env->command_palette_generation;
         matches_dirty = true;
